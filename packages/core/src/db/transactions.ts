@@ -519,12 +519,26 @@ export async function applyLedgerBulkAction(client: MinteaClient, operation: Led
 }
 
 export async function applyReversibleLedgerBulkAction(client: MinteaClient, operation: LedgerBulkOperation) {
+  const rows = operation.rows.map(({ id, updated_at }) => ({ id, updated_at }));
+  if (operation.action === 'categorize') {
+    const reviewed = operation.categoryReview;
+    if (!reviewed || reviewed.choice.id !== operation.referenceId) throw new Error('Review this category again.');
+    return unwrap(await client.rpc('apply_reviewed_ledger_categories', {
+      p_rows: rows, p_expected_hidden: operation.expectedHidden,
+      p_choice: reviewed.choice, p_request_id: reviewed.requestId,
+    }));
+  }
   return unwrap(await client.rpc('apply_reversible_ledger_bulk_action', {
     p_action: operation.action,
-    p_rows: operation.rows.map(({ id, updated_at }) => ({ id, updated_at })),
+    p_rows: rows,
     p_expected_hidden: operation.expectedHidden,
     p_reference_id: operation.referenceId,
   }));
+}
+
+/** A lost response can be checked without sending the edit a second time. */
+export async function checkLedgerCategoryUpdate(client: MinteaClient, requestId: string) {
+  return unwrap(await client.rpc('check_ledger_category_update', { p_request_id: requestId }));
 }
 
 export async function undoLedgerBulkChange(client: MinteaClient, undoId: string) {

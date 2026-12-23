@@ -1,5 +1,6 @@
 import { formatExactMoney } from '@mintea/core/domain/money';
 import type { LedgerBulkOperation } from '@mintea/core';
+import type { ActivityScope } from '../lib/recordedActivityOutcome';
 
 /** A saved category ID is evidence of a choice even while its label is unavailable. */
 export function transactionCategoryLabel(id: string | null, name?: string | null, loading = false) {
@@ -143,7 +144,7 @@ export type ActivityUndoToken =
   | { kind: 'ledger'; action: LedgerBulkOperation['action']; undoId: string }
   | { kind: 'merchant'; undoId: string };
 
-export type ActivityUndo = { workspace: string; token: ActivityUndoToken; message: string };
+export type ActivityUndo = { workspace: string; scope: ActivityScope; token: ActivityUndoToken; message: string };
 
 /** A server response consumes only the Undo it attempted. */
 export function clearHandledActivityUndo(current: ActivityUndo | null, workspace: string, undoId: string) {

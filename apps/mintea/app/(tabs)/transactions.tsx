@@ -1,6 +1,6 @@
 import { useReportingDate } from '../../lib/useReportingDate';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type Ref } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -16,6 +16,7 @@ import {
   type View as NativeView,
 } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
+import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -25,13 +26,13 @@ import {
   ACTIVITY_SETUP_HELP,
   manualActivityAccounts,
   ACCOUNT_GROUP_LABELS,
-  applyLedgerBulkAction,
   applyLedgerMerchantChange,
   applyReversibleLedgerBulkAction,
   BUDGET_CURRENCY,
   canBulkChangeVisibility,
   canReviewManualActivityBalance,
   categoryTreeQuery,
+  checkLedgerCategoryUpdate,
   fetchTransaction,
   formatFullDate,
   formatTransactionDate,
@@ -132,11 +133,14 @@ type FilterState = {
   customRange: DateRange | null;
   amount: LedgerAmountRange;
 };
-type Selection = { key: string; pages: TransactionPage[]; ids: Set<string> };
-type Notice = { message: string; error?: boolean; refresh?: boolean };
-type BulkRequest = { kind: 'apply'; operation: LedgerBulkOperation } | { kind: 'undo'; action: LedgerBulkOperation['action']; undoId: string };
+type Selection = { scope: ActivityScope; key: string; pages: TransactionPage[]; ids: Set<string> };
+type CategoryCheck = { kind: 'check'; action: 'categorize'; requestId: string; skipped: number; scope: ActivityScope };
+type Notice = { message: string; error?: boolean; refresh?: boolean; categoryCheck?: CategoryCheck; scope?: ActivityScope };
+type BulkRequest = CategoryCheck | { kind: 'apply'; operation: LedgerBulkOperation } | { kind: 'undo'; action: LedgerBulkOperation['action']; undoId: string };
 type MerchantRequest = { kind: 'apply'; change: BulkMerchantChange } | { kind: 'undo'; undoId: string };
-type ScopedRequest<T> = T & { workspace: string };
+type ScopedRequest<T> = T & { workspace: string; scope: ActivityScope };
+type BulkFocusOrigin = { scope: ActivityScope; replaceFocus: HTMLElement | null };
+type BulkFocusTarget = 'actions' | 'receipt' | 'notice' | 'heading';
 type AppliedSearch = SavedActivitySearch & { workspace: string; householdId: string; settings: ActivitySearchSettings };
 type ConfirmedEntry = { id: string; accountId: string; completedAt?: number };
 type SettledResults = { householdId: string; updatedAt: number; rows: readonly { id: string }[] };
@@ -349,7 +353,14 @@ function Transactions() {
   const [summaryHeight, setSummaryHeight] = useState(0);
   const operationInFlight = useRef(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const latestNotice = useRef<Notice | null>(null);
+  const sceneConnected = useRef(false);
   const [undo, setUndo] = useState<ActivityUndo | null>(null);
+  const bulkActions = useRef<NativeView>(null);
+  const bulkReceipt = useRef<Text>(null);
+  const bulkNotice = useRef<Text>(null);
+  const operationFocus = useRef<BulkFocusOrigin | null>(null);
+  const [bulkFocus, setBulkFocus] = useState<(BulkFocusOrigin & { target: BulkFocusTarget; pickerRevision: number }) | null>(null);
   const [openSheet, setOpenSheet] = useState<FilterName | null>(null);
   const [anchor, setAnchor] = useState<FilterAnchor | null>(null);
   const lastFilterLayout = useRef(desktopFilters);
@@ -363,7 +374,13 @@ function Transactions() {
     pickerRevision.current += 1;
     updatePicker({ type: 'cancel-dismissal' });
   }
-  useLayoutEffect(() => () => cancelPickerHandoff(pendingPickerRevision.current), []);
+  useLayoutEffect(() => {
+    sceneConnected.current = true;
+    return () => {
+      sceneConnected.current = false;
+      cancelPickerHandoff(pendingPickerRevision.current);
+    };
+  }, []);
   useIosDismissalRecovery(nextPicker ? renderedPickerRevision : null, cancelPickerHandoff);
 
   function setPicker(next: BulkPicker | null) {
@@ -373,7 +390,7 @@ function Transactions() {
   }
 
   function handoffPicker(next: BulkPicker, accountId?: string | null) {
-    if (pickerRevision.current !== renderedPickerRevision || nextPicker !== null) return;
+    if (!activityAccessIsCurrent() || pickerRevision.current !== renderedPickerRevision || nextPicker !== null) return;
     if (accountId !== undefined) setMerchantAccountId(accountId);
     if (Platform.OS !== 'ios') {
       setPicker(next);
@@ -386,7 +403,7 @@ function Transactions() {
   }
 
   function finishPickerHandoff() {
-    if (!nextPicker || pendingPickerRevision.current !== renderedPickerRevision
+    if (!activityAccessIsCurrent() || !nextPicker || pendingPickerRevision.current !== renderedPickerRevision
       || pickerRevision.current !== renderedPickerRevision) return;
     pendingPickerRevision.current = null;
     if (latestSelection.current && !operationInFlight.current) updatePicker({ type: 'dismissed' });
@@ -404,6 +421,29 @@ function Transactions() {
     searchField.current?.focus();
   }
 
+  function showNotice(next: Notice | null) {
+    latestNotice.current = next;
+    setNotice(next);
+  }
+
+  function clearSearchNotice() {
+    // An unconfirmed write can be checked even when its rows leave the results.
+    if (!latestNotice.current?.categoryCheck) showNotice(null);
+  }
+
+  function resetSearchView(filters?: LinkedFilters, text = '') {
+    setState(linkedState(filters));
+    changeSearch(text, true);
+    setSavedSearchesVisible(false);
+    setAppliedSearch(null);
+    setSelection(null);
+    setPicker(null);
+    setOpenSheet(null);
+    setAnchor(null);
+    setShowFilters(false);
+    clearSearchNotice();
+  }
+
   useEffect(() => {
     if (!resetFilters && lastLink === linkedKey) return;
     setLastLink(linkedKey);
@@ -414,16 +454,7 @@ function Transactions() {
       return;
     }
     editedLink.current = null;
-    setState(linkedState(invalidLink ? undefined : linked));
-    changeSearch('', true);
-    setSavedSearchesVisible(false);
-    setAppliedSearch(null);
-    setSelection(null);
-    setPicker(null);
-    setOpenSheet(null);
-    setAnchor(null);
-    setShowFilters(false);
-    setNotice(null);
+    resetSearchView(invalidLink ? undefined : linked);
   }, [invalidLink, linked, linkedKey, lastLink, resetFilters, navigation]);
 
   useEffect(() => {
@@ -462,6 +493,8 @@ function Transactions() {
 
   const accounts = useQuery(accountsQuery(client));
   const categoryTree = useQuery(categoryTreeQuery(client));
+  const latestCategoryTree = useRef(categoryTree);
+  latestCategoryTree.current = categoryTree;
   const merchants = useQuery(merchantsQuery(client));
   const tags = useQuery(tagsQuery(client));
   const profile = useQuery(profileQuery(client));
@@ -502,6 +535,8 @@ function Transactions() {
   const recordingReceiptToken = pendingRecording?.entry ? pendingRecordingToken : confirmationToken;
   const activityScope = session && householdId
     ? { viewerId: session.user.id, householdId, revision: access?.revision ?? 0, sessionScope } : null;
+  const currentActivityScope = useRef(activityScope);
+  currentActivityScope.current = activityScope;
   const scopedRecording = recordingOutcome && activityScope && sameActivityScope(recordingOutcome, activityScope)
     ? recordingOutcome.entry : undefined;
   const [editToken, setEditToken] = useState<string | null>(null);
@@ -523,6 +558,73 @@ function Transactions() {
   function entryAccessIsCurrent() {
     return readOnline() && activityAccessIsCurrent();
   }
+
+  function bulkScopeIsCurrent(scope: ActivityScope) {
+    const current = currentActivityScope.current;
+    return current !== null && sameActivityScope(scope, current) &&
+      (!access?.managed || access.monitor.getSnapshot().revision === scope.revision);
+  }
+
+  function captureBulkFocus(dismissedPicker = false): BulkFocusOrigin | null {
+    if (!activityScope || !focused || !activityAccessIsCurrent()) return null;
+    const doc = Platform.OS === 'web' && typeof document !== 'undefined' ? document : null;
+    const active = doc?.activeElement;
+    const Element = doc?.defaultView?.HTMLElement;
+    const replaceFocus = Element && active instanceof Element && (!dismissedPicker || active.closest('[aria-modal="true"]')) ? active : null;
+    return { scope: activityScope, replaceFocus };
+  }
+
+  function returnBulkFocus(target: BulkFocusTarget, origin = captureBulkFocus()) {
+    if (origin) setBulkFocus({ ...origin, target, pickerRevision: pickerRevision.current });
+  }
+
+  function dismissNotice(expected: Notice) {
+    if (!sceneConnected.current || latestNotice.current !== expected ||
+        (expected.scope && !bulkScopeIsCurrent(expected.scope)) ||
+        (expected.categoryCheck && operationInFlight.current)) return false;
+    showNotice(null);
+    returnBulkFocus('heading');
+    return true;
+  }
+
+  function dismissBulkPicker() {
+    if (pickerRevision.current !== renderedPickerRevision) return;
+    setPicker(null);
+    returnBulkFocus('actions');
+  }
+
+  useLayoutEffect(() => {
+    const request = bulkFocus;
+    if (!request) return;
+    const finish = () => setBulkFocus((current) => current === request ? null : current);
+    if (!focused || !activityScope || !sameActivityScope(request.scope, activityScope) || !activityAccessIsCurrent()) {
+      finish();
+      return;
+    }
+    let frame: number;
+    const deadline = performance.now() + 500;
+    const restore = () => {
+      if (pickerRevision.current !== request.pickerRevision || !activityAccessIsCurrent()) {
+        finish();
+        return;
+      }
+      const node = request.target === 'actions' ? bulkActions.current : request.target === 'receipt' ? bulkReceipt.current
+        : request.target === 'notice' ? bulkNotice.current : heading.current;
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        const result = focusReturnedControl({ opener: node, fallback: () => heading.current, replaceFocus: request.replaceFocus }, document);
+        if (result === 'wait' && performance.now() < deadline) {
+          frame = requestAnimationFrame(restore);
+          return;
+        }
+      } else if (Platform.OS !== 'web') {
+        const target = node ?? heading.current;
+        if (target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+      }
+      finish();
+    };
+    frame = requestAnimationFrame(restore);
+    return () => { cancelAnimationFrame(frame); finish(); };
+  }, [bulkFocus, focused, sessionScope, workspace, access?.revision, access?.status]);
 
   function applyExactAmount() {
     if (!exactAmount || latestSearchInput.current !== searchInput || !activityAccessIsCurrent()) return;
@@ -566,11 +668,14 @@ function Transactions() {
     ? activityAccountCatalog(accountRows, { viewerId, householdId }) : null, [accountRows, viewerId, householdId]);
   const scopedEdit = editOutcome?.result && editOutcome.removedBy === undefined && activityScope && sameActivityScope(editOutcome, activityScope) ? editOutcome : null;
 
-  const activeUndo = undo?.workspace === workspace ? undo : null;
+  const activeUndo = undo && bulkScopeIsCurrent(undo.scope) ? undo : null;
+  const latestUndo = useRef(activeUndo);
+  latestUndo.current = activeUndo;
   useEffect(() => {
-    setUndo((current) => current?.workspace === workspace ? current : null);
-    setNotice(null);
-  }, [workspace]);
+    setUndo((current) => current && bulkScopeIsCurrent(current.scope) ? current : null);
+    const prior = latestNotice.current;
+    if (!prior?.scope || !bulkScopeIsCurrent(prior.scope)) showNotice(null);
+  }, [workspace, sessionScope, access?.revision]);
   const savedAssociation = appliedSearch && appliedSearch.workspace === workspace &&
     JSON.stringify(appliedSearch.settings) === JSON.stringify(searchSettings(state, search)) ? appliedSearch : null;
   useEffect(() => {
@@ -656,7 +761,7 @@ function Transactions() {
   // Pages appended during infinite scroll keep their existing page objects. A
   // replaced page or changed filter drops the selection before an action runs.
   const selectionKey = JSON.stringify([linkedKey, searchInput.trim(), state.amount, filters]);
-  const activeSelection = selection && transactionSelectionIsCurrent(selection, selectionKey, queryResult)
+  const activeSelection = selection && bulkScopeIsCurrent(selection.scope) && transactionSelectionIsCurrent(selection, selectionKey, queryResult)
     ? selection
     : null;
   latestSelection.current = activeSelection;
@@ -666,8 +771,9 @@ function Transactions() {
     if (selection && !activeSelection) {
       setSelection(null);
       setPicker(null);
-      if (selection.ids.size) {
-        setNotice((previous) => previous ?? { message: 'The ledger changed. Select the transactions again.' });
+      if (selection.ids.size && bulkScopeIsCurrent(selection.scope)) {
+        if (!latestNotice.current) showNotice({ message: 'The ledger changed. Select the transactions again.' });
+        if (picker && !operationInFlight.current) returnBulkFocus('notice', captureBulkFocus(true));
       }
     }
   }, [activeSelection, selection]);
@@ -675,27 +781,31 @@ function Transactions() {
   const mutate = useMutation({
     // A disconnected edit fails now instead of being sent after reconnection.
     networkMode: 'always',
-    mutationFn: (request: ScopedRequest<BulkRequest>) => request.kind === 'undo'
-      ? undoLedgerBulkChange(client, request.undoId)
-      : request.operation.action === 'categorize'
-        ? applyLedgerBulkAction(client, request.operation)
-        : applyReversibleLedgerBulkAction(client, request.operation),
-    onMutate: () => setNotice(null),
+    mutationFn: (request: ScopedRequest<BulkRequest>) => {
+      if (!bulkScopeIsCurrent(request.scope) || !activityAccessIsCurrent()) throw new Error('The active ledger changed.');
+      if (request.kind === 'undo') return undoLedgerBulkChange(client, request.undoId);
+      if (request.kind === 'check') return checkLedgerCategoryUpdate(client, request.requestId);
+      return applyReversibleLedgerBulkAction(client, request.operation);
+    },
+    onMutate: (request) => { if (bulkScopeIsCurrent(request.scope)) showNotice(null); },
     onSuccess: async (result, request) => {
       const undo = request.kind === 'undo';
-      const action = undo ? request.action : request.operation.action;
-      if (currentWorkspace.current === request.workspace) {
-        const message = ledgerBulkMessage(action, result, undo);
+      const action = request.kind === 'apply' ? request.operation.action : request.action;
+      if (bulkScopeIsCurrent(request.scope)) {
+        const skipped = request.kind === 'check' ? request.skipped
+          : request.kind === 'apply' ? request.operation.categoryReview?.skipped ?? 0 : 0;
+        const message = ledgerBulkMessage(action, { ...result, unsupported: result.unsupported + skipped }, undo);
         if (request.kind === 'undo') {
           setUndo((current) => clearHandledActivityUndo(current, request.workspace, request.undoId));
         }
         if (result.undo_id) {
-          setUndo({ workspace: request.workspace, token: { kind: 'ledger', action, undoId: result.undo_id }, message });
+          setUndo({ workspace: request.workspace, scope: request.scope, token: { kind: 'ledger', action, undoId: result.undo_id }, message });
         } else {
-          setNotice({ message });
+          showNotice({ message, scope: request.scope });
         }
         setSelection(null);
         setPicker(null);
+        returnBulkFocus(result.undo_id ? 'receipt' : 'notice', operationFocus.current);
       }
       const keys = ['transactions'];
       if (action === 'tag' || action === 'untag') keys.push('tags');
@@ -705,17 +815,35 @@ function Transactions() {
       await Promise.all(keys.map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
     },
     onError: (error, request) => {
-      if (currentWorkspace.current !== request.workspace) return;
+      if (!bulkScopeIsCurrent(request.scope)) return;
       const undo = request.kind === 'undo';
       if (!undo) setSelection(null);
       const code = (error as Error & { code?: string }).code;
-      const missingTag = undo && code === '22023';
+      const action = request.kind === 'apply' ? request.operation.action : request.action;
+      const missingTag = undo && (action === 'tag' || action === 'untag') && code === '22023';
+      const missingCategory = !undo && action === 'categorize' && code === '22023';
+      const staleCategorySelection = !undo && action === 'categorize' && code === '40001';
       const unavailable = undo && (code === '40001' || code === '42501');
+      const checkUnavailable = request.kind === 'check' && (code === '40001' || code === '42501');
+      const category = request.kind === 'apply' ? request.operation.categoryReview : null;
+      const check: CategoryCheck | undefined = missingCategory || staleCategorySelection || code === '42501' ? undefined
+        : request.kind === 'check' ? request : category
+          ? { kind: 'check', action: 'categorize', requestId: category.requestId, skipped: category.skipped, scope: request.scope }
+          : undefined;
+      // The most recent ledger receipt may have been replaced by the
+      // unconfirmed update. Never offer an older Undo as if it belongs to it.
+      if (check) setUndo(null);
       if (request.kind === 'undo' && (missingTag || unavailable)) {
         setUndo((current) => clearHandledActivityUndo(current, request.workspace, request.undoId));
       }
-      setNotice({
-        message: missingTag ? 'This tag is unavailable. Refresh the ledger.'
+      showNotice({
+        scope: request.scope,
+        categoryCheck: check,
+        message: check ? 'Could not confirm the category change. Check its status without applying it again.'
+          : checkUnavailable ? 'No current category change could be confirmed. Refresh and review the transactions.'
+          : missingTag ? 'This tag is unavailable. Refresh the ledger.'
+          : missingCategory ? 'This category changed or is unavailable. Refresh and select a category again.'
+          : staleCategorySelection ? 'The selection changed. Refresh the ledger and review the transactions again.'
           : unavailable ? 'This change can no longer be undone. Refresh the ledger.'
           : undo
           ? 'Could not confirm the undo. You can try again.'
@@ -723,9 +851,11 @@ function Transactions() {
         error: true,
         refresh: !undo || missingTag || unavailable,
       });
+      returnBulkFocus(undo && !missingTag && !unavailable ? 'receipt' : 'notice', operationFocus.current);
     },
     onSettled: () => {
       operationInFlight.current = false;
+      operationFocus.current = null;
     },
   });
 
@@ -736,19 +866,22 @@ function Transactions() {
 
   const merchantMutation = useMutation({
     networkMode: 'always',
-    mutationFn: async (request: ScopedRequest<MerchantRequest>) => request.kind === 'undo'
-      ? { kind: 'undo' as const, restored: await undoLedgerMerchantChange(client, request.undoId) }
-      : { kind: 'apply' as const, cleared: request.change.choice.kind === 'clear',
-        ...await applyLedgerMerchantChange(client, request.change) },
-    onMutate: () => setNotice(null),
+    mutationFn: async (request: ScopedRequest<MerchantRequest>) => {
+      if (!bulkScopeIsCurrent(request.scope) || !activityAccessIsCurrent()) throw new Error('The active ledger changed.');
+      return request.kind === 'undo'
+        ? { kind: 'undo' as const, restored: await undoLedgerMerchantChange(client, request.undoId) }
+        : { kind: 'apply' as const, cleared: request.change.choice.kind === 'clear',
+          ...await applyLedgerMerchantChange(client, request.change) };
+    },
+    onMutate: (request) => { if (bulkScopeIsCurrent(request.scope)) showNotice(null); },
     onSuccess: async (result, request) => {
-      if (currentWorkspace.current !== request.workspace) {
+      if (!bulkScopeIsCurrent(request.scope)) {
         await invalidateMerchantViews();
         return;
       }
       if (result.kind === 'undo' && request.kind === 'undo') {
         setUndo((current) => clearHandledActivityUndo(current, request.workspace, request.undoId));
-        setNotice({ message: `Restored merchants on ${result.restored} ${result.restored === 1 ? 'transaction' : 'transactions'}.` });
+        showNotice({ scope: request.scope, message: `Restored merchants on ${result.restored} ${result.restored === 1 ? 'transaction' : 'transactions'}.` });
       } else if (result.kind === 'apply') {
         const { changed, unchanged, undo_id } = result;
         const action = result.cleared ? 'Cleared the merchant on' : 'Changed the merchant on';
@@ -756,33 +889,36 @@ function Transactions() {
           changed ? `${action} ${changed} ${changed === 1 ? 'transaction' : 'transactions'}.` : 'No merchants changed.',
           unchanged ? `${unchanged} already matched.` : '',
         ].filter(Boolean).join(' ');
-        if (undo_id) setUndo({ workspace: request.workspace, token: { kind: 'merchant', undoId: undo_id }, message });
-        else setNotice({ message });
+        if (undo_id) setUndo({ workspace: request.workspace, scope: request.scope, token: { kind: 'merchant', undoId: undo_id }, message });
+        else showNotice({ message, scope: request.scope });
       }
       setSelection(null);
+      returnBulkFocus(result.kind === 'apply' && result.undo_id ? 'receipt' : 'notice', operationFocus.current);
       await invalidateMerchantViews();
     },
     onError: async (error, request) => {
-      if (currentWorkspace.current !== request.workspace) {
+      if (!bulkScopeIsCurrent(request.scope)) {
         await invalidateMerchantViews();
         return;
       }
       const stale = (error as Error & { code?: string }).code === '40001';
       if (request.kind === 'undo') {
         if (stale) setUndo((current) => clearHandledActivityUndo(current, request.workspace, request.undoId));
-        setNotice({
+        showNotice({
+          scope: request.scope,
           message: stale ? 'This merchant change can no longer be undone. No transactions were changed by the undo.'
             : 'Could not confirm the undo. Try again to check its result.',
           error: true,
         });
       } else {
         setSelection(null);
-        setNotice({ message: stale ? 'The selection changed or is unavailable. Select the transactions again.'
+        showNotice({ scope: request.scope, message: stale ? 'The selection changed or is unavailable. Select the transactions again.'
           : 'Could not confirm the merchant change. Refresh before selecting transactions again.', error: true, refresh: true });
       }
+      returnBulkFocus(request.kind === 'undo' && !stale ? 'receipt' : 'notice', operationFocus.current);
       await invalidateMerchantViews();
     },
-    onSettled: () => { operationInFlight.current = false; },
+    onSettled: () => { operationInFlight.current = false; operationFocus.current = null; },
   });
 
   const busy = !workspace || linkPending || offline || mutate.isPending || merchantMutation.isPending || searchPending ||
@@ -791,8 +927,12 @@ function Transactions() {
   const selectionDisabled = !selectionMode && (busy || transactions.length === 0);
   const selectedRows = useMemo(() => activeSelection?.ids.size
     ? transactions.filter(({ id }) => activeSelection.ids.has(id)) : [], [activeSelection, transactions]);
-  const categorizeImpact = picker === 'category' ? categoryImpactContext(selectedRows.filter((row) =>
-    !row.has_splits && !row.parent_id && !row.transfer_pair_id), BUDGET_CURRENCY) : undefined;
+  const categoryRows = selectedRows.filter((row) => !row.has_splits && !row.parent_id && !row.transfer_pair_id);
+  const categorySkipped = selectedRows.length - categoryRows.length;
+  const categorySummary = categoryRows.length
+    ? `${categoryRows.length} eligible. ${categorySkipped ? `${categorySkipped} skipped. ` : ''}Review status stays the same.`
+    : 'Select a transaction without splits or a matched transfer.';
+  const categorizeImpact = picker === 'category' ? categoryImpactContext(categoryRows, BUDGET_CURRENCY) : undefined;
   const selectedSplitCount = selectedRows.filter(({ parent_id }) => parent_id !== null).length;
   const hasSelectedOriginal = selectedRows.length > selectedSplitCount;
   const reviewableRows = selectedRows.filter(({ parent_id, transfer_pair_id }) => parent_id === null && !transfer_pair_id);
@@ -812,27 +952,33 @@ function Transactions() {
   const scopeHidden = state.scope === 'hidden';
 
   function runBulk(request: BulkRequest) {
-    if (!workspace || currentWorkspace.current !== workspace || offline || !onlineManager.isOnline() || operationInFlight.current
-      || (request.kind === 'apply' && !request.operation.rows.length)) return;
+    if (!workspace || !activityScope || offline || !onlineManager.isOnline() || operationInFlight.current
+      || !activityAccessIsCurrent()
+      || (request.kind === 'check' && (!sceneConnected.current ||
+        request !== latestNotice.current?.categoryCheck || !bulkScopeIsCurrent(request.scope)))
+      || (request.kind === 'apply' && !request.operation.rows.length)) return false;
     operationInFlight.current = true;
+    operationFocus.current = captureBulkFocus();
     setPicker(null);
-    mutate.mutate({ ...request, workspace });
+    mutate.mutate({ ...request, workspace, scope: activityScope });
+    return true;
   }
   function runMerchant(request: MerchantRequest) {
-    if (!workspace || currentWorkspace.current !== workspace || offline || !onlineManager.isOnline() || operationInFlight.current) return;
+    if (!workspace || !activityScope || !activityAccessIsCurrent() || offline || !onlineManager.isOnline() || operationInFlight.current) return;
     operationInFlight.current = true;
+    operationFocus.current = captureBulkFocus();
     setPicker(null);
-    merchantMutation.mutate({ ...request, workspace });
+    merchantMutation.mutate({ ...request, workspace, scope: activityScope });
   }
   function runUndo() {
-    if (!activeUndo || currentWorkspace.current !== activeUndo.workspace) return;
+    if (!activeUndo || activeUndo !== latestUndo.current || !bulkScopeIsCurrent(activeUndo.scope)) return;
     const { token } = activeUndo;
     if (token.kind === 'merchant') runMerchant({ kind: 'undo', undoId: token.undoId });
     else runBulk({ kind: 'undo', action: token.action, undoId: token.undoId });
   }
   function selectRows(ids: Set<string>) {
-    if (!queryResult || busy) return;
-    setSelection({ key: selectionKey, pages: queryResult, ids });
+    if (!activityScope || !activityAccessIsCurrent() || !queryResult || busy) return;
+    setSelection({ scope: activityScope, key: selectionKey, pages: queryResult, ids });
   }
   function toggleRow(id: string) {
     if (busy) return;
@@ -842,18 +988,21 @@ function Transactions() {
     else return;
     selectRows(next);
   }
-  function applyAction(action: LedgerBulkOperation['action'], referenceId?: string) {
+  function applyAction(action: LedgerBulkOperation['action'], referenceId?: string,
+    categoryReview?: LedgerBulkOperation['categoryReview']) {
     if (!activeSelection || actionsDisabled || !hasSelectedOriginal || latestSelection.current !== activeSelection
-      || pickerRevision.current !== renderedPickerRevision || nextPicker !== null) return;
-    const rows = action === 'review' ? markReviewedRows : action === 'unreview' ? markUnreviewedRows : selectedRows;
-    if (!rows.length) return;
-    runBulk({
+      || pickerRevision.current !== renderedPickerRevision || nextPicker !== null) return false;
+    const rows = action === 'review' ? markReviewedRows : action === 'unreview' ? markUnreviewedRows
+      : action === 'categorize' ? categoryRows : selectedRows;
+    if (!rows.length) return false;
+    return runBulk({
       kind: 'apply',
       operation: {
         action,
         rows: rows.map(({ id, updated_at }) => ({ id, updated_at })),
         expectedHidden: scopeHidden,
         referenceId,
+        ...(categoryReview ? { categoryReview } : {}),
       },
     });
   }
@@ -969,7 +1118,7 @@ function Transactions() {
     setPicker(null);
     setOpenSheet(null);
     setShowFilters(false);
-    setNotice(null);
+    clearSearchNotice();
     forgetLinkedFilters(...LINK_KEYS);
   }
   const selectedMulti = MULTI_FILTERS.find((name) => name === openSheet);
@@ -1483,36 +1632,39 @@ function Transactions() {
           </View>
         ) : null}
         {activeUndo ? (
-          <View accessibilityLiveRegion="polite" className="mx-4 mb-2 flex-row items-center gap-1.5 rounded-xl border border-mint-200 bg-mint-50 pl-3 pr-1 dark:border-mint-900 dark:bg-mint-950/50">
-            <Text className="min-w-0 flex-1 py-2 text-sm text-mint-900 dark:text-mint-100">{activeUndo.message}</Text>
+          <View className="mx-4 mb-2 flex-row items-center gap-1.5 rounded-xl border border-mint-200 bg-mint-50 pl-3 pr-1 dark:border-mint-900 dark:bg-mint-950/50">
+            <Text ref={bulkReceipt} tabIndex={-1} role="status" accessibilityLiveRegion="polite"
+              className="min-w-0 flex-1 py-2 text-sm text-mint-900 dark:text-mint-100">{activeUndo.message}</Text>
             <BulkButton label="Undo" disabled={offline || mutate.isPending || merchantMutation.isPending} onPress={runUndo} />
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss undo for transaction update"
-              onPress={() => setUndo(null)} className={`h-11 w-11 items-center justify-center rounded-lg ${FOCUS}`}>
+              onPress={() => { setUndo(null); returnBulkFocus('heading'); }} className={`h-11 w-11 items-center justify-center rounded-lg ${FOCUS}`}>
               <Ionicons name="close" size={16} color={colors.textMuted} accessible={false} />
             </Pressable>
           </View>
         ) : null}
-        {notice && (
+        {notice && (!notice.scope || bulkScopeIsCurrent(notice.scope)) && (
           <View
-            accessibilityLiveRegion="polite"
             className={`mx-4 mb-2 flex-row items-center gap-2 rounded-xl border px-3 py-2 ${notice.error
               ? 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/50'
               : 'border-mint-200 bg-mint-50 dark:border-mint-900 dark:bg-mint-950/50'}`}
           >
-            <Text className={`min-w-0 flex-1 text-sm ${notice.error
+            <Text ref={bulkNotice} tabIndex={-1} role={notice.error ? 'alert' : 'status'} accessibilityLiveRegion="polite"
+              className={`min-w-0 flex-1 text-sm ${notice.error
               ? 'text-red-800 dark:text-red-100'
               : 'text-mint-900 dark:text-mint-100'}`}>
               {notice.message}
             </Text>
-            {notice.refresh && !invalidLink && !waitsForCalendar ? (
+            {notice.categoryCheck && activityScope && sameActivityScope(notice.categoryCheck.scope, activityScope) ? (
+              <BulkButton label="Check update" disabled={offline || mutate.isPending || merchantMutation.isPending}
+                onPress={() => { if (notice.categoryCheck) runBulk(notice.categoryCheck); }} />
+            ) : notice.refresh && !invalidLink && !waitsForCalendar ? (
               <BulkButton label="Refresh" disabled={offline || page.isFetching}
                 onPress={() => {
-                  setNotice(null);
-                  void Promise.all([page.refetch(), tags.refetch(), categoryTree.refetch()]);
+                  if (dismissNotice(notice)) void Promise.all([page.refetch(), tags.refetch(), categoryTree.refetch()]);
                 }} />
             ) : null}
             <Pressable
-              onPress={() => setNotice(null)}
+              onPress={() => { dismissNotice(notice); }}
               accessibilityRole="button"
               accessibilityLabel="Dismiss transaction update"
               className={`h-11 w-11 items-center justify-center rounded-lg ${FOCUS}`}
@@ -1759,7 +1911,7 @@ function Transactions() {
               ) : (
                 <>
                   {layout.showColumns ? <BulkButton label="Mark reviewed" disabled={actionsDisabled || markReviewedRows.length === 0} onPress={() => applyAction('review')} /> : null}
-                  <BulkButton label="Actions" disabled={actionsDisabled || !hasSelectedOriginal} onPress={() => setPicker('actions')} primary />
+                  <BulkButton ref={bulkActions} label="Actions" disabled={actionsDisabled || !hasSelectedOriginal} onPress={() => setPicker('actions')} primary />
                 </>
               )}
             </View>
@@ -1780,9 +1932,9 @@ function Transactions() {
 
       {selectionMode && picker === 'actions' ? (
         <LedgerActionDialog title="Update selected transactions" visible={!nextPicker}
-          onClose={() => setPicker(null)} onDismiss={finishPickerHandoff}>
-          <LedgerActionChoice label="Categorize" detail="Splits and matched transfers are skipped."
-            onPress={() => handoffPicker('category')} />
+          onClose={dismissBulkPicker} onDismiss={finishPickerHandoff}>
+          <LedgerActionChoice label="Categorize" detail={categorySummary} disabled={actionsDisabled || !categoryRows.length}
+            onPress={() => { if (categoryRows.length && !actionsDisabled) handoffPicker('category'); }} />
           <LedgerActionChoice label="Change merchant" disabled={!merchantAccounts.length || actionsDisabled}
             detail={merchantReview.countsByAccount.size > 1 ? 'Choose one account for this change.'
               : merchantAccounts.length ? 'Review the selected rows before setting or clearing their merchant.'
@@ -1805,7 +1957,7 @@ function Transactions() {
       ) : null}
       {selectionMode && picker === 'merchant-account' ? (
         <LedgerActionDialog title="Choose an account" visible={!nextPicker}
-          onClose={() => setPicker(null)} onDismiss={finishPickerHandoff}>
+          onClose={dismissBulkPicker} onDismiss={finishPickerHandoff}>
           {merchantAccounts.map(({ id }) => {
             const count = merchantReview.countsByAccount.get(id)!;
             return <LedgerActionChoice key={id} label={activityAccounts!.labels.get(id)!}
@@ -1819,17 +1971,17 @@ function Transactions() {
           account={{ id: merchantAccount.id, label: merchantAccountLabel ?? 'Account unavailable' }}
           rows={merchantRows} skipped={merchantReview.skipped} otherAccounts={merchantReview.eligible.length - merchantRows.length}
           disabled={actionsDisabled || !merchantAccountLabel}
-          close={() => setPicker(null)} apply={applyMerchant} />
+          close={dismissBulkPicker} apply={applyMerchant} />
       ) : null}
       {selectionMode && picker === 'untag' ? (
-        <LedgerActionDialog title="Remove a tag" onClose={() => setPicker(null)}>
+        <LedgerActionDialog title="Remove a tag" onClose={dismissBulkPicker}>
           {removableTags.map((tag) => (
             <LedgerActionChoice key={tag.id} label={tag.name} onPress={() => applyAction('untag', tag.id)} />
           ))}
         </LedgerActionDialog>
       ) : null}
       {selectionMode && picker === 'hide' ? (
-        <LedgerActionDialog title="Hide selected transactions?" onClose={() => setPicker(null)}>
+        <LedgerActionDialog title="Hide selected transactions?" onClose={dismissBulkPicker}>
           <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
             Hide {eligibleVisibilityCount} transaction{eligibleVisibilityCount === 1 ? '' : 's'} from reports and budgets.
             {' '}You can restore them from Hidden.
@@ -1841,7 +1993,7 @@ function Transactions() {
           ) : null}
           <BulkButton label="Confirm hide" disabled={actionsDisabled || eligibleVisibilityCount === 0}
             onPress={() => applyAction('hide')} primary />
-          <BulkButton label="Cancel" disabled={false} onPress={() => setPicker(null)} />
+          <BulkButton label="Cancel" disabled={false} onPress={dismissBulkPicker} />
         </LedgerActionDialog>
       ) : null}
 
@@ -1851,14 +2003,25 @@ function Transactions() {
         onChange={([tagId]) => {
           if (tagId && pickerRevision.current === renderedPickerRevision) applyAction('tag', tagId);
         }}
-        onClose={() => setPicker(null)}
+        onClose={() => { if (picker === 'tag') dismissBulkPicker(); }}
       />
       <CategoryPicker
         visible={selectionMode && picker === 'category'}
-        onClose={() => setPicker(null)}
+        onClose={() => { if (picker === 'category') dismissBulkPicker(); }}
+        categoryTree={categoryTree}
+        description={categorySummary}
         impact={categorizeImpact}
         onSelect={(category) => {
-          if (pickerRevision.current === renderedPickerRevision) applyAction('categorize', category.id);
+          if (pickerRevision.current !== renderedPickerRevision || !activityAccessIsCurrent() || !categoryRows.length) return false;
+          const group = categoryTree.data?.find((entry) => entry.id === category.group_id);
+          const current = latestCategoryTree.current;
+          if (!group || !group.categories.includes(category) || !current.data?.includes(group)
+            || current.isError || current.isFetching || current.isPlaceholderData || current.isPaused) return false;
+          if (!applyAction('categorize', category.id, {
+            requestId: randomUUID(), skipped: categorySkipped,
+            choice: { id: category.id, name: category.name, system_key: category.system_key, exclude_from_budget: category.exclude_from_budget,
+              group_id: group.id, group_name: group.name, group_type: group.type },
+          })) return false;
         }}
       />
 
@@ -1898,7 +2061,8 @@ function Transactions() {
   );
 }
 
-function BulkButton({ label, accessibilityLabel, disabled, onPress, primary = false }: {
+function BulkButton({ ref, label, accessibilityLabel, disabled, onPress, primary = false }: {
+  ref?: Ref<NativeView>;
   label: string;
   accessibilityLabel?: string;
   disabled: boolean;
@@ -1907,6 +2071,7 @@ function BulkButton({ label, accessibilityLabel, disabled, onPress, primary = fa
 }) {
   return (
     <Pressable
+      ref={ref}
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"

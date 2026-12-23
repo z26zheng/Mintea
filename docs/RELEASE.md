@@ -182,7 +182,12 @@ integration can start a production build before GitHub Actions finishes.
    must stop before recording either entry. Review the new audience, retry
    and verify a single pair. An older client can still save private entries
    and recover existing receipts. It must update before sharing a new one.
-   Verify contract `20261223013000` and a cleared deployment revision before
+   Apply [reversible category edits](../supabase/migrations/20261223022000_reversible_bulk_categories.sql).
+   Drop a successful category reply in a local test. Only the original
+   editor with current access should be able to recover the change.
+   Change one affected entry and check that Undo leaves the entire
+   batch unchanged.
+   Verify contract `20261223022000` and a cleared deployment revision before
    deploying workers.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
@@ -199,7 +204,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261223013000@<full commit SHA>` for the exact build.
+   result must equal `20261223022000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

@@ -56,7 +56,8 @@ function renderedText(node) {
   return node?.props ? renderedText(node.props.children) : '';
 }
 
-function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390, effects = false, platform = 'web' } = {}) {
+function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390,
+  effects = false, platform = 'web', document } = {}) {
   const dismissal = dismissalHarness(platform);
   const slots = [];
   let index = 0;
@@ -67,6 +68,9 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const layoutEffects = new Map();
   let timerId = 0;
   const timers = new Map();
+  let frameId = 0;
+  const frames = new Map();
+  const nativeFocus = [];
   let viewer = { id: 'reader', household_id: 'household', timezone: 'UTC' };
   let sessionScope = {};
   let focused = true;
@@ -74,6 +78,12 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const profile = { isSuccess: true, data: viewer, refetch: async () => { reads.push('profile'); } };
   let reportingDay = day;
   const request = { variables: null, callbacks: null };
+  const rpcCalls = [];
+  let rpcResult;
+  const client = { async rpc(name, args) {
+    rpcCalls.push({ name, args });
+    return { data: rpcResult, error: null };
+  } };
   const opened = [];
   const openDetails = [];
   const reads = [];
@@ -82,6 +92,9 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const accountCatalog = { isSuccess: true, data: [{ id: accountId, name: 'Checking', visibility: 'family', household_id: 'household', currency: 'USD' }],
     refetch: async () => { reads.push('accounts'); } };
   const merchantCatalog = { isSuccess: true, data: [] };
+  const categoryCatalog = { isSuccess: true, refetch: async () => { reads.push('categories'); },
+    data: [{ id: 'expense', type: 'expense', name: 'Expenses',
+      categories: [{ id: 'groceries', name: 'Groceries', system_key: null, group_id: 'expense', exclude_from_budget: false }] }] };
   const details = new Map();
   const receiptReads = new Map();
   let fetchReceipt = async () => { throw new Error('Unexpected receipt read'); };
@@ -136,6 +149,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     'react-native': {
       Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput', SectionList: 'SectionList',
       ScrollView: 'ScrollView', ActivityIndicator: 'ActivityIndicator', Platform: { OS: platform },
+      AccessibilityInfo: { sendAccessibilityEvent: (control, event) => nativeFocus.push({ control, event }) },
       useWindowDimensions: () => ({ width, fontScale, height: 768 }),
     },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
@@ -149,18 +163,19 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
           receiptReads.set(queryKey[2], options);
           return details.get(queryKey[2]) ?? {};
         }
-        return ({ accounts: accountCatalog, profile, merchants: merchantCatalog })[queryKey[0]] ?? { isSuccess: true, data: [] };
+        return ({ accounts: accountCatalog, profile, merchants: merchantCatalog, categories: { ...categoryCatalog } })[queryKey[0]] ?? { isSuccess: true, data: [] };
       },
       useInfiniteQuery: (options) => { queryKey = options.queryKey; queryEnabled = options.enabled !== false; return page; },
       useQueryClient: () => cache,
       useMutation: (callbacks) => ({ mutate: (variables) => {
-        callbacks.onMutate();
+        callbacks.onMutate(variables);
         Object.assign(request, { variables, callbacks });
       } }),
     },
+    'expo-crypto': { randomUUID: () => 'category-check-id' },
     '@mintea/core': { ...core, hydrateTransactions: (rows) => rows, fetchTransaction: (_client, id, signal) => fetchReceipt(id, signal) },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
-    '../../lib/auth': { useAuth: () => ({ session: { user: { id: viewer.id } }, sessionScope }) },
+    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: viewer.id } }, sessionScope }) },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, ...access, monitor }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => {
@@ -187,9 +202,10 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     },
   };
   const exports = {};
-  new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)((path) => modules[path] ??
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', outputText)((path) => modules[path] ??
     (path.startsWith('../../components/') ? new Proxy({}, { get: (_, name) => name }) : require(path)), exports,
-  (callback) => { timers.set(++timerId, callback); return timerId; }, (id) => timers.delete(id));
+  (callback) => { timers.set(++timerId, callback); return timerId; }, (id) => timers.delete(id),
+  (callback) => { frames.set(++frameId, callback); return frameId; }, (id) => frames.delete(id), document);
   return {
     render({ flushEffects = true } = {}) {
       index = 0;
@@ -210,6 +226,10 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
       timers.clear();
       pending.forEach((callback) => callback());
     },
+    paint() {
+      for (const [id, callback] of [...frames]) { frames.delete(id); callback(); }
+    },
+    nativeFocus,
     find(predicate) { return [...elements(tree)].find(predicate); },
     action(label) { return this.find(({ props }) => props.accessibilityLabel === label || props.label === label); },
     list() { return this.find(({ type }) => type === 'SectionList'); },
@@ -246,11 +266,14 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     queryEnabled() { return queryEnabled; },
     page,
     request,
+    rpcCalls,
+    setRpcResult(result) { rpcResult = result; },
     opened,
     openDetails,
     reads,
     accountCatalog,
     merchantCatalog,
+    categoryCatalog,
     profile,
   };
 }
@@ -1779,7 +1802,7 @@ test('bulk review in filtered Assigned to me marks only the explicitly selected,
   }
 });
 
-test('bulk categorization describes the selected originals before applying a transfer category', () => {
+test('bulk categorization describes the impact and restores categories through the Activity Undo receipt', async () => {
   const screen = activityScreen({ platform: 'ios', wide: false, effects: true });
   const debit = { ...transaction, id: 'debit', is_hidden: false };
   const credit = { ...debit, id: 'credit', amount_cents: 175, currency: 'CAD' };
@@ -1799,13 +1822,363 @@ test('bulk categorization describes the selected originals before applying a tra
   const picker = screen.find(({ type, props }) => type === 'CategoryPicker' && props.visible).props;
   assert.equal(picker.impact.moneyIn, true);
   assert.equal(picker.impact.moneyOut, true);
-  const category = { id: 'transfer-category', system_key: null };
+  const category = screen.categoryCatalog.data[0].categories[0];
+  assert.match(picker.description, /2 eligible. 1 skipped/);
   assert.match(categoryImpact.categoryImpact(category, 'expense', picker.impact), /Budget only counts USD activity/);
   assert.match(categoryImpact.categoryImpact(category, 'transfer', picker.impact), /Excluded from Reports and Budget/);
   assert.equal(screen.request.variables, null);
   picker.onSelect(category);
   assert.equal(screen.request.variables.operation.action, 'categorize');
   assert.equal(screen.request.variables.operation.referenceId, category.id);
+  const result = { changed: [{ id: debit.id, updated_at: 'receipt-revision' }], stale: 0, unsupported: 0, unchanged: 1 };
+  screen.setRpcResult({ ...result, undo_id: 'category-receipt' });
+  const applied = await screen.request.callbacks.mutationFn(screen.request.variables);
+  assert.deepEqual(screen.rpcCalls[0], { name: 'apply_reviewed_ledger_categories', args: {
+    p_request_id: 'category-check-id', p_expected_hidden: false,
+    p_choice: { ...category, group_name: 'Expenses', group_type: 'expense' },
+    p_rows: [debit, credit].map(({ id, updated_at }) => ({ id, updated_at })),
+  } });
+  await screen.request.callbacks.onSuccess(applied, screen.request.variables);
+  screen.request.callbacks.onSettled();
+  screen.render();
+  const receipt = {};
+  screen.find(({ type, props }) => type === 'Text' && renderedText(props.children).startsWith('Categorized 1')).props.ref.current = receipt;
+  screen.paint();
+  assert.deepEqual(screen.nativeFocus, [{ control: receipt, event: 'focus' }]);
+  assert.ok(screen.action('Undo'));
+  screen.action('Undo').props.onPress();
+  screen.setRpcResult({ ...result, unsupported: 0, unchanged: 0 });
+  const undone = await screen.request.callbacks.mutationFn(screen.request.variables);
+  assert.deepEqual(screen.rpcCalls[1], { name: 'undo_ledger_bulk_change', args: { p_undo_id: 'category-receipt' } });
+  await screen.request.callbacks.onSuccess(undone, screen.request.variables);
+  screen.request.callbacks.onSettled();
+  screen.render();
+  assert.equal(screen.action('Undo'), undefined);
+  const notice = {};
+  screen.find(({ props }) => props.children === 'Undid the change on 1 transaction.').props.ref.current = notice;
+  screen.paint();
+  assert.deepEqual(screen.nativeFocus.at(-1), { control: notice, event: 'focus' });
+});
+
+function bulkFocusScreen(wide) {
+  class Control {
+    ownerDocument = document;
+    isConnected = true;
+    getClientRects() { return [true]; }
+    closest(selector) { return this.dialog && selector === '[aria-modal="true"]' ? dialog : null; }
+    focus() { document.activeElement = this; }
+    scrollIntoView() {}
+  }
+  const document = {
+    body: {}, visibilityState: 'visible', dialogOpen: false,
+    defaultView: { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) },
+    querySelectorAll: () => document.dialogOpen ? [dialog] : [],
+  };
+  const dialog = new Control();
+  dialog.contains = (node) => node.dialog;
+  document.activeElement = document.body;
+  const params = {};
+  const screen = activityScreen({ wide, width: wide ? 1100 : 390, effects: true, document, params });
+  screen.page.data.pages[0].transactions = [{ ...transaction, is_hidden: false }];
+  const chooser = () => screen.find(({ type, props }) => type === 'CategoryPicker' && props.visible)?.props;
+  const openCategory = () => {
+    for (const label of ['Actions', 'Categorize']) {
+      screen.action(label).props.onPress();
+      screen.render();
+    }
+    return chooser();
+  };
+  const bindText = (test) => {
+    const node = new Control();
+    screen.find(({ type, props }) => type === 'Text' && props.ref && test.test(renderedText(props.children))).props.ref.current = node;
+    return node;
+  };
+  screen.render();
+  for (const label of ['Select transactions', 'Select loaded']) {
+    screen.action(label).props.onPress();
+    screen.render();
+  }
+  return { screen, document, Control, bindText, openCategory, chooser, params };
+}
+
+test('keyboard categorization makes the receipt reachable and a stale Undo focuses its error', async () => {
+  for (const wide of [false, true]) {
+    const { screen, document, Control, bindText, openCategory } = bulkFocusScreen(wide);
+    const picker = openCategory();
+    const choice = new Control();
+    choice.dialog = true;
+    choice.focus();
+    document.dialogOpen = true;
+    picker.onSelect(screen.categoryCatalog.data[0].categories[0]);
+    picker.onClose();
+    const result = { changed: [{ id: transaction.id, updated_at: 'new' }], stale: 0, unsupported: 0, unchanged: 0, undo_id: 'receipt' };
+    await screen.request.callbacks.onSuccess(result, screen.request.variables);
+    screen.request.callbacks.onSettled();
+    screen.render();
+    const receipt = bindText(/^Categorized 1 transaction/);
+    screen.paint();
+    assert.equal(document.activeElement, choice, 'wait until focus can leave the closing dialog');
+    document.dialogOpen = false;
+    choice.isConnected = false;
+    document.activeElement = document.body;
+    screen.paint();
+    assert.equal(document.activeElement, receipt);
+
+    const undo = new Control();
+    undo.focus();
+    screen.action('Undo').props.onPress();
+    screen.request.callbacks.onError(Object.assign(new Error('Changed'), { code: '40001' }), screen.request.variables);
+    screen.request.callbacks.onSettled();
+    screen.render();
+    const error = bindText(/^This change can no longer be undone/);
+    screen.paint();
+    assert.equal(document.activeElement, error);
+    assert.equal(screen.action('Undo'), undefined);
+  }
+});
+
+test('category dismissal returns focus only for the current picker and leaves later focus alone', () => {
+  const { screen, document, Control, bindText, openCategory, chooser } = bulkFocusScreen(true);
+  const picker = openCategory();
+  const action = new Control();
+  screen.action('Actions').props.ref.current = action;
+  picker.onClose();
+  screen.render();
+  screen.paint();
+  assert.equal(document.activeElement, action);
+
+  const next = openCategory();
+  picker.onClose();
+  screen.render();
+  assert.ok(chooser());
+  const search = new Control();
+  search.focus();
+  screen.page.data.pages = [{ ...screen.page.data.pages[0] }];
+  screen.render();
+  screen.render();
+  bindText(/^The ledger changed/);
+  screen.paint();
+  assert.equal(document.activeElement, search);
+  next.onClose();
+  assert.equal(screen.request.variables, null);
+});
+
+test('keyboard categorization failure focuses the update error when the selection closes', () => {
+  const { screen, document, Control, bindText, openCategory } = bulkFocusScreen(true);
+  const choice = new Control();
+  const picker = openCategory();
+  choice.focus();
+  picker.onSelect(screen.categoryCatalog.data[0].categories[0]);
+  screen.request.callbacks.onError(Object.assign(new Error('Changed'), { code: '40001' }), screen.request.variables);
+  screen.request.callbacks.onSettled();
+  screen.render();
+  const error = bindText(/^The selection changed/);
+  screen.paint();
+  assert.equal(document.activeElement, error);
+  assert.ok(screen.action('Refresh'));
+});
+
+test('checking an interrupted category update retrieves Undo without sending another write', async () => {
+  const { screen, openCategory } = bulkFocusScreen(false);
+  const picker = openCategory();
+  const choice = screen.categoryCatalog.data[0].categories[0];
+  assert.equal(picker.onSelect({ ...choice, name: 'Outdated label' }), false);
+  assert.equal(screen.request.variables, null);
+  picker.onSelect(choice);
+  const mutation = screen.request.callbacks;
+  const request = screen.request.variables;
+  screen.setRpcResult(undefined);
+  await assert.rejects(mutation.mutationFn(request));
+  mutation.onError(new Error('Unexpected network error'), request);
+  mutation.onSettled();
+  screen.render();
+  assert.equal(screen.action('Undo'), undefined);
+  const check = screen.action('Check update').props;
+  check.onPress();
+  check.onPress();
+  const recovery = screen.request.variables;
+  assert.equal(recovery.kind, 'check');
+  const result = { changed: [{ id: 'entry', updated_at: 'after' }], stale: 0, unsupported: 0, unchanged: 0, undo_id: 'recovered' };
+  screen.setRpcResult(result);
+  const recovered = await screen.request.callbacks.mutationFn(recovery);
+  assert.deepEqual(screen.rpcCalls.map(({ name }) => name), ['apply_reviewed_ledger_categories', 'check_ledger_category_update']);
+  assert.deepEqual(screen.rpcCalls[1].args, { p_request_id: 'category-check-id' });
+  await screen.request.callbacks.onSuccess(recovered, recovery);
+  screen.request.callbacks.onSettled();
+  screen.render();
+  assert.equal(screen.action('Check update'), undefined);
+  check.onPress();
+  assert.equal(screen.request.variables, recovery, 'a retired check cannot run after authoritative success');
+  screen.action('Undo').props.onPress();
+  assert.equal(screen.request.variables.undoId, 'recovered');
+});
+
+test('same-reader saved searches and linked filters keep the unconfirmed category update', async () => {
+  const { screen, openCategory, params } = bulkFocusScreen(false);
+  openCategory().onSelect(screen.categoryCatalog.data[0].categories[0]);
+  const applied = screen.request.variables;
+  screen.request.callbacks.onError(new Error('Response lost'), applied);
+  screen.request.callbacks.onSettled();
+  screen.render();
+  assert.ok(screen.action('Check update'));
+
+  const saved = screen.find(({ type }) => type === 'ActivitySavedSearches');
+  saved.props.onOpen({ id: 'saved', revision: day, name: 'Review coffee' },
+    core.readActivitySearchSettings({ ...saved.props.draft, scope: 'review', query: 'coffee' }));
+  screen.render();
+  assert.equal(screen.filters().search, 'coffee');
+  assert.ok(screen.action('Check update'), 'applying a saved search still lets the reader check the earlier write');
+
+  Object.assign(params, { accountId, resetFilters: '1' });
+  screen.render();
+  screen.render();
+  assert.equal(screen.filters().search, undefined);
+  assert.deepEqual(screen.filters().accountIds, [accountId]);
+  screen.action('Check update').props.onPress();
+  const { callbacks, variables } = screen.request;
+  const result = { changed: [{ id: 'row', updated_at: 'after' }], stale: 0, unsupported: 0, unchanged: 0, undo_id: 'recovered' };
+  screen.setRpcResult(result);
+  await callbacks.onSuccess(await callbacks.mutationFn(variables), variables);
+  callbacks.onSettled();
+  screen.render();
+  assert.deepEqual(screen.rpcCalls, [{ name: 'check_ledger_category_update', args: { p_request_id: 'category-check-id' } }]);
+  assert.equal(screen.action('Check update'), undefined);
+  assert.ok(screen.action('Undo'));
+});
+
+test('unconfirmed category edits can be checked again after transport errors and stop on a stale receipt', () => {
+  const { screen, openCategory } = bulkFocusScreen(true);
+  openCategory().onSelect(screen.categoryCatalog.data[0].categories[0]);
+  let oldCheck;
+  for (const code of ['', '', '40001']) {
+    const pending = screen.request.variables;
+    screen.request.callbacks.onError(Object.assign(new Error('Error'), { code }), pending);
+    screen.request.callbacks.onSettled();
+    oldCheck?.();
+    assert.equal(screen.request.variables, pending, 'only the latest confirmation notice can run a check');
+    screen.render();
+    if (code) break;
+    oldCheck = screen.action('Check update').props.onPress;
+    oldCheck();
+    assert.equal(screen.request.variables.kind, 'check');
+  }
+  assert.equal(screen.action('Check update'), undefined);
+  assert.ok(screen.action('Refresh'));
+  assert.equal(screen.action('Undo'), undefined);
+});
+
+test('dismissing a category check or changing access retires its old controls', () => {
+  for (const retire of ['dismiss', 'new session', 'permission change']) {
+    const { screen, openCategory } = bulkFocusScreen(false);
+    openCategory().onSelect(screen.categoryCatalog.data[0].categories[0]);
+    const pending = screen.request.variables;
+    screen.request.callbacks.onError(new Error('Response lost'), pending);
+    screen.request.callbacks.onSettled();
+    screen.render();
+
+    const check = screen.action('Check update').props.onPress;
+    if (retire === 'dismiss') screen.action('Dismiss transaction update').props.onPress();
+    else if (retire === 'new session') {
+      screen.changeSession();
+      screen.render();
+    } else screen.setAccess({ revision: 1 });
+
+    check();
+    assert.equal(screen.request.variables, pending, retire);
+    screen.render();
+    assert.equal(screen.action('Check update'), undefined, retire);
+    assert.equal(screen.action('Dismiss transaction update'), undefined, retire);
+  }
+});
+
+test('a late category result cannot show an Undo or a check in a replacement sign-in', async () => {
+  for (const sameReader of [true, false]) {
+    for (const delivered of ['success', 'error']) {
+      const { screen, openCategory } = bulkFocusScreen(false);
+      const picker = openCategory();
+      picker.onSelect(screen.categoryCatalog.data[0].categories[0]);
+      const { callbacks, variables } = screen.request;
+      const result = { changed: [{ id: 'entry', updated_at: 'after' }], stale: 0, unsupported: 0, unchanged: 0, undo_id: 'old-receipt' };
+      screen.setRpcResult(result);
+      await callbacks.mutationFn(variables);
+
+      screen.changeSession();
+      if (!sameReader) screen.setViewer('other-reader', 'other-household');
+      screen.render();
+      assert.throws(() => callbacks.mutationFn(variables), /active ledger changed/);
+      if (delivered === 'success') await callbacks.onSuccess(result, variables);
+      else callbacks.onError(new Error('Response lost'), variables);
+      callbacks.onSettled();
+      screen.render();
+
+      assert.equal(screen.action('Undo'), undefined);
+      assert.equal(screen.action('Check update'), undefined);
+      assert.equal(picker.onSelect(screen.categoryCatalog.data[0].categories[0]), false);
+      assert.equal(screen.rpcCalls.length, 1);
+    }
+  }
+});
+
+test('an old Undo callback cannot act after the same reader signs in again', async () => {
+  const { screen, openCategory } = bulkFocusScreen(false);
+  openCategory().onSelect(screen.categoryCatalog.data[0].categories[0]);
+  const { callbacks, variables } = screen.request;
+  await callbacks.onSuccess({ changed: [{ id: 'entry', updated_at: 'after' }],
+    stale: 0, unsupported: 0, unchanged: 0, undo_id: 'old-receipt' }, variables);
+  callbacks.onSettled();
+  screen.render();
+  const undo = screen.action('Undo').props.onPress;
+  screen.changeSession();
+  screen.render();
+  assert.equal(screen.action('Undo'), undefined);
+  undo();
+  assert.equal(screen.request.variables, variables);
+});
+
+test('a permission revision hides a category receipt before a pending result can restore it', async () => {
+  const { screen, openCategory } = bulkFocusScreen(false);
+  openCategory().onSelect(screen.categoryCatalog.data[0].categories[0]);
+  const { callbacks, variables } = screen.request;
+  screen.setAccess({ revision: 1 });
+  assert.throws(() => callbacks.mutationFn(variables), /active ledger changed/);
+  await callbacks.onSuccess({ changed: [{ id: 'entry', updated_at: 'after' }],
+    stale: 0, unsupported: 0, unchanged: 0, undo_id: 'old-receipt' }, variables);
+  callbacks.onSettled();
+  screen.render();
+  assert.equal(screen.action('Undo'), undefined);
+  assert.equal(screen.rpcCalls.length, 0);
+});
+
+test('bulk category selection rejects a stale category group at the point of use', () => {
+  const { screen, openCategory } = bulkFocusScreen(false);
+  const oldPicker = openCategory();
+  const previous = screen.categoryCatalog.data[0];
+  const category = previous.categories[0];
+  screen.categoryCatalog.data = [{ ...previous, type: 'transfer' }];
+  screen.render();
+  assert.equal(oldPicker.onSelect(category), false);
+  assert.equal(screen.request.variables, null);
+  screen.find(({ type, props }) => type === 'CategoryPicker' && props.visible).props.onSelect(category);
+  assert.equal(screen.request.variables.operation.categoryReview.choice.group_type, 'transfer');
+});
+
+test('matched transfers and split originals do not open an empty category picker', () => {
+  const screen = activityScreen({ wide: false });
+  screen.page.data.pages[0].transactions = [
+    { ...transaction, id: 'transfer', is_hidden: false, transfer_pair_id: 'matched' },
+    { ...transaction, id: 'split', is_hidden: false, has_splits: true },
+  ];
+  screen.render();
+  for (const label of ['Select transactions', 'Select loaded', 'Actions']) {
+    screen.action(label).props.onPress();
+    screen.render();
+  }
+  const categorize = screen.action('Categorize').props;
+  assert.equal(categorize.disabled, true);
+  categorize.onPress();
+  screen.render();
+  assert.equal(screen.find(({ type }) => type === 'CategoryPicker').props.visible, false);
+  assert.equal(screen.request.variables, null);
 });
 
 test('daily totals never combine currencies, posting states, or unfinished pages', () => {

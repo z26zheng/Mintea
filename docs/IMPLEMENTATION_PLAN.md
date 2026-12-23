@@ -73,7 +73,7 @@ archive previews. The previous ledger function retains its original grants.
 An older client must require an update to open a currency-specific search.
 [Amount lookup](roadmap/P1-smart-transactions.md#search-and-review)
 
-The release gate requires schema contract `20261223013000` and the matching
+The release gate requires schema contract `20261223022000` and the matching
 published Edge revision. The populated isolated run reached 216 migrations. Hosted
 verification, provider connections and signed store review remain pending.
 [Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)

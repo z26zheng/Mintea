@@ -60,6 +60,14 @@ export type LedgerBulkOperation = {
   rows: (LedgerRevision & { restore_review_overridden?: boolean })[];
   expectedHidden: boolean;
   referenceId?: string;
+  categoryReview?: {
+    requestId: string;
+    skipped: number;
+    choice: {
+      id: string; name: string; system_key: string | null; exclude_from_budget: boolean;
+      group_id: string; group_name: string; group_type: 'income' | 'expense' | 'transfer';
+    };
+  };
 };
 
 export type LedgerBulkResult = {

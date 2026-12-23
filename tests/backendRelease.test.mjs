@@ -47,7 +47,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     '20261222140000@' + revision, '20261222142000@' + revision, '20261222144000@' + revision,
     '20261222146000@' + revision, '20261222150000@' + revision, '20261222151000@' + revision,
     '20261222152000@' + revision, '20261222153000@' + revision, '20261222154000@' + revision, '20261222155000@' + revision,
-    '20261222160000@' + revision, '20261222161000@' + revision,
+    '20261222160000@' + revision, '20261222161000@' + revision, '20261223013000@' + revision,
     release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
@@ -264,6 +264,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       if (step === '20261223013000') {
         assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step }]);
         await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
         return;
       }
       if (step === '20261223014000' || step === '20261223015000') {
@@ -326,7 +327,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= '20261222161000' ? '20261222161000'
+        const expected = step >= '20261223013000' ? '20261223013000'
+          : step >= '20261222161000' ? '20261222161000'
           : step >= '20261222160000' ? '20261222160000'
           : step >= '20261222155000' ? '20261222155000'
           : step >= '20261222154000' ? '20261222154000'

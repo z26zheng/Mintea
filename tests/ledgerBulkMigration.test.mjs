@@ -9,8 +9,8 @@ const migrations = new URL('../supabase/migrations/', import.meta.url);
 const owner = '35000000-0000-4000-8000-000000000001';
 const outsider = '35000000-0000-4000-8000-000000000002';
 
-async function asUser(db, userId, callback) {
-  await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ sub: userId, aal: 'aal1' })]);
+async function asUser(db, userId, callback, sessionId) {
+  await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ sub: userId, aal: 'aal1', session_id: sessionId })]);
   await db.exec('set role authenticated');
   try {
     return await callback();
@@ -446,6 +446,207 @@ test('reviewed bulk undo restores tag automation and Family review assignment st
     await db.query("insert into auth.mfa_factors values ($1, 'verified')", [owner]);
     await assert.rejects(apply('review', [fresh]), { code: '42501' });
     await assert.rejects(undo(alteredAfterReview.undo_id), { code: '42501' });
+  } finally {
+    await db.close();
+  }
+});
+
+test('reversible bulk categories restore the exact prior choices and reject a conflicted batch atomically', async () => {
+  const db = new PGlite();
+  try {
+    await initializeLedger(db);
+    const first = async (sql, params = []) => (await db.query(sql, params)).rows[0];
+    const { household_id: household } = await first('select household_id from profiles where id = $1', [owner]);
+    const { household_id: otherHousehold } = await first('select household_id from profiles where id = $1', [outsider]);
+    const foreignCategory = (await first('select id from categories where household_id = $1 limit 1', [otherHousehold])).id;
+    const { id: account } = await first(`
+      insert into accounts (household_id, owner_user_id, name, type, visibility)
+      values ($1,$2,'Shared checking','depository','family') returning id
+    `, [household, owner]);
+    const { id: privateAccount } = await first(`
+      insert into accounts (household_id, owner_user_id, name, type, visibility)
+      values ($1,$2,'Private checking','depository','private') returning id
+    `, [household, owner]);
+    const { id: cadAccount } = await first(`
+      insert into accounts (household_id, owner_user_id, name, type, visibility, currency)
+      values ($1,$2,'Shared CAD checking','depository','family','CAD') returning id
+    `, [household, owner]);
+    const { id: group } = await first("select id from category_groups where household_id = $1 and type = 'expense' limit 1", [household]);
+    const { id: priorCategory } = await first(
+      "insert into categories (household_id, group_id, name) values ($1,$2,'Prior category') returning id", [household, group]);
+    const { id: category } = await first(
+      "insert into categories (household_id, group_id, name) values ($1,$2,'Batch category') returning id", [household, group]);
+    const { token } = await asUser(db, owner, () => first("select token from create_family_invitation('other@example.test')"));
+    await asUser(db, outsider, () => db.query('select * from accept_family_invitation($1)', [token]));
+
+    async function record(description, { accountId = account, categoryId = null, override = false, parent = null, currency = 'USD' } = {}) {
+      return (await first(`
+        insert into transactions (household_id,account_id,date,amount_cents,description,category_id,category_overridden,needs_review,parent_id,currency)
+        values ($1,$2,'2026-12-17',-100,$3,$4,$5,true,$6,$7) returning id
+      `, [household, accountId, description, categoryId, override, parent, currency])).id;
+    }
+    const automatic = await record('Automatically categorized', { categoryId: priorCategory });
+    const uncategorized = await record('Explicitly uncategorized', { accountId: cadAccount, currency: 'CAD', override: true });
+    const unchanged = await record('Already matches', { categoryId: category });
+    const original = await record('Split original');
+    const allocation = await record('Unselected child', { parent: original, categoryId: category });
+    const privateEntry = await record('Private activity', { accountId: privateAccount });
+    const legacy = await record('Legacy client');
+    const revisions = async (ids) => (await db.query(
+      'select id, updated_at::text from transactions where id = any($1) order by id', [ids],
+    )).rows;
+    const entries = async (ids) => (await db.query(`
+      select id, updated_at::text, category_id, category_overridden, needs_review, review_overridden, currency, amount_cents
+      from transactions where id = any($1) order by id
+    `, [ids])).rows;
+    const choice = async (target) => (await first(`
+      select c.id, c.name, c.system_key, c.exclude_from_budget, c.group_id, g.name as group_name, g.type as group_type
+      from categories c join category_groups g on g.id = c.group_id where c.id = $1`, [target])) ?? { id: target };
+    const apply = async (selection, viewer = owner, target = category, requestId = crypto.randomUUID(), sessionId) => {
+      const reviewed = typeof target === 'string' ? await choice(target) : target;
+      return asUser(db, viewer, async () => (await first(
+        'select apply_reviewed_ledger_categories($1,false,$2,$3) as result',
+        [JSON.stringify(selection), JSON.stringify(reviewed), requestId],
+      )).result, sessionId);
+    };
+    const check = (id, viewer = owner, sessionId) => asUser(db, viewer, async () => (await first(
+      'select check_ledger_category_update($1) as result', [id],
+    )).result, sessionId);
+    const undo = (id, viewer = owner, sessionId) => asUser(db, viewer, async () => (await first(
+      'select undo_ledger_bulk_change($1) as result', [id],
+    )).result, sessionId);
+    const assignment = async () => await first(
+      'select * from family_transaction_review_assignments where transaction_id = $1', [automatic]);
+    const attribution = async () => await first(
+      'select * from family_transaction_attributions where transaction_id = $1', [automatic]);
+
+    await db.query(`
+      insert into family_transaction_review_assignments (transaction_id,household_id,account_id,reviewer_user_id)
+      values ($1,$2,$3,$4)
+    `, [automatic, household, account, outsider]);
+    await db.query(`
+      insert into family_transaction_attributions (transaction_id,household_id,account_id,member_user_id)
+      values ($1,$2,$3,$4)
+    `, [automatic, household, account, outsider]);
+    const previousAssignment = await assignment();
+    const previousAttribution = await attribution();
+    const changedIds = [automatic, uncategorized];
+    const unaffected = [unchanged, original, allocation, privateEntry];
+    const previous = await entries(changedIds);
+    const untouched = await entries(unaffected);
+    const input = (await revisions([...changedIds, unchanged, original])).map((row) => ({
+      ...row, category_id: category, category_overridden: false, restore_review_overridden: true,
+    }));
+
+    const request = crypto.randomUUID();
+    const originalSession = crypto.randomUUID();
+    const replacementSession = crypto.randomUUID();
+    await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$3,'aal1'),($2,$3,'aal1')",
+      [originalSession, replacementSession, owner]);
+    const picked = await choice(category);
+    await assert.rejects(check(request), { code: '40001' });
+    for (const changed of [{ group_type: 'income' }, { name: 'Before the edit' }, { group_name: 'Stale group' },
+      { system_key: 'uncategorized' }]) {
+      await assert.rejects(apply(input, owner, { ...picked, ...changed }), { code: '22023' });
+    }
+    await db.query('update categories set exclude_from_budget = not exclude_from_budget where id = $1', [category]);
+    await assert.rejects(apply(input, owner, picked), { code: '22023' });
+    await db.query('update categories set exclude_from_budget = not exclude_from_budget where id = $1', [category]);
+    assert.deepEqual(await entries(changedIds), previous);
+    const applied = await apply(input, owner, picked, request, originalSession);
+    const afterApply = await entries(changedIds);
+    assert.deepEqual(await check(request), applied);
+    assert.deepEqual(await check(request, owner, replacementSession), applied);
+    assert.deepEqual(await check(request), applied);
+    await assert.rejects(check(request, outsider), { code: '40001' });
+    await assert.rejects(check(crypto.randomUUID()), { code: '40001' });
+    assert.deepEqual(await entries(changedIds), afterApply);
+    assert.ok(applied.undo_id);
+    assert.deepEqual(applied.changed.map(({ id }) => id), [...changedIds].sort());
+    assert.deepEqual({ stale: applied.stale, unsupported: applied.unsupported, unchanged: applied.unchanged },
+      { stale: 0, unsupported: 1, unchanged: 1 });
+    assert.deepEqual((await entries(changedIds)).map(({ updated_at, ...entry }) => entry), previous.map(({ updated_at, ...entry }) =>
+      ({ ...entry, category_id: category, category_overridden: true })));
+    assert.deepEqual(await entries(unaffected), untouched);
+    assert.deepEqual(await assignment(), previousAssignment);
+    assert.deepEqual(await attribution(), previousAttribution);
+    await assert.rejects(undo(applied.undo_id, outsider), { code: '40001' });
+    await assert.rejects(apply(input), { code: '40001' });
+    assert.deepEqual(await apply(await revisions(changedIds)), { changed: [], stale: 0, unsupported: 0, unchanged: 2 });
+
+    const restored = await undo(applied.undo_id, owner, replacementSession);
+    await assert.rejects(check(request), { code: '40001' });
+    assert.deepEqual(restored.changed.map(({ id }) => id), [...changedIds].sort());
+    for (const { id, updated_at } of restored.changed) {
+      assert.equal((await first('select updated_at = $2::timestamptz as current from transactions where id = $1', [id, updated_at])).current, true);
+    }
+    assert.deepEqual((await entries(changedIds)).map(({ updated_at, ...entry }) => entry),
+      previous.map(({ updated_at, ...entry }) => entry));
+    assert.deepEqual(await assignment(), previousAssignment);
+    assert.deepEqual(await attribution(), previousAttribution);
+    assert.deepEqual(await entries(unaffected), untouched);
+    const afterUndo = await entries(changedIds);
+    assert.deepEqual(await undo(applied.undo_id), restored);
+    assert.deepEqual(await entries(changedIds), afterUndo);
+
+    const staleInput = await revisions(changedIds);
+    await db.query("update transactions set notes = 'Later change' where id = $1", [uncategorized]);
+    const beforeConflict = await entries(changedIds);
+    assert.deepEqual(await undo(applied.undo_id), restored);
+    assert.deepEqual(await entries(changedIds), beforeConflict);
+    await assert.rejects(apply(staleInput), { code: '40001' });
+    await assert.rejects(apply(await revisions([automatic, privateEntry]), outsider), { code: '40001' });
+    await assert.rejects(apply(await revisions(changedIds), owner, foreignCategory), { code: '22023' });
+    assert.deepEqual(await entries(changedIds), beforeConflict);
+    assert.deepEqual(await entries([privateEntry]), untouched.filter(({ id }) => id === privateEntry));
+
+    const conflictRequest = crypto.randomUUID();
+    const conflicted = await apply(await revisions(changedIds), owner, category, conflictRequest);
+    await db.query("update transactions set notes = 'Later manual edit' where id = $1", [uncategorized]);
+    const afterManualEdit = await entries(changedIds);
+    await assert.rejects(check(conflictRequest), { code: '40001' });
+    await assert.rejects(undo(conflicted.undo_id), { code: '40001' });
+    assert.deepEqual(await entries(changedIds), afterManualEdit);
+
+    await db.query('update transactions set category_id = $1, category_overridden = false where id = $2', [priorCategory, automatic]);
+    await db.query('update transactions set category_id = null where id = $1', [uncategorized]);
+    const changedCategoryRequest = crypto.randomUUID();
+    const missingCategory = await apply(await revisions(changedIds), owner, category, changedCategoryRequest);
+    await db.query('update categories set exclude_from_budget = not exclude_from_budget where id = $1', [priorCategory]);
+    await assert.rejects(check(changedCategoryRequest), { code: '40001' });
+    await assert.rejects(undo(missingCategory.undo_id), { code: '40001' });
+    await db.query('delete from categories where id = $1', [priorCategory]);
+    const afterRemoval = await entries(changedIds);
+    await assert.rejects(undo(missingCategory.undo_id), { code: '40001' });
+    assert.deepEqual(await entries(changedIds), afterRemoval);
+    await assert.rejects(undo(conflicted.undo_id), { code: '40001' });
+
+    const memberReceipt = await apply(await revisions([legacy]), outsider);
+    await db.query('update household_members set membership_token = gen_random_uuid() where user_id = $1', [outsider]);
+    await assert.rejects(undo(memberReceipt.undo_id, outsider), { code: '40001' });
+    await db.query('update transactions set category_id = null where id = $1', [legacy]);
+    const shareRequest = crypto.randomUUID();
+    const sharedReceipt = await apply(await revisions([legacy]), outsider, category, shareRequest);
+    assert.deepEqual(await check(shareRequest, outsider), sharedReceipt);
+    await asUser(db, owner, () => db.query("update accounts set visibility = 'private' where id = $1", [account]));
+    await assert.rejects(check(shareRequest, outsider), { code: '40001' });
+    await assert.rejects(undo(sharedReceipt.undo_id, outsider), { code: '40001' });
+
+    await db.query('update transactions set category_id = null where id = $1', [legacy]);
+    const legacySelection = await revisions([legacy]);
+    await asUser(db, owner, () => db.query("select apply_ledger_bulk_action('categorize',$1,false,$2)", [
+      JSON.stringify(legacySelection), category,
+    ]));
+    const [legacyResult] = await entries([legacy]);
+    assert.equal(legacyResult.category_id, category);
+    assert.equal(legacyResult.needs_review, false);
+    assert.equal(legacyResult.review_overridden, true);
+    await asUser(db, owner, () => assert.rejects(db.query('select * from ledger_bulk_undos'), { code: '42501' }));
+    await asUser(db, owner, () => assert.rejects(db.query('select undo_ledger_bulk_change_base($1)', [applied.undo_id]), { code: '42501' }));
+    await db.query("insert into auth.mfa_factors values ($1,'verified')", [owner]);
+    await assert.rejects(apply(await revisions(changedIds)), { code: '42501' });
+    await assert.rejects(undo(missingCategory.undo_id), { code: '42501' });
+    await assert.rejects(check(request), { code: '42501' });
   } finally {
     await db.close();
   }

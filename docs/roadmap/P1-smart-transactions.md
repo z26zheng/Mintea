@@ -449,8 +449,32 @@ A newer edit is preserved. Tag Undo follows the tag’s identity through a renam
 If the tag was deleted before Undo, the app reports it as unavailable even
 after a new tag takes the same name. Retrying a completed undo returns its
 recorded result, including after its tag is removed. Apply migration
-`20261221037000` for this retry behavior. Categorization is a separate action
-without this Undo option.
+`20261221037000` for this retry behavior.
+
+### Change categories for selected transactions
+
+Select up to 100 loaded transactions, then choose **Actions → Categorize**.
+The picker shows the eligible count, skips split originals, allocations and
+matched transfers, and explains the category’s effect on Reports and Budget.
+Choosing a category updates eligible rows whose category differs. Amounts,
+currencies, review status and Family assignments stay intact. If an eligible
+row or the reviewed category changes before saving, refresh and review the
+selection again.
+
+**Undo** restores each changed row’s original category and override setting.
+A newer reversible batch, a changed row, a changed original category, or
+withdrawn access can make the entire Undo unavailable. Retrying a completed
+Undo returns its recorded result without changing the rows again. After an
+interrupted save, **Check update** checks the current receipt without
+resending the edit. An unavailable check can mean there is no current
+receipt. Refresh the ledger before making another edit.
+
+Apply migration `20261223022000` before publishing these controls. The new
+category action preserves review status. The older categorization endpoint
+continues to mark changed entries reviewed. Activity clears bulk selections
+and confirmations when the sign-in or ledger access changes. The API can
+still check a known request or accept a known Undo receipt after the original
+editor signs in again with the same household membership and account access.
 
 A paused first read offers a reconnect state. While Activity reports that
 it is offline, bulk actions stay unavailable. Do not replay a pending

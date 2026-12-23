@@ -1692,6 +1692,14 @@ export type Database = {
         Returns: TransactionRow[];
       };
       apply_reversible_ledger_bulk_action: Database['public']['Functions']['apply_ledger_bulk_action'];
+      apply_reviewed_ledger_categories: {
+        Args: { p_rows: Json; p_expected_hidden: boolean; p_choice: Json; p_request_id: string };
+        Returns: import('../domain/transactionList').LedgerBulkResult;
+      };
+      check_ledger_category_update: {
+        Args: { p_request_id: string };
+        Returns: import('../domain/transactionList').LedgerBulkResult;
+      };
       undo_ledger_bulk_change: {
         Args: { p_undo_id: string };
         Returns: import('../domain/transactionList').LedgerBulkResult;
