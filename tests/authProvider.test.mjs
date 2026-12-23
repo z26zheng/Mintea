@@ -348,9 +348,6 @@ test('a hung assurance check after password sign-in times out closed and retries
   await tick();
   assert.equal(view.render().mfaStatus, 'required');
   assert.equal(view.render().queryViewer, null);
-  failed.resumeVerification();
-  assert.equal(view.render().mfaStatus, 'required');
-  assert.equal(reads, 2);
 });
 
 test('canceling a hung assurance check leaves the late result unable to open an old or replacement household', async (t) => {
@@ -463,6 +460,9 @@ test('resuming after a failed security-check exit needs a new assurance result f
   await tick();
   assert.equal(view.render().mfaStatus, 'required');
   assert.equal(view.render().queryViewer, null);
+  failed.resumeVerification();
+  assert.equal(view.render().mfaStatus, 'required');
+  assert.equal(reads, 2);
 });
 
 test('a blocked sign-out and its late failure cannot pause a replacement session', async () => {
