@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { addEventListener } from 'expo-linking';
 import { useRouter } from 'expo-router';
+import { Platform } from 'react-native';
 
 import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks } from '../../../components/auth/AuthFrame';
 import { useAuth } from '../../../lib/auth';
-import type { SignInEmailStatus } from '../../../lib/signInEmailChange';
+import { isNativeEmailChangePath, type SignInEmailStatus } from '../../../lib/signInEmailChange';
 
 export default function EmailChangeReturn() {
   const { session, sessionScope, canChangeSignInEmail, checkSignInEmail } = useAuth();
@@ -13,12 +15,26 @@ export default function EmailChangeReturn() {
   useEffect(() => {
     if (!canChangeSignInEmail) return;
     let active = true;
-    void checkSignInEmail().then((status) => {
-      if (active) setChecked({ scope: sessionScope, status });
-    }).catch(() => {
-      if (active) setChecked({ scope: sessionScope, status: null });
+    let latest = 0;
+    const check = () => {
+      if (!active) return;
+      const request = ++latest;
+      setChecked(null);
+      const finish = (status: SignInEmailStatus | null) => {
+        if (active && request === latest) setChecked({ scope: sessionScope, status });
+      };
+      void checkSignInEmail().then(finish, () => finish(null));
+    };
+    // Both inbox links open the same native route. A warm return can keep
+    // this screen mounted. Use the URL only to identify the return path.
+    const links = Platform.OS === 'web' ? null : addEventListener('url', ({ url }) => {
+      if (isNativeEmailChangePath(url)) check();
     });
-    return () => { active = false; };
+    check();
+    return () => {
+      active = false;
+      links?.remove();
+    };
   }, [canChangeSignInEmail, checkSignInEmail, sessionScope]);
 
   const result = canChangeSignInEmail && checked?.scope === sessionScope ? checked : null;
