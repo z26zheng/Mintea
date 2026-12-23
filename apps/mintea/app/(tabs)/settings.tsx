@@ -30,6 +30,33 @@ export default function Settings() {
   return queryViewer ? <SettingsWorkspace key={queryViewer} /> : null;
 }
 
+// Android can shrink the app window for the keyboard. Keep the previous
+// layout while typing, but respect the actual split-screen or freeform window.
+function useSettingsHeight(height: number) {
+  const [unobscuredHeight, setUnobscuredHeight] = useState(height);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    let frame: number | undefined;
+    function measure() {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      // Keyboard and dimension events can arrive in the same layout pass.
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        if (!Keyboard.isVisible()) setUnobscuredHeight(Dimensions.get('window').height);
+      });
+    }
+    const resize = Dimensions.addEventListener('change', measure);
+    const hide = Keyboard.addListener('keyboardDidHide', measure);
+    measure();
+    return () => {
+      resize.remove();
+      hide.remove();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, []);
+  return Platform.OS === 'android' ? unobscuredHeight : height;
+}
+
 function SettingsWorkspace() {
   const { section, task } = useLocalSearchParams<{ section?: string; task?: string }>();
   const focused = useIsFocused();
@@ -39,9 +66,7 @@ function SettingsWorkspace() {
   const remember = useRememberRouteModal();
   const { colors } = useTheme();
   const { width, height, fontScale } = useWindowDimensions();
-  // Use screen height on Android so opening the soft keyboard cannot
-  // remount the input or close a confirmation partway through a decision.
-  const layoutHeight = (Platform.OS === 'android' ? Dimensions.get('screen').height : height) / fontScale;
+  const layoutHeight = useSettingsHeight(height) / fontScale;
   const wide = width / fontScale >= 1060 && layoutHeight >= 510;
   const compact = !wide && layoutHeight < 510 && width / fontScale >= 520;
   const scrollHeader = layoutHeight < (compact ? 400 : 510);

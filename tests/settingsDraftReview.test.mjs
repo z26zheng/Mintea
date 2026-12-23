@@ -14,12 +14,14 @@ import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts'
 
 const require = createRequire(import.meta.url);
 
-function load(path, resolve) {
+function load(path, resolve, frames = {}) {
   const { outputText } = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', outputText)(resolve, exports);
+  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)(
+    resolve, exports, frames.request, frames.cancel,
+  );
   return exports;
 }
 
@@ -365,4 +367,81 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   assert.notEqual(Settings().key, workspace.key);
   auth.queryViewer = null;
   assert.equal(Settings(), null);
+});
+
+test('a short Android window scrolls the Settings header, even on a tall display', () => {
+  const window = { width: 640, height: 260, fontScale: 1 };
+  const listeners = new Map();
+  const listen = (name, fn) => {
+    listeners.set(name, fn);
+    return { remove: () => listeners.delete(name) };
+  };
+  const slots = [];
+  let hook = 0;
+  let keyboard = false;
+  let unmount;
+  let nextFrame = 0;
+  const frames = new Map();
+  const flush = () => {
+    for (const run of frames.values()) run();
+    frames.clear();
+  };
+  const native = {
+    Platform: { OS: 'android' }, useWindowDimensions: () => window,
+    Dimensions: { get: (type) => type === 'window' ? window : { width: 1280, height: 800 }, addEventListener: listen },
+    Keyboard: { isVisible: () => keyboard, addListener: listen },
+    ScrollView: ({ children }) => createElement('section', null, children),
+    View: pass, Text: pass, TextInput: () => 'Search settings', Pressable: pass,
+  };
+  const modules = {
+    react: {
+      Fragment, useId: () => 'results', useCallback: (fn) => fn, useRef: (current) => ({ current }),
+      useEffect: (effect, deps) => { if (!deps.length && !unmount) unmount = effect(); },
+      useState: (value) => {
+        const slot = hook++;
+        if (!(slot in slots)) slots[slot] = value;
+        return [slots[slot], (next) => { slots[slot] = next; }];
+      },
+    },
+    'react-native': native, 'react/jsx-runtime': require('react/jsx-runtime'),
+    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ section: 'access' }), useRouter: empty },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@tanstack/react-query': { useIsMutating: () => 0 },
+    '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }) },
+    '../../lib/routeModal': { useRememberRouteModal: empty },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../components/ui': { Screen: pass, Title: pass },
+    '../../components/settings/settingsCatalog': catalog,
+    '../../components/settings/settingsDrafts': drafts,
+    '../../components/settings/AccessSettings': { AccessSettings: () => 'Account controls' },
+  };
+  const { default: Settings } = load('../apps/mintea/app/(tabs)/settings.tsx', (id) => modules[id] ?? {}, {
+    request: (fn) => { frames.set(++nextFrame, fn); return nextFrame; },
+    cancel: (id) => frames.delete(id),
+  });
+  const render = () => { hook = 0; return renderToStaticMarkup(Settings()); };
+  const scrolling = /<section>SettingsSearch settings.*Account controls<\/section>/;
+  const fixed = /SettingsSearch settings.*<section>.*Account controls<\/section>/;
+  assert.match(render(), scrolling);
+  window.height = 740;
+  listeners.get('change')();
+  flush();
+  assert.match(render(), fixed);
+
+  // The resize can precede keyboardDidShow in the same frame.
+  window.height = 250;
+  listeners.get('change')();
+  assert.match(render(), fixed);
+  keyboard = true;
+  flush();
+  assert.match(render(), fixed);
+  keyboard = false;
+  window.height = 320;
+  listeners.get('keyboardDidHide')();
+  flush();
+  assert.match(render(), scrolling);
+  listeners.get('change')();
+  unmount();
+  assert.equal(listeners.size, 0);
+  assert.equal(frames.size, 0);
 });
