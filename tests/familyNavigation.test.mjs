@@ -31,11 +31,12 @@ function familyScreen({ solo = false, fontScale = 1, shared = [] } = {}) {
   const modules = {
     react: { Activity: 'Activity', useEffect() {}, useState, useRef: (current) => useState({ current })[0] },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { ScrollView: 'ScrollView', Text: 'Text', View: 'View', useWindowDimensions: () => ({ width: 390, fontScale }) },
+    'react-native': { Platform: { OS: 'web' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View', useWindowDimensions: () => ({ width: 390, fontScale }) },
     'expo-router': { useRouter: () => ({ push: (...args) => pushed.push(args) }) },
     '@tanstack/react-query': { useMutation: () => ({ mutateAsync: () => assert.fail('navigation must never leave the Family') }), useQueryClient: () => ({}) },
     '@mintea/core': {},
     '../../lib/auth': { useClient: () => ({}) },
+    '../../lib/routeModal': { useRouteModal: () => (...args) => pushed.push(args) },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/useFamilyMoney': { useFamilyAccess: () => access },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => undefined },
@@ -122,6 +123,16 @@ test('an invitation editor stays mounted but hidden while Family access is reche
 
 test('Join a family opens the existing invitation review without including an invitation or changing membership', () => {
   const screen = familyScreen({ solo: true });
-  screen.render()('Button', 'Join a family').onPress();
-  assert.deepEqual(screen.pushed, [['/family/accept']]);
+  const find = screen.render();
+  const heading = find('Text');
+  const opener = {};
+  const fallback = {};
+  heading.ref.current = fallback;
+  assert.equal(heading.tabIndex, -1);
+  find('Button', 'Join a family').onPress({ currentTarget: opener });
+  assert.equal(screen.pushed.length, 1);
+  const [[route, target, resolveFallback]] = screen.pushed;
+  assert.equal(route, '/family/accept');
+  assert.equal(target, opener);
+  assert.equal(resolveFallback(), fallback);
 });

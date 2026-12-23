@@ -563,8 +563,15 @@ async function run() {
     const exited = await untilState(recovered, (state) => !state.session, 'Online sign-out should clear the original reader.');
     check(!primary.shared.has(storageKey), 'Online sign-out should clear the stored credential.');
     check(logoutResponse && (await logoutResponse).ok, 'GoTrue should accept the original device’s revocation request.');
-    const retired = await createDevice().client.auth.refreshSession({ refresh_token: previousSession.refresh_token });
-    check(retired.error && !retired.data.session, 'The local sign-out should revoke the original refresh token.');
+    // Probe GoTrue directly. The app's empty-storage guard would reject even a
+    // successful refresh if a departed user tried to save it into a fresh tab.
+    const probe = makeSdk(base, anonKey, { auth: {
+      autoRefreshToken: false, detectSessionInUrl: false, persistSession: false,
+    } });
+    const retired = await probe.auth.refreshSession({ refresh_token: previousSession.refresh_token });
+    check(retired.error?.status === 400 && !retired.data.session &&
+      ['refresh_token_not_found', 'refresh_token_already_used'].includes(retired.error.code),
+      'GoTrue should reject the original refresh token as revoked.');
     await exited.signIn(first.email, replacementPassword);
     const returning = await untilState(recovered, (state) => state.queryViewer === firstId, 'The reader should be able to sign back in.');
     recovered.setOffline();

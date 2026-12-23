@@ -145,8 +145,8 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
       useWindowDimensions: () => ({ fontScale: 1 }),
     },
-    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup, recordActivity }),
-      useRouter: () => ({ replace: (route) => routes.push(route) }) },
+    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup, recordActivity }) },
+    '../../lib/routeModal': { useReplaceRouteModal: () => (route) => routes.push(route) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
