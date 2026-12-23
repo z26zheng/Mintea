@@ -79,6 +79,7 @@ function onlyRecordingVisibilityChanged(before: string, after: string, viewer: s
 type TransferDraft = {
   accountId: string | null;
   destinationId: string | null;
+  transactionAccount: { id: string | null; suggestedId: string | null };
   sourceCurrency?: string;
   amount: string;
   description: string;

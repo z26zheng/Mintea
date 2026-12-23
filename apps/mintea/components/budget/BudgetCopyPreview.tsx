@@ -376,7 +376,7 @@ export function BudgetCopyPreview({
           }} />
       </>}>
       <Text className={carryText}>
-        Choose shared limits for carry from posted Family activity in USD. Each base stays the same.
+        Carry uses posted Family activity in USD. Shared base limits stay the same.
       </Text>
       {carryNotice ? <ErrorNotice message={carryNotice} /> : null}
       {waiting ? <Skeleton className="h-28" rounded="2xl" /> : null}

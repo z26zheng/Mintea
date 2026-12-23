@@ -822,7 +822,8 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
   ]);
 });
 
-function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility) {
+function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility,
+  { focus, accountRead = {} } = {}) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
@@ -834,6 +835,10 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   const switchWrites = [];
   const opened = [];
   const nativeFocusEvents = [];
+  const entryFrames = new Map();
+  let frameId = 0;
+  const heading = {};
+  let dismissed = 0;
   const blurListeners = new Set();
   let focused = true;
   let settleSwitch;
@@ -846,7 +851,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   const hosts = new Proxy({}, { get: (_, name) => name });
   const viewer = { session: { user: { id: 'viewer' } }, queryViewer: 'viewer' };
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isFetchedAfterMount: true };
-  const roster = { isSuccess: true, isFetchedAfterMount: true };
+  const roster = { isSuccess: true, isFetchedAfterMount: true, ...accountRead };
   const accountLabels = load('lib/useAccountDisambiguation.ts', {
     react: { useMemo: (read) => read() },
     '@tanstack/react-query': { useQuery: () => ({}) },
@@ -878,7 +883,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       AccessibilityInfo: { sendAccessibilityEvent: (...args) => nativeFocusEvents.push(args) },
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'expo-router': {
-      useLocalSearchParams: () => ({ id: 'card' }),
+      useLocalSearchParams: () => ({ id: 'card', focus }),
       useIsFocused: () => focused,
       useRouter: () => ({}),
       useNavigation: () => ({ addListener(event, listener) {
@@ -939,12 +944,15 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     '../../components/PropertyCard': hosts,
     '../../components/settings/DisconnectBank': hosts,
     '../../components/family/FamilyVisibility': hosts,
-    '../../components/useDraftExit': { useDraftExit: (options) => { exit = options; return { confirmReset: (reset) => reset() }; } },
+    '../../components/useDraftExit': { useDraftExit: (options) => {
+      exit = options;
+      return { close: options.dismiss, confirmReset: (reset) => reset() };
+    } },
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed: false }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': accountLabels,
     '../../lib/auth': { useAuth: () => viewer, useClient: () => ({}) },
-    '../../lib/useDismiss': { useDismiss: () => noop },
+    '../../lib/useDismiss': { useDismiss: () => () => { dismissed++; } },
     '../../lib/routeModal': { useRouteModal: () => (href) => opened.push(href) },
     '../../lib/manualAccountEntry': { normalizeOpeningBalance },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -960,7 +968,10 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     });
     modules['../../components/family/FamilyVisibility'] = { AccountVisibilityReview };
   }
-  const { default: Route } = load('app/account/[id].tsx', modules);
+  const { default: Route } = load('app/account/[id].tsx', modules, focus ? {
+    requestAnimationFrame(callback) { entryFrames.set(++frameId, callback); return frameId; },
+    cancelAnimationFrame(id) { entryFrames.delete(id); },
+  } : {});
   function render() {
     position = 0;
     const nodes = [];
@@ -968,17 +979,26 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       if (Array.isArray(node)) return node.forEach(visit);
       if (!node?.props) return;
       if (typeof node.type === 'function') return visit(node.type(node.props));
+      if (focus && node.type === 'ModalHeader' && node.props.titleRef) node.props.titleRef.current = heading;
       nodes.push(node);
       visit(node.props.children);
       visit(node.props.right);
     }
     visit(Route());
     effects.splice(0).forEach((effect) => effect());
-    return (label) => nodes.find(({ type, props }) => [type, props.label, props.accessibilityLabel, props.children].includes(label))?.props;
+    const matching = (label) => ({ type, props }) => [type, props.label, props.accessibilityLabel, props.children].includes(label);
+    const find = (label) => nodes.find(matching(label))?.props;
+    find.order = (label) => nodes.findIndex(matching(label));
+    find.count = (label) => nodes.filter(matching(label)).length;
+    return find;
   }
   render();
   return {
-    render, writes, switchWrites, opened, roster, profile, viewer, nativeFocusEvents, get exit() { return exit; },
+    render, writes, switchWrites, opened, roster, profile, viewer, nativeFocusEvents, heading,
+    get dismissed() { return dismissed; }, get exit() { return exit; },
+    paintEntry() {
+      for (const [id, callback] of entryFrames) { entryFrames.delete(id); callback(); }
+    },
     get visibilityDone() { return visibilityDone; },
     setFocused(next) {
       focused = next;
@@ -1162,6 +1182,50 @@ test('a clean manual cash or card account offers confirmation independently of a
   assert.equal(cardEditor.render()('ConfirmManualBalance').disabled, true);
   assert.equal(manualCardEditor('other-owner', card).render()('ConfirmManualBalance'), undefined);
   assert.equal(manualCardEditor('viewer', { ...card, currency: 'JPY' }).render()('ConfirmManualBalance'), undefined);
+});
+
+test('a manual balance shortcut waits for a fresh read and puts one reviewed balance action first', () => {
+  const cash = { type: 'depository', is_asset: true, current_balance_cents: 271300 };
+  const editor = manualCardEditor('viewer', cash, 'ios', [], undefined, {
+    focus: 'balance', accountRead: { isFetchedAfterMount: false, isFetching: true },
+  });
+  const loading = editor.render();
+  assert.equal(loading('Loading').label, 'Loading account details…');
+  assert.equal(loading('ConfirmManualBalance'), undefined);
+  assert.deepEqual(editor.writes, []);
+
+  Object.assign(editor.roster, { isPaused: true, isFetching: false });
+  const paused = editor.render();
+  assert.match(paused('ErrorNotice').message, /Reconnect to review this balance/);
+  assert.equal(paused('ConfirmManualBalance').disabled, true);
+  assert.equal(paused('Current balance (CAD)').editable, false);
+
+  Object.assign(editor.roster, { isFetchedAfterMount: true, isFetching: false, isPaused: false });
+  const ready = editor.render();
+  assert.equal(ready('ModalHeader').title, 'Update balance');
+  assert.equal(ready.count('ConfirmManualBalance'), 1);
+  assert.ok(ready.order('ConfirmManualBalance') < ready.order('AccountSummary'));
+  assert.equal(ready('ConfirmManualBalance').disabled, false);
+  editor.paintEntry();
+  assert.deepEqual(editor.nativeFocusEvents.at(-1), [editor.heading, 'focus']);
+  ready('ConfirmManualBalance').onDone();
+  assert.equal(editor.dismissed, 1);
+  assert.deepEqual(editor.writes, []);
+
+  ready('Current balance (CAD)').onChangeText('17.50');
+  editor.refreshAccount({ updated_at: 'new-revision', current_balance_cents: 300000 });
+  const stale = editor.render();
+  assert.equal(stale('ConfirmManualBalance').disabled, true);
+  assert.equal(stale('ModalHeader').action.disabled, true);
+  assert.match(stale('ErrorNotice').message, /changed while you were editing/);
+
+  for (const [owner, row] of [['other-owner', cash], ['viewer', { ...cash, is_hidden: true }],
+    ['viewer', { ...cash, plaid_item_id: 'bank' }]]) {
+    const denied = manualCardEditor(owner, row, 'ios', [], undefined, { focus: 'balance' }).render();
+    assert.equal(denied('ConfirmManualBalance'), undefined);
+    assert.equal(denied('Current balance (CAD)'), undefined);
+    assert.match(denied('ErrorNotice').message, /confirmation is unavailable/);
+  }
 });
 
 test('balance confirmation handles older backends, duplicate taps and a changed observation', async () => {

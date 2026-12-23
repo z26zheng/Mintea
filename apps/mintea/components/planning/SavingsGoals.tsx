@@ -1,6 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { useRouter } from 'expo-router';
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   canConfirmManualAccountBalance,
@@ -27,7 +26,9 @@ import { DialogFocusReturn } from '../DialogFocusReturn';
 import { FinancialChart } from '../FinancialChart';
 import { Button, Card, DecorativeIcon, ErrorNotice, Field, IconBadge } from '../ui';
 import { useTheme } from '../../lib/theme';
+import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
+import { useRouteModal } from '../../lib/routeModal';
 import { GoalProgress } from './GoalProgress';
 import { MoneyField, readPlanMoney } from './fields';
 import { SavingsContributionPlan } from './SavingsContributionPlan';
@@ -70,13 +71,13 @@ function GoalCard({
   disabled: boolean;
   spacious: boolean;
   contributionScope?: string;
-  fundingAccess: Pick<ReturnType<typeof usePlanAccounts>, 'accounts' | 'userId' | 'checking' | 'error' | 'retry'>;
+  fundingAccess: Pick<ReturnType<typeof usePlanAccounts>, 'accounts' | 'userId' | 'checking' | 'paused' | 'error' | 'retry'>;
   onEdit: (trigger: RefObject<View | null>) => void;
   onSaveEstimate: (goal: EditableSavingsGoal, change: SavingsEstimateChange) => Promise<unknown>;
   onContribution: (cents: number, request: string) => Promise<void>;
   onManageFunding?: () => void;
 }) {
-  const router = useRouter();
+  const openModal = useRouteModal();
   const { colors } = useTheme();
   const queryClient = useQueryClient();
   const pendingKey = ['pending-private-contribution', contributionScope, goal.id] as const;
@@ -97,6 +98,11 @@ function GoalCard({
   const deadlineTrigger = useRef<View>(null);
   const actionFocus = useInlineFocus<'record' | 'pace'>();
   const editTrigger = useRef<View>(null);
+  const goalHeading = useRef<Text>(null);
+  const balanceTrigger = useRef<View>(null);
+  const nativeTarget = useCallback(() => balanceTrigger.current ?? undefined, []);
+  const { remember } = useEvidenceFocus(`${contributionScope ?? ''}:${goal.id}`,
+    active && visible && !fundingAccess.checking, goalHeading, nativeTarget);
   const funding = goal.funding;
   const balancePaused = funding?.status === 'balance-unavailable';
   const balanceAccount = balancePaused && funding.accountId
@@ -104,12 +110,12 @@ function GoalCard({
   const accountUnavailable = funding?.status === 'account-unavailable' ||
     (balancePaused && (!funding.accountId || (fundingAccess.accounts && !balanceAccount)));
   const accountCheckFailed = balancePaused && !accountUnavailable && Boolean(fundingAccess.error);
-  let balanceAction: { label: string; detail: string } | undefined;
+  let balanceAction: { label: string; detail: string; focus?: 'balance' } | undefined;
   if (balanceAccount && fundingAccess.userId) {
     if (canConfirmManualAccountBalance(balanceAccount, fundingAccess.userId)) {
-      balanceAction = { label: 'Update balance', detail: 'Edit the balance or choose Confirm today’s balance in the account.' };
+      balanceAction = { label: 'Update balance', detail: 'Confirm or edit today’s balance.', focus: 'balance' };
     } else if (balanceAccount.plaid_item_id) {
-      balanceAction = { label: 'Check bank balance', detail: balanceAccount.owner_user_id === fundingAccess.userId
+      balanceAction = { label: 'View bank account', detail: balanceAccount.owner_user_id === fundingAccess.userId
         ? 'Bank balances update through the bank connection. Refresh Accounts for a current balance.'
         : 'Ask the connection owner to refresh the bank balance.' };
     } else {
@@ -233,14 +239,7 @@ function GoalCard({
             setContributionRequest(pendingContribution?.request ?? requestId('contribution'));
           }} />
         ) : null}
-        {accountCheckFailed ? (
-          <SavingsGoalAction goalName={goal.name} label="Retry account check" prominent={!pendingContribution} disabled={disabled}
-            onPress={() => { void fundingAccess.retry(); }} />
-        ) : balanceAccount && balanceAction ? (
-          <SavingsGoalAction goalName={goal.name} label={balanceAction.label} prominent={!pendingContribution} disabled={disabled}
-            onPress={() => router.push({ pathname: '/account/[id]', params: { id: balanceAccount.id } })} />
-        ) : null}
-        {funding && onManageFunding ? <SavingsGoalAction goalName={goal.name} label="Manage account link"
+        {funding && !accountUnavailable && onManageFunding ? <SavingsGoalAction goalName={goal.name} label="Manage account link"
           prominent={!pendingContribution && !balanceAction && !accountCheckFailed} disabled={disabled} onPress={onManageFunding} /> : null}
         {setupPlan}
       </View>
@@ -250,21 +249,38 @@ function GoalCard({
   return (
     <Card className={spacious ? 'min-w-0 gap-4 rounded-[22px] p-6' : 'min-w-0 gap-2.5 p-3.5 sm:p-4'}>
       <View className="min-w-0 gap-1">
-        <Text accessibilityRole="header" aria-level={3} className={`min-w-0 font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${spacious ? 'text-2xl tracking-tight' : 'text-lg'}`}>{goal.name}</Text>
+        <Text ref={goalHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined} accessibilityRole="header" aria-level={3} className={`min-w-0 font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${spacious ? 'text-2xl tracking-tight' : 'text-lg'}`}>{goal.name}</Text>
         {funding?.status === 'available' ? (
           <Text className={GOAL_DETAIL}>
             {funding.accountName} · {funding.basis === 'recorded' ? 'Recorded account balance' : 'Linked cash balance'}{funding.observedOn ? ` as of ${formatFullDate(funding.observedOn)}` : ''}
           </Text>
         ) : funding ? (
-          <>
-            <Text accessibilityLiveRegion="polite" className={GOAL_DETAIL}>
+          <View className="mt-1 items-start gap-1 rounded-xl border border-ink-200 px-2.5 py-2 dark:border-ink-800">
+            <Text accessibilityLiveRegion="polite" className="min-w-0 text-sm font-semibold leading-5 text-ink-900 dark:text-ink-50">
               {accountUnavailable ? 'Tracking paused · Linked account unavailable' : 'Tracking paused · Balance needs an update'}
             </Text>
             {accountCheckFailed ? <Text className={GOAL_DETAIL}>Couldn’t check the linked account.</Text>
               : balanceAction ? <Text className={GOAL_DETAIL}>{balanceAction.detail}</Text>
               : balancePaused && !accountUnavailable && fundingAccess.checking
-                ? <Text className={GOAL_DETAIL}>Checking the linked account…</Text> : null}
-          </>
+                ? <Text className={GOAL_DETAIL}>Checking the linked account…</Text>
+                : balancePaused && !accountUnavailable && fundingAccess.paused
+                  ? <Text className={GOAL_DETAIL}>Reconnect to check the linked account.</Text> : null}
+            {accountCheckFailed ? (
+              <SavingsGoalAction goalName={goal.name} label="Retry account check" prominent={!pendingContribution} disabled={disabled || editingContribution}
+                onPress={() => { void fundingAccess.retry(); }} />
+            ) : balanceAccount && balanceAction ? (
+              <SavingsGoalAction ref={balanceTrigger} goalName={goal.name} label={balanceAction.label}
+                prominent={!pendingContribution} disabled={disabled || editingContribution} onPress={() => {
+                  if (!active || !visible || disabled || editingContribution) return;
+                  if (Platform.OS !== 'web') remember('balance');
+                  openModal({ pathname: '/account/[id]', params: { id: balanceAccount.id, ...(balanceAction.focus ? { focus: balanceAction.focus } : {}) } },
+                    balanceTrigger.current, () => goalHeading.current);
+                }} />
+            ) : accountUnavailable && onManageFunding ? (
+              <SavingsGoalAction goalName={goal.name} label="Manage account link" prominent={!pendingContribution}
+                disabled={disabled || editingContribution} onPress={onManageFunding} />
+            ) : null}
+          </View>
         ) : <Text className={GOAL_DETAIL}>Manual tracking</Text>}
       </View>
       <View className={spacious ? 'min-w-0 flex-row items-stretch gap-4' : 'min-w-0 gap-2.5'}>

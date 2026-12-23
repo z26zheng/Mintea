@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Keyboard, Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
+import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
 import { Switch } from '../../components/Switch';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -82,7 +82,7 @@ const switchLabels = {
   include_in_net_worth: 'Include in net worth',
 };
 
-function AccountDetail({ id }: { id: string }) {
+function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boolean }) {
   const client = useClient();
   const router = useRouter();
   const openModal = useRouteModal();
@@ -111,6 +111,9 @@ function AccountDetail({ id }: { id: string }) {
   const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always' });
   const accountQualifiers = useConfirmedAccountQualifiers(accounts, profile, session?.user.id);
   const account = accounts.data?.find((candidate) => candidate.id === id);
+  const loadingAccount = reviewBalance
+    ? !accounts.isFetchedAfterMount && !accounts.isError && !accounts.isPaused
+    : accounts.isPending;
   const recordActivityButton = useRef<View>(null);
   const statementsButton = useRef<View>(null);
   const historyButton = useRef<View>(null);
@@ -312,9 +315,12 @@ function AccountDetail({ id }: { id: string }) {
   const canRename = account?.type !== 'real_estate' || ownsAccount;
   const canEditBalance = Boolean(account?.is_manual && account.type !== 'real_estate' &&
     Number.isSafeInteger(account.current_balance_cents) && isManualAccountCurrency(account.currency));
+  const canConfirmBalance = canEditBalance && account && session && canConfirmManualAccountBalance(account, session.user.id);
+  const balanceFirst = reviewBalance && canConfirmBalance;
+  const balanceReviewBlocked = reviewBalance && (accounts.isFetching || accounts.isError || accounts.isPaused);
   const parsedBalance = edits?.changes.balanceCents;
   const invalidBalance = edits?.invalidBalance ?? false;
-  const canSave = canRename && !settingsBusy && editing && !invalidBalance && !limitEdit?.invalid && Boolean(name.trim());
+  const canSave = canRename && !settingsBusy && !balanceReviewBlocked && editing && !invalidBalance && !limitEdit?.invalid && Boolean(name.trim());
 
   function submit() {
     if (settingsBusy || saving.current || toggling.current || removing.current) return;
@@ -372,9 +378,21 @@ function AccountDetail({ id }: { id: string }) {
     if (done && focused && !working && take()) dismiss();
   }, [done, focused, working, dismiss, take]);
 
+  const announcedBalanceReview = useRef(false);
+  useEffect(() => {
+    if (!reviewBalance || loadingAccount || !focused || done || announcedBalanceReview.current) return;
+    const frame = requestAnimationFrame(() => {
+      if (!heading.current || announcedBalanceReview.current) return;
+      announcedBalanceReview.current = true;
+      if (Platform.OS !== 'web') AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+      else if (document.activeElement === document.body || document.activeElement === document.documentElement) heading.current.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [reviewBalance, loadingAccount, focused, done]);
+
   if (done) return <Loading />;
-  if (accounts.isPending) {
-    if (Platform.OS !== 'web') return <Loading />;
+  if (loadingAccount) {
+    if (Platform.OS !== 'web' && !reviewBalance) return <Loading />;
     return (
       <Screen>
         <ModalHeader title="Account details" onClose={exit.close} closeDisabled={working} />
@@ -382,12 +400,13 @@ function AccountDetail({ id }: { id: string }) {
       </Screen>
     );
   }
-  if (!account) {
+  if (!account || (reviewBalance && !canConfirmBalance)) {
     return (
       <Screen>
         <ModalHeader title="Account" titleRef={heading} onClose={exit.close} closeDisabled={working} />
         {accounts.isError ? <ErrorNotice message="The account couldn’t load." onRetry={() => void accounts.refetch()} />
-          : <ErrorNotice message="This account is no longer available." />}
+          : reviewBalance && accounts.isPaused ? <ErrorNotice message="Reconnect to review this balance." />
+            : <ErrorNotice message={account ? 'Balance confirmation is unavailable for this account.' : 'This account is no longer available.'} />}
       </Screen>
     );
   }
@@ -414,10 +433,42 @@ function AccountDetail({ id }: { id: string }) {
       ? (switchChange.value ? 'Account hidden from Accounts.' : 'Account shown in Accounts.')
       : (switchChange.value ? 'Included in net worth.' : 'Excluded from net worth.');
   }
+  const balanceEditor = canEditBalance ? (
+    <View className="min-w-0 gap-1.5 sm:flex-1">
+      <Field
+        ref={balanceInput} returnKeyType={canEditLimit ? 'next' : 'done'} submitBehavior="submit"
+        onSubmitEditing={() => {
+          if (canEditLimit && !invalidBalance) limitInput.current?.focus();
+          else submit();
+        }}
+        label={account.is_asset ? `Current balance (${account.currency})` : `Amount owed or credit (${account.currency})`}
+        value={balance}
+        maxLength={26}
+        onChangeText={setBalance}
+        editable={!settingsBusy && !balanceReviewBlocked}
+        keyboardType="numbers-and-punctuation"
+        error={invalidBalance ? 'Enter a number with up to two decimal places.' : undefined}
+      />
+      <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
+        {account.is_asset ? 'Use a minus sign for an overdraft.'
+          : 'Enter a positive amount owed or a negative credit.'}
+      </Text>
+      {canConfirmBalance && session ? (
+        <ConfirmManualBalance key={account.id} account={account} client={client} viewerId={session.user.id}
+          disabled={settingsBusy || editing || accounts.isFetching || accounts.isError || accounts.isPaused || draft?.updatedAt !== account.updated_at}
+          onBusy={setConfirmationBusy} refreshAccount={accounts.refetch} onDone={exit.close} />
+      ) : null}
+    </View>
+  ) : account.is_manual && account.type !== 'real_estate' ? (
+    <Text className="mb-5 text-sm text-ink-600 dark:text-ink-300">
+      This balance can’t be edited with Mintea’s two-decimal entry.
+    </Text>
+  ) : null;
+
   return (
     <Screen>
       <ModalHeader
-        title={canRename ? 'Edit account' : 'Account'}
+        title={balanceFirst ? 'Update balance' : canRename ? 'Edit account' : 'Account'}
         titleRef={heading}
         closeDisabled={working}
         onClose={exit.close}
@@ -434,6 +485,14 @@ function AccountDetail({ id }: { id: string }) {
         {error || stale ? (
           <ErrorNotice message={stale ? 'This account changed while you were editing. Reload to see the latest details.' : error!}
             onRetry={(reloadNeeded || stale) && !working ? () => exit.confirmReset(() => { void reloadDraft(); }) : undefined} />
+        ) : null}
+        {balanceFirst ? (
+          <Card className="mb-4 gap-3 p-4 sm:max-w-[480px]">
+            <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold text-ink-900 dark:text-ink-50">{accountLabel}</Text>
+            {accounts.isError ? <ErrorNotice message="The latest balance couldn’t load." onRetry={() => void accounts.refetch()} />
+              : accounts.isPaused ? <ErrorNotice message="Reconnect to review this balance." /> : null}
+            {balanceEditor}
+          </Card>
         ) : null}
         <AccountSummary account={account} accountLabel={accountLabel}>
           <AccountShortcut label="Activity" title="View transactions" icon="swap-horizontal-outline" disabled={shortcutsLocked} onPress={() =>
@@ -495,10 +554,10 @@ function AccountDetail({ id }: { id: string }) {
             ref={nameInput}
             label="Name"
             maxLength={180}
-            returnKeyType={canEditBalance || canEditLimit ? 'next' : 'done'}
+            returnKeyType={(canEditBalance && !balanceFirst) || canEditLimit ? 'next' : 'done'}
             submitBehavior="submit"
             onSubmitEditing={() => {
-              if (canEditBalance && name.trim()) balanceInput.current?.focus();
+              if (canEditBalance && !balanceFirst && name.trim()) balanceInput.current?.focus();
               else if (canEditLimit && name.trim()) limitInput.current?.focus();
               else submit();
             }}
@@ -509,39 +568,7 @@ function AccountDetail({ id }: { id: string }) {
             className="min-w-0 sm:flex-1"
           />
 
-          {canEditBalance ? (
-            <View className="min-w-0 gap-1.5 sm:flex-1">
-              <Field
-                ref={balanceInput} returnKeyType={canEditLimit ? 'next' : 'done'} submitBehavior="submit"
-                onSubmitEditing={() => {
-                  if (canEditLimit && !invalidBalance) limitInput.current?.focus();
-                  else submit();
-                }}
-                label={account.is_asset
-                  ? `Current balance (${account.currency})` : `Amount owed or credit (${account.currency})`}
-                value={balance}
-                maxLength={26}
-                onChangeText={setBalance}
-                editable={!settingsBusy}
-                keyboardType="numbers-and-punctuation"
-                error={invalidBalance
-                  ? 'Enter a number with up to two decimal places.' : undefined}
-              />
-              <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
-                {account.is_asset ? 'Use a minus sign for an overdraft.'
-                  : 'Enter a positive amount owed or a negative credit.'}
-              </Text>
-              {session && canConfirmManualAccountBalance(account, session.user.id) ? (
-                <ConfirmManualBalance key={account.id} account={account} client={client} viewerId={session.user.id}
-                  disabled={settingsBusy || editing || accounts.isFetching || accounts.isError || accounts.isPaused || draft?.updatedAt !== account.updated_at}
-                  onBusy={setConfirmationBusy} refreshAccount={accounts.refetch} onDone={exit.close} />
-              ) : null}
-            </View>
-          ) : account.is_manual && account.type !== 'real_estate' ? (
-            <Text className="mb-5 text-sm text-ink-600 dark:text-ink-300">
-              This balance can’t be edited with Mintea’s two-decimal entry.
-            </Text>
-          ) : null}
+          {!balanceFirst ? balanceEditor : null}
         </View>
         {canEditLimit ? (
           <Field ref={limitInput} label={`Credit limit (${account.currency})`} value={limit} onChangeText={setLimit}
@@ -732,10 +759,10 @@ function AccountDetail({ id }: { id: string }) {
 }
 
 export default function AccountDetailRoute() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, focus } = useLocalSearchParams<{ id: string; focus?: string }>();
   return (
     <RequireAuth>
-      <AccountDetail key={id} id={id} />
+      <AccountDetail key={id} id={id} reviewBalance={focus === 'balance'} />
     </RequireAuth>
   );
 }

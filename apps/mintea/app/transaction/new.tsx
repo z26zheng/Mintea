@@ -159,9 +159,13 @@ function NewTransaction() {
   const [kind, setKind] = useState<EntryKind>('expense');
   const initialAccountId = useRef(typeof linkedAccountId === 'string' ? linkedAccountId : null).current;
   const [accountId, setAccountId] = useState<string | null>(initialAccountId);
+  const suggested = useRef<string | null>(null);
+  // A connected account can hold a purchase draft even when it cannot be used for transfers.
+  const [transferSourceId, setTransferSourceId] = useState<string | null>(null);
   const [transferCurrency, setTransferCurrency] = useState<string | undefined>();
   const [destinationId, setDestinationId] = useState<string | null>(null);
-  const [amount, setAmount] = useState('');
+  const [amountDraft, setAmountDraft] = useState<{ value: string; currency?: string; cleared?: boolean }>({ value: '' });
+  const amount = amountDraft.value;
   const [description, setDescription] = useState('');
   const [dateOverride, setDateOverride] = useState<string | null>(null);
   const [draftDay, setDraftDay] = useState<string | null>(null);
@@ -210,10 +214,12 @@ function NewTransaction() {
       const draft = handoff.take(scene, queryViewer, revision, scope, sessionScope);
       if (draft) {
         setKind('transfer');
-        setAccountId(draft.accountId);
+        setAccountId(draft.transactionAccount.id);
+        suggested.current = draft.transactionAccount.suggestedId;
+        setTransferSourceId(draft.accountId);
         setTransferCurrency(draft.sourceCurrency);
         setDestinationId(draft.destinationId);
-        setAmount(draft.amount);
+        setAmountDraft({ value: draft.amount, currency: draft.sourceCurrency });
         setDescription(draft.description);
         setDateOverride(draft.date);
         setTagIds(draft.tagIds);
@@ -238,7 +244,7 @@ function NewTransaction() {
     ? manualActivityAccounts(accounts.data, householdId, ownerId) : null;
   const eligible = entry?.eligible ?? [];
   const dirty = Boolean(amount || description || notes || tagIds.length || category || kind !== 'expense'
-    || accountId !== initialAccountId || destinationId !== null || (dateOverride !== null && dateOverride !== today));
+    || accountId !== initialAccountId || (dateOverride !== null && dateOverride !== today));
   // Keep the displayed date once a draft has begun, including across midnight.
   useEffect(() => {
     if (!dirty) setDraftDay(null);
@@ -250,12 +256,12 @@ function NewTransaction() {
   const sourceOptions = isTransfer ? ownedManual : eligible;
   // A refresh must never move a draft to a different account simply because
   // it became the only one left. Keep the original suggestion until picked.
-  const suggested = useRef<string | null>(null);
-  const singleId = sourceOptions.length === 1 ? sourceOptions[0]?.id ?? null : null;
+  const singleId = eligible.length === 1 ? eligible[0]?.id ?? null : null;
   useEffect(() => {
     if (!dirty) suggested.current = singleId;
   }, [dirty, singleId]);
-  const selectedId = isTransfer ? accountId : accountId ?? (dirty ? suggested.current : singleId);
+  const transactionAccountId = accountId ?? (dirty ? suggested.current : singleId);
+  const selectedId = isTransfer ? transferSourceId : transactionAccountId;
   const source = sourceOptions.find((account) =>
     account.id === selectedId && (!isTransfer || !transferCurrency || account.currency === transferCurrency));
   const transferDestinations = source ? ownedManual.filter((account) =>
@@ -265,7 +271,9 @@ function NewTransaction() {
   const sourceLabel = source ? accountChoiceLabel(source, accountQualifiers) : '';
   const destinationLabel = destination ? accountChoiceLabel(destination, accountQualifiers) : '';
 
-  const keyboardAmount = decimalFormAmount(amount);
+  const wrongAmountCurrency = Boolean(amount && amountDraft.currency && source && amountDraft.currency !== source.currency);
+  const editableAmount = wrongAmountCurrency ? '' : amount;
+  const keyboardAmount = decimalFormAmount(editableAmount);
   const magnitude = keyboardAmount === null ? null : parseManualAccountAmount(keyboardAmount);
   const validAmount = magnitude !== null && magnitude > 0;
   const validDate = isValidIsoDate(date) && date >= '1900-01-01';
@@ -459,6 +467,14 @@ function NewTransaction() {
       }} />;
   }
 
+  function changeAmountCurrency(currency: string | undefined) {
+    if (!currency) return;
+    setAmountDraft((draft) => {
+      if (!draft.value || draft.currency === currency) return draft;
+      return draft.currency ? { value: '', cleared: true } : { ...draft, currency };
+    });
+  }
+
   function changeKind(next: EntryKind) {
     if (saving.current || pendingRequest.current || accountEditorBlocked || kind === next) return;
     setInvalidAttempts(0);
@@ -475,11 +491,10 @@ function NewTransaction() {
     if (next === 'transfer') {
       const selectedSource = ownedManual.find((account) => account.id === source?.id);
       setTransferCurrency(source?.currency);
-      setAccountId(selectedSource?.id ?? null);
+      setTransferSourceId(selectedSource?.id ?? null);
       if (!selectedSource) setDestinationId(null);
-    } else if (isTransfer && transferCurrency && eligible.some((account) =>
-      account.id === accountId && account.currency !== transferCurrency)) {
-      setAmount('');
+    } else if (isTransfer) {
+      changeAmountCurrency(eligible.find((account) => account.id === transactionAccountId)?.currency);
     }
   }
 
@@ -567,7 +582,8 @@ function NewTransaction() {
     if (native) Keyboard.dismiss();
     if (isTransfer && scope && ownerId && householdId) {
       const transferSetup = handoff.begin(scene, ownerId, householdId, revision, scope, {
-        accountId: selectedId, destinationId, sourceCurrency: transferCurrency,
+        accountId: selectedId, destinationId, sourceCurrency: transferCurrency ?? amountDraft.currency,
+        transactionAccount: { id: accountId, suggestedId: suggested.current },
         amount, description, date, tagIds: [...tagIds], notes, showDetails,
       }, sessionScope, source?.currency);
       setReturningFromSetup(true);
@@ -783,8 +799,8 @@ function NewTransaction() {
             <Field
               label={source ? `Amount (${source.currency})` : 'Amount'}
               accessibilityLabel={source ? `Amount in ${source.currency}` : 'Amount'}
-              value={amount}
-              onChangeText={setAmount}
+              value={editableAmount}
+              onChangeText={(value) => setAmountDraft({ value, currency: value ? source?.currency ?? amountDraft.currency : undefined })}
               editable={!busy}
               placeholder="0.00"
               inputMode="decimal"
@@ -792,6 +808,11 @@ function NewTransaction() {
               maxLength={24}
               error={attempted && !validAmount ? 'Enter a positive amount with up to two decimal places.' : undefined}
             />
+            {source && (amountDraft.cleared || wrongAmountCurrency) ? (
+              <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-ink-600 dark:text-ink-300">
+                Enter a new amount in {source.currency}.
+              </Text>
+            ) : null}
 
             <View className="gap-1">
               <BillDateInput label="Transaction date" value={date} today={today} min="1900-01-01" editable={!busy} onChange={(value) => {
@@ -874,11 +895,13 @@ function NewTransaction() {
         onSelect={(account) => {
           if (picker === 'destination') setDestinationId(account.id);
           else {
+            changeAmountCurrency(account.currency);
             if (isTransfer) {
-              if (transferCurrency && transferCurrency !== account.currency) setAmount('');
               setTransferCurrency(account.currency);
+              setTransferSourceId(account.id);
+            } else {
+              setAccountId(account.id);
             }
-            setAccountId(account.id);
             if (account.id !== source?.id) setDestinationId(null);
           }
         }}

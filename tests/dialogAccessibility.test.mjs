@@ -57,7 +57,8 @@ test('entry and authentication titles are level 1 and the transaction and accoun
   assert.deepEqual(headingLevels('app/transaction/[id].tsx'), ['{2}', '{3}', '{2}']);
   for (const [file, count] of [
     ['app/transaction/new.tsx', 2],
-    ['app/account/[id].tsx', 2], ['components/accounts/BalanceHistorySummary.tsx', 1],
+    // The direct balance editor names the selected account below its page title.
+    ['app/account/[id].tsx', 3], ['components/accounts/BalanceHistorySummary.tsx', 1],
     ['app/account/new-property.tsx', 3],
     ['app/account/duplicates.tsx', 1], ['app/account/reconcile.tsx', 2], ['app/account/statement.tsx', 2],
   ]) {

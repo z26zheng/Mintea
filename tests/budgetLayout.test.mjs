@@ -67,6 +67,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   };
   const modules = {
     react: {
+      Fragment,
       useId: () => `id-${index++}`,
       useCallback: (callback) => callback,
       useMemo: (calculate) => calculate(),
@@ -197,6 +198,8 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
   const views = [];
   const charts = [];
   const routes = [];
+  const modalFocus = [];
+  const nativeReturns = [];
   const fundingAccess = { userId: 'owner', accounts: undefined, checking: false };
   view = budgetView('SavingsGoals', {
     'react-native': {
@@ -216,7 +219,11 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
       useQuery: ({ queryKey }) => ({ data: queryClient.getQueryData(queryKey) }),
       useQueryClient: () => queryClient,
     },
-    'expo-router': { useRouter: () => ({ push: (route) => routes.push(route) }) },
+    '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => {
+      routes.push(route);
+      modalFocus.push({ opener, fallback });
+    } },
+    '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({ remember: (target) => nativeReturns.push(target) }) },
     '../budget/BudgetDialog': { BudgetDialog: pass },
     '../DateInput': { DateInput: empty },
     '../FinancialChart': { FinancialChart: (props) => { charts.push(props); return props.label; } },
@@ -236,7 +243,8 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
     './SavingsTransferEvidence': { SavingsTransferEvidence: empty },
     './usePlanAccounts': { usePlanAccounts: (active) => active ? fundingAccess : {} },
   }, 'SavingsGoals', planningComponents);
-  return { ...view, views, charts, routes, fundingAccess, render(props) { views.length = 0; charts.length = 0; return view.render(props); } };
+  return { ...view, views, charts, routes, modalFocus, nativeReturns, fundingAccess,
+    render(props) { views.length = 0; charts.length = 0; return view.render(props); } };
 }
 
 const privateGoal = {
@@ -494,20 +502,27 @@ test('a paused goal separates balance recovery from changing the account link', 
   assert.match(render(), /Checking the linked account/);
   assert.equal(view.buttons.has('Update balance for Emergency savings'), false);
   view.fundingAccess.checking = false;
+  view.fundingAccess.paused = true;
+  assert.match(render(), /Reconnect to check the linked account/);
+  assert.equal(view.buttons.has('Update balance for Emergency savings'), false);
+  view.fundingAccess.paused = false;
   view.fundingAccess.error = new Error('Account check failed');
   let retries = 0;
   view.fundingAccess.retry = () => { retries++; };
-  assert.match(render(), /Couldn’t check the linked account.*Retry account check/);
+  assert.match(render(), /Couldn’t check the linked account.*Retry account check.*Target savings/);
   view.buttons.get('Retry account check for Emergency savings').onPress();
   assert.equal(retries, 1);
 
   view.fundingAccess.error = null;
   view.fundingAccess.accounts = [account];
   const manual = render();
-  assert.match(manual, /Tracking paused · Balance needs an update.*Confirm today’s balance.*Update balance.*Manage account link/);
+  assert.match(manual, /Tracking paused · Balance needs an update.*Confirm or edit today’s balance.*Update balance.*Target savings.*Manage account link/);
+  assert.equal(manual.match(/Update balance/g)?.length, 1);
   assert.doesNotMatch(manual, /Private savings account|\$3,141\.59/);
   view.buttons.get('Update balance for Emergency savings').onPress();
-  assert.deepEqual(view.routes.splice(0), [balanceRoute]);
+  assert.deepEqual(view.routes.splice(0), [{ ...balanceRoute, params: { id: 'cash', focus: 'balance' } }]);
+  assert.deepEqual(view.nativeReturns, ['balance']);
+  assert.equal(typeof view.modalFocus[0].fallback, 'function');
   assert.deepEqual(managed, []);
   view.buttons.get('Manage account link for Emergency savings').onPress();
   assert.deepEqual(managed, [goal.id]);
@@ -515,13 +530,15 @@ test('a paused goal separates balance recovery from changing the account link', 
 
   view.fundingAccess.accounts = [{ ...account, is_manual: false, plaid_item_id: 'linked-bank' }];
   const bank = render();
-  assert.match(bank, /Tracking paused.*Bank balances update through the bank connection.*Check bank balance.*Manage account link/);
+  assert.match(bank, /Tracking paused.*Bank balances update through the bank connection.*View bank account.*Target savings.*Manage account link/);
   assert.doesNotMatch(bank, /Confirm today’s balance|Update balance/);
-  view.buttons.get('Check bank balance for Emergency savings').onPress();
+  view.buttons.get('View bank account for Emergency savings').onPress();
   assert.deepEqual(view.routes.splice(0), [balanceRoute]);
 
   view.fundingAccess.accounts = [{ ...account, owner_user_id: 'other', visibility: 'family', is_manual: false, plaid_item_id: 'linked-bank' }];
-  assert.match(render(), /Ask the connection owner to refresh the bank balance.*Check bank balance/);
+  assert.match(render(), /Ask the connection owner to refresh the bank balance.*View bank account/);
+  view.buttons.get('View bank account for Emergency savings').onPress();
+  assert.deepEqual(view.routes.splice(0), [balanceRoute]);
 
   view.fundingAccess.accounts = [{ ...account, owner_user_id: 'other', visibility: 'family' }];
   assert.match(render(), /Ask the account owner to confirm the balance.*Open account.*Manage account link/);
@@ -529,8 +546,9 @@ test('a paused goal separates balance recovery from changing the account link', 
 
   view.fundingAccess.accounts = [{ ...account, is_hidden: true }];
   const unavailable = render();
-  assert.match(unavailable, /Tracking paused · Linked account unavailable.*Manage account link/);
-  assert.doesNotMatch(unavailable, /Private savings account|\$3,141\.59|Update balance|Check bank balance|Open account/);
+  assert.match(unavailable, /Tracking paused · Linked account unavailable.*Manage account link.*Target savings/);
+  assert.equal(unavailable.match(/Manage account link/g)?.length, 1);
+  assert.doesNotMatch(unavailable, /Private savings account|\$3,141\.59|Update balance|View bank account|Open account/);
   assert.deepEqual(view.routes, []);
 });
 
@@ -1382,6 +1400,7 @@ test('upcoming, posted and managed subscription amount changes open review witho
   const stubs = {
     '@mintea/core': { canRecordBillCancellation, canCompareBill: () => false, formatMoney, formatFullDate, formatShortDate: formatFullDate, isCardStatementPlan },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useInlineFocus': { inlineEscape: () => ({}) },
     './overview/MonthlyCards': { LeafContours: empty },
     './billCalendarView': { billScheduleStatus: () => 'Tracked' },
     './ui': { Money: ({ cents }) => formatMoney(cents) },
@@ -1423,6 +1442,7 @@ test('opening repeating payments allows transaction inspection and a subscriptio
   const view = budgetView('RecurringBills', {
     '@mintea/core': { canRecordBillCancellation, canCompareBill: () => false, formatMoney, formatFullDate, formatShortDate: formatFullDate, isCardStatementPlan },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useInlineFocus': { inlineEscape: () => ({}) },
     './overview/MonthlyCards': { LeafContours: empty },
     './billCalendarView': { billScheduleStatus: () => 'Estimate' },
     './ui': { Money: ({ cents }) => formatMoney(cents) },
@@ -2027,6 +2047,7 @@ test('the persistent carry count opens a selected-only confirmation, and changed
   assert.match(render(), /Review carry on existing limits.*No new category limits/);
   assert.match(enterSelection(), /Groceries.*Limit \$100\.00 → \$140\.00.*Cat supplies.*Review 0 limits/);
   assert.equal(view.getDialog().title, 'Select carry');
+  assert.match(render(), /Carry uses posted Family activity in USD\. Shared base limits stay the same\..*Groceries/);
   assert.ok(view.getDialog().footer);
   assert.equal(view.buttons.get('Review 0 limits selected for carry').disabled, true);
   press('Review 0 limits selected for carry');
@@ -2167,20 +2188,37 @@ test('an unconfirmed carry checks the reviewed destination without sending anoth
   }
 });
 
-test('BudgetDialog keeps carry actions outside the scroll viewport at compact and short scaled sizes', () => {
+test('short carry reviews reclaim space above the choices and keep actions outside the scroll viewport', () => {
   const dimensions = { width: 320, height: 530, fontScale: 1 };
+  let modal;
+  let closed = 0;
   const view = budgetView('BudgetDialog', {
-    'react-native': { Platform: { OS: 'web' }, useWindowDimensions: () => dimensions, View: pass,
+    'react-native': { Platform: { OS: 'web' }, useWindowDimensions: () => dimensions,
+      View: ({ children, className }) => createElement('div', { className }, children),
       Text: ({ children, accessibilityRole }) => accessibilityRole === 'header' ? createElement('h2', null, children) : children,
-      ScrollView: ({ children }) => createElement('section', { 'data-budget-scroll': true }, children) },
-    '../../lib/formKeyboard': { formKeyboardDismissMode }, '../PickerModal': { PickerModal: pass }, './budgetDialogFocus': {},
+      ScrollView: ({ children, contentContainerClassName }) => createElement('section', { className: contentContainerClassName }, children) },
+    '../../lib/formKeyboard': { formKeyboardDismissMode },
+    '../PickerModal': { PickerModal: (props) => { modal = props; return props.children; } },
+    './budgetDialogFocus': {},
   });
-  const props = { title: 'Select carry', subtitle: 'January to February', close: empty, children: 'Category switches', footer: 'Review 2 limits' };
-  assert.match(view.render(props), /<h2>Select carry<\/h2>Close select carry<section data-budget-scroll="true">Category switches<\/section>Review 2 limits/);
+  const props = { title: 'Select carry', subtitle: 'January to February', close: () => { closed++; },
+    children: 'Category switches', footer: 'Review 2 limits' };
+  const standard = view.render(props);
+  assert.match(standard, /January to February<h2>Select carry<\/h2>.*Close select carry.*<section class="gap-4 p-4 sm:p-6">Category switches<\/section>.*Review 2 limits/);
+
   for (const viewport of [{ width: 640, height: 260, fontScale: 1 }, { width: 320, height: 530, fontScale: 2 }]) {
     Object.assign(dimensions, viewport);
-    assert.match(view.render(props), /<section data-budget-scroll="true">January to February<h2>Select carry<\/h2>Category switches<\/section>Review 2 limitsClose select carry/);
+    const short = view.render(props);
+    assert.match(short, /<section class="gap-2 px-4 py-2"><div class="flex-row flex-wrap items-baseline gap-x-3 gap-y-1"><h2>Select carry<\/h2>January to February<\/div>Category switches<\/section>.*Review 2 limits.*Close select carry/);
+    assert.doesNotMatch(short, /sm:p-4|sm:p-6/);
+    assert.equal(view.buttons.get('Close select carry').disabled, false);
+    modal.onRequestClose();
+    view.buttons.get('Close select carry').onPress();
   }
+  view.render({ ...props, busy: true });
+  assert.equal(view.buttons.get('Close select carry').disabled, true);
+  modal.onRequestClose();
+  assert.equal(closed, 4);
 });
 
 test('Budget exposes posted transactions and edit controls separately from its cap calculation', () => {

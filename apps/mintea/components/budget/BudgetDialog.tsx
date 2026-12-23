@@ -74,39 +74,35 @@ export function BudgetDialog({
     };
   }, [compactFooter, focusKey, focusTarget, focusTargetId, headingId, panelId, presentation, title, visible]);
 
-  const titleBlock = (
-    <>
-      {subtitle ? <Text className="text-sm text-ink-600 dark:text-ink-400">{subtitle}</Text> : null}
-      <Text ref={heading} nativeID={headingId} tabIndex={-1} accessibilityRole="header" aria-level={headingLevel}
-        className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>
-    </>
-  );
+  const headingText = <Text ref={heading} nativeID={headingId} tabIndex={-1} accessibilityRole="header" aria-level={headingLevel}
+    className="max-w-full text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>;
+  const subtitleText = subtitle ? <Text className="max-w-full text-sm text-ink-600 dark:text-ink-400">{subtitle}</Text> : null;
   const closeButton = <IconButton name="close" label={`Close ${title.toLowerCase()}`} onPress={close} disabled={busy} />;
 
   return (
     <PickerModal visible={visible} transparent surface="bg-black/40" accessibilityLabel={title}
       animationType={Platform.OS === 'web' || !calendarReady ? 'none' : 'fade'} onShow={didShow} onDismiss={onDismiss}
       onRequestClose={() => { if (visible && !busy) close(); }}>
-      <View className={`min-h-0 flex-1 justify-end p-2 sm:justify-center sm:p-4 ${Platform.OS === 'web' ? 'bg-black/40' : ''}`}>
+      <View className={`min-h-0 flex-1 justify-end p-2 sm:justify-center ${compactFooter ? '' : 'sm:p-4'} ${Platform.OS === 'web' ? 'bg-black/40' : ''}`}>
         {dismissOnBackdrop && visible && !busy ? <PickerBackdrop onPress={close} /> : null}
         <View nativeID={panelId} accessibilityViewIsModal
           className="min-h-0 max-h-full w-full max-w-xl self-center overflow-hidden rounded-[22px] bg-white shadow-xl dark:bg-ink-900">
           {!compactFooter ? (
             <View className="shrink-0 flex-row items-center justify-between gap-3 border-b border-ink-100 px-4 py-3 dark:border-ink-800 sm:px-6">
-              <View className="min-w-0 flex-1">{titleBlock}</View>
+              <View className="min-w-0 flex-1">{subtitleText}{headingText}</View>
               {closeButton}
             </View>
           ) : null}
           <ScrollView ref={scroll} style={{ flexGrow: 0, flexShrink: 1 }}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
-            contentContainerClassName="gap-4 p-4 sm:p-6">
-            {compactFooter ? <View>{titleBlock}</View> : null}
+            contentContainerClassName={compactFooter ? 'gap-2 px-4 py-2' : 'gap-4 p-4 sm:p-6'}>
+            {compactFooter ? <View className="flex-row flex-wrap items-baseline gap-x-3 gap-y-1">{headingText}{subtitleText}</View> : null}
             {children}
           </ScrollView>
           {footer ? (
-            <View className={`shrink-0 border-t border-ink-100 bg-white px-4 py-2 dark:border-ink-800 dark:bg-ink-900 sm:px-6 ${
-              compactFooter ? 'flex-row items-center gap-2' : ''
+            <View className={`shrink-0 border-t border-ink-100 bg-white px-4 dark:border-ink-800 dark:bg-ink-900 ${
+              compactFooter ? 'flex-row items-center gap-2 py-1.5' : 'py-2 sm:px-6'
             }`}>
               {compactFooter ? <><View className="min-w-0 flex-1">{footer}</View>{closeButton}</> : footer}
             </View>
