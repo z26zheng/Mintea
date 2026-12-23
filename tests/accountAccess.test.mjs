@@ -338,6 +338,41 @@ test('a membership retry requested from a failure listener starts a new read', a
   assert.equal(monitor.getSnapshot().status, 'ready');
 });
 
+test('a retry after failed access stays distinguishable from the first check', async (t) => {
+  let response = Promise.withResolvers();
+  const monitor = createAccountAccessMonitor({
+    initialCache: {}, read: () => response.promise, replaceCache: () => ({}),
+  });
+  t.after(() => monitor.pause());
+  const first = monitor.activate();
+  assert.equal(monitor.getSnapshot().status, 'checking');
+  await Promise.resolve();
+  response.reject(new Error('Offline'));
+  await first;
+  assert.equal(monitor.getSnapshot().status, 'unavailable');
+
+  response = Promise.withResolvers();
+  const retry = monitor.verify({ block: true });
+  assert.equal(monitor.getSnapshot().status, 'retrying');
+  assert.equal(monitor.verify({ block: true }), retry);
+  assert.equal(monitor.getSnapshot().status, 'retrying');
+  await Promise.resolve();
+  response.resolve('same scope');
+  await retry;
+  assert.equal(monitor.getSnapshot().status, 'ready');
+
+  response = Promise.withResolvers();
+  const failed = monitor.verify();
+  await Promise.resolve();
+  response.reject(new Error('Offline'));
+  await failed;
+  const reconnect = monitor.verify();
+  assert.equal(monitor.getSnapshot().status, 'retrying');
+  monitor.pause();
+  await reconnect;
+  assert.equal(monitor.getSnapshot().status, 'checking');
+});
+
 test('refocusing a continuously visible page leaves its pressed control mounted during a fresh access check', async () => {
   let time = 120_000;
   let check = deferred();

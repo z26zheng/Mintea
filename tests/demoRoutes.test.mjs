@@ -956,14 +956,14 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   assert.match(render(), /selected navigator.*private spending/);
   unsupportedZone = false;
   route = { name: 'budget' };
-  for (const phase of ['checking', 'unavailable']) {
+  for (const phase of ['checking', 'unavailable', 'retrying']) {
     status.status = phase;
     const html = render();
     assert.match(html, /selected navigator/);
     assert.doesNotMatch(html, /private/);
-    assert.match(html, phase === 'checking' ? /Checking account access/ : /Could not verify account access/);
+    assert.match(html, phase === 'unavailable' ? /Could not verify account access/ : /Checking account access/);
     if (phase === 'checking') assert.doesNotMatch(html, /Sign out|Check account deletion status/);
-    else assert.match(html, /Try again.*Switch account.*Sign out on this device.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy and data/);
+    else assert.match(html, /Switch account.*Sign out of this browser.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy and data/);
   }
   status.status = 'ready';
   reader.mfaStatus = 'checking';
@@ -1044,20 +1044,24 @@ test('account-access recovery offers public help and requires a separate confirm
     const authTask = authFlow.createAuthTask();
     authTask.setUser('reader');
     const access = { managed: true, revision: 0, status: 'unavailable', cache: { clear: () => events.push('clear') },
-      monitor: { verify: (options) => events.push(['verify', options]) } };
+      monitor: { getSnapshot: () => access, verify: (options) => {
+        events.push(['verify', options]);
+        access.status = 'retrying';
+      } } };
     const native = { Platform: { OS: platform } };
     const inlineFocus = loadRoute('lib/useInlineFocus.ts', { 'react-native': native });
     function target(label) { return { focus: () => events.push(['focus', label]), label }; }
+    function useEffect(effect, deps) {
+      const index = cursor++;
+      const previous = state[index];
+      if (previous && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
+      effects.push(() => { previous?.cleanup?.(); state[index] = { deps, cleanup: effect() }; });
+    }
     const { AccountAccessScene } = loadRoute('lib/accountAccessBoundary.tsx', {
       react: {
         Activity: pass, createContext: () => ({ Provider: pass }), useCallback: (callback) => callback,
         useContext: () => access, useMemo: (make) => make(),
-        useEffect(effect, deps) {
-          const index = cursor++;
-          const previous = state[index];
-          if (previous && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
-          effects.push(() => { previous?.cleanup?.(); state[index] = { deps, cleanup: effect() }; });
-        },
+        useEffect, useLayoutEffect: useEffect,
         useRef: (initial) => state[cursor++] ??= { current: initial },
         useState: (initial) => {
           const index = cursor++;
@@ -1092,16 +1096,23 @@ test('account-access recovery offers public help and requires a separate confirm
           return label;
         },
         ErrorNotice: ({ message }) => message,
+        Loading: ({ label }) => label,
       },
     });
-    const scene = AccountAccessScene({ children: 'private data', keepTabs: platform === 'web' });
-    const recovery = scene.props.children[1].props.children;
+    let mounted;
     effects.length = 0;
     function render() {
       cursor = 0;
       controls.clear();
       escape = undefined;
-      const text = renderToStaticMarkup(recovery);
+      const scene = AccountAccessScene({ children: 'private data', keepTabs: platform === 'web' });
+      const recovery = scene.props.children[1]?.props.children;
+      if (mounted !== recovery?.type) {
+        for (const hook of state) hook?.cleanup?.();
+        state.length = 0;
+        mounted = recovery?.type;
+      }
+      const text = renderToStaticMarkup(recovery ?? null);
       for (const effect of effects.splice(0)) effect();
       return text;
     }
@@ -1112,11 +1123,22 @@ test('account-access recovery offers public help and requires a separate confirm
     controls.get('Try again').onPress();
     controls.get('Check account deletion status').onPress();
     assert.deepEqual(events.slice(-2), [['verify', { block: true }], ['open', { pathname: '/security/delete-account', params: { resume: '1' } }]]);
+    const checking = render();
+    assert.match(checking, /Checking account access.*Switch account.*Sign out/);
+    assert.equal(controls.get('Checking access…').loading, true);
+    assert.doesNotMatch(checking, /private data|private@example\.test/);
     const status = platform === 'ios' ? 'signed-out' : 'switch-account';
     const opener = status === 'signed-out' ? 'Sign out on this device' : 'Switch account';
     const confirmation = status === 'signed-out' ? 'Sign out' : 'Switch account';
     const prompt = status === 'signed-out' ? 'Sign out of Mintea?' : 'Switch accounts?';
     controls.get(opener).onPress();
+    const reviewed = render();
+    assert.match(reviewed, /Other devices stay signed in.*You can sign out offline.*Cancel/);
+    assert.match(reviewed, platform === 'web' ? /All Mintea tabs in this browser will sign out/ : /You’ll sign out on this device/);
+    if (status === 'switch-account') assert.match(reviewed, /Connect to the internet to sign in with another account/);
+    access.status = 'unavailable';
+    assert.match(render(), /Other devices stay signed in.*Cancel/);
+    access.status = 'retrying';
     assert.match(render(), /Other devices stay signed in.*Cancel/);
     assert.deepEqual([...controls.keys()], ['Cancel', confirmation]);
     assert.deepEqual(events.at(-1), ['focus', platform === 'web' ? 'Cancel' : prompt]);
@@ -1137,9 +1159,21 @@ test('account-access recovery offers public help and requires a separate confirm
     const replacedConfirm = controls.get(confirmation).onPress;
     staleConfirm();
     sessionScope = {};
-    assert.match(render(), /Try again.*Switch account.*Sign out on this device/);
+    assert.match(render(), /Checking access.*Switch account.*Sign out/);
     replacedConfirm();
     assert.ok(events.every(([kind]) => kind !== 'end'));
+
+    controls.get(opener).onPress();
+    render();
+    const expiredConfirm = controls.get(confirmation).onPress;
+    access.status = 'ready';
+    expiredConfirm();
+    assert.equal(render(), '');
+    access.status = 'unavailable';
+    assert.match(render(), /Try again.*Switch account.*Sign out/);
+    expiredConfirm();
+    assert.ok(events.every(([kind]) => kind !== 'end'));
+
     controls.get(opener).onPress();
     render();
     const confirm = controls.get(confirmation).onPress;

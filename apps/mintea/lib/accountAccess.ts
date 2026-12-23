@@ -192,7 +192,7 @@ export function keepPersonalPlans(prior: QueryClient, next: QueryClient, viewer:
 type AccessState<Cache> = {
   cache: Cache;
   revision: number;
-  status: 'checking' | 'ready' | 'unavailable';
+  status: 'checking' | 'ready' | 'unavailable' | 'retrying';
 };
 
 type CheckOptions = { block?: boolean; maxAgeMs?: number; blockAfterMs?: number };
@@ -218,6 +218,13 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
     for (const listener of listeners) listener();
   }
 
+  function markChecking() {
+    // Keep recovery actions through a retry of an already failed check.
+    if (state.status !== 'retrying') {
+      publish({ ...state, status: state.status === 'unavailable' ? 'retrying' : 'checking' });
+    }
+  }
+
   function verify({ block = false, maxAgeMs = 0, blockAfterMs }: CheckOptions = {}): Promise<void> {
     if (!active) return Promise.resolve();
     const age = now() - lastCheckedAt;
@@ -225,7 +232,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       (blockAfterMs !== undefined && (age < 0 || age >= blockAfterMs));
     if (pending) {
       const current = pending.result;
-      if (mustBlock) publish({ ...state, status: 'checking' });
+      if (mustBlock) markChecking();
       return current;
     }
     if (state.status === 'ready' && age >= 0 && age < maxAgeMs) return Promise.resolve();
@@ -258,7 +265,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       publish({ ...state, status: 'unavailable' });
     }).finally(() => { clearTimeout(timer); });
     pending = { controller, result };
-    if (mustBlock) publish({ ...state, status: 'checking' });
+    if (mustBlock || state.status === 'unavailable') markChecking();
     return result;
   }
 
