@@ -560,7 +560,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   // preceding report's period until its parameters have been applied.
   if (openingReport) return <ReportOpening />;
 
-  return <SpendingEvidenceAccounts accounts={enabled ? visibleAccounts : undefined} viewerId={userId} householdId={householdId}>
+  return <SpendingEvidenceAccounts accounts={enabled ? personalAccounts : undefined} viewerId={userId} householdId={householdId}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16" showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
