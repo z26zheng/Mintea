@@ -38,6 +38,14 @@ test('sign out ends only the current device session', async () => {
   assert.deepEqual(receivedOptions, { scope: 'local' });
 });
 
+test('switching on an email-only device does not direct people to Google', () => {
+  const copy = signInStatusCopy('switch-account', false);
+  assert.match(copy.subtitle, /another Mintea email and password/);
+  assert.doesNotMatch(copy.subtitle + copy.notice, /Google/);
+  assert.equal(signInStatusCopy('signed-out', false).notice,
+    'You’re signed out of Mintea on this device.');
+});
+
 test('sign out surfaces provider errors', async () => {
   const client = {
     auth: {

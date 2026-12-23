@@ -40,7 +40,7 @@ export default function SignIn() {
     ? requestedMode[0] === 'sign-up'
     : requestedMode === 'sign-up';
   const status = normalizeSignInStatus(requestedStatus);
-  const statusCopy = signInStatusCopy(status);
+  const statusCopy = signInStatusCopy(status, Platform.OS === 'web');
 
   const [mode, setMode] = useState<Mode>(
     startsInSignUpMode ? 'sign-up' : 'sign-in',
@@ -69,6 +69,7 @@ export default function SignIn() {
   const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
   const submit = async () => {
+    if (busy) return;
     setError(null);
     setNotice(null);
     clearLinkError();

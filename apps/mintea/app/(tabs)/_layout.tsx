@@ -1,11 +1,12 @@
 import { Redirect, Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, View, type ColorValue } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import { countUnreadNotifications, notificationsQuery } from '@mintea/core';
 
 import { useAuth, useClient } from '../../lib/auth';
-import { useTheme } from '../../lib/theme';
+import { palette, useTheme } from '../../lib/theme';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useAdoptDeviceTimezone } from '../../lib/useAdoptDeviceTimezone';
 import { Loading } from '../../components/ui';
@@ -32,10 +33,11 @@ const icon =
   );
 
 export default function TabsLayout() {
-  const { session, isLoading } = useAuth();
+  const { session, isLoading, signOutStatus } = useAuth();
   const client = useClient();
-  const { colors } = useTheme();
-  const { isCompact } = useBreakpoint();
+  const { colors, isDark } = useTheme();
+  const { isCompact, width } = useBreakpoint();
+  const insets = useSafeAreaInsets();
   const notifications = useQuery({
     ...notificationsQuery(client),
     enabled: Boolean(session),
@@ -46,7 +48,12 @@ export default function TabsLayout() {
   useAdoptDeviceTimezone();
 
   if (isLoading) return <Loading />;
-  if (!session) return <Redirect href="/(auth)/sign-in" />;
+  if (!session) {
+    // One redirect for both local exits and a session ending in another tab.
+    return <Redirect href={signOutStatus
+      ? { pathname: '/(auth)/sign-in', params: { status: signOutStatus } }
+      : '/(auth)/sign-in'} />;
+  }
 
   return (
     <Tabs
@@ -57,8 +64,8 @@ export default function TabsLayout() {
         // where navigation belongs at the side. React Navigation 7 can place
         // the same tab bar either way, so this is the whole responsive nav.
         tabBarPosition: isCompact ? 'bottom' : 'left',
-        tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.textMuted,
+        tabBarActiveTintColor: isDark ? colors.accent : palette.mint[700],
+        tabBarInactiveTintColor: isDark ? colors.textMuted : palette.ink[600],
         // The sidebar's default active pill is iOS system blue. Left alone it
         // is the one un-branded element on the whole page.
         tabBarActiveBackgroundColor: isCompact ? undefined : colors.accentSoft,
@@ -102,20 +109,23 @@ export default function TabsLayout() {
                 paddingHorizontal: 12,
               }),
         },
+        tabBarLabelPosition: isCompact ? 'below-icon' : 'beside-icon',
         tabBarLabelStyle: isCompact
-          ? { fontSize: 11, fontWeight: '600' }
+          // Reclaim the tab button’s 5px inset for longer labels on small phones.
+          ? { fontSize: 11, fontWeight: '600', marginHorizontal: -5, maxWidth: Math.floor(width / 6) }
           : { fontSize: 15, fontWeight: '600' },
         tabBarItemStyle: isCompact
           ? { paddingTop: 4 }
           : { borderRadius: 12, marginBottom: 4, paddingVertical: 7 },
         tabBarHideOnKeyboard: true,
-        sceneStyle: { backgroundColor: colors.background },
+        sceneStyle: { backgroundColor: colors.background, paddingTop: insets.top },
       }}
     >
       <Tabs.Screen
         name="dashboard"
         options={{
           title: 'Dashboard',
+          tabBarLabel: isCompact ? 'Home' : 'Dashboard',
           tabBarIcon: icon('grid-outline', 'grid'),
         }}
       />
@@ -130,6 +140,7 @@ export default function TabsLayout() {
         name="transactions"
         options={{
           title: 'Transactions',
+          tabBarLabel: isCompact ? 'Activity' : 'Transactions',
           tabBarIcon: icon('swap-horizontal-outline', 'swap-horizontal'),
         }}
       />
@@ -144,6 +155,7 @@ export default function TabsLayout() {
         name="notifications"
         options={{
           title: 'Notifications',
+          tabBarLabel: isCompact ? 'Alerts' : 'Notifications',
           tabBarIcon: icon('notifications-outline', 'notifications'),
           tabBarBadge:
             unreadCount > 0 ? (unreadCount > 99 ? '99+' : unreadCount) : undefined,

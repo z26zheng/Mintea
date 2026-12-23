@@ -10,6 +10,12 @@ const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
 
 export const isSupabaseConfigured = Boolean(url && anonKey);
 
+// Match the project's default Supabase storage key. Ignore unrelated sites,
+// preferences and the separate PKCE verifier when listening for tab changes.
+export const authSessionKey = isSupabaseConfigured
+  ? `sb-${new URL(url).hostname.split('.')[0]}-auth-token`
+  : '';
+
 /**
  * Built lazily rather than at import time so a missing `.env.local` shows the
  * setup screen instead of a white screen and a stack trace.

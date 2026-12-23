@@ -3,7 +3,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 
 import { useAuth } from '../../lib/auth';
-import { Button, Field, Screen, Title } from '../../components/ui';
+import { Button, Field, Loading, Screen, Title } from '../../components/ui';
 
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -16,13 +16,16 @@ const MIN_PASSWORD_LENGTH = 8;
  * password still in place.
  */
 export default function ResetPassword() {
-  const { session, isRecoveringPassword, updatePassword } = useAuth();
+  const { session, isLoading, isRecoveringPassword, updatePassword } = useAuth();
   const router = useRouter();
 
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Let the auth subscription restore a cold email link before redirecting.
+  if (isLoading) return <Loading />;
 
   // Reached without a recovery link (or the link expired).
   if (!session && !isRecoveringPassword) {

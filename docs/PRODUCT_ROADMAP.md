@@ -1,6 +1,25 @@
 # Mintea Product Roadmap
 
-Last updated: August 9, 2026
+Updated December 23, 2026
+
+## First release priority for shared devices
+
+The existing **Settings → Session** controls are easy to miss below the
+organization tools. The focused update puts **Profile** on Dashboard even
+while accounts are loading or unavailable. It opens Settings at the current
+email with **Switch account** and **Sign out** together. Each action asks for
+confirmation. Banks remain connected and other devices stay signed in.
+
+For the release check, open two browser tabs with one fictional account.
+Scroll Settings down, return to Dashboard and open Profile. Check the email,
+cancel once and switch to a second account. Check both tabs, Back and reload.
+Repeat with browser messaging unavailable and with a failed storage removal.
+The earlier account’s balances, forms and transactions must stay out of the
+new session. If sign-out fails, show the warning and let the user retry.
+Repeat on iPhone and Android, including a restart after sign-out.
+
+These checks take priority over the broader feature sequence below.
+They require no bank connection or changes to the hosted database.
 
 ## Product direction
 

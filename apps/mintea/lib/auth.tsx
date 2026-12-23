@@ -11,15 +11,16 @@ import type { ReactNode } from 'react';
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import { Platform } from 'react-native';
-import type { Session } from '@supabase/supabase-js';
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import {
   getDeviceTimeZone,
   parseAuthLink,
   type MinteaClient,
 } from '@mintea/core';
 
-import { supabase } from './supabase';
-import { signOutCurrentDevice } from './authFlow';
+import { authSessionKey, supabase } from './supabase';
+import { signOutCurrentDevice, type SignInStatus } from './authFlow';
+import { applySessionEvent, initialSessionState, observeBrowserSession, storedIdentity } from './sessionState';
 
 export type SignUpResult =
   /** Supabase returned a session — email confirmation is off, user is in. */
@@ -30,6 +31,8 @@ export type SignUpResult =
 type AuthState = {
   client: MinteaClient;
   session: Session | null;
+  sessionVersion: number;
+  signOutStatus: SignInStatus | null;
   /** True until the persisted session has been read from storage. */
   isLoading: boolean;
   /**
@@ -48,7 +51,7 @@ type AuthState = {
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string) => Promise<SignUpResult>;
   signInWithGoogle: () => Promise<void>;
-  signOut: () => Promise<void>;
+  signOut: (status?: SignInStatus) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
 };
@@ -83,10 +86,11 @@ export function AuthProvider({
   client: MinteaClient;
   children: ReactNode;
 }) {
-  const [session, setSession] = useState<Session | null>(null);
+  const [sessionState, setSessionState] = useState(initialSessionState);
   const [isLoading, setIsLoading] = useState(true);
   const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const pendingSignOut = useRef<{ status?: SignInStatus } | null>(null);
 
   /**
    * URLs already handled. A cold start delivers the launch URL through
@@ -162,34 +166,43 @@ export function AuthProvider({
   }, [handleAuthLink]);
 
   useEffect(() => {
-    let active = true;
-
-    client.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setSession(data.session);
+    const browser = Platform.OS === 'web' && typeof window !== 'undefined' ? window : null;
+    let latest = initialSessionState;
+    function receive(event: AuthChangeEvent, next: Session | null) {
+      // Do not let a delayed tab notification replace a newer sign-in.
+      if (browser && event !== 'INITIAL_SESSION') {
+        const saved = storedIdentity(() => browser.localStorage.getItem(authSessionKey));
+        if (next && next.access_token !== saved?.access_token) return;
+        if (!next && saved && latest.session?.access_token === saved.access_token) return;
+      }
+      const status = event === 'SIGNED_OUT' ? pendingSignOut.current?.status : undefined;
+      latest = applySessionEvent(latest, event, next, status);
+      setSessionState(latest);
       setIsLoading(false);
-    });
 
-    const { data: subscription } = client.auth.onAuthStateChange(
-      (event, next) => {
-        setSession(next);
-        setIsLoading(false);
+      if (event === 'PASSWORD_RECOVERY') setIsRecoveringPassword(true);
+      if (event === 'SIGNED_OUT') setIsRecoveringPassword(false);
+    }
 
-        if (event === 'PASSWORD_RECOVERY') setIsRecoveringPassword(true);
-        if (event === 'SIGNED_OUT') setIsRecoveringPassword(false);
-      },
+    // The subscription also restores the initial session from storage.
+    const { data } = client.auth.onAuthStateChange(receive);
+    const stop = browser && observeBrowserSession(browser, authSessionKey,
+      () => latest.session,
+      async () => (await client.auth.getSession()).data.session,
+      receive,
     );
-
     return () => {
-      active = false;
-      subscription.subscription.unsubscribe();
+      stop?.();
+      data.subscription.unsubscribe();
     };
   }, [client]);
 
   const value = useMemo<AuthState>(
     () => ({
       client,
-      session,
+      session: sessionState.session,
+      sessionVersion: sessionState.version,
+      signOutStatus: sessionState.signOutStatus,
       isLoading,
       isRecoveringPassword,
       linkError,
@@ -241,8 +254,22 @@ export function AuthProvider({
         if (error) throw new Error(friendlyAuthError(error.message));
       },
 
-      signOut: async () => {
-        await signOutCurrentDevice(client);
+      signOut: async (status) => {
+        if (Platform.OS === 'web' && sessionState.session) {
+          const saved = storedIdentity(() => window.localStorage.getItem(authSessionKey));
+          if (saved && saved.user.id !== sessionState.session.user.id) {
+            throw new Error('The account changed. Check the current email before signing out.');
+          }
+        }
+        const request = { status };
+        pendingSignOut.current = request;
+        try {
+          // The SDK may still end the local session when server revocation
+          // fails. Only SIGNED_OUT can set the destination in that case.
+          await signOutCurrentDevice(client);
+        } finally {
+          if (pendingSignOut.current === request) pendingSignOut.current = null;
+        }
       },
 
       requestPasswordReset: async (email) => {
@@ -259,7 +286,7 @@ export function AuthProvider({
         setIsRecoveringPassword(false);
       },
     }),
-    [client, session, isLoading, isRecoveringPassword, linkError],
+    [client, sessionState, isLoading, isRecoveringPassword, linkError],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
