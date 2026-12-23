@@ -7,7 +7,7 @@ import {
   ledgerFilterAfterLayoutChange,
   ledgerOfflineMessage,
   ledgerResultSummary,
-  parseLedgerAmountRange,
+  displayedAmountParts, parseLedgerAmountRange,
   transactionCategoryLabel,
 } from '../apps/mintea/components/transactionPresentation.ts';
 import { parseManualAccountAmount } from '../packages/core/src/domain/manualAccounts.ts';
@@ -22,6 +22,20 @@ test('transaction amounts show currency, exact cents, and direction', () => {
   assert.equal(formatTransactionAmount(-Number.MAX_SAFE_INTEGER, 'USD'), '-$90,071,992,547,409.91');
   assert.equal(formatTransactionAmount(2n * BigInt(Number.MAX_SAFE_INTEGER), 'USD'), '+$180,143,985,094,819.82');
   assert.equal(formatTransactionAmount(Number.MAX_SAFE_INTEGER + 1, 'USD'), 'Amount unavailable');
+});
+
+test('the ledger can read back its displayed prices without guessing ambiguous symbols', () => {
+  const marks = ['AUD', 'BRL', 'CAD', 'CNY', 'EUR', 'HKD', 'ILS', 'INR', 'MXN', 'NZD', 'PHP',
+    'TWD', 'VND', 'XAF', 'XCD', 'XCG', 'XOF', 'XPF', 'CHF'];
+  for (const currency of marks) {
+    const amount = formatTransactionAmount(-123456, currency);
+    assert.deepEqual(displayedAmountParts(amount), { amount: '1,234.56', sign: '-', marked: true, currency }, amount);
+  }
+  for (const symbol of ['$', '¥', '£', '₩']) {
+    assert.deepEqual(displayedAmountParts(symbol + '24.83'), { amount: '24.83', sign: '', marked: true, currency: undefined });
+  }
+  assert.equal(displayedAmountParts('F\u202fCFA\u00a012.34').currency, 'XOF');
+  assert.equal(displayedAmountParts('FCFA\u00a012.34').currency, 'XAF');
 });
 
 test('day headers keep pending and posted amounts separate per currency, including credits and filtered split rows', () => {
