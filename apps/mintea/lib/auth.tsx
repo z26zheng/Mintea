@@ -232,7 +232,7 @@ function writeTaskStorage(value: string | null) {
   } catch { /* Browsers can deny storage. */ }
 }
 
-type WebOAuthAttempt = { id: string; verifier: string; expiresAt: number; invite: string | null; reviewFamily?: true };
+type WebOAuthAttempt = { id: string; verifier: string; expiresAt: number; invite: string | null; reviewFamily?: true; switching?: true };
 
 function readWebOAuthAttempt(id: string | null): WebOAuthAttempt | null {
   if (!id) return null;
@@ -241,7 +241,8 @@ function readWebOAuthAttempt(id: string | null): WebOAuthAttempt | null {
     if (attempt?.id === id && typeof attempt.verifier === 'string' && attempt.verifier &&
         typeof attempt.expiresAt === 'number') {
       return { id, verifier: attempt.verifier, expiresAt: attempt.expiresAt, invite: normalizeInviteToken(attempt.invite),
-        ...(attempt.reviewFamily === true ? { reviewFamily: true } : {}) };
+        ...(attempt.reviewFamily === true ? { reviewFamily: true } : {}),
+        ...(attempt.switching === true ? { switching: true } : {}) };
     }
   } catch { /* An unreadable attempt can't authorize a return. */ }
   return null;
@@ -604,12 +605,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     taskEpoch: number,
     expectedCallback: number,
     nativeAttempt?: NativeOAuthAttempt,
-    webOAuthInvite?: string | null,
-    reviewFamily?: true,
+    webAttempt?: WebOAuthAttempt | null,
   ) => {
     const start = boundary.snapshot();
     if (expectedCallback !== callbackEpoch.current || nextSession && start.session?.access_token !== nextSession.access_token) return;
-    const invite = nativeAttempt ? nativeAttempt.invite : webOAuthInvite === undefined ? await getReturnIntent(info, Boolean(nextSession)) : webOAuthInvite;
+    const invite = nativeAttempt ? nativeAttempt.invite : webAttempt === undefined
+      ? await getReturnIntent(info, Boolean(nextSession)) : webAttempt?.invite ?? null;
     const reader = nextSession?.user.id ?? null;
     const savedPath = !nextSession && info.flow !== 'oauth' ? null : nativeAttempt ? nativeAttempt.destination
       : Platform.OS === 'web' || (!invite && info.attempt) ? await takeAuthTaskIntent(info) : null;
@@ -625,8 +626,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         outcome: nextSession ? 'success' : 'failed',
         invite,
         userId: reader,
-        ...(reviewFamily ? { reviewFamily } : {}),
-        ...(!nextSession && nativeAttempt?.switching ? { retryAccountSwitch: true } : {}),
+        ...(webAttempt?.reviewFamily ? { reviewFamily: true } : {}),
+        ...(!nextSession && (nativeAttempt?.switching || webAttempt?.switching) ? { retryAccountSwitch: true } : {}),
       });
     }
     const provider = nativeAttempt?.provider === 'apple' ? 'Apple' : 'Google';
@@ -1138,7 +1139,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const flow = recovering ? 'recovery' : callback.info.flow;
         const next = exchanged?.error || (flow === 'recovery' && !recovering) ? null : linked;
         await finishLink({ ...callback.info, flow }, next, taskEpoch, expectedCallback, undefined,
-          isOAuth ? oauth?.invite ?? null : undefined, oauth?.reviewFamily);
+          isOAuth ? oauth : undefined);
       }
 
       const next = sessionEvent === undefined ? data.session : sessionEvent;
@@ -1538,6 +1539,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
               window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
                 id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(providerInvite),
                 ...(reviewFamily ? { reviewFamily: true } : {}),
+                ...(switching ? { switching: true } : {}),
               } satisfies WebOAuthAttempt));
               writeTaskStorage(taskIntent && JSON.stringify(taskIntent));
               window.location.assign(url);

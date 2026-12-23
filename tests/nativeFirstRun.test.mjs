@@ -1165,6 +1165,23 @@ test('a failed signed-out provider callback returns to sign-in without a signup 
   assertAuthResources(screen);
 });
 
+test('a failed Google callback returns to switch-account sign-in with a blank email', () => {
+  const callback = view('app/(auth)/auth/callback.tsx', { platform: 'web', auth: {
+    linkError: 'You can return to sign in and try Google again.',
+    resumeInvite: empty,
+    authReturn: { flow: 'oauth', outcome: 'failed', invite: null, retryAccountSwitch: true },
+  } });
+  callback.render();
+  callback.actions.get('Go to sign in').onPress();
+  const destination = { pathname: '/(auth)/sign-in', params: { status: 'switch-account' } };
+  assert.deepEqual(callback.calls, [['replace', destination]]);
+
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', params: destination.params, auth: { providers: ['google'] } });
+  assert.match(screen.render(), /You’re signed out of Mintea in this browser/);
+  assert.ok(screen.actions.has('Choose a Google account'));
+  assert.equal(screen.fields.get('Email address').value, '');
+});
+
 test('a failed callback with a different sign-in gives a fresh next step for the original flow', () => {
   const auth = { session: { user: { id: 'current', email: 'private@example.test' } }, mfaStatus: 'ready',
     signOut: () => assert.fail('No sign-out requested'), resendConfirmation: () => assert.fail('No email requested') };

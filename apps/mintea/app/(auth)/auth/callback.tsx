@@ -31,7 +31,10 @@ export default function AuthCallback() {
     resumeInvite(invite);
     router.replace(authReturn?.reviewFamily ? familySwitchDestination('/(auth)/sign-in') : {
       pathname: '/(auth)/sign-in',
-      ...(invite ? { params: { resume: 'family' } } : {}),
+      ...(invite || authReturn?.retryAccountSwitch ? { params: {
+        ...(invite ? { resume: 'family' } : {}),
+        ...(authReturn?.retryAccountSwitch ? { status: 'switch-account' } : {}),
+      } } : {}),
     });
   }
 

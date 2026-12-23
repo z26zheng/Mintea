@@ -1221,6 +1221,30 @@ function webOAuthReturn(launch, index = 0) {
   return `${callback.pathname}${callback.search}&code=oauth-fixture`;
 }
 
+test('a declined Google account choice restores only the matching browser switch prompt', async () => {
+  for (const switching of [true, false]) {
+    const launch = authProvider(switching ? '/sign-in?status=switch-account' : '/sign-in', null);
+    launch.render();
+    await tick();
+    await launch.render().signInWithProvider('google', null, switching);
+    const callback = new URL(launch.authorizations[0].options.redirectTo);
+    assert.deepEqual([...callback.searchParams.keys()], ['flow', 'attempt']);
+    const path = `${callback.pathname}${callback.search}&error=access_denied`;
+    for (const matchingTab of [true, false]) {
+      const retry = authProvider(path, null, null, {
+        stored: launch.items, tabStored: matchingTab ? launch.tabItems : [],
+      });
+      retry.render();
+      await tick();
+      const auth = retry.render();
+      assert.equal(auth.session, null);
+      assert.equal(auth.authReturn.outcome, 'failed');
+      assert.equal(auth.authReturn.retryAccountSwitch, switching && matchingTab ? true : undefined);
+      assert.deepEqual(retry.oauthExchanges, []);
+    }
+  }
+});
+
 test('a web OAuth return cannot replace a browser session that is already active', async () => {
   const launch = authProvider('/sign-in', null);
   launch.render();
