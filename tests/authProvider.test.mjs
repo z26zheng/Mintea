@@ -122,11 +122,6 @@ function authProvider(path, first, callback, {
       items.set(`${key}-code-verifier`, 'fixture-verifier');
       return authorize(credentials);
     },
-    signUp: async ({ email, options }) => {
-      items.set(`${key}-code-verifier`, 'confirmation-verifier');
-      calls.push([email, options.emailRedirectTo]);
-      return { error: null, data: { session: null } };
-    },
     admin: { signOut: (token, scope) => { revocations.push([token, scope]); return revokeSession(token, scope); } },
     signOut: async () => assert.fail('Sign-out must target the departing credential explicitly.'),
     startAutoRefresh: async () => {},
@@ -190,6 +185,12 @@ function authProvider(path, first, callback, {
       withSignInEmailClient: emailChange?.client,
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
       withWebOAuthClient: (verifier, run, publishVerifier) => run({
+        signUp: async ({ email, options }) => {
+          verifier = 'confirmation-verifier';
+          await publishVerifier(verifier);
+          calls.push([email, options.emailRedirectTo]);
+          return { error: null, data: { session: null } };
+        },
         signInWithOAuth: async (credentials) => {
           await beforeOAuthAuthorize?.();
           verifier = randomUUID();
@@ -839,6 +840,7 @@ test('browser recovery removes the code before exchange and keeps financial requ
   const first = knownSession('first');
   const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
   const view = authProvider(`/reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`, first, first);
+  view.items.set(view.key + '-code-verifier', 'first-verifier/recovery');
   view.items.set('mintea.auth-signed-in-reset', JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 1000 }));
   assert.equal(view.render().isLoading, true);
   await tick();
@@ -1933,7 +1935,7 @@ test('a recovery response must be bound to a durable marker before replacing a l
         if (item === 'mintea.auth-recovery' && failure === 'marker write') throw Error('Storage full');
         return super.set(item, value);
       }
-    }([['mintea.auth-signed-in-reset', reset.record]]);
+    }([['mintea.auth-signed-in-reset', reset.record], ['sb-project-auth-token-code-verifier', reset.verifier]]);
     const view = authProvider(reset.path, previous, recovered, { sharedItems });
     view.render();
     await tick();
@@ -1954,7 +1956,8 @@ test('another reset cannot replace the recovery protecting an unfinished session
   const reset = browserResetAttempt('unfinished');
   const guard = JSON.stringify({ userId: 'first', sessionId: 'first-session', expiresAt: Date.now() + 10000 });
   const view = authProvider(reset.path, previous, knownSession('first', 2, 'later-session'), {
-    stored: [['mintea.auth-signed-in-reset', reset.record], ['mintea.auth-recovery', guard]],
+    stored: [['mintea.auth-signed-in-reset', reset.record], ['mintea.auth-recovery', guard],
+      ['sb-project-auth-token-code-verifier', reset.verifier]],
   });
   view.render();
   await tick();
@@ -2305,7 +2308,7 @@ test('a cold native provider return restores only a fresh matching continuation'
   const attempt = randomUUID();
   const initialUrl = `${native.NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${attempt}&code=cold`;
   for (const expired of [false, true]) {
-    const stored = [['sb-project-auth-token-native-oauth', JSON.stringify({
+    const stored = [['sb-project-auth-token-code-verifier', 'cold-verifier'], ['sb-project-auth-token-native-oauth', JSON.stringify({
       id: attempt, provider: 'google', expiresAt: Date.now() + (expired ? -1 : 60_000), destination: '/bills',
     })]];
     const view = authProvider('/', null, knownSession('cold-reader'), { ...android, initialUrl, stored });
@@ -2423,7 +2426,7 @@ test('a second signed-out reset can reserve a verifier without reviving an earli
   request.render();
   await tick();
   await request.render().requestPasswordReset('next@example.test');
-  const newer = authProvider('/reset-password?flow=recovery&code=next', null, knownSession('next'), {
+  const newer = authProvider(mailReturn(request, 'next'), null, knownSession('next'), {
     sharedItems, deferExchange: next.promise,
   });
   newer.render();
@@ -2459,3 +2462,72 @@ test('a browser that signed out during the Google chooser cannot accept the olde
   assert.equal(sharedItems.has(launch.key), false);
   assert.deepEqual(incoming.oauthExchanges, []);
 });
+
+function mailReturn(view, code) {
+  const url = new URL(view.calls.at(-1)[1]);
+  url.searchParams.set('code', code);
+  return url.pathname + url.search;
+}
+
+for (const firstFlow of ['signup', 'recovery']) {
+  for (const lastFlow of ['signup', 'recovery']) {
+    test(`an older ${firstFlow} link cannot take the latest signed-out ${lastFlow} verifier`, async () => {
+      const sharedItems = new Map();
+      const request = authProvider('/sign-in', null, null, { sharedItems });
+      request.render();
+      await tick();
+      const send = async (kind, name) => {
+        const address = name + '@example.test';
+        if (kind === 'signup') await request.render().signUp(address, 'Fictional password');
+        else await request.render().requestPasswordReset(address);
+        return mailReturn(request, name);
+      };
+      const old = await send(firstFlow, 'old');
+      const current = await send(lastFlow, 'current');
+      const id = (path) => new URL(path, 'https://example.test').searchParams.get('attempt');
+      const verifier = request.key + '-code-verifier';
+      const expected = sharedItems.get(verifier);
+      assert.ok(expected);
+      const receipt = new Map(sharedItems);
+      const stale = authProvider(old, null, null, { sharedItems });
+      stale.render();
+      await tick();
+      assert.deepEqual(stale.storedCodeExchanges, [], 'wrong attempt must not reach the provider');
+      assert.deepEqual(sharedItems, receipt);
+      assert.ok(id(old) && id(current) && id(old) !== id(current));
+      const valid = authProvider(current, null, knownSession('current'), { sharedItems });
+      valid.render();
+      await tick();
+      assert.deepEqual(valid.storedCodeExchanges, [['current', expected]]);
+      assert.equal(valid.render().isRecoveringPassword, lastFlow === 'recovery');
+      assert.equal(valid.render().session?.user.id, 'current');
+    });
+  }
+
+  test(`a second tab opening the same ${firstFlow} link leaves the first exchange intact`, async () => {
+    const sharedItems = new Map();
+    const request = authProvider('/sign-in', null, null, { sharedItems });
+    request.render();
+    await tick();
+    const invite = 'c'.repeat(64);
+    if (firstFlow === 'signup') await request.render().signUp('mail@example.test', 'Fictional password', invite);
+    else await request.render().requestPasswordReset('mail@example.test', invite);
+    const path = mailReturn(request, 'once');
+    const delayed = Promise.withResolvers();
+    const first = authProvider(path, null, knownSession('mail'), { sharedItems, deferExchange: delayed.promise });
+    first.render();
+    await tick();
+    assert.equal(first.storedCodeExchanges.length, 1);
+    const reserved = new Map(sharedItems);
+    const duplicate = authProvider(path, null, null, { sharedItems });
+    duplicate.render();
+    await tick();
+    assert.deepEqual(duplicate.storedCodeExchanges, []);
+    assert.deepEqual(sharedItems, reserved, 'the still-pending reservation and family invitation must survive');
+    delayed.resolve();
+    await tick();
+    assert.equal(first.render().session?.user.id, 'mail');
+    assert.equal(first.render().isRecoveringPassword, firstFlow === 'recovery');
+    assert.equal(first.render().authReturn.invite, invite);
+  });
+}
