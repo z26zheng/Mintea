@@ -19,6 +19,14 @@ async function asRole(db, role, run) {
   try { return await run(); } finally { await db.exec('reset role'); }
 }
 
+async function bankSync(db, itemId, start, next, changes, removed = [], legacy = false) {
+  const rpc = legacy ? 'apply_plaid_transaction_sync' : 'apply_reviewed_plaid_transaction_sync';
+  const [result] = await asRole(db, 'service_role', () => rows(db,
+    `select * from ${rpc}($1, $2, $3, $4, now(), '[]', $5, $6)`,
+    [itemId, home, start, next, JSON.stringify(changes), removed]));
+  return result;
+}
+
 const entry = async (db, providerId = 'fixture-charge') => (await rows(db, `select id, date::text, authorized_date::text,
   updated_at::text as revision, amount_cents, amount_overridden, date_overridden
   from transactions where plaid_transaction_id = $1`, [providerId]))[0];
@@ -47,13 +55,7 @@ test('only committed Plaid observations can restore one verified private posted 
 
   // Use the old service RPC for the first two calls to cover its unchanged
   // wrapper as well as the current service entry point.
-  async function sync(start, next, changes, removed = [], legacy = false) {
-    const rpc = legacy ? 'apply_plaid_transaction_sync' : 'apply_reviewed_plaid_transaction_sync';
-    const [result] = await asRole(db, 'service_role', () => rows(db,
-      `select * from ${rpc}($1, $2, $3, $4, now(), '[]', $5, $6)`,
-      [item.id, home, start, next, JSON.stringify(changes), removed]));
-    return result;
-  }
+  const sync = (...args) => bankSync(db, item.id, ...args);
 
   assert.equal((await sync(null, 'legacy', [change()], [], true)).applied, true);
   await edit(db, await entry(db), { date: '2026-12-23', amount_cents: -1600, notes: 'Keep my note' });
@@ -180,3 +182,74 @@ test('only committed Plaid observations can restore one verified private posted 
   await asUser(db, owner, () => rows(db, 'select unlink_transfer_pair($1)', [posted.id]));
   assert.deepEqual(await preview(db, await entry(db, 'fixture-posted')), []);
 }, { deferFrom: captureMigration }));
+
+test('posted collisions retain the posted identity and old observations cannot cross a merge or disconnect', () => scenario(async (db) => {
+  async function connection(name) {
+    const [item] = await rows(db, `insert into plaid_items
+      (household_id, owner_user_id, plaid_item_id, plaid_environment, plaid_institution_id)
+      values ($1, $2, $3, 'sandbox', 'fixture-institution') returning id`, [home, owner, name]);
+    const [account] = await rows(db, `insert into accounts
+      (household_id, owner_user_id, name, type, currency, mask, is_manual, visibility, plaid_account_id, plaid_item_id)
+      values ($1, $2, $3, 'depository', 'CAD', '1234', false, 'private', 'fixture-account', $4) returning id`,
+    [home, owner, name, item.id]);
+    await rows(db, "insert into plaid_item_secrets (item_id, access_token) values ($1, 'fixture-only')", [item.id]);
+    return { itemId: item.id, accountId: account.id };
+  }
+
+  const source = await connection('fixture-old-connection');
+  const kept = await connection('fixture-kept-connection');
+  await bankSync(db, source.itemId, null, 'initial', [change(),
+    change({ plaid_transaction_id: 'fixture-pending-collision', is_pending: true }),
+    change({ plaid_transaction_id: 'fixture-hard-delete' })]);
+
+  const disposable = await entry(db, 'fixture-hard-delete');
+  assert.ok(await observation(db, disposable.id));
+  await rows(db, 'delete from transactions where id = $1', [disposable.id]);
+  assert.equal(await observation(db, disposable.id), undefined);
+
+  const posted = await entry(db);
+  const pending = await entry(db, 'fixture-pending-collision');
+  await edit(db, posted, { date: '2026-12-20', amount_cents: -1700 });
+  await edit(db, pending, { date: '2026-12-22', amount_cents: -1900 });
+  const replacement = change({ pending_transaction_id: 'fixture-pending-collision', date: '2026-12-19', amount_cents: -1800 });
+  const applied = await bankSync(db, source.itemId, 'initial', 'posted-collision', [replacement], ['fixture-pending-collision']);
+  assert.equal(applied.modified, 1);
+  const reconciled = await entry(db);
+  assert.equal(reconciled.id, posted.id);
+  assert.equal(reconciled.date, '2026-12-20');
+  assert.equal(reconciled.amount_cents, -1700);
+  assert.equal(await observation(db, pending.id), undefined);
+  const [archived] = await rows(db, 'select deleted_at is not null as deleted from transactions where id = $1', [pending.id]);
+  assert.equal(archived.deleted, true);
+  const [sourceReview] = await preview(db, reconciled);
+  assert.equal(sourceReview.bank_date, '2026-12-19');
+
+  const [mergeReview] = await asUser(db, owner, () => rows(db, 'select review_duplicate_account_merge($1, $2) as review',
+    [source.accountId, kept.accountId]));
+  await asUser(db, owner, () => rows(db, 'select * from merge_duplicate_accounts($1, $2, $3::jsonb, $4)',
+    [source.accountId, kept.accountId, JSON.stringify(mergeReview.review), source.itemId]));
+  const [moved] = await rows(db, 'select account_id from transactions where id = $1', [reconciled.id]);
+  assert.equal(moved.account_id, kept.accountId);
+  assert.deepEqual(await preview(db, await entry(db)), []);
+  await assert.rejects(restore(db, sourceReview), { code: '40001' });
+
+  // A fresh provider modification can establish provenance for the new Item.
+  await bankSync(db, kept.itemId, null, 'kept', [{ ...replacement, operation: 'modified', pending_transaction_id: null, date: '2026-12-21' }]);
+  const keptEntry = await entry(db);
+  const [keptReview] = await preview(db, keptEntry);
+  assert.equal(keptReview.bank_date, '2026-12-21');
+  assert.notEqual(keptReview.observation_revision, sourceReview.observation_revision);
+
+  const [disconnect] = await asRole(db, 'service_role', () => rows(db, "select * from begin_plaid_disconnect($1, $2, $3, 'keep')",
+    [kept.itemId, home, owner]));
+  assert.deepEqual(await preview(db, await entry(db)), []);
+  await assert.rejects(restore(db, keptReview), { code: '40001' });
+  assert.equal((await observation(db, keptEntry.id)).revision, keptReview.observation_revision);
+  await asRole(db, 'service_role', () => rows(db, 'select record_plaid_disconnect_provider($1, $2, $3, $4)',
+    [kept.itemId, home, owner, disconnect.attempt_id]));
+  await asRole(db, 'service_role', () => rows(db, 'select * from finish_plaid_disconnect($1, $2, $3, $4)',
+    [kept.itemId, home, owner, disconnect.attempt_id]));
+  assert.deepEqual(await entry(db), keptEntry);
+  assert.deepEqual(await preview(db, keptEntry), []);
+  assert.equal(await observation(db, keptEntry.id), undefined);
+}));
