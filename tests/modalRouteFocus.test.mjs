@@ -385,6 +385,11 @@ function accountRouteFixture(monitor) {
         accountId: 'created', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope, ...expected,
       });
     },
+    confirmRemoval(expected = {}) {
+      exports.useRememberRemovedAccountFocus()({
+        accountId: 'card', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope, ...expected,
+      });
+    },
     replace(href, next) {
       exports.useReplaceRouteModal()(href);
       navigate(next);
@@ -541,6 +546,54 @@ test('a verified account addition waits for the matching workspace revision befo
   render();
   frame();
   assert.equal(doc.activeElement, openButton);
+});
+
+async function accountRemovalFocusFixture(accounts) {
+  let fingerprint = accountAccessFingerprint('viewer', [member], accounts);
+  const monitor = createAccountAccessMonitor({ initialCache: {}, replaceCache: () => ({}), read: async () => fingerprint });
+  await monitor.activate();
+  const fixture = accountRouteFixture(monitor);
+  fixture.open();
+  return Object.assign(fixture, {
+    async verify(remaining = [], members = [member]) {
+      fingerprint = accountAccessFingerprint('viewer', members, remaining);
+      await monitor.verify();
+      fixture.render();
+    },
+  });
+}
+
+test('removing the only account focuses the current Accounts main in either verification order', async () => {
+  for (const returnFirst of [false, true]) {
+    const { doc, openButton, heading, confirmRemoval, verify, back, frame } =
+      await accountRemovalFocusFixture([{ ...savedAccount, id: 'card' }]);
+    confirmRemoval();
+    if (returnFirst) {
+      back();
+      frame();
+      assert.equal(doc.activeElement, doc.body);
+    }
+    await verify();
+    if (!returnFirst) back();
+    frame();
+    assert.equal(doc.activeElement, heading);
+    assert.equal(openButton.scrolled, false);
+  }
+});
+
+test('last-account removal focus is discarded on a changed reader, roster, or different account change', async () => {
+  const card = { ...savedAccount, id: 'card' };
+  for (const reason of ['new sign-in', 'changed roster', 'different account', 'account remains', 'later revision']) {
+    const { doc, confirmRemoval, verify, changeSession, back, frame } =
+      await accountRemovalFocusFixture(reason === 'account remains' ? [card, otherAccount] : [card]);
+    confirmRemoval(reason === 'different account' ? { accountId: 'another' } : {});
+    if (reason === 'new sign-in') changeSession();
+    await verify(reason === 'account remains' ? [otherAccount] : [], reason === 'changed roster' ? [member, otherMember] : [member]);
+    if (reason === 'later revision') await verify([otherAccount]);
+    back();
+    frame();
+    assert.equal(doc.activeElement, doc.body, reason);
+  }
 });
 
 test('sidebar modal links and search restore only the original tab and route', async () => {

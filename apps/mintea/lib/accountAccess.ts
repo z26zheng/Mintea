@@ -23,12 +23,12 @@ const PAGE_SIZE = 500;
 
 /** An account-creation handoff requires exactly one new, unlinked account
  * owned by this reader, with the rest of the access scope intact. */
-function addedOwnAccount(before: string, after: string, viewer: string, household: string, expectedId?: string) {
+function addedOwnAccount(before: string, after: string, viewer: string, household: string, expectedId?: string, onlyAccount = false) {
   type Scope = [string, string[][], [string, string, string | null, string][]];
   try {
     const [home, roster, prior] = JSON.parse(before) as Scope;
     const [current, members, accounts] = JSON.parse(after) as Scope;
-    if (home !== household || current !== home || JSON.stringify(members) !== JSON.stringify(roster) ||
+    if (home !== household || current !== home || (onlyAccount && prior.length !== 0) || JSON.stringify(members) !== JSON.stringify(roster) ||
         accounts.length !== prior.length + 1) return false;
     const ids = new Set(prior.map(([id]) => id));
     const added = accounts.filter(([id]) => !ids.has(id));
@@ -302,6 +302,10 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       return state.revision === revision + 1 && Boolean(accountId && previousFingerprint && lastFingerprint &&
         addedOwnAccount(previousFingerprint, lastFingerprint, viewer, householdId, accountId));
     },
+    verifiedLastAccountRemoved({ revision, accountId, viewer, householdId }: AccountAccessReceipt) {
+      return state.revision === revision + 1 && Boolean(accountId && previousFingerprint && lastFingerprint &&
+        addedOwnAccount(lastFingerprint, previousFingerprint, viewer, householdId, accountId, true));
+    },
     async verifyAfterReturn({ repeatAfterRotation = false } = {}) {
       // An earlier query may have started before the editor saved the account.
       const priorRevision = state.revision;
@@ -341,7 +345,8 @@ type AccountOutcomeTarget = {
   revision: number;
 };
 
-export type AccountRecordingReceipt = AccountOutcomeTarget & { sessionScope: object };
+export type AccountAccessReceipt = AccountOutcomeTarget & { sessionScope: object };
+export type AccountRecordingReceipt = AccountAccessReceipt;
 
 export type AccountOutcome = AccountOutcomeTarget & (
   | { kind: 'recovery' }

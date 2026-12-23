@@ -49,12 +49,13 @@ import {
 } from '../../components/ui';
 import { RequireAuth } from '../../components/RequireAuth';
 import { useDraftExit } from '../../components/useDraftExit';
-import { useAccountFormReceipt } from '../../lib/accountAccessBoundary';
+import type { AccountAccessReceipt } from '../../lib/accountAccess';
+import { useAccountAccess, useAccountFormReceipt } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useConfirmedAccountQualifiers } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
-import { useRouteModal } from '../../lib/routeModal';
+import { useRememberRemovedAccountFocus, useRouteModal } from '../../lib/routeModal';
 import { LinkAccountButton } from '../../components/PlaidLink';
 import { DisconnectBank } from '../../components/settings/DisconnectBank';
 import { PropertyCard } from '../../components/PropertyCard';
@@ -86,7 +87,9 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const client = useClient();
   const router = useRouter();
   const openModal = useRouteModal();
-  const { session } = useAuth();
+  const rememberRemovedAccountFocus = useRememberRemovedAccountFocus();
+  const { session, sessionScope } = useAuth();
+  const access = useAccountAccess();
   const dismiss = useDismiss('/(tabs)/accounts');
   const queryClient = useQueryClient();
   const { colors } = useTheme();
@@ -261,7 +264,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
 
   const removeAccount = useMutation({
     networkMode: 'always',
-    mutationFn: async (review: ManualAccountRemovalReview | null) => {
+    mutationFn: async ({ review }: { review: ManualAccountRemovalReview | null; focusReceipt?: AccountAccessReceipt }) => {
       if (!account || account.owner_user_id !== session?.user.id) throw new Error('Only the account owner can remove it.');
 
       if (account.plaid_item_id) {
@@ -280,8 +283,13 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
       }
       return { outcome: 'removed' as const };
     },
-    onSuccess: async (result) => {
-      if (result.outcome === 'removed') { await finishWrite(); return; }
+    onSuccess: async (result, { focusReceipt }) => {
+      if (result.outcome === 'removed') {
+        if (focusReceipt) rememberRemovedAccountFocus(focusReceipt);
+        const refreshing = finishWrite();
+        if (focusReceipt) void access?.monitor.verifyAfterReturn();
+        return refreshing;
+      }
       await queryClient.invalidateQueries();
       setDestructiveAction(result.review);
     },
@@ -345,7 +353,11 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
     if (accountBusy || saving.current || toggling.current || removing.current || editing || !ownsAccount ||
         destructiveAction !== 'account' || Boolean(review) !== manualRemoval) return;
     removing.current = true;
-    removeAccount.mutate(review);
+    const focusReceipt = Platform.OS === 'web' && review && access?.managed && access.status === 'ready' &&
+      accounts.data?.length === 1 && session && account ? {
+        accountId: account.id, viewer: session.user.id, householdId: account.household_id, revision: access.revision, sessionScope,
+      } : undefined;
+    removeAccount.mutate({ review, focusReceipt });
   }
 
   function startDisconnectReview() {

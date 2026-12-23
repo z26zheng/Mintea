@@ -67,10 +67,10 @@ export function createModalRouteFocus<T>(now = Date.now) {
       returning = null;
       opening = { origin: child.origin, focus: child.focus, destination, replacing: top.key, expiresAt: now() + 1_000 };
     },
-    originFor(navigation: Navigation, leaf: string) {
+    targetFor(navigation: Navigation, leaf: string) {
       const state = appStack(navigation);
       const top = state && activeRoute(state);
-      if (top?.key && activeLeaf(top) === leaf) return children.get(top.key)?.origin;
+      if (top?.key && activeLeaf(top) === leaf) return children.get(top.key);
     },
     reset(keep?: Origin) {
       if (opening?.origin !== keep) opening = null;

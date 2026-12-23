@@ -823,7 +823,7 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
 });
 
 function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility,
-  { focus, accountRead = {}, initialSnapshot = null } = {}) {
+  { focus, accountRead = {}, initialSnapshot = null, removeManual } = {}) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
@@ -836,6 +836,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   const balanceFocus = [];
   const switchWrites = [];
   const opened = [];
+  const removalEvents = [];
   const nativeFocusEvents = [];
   const entryFrames = new Map();
   let frameId = 0;
@@ -846,13 +847,14 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   let settleSwitch;
   let switchDone;
   let visibilityDone;
+  let removalDone;
   let position = 0;
   let exit;
   let balanceFailure;
   const virtual = (type, props) => ({ type, props });
   const noop = () => {};
   const hosts = new Proxy({}, { get: (_, name) => name });
-  const viewer = { session: { user: { id: 'viewer' } }, queryViewer: 'viewer' };
+  const viewer = { session: { user: { id: 'viewer' } }, queryViewer: 'viewer', sessionScope: {} };
   const profile = { data: { id: 'viewer', household_id: 'home', timezone: 'UTC' }, isSuccess: true, isFetchedAfterMount: true };
   const roster = { isSuccess: true, isFetchedAfterMount: true, ...accountRead };
   const today = '2026-12-23';
@@ -899,7 +901,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
-      useQueryClient: () => ({ invalidateQueries: noop }),
+      useQueryClient: () => ({ invalidateQueries: () => { removalEvents.push('invalidate'); } }),
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile
         : queryKey[0] === 'today-balance' ? balanceRead
         : { ...roster, data: [account, ...siblings], refetch: async () => ({ data: [account, ...siblings] }) },
@@ -922,7 +924,8 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
           },
           mutate(variables) {
             const visibilityWrite = familyVisibility && (Array.isArray(variables) || variables?.accounts);
-            if (!variables?.field && !visibilityWrite) return options.mutationFn(variables);
+            const removal = removeManual && variables && typeof variables === 'object' && 'review' in variables;
+            if (!variables?.field && !visibilityWrite && !removal) return options.mutationFn(variables);
             slots[index] = { variables, isPending: true };
             options.onMutate?.();
             const done = options.mutationFn(variables).then(async (data) => {
@@ -935,6 +938,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
               slots[index] = { variables, error, isError: true };
             });
             if (visibilityWrite) visibilityDone = done;
+            else if (removal) removalDone = done;
             else switchDone = done;
           },
         };
@@ -945,6 +949,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       canReconcileManualAccount: (row, viewerId) => row.type === 'depository' && row.is_asset && row.owner_user_id === viewerId,
       canConfirmManualAccountBalance,
       formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, manualActivityAccounts, reviewAccountEdits, reviewManualCardLimit,
+      removeReviewedManualAccount: removeManual,
       saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
       saveManualAccount: (_, basis, patch) => {
         writes.push({ legacy: true, basis, patch });
@@ -973,12 +978,17 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       exit = options;
       return { close: options.dismiss, confirmReset: (reset) => reset() };
     } },
-    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed: false }) },
+    '../../lib/accountAccessBoundary': {
+      useAccountAccess: () => removeManual ? { managed: true, revision: 4, status: 'ready',
+        monitor: { verifyAfterReturn: () => removalEvents.push('verify') } } : undefined,
+      useAccountFormReceipt: () => ({ completed: false, finish: () => removalEvents.push('finish') }),
+    },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': accountLabels,
     '../../lib/auth': { useAuth: () => viewer, useClient: () => ({}) },
     '../../lib/useDismiss': { useDismiss: () => () => { dismissed++; } },
-    '../../lib/routeModal': { useRouteModal: () => (href) => opened.push(href) },
+    '../../lib/routeModal': { useRememberRemovedAccountFocus: () => (receipt) => removalEvents.push(receipt),
+      useRouteModal: () => (href) => opened.push(href) },
     '../../lib/manualAccountEntry': { normalizeOpeningBalance },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
   };
@@ -1040,7 +1050,8 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   }
   render();
   return {
-    render, writes, confirmations, balanceFocus, switchWrites, opened, roster, profile, viewer, nativeFocusEvents, heading,
+    render, writes, confirmations, balanceFocus, switchWrites, opened, roster, profile, viewer, nativeFocusEvents, heading, removalEvents,
+    get removalDone() { return removalDone; },
     get dismissed() { return dismissed; }, get exit() { return exit; },
     paintEntry() {
       for (const [id, callback] of entryFrames) { entryFrames.delete(id); callback(); }
@@ -1154,6 +1165,28 @@ test('account detail and removal identify a duplicate without qualifying the edi
   const connected = manualCardEditor('viewer', linked, 'ios', [{ ...duplicate, ...linked, plaid_item_id: 'other-bank' }]);
   connected.render()('Disconnect bank').onPress();
   assert.equal(connected.render()('DisconnectBank').lastAccountLabel, 'Card · Account 1');
+});
+
+test('removing the last manual account hands off fresh web focus only after a successful write', async () => {
+  for (const outcome of ['saved', 'failed', 'multiple accounts', 'native']) {
+    const siblings = outcome === 'multiple accounts' ? [{ id: 'other', name: 'Other', household_id: 'home',
+      owner_user_id: 'viewer', type: 'depository', currency: 'CAD', is_manual: true }] : [];
+    const platform = outcome === 'native' ? 'ios' : 'web';
+    const editor = manualCardEditor('viewer', {}, platform, siblings, undefined, {
+      async removeManual(_, accountId, review) {
+        assert.equal(accountId, 'card');
+        assert.equal(review.account_updated_at, 'revision');
+        if (outcome === 'failed') throw new Error('Removal failed');
+      },
+    });
+    editor.render()('Remove account').onPress();
+    editor.render()('ManualRemovalDialog').onRemove({ account_updated_at: 'revision' });
+    assert.deepEqual(editor.removalEvents, []);
+    await editor.removalDone;
+    const receipt = { accountId: 'card', viewer: 'viewer', householdId: 'home', revision: 4, sessionScope: editor.viewer.sessionScope };
+    assert.deepEqual(editor.removalEvents, outcome === 'saved' ? [receipt, 'finish', 'invalidate', 'verify']
+      : outcome === 'failed' ? [] : ['finish', 'invalidate'], outcome);
+  }
 });
 
 test('account details open activity recording for the exact eligible account and protect account edits', () => {

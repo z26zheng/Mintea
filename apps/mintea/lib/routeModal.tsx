@@ -1,27 +1,30 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { useNavigationContainerRef, useRoute, useRouter, type Href } from 'expo-router';
 import { Platform } from 'react-native';
-import type { AccountRecordingReceipt } from './accountAccess';
+import type { AccountAccessReceipt } from './accountAccess';
 import { createModalRouteFocus, focusReturnedControl, modalRouteName, routePressOpener, type FocusTargets } from './modalRouteFocus';
 
 const Context = createContext<{ focus: ReturnType<typeof createScopedRouteFocus>; revision: number } | null>(null);
 
 type AccessScope = {
   getSnapshot: () => { revision: number; status: string };
-  verifiedAccountAdded: (receipt: AccountRecordingReceipt) => boolean;
+  verifiedAccountAdded: (receipt: AccountAccessReceipt) => boolean;
+  verifiedLastAccountRemoved: (receipt: AccountAccessReceipt) => boolean;
 };
 
 function createScopedRouteFocus(scope: AccessScope, sessionScope: object) {
   const tracker = createModalRouteFocus<FocusTargets>();
   let revision = scope.getSnapshot().revision;
-  let expected: { receipt: AccountRecordingReceipt; origin: NonNullable<ReturnType<typeof tracker.originFor>> } | undefined;
+  type Origin = NonNullable<ReturnType<typeof tracker.targetFor>>['origin'];
+  let expected: { receipt: AccountAccessReceipt; origin: Origin; change: 'added' | 'removed' } | undefined;
 
   function sync() {
     const current = scope.getSnapshot().revision;
     if (current !== revision) {
-      // An expected creation can retain this one navigation chain. Every
-      // other opener belongs to the retired access revision.
-      tracker.reset(expected && scope.verifiedAccountAdded(expected.receipt) ? expected.origin : undefined);
+      const keep = expected && (expected.change === 'added'
+        ? scope.verifiedAccountAdded(expected.receipt)
+        : scope.verifiedLastAccountRemoved(expected.receipt)) ? expected.origin : undefined;
+      tracker.reset(keep);
       expected = undefined;
       revision = current;
     }
@@ -31,10 +34,18 @@ function createScopedRouteFocus(scope: AccessScope, sessionScope: object) {
   return {
     tracker,
     sync,
-    expectAccount(navigation: Parameters<typeof tracker.originFor>[0], leaf: string, receipt: AccountRecordingReceipt) {
+    waitingForRemoval(origin: Origin) {
+      return expected?.change === 'removed' && expected.origin === origin;
+    },
+    expectAccount(navigation: Parameters<typeof tracker.targetFor>[0], leaf: string, receipt: AccountAccessReceipt,
+      change: 'added' | 'removed') {
       if (receipt.sessionScope !== sessionScope || receipt.revision !== revision) return;
-      const origin = tracker.originFor(navigation, leaf);
-      if (origin) expected = { origin, receipt };
+      const target = tracker.targetFor(navigation, leaf);
+      if (target) {
+        // The old row and its fallback both belong to the removed account's view.
+        if (change === 'removed') target.focus = { opener: null, fallback: () => document.getElementById('mintea-content') };
+        expected = { origin: target.origin, receipt, change };
+      }
       sync();
     },
   };
@@ -66,7 +77,9 @@ function WebRouteFocusProvider({ children, scope, sessionScope, revision, ready 
       sync();
       tracker.observe(state);
       if (document.visibilityState !== 'visible') tracker.finish();
-      if (!ready || !tracker.pending()) return;
+      const pending = tracker.pending();
+      // The empty workspace mounts on the verified revision after removal.
+      if (!ready || !pending || focus.waitingForRemoval(pending.origin)) return;
 
       // The URL and screen visibility can settle a frame after navigation.
       const deadline = performance.now() + 500;
@@ -105,7 +118,7 @@ function WebRouteFocusProvider({ children, scope, sessionScope, revision, ready 
       document.removeEventListener('visibilitychange', visibilityChanged);
       cancelAnimationFrame(frame);
     };
-  }, [nav, ready, revision, scope, sync, tracker]);
+  }, [focus, nav, ready, revision, scope, sync, tracker]);
 
   return <Context.Provider value={context}>{children}</Context.Provider>;
 }
@@ -137,16 +150,24 @@ export function useRememberRouteModal() {
   }, [context, nav, route.key]);
 }
 
-export function useRememberCreatedAccountFocus() {
+function useRememberAccountChangeFocus(change: 'added' | 'removed') {
   const context = useContext(Context);
   const nav = useNavigationContainerRef();
   const route = useRoute();
-  return (receipt: AccountRecordingReceipt) => {
+  return (receipt: AccountAccessReceipt) => {
     if (context && nav.isReady()) {
       const state = nav.getRootState();
-      if (state) context.focus.expectAccount(state, route.key, receipt);
+      if (state) context.focus.expectAccount(state, route.key, receipt, change);
     }
   };
+}
+
+export function useRememberCreatedAccountFocus() {
+  return useRememberAccountChangeFocus('added');
+}
+
+export function useRememberRemovedAccountFocus() {
+  return useRememberAccountChangeFocus('removed');
 }
 
 function modalDestination(href: Href) {
