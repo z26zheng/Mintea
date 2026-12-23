@@ -42,17 +42,35 @@ def ios_info(identifier=IPHONE):
 class TestStoreBuild(unittest.TestCase):
     def test_native_sign_in_must_match_the_embedded_platform_configuration(self):
         check = script["check_native_sign_in"]
-        for platform, key, switch in (
-            ("android", "androidGoogle", "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN"),
-            ("ios", "iosGoogleAndApple", "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN"),
-        ):
-            config = {"extra": {"nativeSignIn": {key: True}}}
-            check({}, platform, {})
-            check(config, platform, {switch: "true"})
-            with self.assertRaisesRegex(SystemExit, "unexpected native sign-in setting"):
-                check(config, platform, {switch: "false"})
-            with self.assertRaisesRegex(SystemExit, "unexpected native sign-in setting"):
-                check({}, platform, {switch: "true"})
+        switch = "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN"
+        config = {"extra": {"nativeSignIn": {"androidGoogle": True, "iosGoogleAndApple": True}}}
+        check({}, "android", {})
+        check(config, "android", {switch: "true"})
+        with self.assertRaisesRegex(SystemExit, "unexpected native sign-in setting"):
+            check(config, "android", {switch: "false"})
+        with self.assertRaisesRegex(SystemExit, "unexpected native sign-in setting"):
+            check({}, "android", {switch: "true"})
+
+    def test_ios_store_rejects_social_sign_in_even_if_it_matches_environment(self):
+        check = script["check_native_sign_in"]
+        switch = "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN"
+        config = {"extra": {"nativeSignIn": {"iosGoogleAndApple": True}}}
+        check({}, "ios", {})
+        check({}, "ios", {switch: "false"})
+        for embedded, env in ((config, {switch: "true"}), (config, {}), ({}, {switch: "true"})):
+            with self.subTest(embedded=embedded, env=env), self.assertRaisesRegex(SystemExit, "Apple token revocation"):
+                check(embedded, "ios", env)
+
+    def test_store_bundle_checks_the_exact_publisher_and_support_email(self):
+        check = script["check_store_contact_strings"]
+        env = {"EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": "金融 Co", "EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL": "help@example.test"}
+        publisher = (b"UTF-16", rb"\xD1\x91\x8D\x87\x20\x00\x43\x00\x6F\x00")
+        email = (b"ASCII", b"help@example.test")
+        check({publisher, email}, env)
+        check({(b"ASCII", b"Mintea Fixture"), email}, {**env, "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": "Mintea Fixture"})
+        for strings in ({publisher}, {email}, {publisher, (b"ASCII", b"old@example.test")}):
+            with self.subTest(strings=strings), self.assertRaisesRegex(SystemExit, "publisher name and support email"):
+                check(strings, env)
 
     def test_android_accepts_reviewed_manifest_and_rejects_other_settings(self):
         check = script["check_android_manifest"]

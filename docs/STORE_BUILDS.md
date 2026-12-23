@@ -14,6 +14,12 @@ listed in `scripts/production-supabase.json`. Keep private keys in their
 credential stores. Set up native push separately if enabled. Store iOS builds
 use the production APNs entitlement. [EAS environments][environments]
 
+Set `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`
+in the EAS production environment for both stores. Supply the approved publisher
+name and one monitored mailbox for locked-out users and account deletion requests.
+Store bundles reject missing or invalid values. The publisher must verify the
+mailbox and the signed-out support and deletion pages before submission.
+
 The `development`, `preview`, and local Release workflows can still use a
 local synthetic backend or omit both public settings for the sample. Expo
 Metro checks the production target when making a store bundle. A generated
@@ -32,10 +38,11 @@ signed-out reader still needs to sign in.
 ## Native provider sign-in
 
 Store and preview builds offer email and password by default. Set
-`EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN=true` for Google on Android or
-`EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN=true` for Google and Apple together
-on iOS only after verifying the build's Supabase environment. Keep both
-switches off in any environment without working provider and callback setup.
+`EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN=true` to enable Google on Android.
+For iOS builds outside the store profile, set
+`EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN=true` to enable Google and Apple
+together. Enable a switch only after verifying the provider and callback
+setup for the build's Supabase environment.
 
 - In Supabase Auth, allow a native redirect of the form
   `mintea://auth/native-callback?flow=oauth&attempt=<uuid>`. Test the allowlist
@@ -47,8 +54,9 @@ switches off in any environment without working provider and callback setup.
   callback and set the Services ID and client secret in Supabase Auth. Verify
   Hide My Email and private relay delivery, service credential rotation and
   Apple token revocation on Mintea account deletion. The current deletion
-  function does not revoke Apple tokens. Keep the iOS switch off for store
-  builds until that integration is deployed and verified. [Apple login rules](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Apple account deletion](https://developer.apple.com/support/offering-account-deletion-in-your-app/)
+  function does not revoke Apple tokens. The iOS store build and artifact
+  checks reject the enabled switch until the revocation integration is available.
+  Verify that integration before changing the release gate. [Apple login rules](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Apple account deletion](https://developer.apple.com/support/offering-account-deletion-in-your-app/)
 - In the exact signed device build, check provider sign-in when enabled and
   email/password when disabled. Test account switching, returning after
   cancelling, and fresh and existing accounts. Verify cold and warm returns,
@@ -75,9 +83,9 @@ the iOS app and widget on the same marketing version and build.
 Use Node 22, Python 3, and `npm ci` from the source checkout used to build the
 packages. Android requires JDK 21 and the official all-in-one bundletool JAR.
 iOS requires macOS and its signing tools. Supply the same
-production `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`
-used by the build in the local verification environment. The checks do not
-print those values. If production push was enabled, supply
+production `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, publisher
+name and support email used by the build in the local verification environment.
+The checks do not print those values. If production push was enabled, supply
 `EXPO_PUBLIC_MINTEA_NATIVE_PUSH=true` when checking iOS.
 
 For Android, set `MINTEA_ANDROID_UPLOAD_SHA256` to the upload certificate
@@ -101,10 +109,10 @@ backup and transport settings, and the native 16 KiB packaging configuration.
 The iOS check validates the signed app and widget, approved team, App Store
 provisioning profiles, entitlements, versions, and app privacy settings. Both
 checks inspect the actual Hermes entry for the intended public backend
-configuration. A successful check prints the platform, version, and build
-number. The Android checker also reports the verified receipt engine ABIs.
-Set the same native sign-in switch used to build the app. The verifier checks
-the actual package's embedded Expo settings for the selected platform.
+configuration and support contact. A successful check prints the platform,
+version, and build number. The Android checker also reports the verified
+receipt engine ABIs. Supply the Android Google sign-in switch used to build
+the app. The verifier checks the package's embedded Expo sign-in settings.
 [Bundletool][bundletool] · [Android 16 KiB pages][page-size]
 
 Run `python3 -m unittest discover -s tests -p test_store_build.py` after

@@ -75,8 +75,23 @@ def check_native_sign_in(config, platform, env):
     expected = env.get(switch) or "false"
     require(expected in {"true", "false"}, "Set native sign-in switches to true or false.")
     settings = config.get("extra", {}).get("nativeSignIn", {})
+    if platform == "ios":
+        require(expected == "false" and settings.get(key, False) is not True,
+                "Keep iOS store provider sign-in off until Apple token revocation is available on account deletion.")
     require(settings.get(key, False) is (expected == "true"),
             "The embedded Expo configuration has an unexpected native sign-in setting.")
+
+
+def check_store_contact_strings(strings, env):
+    def hermes_string(value):
+        if value.isascii():
+            return (b"ASCII", value.encode())
+        # Hermes prints UTF-16 string table entries as escaped little-endian bytes.
+        return (b"UTF-16", "".join(f"\\x{byte:02X}" for byte in value.encode("utf-16-le")).encode())
+
+    values = (env.get("EXPO_PUBLIC_MINTEA_PUBLISHER_NAME"), env.get("EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL"))
+    require(all(value and hermes_string(value) in strings for value in values),
+            "The entry bundle is missing the expected publisher name and support email.")
 
 
 def check_bundle(data, url, key):
@@ -91,9 +106,10 @@ def check_bundle(data, url, key):
         dump = run([str(hermes), "-b", "-dump-bytecode", str(bundle)],
                    "Could not inspect the release bytecode. Install the dependencies from the build's checkout.")
     _, _, table = dump.stdout.partition(b"Global String Table:\n")
-    strings = set(re.findall(rb"^[si][0-9]+\[ASCII, [^\]]+\](?: #[A-Fa-f0-9]+)?: ([^\r\n]+)$",
+    strings = set(re.findall(rb"^[si][0-9]+\[(ASCII|UTF-16), [^\]]+\](?: #[A-Fa-f0-9]+)?: ([^\r\n]+)$",
                              table.partition(b"\n\n")[0], re.M))
-    check_client_strings(strings, url, key)
+    check_client_strings({value for encoding, value in strings if encoding == b"ASCII"}, url, key)
+    check_store_contact_strings(strings, os.environ)
 
 
 def check_android_manifest(manifest, build_number):
@@ -285,6 +301,8 @@ def main():
     args = parser.parse_args()
     run(["node", str(SCRIPTS / "check-client-export.mjs"), "production-target"],
         "Supply the intended production public Supabase configuration.")
+    run(["node", str(SCRIPTS / "check-client-export.mjs"), "store-contact"],
+        "Supply the valid public publisher name and support email used in the store build.")
     url, key = (os.environ[name] for name in ("EXPO_PUBLIC_SUPABASE_URL", "EXPO_PUBLIC_SUPABASE_ANON_KEY"))
     if args.platform == "android":
         check_android(args.artifact, args.bundletool, args.build_number, url, key)

@@ -6,6 +6,22 @@ function isStoreBuild(env) {
   return env.EAS_BUILD_PROFILE === 'production' || env.MINTEA_STORE_BUILD === '1';
 }
 
+function checkStoreSupportContact(env) {
+  const { getPublicSupportContact } = require('../apps/mintea/lib/publicResources.ts');
+  if (!getPublicSupportContact({
+    publisherName: env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
+    email: env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL,
+  })) {
+    throw new Error('Store builds require a valid public publisher name and support email. Set EXPO_PUBLIC_MINTEA_PUBLISHER_NAME and EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL.');
+  }
+}
+
+function checkIosStoreSignIn(env, settings) {
+  if (env.EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN === 'true' || settings?.iosGoogleAndApple === true) {
+    throw new Error('Keep iOS store provider sign-in off until Apple token revocation is available on account deletion. Set EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN to false.');
+  }
+}
+
 function checkProductionClientTarget(env) {
   const { EXPO_PUBLIC_SUPABASE_URL: url, EXPO_PUBLIC_SUPABASE_ANON_KEY: key } = env;
   if (!url || !key?.trim() || key !== key.trim()) throw new Error('Supply both public client values for production.');
@@ -65,4 +81,4 @@ function nativeSignInConfig(env) {
   return { androidGoogle: android === 'true', iosGoogleAndApple: ios === 'true' };
 }
 
-module.exports = { assertPublicClient, checkProductionClientTarget, isStoreBuild, nativeSignInConfig };
+module.exports = { assertPublicClient, checkIosStoreSignIn, checkProductionClientTarget, checkStoreSupportContact, isStoreBuild, nativeSignInConfig };

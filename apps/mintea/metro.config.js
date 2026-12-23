@@ -11,7 +11,7 @@ const { createHash } = require('node:crypto');
 const { getDefaultConfig } = require('expo/metro-config');
 const { withNativeWind } = require('nativewind/metro');
 
-const { assertPublicClient, checkProductionClientTarget, isStoreBuild } = require('../../scripts/public-client.cjs');
+const { assertPublicClient, checkIosStoreSignIn, checkProductionClientTarget, checkStoreSupportContact, isStoreBuild } = require('../../scripts/public-client.cjs');
 
 // Guard the source before Metro transforms any route on web, iOS or Android.
 if (isStoreBuild(process.env)) {
@@ -19,6 +19,8 @@ if (isStoreBuild(process.env)) {
     throw new Error('Enable Expo public client values for production EAS builds.');
   }
   checkProductionClientTarget(process.env);
+  checkStoreSupportContact(process.env);
+  if (process.env.EAS_BUILD_PLATFORM === 'ios') checkIosStoreSignIn(process.env);
 } else {
   assertPublicClient(process.env);
 }

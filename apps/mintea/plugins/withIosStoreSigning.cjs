@@ -1,5 +1,5 @@
 const { withXcodeProject } = require('expo/config-plugins');
-const { isStoreBuild } = require('../../../scripts/public-client.cjs');
+const { checkIosStoreSignIn, isStoreBuild } = require('../../../scripts/public-client.cjs');
 
 const phaseName = 'Verify Mintea Store Signing';
 const script = [
@@ -16,12 +16,14 @@ const script = [
 
 module.exports = function withIosStoreSigning(config) {
   return withXcodeProject(config, (mod) => {
+    const store = isStoreBuild(process.env);
+    if (store) checkIosStoreSignIn(process.env, mod.extra?.nativeSignIn);
     const project = mod.modResults;
     const host = project.getFirstTarget();
     const list = project.pbxXCConfigurationList()[host.firstTarget.buildConfigurationList];
     const builds = project.pbxXCBuildConfigurationSection();
     for (const { value } of list.buildConfigurations) {
-      builds[value].buildSettings.MINTEA_REQUIRE_STORE_SIGNATURE = isStoreBuild(process.env) ? 'YES' : 'NO';
+      builds[value].buildSettings.MINTEA_REQUIRE_STORE_SIGNATURE = store ? 'YES' : 'NO';
     }
     if (!host.firstTarget.buildPhases.some(({ comment }) => comment === phaseName)) {
       project.addBuildPhase([], 'PBXShellScriptBuildPhase', phaseName, host.uuid, {

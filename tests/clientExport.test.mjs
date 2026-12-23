@@ -15,6 +15,10 @@ const production = {
   EXPO_PUBLIC_SUPABASE_URL: `https://${projectRef}.supabase.co`,
   EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_production-fixture-key',
 };
+const storeContact = {
+  EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Mintea Fixtüré Company',
+  EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'support@example.test',
+};
 const require = createRequire(import.meta.url);
 
 function cacheVersion(env) {
@@ -73,8 +77,8 @@ test('only the production EAS profile requires the production Supabase target at
   for (const disabled of ['1', 'TRUE']) {
     assert.throws(() => store({ ...production, EXPO_NO_CLIENT_ENV_VARS: disabled }), /Enable Expo public client values/);
   }
-  assert.doesNotThrow(() => store(production));
-  assert.doesNotThrow(() => store({ ...production, EXPO_NO_CLIENT_ENV_VARS: 'false' }));
+  assert.doesNotThrow(() => store({ ...production, ...storeContact }));
+  assert.doesNotThrow(() => store({ ...production, ...storeContact, EXPO_NO_CLIENT_ENV_VARS: 'false' }));
   assert.doesNotThrow(() => cacheVersion({ EXPO_NO_CLIENT_ENV_VARS: '1' }));
   for (const profile of ['development', 'preview', 'simulator']) {
     const build = (env) => cacheVersion({ ...env, EAS_BUILD_PROFILE: profile });
@@ -86,7 +90,36 @@ test('the explicit store marker protects bundling even without an EAS profile', 
   assert.throws(() => cacheVersion({ MINTEA_STORE_BUILD: '1', ...local }), /production client URL/);
   assert.throws(() => cacheVersion({ MINTEA_STORE_BUILD: '1', ...production, EXPO_NO_CLIENT_ENV_VARS: 'true' }),
     /Enable Expo public client values/);
-  assert.doesNotThrow(() => cacheVersion({ MINTEA_STORE_BUILD: '1', ...production }));
+  assert.doesNotThrow(() => cacheVersion({ MINTEA_STORE_BUILD: '1', ...production, ...storeContact }));
+});
+
+test('iOS and Android store bundling requires the publisher and private support mailbox', () => {
+  for (const EAS_BUILD_PLATFORM of ['android', 'ios']) {
+    const store = { ...production, EAS_BUILD_PROFILE: 'production', EAS_BUILD_PLATFORM };
+    assert.throws(() => cacheVersion(store), /publisher name and support email/);
+    assert.throws(() => cacheVersion({ ...store, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: storeContact.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL }),
+      /publisher name and support email/);
+    assert.throws(() => cacheVersion({ ...store, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: storeContact.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME }),
+      /publisher name and support email/);
+    assert.throws(() => cacheVersion({ ...store, ...storeContact, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'support@example.test?subject=example' }),
+      /publisher name and support email/);
+    assert.throws(() => cacheVersion({ ...store, ...storeContact, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'contact@example.test' }),
+      /publisher name and support email/);
+    assert.doesNotThrow(() => cacheVersion({ ...store, ...storeContact }));
+  }
+  assert.doesNotThrow(() => cacheVersion({ ...production, EAS_BUILD_PLATFORM: 'ios' }));
+  assert.doesNotThrow(() => cacheVersion({ ...production, EAS_BUILD_PLATFORM: 'web' }));
+});
+
+test('the native artifact preflight validates contacts without printing supplied values', () => {
+  const script = fileURLToPath(new URL('../scripts/check-client-export.mjs', import.meta.url));
+  const check = (env) => spawnSync(process.execPath, [script, 'store-contact'], { encoding: 'utf8', env });
+  assert.equal(check(storeContact).status, 0);
+  const rejectedAddress = 'support@example.test?subject=private-fixture';
+  const rejected = check({ ...storeContact, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: rejectedAddress });
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /publisher name and support email/);
+  assert.ok(!(rejected.stderr + rejected.stdout).includes(rejectedAddress));
 });
 
 test('production builds use remote store signing and remote per-platform build counters', () => {
@@ -132,12 +165,36 @@ test('native provider build switches default off and require the configured HTTP
   assert.equal(evaluateExpoConfig(hosted).extra?.nativeSignIn, undefined);
   assert.deepEqual(evaluateExpoConfig({ ...hosted, ...android }).extra.nativeSignIn,
     { androidGoogle: true, iosGoogleAndApple: false });
-  assert.deepEqual(evaluateExpoConfig({ ...production, ...ios, MINTEA_STORE_BUILD: '1' }).extra.nativeSignIn,
+  assert.deepEqual(evaluateExpoConfig({ ...production, ...ios, EAS_BUILD_PROFILE: 'preview', EAS_BUILD_PLATFORM: 'ios' }).extra.nativeSignIn,
     { androidGoogle: false, iosGoogleAndApple: true });
   assert.throws(() => evaluateExpoConfig(ios), /configured HTTPS/);
   assert.throws(() => evaluateExpoConfig({ ...local, ...android }), /configured HTTPS/);
   assert.throws(() => evaluateExpoConfig({ ...hosted, ...ios }, { ...expo, scheme: 'other' }), /callback scheme/);
   assert.throws(() => evaluateExpoConfig({ ...hosted, EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN: '1' }), /true or false/);
+});
+
+test('known iOS store builds reject social sign-in before Apple revocation is available', () => {
+  const ios = { ...production, ...storeContact, MINTEA_STORE_BUILD: '1', EAS_BUILD_PLATFORM: 'ios' };
+  const social = { EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN: 'true' };
+  assert.throws(() => evaluateExpoConfig({ ...ios, ...social }), /Apple token revocation/);
+  assert.throws(() => cacheVersion({ ...ios, ...social }), /Apple token revocation/);
+  assert.throws(() => evaluateExpoConfig(ios, { ...expo, extra: { ...expo.extra, nativeSignIn: { iosGoogleAndApple: true } } }),
+    /Apple token revocation/);
+  assert.doesNotThrow(() => cacheVersion({ ...ios, EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN: 'false' }));
+  assert.doesNotThrow(() => cacheVersion({ ...ios, ...social, EAS_BUILD_PLATFORM: 'android' }));
+  assert.deepEqual(evaluateExpoConfig({ ...ios, EAS_BUILD_PLATFORM: 'android', EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN: 'true' }).extra.nativeSignIn,
+    { androidGoogle: true, iosGoogleAndApple: false });
+});
+
+test('iOS store prebuild checks provider policy even without an EAS platform marker', () => {
+  const env = { MINTEA_STORE_BUILD: '1', EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN: 'true' };
+  const source = readFileSync(new URL('../apps/mintea/plugins/withIosStoreSigning.cjs', import.meta.url), 'utf8');
+  const module = {};
+  const load = (name) => name === 'expo/config-plugins'
+    ? { withXcodeProject: (config, mod) => mod(config) }
+    : require('../scripts/public-client.cjs');
+  new Function('process', 'module', 'require', source)({ env }, module, load);
+  assert.throws(() => module.exports({}), /Apple token revocation/);
 });
 
 test('the export check inspects referenced web and Hermes entries, ignoring stale neighbor files', () => {
@@ -317,7 +374,7 @@ test('Metro and production reject privileged, wrong-project and personal keys be
     encode({ alg: 'HS256', typ: 'JWT' }), encode({ role, ref }), encode('test-placeholder'),
   ].join('.');
   const withKey = (key) => ({ ...production, EXPO_PUBLIC_SUPABASE_ANON_KEY: key });
-  const productionMetro = (env) => cacheVersion({ ...env, EAS_BUILD_PROFILE: 'production' });
+  const productionMetro = (env) => cacheVersion({ ...env, ...storeContact, EAS_BUILD_PROFILE: 'production' });
   for (const value of [withKey(legacy('anon')), production]) {
     assert.doesNotThrow(() => checkProductionClientTarget(value));
     assert.doesNotThrow(() => cacheVersion(value));

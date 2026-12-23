@@ -3,13 +3,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assertPublicClient, checkProductionClientTarget } from './public-client.cjs';
+import { assertPublicClient, checkProductionClientTarget, checkStoreSupportContact } from './public-client.cjs';
 
 export { checkProductionClientTarget };
 
 export function checkClientExport(platform, directory, env) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error('Usage: node scripts/check-client-export.mjs <web|ios|android|production-web> <export-directory> or production-target');
+    throw new Error('Usage: node scripts/check-client-export.mjs <web|ios|android|production-web> <export-directory> or production-target or store-contact');
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -42,6 +42,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (mode === 'production-target' || mode === 'production-web') checkProductionClientTarget(process.env);
     if (mode === 'production-target') {
       console.log('Verified the production client targets the Supabase deployment project.');
+    } else if (mode === 'store-contact') {
+      checkStoreSupportContact(process.env);
+      console.log('Verified the configured publisher name and support email.');
     } else {
       const platform = mode === 'production-web' ? 'web' : mode;
       checkClientExport(platform, directory, process.env);
