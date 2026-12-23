@@ -136,7 +136,12 @@ integration can start a production build before GitHub Actions finishes.
    service-only sync functions, the private helpers, and the observation
    table’s RLS and grants. The check advances the contract to
    `20261222150000` and clears the previous worker revision.
-   Apply the complete sequence before deploying the workers.
+   Then apply the [existing-limit carry review](../supabase/migrations/20261222151000_adjust_reviewed_budget_carry.sql).
+   Only authenticated household members with the required assurance should
+   be able to apply it. The final contract is `20261222151000`. Test a
+   previously copied limit, a changed source purchase and a second submission
+   of the same review. A conflicting submission must leave the saved limit
+   intact. Apply the complete sequence before deploying the workers.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled.
    It deploys the new Edge Functions and checks the version on the
@@ -149,7 +154,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261222150000@<full commit SHA>` for the exact build.
+   result must equal `20261222151000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

@@ -1,6 +1,6 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { AccessibilityInfo, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { PickerModal } from '../PickerModal';
 import { IconButton } from '../ui';
@@ -8,13 +8,14 @@ import { useHouseholdCalendarReady } from '../../lib/householdCalendar';
 import { focusBudgetDialogTarget } from './budgetDialogFocus';
 
 export function BudgetDialog({
-  title, subtitle, close, busy = false, children, focusTarget, focusTargetId, focusKey, visible: requestedVisible = true, onDismiss, headingLevel = 2,
+  title, subtitle, close, busy = false, children, footer, focusTarget, focusTargetId, focusKey, visible: requestedVisible = true, onDismiss, headingLevel = 2,
 }: {
   title: string;
   subtitle?: string;
   close: () => void;
   busy?: boolean;
   children: ReactNode;
+  footer?: ReactNode;
   focusTarget?: RefObject<TextInput | Text | View | null> | undefined;
   focusTargetId?: string | undefined;
   focusKey?: string | undefined;
@@ -23,6 +24,8 @@ export function BudgetDialog({
   headingLevel?: 2 | 3;
 }) {
   const calendarReady = useHouseholdCalendarReady();
+  const { height, fontScale } = useWindowDimensions();
+  const compactFooter = Boolean(footer) && height / Math.max(1, fontScale) < 320;
   // Native presents a separate window, outside the Activity's hidden host view.
   const visible = requestedVisible && calendarReady;
   const heading = useRef<Text>(null);
@@ -67,7 +70,16 @@ export function BudgetDialog({
       cancelAnimationFrame(frame);
       if (retry !== undefined) cancelAnimationFrame(retry);
     };
-  }, [focusKey, focusTarget, focusTargetId, headingId, panelId, presentation, title, visible]);
+  }, [compactFooter, focusKey, focusTarget, focusTargetId, headingId, panelId, presentation, title, visible]);
+
+  const titleBlock = (
+    <>
+      {subtitle ? <Text className="text-sm text-ink-600 dark:text-ink-400">{subtitle}</Text> : null}
+      <Text ref={heading} nativeID={headingId} tabIndex={-1} accessibilityRole="header" aria-level={headingLevel}
+        className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>
+    </>
+  );
+  const closeButton = <IconButton name="close" label={`Close ${title.toLowerCase()}`} onPress={close} disabled={busy} />;
 
   return (
     <PickerModal visible={visible} transparent surface="bg-black/40" accessibilityLabel={title}
@@ -76,20 +88,26 @@ export function BudgetDialog({
       <View className={`min-h-0 flex-1 justify-end p-2 sm:justify-center sm:p-4 ${Platform.OS === 'web' ? 'bg-black/40' : ''}`}>
         <View nativeID={panelId} accessibilityViewIsModal
           className="min-h-0 max-h-full w-full max-w-xl self-center overflow-hidden rounded-[22px] bg-white shadow-xl dark:bg-ink-900">
-          <View className="flex-row items-center justify-between gap-3 border-b border-ink-100 px-4 py-3 dark:border-ink-800 sm:px-6">
-            <View className="min-w-0 flex-1">
-              {subtitle ? <Text className="text-sm text-ink-600 dark:text-ink-400">{subtitle}</Text> : null}
-              <Text ref={heading} nativeID={headingId} tabIndex={-1} accessibilityRole="header" aria-level={headingLevel}
-                className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>
+          {!compactFooter ? (
+            <View className="shrink-0 flex-row items-center justify-between gap-3 border-b border-ink-100 px-4 py-3 dark:border-ink-800 sm:px-6">
+              <View className="min-w-0 flex-1">{titleBlock}</View>
+              {closeButton}
             </View>
-            <IconButton name="close" label={`Close ${title.toLowerCase()}`} onPress={close} disabled={busy} />
-          </View>
+          ) : null}
           <ScrollView ref={scroll} style={{ flexGrow: 0, flexShrink: 1 }}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
             contentContainerClassName="gap-4 p-4 sm:p-6">
+            {compactFooter ? <View>{titleBlock}</View> : null}
             {children}
           </ScrollView>
+          {footer ? (
+            <View className={`shrink-0 border-t border-ink-100 bg-white px-4 py-2 dark:border-ink-800 dark:bg-ink-900 sm:px-6 ${
+              compactFooter ? 'flex-row items-center gap-2' : ''
+            }`}>
+              {compactFooter ? <><View className="min-w-0 flex-1">{footer}</View>{closeButton}</> : footer}
+            </View>
+          ) : null}
         </View>
       </View>
     </PickerModal>

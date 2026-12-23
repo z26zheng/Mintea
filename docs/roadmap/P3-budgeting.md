@@ -62,6 +62,25 @@ the household and its reporting time zone when you return.
   targets intact. Ineligible categories, active targets, and nonpositive
   averages stay out of the proposal. Stale inputs require a fresh review.
 
+### Apply carry to an existing limit
+
+If you copied a plan before the previous month closed, open the destination
+month. Under **Options → Review last month’s limits**, choose **Review carry on
+existing limits**. Select the categories to update. **Review** shows each selected
+limit, its base and the proposed carry from posted Family spending in USD.
+Only **Apply** changes the shared plan.
+
+For example, a $100 November limit and $60 of net posted spending leave
+$40. If December already has a $100 base, its limit becomes $140. A later
+$5 credit in November changes the proposed limit to $145. Carry replaces
+the earlier $40. It does not add another $45 on top of $140.
+
+A category must allow rollover and have a limit in both months. Excluded
+categories and active irregular targets stay out of the review. Pending,
+private and other-currency activity cannot contribute. Changed inputs
+require a new review. If a reply is lost, **Check limits** compares both
+the saved limit and its carry without applying the adjustment again.
+
 ### Try a purchase
 
 For the current month, choose **Test a purchase**. Enter a positive USD

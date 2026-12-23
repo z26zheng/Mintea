@@ -168,22 +168,22 @@ export function budgetResetRows({ month, plans, targets, categories, groups, sug
   }).sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name) || a.categoryId.localeCompare(b.categoryId));
 }
 
-/**
- * Remaining spending is calculated against the full previous limit. Apply it
- * to the previous base, so last month's carry is never added to the base again.
- */
+type BudgetCarryPlan = { plannedCents: number; carryForwardCents: number };
+
+/** Apply the previous remainder to the base. An existing destination keeps its own base. */
 export function budgetCarryPreview(
-  plan: { plannedCents: number; carryForwardCents: number },
+  plan: BudgetCarryPlan,
   previousSpentCents: number,
   includeCarry: boolean,
+  destination: BudgetCarryPlan = plan,
 ) {
-  const baseCents = plan.plannedCents - plan.carryForwardCents;
+  const baseCents = budgetCents(budgetInteger(destination.plannedCents) - budgetInteger(destination.carryForwardCents));
   const previousRemainingCents = budgetProgress(plan.plannedCents, previousSpentCents).remainingCents;
-  const suggestedCents = Math.max(0, baseCents + (includeCarry ? previousRemainingCents : 0));
-  if (!Number.isSafeInteger(baseCents) || baseCents < 0 ||
-      !Number.isSafeInteger(suggestedCents) || !Number.isSafeInteger(previousRemainingCents)) {
+  if (baseCents < 0 || destination.plannedCents < 0) {
     throw new RangeError('These amounts exceed the supported budget range.');
   }
+  const limit = BigInt(baseCents) + (includeCarry ? BigInt(previousRemainingCents) : 0n);
+  const suggestedCents = budgetCents(limit < 0n ? 0n : limit);
   return {
     baseCents,
     previousRemainingCents,

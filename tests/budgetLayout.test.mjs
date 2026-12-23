@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { createElement } from 'react';
+import { createElement, Fragment } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
@@ -17,10 +17,11 @@ import { cardStatementFundingAccounts, isCardStatementPlan } from '../packages/c
 import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountAmountInput } from '../packages/core/src/domain/manualAccounts.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFunding.ts';
-import { decimalFormAmount } from '../apps/mintea/lib/formKeyboard.ts';
+import { decimalFormAmount, formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { budgetFundingLabel } from '../apps/mintea/components/budget/budgetFundingLabel.ts';
+import * as budgetCopyReview from '../apps/mintea/components/budget/budgetCopyReview.ts';
 import { compareCompletedPayoffs } from '../apps/mintea/components/planning/debtComparison.ts';
 
 const { budgetProgress, parseBudgetAmount, weeklyBudgetPace } = budget;
@@ -112,7 +113,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     // This fixture has no verified transfer enrollment. Schedule-specific
     // rendering and focus have a separate harness in automatedSavingsPresentation.
     './AutomatedSavings': { AutomatedSavings: empty },
-    './BudgetDialog': { BudgetDialog: (props) => { dialog = props; return props.children; } },
+    './BudgetDialog': { BudgetDialog: (props) => { dialog = props; return createElement(Fragment, null, props.children, props.footer); } },
     './Switch': { Switch: (props) => { fields.set(props.accessibilityLabel, props); return null; } },
     './BudgetMonthNavigation': { budgetMonthLabel: (month) => month },
     './weeklyBudgetReview': { budgetWeekLabel: (start, end) => `${start} – ${end}` },
@@ -1518,6 +1519,261 @@ test('the Budget starter explains cash and spending only for current, settled bu
   for (const changed of [{ verified: false }, { currentMonth: false }, { partialActivity: true }, { hasLimits: true }]) {
     const starter = showBudgetStarter([complete], { ...situation, ...changed });
     assert.doesNotMatch(view.render({ ...props, starter }), /Start with one limit/);
+  }
+});
+
+function carryReviewFixture({ applyCarry = () => 1, checkPlans } = {}) {
+  const category = { id: 'groceries', name: 'Groceries', updated_at: 'category-1', rollover_enabled: true };
+  const second = { id: 'supplies', name: 'Cat supplies', updated_at: 'category-2', rollover_enabled: true };
+  const reviewedReads = new Map([
+    ['2024-01-01', { data: [
+      { category_id: category.id, id: 'january', updated_at: 'january-1', planned_cents: 10000, carry_forward_cents: 0 },
+      { category_id: second.id, id: 'january-supplies', updated_at: 'january-2', planned_cents: 8000, carry_forward_cents: 0 },
+    ] }],
+    ['2024-02-01', { data: [
+      { category_id: category.id, id: 'february', household_id: 'family', month: '2024-02-01', updated_at: 'february-1', planned_cents: 10000, carry_forward_cents: 0 },
+      { category_id: second.id, id: 'february-supplies', household_id: 'family', month: '2024-02-01', updated_at: 'february-2', planned_cents: 8000, carry_forward_cents: 0 },
+    ] }],
+    ['carry', { data: { rows: [{ id: category.id, amountCents: 6000 }], familyAccountIds: ['family'], sourceRevision: 'spending-1' } }],
+  ]);
+  const switches = new Map();
+  const requests = [];
+  const reads = [];
+  const outcomes = [];
+  const mutationErrors = new Map();
+  let mutationIndex = 0;
+  let pending;
+  let dismissed = 0;
+  const view = budgetView('BudgetCopyPreview', {
+    '@mintea/core': { ...budget, formatMoney, formatMonthLabel, budgetPlansQuery: (_client, month) => ({ queryKey: [month] }),
+      queryKeys: { budgetSpending: () => ['carry'], budgetPlans: (month) => [month], budgetIrregularTargets: () => ['targets'] },
+      applyReviewedBudgetCarry: (_client, input) => { requests.push(input); return applyCarry(input); },
+      fetchBudgetPlans: (_client, month, householdId) => { reads.push({ month, householdId }); return checkPlans(); },
+      applyReviewedBudgetCopy: () => assert.fail('existing-limit carry uses its own mutation') },
+    '@tanstack/react-query': {
+      useQuery: ({ queryKey: [name], enabled }) => enabled ? { fetchStatus: 'idle', ...reviewedReads.get(name) }
+        : { fetchStatus: 'idle', isPending: true },
+      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useMutation: ({ mutationFn, onSuccess, onError, onSettled }) => {
+        const index = mutationIndex++;
+        return {
+          error: mutationErrors.get(index),
+          mutate(input) {
+            mutationErrors.delete(index);
+            pending = (async () => {
+              try { await onSuccess?.(await mutationFn(input), input); }
+              catch (error) { mutationErrors.set(index, error); await onError?.(error, input); }
+              finally { onSettled?.(); }
+            })();
+          },
+        };
+      },
+    },
+    '../Switch': { Switch: (props) => { switches.set(props.accessibilityLabel, props); return null; } },
+    './budgetCopyReview': budgetCopyReview,
+  });
+  const props = { client: {}, householdId: 'family', month: '2024-02-01', today: '2024-02-01',
+    categories: new Map([[category.id, category], [second.id, second]]), excludedCategoryIds: new Set(),
+    close: () => { dismissed++; }, applied: (message) => outcomes.push(message) };
+  const render = (overrides = {}) => { mutationIndex = 0; switches.clear(); return view.render({ ...props, ...overrides }); };
+  const press = (label) => view.buttons.get(label).onPress();
+  function enterSelection() {
+    render();
+    press('Review carry on existing limits');
+    return render();
+  }
+  return { view, render, press, reviewedReads, switches, requests, reads, outcomes, enterSelection,
+    finish: () => pending, get dismissed() { return dismissed; } };
+}
+
+test('carry review explains a budget with no Family accounts and offers a return to copying', () => {
+  const { view, press, reviewedReads, enterSelection, switches, requests, render } = carryReviewFixture();
+  reviewedReads.set('carry', { isSuccess: true, data: { rows: [], familyAccountIds: [], sourceRevision: 'private-only' } });
+
+  const selection = enterSelection();
+  assert.match(selection, /No Family accounts are available for carry.*copy base limits into categories without one/);
+  assert.doesNotMatch(selection, /Complete posted Family activity is unavailable/);
+  assert.equal(view.buttons.get('Review 0 limits selected for carry').disabled, true);
+  assert.equal(switches.size, 0);
+  assert.deepEqual(requests, []);
+
+  reviewedReads.set('carry', { isError: true, error: new Error('Could not read activity') });
+  assert.match(render(), /Complete posted Family activity is unavailable/);
+  press('Back to copying limits');
+  render();
+  assert.equal(view.getDialog().title, 'Review last month’s limits');
+});
+
+test('carry review explains when the last eligible limit was removed during the review', () => {
+  const { view, reviewedReads, enterSelection, render } = carryReviewFixture();
+  enterSelection();
+  reviewedReads.set('2024-02-01', { isSuccess: true, data: [] });
+  const selection = render();
+  assert.match(selection, /No existing limits are eligible for carry/);
+  assert.doesNotMatch(selection, /Complete posted Family activity is unavailable/);
+  assert.equal(view.buttons.get('Review 0 limits selected for carry').disabled, true);
+});
+
+test('the persistent carry count opens a selected-only confirmation, and changed evidence requires a fresh review', async () => {
+  const { view, render, press, reviewedReads, switches, requests, reads, enterSelection, finish } = carryReviewFixture();
+  assert.match(render({ today: '2024-01-29' }), /Carry-forward becomes available after the previous month closes/);
+  assert.equal(view.buttons.has('Review carry on existing limits'), false);
+  assert.match(render(), /Review carry on existing limits.*No new category limits/);
+  assert.match(enterSelection(), /Groceries.*Limit \$100\.00 → \$140\.00.*Cat supplies.*Review 0 limits/);
+  assert.equal(view.getDialog().title, 'Select carry');
+  assert.ok(view.getDialog().footer);
+  assert.equal(view.buttons.get('Review 0 limits selected for carry').disabled, true);
+  press('Review 0 limits selected for carry');
+  assert.deepEqual(requests, []);
+
+  const selection = () => switches.get('Select carry for Groceries');
+  selection().onValueChange(true);
+  switches.get('Select carry for Cat supplies').onValueChange(true);
+  assert.match(render(), /Review 2 limits/);
+  switches.get('Select carry for Cat supplies').onValueChange(false);
+  render();
+  press('Review 1 limit selected for carry');
+  const confirmation = render();
+  assert.equal(view.getDialog().title, 'Confirm carry');
+  assert.match(confirmation, /Groceries.*Limit \$100\.00 → \$140\.00.*Base \$100\.00.*\+\$40\.00/);
+  assert.doesNotMatch(confirmation, /Cat supplies/);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(reads, []);
+  press('Edit selection');
+  render();
+  assert.ok(view.getDialog().focusTarget);
+  assert.equal(selection().value, true);
+  press('Review 1 limit selected for carry');
+  render();
+  const staleApply = view.buttons.get('Apply carry to 1 limit').onPress;
+
+  reviewedReads.get('2024-02-01').data[0] = { ...reviewedReads.get('2024-02-01').data[0],
+    updated_at: 'february-3', planned_cents: 12000 };
+  assert.match(render(), /selection is out of date.*Review limits/);
+  staleApply();
+  assert.deepEqual(requests, []);
+  press('Review limits');
+  assert.match(render(), /Limit \$120\.00 → \$160\.00/);
+  assert.equal(selection().value, false);
+  selection().onValueChange(true);
+  reviewedReads.get('carry').data = { ...reviewedReads.get('carry').data, sourceRevision: 'spending-2' };
+  render();
+  assert.equal(selection().value, false);
+  selection().onValueChange(true);
+  render();
+  press('Review 1 limit selected for carry');
+  render();
+  press('Apply carry to 1 limit');
+  press('Apply carry to 1 limit');
+  await finish();
+  assert.deepEqual(requests, [{ householdId: 'family', month: '2024-02-01', sourceRevision: 'spending-2', rows: [{
+    categoryId: 'groceries', categoryUpdatedAt: 'category-1', sourceId: 'january', sourceUpdatedAt: 'january-1',
+    destinationId: 'february', destinationUpdatedAt: 'february-3', plannedCents: 16000,
+  }] }]);
+});
+
+test('a conflict after a dropped carry reply checks the stored limit before reporting a stale review', async () => {
+  for (const result of ['matches', 'changed', 'missing', 'offline']) {
+    const fixture = carryReviewFixture({
+      applyCarry() { throw Object.assign(new Error('Revision changed'), { code: '40001' }); },
+      checkPlans() {
+        if (result === 'offline') throw new TypeError('offline');
+        if (result === 'missing') return [];
+        return [{ id: 'february', household_id: 'family', month: '2024-02-01', category_id: 'groceries',
+          planned_cents: 14000, carry_forward_cents: result === 'matches' ? 4000 : 0 }];
+      },
+    });
+    const { view, render, press, switches, requests, reads, outcomes, enterSelection, finish } = fixture;
+    enterSelection();
+    switches.get('Select carry for Groceries').onValueChange(true);
+    render();
+    press('Review 1 limit selected for carry');
+    render();
+    const submit = view.buttons.get('Apply carry to 1 limit').onPress;
+    submit();
+    await finish();
+    submit();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(reads, [{ householdId: 'family', month: '2024-02-01' }]);
+    if (result === 'matches') {
+      assert.deepEqual(outcomes, ['The current limit matches the reviewed carry.']);
+      assert.equal(fixture.dismissed, 1);
+    } else {
+      assert.equal(fixture.dismissed, 0);
+      assert.deepEqual(outcomes, []);
+      if (result === 'offline') assert.match(render(), /save wasn’t confirmed.*Check limits/);
+      else {
+        assert.match(render(), /A budget input changed.*Review 0 limits/);
+        assert.equal(switches.get('Select carry for Groceries').value, false);
+      }
+    }
+  }
+});
+
+test('an unconfirmed carry checks the reviewed destination without sending another write', async () => {
+  for (const matches of [true, false]) {
+    let lookup = 0;
+    const fixture = carryReviewFixture({
+      applyCarry() { throw new TypeError('Network response was lost'); },
+      checkPlans() {
+        if (++lookup === 1) throw new TypeError('Still offline');
+        // The right total alone is insufficient. A subsequent edit may have changed the base.
+        return [
+          { id: 'february', household_id: 'family', month: '2024-02-01', category_id: 'groceries',
+            planned_cents: 14000, carry_forward_cents: 4000 },
+          { id: 'february-supplies', household_id: 'family', month: '2024-02-01', category_id: 'supplies',
+            planned_cents: 16000, carry_forward_cents: matches ? 8000 : 0 },
+        ];
+      },
+    });
+    const { view, render, press, switches, requests, reads, outcomes, enterSelection, finish } = fixture;
+    enterSelection();
+    switches.get('Select carry for Groceries').onValueChange(true);
+    switches.get('Select carry for Cat supplies').onValueChange(true);
+    render();
+    press('Review 2 limits selected for carry');
+    render();
+    const oldApply = view.buttons.get('Apply carry to 2 limits').onPress;
+    oldApply();
+    await finish();
+    assert.match(render(), /save wasn’t confirmed.*Check 2 limits.*Check limits/);
+    assert.equal(view.getDialog().title, 'Check carry status');
+    assert.ok(view.getDialog().footer);
+    oldApply();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(reads, []);
+    press('Check limits');
+    await finish();
+    assert.match(render(), /Couldn’t load the current limits/);
+    press('Check limits');
+    await finish();
+    assert.deepEqual(reads, Array.from({ length: 2 }, () => ({ householdId: 'family', month: '2024-02-01' })));
+    assert.equal(requests.length, 1);
+    if (matches) {
+      assert.deepEqual(outcomes, ['2 current limits match the reviewed carry.']);
+      assert.equal(fixture.dismissed, 1);
+    } else {
+      assert.deepEqual(outcomes, []);
+      assert.match(render(), /current limits differ from the reviewed carry.*Review 0 limits/);
+      assert.equal(switches.get('Select carry for Groceries').value, false);
+      assert.equal(fixture.dismissed, 0);
+    }
+  }
+});
+
+test('BudgetDialog keeps carry actions outside the scroll viewport at compact and short scaled sizes', () => {
+  const dimensions = { width: 320, height: 530, fontScale: 1 };
+  const view = budgetView('BudgetDialog', {
+    'react-native': { Platform: { OS: 'web' }, useWindowDimensions: () => dimensions, View: pass,
+      Text: ({ children, accessibilityRole }) => accessibilityRole === 'header' ? createElement('h2', null, children) : children,
+      ScrollView: ({ children }) => createElement('section', { 'data-budget-scroll': true }, children) },
+    '../../lib/formKeyboard': { formKeyboardDismissMode }, '../PickerModal': { PickerModal: pass }, './budgetDialogFocus': {},
+  });
+  const props = { title: 'Select carry', subtitle: 'January to February', close: empty, children: 'Category switches', footer: 'Review 2 limits' };
+  assert.match(view.render(props), /<h2>Select carry<\/h2>Close select carry<section data-budget-scroll="true">Category switches<\/section>Review 2 limits/);
+  for (const viewport of [{ width: 640, height: 260, fontScale: 1 }, { width: 320, height: 530, fontScale: 2 }]) {
+    Object.assign(dimensions, viewport);
+    assert.match(view.render(props), /<section data-budget-scroll="true">January to February<h2>Select carry<\/h2>Category switches<\/section>Review 2 limitsClose select carry/);
   }
 });
 

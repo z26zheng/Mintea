@@ -14,11 +14,28 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   if (adapter) return { url: `data:text/javascript,${encodeURIComponent(adapter)}`, shortCircuit: true };
   return nextResolve(specifier + '.ts', context);
 } });
-const { fetchBudgetSpending, fetchBudgetSuggestions, fetchBudgetSuggestionHistory, fetchReviewedBudgetCarry,
+const { applyReviewedBudgetCarry, fetchBudgetSpending, fetchBudgetSuggestions, fetchBudgetSuggestionHistory, fetchReviewedBudgetCarry,
   fetchReviewedBudgetSuggestionHistory } = await import(budgetUrl.href);
 hooks.deregister();
 
 const category = { id: 'groceries', group_id: 'expense', name: 'Groceries' };
+
+test('reviewed carry sends exact source, destination and spending revisions without an editable base', async () => {
+  const calls = [];
+  const result = await applyReviewedBudgetCarry({ rpc(name, input) { calls.push([name, input]); return { data: 1 }; } }, {
+    householdId: 'home', month: '2024-02', sourceRevision: 'spend-1', rows: [{
+      categoryId: 'groceries', categoryUpdatedAt: 'cat-1', sourceId: 'january', sourceUpdatedAt: 'jan-1',
+      destinationId: 'february', destinationUpdatedAt: 'feb-1', plannedCents: 14000,
+    }],
+  });
+  assert.equal(result, 1);
+  assert.deepEqual(calls, [['apply_reviewed_budget_carry', {
+    p_household_id: 'home', p_month: '2024-02-01', p_source_revision: 'spend-1', p_rows: [{
+      category_id: 'groceries', category_updated_at: 'cat-1', source_id: 'january', source_updated_at: 'jan-1',
+      destination_id: 'february', destination_updated_at: 'feb-1', planned_cents: 14000,
+    }],
+  }]]);
+});
 
 function fixture(transactions, expectedRange, truncated = false, expectedCurrency) {
   return {

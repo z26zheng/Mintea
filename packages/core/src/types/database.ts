@@ -1743,6 +1743,10 @@ export type Database = {
         Args: { p_household_id: string; p_month: string; p_rows: Json; p_source_revision: string | null };
         Returns: number;
       };
+      apply_reviewed_budget_carry: {
+        Args: { p_household_id: string; p_month: string; p_rows: Json; p_source_revision: string };
+        Returns: number;
+      };
       publish_family_report_view: {
         Args: { p_household_id: string; p_name: string; p_period: Json; p_grouping: string; p_currency: string;
           p_accounts: string[]; p_categories: string[]; p_tags: string[]; p_recipients: Json };

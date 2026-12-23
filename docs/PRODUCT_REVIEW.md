@@ -23,6 +23,28 @@ development environment. Hosted release checks remain separate.
 | Receipt scanning | Four offline Android instrumentation tests passed on API 36. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry after invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
+### Budget carry after an early copy, December 22
+
+Migration 209 advanced the contract to `20261222151000`. The populated
+PostgreSQL 17 database kept 321 transactions, 18 accounts and 7 memberships.
+The second isolated database kept 302 transactions, 7 accounts and 7
+memberships. Two signed-in members submitted the same adjustment while
+a database lock held both requests. One succeeded and the second received
+a revision conflict. An unrelated household was denied.
+
+At 320 × 530 the browser kept the Review count and Apply button in view.
+A loopback gateway dropped a successful reply. The repeated request hit
+the revision guard. The client read back the original $100 base and the
+new $40 carry, confirmed the matching $140 limit and returned focus to
+Options. A new review omitted that limit. On a 640 × 260 screen the
+category list scrolled independently of the footer.
+
+The $100 base became $140 with $60 of posted Family spending, including a
+split and a credit. Private, pending and CAD entries were excluded.
+Reviewing the same figures produced no write. After a $5 reduction in
+spending, the result was $145. An $80 limit remained unchanged. Both
+changed source spending and a destination edit invalidated a prior review.
+
 ### Restoring a bank purchase, December 22
 
 A clean PostgreSQL 17 installation applied all 208 migrations through

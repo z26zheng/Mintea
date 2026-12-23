@@ -195,6 +195,21 @@ export async function applyReviewedBudgetCopy(client: MinteaClient, input: {
   }));
 }
 
+export async function applyReviewedBudgetCarry(client: MinteaClient, input: {
+  householdId: string;
+  month: string;
+  sourceRevision: string;
+  rows: { categoryId: string; categoryUpdatedAt: string; sourceId: string; sourceUpdatedAt: string;
+    destinationId: string; destinationUpdatedAt: string; plannedCents: number }[];
+}): Promise<number> {
+  return unwrap(await client.rpc('apply_reviewed_budget_carry', {
+    p_household_id: input.householdId, p_month: budgetMonth(input.month), p_source_revision: input.sourceRevision,
+    p_rows: input.rows.map((row) => ({ category_id: row.categoryId, category_updated_at: row.categoryUpdatedAt,
+      source_id: row.sourceId, source_updated_at: row.sourceUpdatedAt,
+      destination_id: row.destinationId, destination_updated_at: row.destinationUpdatedAt, planned_cents: row.plannedCents })),
+  }));
+}
+
 type MonthlyPlanWrite = {
   householdId: string;
   categoryId: string;

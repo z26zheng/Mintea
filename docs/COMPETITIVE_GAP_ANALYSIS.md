@@ -102,7 +102,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 |---|---|---|---|
 | Category budgets | Implemented — first limits on Overview before account setup, grouped limits, reviewed resets, weekly pacing, posted credits and purchase previews | Core | Premium |
 | Flex / non-category budgeting | Implemented — flexible pool, fixed reserves, repeating targets, upcoming expenses by month, exact dates, private funding checks and refill estimates, opt-in in-app reminders, weekly plan, daily room through month end and independent tag caps | Core | Absent |
-| Budget rollover and exclusion | Implemented — reviewed carry and exclusions | Core | Premium |
+| Budget rollover and exclusion | Implemented — exclusions and [reviewed carry for new and existing limits](roadmap/P3-budgeting.md#apply-carry-to-an-existing-limit) after the month closes | Core | Premium |
 | Recurring stream detection | Implemented — estimates from posted history, with separate totals by currency and evidence for possible duplicate subscriptions across accounts | Core | Free — signature feature |
 | Upcoming bills list and calendar | Implemented — search across managed bill groups, estimates, month-end schedules, optional read-only Family schedules and private credit card payment plans | Core | Free |
 | Expected-vs-actual matching, amount-change alerts | Partial — matching, past-due review, private renewal flags, a first-year cost preview, a rolling 12-month calendar, cancellation records and payment history across reviewed price changes | Core | Free |

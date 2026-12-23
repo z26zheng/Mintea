@@ -14,7 +14,7 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261222150000` and verify the matching Edge revision before publishing a client |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261222151000` and verify the matching Edge revision before publishing a client |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | A useful first visit | Product preview, account setup, working auth return and correct empty/error states |
 | Bills and planning | Enough eligible history for estimates, explicit assumptions for projections and correction controls |
@@ -95,7 +95,7 @@ See [P4](roadmap/P4-recurring-bills.md) for matching rules and correction option
 
 | # | Capability | Status | Depends on |
 |---|---|---|---|
-| 36 | Budget rollover and exclusion | Implemented — reviewed carry-forward, history resets and category exclusions | 27 |
+| 36 | Budget rollover and exclusion | Implemented — reviewed carry on new and existing limits, history resets and category exclusions | 27 |
 | 37 | Per-member transaction attribution | Implemented — shared entries and the current member’s ledger filter | 30 |
 | 38 | Multi-factor authentication | Implemented — authenticator enrollment, challenges and assurance gates | Verify hosted enforcement and recovery |
 | 39 | Native file access — CSV import and export | Implemented — system picker before destination setup, per-source mapping drafts, masked numbers, explicit review of flagged text and an export share sheet | Verify saved files and cancellation on both operating systems |
