@@ -86,7 +86,8 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const outsiderHome = await home(outsider, readers.outsider.id);
   assert.notEqual(outsiderHome, householdId);
   const account = async (who, homeId, name, visibility) => {
-    const expectedReaders = (await fetchFamilyReportRecipients(who, homeId)).map(({ membership_token }) => membership_token);
+    const expectedReaders = (await fetchFamilyReportRecipients(who, homeId))
+      .map(({ membership_token }) => membership_token).sort();
     return createManualAccount(who, { name, householdId: homeId, requestId: randomUUID(), type: 'depository', currency: 'USD',
       expectedDefaultCurrency: 'USD', expectedReaders, visibility, balanceCents: 170_000 });
   };
@@ -306,6 +307,27 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     await assertNoCapture(input, before);
   }
   console.log('Passed single-account visibility conflicts and private-only legacy captures.');
+
+  // The owner still has access after a sharing change. A batch receipt must
+  // also match the visibility that was in effect when the change was made.
+  for (const [prior, next] of [['private', 'family'], ['family', 'private']]) {
+    const changing = await account(owner, householdId, 'Visibility fixture ' + prior, prior);
+    const first = await expense(owner, changing, 'Owner category receipt A', before.id);
+    const second = await expense(owner, changing, 'Owner category receipt B', before.id);
+    const entries = [first.transaction_id, second.transaction_id];
+    const batch = await operation(entries);
+    const applied = await applyReversibleLedgerBulkAction(owner, batch);
+    assert.ok(applied.undo_id);
+    assert.equal((await checkLedgerCategoryUpdate(owner, batch.categoryReview.requestId)).undo_id, applied.undo_id);
+    const originalRows = await read(entries);
+    const review = await previewFamilyVisibility(owner, householdId, [{ accountId: changing.id, visibility: next }]);
+    const changed = await applyFamilyVisibility(owner, review);
+    assert.equal(changed[0].visibility, next);
+    await assert.rejects(checkLedgerCategoryUpdate(owner, batch.categoryReview.requestId), stale);
+    await assert.rejects(undoLedgerBulkChange(owner, applied.undo_id), stale);
+    assert.deepEqual(await read(entries), originalRows);
+  }
+  console.log('Passed owner category Check and Undo rejection after both directions of account sharing change.');
 }
 
 if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {
