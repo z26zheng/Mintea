@@ -213,6 +213,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Open Profile in the sidebar or More → Profile on a phone. Choose Sign out or Switch account next to your name. Check the email and confirm. You can also find both actions in Settings → Access.',
       'If Mintea is locked on your phone, choose Switch account or Sign out on the lock screen. You can leave without unlocking the previous account.',
+      'If Mintea takes a while to check account access, you can choose Switch account or Sign out on that screen. You can sign out offline. Sign in again when you have a connection.',
       'On a shared computer, sign out of this browser before you leave. This signs you out in every Mintea tab in this browser. If you no longer have access to that computer, use Sign out other devices from a device you trust.',
       'Switch account signs you out here and opens sign-in. Enter the other account’s email and password, or use a sign-in provider shown on that screen. Other devices stay signed in and your bank connections stay in place.',
     ], command: 'session',
@@ -264,6 +265,14 @@ const privacy: readonly GuideTopic[] = [
       'Monthly category limits are shared. Members can see different spending totals because each person sees the activity they can access. A saved personal report or private bill stays with you unless you choose to share a view.',
       'Family goals, reports and eligible bill schedules have separate sharing choices. Receipt files belong to the person who attached them, even on a shared transaction. Someone who already saved a copy of a file can keep it after access changes.',
     ],
+  },
+  {
+    id: 'device-session', group: 'What others can see', title: 'How do I end my Mintea session?',
+    aliases: 'log off logout logoff signout switch accounts user users change different here phone computer',
+    paragraphs: [
+      'On a shared device, open Profile or Settings → Access. Choose Sign out or Switch account, check the current email address, and confirm. Switch account opens sign-in so you can use another Mintea account.',
+      'On the web, this signs you out of every Mintea tab in this browser. In the mobile app, it signs you out on this device. Mintea stays signed in elsewhere. Banks stay connected. You’ll lose unsaved drafts and scenarios on this device. Files you downloaded remain where you saved them.',
+    ], command: 'session',
   },
   {
     id: 'screen', group: 'What others can see', title: 'How do I hide details on a shared screen?',

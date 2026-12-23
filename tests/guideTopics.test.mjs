@@ -39,11 +39,25 @@ test('everyday help follows current search, account and recovery controls', () =
   assert.match(help('find amount currency', 'find-amount'), /CHF -12.34.*Across currencies.*clears the previous currency filter/);
   assert.match(help('check update', 'category-update'), /Actions → Categorize.*Check update.*does not send the edit again.*Undo/);
   assert.match(help('switch account locked', 'session'), /Switch account or Sign out on the lock screen/);
+  assert.match(guideTopic('help', 'session').paragraphs.join(' '), /check account access.*Switch account or Sign out.*sign out offline/);
   assert.match(help('cancel reading receipt', 'receipt-prices'), /Cancel reading.*interrupted.*Read item prices on this device again/);
   assert.match(help('view accounts chart', 'worth'), /View accounts below the chart/);
   const subscription = guideTopic('help', 'subscriptions');
   assert.equal(subscription.command, 'bill-cancellation');
   assert.match(subscription.paragraphs.join(' '), /under Active.*Cancellation options.*confirm the effective date/);
+});
+
+test('privacy search routes local sign-out and account switches to the session controls', () => {
+  for (const query of ['sign out', 'log out', 'log off', 'logout', 'switch account', 'switch accounts',
+    'switch user', 'sign out of this browser', 'log out on my phone']) {
+    assert.equal(guideResults('privacy', query)[0]?.id, 'device-session', query);
+  }
+  const topic = guideTopic('privacy', 'device-session');
+  const text = topic.paragraphs.join(' ');
+  assert.match(text, /Profile or Settings → Access.*Sign out or Switch account.*check the current email address/);
+  assert.match(text, /every Mintea tab in this browser.*Mintea stays signed in elsewhere.*unsaved drafts.*Files you downloaded remain/);
+  assert.deepEqual(workspaceCommands.find((command) => command.id === topic.command)?.href,
+    { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } });
 });
 
 test('saved receipts can be scanned again without confusing a split with an upload', () => {
