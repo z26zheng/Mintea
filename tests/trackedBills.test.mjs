@@ -245,7 +245,11 @@ test('unavailable accounts remove linked schedules and cached evidence while kee
 test('past-due review waits for the match window and verifies eligible account history', () => {
   const endOfMonth = plan({ anchor_date: '2027-01-31', currency: 'CAD' });
   const today = '2027-03-05';
-  const current = workspace({ plans: [endOfMonth], today });
+  const current = workspace({
+    plans: [endOfMonth],
+    today,
+    overrides: [{ bill_id: endOfMonth.id, nominal_date: '2027-01-31', status: 'paid', moved_date: null }],
+  });
   const scope = new Set(['checking']);
   const start = '2026-11-05';
   assert.deepEqual(reviewOverdueBills(current.events, '2027-03-03', scope, start), []);
@@ -306,6 +310,27 @@ test('review leaves canceled, moved, handled and ambiguously matched schedules o
   const current = workspace({ plans, today, overrides, ledger });
   assert.deepEqual(reviewOverdueBills(current.events, today, new Set(['checking']), '2026-09-01')
     .map(({ bill }) => [bill.id, bill.currency]), [['unlinked', 'EUR']]);
+});
+
+test('past-due review selects the latest eligible occurrence of the same schedule', () => {
+  const first = '2026-12-07';
+  const second = '2026-12-14';
+  const scheduled = plan({ cadence: 'weekly', anchor_date: first });
+  const scopes = new Set(['checking']);
+  const review = (today, overrides = [], ledger = []) => reviewOverdueBills(
+    workspace({ today, plans: [scheduled], overrides, ledger }).events, today, scopes, '2026-09-01',
+  ).map(({ date }) => date);
+
+  assert.deepEqual(review('2026-12-16'), [first]);
+  assert.deepEqual(review('2026-12-20'), [second]);
+  for (const status of ['paid', 'skipped']) {
+    assert.deepEqual(review('2026-12-20', [
+      { bill_id: scheduled.id, nominal_date: second, status, moved_date: null },
+    ]), [first]);
+  }
+  assert.deepEqual(review('2026-12-20', [], [
+    payment({ date: second }), payment({ id: 'another', date: second }),
+  ]), [first]);
 });
 
 test('review grace ends at midnight on the household calendar', () => {

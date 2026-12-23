@@ -817,28 +817,27 @@ export function reviewOverdueBills(
   const start = addBillDays(today, -TRACKED_PAST_DUE_DAYS);
   const latest = new Map<string, BillEvent>();
   for (const event of events) {
-    const { bill, date } = event;
+    const { bill, date, nominalDate, status, hasPossibleMatch, override } = event;
     const accountId = bill.plan?.account_id;
     if (!isPastDueSchedule(event, today, start) || (accountId && !visibleAccountIds.has(accountId))) continue;
-    if ((latest.get(bill.id)?.date ?? '') > date) continue;
-    latest.set(bill.id, event);
-  }
-  return [...latest.values()].filter(({ bill, date, nominalDate, status, hasPossibleMatch, override }) => {
+    if (status !== 'expected' || hasPossibleMatch || (latest.get(bill.id)?.date ?? '') > date) continue;
     const tolerance = paymentTolerance(bill.cadence);
+    if (addBillDays(date, Math.max(3, tolerance)) >= today) continue;
     const earliestMatch = addBillDays(date, -tolerance);
     const latestMatch = addBillDays(date, Math.max(5, tolerance));
     const payee = normalizePayee(bill.name);
     const expectedAmount = bill.plan ? occurrenceMatchAmount(bill.plan, nominalDate) : bill.estimatedAmountCents;
-    return status === 'expected' && !hasPossibleMatch && addBillDays(date, Math.max(3, tolerance)) < today &&
-      (!bill.accountId || (earliestMatch >= historyStart && !nearbyPayments.some((payment) =>
+    if (bill.accountId && (earliestMatch < historyStart || nearbyPayments.some((payment) =>
         payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
         (!payment.splitParent || payment.amountCents === expectedAmount) &&
         !override?.ignored_payment_ids?.includes(payment.id) &&
         payment.date >= earliestMatch && payment.date <= latestMatch &&
         (bill.plan?.classification === 'subscription' ? plausibleSubscriptionCharge(payment.amountCents, expectedAmount)
           : closeAmount(payment.amountCents, bill.estimatedAmountCents)) &&
-        (payment.payee === bill.payeeKey || payment.normalizedName === payee))));
-  }).sort((a, b) => b.date.localeCompare(a.date) || a.bill.name.localeCompare(b.bill.name));
+        (payment.payee === bill.payeeKey || payment.normalizedName === payee)))) continue;
+    latest.set(bill.id, event);
+  }
+  return [...latest.values()].sort((a, b) => b.date.localeCompare(a.date) || a.bill.name.localeCompare(b.bill.name));
 }
 
 function overlap(plan: BillPlanRow, bill: RecurringBill) {
