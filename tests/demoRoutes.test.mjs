@@ -367,6 +367,18 @@ test('the account deletion confirmation is treated as a sensitive native scene',
   assert.equal(options('transaction/new').sensitive, false);
 });
 
+test('native authenticator enrollment owns its device lock inside saved sign-in recovery', () => {
+  for (const platform of ['ios', 'android']) {
+    const { layout, SavedSignInBoundary } = loadRoot(platform, {}, empty);
+    const enrollment = createElement(empty);
+    const route = layout({ children: enrollment, route: { name: 'security/mfa' } });
+    // Cover the sensitive editor inside the screen. Wrapping the whole route
+    // in DeviceLockScene would disconnect its enrollment cleanup on lock.
+    assert.equal(route.type, SavedSignInBoundary, platform);
+    assert.equal(route.props.children, enrollment, platform);
+  }
+});
+
 test('saved sign-in recovery covers private routes and supports forgetting during a network retry', async () => {
   const { layout, SavedSignInBoundary: RouteBoundary } = loadRoot('web', {});
   const screen = createElement('p', null, 'Private balance');

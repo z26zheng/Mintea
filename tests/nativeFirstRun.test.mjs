@@ -42,7 +42,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const animations = [];
   const scrolls = [];
   let motionListener;
-  let onRouteFocus;
+  const onRouteFocus = [];
+  let routeBlur = [];
   let cursor = 0;
   const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityRole, accessibilityState }) => {
     actions.set(label ?? accessibilityLabel ?? children?.props?.children, { onPress, disabled, accessibilityRole, accessibilityState });
@@ -80,7 +81,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       useEffect: trackEffect, useLayoutEffect: trackEffect, useId,
     },
     'expo-router': {
-      useFocusEffect: (effect) => { onRouteFocus = effect; }, useLocalSearchParams: () => params,
+      useFocusEffect: (effect) => { onRouteFocus.push(effect); }, useLocalSearchParams: () => params,
       useRoute: () => ({ params }),
       Link: ({ href, dismissTo, asChild, children }) => {
         links.push({ href, dismissTo, asChild });
@@ -98,7 +99,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         return children;
       },
       Text: ({ children, className, ref, accessibilityRole, accessibilityLabel }) => {
-        if (ref) ref.current = accessibilityLabel ?? children;
+        if (ref) ref.current = platform === 'web' ? { focus: empty } : accessibilityLabel ?? children;
         if (accessibilityRole === 'header') headingLabels.push(accessibilityLabel ?? children);
         classes.push(className);
         return children;
@@ -174,8 +175,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS,
     } });
     const exports = {};
-    new Function('require', 'exports', 'requestAnimationFrame', outputText)(
-      (name) => dependencies[name] ?? require(name), exports, (callback) => callback(),
+    new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', 'HTMLElement', outputText)(
+      (name) => dependencies[name] ?? require(name), exports, (callback) => callback(), empty,
+      { activeElement: null }, class {},
     );
     return exports;
   }
@@ -214,10 +216,12 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   return {
     actions, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices,
     receiveLink(next) { params = next; this.render(); return this.render(); },
-    focusCurrentRoute() { onRouteFocus?.(); },
+    focusCurrentRoute() { routeBlur = onRouteFocus.map((effect) => effect()); },
+    blurCurrentRoute() { routeBlur.splice(0).forEach((cleanup) => cleanup?.()); },
     setReduceMotion(reduced) { motionListener(reduced); },
     render() {
       cursor = 0;
+      onRouteFocus.length = 0;
       actions.clear();
       fields.clear();
       links.length = 0;
@@ -540,6 +544,42 @@ test('the account switch form releases provider and password actions after brows
   assert.equal(screen.actions.get('Sign in with Apple').disabled, false);
   assert.equal(screen.actions.get('Sign in').disabled, false);
   assert.deepEqual(starts, [['google', null, true]]);
+});
+
+test('web sign-in cancels Google on blur and ignores a late result after refocus', async () => {
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const requests = [first, second];
+  let cancellations = 0;
+  const screen = view('app/(auth)/sign-in.tsx', {
+    platform: 'web',
+    auth: {
+      cancelWebSignIn: () => { cancellations++; },
+      signInWithProvider: () => requests.shift().promise,
+    },
+  });
+  screen.render();
+  screen.focusCurrentRoute();
+  const oldAction = screen.actions.get('Continue with Google').onPress();
+  screen.render();
+  assert.equal(screen.actions.get('Sign in').disabled, true);
+
+  screen.blurCurrentRoute();
+  assert.equal(cancellations, 1);
+  screen.render();
+  screen.focusCurrentRoute();
+  assert.equal(screen.actions.get('Sign in').disabled, false);
+  const newAction = screen.actions.get('Continue with Google').onPress();
+
+  first.reject(new AuthActionError('Abandoned provider response'));
+  await oldAction;
+  assert.doesNotMatch(screen.render(), /Abandoned provider response/);
+  assert.equal(screen.actions.get('Sign in').disabled, true);
+
+  second.resolve(false);
+  await newAction;
+  screen.render();
+  assert.equal(screen.actions.get('Sign in').disabled, false);
 });
 
 test('an Apple sign-in retry uses account switch mode only when the route restores it', async () => {

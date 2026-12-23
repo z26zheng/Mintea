@@ -106,7 +106,7 @@ type AuthState = {
   signUp: (email: string, password: string, invite?: string | null, reviewFamily?: boolean) => Promise<SignUpResult>;
   resendConfirmation: (email: string, invite?: string | null) => Promise<void>;
   providers: readonly SocialProvider[];
-  signInWithProvider: (provider: SocialProvider, invite: string | null, switching: boolean, reviewFamily?: boolean) => Promise<void>;
+  signInWithProvider: (provider: SocialProvider, invite: string | null, switching: boolean, reviewFamily?: boolean) => Promise<void | false>;
   signOut: () => Promise<void>;
   signOutOtherSessions: () => Promise<void>;
   canChangeSignInEmail: boolean;
@@ -287,11 +287,10 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
   return { redirectTo, inviteRecord, resetRecord, taskIntent };
 }
 
-async function redirectFor(flow: 'signup' | 'oauth', invite: string | null, task: ReturnType<typeof createAuthTask>,
-  { webOAuthAttempt }: { webOAuthAttempt?: string } = {}): Promise<string> {
-  const { redirectTo, inviteRecord, taskIntent } = prepareAuthRedirect(flow, invite, task, { webOAuthAttempt });
+async function signUpRedirect(invite: string | null, task: ReturnType<typeof createAuthTask>): Promise<string> {
+  const { redirectTo, inviteRecord, taskIntent } = prepareAuthRedirect('signup', invite, task);
   await Promise.all([
-    webOAuthAttempt ? undefined : writeFlowStorage(INTENT_KEY, inviteRecord),
+    writeFlowStorage(INTENT_KEY, inviteRecord),
     writeAuthTaskIntent(taskIntent),
   ]);
   return redirectTo;
@@ -322,12 +321,13 @@ async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof re
     ? { session: data.session, signedInResetRecord: raw } : false;
 }
 
+function recoveryRecord(userId: string, sessionId: string, invite: string | null, destination: AccountPath | null) {
+  return JSON.stringify({ userId, sessionId, expiresAt: Date.now() + RECOVERY_INVITE_TTL_MS, invite, destination });
+}
+
 let recoveryStorage = Promise.resolve();
-function writeRecovery(makeRecord: () => Promise<string | null | undefined>) {
-  recoveryStorage = recoveryStorage.then(async () => {
-    const record = await makeRecord();
-    if (record !== undefined) await writeFlowStorage(RECOVERY_KEY, record);
-  }).catch(() => {});
+function writeRecovery(save: () => Promise<void>) {
+  recoveryStorage = recoveryStorage.then(save).catch(() => {});
   return recoveryStorage;
 }
 
@@ -349,24 +349,19 @@ function rememberRecovery(client: MinteaClient, session: Session, invite: string
     if (!isCurrent()) return;
     const sessionId = await authSessionId(client, session);
     if (!sessionId || !isCurrent()) return;
-    if (!invite && !destination) {
-      const existing = readRecoveryRecord(await readFlowStorage(RECOVERY_KEY), session.user.id, sessionId, Date.now());
-      if (existing || !isCurrent()) return;
-    }
-    return JSON.stringify({ userId: session.user.id, sessionId, expiresAt: Date.now() + RECOVERY_INVITE_TTL_MS, invite, destination });
+    const raw = await sessionStorage.getItem(RECOVERY_KEY);
+    if (!invite && !destination && readRecoveryRecord(raw, session.user.id, sessionId, Date.now())) return;
+    // A delayed notification must not overwrite a newer tab’s recovery.
+    await sessionStorage.updateIfCurrent(authSessionKey, (stored) => isCurrent() && matchesStoredSession(stored, session),
+      [[RECOVERY_KEY, recoveryRecord(session.user.id, sessionId, invite, destination)]], [[RECOVERY_KEY, raw]]);
   });
 }
 
 function clearRecovery(client: MinteaClient, session: Session, isCurrent = () => true) {
   return writeRecovery(async () => {
     const id = await authSessionId(client, session);
-    if (sessionStorage.removeIfCurrent) {
-      await sessionStorage.removeIfCurrent(RECOVERY_KEY,
-        (raw) => isCurrent() && Boolean(readRecoveryRecord(raw, session.user.id, id, Date.now())), []);
-      return;
-    }
-    const raw = await readFlowStorage(RECOVERY_KEY);
-    if (isCurrent() && readRecoveryRecord(raw, session.user.id, id, Date.now())) return null;
+    await sessionStorage.removeIfCurrent(RECOVERY_KEY,
+      (raw) => isCurrent() && Boolean(readRecoveryRecord(raw, session.user.id, id, Date.now())), []);
   });
 }
 
@@ -474,8 +469,22 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const recovery = !result.error && 'redirectType' in result.data && result.data.redirectType === 'recovery';
     const accepted = next && (!requireRecovery || recovery) && (!expected || expected.user.id === next.user.id) ? next : null;
     if (!accepted) return null;
-    const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches,
-      [[authSessionKey, JSON.stringify(accepted)]], [[NATIVE_VERIFIER_KEY, null], ...resetExpectation],
+    const updates: AuthStorageEntry[] = [];
+    const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...resetExpectation];
+    if (recovery) {
+      const sessionId = localSessionId(accepted);
+      if (!sessionId) return null;
+      const previous = await sessionStorage.getItem(RECOVERY_KEY);
+      // A second callback must not replace the guard on a recovery already
+      // in progress. Otherwise a failed credential write could unlock it.
+      if (expected && readRecoveryRecord(previous, expected.user.id, localSessionId(expected), Date.now())) return null;
+      checks.push([RECOVERY_KEY, previous]);
+      // A tab can open (or a native process can restart) as soon as the
+      // credential is visible. Publish its session-bound guard first.
+      updates.push([RECOVERY_KEY, recoveryRecord(accepted.user.id, sessionId, null, null)]);
+    }
+    updates.push([authSessionKey, JSON.stringify(accepted)]);
+    const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, checks,
       () => receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted));
     return committed ? result : null;
   }, []);
@@ -1198,7 +1207,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         email: normalizeEmail(email),
         password,
         options: {
-          emailRedirectTo: await redirectFor('signup', invite ?? null, authTask),
+          emailRedirectTo: await signUpRedirect(invite ?? null, authTask),
           data: { timezone: getDeviceTimeZone() },
         },
       });
@@ -1214,7 +1223,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const { error } = await client.auth.resend({
         type: 'signup',
         email: normalizeEmail(email),
-        options: { emailRedirectTo: await redirectFor('signup', invite ?? null, authTask) },
+        options: { emailRedirectTo: await signUpRedirect(invite ?? null, authTask) },
       });
       if (error) throw friendlyAuthError(error, 'Could not send the confirmation link. Try again.');
     }),
@@ -1224,35 +1233,65 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (!PROVIDERS.includes(provider)) throw new AuthActionError('This sign-in option is unavailable.');
       const queryParams = provider === 'google' ? { prompt: 'select_account' } : undefined;
       if (Platform.OS === 'web') {
-        return runSignInCommand(async () => {
-          if (switching) authTask.discardPublicTask();
-          if (boundary.snapshot().session || await sessionStorage.getItem(authSessionKey) !== null) {
-            throw new AuthActionError('Your session changed. Try again.');
-          }
-          const id = Crypto.randomUUID();
-          launchedWebOAuth.current = id;
-          const providerInvite = reviewFamily ? null : invite;
-          const redirectTo = await redirectFor('oauth', providerInvite, authTask, { webOAuthAttempt: id });
-          const { url, verifier } = await withWebOAuthClient(null, async (auth, readVerifier) => {
-            const { data, error } = await auth.signInWithOAuth({ provider, options: {
-              redirectTo, skipBrowserRedirect: true, ...(queryParams && { queryParams }),
-            } });
-            if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
-            return { url: data.url, verifier: readVerifier() };
+        clearWebSignInRecovery();
+        const id = Crypto.randomUUID();
+        const location = window.location.href;
+        const expectedCallback = callbackEpoch.current;
+        launchedWebOAuth.current = id;
+        const isCurrent = () => launchedWebOAuth.current === id && window.location.href === location &&
+          callbackEpoch.current === expectedCallback;
+        let cancelTask: (() => void) | undefined;
+        let navigating = false;
+        try {
+          return await runAuthCommand(async () => {
+            if (!isCurrent()) return false;
+            clearWebOAuthAttempt();
+            void writeAuthTaskIntent(null);
+            cancelTask = authTask.beginWebSignIn(window.location);
+            if (switching) authTask.discardPublicTask();
+            const stored = await sessionStorage.getItem(authSessionKey);
+            if (!isCurrent()) return false;
+            if (boundary.snapshot().session || stored !== null) throw new AuthActionError('Your session changed. Try again.');
+
+            const providerInvite = reviewFamily ? null : invite;
+            const { redirectTo, taskIntent } = prepareAuthRedirect('oauth', providerInvite, authTask, { webOAuthAttempt: id });
+            const { url, verifier } = await withWebOAuthClient(null, async (auth, readVerifier) => {
+              const { data, error } = await auth.signInWithOAuth({ provider, options: {
+                redirectTo, skipBrowserRedirect: true, ...(queryParams && { queryParams }),
+              } });
+              if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
+              return { url: data.url, verifier: readVerifier() };
+            });
+
+            // Publish the continuation and navigate in the same turn, after
+            // existing task writes have finished and the screen is still current.
+            await taskStorage;
+            if (!isCurrent()) return false;
+            if (boundary.snapshot().session) throw new AuthActionError('Your session changed. Try again.');
+            if (!url || !verifier) throw new AuthActionError('Could not reach Google. Try again.');
+            try {
+              window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
+                id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(providerInvite),
+                ...(reviewFamily ? { reviewFamily: true } : {}),
+              } satisfies WebOAuthAttempt));
+              writeTaskStorage(taskIntent && JSON.stringify(taskIntent));
+              window.location.assign(url);
+              navigating = true;
+            } catch {
+              clearWebOAuthAttempt(id);
+              writeTaskStorage(null);
+              throw new AuthActionError('Could not open Google sign-in. Allow site data for Mintea and try again.');
+            }
           });
-          if (launchedWebOAuth.current !== id) return;
-          if (!url || !verifier) throw new AuthActionError('Could not reach Google. Try again.');
-          try {
-            window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
-              id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(providerInvite),
-              ...(reviewFamily ? { reviewFamily: true } : {}),
-            } satisfies WebOAuthAttempt));
-            window.location.assign(url);
-          } catch {
-            clearWebOAuthAttempt(id);
-            throw new AuthActionError('Could not open Google sign-in. Allow site data for Mintea and try again.');
+        } catch (error) {
+          if (!isCurrent()) return false;
+          throw error;
+        } finally {
+          if (!navigating && launchedWebOAuth.current === id) {
+            cancelTask?.();
+            launchedWebOAuth.current = null;
           }
-        });
+        }
       }
 
       const providerName = provider === 'apple' ? 'Apple' : 'Google';

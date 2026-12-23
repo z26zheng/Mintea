@@ -128,8 +128,6 @@ function labelled(nodes, label) {
 }
 
 test('mobile setup stays covered while locked and resumes with the same factor on a refreshed token', async () => {
-  const rootLayout = readFileSync(new URL('../apps/mintea/app/_layout.tsx', import.meta.url), 'utf8');
-  assert.match(rootLayout, /if \(route.name === "security\/mfa"\) return scene;/);
   const view = screen();
   const lock = createDeviceLock({
     appState: 'active', readPreference: async () => true, writePreference: async () => {},

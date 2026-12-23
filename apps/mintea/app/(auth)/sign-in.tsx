@@ -60,7 +60,9 @@ export default function SignIn() {
   const status = isSignUp ? null : signInStatusCopy(statusKey, providers.includes('google'), providers.includes('apple'));
   const emailInput = useRef<TextInput>(null);
   const passwordInput = useRef<TextInput>(null);
-  const activeAction = useRef<Action | null>(null);
+  const activeAction = useRef<{ kind: Action } | null>(null);
+  const cancelWebSignInRef = useRef(cancelWebSignIn);
+  cancelWebSignInRef.current = cancelWebSignIn;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [emailTouched, setEmailTouched] = useState(false);
@@ -78,6 +80,16 @@ export default function SignIn() {
   }
 
   useClearOnLeave(clearPassword);
+
+  const cancelGoogle = useCallback(() => {
+    if (activeAction.current?.kind !== 'google') return;
+    cancelWebSignInRef.current();
+    activeAction.current = null;
+    setBusy(null);
+  }, []);
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS === 'web') return cancelGoogle;
+  }, [cancelGoogle]));
 
   const taskEntry = params.task;
   useFocusEffect(useCallback(() => {
@@ -105,16 +117,9 @@ export default function SignIn() {
     clearWebSignInRecovery();
     // The browser can restore this page with its React state intact if the
     // user navigates back from the Google account picker.
-    const restore = () => {
-      if (activeAction.current === 'google') {
-        cancelWebSignIn();
-        activeAction.current = null;
-        setBusy(null);
-      }
-    };
-    window.addEventListener('pageshow', restore);
-    return () => window.removeEventListener('pageshow', restore);
-  }, [cancelWebSignIn]);
+    window.addEventListener('pageshow', cancelGoogle);
+    return () => window.removeEventListener('pageshow', cancelGoogle);
+  }, [cancelGoogle]);
 
   if (isLoading || mfaStatus === 'checking') return <Loading label="Opening Mintea…" />;
   if (session && mfaStatus !== 'ready') {
@@ -130,15 +135,16 @@ export default function SignIn() {
   const passwordError = passwordTouched ? validateAuthPassword(password, isSignUp) : undefined;
   const nativeHome = !invite && !reviewFamily && !linkError ? { disabled: Boolean(busy) } : undefined;
 
-  function start(action: Action): boolean {
-    if (activeAction.current) return false;
+  function start(kind: Action) {
+    if (activeAction.current) return null;
+    const action = { kind };
     activeAction.current = action;
-    setBusy(action);
+    setBusy(kind);
     setError(null);
     setProviderError(null);
     setNotice(null);
     clearLinkError();
-    return true;
+    return action;
   }
 
   function finish() {
@@ -211,19 +217,21 @@ export default function SignIn() {
   }
 
   async function continueWithProvider(provider: SocialProvider) {
-    if (!start(provider)) return;
+    const action = start(provider);
+    if (!action) return;
     dismissNativeAuthKeyboard();
     clearPassword();
     try {
       const switching = statusKey === 'switch-account';
-      if (pastedWebInvite) await signInWithProvider(provider, null, switching, true);
-      else await signInWithProvider(provider, invite, switching);
+      const result = pastedWebInvite
+        ? await signInWithProvider(provider, null, switching, true)
+        : await signInWithProvider(provider, invite, switching);
+      if (activeAction.current === action && (Platform.OS !== 'web' || result === false)) finish();
     } catch (caught) {
+      if (activeAction.current !== action) return;
       setProviderError(caught instanceof AuthActionError ? caught.message : 'Could not open sign-in. Try again.');
       finish();
-      return;
     }
-    if (Platform.OS !== 'web') finish();
   }
 
   if (confirmation) {

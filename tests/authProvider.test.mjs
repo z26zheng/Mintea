@@ -33,7 +33,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordRequest, passwordResult,
-  beforeOAuthExchange, afterSessionRead, afterStorageRead, nativeStorage, locks, emailChange, resetRequest, beforeResetVerifier,
+  beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, locks, emailChange, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult,
 } = {}) {
   const key = 'sb-project-auth-token';
@@ -191,6 +191,7 @@ function authProvider(path, first, callback, {
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
       withWebOAuthClient: (verifier, run, publishVerifier) => run({
         signInWithOAuth: async (credentials) => {
+          await beforeOAuthAuthorize?.();
           verifier = randomUUID();
           return authorize(credentials);
         },
@@ -812,6 +813,54 @@ test('navigation away, a rejected password and password recovery retire the open
     await reopened.render().signIn('new@example.test', 'Fictional password');
     assert.equal(reopened.render().finishAuthTask('new-reader').path, null, exit);
   }
+});
+
+test('a queued web OAuth launch is dropped when Back leaves sign-in', async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let holdLock = false;
+  const view = authProvider('/sign-in', null, null, {
+    locks: { async request(_key, command) {
+      if (holdLock) {
+        entered.resolve();
+        await release.promise;
+      }
+      return command();
+    } },
+  });
+  view.render();
+  await tick();
+  holdLock = true;
+  const pending = view.render().signInWithProvider('google', null, false);
+  await entered.promise;
+  view.visit('/preview');
+  release.resolve();
+  const result = await pending;
+  assert.deepEqual(view.authorizations, []);
+  assert.deepEqual(view.redirects, []);
+  assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
+  assert.equal(result, false);
+});
+
+test('a web OAuth response cannot redirect the demo or carry over the sign-in task', async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const view = authProvider('/budget?month=2027-04', null, null, {
+    beforeOAuthAuthorize() { entered.resolve(); return release.promise; },
+  });
+  view.render();
+  await tick();
+  openTaskSignIn(view);
+  const pending = view.render().signInWithProvider('google', null, false);
+  await entered.promise;
+  view.visit('/preview');
+  release.resolve();
+  const result = await pending;
+  assert.deepEqual(view.redirects, []);
+  assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
+  assert.equal(view.tabItems.has('mintea.auth-task'), false);
+  assert.equal(view.render().authTask.peek(), null);
+  assert.equal(result, false);
 });
 
 test('web OAuth keeps a public task out of the callback URL and resumes it only on the matching return', async () => {
@@ -1591,6 +1640,91 @@ function browserResetAttempt(name) {
     verifier: `${name}-verifier`,
   };
 }
+
+test('a second tab opening at the first recovery credential write cannot read financial data', async () => {
+  const previous = knownSession('first');
+  const recovered = knownSession('first', 1, 'recovered-session');
+  const reset = browserResetAttempt('early-open');
+  const key = 'sb-project-auth-token';
+  let firstVisible;
+  const sharedItems = new class extends Map {
+    set(item, value) {
+      super.set(item, value);
+      if (item === key && value === JSON.stringify(recovered)) firstVisible ??= new Map(this);
+      return this;
+    }
+  }([['mintea.auth-signed-in-reset', reset.record], [key + '-code-verifier', reset.verifier]]);
+  const initiator = authProvider(reset.path, previous, recovered, { sharedItems });
+  initiator.render();
+  await tick();
+  assert.ok(firstVisible);
+  const reopened = authProvider('/dashboard', null, null, { sharedItems: firstVisible });
+  reopened.render();
+  await tick();
+  const gate = reopened.render();
+  assert.equal(gate.isRecoveringPassword, true);
+  assert.equal(gate.queryViewer, null);
+  await assert.rejects(gate.client.accessToken(), /session changed/);
+  assert.equal(initiator.render().isRecoveringPassword, true);
+});
+
+test('a recovery response must be bound to a durable marker before replacing a login', async () => {
+  for (const failure of ['marker write', 'missing session ID']) {
+    const previous = knownSession('first');
+    const recovered = knownSession('first', 1, failure === 'marker write' ? 'new-session' : null);
+    const reset = browserResetAttempt('blocked');
+    const sharedItems = new class extends Map {
+      set(item, value) {
+        if (item === 'mintea.auth-recovery' && failure === 'marker write') throw Error('Storage full');
+        return super.set(item, value);
+      }
+    }([['mintea.auth-signed-in-reset', reset.record]]);
+    const view = authProvider(reset.path, previous, recovered, { sharedItems });
+    view.render();
+    await tick();
+    assert.equal(view.storedCodeExchanges.length, 1);
+    assert.deepEqual(JSON.parse(sharedItems.get(view.key)), previous, failure);
+    assert.equal(view.render().isRecoveringPassword, false);
+  }
+});
+
+test('another reset cannot replace the recovery protecting an unfinished session', async () => {
+  const previous = knownSession('first');
+  const reset = browserResetAttempt('unfinished');
+  const guard = JSON.stringify({ userId: 'first', sessionId: 'first-session', expiresAt: Date.now() + 10000 });
+  const view = authProvider(reset.path, previous, knownSession('first', 2, 'later-session'), {
+    stored: [['mintea.auth-signed-in-reset', reset.record], ['mintea.auth-recovery', guard]],
+  });
+  view.render();
+  await tick();
+  assert.equal(view.items.get('mintea.auth-recovery'), guard);
+  assert.deepEqual(JSON.parse(view.items.get(view.key)), previous);
+  assert.equal(view.render().isRecoveringPassword, true);
+  assert.equal(view.render().queryViewer, null);
+});
+
+test('a delayed password recovery notification cannot overwrite another tab’s recovery', async () => {
+  const first = knownSession('first');
+  const replacement = knownSession('first', 2, 'other-session');
+  const guard = JSON.stringify({ userId: 'first', sessionId: 'other-session', expiresAt: Date.now() + 10000 });
+  let replace = false;
+  const view = authProvider('/reset-password', first, null, {
+    beforeStorageWrite() {
+      if (!replace) return;
+      replace = false;
+      view.store(replacement);
+      view.items.set('mintea.auth-recovery', guard);
+    },
+  });
+  view.render();
+  await tick();
+  replace = true;
+  view.receive('PASSWORD_RECOVERY', first);
+  await tick();
+  assert.equal(replace, false);
+  assert.equal(view.items.get('mintea.auth-recovery'), guard);
+  assert.deepEqual(JSON.parse(view.items.get(view.key)), replacement);
+});
 
 test('an older browser reset cannot reserve a newer verifier after validating its own record', async () => {
   const first = knownSession('first');
