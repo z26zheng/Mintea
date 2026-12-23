@@ -1,3 +1,5 @@
+import { validatePublicSupportContact } from './publicSupportContact.js';
+
 export const landingSiteTitle = 'Mintea — Free budgeting and personal finance';
 
 export const publicResources = {
@@ -28,26 +30,11 @@ export const publicContactCopy = {
 
 export const publicContactSafety = 'Keep passwords, verification codes and financial details out of email.';
 
-export function getPublicSupportContact({
-  publisherName = '',
-  email = '',
-}: { publisherName?: string; email?: string } = {
+export function getPublicSupportContact(contact: Parameters<typeof validatePublicSupportContact>[0] = {
   publisherName: process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
   email: process.env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL,
 }) {
-  const publisher = publisherName.trim();
-  if (publisher.length > 120 || !/[\p{L}\p{N}]/u.test(publisher)
-      || /[<>@\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(publisherName)) return null;
-
-  const address = email.trim();
-  // Accept one conventional mailbox. URL delimiters, recipient lists and
-  // encoded control characters are outside this format.
-  if (address.length > 254 || /\p{Cc}/u.test(email)
-      || !/^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(address)) return null;
-  const [local, domain] = address.split('@');
-  if (local.length > 64) return null;
-
-  return { publisher, email: address, href: `mailto:${encodeURIComponent(local)}@${domain}` as const };
+  return validatePublicSupportContact(contact);
 }
 
 export const publicIssueTracker = 'https://github.com/z26zheng/Mintea/issues';

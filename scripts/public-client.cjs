@@ -7,8 +7,8 @@ function isStoreBuild(env) {
 }
 
 function checkStoreSupportContact(env) {
-  const { getPublicSupportContact } = require('../apps/mintea/lib/publicResources.ts');
-  if (!getPublicSupportContact({
+  const { validatePublicSupportContact } = require('../apps/mintea/lib/publicSupportContact.js');
+  if (!validatePublicSupportContact({
     publisherName: env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
     email: env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL,
   })) {

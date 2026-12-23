@@ -111,15 +111,25 @@ test('iOS and Android store bundling requires the publisher and private support 
   assert.doesNotThrow(() => cacheVersion({ ...production, EAS_BUILD_PLATFORM: 'web' }));
 });
 
-test('the native artifact preflight validates contacts without printing supplied values', () => {
+test('the native artifact preflight validates contacts with type stripping disabled', () => {
   const script = fileURLToPath(new URL('../scripts/check-client-export.mjs', import.meta.url));
-  const check = (env) => spawnSync(process.execPath, [script, 'store-contact'], { encoding: 'utf8', env });
-  assert.equal(check(storeContact).status, 0);
+  const check = (env) => spawnSync(process.execPath, ['--no-experimental-strip-types', script, 'store-contact'], { encoding: 'utf8', env });
+  const valid = check(storeContact);
+  assert.equal(valid.status, 0, valid.stderr);
+  for (const value of Object.values(storeContact)) assert.ok(!(valid.stderr + valid.stdout).includes(value));
   const rejectedAddress = 'support@example.test?subject=private-fixture';
   const rejected = check({ ...storeContact, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: rejectedAddress });
   assert.equal(rejected.status, 1);
   assert.match(rejected.stderr, /publisher name and support email/);
   assert.ok(!(rejected.stderr + rejected.stdout).includes(rejectedAddress));
+});
+
+test('the production Metro configuration loads with type stripping disabled', () => {
+  const cwd = fileURLToPath(new URL('../apps/mintea/', import.meta.url));
+  const result = spawnSync(process.execPath, ['--no-experimental-strip-types', '-e', "require('./metro.config.js')"], {
+    cwd, encoding: 'utf8', env: { ...production, ...storeContact, EAS_BUILD_PROFILE: 'production' },
+  });
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('production builds use remote store signing and remote per-platform build counters', () => {
