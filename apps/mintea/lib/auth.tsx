@@ -72,6 +72,7 @@ type AuthReturnState = {
 };
 
 type FamilySwitch = { token: string; pasted: boolean; from: string | null };
+type VerificationExit = { scope: object; phase: 'pending' | 'failed' };
 type WebPasswordAttempt = { form?: object | undefined; outcome: WebPasswordOutcome; isCurrent: () => boolean };
 
 type StoredSignIn = { raw: string; session: Session | null };
@@ -90,6 +91,8 @@ type AuthState = {
   credentialScope: object | null;
   isLoading: boolean;
   isSigningOut: boolean;
+  verificationExit: VerificationExit['phase'] | null;
+  resumeVerification: () => void;
   signInRestore: SignInRestore | null;
   isRecoveringPassword: boolean;
   mfaStatus: MfaStatus;
@@ -499,6 +502,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   }), [client]);
   const [dataScope, setDataScope] = useState(() => boundary.snapshot().scope);
   const [closing, setClosing] = useState<{ scope: object } | null>(null);
+  const [verificationExit, setVerificationExit] = useState<VerificationExit | null>(null);
   const [{ session, credentialScope }, setCredential] = useState<CredentialState<Session | null>>({
     session: null, credentialScope: null,
   });
@@ -562,7 +566,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const userId = session?.user.id;
   const isRecoveringPassword = Boolean(userId && recoveryScope === dataScope);
   const authReturn = linkReturn?.userId && linkReturn.userId !== userId ? null : linkReturn;
-  const { mfaStatus, retainingSession, queryViewer } = sessionAccess(session, assurance, isRecoveringPassword);
+  // The assurance response can win the race against a blocked credential
+  // removal. Never open the household after the reader canceled that check.
+  const pausedExit = verificationExit?.scope === dataScope ? verificationExit : null;
+  const { mfaStatus, retainingSession, queryViewer } = sessionAccess(session, pausedExit ? null : assurance, isRecoveringPassword);
   const emailChangeRedirect = Platform.OS === 'web' && typeof window === 'undefined' ? null : signInEmailChangeRedirect({
     authUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? '',
     webOrigin: Platform.OS === 'web' ? window.location.origin : undefined,
@@ -572,7 +579,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const canChangeSignInEmail = Boolean(emailChangeRedirect && mfaStatus === 'ready' && !isRecoveringPassword && emailChangeEligible(session?.user));
 
   useEffect(() => {
-    if (!token || !userId) {
+    if (!token || !userId || pausedExit) {
       setAssurance(null);
       return;
     }
@@ -592,7 +599,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       active = false;
       clearTimeout(timeout);
     };
-  }, [boundary, client, dataScope, mfaCheck, token, userId]);
+  }, [boundary, client, dataScope, mfaCheck, pausedExit, token, userId]);
 
   const recheckMfa = useCallback(() => {
     setAssurance(null);
@@ -885,6 +892,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
       if (initialized) {
         setDataScope(scope);
+        if (previous.scope !== scope) setVerificationExit(null);
         setAssurance((prior) => previous.scope === scope ? transitionAssurance(prior, event, next) : null);
         setCredential((previous) => transitionCredential(previous, event, next));
         // Recovery can arrive for the same credential, so revalidate even if
@@ -1338,9 +1346,21 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     // storage commit. Ordinary exits can cover all financial scenes immediately.
     const cover = initial.session && !keepInvite ? { scope: dataScope } : null;
     if (cover) setClosing(cover);
+    const cancelCheck: VerificationExit | null = initial.session && mfaStatus === 'checking' && !retainingSession
+      ? { scope: dataScope, phase: 'pending' } : null;
+    if (cancelCheck) {
+      setAssurance(null);
+      setVerificationExit(cancelCheck);
+    }
     const leaving = Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
-    return cover ? leaving.finally(() => setClosing((current) => current === cover ? null : current)) : leaving;
-  }, [authTask, boundary, client, dataScope, nativeReturns]);
+    return leaving.finally(() => {
+      // A successful sign-out already changed scope. Only a failed attempt
+      // in this same sign-in can still own the paused verification.
+      if (cancelCheck) setVerificationExit((current) =>
+        current === cancelCheck ? { scope: dataScope, phase: 'failed' } : current);
+      if (cover) setClosing((current) => current === cover ? null : current);
+    });
+  }, [authTask, boundary, client, dataScope, mfaStatus, nativeReturns, retainingSession]);
 
   const requestSignInMfa = useCallback(async <T,>(factorId: string | null, signal: AbortSignal,
     run: (auth: Pick<MinteaClient['auth'], 'getUser' | 'mfa'>, session: Session) => Promise<T>) => {
@@ -1517,6 +1537,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     session,
     sessionScope: dataScope,
     isSigningOut: closing?.scope === dataScope,
+    verificationExit: pausedExit?.phase ?? null,
+    resumeVerification: () => {
+      if (pausedExit?.phase !== 'failed' || boundary.snapshot().scope !== dataScope) return;
+      setVerificationExit((current) => current === pausedExit ? null : current);
+    },
     credentialScope,
     isLoading: isLoading || pendingNativeLinks !== null,
     signInRestore,
@@ -1842,7 +1867,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setRecoveryScope((current) => current === dataScope ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
     }),
-  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, closing, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, listSignInAuthenticators, mfaStatus, nativeReturns, passwordResetDraft, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session, signInRestore, signOutOtherSessions, verifySignInAuthenticator]);
+  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, closing, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, listSignInAuthenticators, mfaStatus, nativeReturns, passwordResetDraft, pausedExit, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session, signInRestore, signOutOtherSessions, verifySignInAuthenticator]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

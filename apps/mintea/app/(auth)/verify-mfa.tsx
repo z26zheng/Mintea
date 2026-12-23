@@ -24,7 +24,7 @@ export default function VerifyMfaRoute() {
 }
 
 function VerificationSession() {
-  const { session, isLoading, isRecoveringPassword, mfaStatus, recheckMfa, authReturn, familySwitch, resumedInvite } = useAuth();
+  const { session, isLoading, isRecoveringPassword, mfaStatus, recheckMfa, authReturn, familySwitch, resumedInvite, verificationExit } = useAuth();
   const action = useRef<VerificationAction['current']>(null);
   const [cancelling, setCancelling] = useState(false);
   const cancellation = { action, cancelling, onCancelChange: setCancelling };
@@ -35,9 +35,9 @@ function VerificationSession() {
 
   if (isLoading || mfaStatus === 'checking') {
     return (
-      <AuthFrame title="Checking your sign-in" glyph="lock-closed-outline">
-        <Loading />
-        <AuthenticatorHelp disabled={cancelling} />
+      <AuthFrame title={verificationExit ? 'Sign-in paused' : 'Checking your sign-in'} glyph="lock-closed-outline">
+        {!verificationExit ? <Loading /> : null}
+        <AuthenticatorHelp disabled={cancelling || verificationExit === 'pending'} />
         {!isLoading && session ? (
           <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} {...cancellation} />
         ) : null}

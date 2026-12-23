@@ -348,6 +348,9 @@ test('a hung assurance check after password sign-in times out closed and retries
   await tick();
   assert.equal(view.render().mfaStatus, 'required');
   assert.equal(view.render().queryViewer, null);
+  failed.resumeVerification();
+  assert.equal(view.render().mfaStatus, 'required');
+  assert.equal(reads, 2);
 });
 
 test('canceling a hung assurance check leaves the late result unable to open an old or replacement household', async (t) => {
@@ -381,6 +384,114 @@ test('canceling a hung assurance check leaves the late result unable to open an 
   replacement.resolve(noSecondFactor);
   await tick();
   assert.equal(view.render().queryViewer, next.user.id);
+});
+
+test('a failed exit during assurance never publishes the late result, and retry can finish locally', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const original = knownSession('first');
+    const assurance = Promise.withResolvers();
+    const storage = Promise.withResolvers();
+    let stall = false;
+    let reads = 0;
+    const view = authProvider('/sign-in', original, null, {
+      platform,
+      readAssurance() { reads++; return assurance.promise; },
+      beforeStorageWrite() { if (stall) return storage.promise; },
+    });
+    view.render();
+    await tick();
+    const checking = view.render();
+    assert.equal(checking.mfaStatus, 'checking');
+    stall = true;
+    const exit = assert.rejects(checking.signOut(), /sign-in storage/);
+    assurance.resolve(noSecondFactor);
+    await tick();
+    const pending = view.render();
+    assert.equal(pending.verificationExit, 'pending', platform);
+    assert.equal(pending.isSigningOut, true);
+    assert.equal(pending.queryViewer, null);
+    pending.resumeVerification();
+    storage.reject(new Error('locked'));
+    await exit;
+    const failed = view.render();
+    assert.equal(failed.isSigningOut, false);
+    assert.equal(failed.verificationExit, 'failed');
+    assert.equal(failed.mfaStatus, 'checking');
+    assert.equal(failed.retainingSession, false);
+    assert.equal(failed.queryViewer, null);
+    assert.deepEqual(view.revocations, []);
+    view.receive('TOKEN_REFRESHED', knownSession('first', 2));
+    view.render();
+    await tick();
+    assert.equal(view.render().verificationExit, 'failed');
+    assert.equal(view.render().queryViewer, null);
+    assert.equal(reads, 1);
+    stall = false;
+    view.disconnect();
+    await view.render().signOut();
+    assert.equal(view.render().session, null);
+    assert.equal(view.render().verificationExit, null);
+    assert.equal(view.items.has(view.key), false);
+  }
+});
+
+test('resuming after a failed security-check exit needs a new assurance result for this same sign-in', async () => {
+  const initial = Promise.withResolvers();
+  const retry = Promise.withResolvers();
+  let reads = 0;
+  let locked = false;
+  const view = authProvider('/verify-mfa', knownSession('first'), null, {
+    readAssurance: () => ++reads === 1 ? initial.promise : retry.promise,
+    beforeStorageWrite() { if (locked) throw new Error('locked'); },
+  });
+  view.render();
+  await tick();
+  const checking = view.render();
+  locked = true;
+  await assert.rejects(checking.switchFamilyAccount({ token: 'a'.repeat(64), pasted: true, from: null }, () => true), /sign-in storage/);
+  const failed = view.render();
+  assert.equal(failed.verificationExit, 'failed');
+  assert.equal(failed.authTask.signInStatus(), null);
+  initial.resolve(noSecondFactor);
+  await tick();
+  assert.equal(view.render().queryViewer, null);
+  failed.resumeVerification();
+  assert.equal(view.render().verificationExit, null);
+  assert.equal(view.render().mfaStatus, 'checking');
+  assert.equal(reads, 2);
+  retry.resolve(needsSecondFactor);
+  await tick();
+  assert.equal(view.render().mfaStatus, 'required');
+  assert.equal(view.render().queryViewer, null);
+});
+
+test('a blocked sign-out and its late failure cannot pause a replacement session', async () => {
+  const storage = Promise.withResolvers();
+  const first = knownSession('reader');
+  const replacement = knownSession('reader', 2, 'another-sign-in');
+  const initial = Promise.withResolvers();
+  let stall = false;
+  const view = authProvider('/sign-in', first, null, {
+    readAssurance: async (token) => token === first.access_token ? initial.promise : noSecondFactor,
+    beforeStorageWrite() { if (stall) return storage.promise; },
+  });
+  view.render();
+  await tick();
+  const checking = view.render();
+  stall = true;
+  const failed = assert.rejects(checking.signOut(), /session changed/);
+  assert.equal(view.render().verificationExit, 'pending');
+  view.signIn(replacement);
+  assert.equal(view.render().verificationExit, null);
+  await tick();
+  assert.equal(view.render().queryViewer, 'reader');
+  initial.resolve(needsSecondFactor);
+  storage.resolve();
+  await failed;
+  await tick();
+  assert.equal(view.render().session.access_token, replacement.access_token);
+  assert.equal(view.render().queryViewer, 'reader');
+  assert.equal(view.render().verificationExit, null);
 });
 
 test('an initial SDK notification cannot replace the authoritative session read', async () => {

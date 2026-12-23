@@ -201,6 +201,42 @@ test('a slow first security check offers a scoped exit without navigating away o
   }
 });
 
+test('a failed verification exit stays visible on return with retry and an explicit choice to continue', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const initial of [true, false]) {
+    const view = screen('web', initial);
+    view.auth.mfaStatus = 'checking';
+    view.auth.verificationExit = 'pending';
+    let resumes = 0;
+    let exits = 0;
+    view.auth.signOut = () => { exits++; return new Promise(() => {}); };
+    view.auth.resumeVerification = () => { resumes++; };
+    const button = (label) => view.render().find(({ props }) => props.label === label)?.props;
+    assert.equal(button('Signing out…').disabled, true);
+    assert.equal(button('Continue sign-in'), undefined);
+    view.setFocused(false);
+    view.render();
+    view.auth.verificationExit = 'failed';
+    view.setFocused(true);
+    const failed = view.render();
+    assert.ok(failed.some(({ props }) => props.children === 'Could not sign out. You’re still signed in.'));
+    assert.equal(failed.some(({ type }) => type === 'Loading'), false);
+    for (const { props } of failed) {
+      const { title, description, label, accessibilityLabel, href, children } = props;
+      assert.doesNotMatch(JSON.stringify([title, description, label, accessibilityLabel, href,
+        typeof children === 'string' ? children : '']), new RegExp(invite));
+    }
+    button('Continue sign-in').onPress();
+    assert.equal(resumes, 1);
+    const resume = button('Continue sign-in');
+    button('Try signing out again').onPress();
+    resume.onPress();
+    assert.equal(resumes, 1);
+    assert.equal(exits, 1);
+    assert.deepEqual(view.fixture.replaced, []);
+  }
+});
+
 test('a fast, background or retained security check never opens the initial exit panel', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const view = screen('web', true);

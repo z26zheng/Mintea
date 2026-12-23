@@ -18,32 +18,33 @@ export function PendingVerification({ label, invite, reviewFamily = false }: {
   invite?: string | null;
   reviewFamily?: boolean;
 }) {
-  const { isLoading, session, credentialScope, sessionScope, mfaStatus, retainingSession, authReturn, resumedInvite } = useAuth();
+  const { isLoading, session, credentialScope, sessionScope, mfaStatus, retainingSession, authReturn, resumedInvite, verificationExit } = useAuth();
   const focused = useIsFocused();
   const scope = focused && !isLoading && session && !retainingSession && mfaStatus === 'checking'
     ? credentialScope ?? sessionScope : null;
   const [waiting, setWaiting] = useState<object | null>(null);
   useEffect(() => {
-    if (!scope) return;
+    if (!scope || verificationExit) return;
     const timer = setTimeout(() => setWaiting(scope), 1_500);
     return () => clearTimeout(timer);
-  }, [scope]);
-  if (!scope || waiting !== scope) return <Loading label={label} />;
+  }, [scope, verificationExit]);
+  if (!scope || (!verificationExit && waiting !== scope)) return <Loading label={label} />;
   return <SlowVerification invite={reviewFamily ? null : invite ?? authReturn?.invite ?? resumedInvite ?? null}
     reviewFamily={reviewFamily} />;
 }
 
 function SlowVerification({ invite, reviewFamily }: { invite: string | null; reviewFamily: boolean }) {
+  const { verificationExit } = useAuth();
   const action = useRef<VerificationAction['current']>(null);
   const [cancelling, setCancelling] = useState(false);
   return (
-    <AuthFrame title="Checking your sign-in" glyph="lock-closed-outline"
+    <AuthFrame title={verificationExit ? 'Sign-in paused' : 'Checking your sign-in'} glyph="lock-closed-outline"
       description={Platform.OS === 'web'
         ? 'Your details are hidden. Cancelling signs you out of Mintea in all tabs in this browser.'
         : 'Your details are hidden. Cancelling signs you out of Mintea on this device.'}>
       <CancelVerification invite={invite} reviewFamily={reviewFamily} action={action}
         cancelling={cancelling} onCancelChange={setCancelling} />
-      <AuthResourceLink href="/help" label="Sign-in help" disabled={cancelling} />
+      <AuthResourceLink href="/help" label="Sign-in help" disabled={cancelling || verificationExit === 'pending'} />
     </AuthFrame>
   );
 }
@@ -52,7 +53,9 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
   invite: string | null;
   reviewFamily: boolean;
 }) {
-  const { signOut, resumeInvite, familySwitch, switchFamilyAccount } = useAuth();
+  const { signOut, resumeInvite, familySwitch, switchFamilyAccount, mfaStatus, verificationExit, resumeVerification } = useAuth();
+  const busy = cancelling || verificationExit === 'pending';
+  const failed = verificationExit === 'failed';
   const focused = useIsFocused();
   const pending = reviewFamily ? familySwitch : null;
   const activeSwitch = useRef<typeof pending | undefined>(undefined);
@@ -64,7 +67,7 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
   const [error, setError] = useState<string | null>(null);
 
   async function cancel() {
-    if (!focused || activeSwitch.current !== pending || action.current === 'cancel') return;
+    if (busy || !focused || activeSwitch.current !== pending || action.current === 'cancel') return;
     const pendingCheck = action.current;
     action.current = 'cancel';
     pendingCheck?.abort();
@@ -82,7 +85,9 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
       router.replace(reviewFamily ? familySwitchDestination('/(auth)/sign-in')
         : { pathname: '/(auth)/sign-in', params: invite ? { resume: 'family' } : {} });
     } catch {
-      setError('Could not sign out. Try again.');
+      // An initial check may outlive this route. Its failure and retry are
+      // owned by the session, including on return from Help.
+      if (mfaStatus !== 'checking') setError('Could not sign out. Try again.');
     } finally {
       action.current = null;
       onCancelChange(false);
@@ -91,9 +96,13 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
 
   return (
     <View className="gap-2">
-      {error ? <AuthNotice error>{error}</AuthNotice> : null}
-      <AuthTextButton label={cancelling ? 'Signing out…' : 'Cancel and sign out'}
-        disabled={cancelling} onPress={() => { void cancel(); }} />
+      {failed ? <AuthNotice error>Could not sign out. You’re still signed in.</AuthNotice>
+        : error ? <AuthNotice error>{error}</AuthNotice> : null}
+      <AuthTextButton label={busy ? 'Signing out…' : failed ? 'Try signing out again' : 'Cancel and sign out'}
+        disabled={busy} onPress={() => { void cancel(); }} />
+      {failed ? <AuthTextButton label="Continue sign-in" disabled={busy} onPress={() => {
+        if (focused && !busy && !action.current && activeSwitch.current === pending) resumeVerification();
+      }} /> : null}
     </View>
   );
 }
