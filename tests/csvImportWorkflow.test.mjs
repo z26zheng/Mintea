@@ -904,6 +904,44 @@ test('file and source selection stay clean until the user edits the mapping', as
   assert.equal(view.guarded, false);
 });
 
+test('changing the date column preserves sign and decimal choices across every source and requires a new preview', async () => {
+  const credit = { ...account, id: 'credit-card', name: 'Card', type: 'credit' };
+  const view = workflow([account, credit], [
+    'Date;Description;Account;Amount;Cleared',
+    '03/04/2026;Market;Checking;1.234;2026-12-11',
+    '05/06/2026;Fuel;Card;-2,345;2026-12-12',
+  ].join('\n'));
+  await view.show().button('Choose CSV file').onPress();
+  const source = (name) => view.show().checklist.groups.find(({ value }) => value === name);
+  view.show().checklist.onSelect(source('Card'));
+  view.show().accountPicker.onSelect(credit);
+  for (const value of ['mdy', 'positive-inflow', 'decimal-point']) view.show().control(value).onChange(value);
+  view.show().checklist.onSelect(source('Checking'));
+  view.show().accountPicker.onSelect(account);
+  for (const value of ['dmy', 'positive-outflow', 'decimal-comma']) view.show().control(value).onChange(value);
+  view.show().button('Preview import').onPress();
+  const [row] = view.requests[0].input.rows;
+  await view.complete({ plan: { rows: [row], toImport: [row], duplicates: [], possibleMatches: [], pendingMatches: [] },
+    imported: 0, changed: false });
+  assert.ok(view.show().button('Import 1 transaction'));
+  const mapping = view.show().columnMapping;
+  mapping.onChange({ ...mapping.columns, date: 4 });
+  const revised = view.show();
+  assert.equal(revised.button('Import 1 transaction'), undefined);
+  for (const value of ['positive-outflow', 'decimal-comma']) assert.equal(revised.control(value).value, value);
+  assert.equal(revised.button('Preview import').disabled, false);
+  revised.button('Preview import').onPress();
+  const corrected = view.requests.at(-1).input.rows[0];
+  assert.deepEqual([corrected.date, corrected.amountCents], ['2026-12-11', -123400]);
+  await view.complete({ plan: { rows: [], toImport: [], duplicates: [], possibleMatches: [], pendingMatches: [] },
+    imported: 0, changed: false });
+  view.show().checklist.onSelect(source('Card'));
+  for (const value of ['positive-inflow', 'decimal-point']) assert.equal(view.show().control(value).value, value);
+  const updated = view.show().columnMapping;
+  updated.onChange(mapping.columns);
+  assert.ok(view.show().button('Preview import').disabled, 'ambiguous date requires review again');
+});
+
 test('correcting descriptions invalidates the preview and keeps each source’s statement format', async () => {
   const credit = { ...account, id: 'credit-card', name: 'Card', type: 'credit' };
   const view = workflow([account, credit], [

@@ -454,7 +454,26 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       setMappings((current) => new Map([...current].map(([key, { destination }]) => [key, { destination }])));
     }
     setColumns(mapping);
-    if (changed.some((role) => role !== 'description' && role !== 'originalDescription')) setFormats(new Map());
+    // Keep explicit choices for columns that still describe the same data.
+    // A new source mapping invalidates the keys themselves.
+    if (changed.includes('sourceAccount')) {
+      setFormats(new Map());
+    } else {
+      const dates = changed.includes('date');
+      const amounts = changed.some((role) => role === 'amount' || role === 'debit' || role === 'credit');
+      const signs = amounts || changed.includes('direction');
+      if (dates || signs) setFormats((current) => {
+        const next = new Map<string | undefined, CsvStatementFormat>();
+        for (const [key, format] of current) {
+          const kept = { ...format };
+          if (dates) delete kept.dateOrder;
+          if (amounts) delete kept.amountFormat;
+          if (signs) delete kept.amountSign;
+          if (Object.keys(kept).length) next.set(key, kept);
+        }
+        return next;
+      });
+    }
     resetPreview();
   }
 

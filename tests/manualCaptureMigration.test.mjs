@@ -127,7 +127,11 @@ test('a private transfer cannot silently post a memo to a newly shared account',
     "select * from capture_manual_transaction($1,'test-unreviewed-transfer','transfer',$2,'CAD','2026-12-15',500,'Move','Private memo',null,'{}',$3)",
     [home, checking, card],
   );
-  await assert.rejects(legacy(), { code: 'MT409' });
+  await assert.rejects(legacy(), { code: '22023', message: /Update Mintea/ });
+  await assert.rejects(db.query(
+    "select * from capture_manual_transaction($1,'test-unreviewed-expense','expense',$2,'CAD','2026-12-15',500,'Shopping')",
+    [home, card],
+  ), { code: '22023', message: /Update Mintea/ });
   assert.deepEqual((await db.query('select id from transactions')).rows, []);
   await db.query("update accounts set visibility='private' where id=$1", [card]);
   const pair = (await legacy()).rows[0];

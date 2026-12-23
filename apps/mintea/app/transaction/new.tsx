@@ -174,6 +174,7 @@ function NewTransaction() {
   const categoryTree = useQuery({ ...categoryTreeQuery(client), enabled: picker === 'category' || Boolean(category),
     ...(kind === 'refund' ? { staleTime: 0 } : {}) });
   const [returningFromSetup, setReturningFromSetup] = useState(() => handoff.has(scene));
+  const [restoredConflict, setRestoredConflict] = useState(false);
   const [invalidAttempts, setInvalidAttempts] = useState(0);
   const attempted = invalidAttempts > 0;
   const revealedAttempt = useRef(0);
@@ -301,8 +302,14 @@ function NewTransaction() {
         pendingRequest.current = null;
         setRecordingIssue(null);
         setInvalidAttempts((attempts) => attempts + 1);
+        const recheck = handoff.rememberRejected(scene, request.viewerId, request.input.householdId, request.sessionScope,
+          revision, monitor, {
+            kind, category: isTransfer ? null : category, accountId: request.input.accountId,
+            destinationId: request.input.destinationAccountId ?? null, currency: request.input.currency,
+            amount, description, date: request.input.date, tagIds: [...tagIds], notes, showDetails,
+          });
         void queryClient.invalidateQueries({ queryKey: ['accounts'] });
-        return;
+        return recheck;
       } else if (code === '23505') {
         setRecordingIssue('check-activity');
       } else if (!request.checking && DEFINITIVE_REJECTIONS.has(code ?? '')) {
@@ -322,6 +329,31 @@ function NewTransaction() {
   const queryError = paused || profile.isError || accounts.isError || entry?.scopeChanged ||
     (accounts.isSuccess && profile.isSuccess && !entry);
   const checking = !accounts.isSuccess || !profile.isSuccess || accounts.isFetching || profile.isFetching;
+  useLayoutEffect(() => {
+    if (checking || queryError || !ownerId || ownerId !== queryViewer || !householdId) return;
+    const scope = monitor.verifiedScope();
+    if (!scope || monitor.getSnapshot().revision !== revision) return;
+    const draft = handoff.takeRejected(scene, ownerId, householdId, sessionScope, revision, scope);
+    if (!draft) return;
+    const candidates = draft.kind === 'transfer' ? ownedManual : eligible;
+    const available = (id: string) => candidates.some((row) => row.id === id && row.owner_user_id === ownerId &&
+      row.household_id === householdId && row.currency === draft.currency);
+    if (!available(draft.accountId) || (draft.destinationId && !available(draft.destinationId))) return;
+    setKind(draft.kind);
+    setAccountId(draft.accountId);
+    setTransferCurrency(draft.kind === 'transfer' ? draft.currency : undefined);
+    setDestinationId(draft.destinationId);
+    setAmount(draft.amount);
+    setDescription(draft.description);
+    setCategory(draft.category);
+    setDateOverride(draft.date);
+    setTagIds(draft.tagIds);
+    setNotes(draft.notes);
+    setShowDetails(draft.showDetails);
+    setRestoredConflict(true);
+  }, [checking, queryError, ownerId, queryViewer, householdId, monitor, revision, handoff, scene,
+    sessionScope, eligible, ownedManual]);
+
   const sharedSource = source?.visibility === 'family';
   const sharedDestination = destination?.visibility === 'family';
   const privateTransferSide = isTransfer && source && destination && sharedSource !== sharedDestination;
@@ -462,6 +494,7 @@ function NewTransaction() {
     if (saving.current || pendingRequest.current || create.isSuccess || picker || exit.confirmation || recordDisabled ||
         (openReceipt && !receiptEligible)) return;
     if (isTransfer && (!monitor.verifiedScope() || monitor.getSnapshot().revision !== revision)) return;
+    setRestoredConflict(false);
     create.reset();
     if (!householdId || !ownerId || !source || !validAmount || !validDate || !validDescription || !validRefund || (isTransfer && !destination)) {
       setInvalidAttempts((attempts) => attempts + 1);
@@ -679,7 +712,7 @@ function NewTransaction() {
             <ErrorNotice message="Check Transactions before recording this entry again." />
             <Button label="Close" variant="secondary" className="self-start" onPress={exit.close} />
           </View>
-        ) : (create.error as { code?: string } | null)?.code === 'MT409' ? (
+        ) : restoredConflict || (create.error as { code?: string } | null)?.code === 'MT409' ? (
           <ErrorNotice message={checking || queryError
             ? 'Account sharing changed. Check the accounts again before recording.'
             : recordingAudience
