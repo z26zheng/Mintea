@@ -91,6 +91,11 @@ async function runDeletion({ service, client, readers }, signal) {
   const withdrawn = await account('Former Family ledger', userId, 'family');
   const archived = await account('Archived Family ledger', userId, 'family');
   const removable = await account('Replaceable checking', userId);
+  const visibleAccounts = async (who) => data(await who.from('accounts').select('id')).map(({ id }) => id).sort();
+  // A successful privileged cleanup cannot establish that reader access is scoped.
+  assert.deepEqual(await visibleAccounts(owner), [kept.id, withdrawn.id, archived.id].sort());
+  assert.deepEqual(await visibleAccounts(member), [kept.id, withdrawn.id, archived.id, removable.id].sort());
+  assert.deepEqual(await visibleAccounts(client(readers.outsider)), []);
   const insertPurchase = (who, accountId, description) => who.rpc('capture_manual_transaction', {
     p_household_id: home, p_request_id: randomUUID(), p_kind: 'expense', p_account_id: accountId,
     p_currency: 'USD', p_description: description, p_date: '2026-01-03', p_amount_cents: 1200,
@@ -118,6 +123,9 @@ async function runDeletion({ service, client, readers }, signal) {
       expected_visibility: visibility.visibility, expected_updated_at: visibility.updated_at, visibility: 'private' }],
   }).single());
   assert.equal(changedVisibility.visibility, 'private');
+  assert.deepEqual(await visibleAccounts(owner), [kept.id, archived.id].sort());
+  assert.deepEqual(data(await owner.from('transactions').select('id').eq('id', privatePurchase)), []);
+  console.log('Passed direct Family and unrelated household reads before and after making a shared account private.');
   assert.equal((await review()).blockedReason, 'shared-owned-history');
   const removal = data(await member.rpc('preview_manual_account_removal_v2', { p_account_id: archived.id }).single());
   data(await member.rpc('remove_reviewed_manual_account_v2', { p_account_id: archived.id, p_revision: removal.revision }));

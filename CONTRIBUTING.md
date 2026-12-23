@@ -195,7 +195,7 @@ Stop the fixture and remove its database and credentials after the checks.
 ### Optional local account deletion check
 
 On macOS or Linux, install the workspace dependencies and make PostgreSQL 17
-(`initdb` and `postgres`, with `pgcrypto` and `pg_trgm`) and PostgREST 16
+(`initdb`, `postgres`, and `psql`, with `pgcrypto` and `pg_trgm`) and PostgREST 16
 available on `PATH`. Run as a regular user from the repository root.
 
 ```sh
@@ -204,7 +204,8 @@ MINTEA_LOCAL_DELETION_QA=1 node --experimental-strip-types scripts/test-local-ac
 
 If the binaries are elsewhere, set `MINTEA_LOCAL_LEDGER_PG_BIN` to the
 directory containing the PostgreSQL binaries and `MINTEA_LOCAL_LEDGER_POSTGREST`
-to the PostgREST executable. The script starts a disposable database on
+to the PostgREST executable. Set `MINTEA_LOCAL_LEDGER_PSQL` to the `psql` executable
+if it is installed separately. The script starts a disposable database on
 private Unix sockets, applies migrations and creates fictional household
 members. It removes its temporary files on completion, SIGINT or SIGTERM.
 
