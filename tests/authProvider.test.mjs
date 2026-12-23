@@ -281,6 +281,7 @@ function authProvider(path, first, callback, {
     disconnect() { offline = true; },
     reconnect() { offline = false; networkListeners.forEach((listener) => listener(true)); },
     storageChanged(event = {}) { listeners.get('storage')?.({ key, newValue: items.get(key) ?? null, ...event }); },
+    resumeBrowser() { listeners.get('pageshow')?.({ persisted: true }); },
     render() {
       index = 0;
       effects = [];
@@ -459,15 +460,17 @@ test('a stale SDK sign-out after failed refresh cannot evict the replacement rea
   }
 });
 
-test('a browser storage event retires a replaced account before the replacement session read returns', async (t) => {
+test('browser storage changes and restored tabs immediately retire an account replaced in shared storage', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const first = knownSession('first');
   const cases = [
-    { next: knownSession('another-reader'), replacement: true },
-    { next: knownSession('first', 1, 'another-session'), replacement: true },
-    { next: knownSession('first', 1), replacement: false },
+    { next: knownSession('another-reader'), replacement: true, event: 'storage' },
+    { next: knownSession('another-reader'), replacement: true, event: 'delayed-removal' },
+    { next: knownSession('another-reader'), replacement: true, event: 'pageshow' },
+    { next: knownSession('first', 1, 'another-session'), replacement: true, event: 'storage' },
+    { next: knownSession('first', 1), replacement: false, event: 'pageshow' },
   ];
-  for (const { next, replacement } of cases) {
+  for (const { next, replacement, event } of cases) {
     const reading = Promise.withResolvers();
     const resume = Promise.withResolvers();
     let wait = false;
@@ -488,8 +491,12 @@ test('a browser storage event retires a replaced account before the replacement 
     wait = true;
     view.store(next);
     // An earlier removal can arrive after the next credential was written.
-    view.storageChanged({ newValue: null });
-    assert.equal(view.render().session?.access_token, first.access_token);
+    if (event === 'pageshow') view.resumeBrowser();
+    else view.storageChanged(event === 'delayed-removal' ? { newValue: null } : {});
+    const beforeTimer = view.render();
+    assert.equal(beforeTimer.session?.access_token, replacement ? undefined : first.access_token, event);
+    assert.equal(beforeTimer.queryViewer, replacement ? null : first.user.id, event);
+    if (replacement) await assert.rejects(old.client.accessToken(), /session changed/);
     t.mock.timers.tick(150);
     await reading.promise;
     const whileReading = view.render();
