@@ -17,7 +17,7 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | A clean PostgreSQL 17.12 installation passed the [deletion rehearsal](#cleanup-during-a-family-role-change-december-23) on 219 migrations through contract `20261223033000`. The same schema passed all 61 API scenarios in one run through PostgREST 16.8. Two populated upgrades preserved their account, transaction and membership counts. [Local results](#local-database-checks-december-23) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | A clean PostgreSQL 17.12 installation passed the [deletion rehearsal](#cleanup-during-a-family-role-change-december-23) on 219 migrations through contract `20261223033000`. The same schema passed all 61 API scenarios in one run through PostgREST 16.8. A populated upgrade from 209 to 219 preserved the records and the exact set visible to each reader. [Local results](#local-database-checks-december-23) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Seven offline Android instrumentation tests passed on API 36. Four cover picture recognition and recovery. Three cover PDF rendering, cleanup and invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
@@ -34,6 +34,23 @@ and a 1,204-row CAD import among 1,488 paged entries. The separate
 and [deletion check](../CONTRIBUTING.md#optional-local-account-deletion-check)
 passed on new databases with the same schema. These checks used local
 substitutes for sign-in and external services.
+
+A populated database at migration 209 contained four accounts, 12 balance
+observations, four memberships, 36 transactions and 35 capture receipts.
+Applying the next ten migrations in order preserved every recorded row
+and revision. The owner, another Family member and an unrelated reader
+continued to see 20, 19 and eight transactions respectively. The member
+categorized and undid two existing entries. The account owner replaced
+the description of a purchase and both sides of a transfer. Exact retries
+preserved the original capture IDs and balances.
+
+A separate test helper initially ran migrations in PostgreSQL single-user
+mode. The resulting account table was in the system identifier range.
+Row security was enabled in the catalog but inactive for an authenticated
+reader. A direct read exposed an unrelated fictional account. Both local
+checks now use a running server, verify effective row security and compare
+direct account reads with the expected set. The independent 61-scenario
+run and populated upgrade used normal connections from the start.
 
 An earlier installation used 218 migrations and the same starting counts.
 PostgREST enforced a 1,000-row response limit. The first run passed 55 of 61 scenarios. The

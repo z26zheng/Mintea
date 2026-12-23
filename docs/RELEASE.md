@@ -158,6 +158,14 @@ integration can start a production build before GitHub Actions finishes.
    A busy household or membership must interrupt cleanup before any deletion.
    Retry after the competing operation finishes. Check the remaining member’s
    account and the existing disconnection records.
+
+   If migration history already includes a later contract but lacks
+   `20261222154500`, stop before deploying. The cleanup patch requires
+   `20261222154000` as its starting contract. Applying it out of order to
+   the older development build failed and rolled back. Rebuild a disposable
+   test fixture or prepare a reviewed forward migration for a persistent
+   installation. Never mark the missing patch as applied to skip the check.
+
    Apply [manual card confirmation](../supabase/migrations/20261222155000_confirm_manual_card_balance.sql).
    Verify both a balance owed and a credit. Simultaneous confirmations
    must preserve the credit limit, activity and one dated observation.
@@ -217,8 +225,8 @@ integration can start a production build before GitHub Actions finishes.
 ## Rehearsal and verification
 
 A clean installation with 219 migrations at `20261223033000` passed all
-61 local API scenarios on the first run. Two populated upgrades retained
-their row counts. See [fixture corrections and counts](PRODUCT_REVIEW.md#local-database-checks-december-23)
+61 local API scenarios on the first run. A populated upgrade from 209 to
+219 preserved the original rows, revisions and per-reader visibility. See [fixture corrections and counts](PRODUCT_REVIEW.md#local-database-checks-december-23)
 and [ledger recovery checks](PRODUCT_REVIEW.md#category-recovery-and-description-replacement-december-23).
 Hosted deployment and worker verification remain separate release gates.
 

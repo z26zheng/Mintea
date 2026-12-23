@@ -68,7 +68,8 @@ the compatibility cutover and a failed worker rollout with a simulated deploymen
 A fresh [cleanup rehearsal](PRODUCT_REVIEW.md#cleanup-during-a-family-role-change-december-23) passed on all 219 migrations through contract `20261223033000`.
 All 61 local API scenarios passed in a single run on the same schema.
 [Database checks](PRODUCT_REVIEW.md#local-database-checks-december-23)
-cover ledger recovery, historical exchange rates and populated upgrades. The iOS simulator and Android
+cover ledger recovery, historical exchange rates and a populated upgrade
+from 209 to 219 that preserved each reader’s access. The iOS simulator and Android
 emulator each switched between two fictional households. Hosted rollout,
 independent review and signed store builds remain open. Physical device
 tests are deferred.

@@ -41,12 +41,27 @@ async function checkLedger({ client, readers, memberAgain }, signal) {
   };
   const householdId = await home(owner, readers.owner.id);
   assert.equal(await home(member, readers.member.id), householdId);
-  assert.notEqual(await home(outsider, readers.outsider.id), householdId);
-  const expectedReaders = (await fetchFamilyReportRecipients(owner, householdId)).map(({ membership_token }) => membership_token);
-  const account = (name, visibility) => createManualAccount(owner, { name, householdId, requestId: randomUUID(),
-    type: 'depository', currency: 'USD', expectedDefaultCurrency: 'USD', expectedReaders, visibility, balanceCents: 170_000 });
-  const shared = await account('Shared fixture checking', 'family');
-  const reserve = await account('Private fixture savings', 'private');
+  const outsiderHome = await home(outsider, readers.outsider.id);
+  assert.notEqual(outsiderHome, householdId);
+  const account = async (who, homeId, name, visibility) => {
+    const expectedReaders = (await fetchFamilyReportRecipients(who, homeId)).map(({ membership_token }) => membership_token);
+    return createManualAccount(who, { name, householdId: homeId, requestId: randomUUID(), type: 'depository', currency: 'USD',
+      expectedDefaultCurrency: 'USD', expectedReaders, visibility, balanceCents: 170_000 });
+  };
+  const shared = await account(owner, householdId, 'Shared fixture checking', 'family');
+  const reserve = await account(owner, householdId, 'Private fixture savings', 'private');
+  const otherHousehold = await account(outsider, outsiderHome, 'Unrelated fixture checking', 'family');
+  const expectAccounts = async (who, label, rows) => {
+    // Query the table directly so an RPC's authorization cannot mask broken RLS.
+    const result = await who.from('accounts').select('id,household_id').order('id');
+    assert.ifError(result.error);
+    const expected = rows.map(({ id, household_id }) => ({ id, household_id })).sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(result.data, expected, `${label} can read only permitted accounts in the current household`);
+  };
+  await expectAccounts(owner, 'Owner', [shared, reserve]);
+  await expectAccounts(member, 'Family member', [shared]);
+  await expectAccounts(outsider, 'Unrelated household', [otherHousehold]);
+  await expectAccounts(newcomer, 'Invited reader before joining', []);
   const group = (await fetchCategoryGroups(owner)).find(({ household_id, type }) => household_id === householdId && type === 'expense');
   assert.ok(group);
   const category = (name) => createCategory(owner, { householdId, groupId: group.id, name });
@@ -82,6 +97,8 @@ async function checkLedger({ client, readers, memberAgain }, signal) {
   const invitationReview = await previewFamilyInvitation(newcomer, invitation.token);
   await acceptReviewedFamilyInvitation(newcomer, invitation.token, invitationReview.revision);
   assert.equal(await home(newcomer, readers.newcomer.id), householdId);
+  await expectAccounts(newcomer, 'New Family member', [shared]);
+  console.log('Passed direct account reads for owners, Family members and unrelated households, before and after joining.');
   await assert.rejects(replaceManualDescription(owner, change(first, previousReview, 'Stale Family audience')), stale);
   const privateBatch = await operation([first, hidden]);
   await assert.rejects(applyReversibleLedgerBulkAction(member, privateBatch), stale);
