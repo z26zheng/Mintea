@@ -581,7 +581,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const effects = [];
   const focused = [];
   const routeFocus = [];
+  const historyFrames = new Map();
+  let frameId = 0;
   let historyPicker;
+  let historyDismissal;
   let slot = 0;
   let width = 390;
   const setFocus = (name) => ({ focus: () => focused.push(name) });
@@ -615,11 +618,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       return [slots[index], (next) => { slots[index] = next; }];
     },
     useRef(initial) { return react.useState({ current: initial })[0]; },
+    useCallback: (callback) => callback,
     useEffect(effect) { effects.push(effect); },
+    useLayoutEffect() {},
     useMemo: (calculate) => calculate(),
   };
   const native = {
-    Platform: { OS: 'web' }, View: ({ className, children }) => className?.includes('gap-y-3 pt-4')
+    Platform: { OS: 'web' }, Keyboard: { dismiss: empty },
+    View: ({ className, children }) => className?.includes('gap-y-3 pt-4')
       ? createElement('header', { 'data-overview-toolbar': true }, children) : children,
     ScrollView: pass, RefreshControl: empty,
     Text: ({ children, ref }) => { attach(ref, children); return children; },
@@ -642,7 +648,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const read = ({ queryKey: [name], enabled }) => { calls.set(name, enabled); return reads[name] ?? successful(undefined); };
   const shared = {
     react, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
-    'expo-router': { useRouter: () => ({ navigate: (href) => routes.push(href) }) },
+    'expo-router': { useRouter: () => ({ navigate: (href) => routes.push(href) }), useIsFocused: () => true },
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => {
       routeFocus.push({ opener, fallback });
       routes.push(href);
@@ -671,6 +677,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
     '../../lib/breakpoints': breakpoints,
     '../../lib/overview': overview, '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
+    '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery: (attempt, cancel) => {
+      historyDismissal = attempt ? () => cancel(attempt) : null;
+    } },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': loadOverview('../../lib/useAccountDisambiguation.ts', {
       react, '@tanstack/react-query': { useQuery: () => ({}) }, '@mintea/core': { plaidItemsQuery: empty },
@@ -705,6 +714,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/Activity': { Activity: actualActivity.Activity, ComingUp: empty },
     '../../components/AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
+  }, {
+    requestAnimationFrame: (callback) => { historyFrames.set(++frameId, callback); return frameId; },
+    cancelAnimationFrame: (frame) => historyFrames.delete(frame),
   });
   function render() {
     slot = 0;
@@ -834,6 +846,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     render();
     historyPicker.onSelect(second);
     historyPicker.onClose();
+    render();
+    assert.equal(routes.length, priorRoutes);
+    historyPicker.onDismiss();
     assert.deepEqual(routes.pop(), { pathname: '/account/history', params: { id: 'savings', add: '1' } });
     assert.equal(routeFocus.at(-1).opener, historyPicker.returnFocusRef.current);
     assert.equal(routeFocus.at(-1).fallback(), historyPicker.returnFocusRef.current);
@@ -849,6 +864,34 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     reads.accounts.isFetching = false;
     render();
     assert.equal(historyPicker.visible, false);
+
+    native.Platform.OS = 'ios';
+    actions.get('Add earlier balances')();
+    render();
+    historyPicker.onSelect(second);
+    historyPicker.onClose();
+    render();
+    const dismissExpiredPicker = historyPicker.onDismiss;
+    assert.equal(routes.length, priorRoutes);
+    historyDismissal();
+    render();
+    dismissExpiredPicker();
+    assert.equal(routes.length, priorRoutes);
+
+    native.Platform.OS = 'android';
+    actions.get('Add earlier balances')();
+    render();
+    assert.equal(historyPicker.dismissWithoutAnimation, true);
+    historyPicker.onSelect(second);
+    historyPicker.onClose();
+    render();
+    assert.equal(routes.length, priorRoutes);
+    assert.equal(historyFrames.size, 1);
+    const [finish] = historyFrames.values();
+    historyFrames.clear();
+    finish();
+    assert.deepEqual(routes.pop(), { pathname: '/account/history', params: { id: 'savings', add: '1' } });
+    native.Platform.OS = 'web';
   });
 
   await context.test('a desktop review count failure keeps Add and Weekly review mounted in the header', () => {

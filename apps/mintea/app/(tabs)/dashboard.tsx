@@ -2,9 +2,9 @@ import { transactionCategoryLabel } from '../../components/transactionPresentati
 import { useReportingDate } from '../../lib/useReportingDate';
 import { CombinedBalanceLink } from '../../components/overview/TrendControls';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Keyboard, Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { useIsFocused, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -38,6 +38,7 @@ import { useOverviewLayout } from '../../components/overview/OverviewLayoutEdito
 import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyProvider';
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
 import { useInlineFocus } from '../../lib/useInlineFocus';
+import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { OverviewActions } from '../../components/overview/OverviewActions';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../../components/overview/overviewReadScope';
 import { BalanceChanges } from '../../components/overview/BalanceChanges';
@@ -53,6 +54,7 @@ import { SpendingEvidenceAccounts } from '../../components/SpendingTransactions'
 import { AccountPicker } from '../../components/AccountPicker';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+type HistoryChoice = 'closed' | 'open' | { id: string };
 
 function BusyPanel() {
   return (
@@ -115,6 +117,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   search: ReactNode;
 }) {
   const router = useRouter();
+  const focused = useIsFocused();
   const open = useRouteModal();
   const importTrigger = useRef<View>(null);
   const historyTrigger = useRef<View>(null);
@@ -140,7 +143,12 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const sync = useAccountRefresh(accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id));
   const { refreshing, refresh } = sync;
   const [chosen, choose] = useState<string | null>(null);
-  const [choosingHistoryAccount, setChoosingHistoryAccount] = useState(false);
+  const [historyChoice, setHistoryChoice] = useState<HistoryChoice>('closed');
+  const currentHistoryChoice = useRef<HistoryChoice>('closed');
+  const changeHistoryChoice = useCallback((choice: HistoryChoice) => {
+    currentHistoryChoice.current = choice;
+    setHistoryChoice(choice);
+  }, []);
   const [preset, setPreset] = useState<RangePreset>('6M');
   const [trendDisplay, setTrendDisplay] = useState(DEFAULT_TREND_DISPLAY);
   const currencies = accountCurrencies(accounts);
@@ -163,10 +171,22 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       : trendDisplay.metric === 'assets' ? account.is_asset
         : trendDisplay.metric === 'liabilities' ? !account.is_asset : trendDisplay.metric === 'netWorth')) : [];
   const historyQualifiers = useAccountDisambiguation(historyAccounts.length ? accounts : undefined, profile.id, household);
-  const historyPickerVisible = choosingHistoryAccount && historyAccounts.length > 1;
+  const historyPickerVisible = focused && historyChoice === 'open' && historyAccounts.length > 1;
+  const pendingHistoryChoice = typeof historyChoice === 'object' ? historyChoice : null;
+  const canOpenPendingHistory = focused && historyAccounts.some(({ id }) => id === pendingHistoryChoice?.id);
+  useLayoutEffect(() => {
+    if (currentHistoryChoice.current === 'closed') setHistoryChoice('closed');
+    return () => { currentHistoryChoice.current = 'closed'; };
+  }, [focused]);
   useEffect(() => {
-    if (choosingHistoryAccount && !historyPickerVisible) setChoosingHistoryAccount(false);
-  }, [choosingHistoryAccount, historyPickerVisible]);
+    if (currentHistoryChoice.current === historyChoice && ((historyChoice === 'open' && !historyPickerVisible) ||
+        (pendingHistoryChoice && !canOpenPendingHistory))) {
+      changeHistoryChoice('closed');
+    }
+  }, [canOpenPendingHistory, changeHistoryChoice, historyChoice, historyPickerVisible, pendingHistoryChoice]);
+  useIosDismissalRecovery(pendingHistoryChoice, (choice) => {
+    if (currentHistoryChoice.current === choice) changeHistoryChoice('closed');
+  });
   const today = useReportingDate(profile.timezone);
   const month = today.slice(0, 7) + '-01';
   const monthName = formatMonthName(today);
@@ -259,15 +279,27 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const setup = verified ? entryAccounts.setup : null;
   const add = () => open(setup ? { pathname: '/account/new', params: { recordActivity: '1' } } : '/transaction/new',
     addAction.current, () => addAction.current);
-  const openHistory = (id: string) => open({ pathname: '/account/history', params: { id, add: '1' } },
-    historyTrigger.current, () => historyTrigger.current ?? addAction.current);
+  const openHistory = useCallback((id: string) => open({ pathname: '/account/history', params: { id, add: '1' } },
+    historyTrigger.current, () => historyTrigger.current ?? addAction.current), [addAction, open]);
+  const finishHistoryChoice = useCallback(() => {
+    if (!pendingHistoryChoice || currentHistoryChoice.current !== pendingHistoryChoice) return;
+    changeHistoryChoice('closed');
+    if (canOpenPendingHistory) openHistory(pendingHistoryChoice.id);
+  }, [canOpenPendingHistory, changeHistoryChoice, openHistory, pendingHistoryChoice]);
+  useEffect(() => {
+    // Android does not emit Modal.onDismiss. The picker hides without an
+    // exit animation there so the history route can open on the next frame.
+    if (Platform.OS !== 'android' || !pendingHistoryChoice) return;
+    const frame = requestAnimationFrame(finishHistoryChoice);
+    return () => cancelAnimationFrame(frame);
+  }, [finishHistoryChoice, pendingHistoryChoice]);
   const onlyHistoryAccount = historyAccounts.length === 1 ? historyAccounts[0] : undefined;
   const earlierBalances = historyAccounts.length ? {
     label: onlyHistoryAccount ? `Add earlier balances to ${accountChoiceLabel(onlyHistoryAccount, historyQualifiers)}` : 'Add earlier balances',
     trigger: historyTrigger,
     open: () => {
       if (onlyHistoryAccount) openHistory(onlyHistoryAccount.id);
-      else setChoosingHistoryAccount(true);
+      else if (currentHistoryChoice.current === 'closed') changeHistoryChoice('open');
     },
   } : undefined;
   const activityFailed = unavailable || activityChanged || unavailableRead(recent) || unavailableRead(categories);
@@ -531,8 +563,12 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       </ScrollView>
       <AccountPicker visible={historyPickerVisible} accounts={historyAccounts} qualifiers={historyQualifiers}
         subtitle="Choose where to record earlier balances" returnFocusRef={historyTrigger}
-        onClose={() => setChoosingHistoryAccount(false)} onSelect={(account) => {
-          if (historyPickerVisible && historyAccounts.some(({ id }) => id === account.id)) openHistory(account.id);
+        dismissWithoutAnimation={Platform.OS === 'android'} onDismiss={finishHistoryChoice}
+        onClose={() => { if (currentHistoryChoice.current === 'open') changeHistoryChoice('closed'); }}
+        onSelect={(account) => {
+          if (!historyPickerVisible || currentHistoryChoice.current !== 'open' || !historyAccounts.some(({ id }) => id === account.id)) return;
+          if (Platform.OS !== 'web') Keyboard.dismiss();
+          changeHistoryChoice({ id: account.id });
         }} />
       {prefs.editor}
     </SafeAreaView>

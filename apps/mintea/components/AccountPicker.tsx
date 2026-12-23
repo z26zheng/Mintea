@@ -37,6 +37,8 @@ export function AccountPicker({
   selectedId,
   onSelect,
   onClose,
+  onDismiss,
+  dismissWithoutAnimation,
   returnFocusRef,
   subtitle = "Where this transaction should live",
 }: {
@@ -46,6 +48,8 @@ export function AccountPicker({
   selectedId?: string | null;
   onSelect: (account: AccountRow) => void;
   onClose: () => void;
+  onDismiss?: () => void;
+  dismissWithoutAnimation?: boolean;
   returnFocusRef?: RefObject<unknown>;
   subtitle?: string;
 }) {
@@ -75,7 +79,7 @@ export function AccountPicker({
   };
   // Web releases pointer events before the animated modal releases its focus trap.
   // Dismiss immediately so the editor can keep focus when the user clicks it.
-  const animationType = web && !visible ? "none" : isWide ? "fade" : "slide";
+  const animationType = !visible && (web || dismissWithoutAnimation) ? "none" : isWide ? "fade" : "slide";
 
   return (
     <PickerModal
@@ -85,7 +89,7 @@ export function AccountPicker({
       transparent={isWide}
       animationType={animationType}
       onRequestClose={close}
-      onDismiss={restoreFocus}
+      onDismiss={() => { restoreFocus(); onDismiss?.(); }}
     >
       <View
         className={`flex-1 ${
