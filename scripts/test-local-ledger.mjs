@@ -302,7 +302,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     { ...transfer, requestId: randomUUID(), description: 'Legacy transfer to a newly shared account' },
   ]) {
     const before = await balance();
-    await assert.rejects(legacy(input), sharingChanged);
+    await assert.rejects(legacy(input), { code: '22023', message: /Update Mintea/ });
     await assertNoCapture(input, before);
   }
   console.log('Passed single-account visibility conflicts and private-only legacy captures.');
