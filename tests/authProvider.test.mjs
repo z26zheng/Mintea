@@ -1778,6 +1778,81 @@ function browserResetAttempt(name) {
   };
 }
 
+for (const flowName of ['recovery', 'oauth']) {
+  test(`a new tab can sign in while the ${flowName} code exchange is still pending`, async () => {
+    const serial = boundaries.createAuthCommandQueue();
+    const locks = { request: (_key, command) => serial(command) };
+    const sharedItems = new Map();
+    const first = flowName === 'recovery' ? knownSession('first') : null;
+    const reset = browserResetAttempt('pending');
+    const delayed = Promise.withResolvers();
+    const launch = authProvider('/sign-in', null);
+    launch.render();
+    await tick();
+    if (!first) await launch.render().signInWithProvider('google');
+    const incoming = authProvider(first ? reset.path : webOAuthReturn(launch), first, knownSession('first', 1, 'stale'), {
+      sharedItems, locks, tabStored: launch.tabItems, deferExchange: delayed.promise,
+    });
+    const verifier = `${incoming.key}-code-verifier`;
+    if (first) {
+      sharedItems.set('mintea.auth-signed-in-reset', reset.record);
+      sharedItems.set(verifier, reset.verifier);
+    }
+    const other = authProvider('/settings', first, null, { sharedItems, locks });
+    other.render();
+    await tick();
+    incoming.render();
+    await tick();
+    assert.equal((first ? incoming.storedCodeExchanges : incoming.oauthExchanges).length, 1);
+    assert.equal(sharedItems.has(verifier), false);
+    if (first) await other.render().signOut();
+    const replacement = knownSession('replacement');
+    other.setPasswordSession(replacement);
+    const login = other.render().signIn(replacement.user.email, 'fixture-password');
+    try {
+      await tick();
+      assert.deepEqual(other.render().session, replacement, 'login completed before the old exchange returned');
+      sharedItems.set(verifier, 'new-verifier');
+    } finally {
+      delayed.resolve();
+      await login;
+      await tick();
+    }
+    assert.deepEqual(JSON.parse(sharedItems.get(other.key)), replacement);
+    assert.equal(sharedItems.get(verifier), 'new-verifier');
+    assert.equal(other.render().isRecoveringPassword, false);
+    assert.notEqual(incoming.render().session?.user.id, 'first');
+  });
+}
+
+test('a stalled browser recovery releases startup and a later reply cannot reopen the account', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const delayed = Promise.withResolvers();
+  const first = knownSession('first');
+  const reset = browserResetAttempt('slow');
+  const callback = authProvider(reset.path, first, knownSession('first', 2, 'unconfirmed'), {
+    stored: [['mintea.auth-signed-in-reset', reset.record]], deferExchange: delayed.promise,
+  });
+  const key = `${callback.key}-code-verifier`;
+  callback.items.set(key, reset.verifier);
+  callback.render();
+  await tick();
+  assert.equal(callback.render().isLoading, true);
+  assert.equal(callback.storedCodeExchanges.length, 1);
+  t.mock.timers.tick(20_000);
+  await tick();
+  assert.equal(callback.render().isLoading, false);
+  assert.equal(callback.render().authReturn.outcome, 'failed');
+  assert.deepEqual(callback.render().session, first);
+  await callback.render().signOut();
+  callback.items.set(key, 'unrelated-verifier');
+  delayed.resolve();
+  await tick();
+  assert.equal(callback.render().session, null);
+  assert.equal(callback.items.has(callback.key), false);
+  assert.equal(callback.items.get(key), 'unrelated-verifier');
+});
+
 test('a second tab opening at the first recovery credential write cannot read financial data', async () => {
   const previous = knownSession('first');
   const recovered = knownSession('first', 1, 'recovered-session');
