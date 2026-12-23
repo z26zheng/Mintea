@@ -313,6 +313,7 @@ function NewTransaction() {
         const recheck = handoff.rememberRejected(scene, request.viewerId, request.input.householdId, request.sessionScope,
           revision, monitor, {
             kind, category: isTransfer ? null : category, accountId: request.input.accountId,
+            transactionAccount: { id: accountId, suggestedId: suggested.current },
             destinationId: request.input.destinationAccountId ?? null, currency: request.input.currency,
             amount, description, date: request.input.date, tagIds: [...tagIds], notes, showDetails,
           });
@@ -348,10 +349,16 @@ function NewTransaction() {
       row.household_id === householdId && row.currency === draft.currency);
     if (!available(draft.accountId) || (draft.destinationId && !available(draft.destinationId))) return;
     setKind(draft.kind);
-    setAccountId(draft.accountId);
-    setTransferCurrency(draft.kind === 'transfer' ? draft.currency : undefined);
+    if (draft.kind === 'transfer') {
+      setTransferSourceId(draft.accountId);
+      setTransferCurrency(draft.currency);
+      setAccountId(draft.transactionAccount.id);
+      suggested.current = draft.transactionAccount.suggestedId;
+    } else {
+      setAccountId(draft.accountId);
+    }
     setDestinationId(draft.destinationId);
-    setAmount(draft.amount);
+    setAmountDraft({ value: draft.amount, currency: draft.currency });
     setDescription(draft.description);
     setCategory(draft.category);
     setDateOverride(draft.date);

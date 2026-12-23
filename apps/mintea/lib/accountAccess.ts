@@ -41,6 +41,7 @@ function addedOwnAccount(before: string, after: string, viewer: string, househol
 }
 
 type RejectedRecording = {
+  transactionAccount: { id: string | null; suggestedId: string | null };
   kind: ManualCaptureKind | 'refund';
   category: CategoryRow | null;
   accountId: string;
