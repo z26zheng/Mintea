@@ -663,6 +663,32 @@ test('the account deletion confirmation is treated as a sensitive native scene',
   assert.equal(options('transaction/new').sensitive, false);
 });
 
+test('Android keeps the nested sign-in navigator under one stable host while checking the device lock', () => {
+  for (const platform of ['android', 'ios', 'web']) {
+    const auth = { isSupabaseConfigured: true };
+    const Stack = () => null;
+    const Redirect = () => null;
+    const View = () => null;
+    const { default: AuthLayout } = loadRoute('app/(auth)/_layout.tsx', {
+      'react-native': { Platform: { OS: platform }, View },
+      'expo-router': { Stack, Redirect },
+      '../../lib/supabase': auth,
+    });
+    const root = AuthLayout();
+    if (platform === 'android') {
+      assert.equal(root.type, View);
+      assert.equal(root.props.collapsable, false);
+      assert.equal(root.props.style.flex, 1);
+    }
+    const navigator = platform === 'android' ? root.props.children : root;
+    assert.equal(navigator.type, Stack);
+    assert.equal(navigator.props.screenOptions.headerShown, false);
+    auth.isSupabaseConfigured = false;
+    assert.equal(AuthLayout().type, Redirect);
+    assert.equal(AuthLayout().props.href, '/');
+  }
+});
+
 test('native authenticator enrollment owns its device lock inside saved sign-in recovery', () => {
   for (const platform of ['ios', 'android']) {
     const { layout, SavedSignInBoundary } = loadRoot(platform, {}, empty);
