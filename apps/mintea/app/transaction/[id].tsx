@@ -18,7 +18,7 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
-import { deliverEditedActivity, updateEditedActivityRemoval } from '../../lib/editedActivityOutcome';
+import { deliverEditedActivity, updateEditedActivityRemoval, type EditResult } from '../../lib/editedActivityOutcome';
 import type { ActivityScope } from '../../lib/recordedActivityOutcome';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { receiptTextReader } from '../../lib/receiptScan';
@@ -384,6 +384,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       setUndo(null);
       save.reset();
       if (resetAction) action.reset();
+      return record.data.transaction;
     } catch {
       setReloadError(true);
     } finally {
@@ -401,18 +402,22 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     initialize(result);
   }
 
+  function reportActivityEdit(entry: Baseline['transaction'], result: EditResult, sourceAccountId?: string) {
+    const currentAccess = access?.monitor.getSnapshot();
+    if (activityEdit && session && (!access?.managed ||
+        (currentAccess?.status === 'ready' && currentAccess.revision === access.revision))) {
+      deliverEditedActivity(queryClient, activityEdit, { viewerId: session.user.id, householdId: entry.household_id,
+        revision: access?.revision ?? 0, sessionScope }, entry, result, sourceAccountId);
+    }
+  }
+
   const save = useMutation({
     networkMode: 'always',
     mutationFn: (input: SaveRequest) => saveTransactionEdit(client, input.baseline.transaction, input.baseline.context, input.patch, input.allowUnlink),
     onSuccess: async (result, request) => {
       await publishSnapshot(result);
       setStatus(request.reverse ? 'Previous transaction values restored.' : 'Transaction saved.');
-      const currentAccess = access?.monitor.getSnapshot();
-      if (activityEdit && session && (!access?.managed ||
-          (currentAccess?.status === 'ready' && currentAccess.revision === access.revision))) {
-        deliverEditedActivity(queryClient, activityEdit, { viewerId: session.user.id, householdId: result.transaction.household_id,
-          revision: access?.revision ?? 0, sessionScope }, result.transaction, request.reverse ? 'undone' : 'updated');
-      }
+      reportActivityEdit(result.transaction, request.reverse ? 'undone' : 'updated');
       const exactUndo = canUndoTransactionDateEdit(request.baseline.transaction, request.baseline.context, request.patch, paired.data);
       setUndo(request.reverse || request.patch.rule || request.allowUnlink || !exactUndo ? null : {
         baseline: result,
@@ -499,11 +504,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     networkMode: 'always',
     gcTime: 0,
     mutationFn: (request: ReviewedManualTransactionMove) => moveManualTransaction(client, request),
-    onSuccess: async () => {
+    onSuccess: async (movedId, request) => {
       setDialog(null);
       setMoveDecision(null);
       setUndo(null);
-      await reload(false);
+      const entry = await reload(false);
+      if (entry && entry.id === movedId && entry.account_id === request.target.destination_id) {
+        reportActivityEdit(entry, 'moved', request.target.source_id);
+      }
       setStatus('Transaction moved.');
       await queryClient.invalidateQueries();
     },

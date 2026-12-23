@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
 import { Switch } from '../../components/Switch';
-import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -53,6 +53,7 @@ import { useAccountFormReceipt } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useConfirmedAccountQualifiers } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
+import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { useRouteModal } from '../../lib/routeModal';
 import { LinkAccountButton } from '../../components/PlaidLink';
 import { DisconnectBank } from '../../components/settings/DisconnectBank';
@@ -116,17 +117,20 @@ function AccountDetail({ id }: { id: string }) {
   const reconcileButton = useRef<View>(null);
   const holdingsButton = useRef<View>(null);
   const heading = useRef<Text>(null);
-  const restoreStatementFocus = useRef(false);
-  useFocusEffect(useCallback(() => {
-    if (!restoreStatementFocus.current) return;
-    const frame = requestAnimationFrame(() => {
-      restoreStatementFocus.current = false;
-      const target = statementsButton.current;
-      if (!target) return;
-      AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
-    });
-    return () => cancelAnimationFrame(frame);
-  }, []));
+  const nativeTarget = useCallback((route: string) => {
+    if (route === 'history') return historyButton.current ?? undefined;
+    if (route === 'reconcile') return reconcileButton.current ?? undefined;
+    if (route === 'statement') return statementsButton.current ?? undefined;
+  }, []);
+  const { remember } = useEvidenceFocus(
+    `${session?.user.id ?? ''}:${profile.data?.household_id ?? ''}:${id}`,
+    !done && !accounts.isPending, heading, nativeTarget,
+  );
+
+  function openAccountEvidence(route: 'history' | 'reconcile' | 'statement', opener: View | null) {
+    if (Platform.OS !== 'web') remember(route);
+    openModal({ pathname: `/account/${route}`, params: { id } }, opener, () => heading.current);
+  }
 
   const [name, setName] = useState('');
   const [balance, setBalance] = useState('');
@@ -298,10 +302,12 @@ function AccountDetail({ id }: { id: string }) {
   });
 
   const manualRemoval = Boolean(account?.is_manual && !account.plaid_item_id && account.type !== 'real_estate');
-  const working = refreshing || save.isPending || toggle.isPending || removeAccount.isPending ||
-    disconnectInstitution.isPending || propertyState.busy || visibilityBusy || confirmationBusy;
+  const otherAccountWork = refreshing || save.isPending || toggle.isPending || removeAccount.isPending ||
+    disconnectInstitution.isPending || propertyState.busy || confirmationBusy;
+  const working = otherAccountWork || visibilityBusy;
   const stale = Boolean(editing && account && draft?.updatedAt !== account.updated_at);
-  const accountBusy = working || reloadNeeded || stale || done;
+  const accountBlocked = reloadNeeded || stale || done;
+  const accountBusy = working || accountBlocked;
   const settingsBusy = accountBusy || destructiveAction !== null || propertyState.editing;
   const canRename = account?.type !== 'real_estate' || ownsAccount;
   const canEditBalance = Boolean(account?.is_manual && account.type !== 'real_estate' &&
@@ -379,7 +385,7 @@ function AccountDetail({ id }: { id: string }) {
   if (!account) {
     return (
       <Screen>
-        <ModalHeader title="Account" onClose={exit.close} closeDisabled={working} />
+        <ModalHeader title="Account" titleRef={heading} onClose={exit.close} closeDisabled={working} />
         {accounts.isError ? <ErrorNotice message="The account couldn’t load." onRetry={() => void accounts.refetch()} />
           : <ErrorNotice message="This account is no longer available." />}
       </Screen>
@@ -439,19 +445,16 @@ function AccountDetail({ id }: { id: string }) {
                 openModal({ pathname: '/transaction/new', params: { accountId: account.id } }, recordActivityButton.current, () => heading.current);
               }} />
           ) : null}
-          <AccountShortcut ref={historyButton} label="History" title="Balance history" icon="stats-chart-outline" disabled={shortcutsLocked} onPress={() =>
-            openModal({ pathname: '/account/history', params: { id } }, historyButton.current, () => heading.current)} />
+          <AccountShortcut ref={historyButton} label="History" title="Balance history" icon="stats-chart-outline" disabled={shortcutsLocked}
+            onPress={() => openAccountEvidence('history', historyButton.current)} />
           {session && canReconcileManualAccount(account, session.user.id) ? (
             <AccountShortcut ref={reconcileButton} label="Reconcile" title="Reconcile statement" icon="checkbox-outline" disabled={shortcutsLocked}
-              onPress={() => openModal({ pathname: '/account/reconcile', params: { id } }, reconcileButton.current, () => heading.current)} />
+              onPress={() => openAccountEvidence('reconcile', reconcileButton.current)} />
           ) : null}
           {account.type === 'credit' && !account.is_asset && !account.is_hidden &&
             !account.deleted_at && !account.merged_into_account_id ? (
               <AccountShortcut ref={statementsButton} label="Statements" title="Card statements" icon="document-text-outline" disabled={shortcutsLocked}
-                onPress={() => {
-                  restoreStatementFocus.current = Platform.OS !== 'web';
-                  openModal({ pathname: '/account/statement', params: { id } }, statementsButton.current, () => heading.current);
-                }} />
+                onPress={() => openAccountEvidence('statement', statementsButton.current)} />
             ) : null}
           {account.type === 'investment' && !account.is_hidden ? (
             <AccountShortcut ref={holdingsButton} label="Holdings" title="Investment holdings" icon="pie-chart-outline" disabled={shortcutsLocked}
@@ -590,7 +593,8 @@ function AccountDetail({ id }: { id: string }) {
             right={
               ownsAccount && draft ? (
                 <AccountVisibilityReview key={account.id} client={client} account={account} expectedVersion={draft.updatedAt}
-                  disabled={accountBusy || editing || propertyState.editing || destructiveAction !== null || accounts.isError || draft.id !== account.id} onBusy={setVisibilityBusy}
+                  disabled={otherAccountWork || accountBlocked || editing || propertyState.editing ||
+                    destructiveAction !== null || accounts.isError || draft.id !== account.id} onBusy={setVisibilityBusy}
                   onApplied={(updated) => {
                     resetToggle();
                     setError(null);

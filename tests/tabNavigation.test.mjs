@@ -151,7 +151,7 @@ test('the short desktop sidebar keeps its header and Appearance visible around t
     assert.equal(items.length, 12);
     const credit = items.find(({ props }) => props.href === '/credit');
     assert.equal(credit?.props.children.props.accessibilityLabel, width === 900 ? 'Credit' : 'Credit center');
-    assert.equal(items.at(-1).props.href, '/(tabs)/settings');
+    assert.deepEqual(items.at(-1).props.href, { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } });
     assert.ok(items.every(({ props }) => props.children.props.className.includes('min-h-11')));
   }
 });
@@ -704,6 +704,7 @@ function searchPanel(os = 'web', viewportSize = {}) {
   const dimensions = { width: os === 'web' ? 1280 : 320, height: 700, fontScale: 1, ...viewportSize };
   const state = [];
   const selections = [];
+  const accessibilityFocus = [];
   const scrolls = [];
   const rows = new Map();
   const viewport = { scrollTop: 0, clientHeight: 112, getBoundingClientRect: () => ({ top: 100 }), contains: (row) => row?.isResult };
@@ -727,6 +728,7 @@ function searchPanel(os = 'web', viewportSize = {}) {
     'react/jsx-runtime': { jsx: element, jsxs: element },
     'react-native': {
       Platform: { OS: os }, useWindowDimensions: () => dimensions,
+      AccessibilityInfo: { sendAccessibilityEvent: (target, event) => accessibilityFocus.push([target, event]) },
       KeyboardAvoidingView: 'KeyboardAvoidingView', ScrollView: 'ScrollView', Text: 'Text',
       Pressable: 'Pressable', TextInput: 'TextInput', View: 'View',
     },
@@ -734,6 +736,7 @@ function searchPanel(os = 'web', viewportSize = {}) {
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
     '../SceneModal': { SceneModal: 'SceneModal' },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/useWebVisualViewport': { useWebVisualViewport: (enabled) => enabled ? dimensions.bounds : undefined },
     '../../lib/workspaceCommands': workspaceCommands,
   }, { getElementById: (id) => rows.get(id) });
   function render() {
@@ -767,7 +770,7 @@ function searchPanel(os = 'web', viewportSize = {}) {
     input.onKeyPress({ nativeEvent: { key, ...options }, preventDefault: () => { prevented = true; } });
     return prevented;
   }
-  return { render, key, dimensions, viewport, scrolls, selections, get focused() { return focused; } };
+  return { render, key, dimensions, viewport, scrolls, selections, accessibilityFocus, get focused() { return focused; } };
 }
 
 test('no workspace search results leave focus in the input and clear back to quick access', () => {
@@ -792,6 +795,7 @@ test('no workspace search results leave focus in the input and clear back to qui
 test('workspace search keeps arrow navigation inside the results and resets scrolling on query edits', () => {
   const panel = searchPanel();
   const first = panel.render();
+  assert.equal(first.elements.find(({ type }) => type === 'ScrollView').props.keyboardDismissMode, 'none');
   assert.equal(first.input['aria-activedescendant'], first.options[0]);
   assert.equal(panel.key(first.input, 'ArrowDown'), true);
   const second = panel.render();
@@ -848,6 +852,39 @@ test('short and scaled search keeps one control row, an accessible title and roo
   const desktop = searchPanel().render();
   assert.equal(desktop.input.placeholder, 'Find pages and tasks');
   assert.ok(desktop.elements.some(({ props }) => typeof props.children === 'string' && props.children.includes('Enter Open')));
+});
+
+test('search fits its visible area when a web keyboard pans or shortens the viewport', () => {
+  const bounds = { position: 'absolute', top: 36, left: 0, height: 228, width: 320 };
+  const panel = searchPanel('web', { width: 320, height: 690, bounds });
+  const compact = panel.render();
+  assert.equal(compact.input.placeholder, 'Search');
+  assert.equal(compact.elements.find(({ type }) => type === 'SafeAreaView').props.style, bounds);
+  assert.equal(panel.key(compact.input, 'ArrowUp'), true);
+  panel.render().input.onSubmitEditing({ nativeEvent: { text: '' } });
+  assert.equal(panel.selections[0].id, 'session');
+});
+
+test('compact native search opens Quick access without requesting the keyboard', () => {
+  for (const os of ['ios', 'android']) {
+    const panel = searchPanel(os, { width: 320, height: 530, fontScale: 2 });
+    const quick = panel.render();
+    assert.equal(quick.elements.find(({ type }) => type === 'ScrollView').props.keyboardDismissMode, 'on-drag', os);
+    quick.elements.find(({ type }) => type === 'SceneModal').props.onShow();
+    assert.equal(panel.focused, false, os);
+    assert.deepEqual(panel.accessibilityFocus, [[quick.input.ref.current, 'focus']], os);
+    quick.button('Add transaction').onPress();
+    assert.equal(panel.selections[0].id, 'add-transaction');
+
+    quick.input.onChangeText('weekly review');
+    const filtered = panel.render();
+    filtered.input.onSubmitEditing({ nativeEvent: { text: 'weekly review' } });
+    assert.equal(panel.selections[1].id, 'weekly-review');
+
+    const roomy = searchPanel(os);
+    roomy.render().elements.find(({ type }) => type === 'SceneModal').props.onShow();
+    assert.equal(roomy.focused, true, os);
+  }
 });
 
 test('when a native keyboard shortens the measured search panel the query and actions stay available', () => {

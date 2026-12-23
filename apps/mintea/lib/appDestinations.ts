@@ -23,7 +23,7 @@ const reports = { route: 'reports', label: 'Reports', icon: 'stats-chart-outline
 const credit = { route: 'credit', label: 'Credit center', short: 'Credit', modal: '/credit', icon: 'shield-checkmark-outline',
   selectedIcon: 'shield-checkmark', detail: 'Private score history and official report links' } as const;
 export const inbox = { route: 'notifications', label: 'Notifications', short: 'Alerts', icon: 'notifications-outline', selectedIcon: 'notifications' } as const;
-const settings = { route: 'settings', label: 'Settings', icon: 'settings-outline', selectedIcon: 'settings', detail: 'Banks, categories and security' } as const;
+export const settings = { route: 'settings', label: 'Settings', icon: 'settings-outline', selectedIcon: 'settings', detail: 'Banks, categories and security' } as const;
 export const profileIdentityHref = { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } } as const satisfies Href;
 export const more = { route: 'more', label: 'More', icon: 'ellipsis-horizontal', selectedIcon: 'ellipsis-horizontal-circle' } as const;
 
@@ -43,9 +43,13 @@ export const secondary = [bills, plan, reports, inbox, settings];
 export const destinations: readonly Destination[] = [...daily, budget, ...secondary, more];
 export const moreGroups = [
   { title: 'Money', rows: [bills, plan, reports, credit, investments] },
-  { title: 'Household and settings', rows: [family, settings] },
+  { title: 'Household', rows: [family] },
 ] as const;
 
 export function destinationHref(destination: Destination): Href {
+  if (destination.route === settings.route) {
+    // Use the Settings entry task to clear a retained search on reentry.
+    return { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } };
+  }
   return destination.modal ?? (`/(tabs)/${destination.route}` as Href);
 }

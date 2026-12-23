@@ -53,15 +53,13 @@ function* elements(node) {
 function find(tree, check) { return [...elements(tree)].find(check); }
 function button(tree, label) { return find(tree, ({ type, props }) => type === 'Button' && props.label === label); }
 
-test('a failed split refresh leaves Cancel reachable and preserves the reviewed amount', () => {
+function splitEditor(parent, parts = []) {
   const react = hooks();
-  const parent = { id: 'original', updated_at: 'p1', has_splits: true, currency: 'USD', amount_cents: -300 };
-  const result = { isSuccess: true, data: [
-    { id: 'part-a', updated_at: 'a1', amount_cents: -100 },
-    { id: 'part-b', updated_at: 'b1', amount_cents: -200 },
-  ] };
+  const result = { isSuccess: true, data: parts };
+  const requests = [];
   const queries = {
-    useMutation: () => ({ mutate() {} }),
+    onlineManager: { isOnline: () => true },
+    useMutation: () => ({ mutate: (request) => requests.push(request) }),
     useQueryClient: () => ({}),
     useQuery: ({ key }) => key === 'split' ? result : { isSuccess: true, data: [] },
   };
@@ -74,7 +72,123 @@ test('a failed split refresh leaves Cancel reachable and preserves the reviewed 
     '../lib/formKeyboard': keyboard,
     './transactionPresentation': presentation,
   });
-  const render = (record = parent) => react.render(() => TransactionSplitEditor({ parent: record, categoryById: new Map() }));
+  return { result, requests, render: (record = parent) =>
+    react.render(() => TransactionSplitEditor({ parent: record, categoryById: new Map() })) };
+}
+
+function splitFields(tree) {
+  return [...elements(tree)].filter(({ type }) => type === 'Field').map(({ props }) => props);
+}
+
+function changeSplitMode(tree, mode) {
+  find(tree, ({ type }) => type === 'SegmentedControl').props.onChange(mode);
+}
+
+test('a cash expense keeps its allocation when changing the split entry mode', () => {
+  const parent = { id: 'cash-expense', updated_at: 'p1', currency: 'USD', amount_cents: -1200, category_id: 'groceries' };
+  const { render, requests } = splitEditor(parent);
+  button(render(), 'Add split').props.onPress();
+  const [firstAmount, secondAmount] = splitFields(render());
+  firstAmount.onChangeText('9.00');
+  secondAmount.onChangeText('3.00');
+  changeSplitMode(render(), 'percent');
+  const percentages = splitFields(render());
+  assert.deepEqual(percentages.map(({ value }) => value), ['75.00', '25.00']);
+
+  percentages[0].onChangeText('66.75');
+  percentages[1].onChangeText('33.25');
+  changeSplitMode(render(), 'amount');
+  assert.deepEqual(splitFields(render()).map(({ value }) => value), ['8.01', '3.99']);
+  const save = button(render(), 'Save split').props;
+  assert.equal(save.disabled, false);
+  save.onPress();
+  assert.deepEqual(requests, [{ parent, children: [], parts: [
+    { id: undefined, amountCents: -801, categoryId: 'groceries', description: undefined },
+    { id: undefined, amountCents: -399, categoryId: 'groceries', description: undefined },
+  ] }]);
+});
+
+test('switching to percentages cannot silently replace offsets or round the saved allocation', () => {
+  for (const [parts, amounts] of [[[-1400, 200], ['14.00', '-2.00']], [[-9999, -10001], ['99.99', '100.01']]]) {
+    const parent = { id: 'cash-expense', updated_at: 'p1', has_splits: true, currency: 'USD', amount_cents: parts[0] + parts[1] };
+    const children = parts.map((amount_cents, index) => ({ id: `part-${index}`, updated_at: 'a1', amount_cents }));
+    const { render, requests } = splitEditor(parent, children);
+    button(render(), 'Edit split').props.onPress();
+    changeSplitMode(render(), 'percent');
+    const percentageDraft = render();
+    assert.deepEqual(splitFields(percentageDraft).map(({ value }) => value), ['', '']);
+    assert.ok(find(percentageDraft, ({ type, props }) => type === 'ErrorNotice' && props.message.includes('Switch back to Amount')));
+    const save = button(percentageDraft, 'Save split').props;
+    assert.equal(save.disabled, true);
+    save.onPress();
+    assert.deepEqual(requests, []);
+
+    changeSplitMode(percentageDraft, 'amount');
+    assert.deepEqual(splitFields(render()).map(({ value }) => value), amounts);
+    assert.equal(button(render(), 'Save split').props.disabled, false);
+  }
+});
+
+for (const scenario of [
+  { from: 'amount', to: 'percent', typed: '-2,00', original: ['-2,00', '6.00'], alternate: ['50.00', '50.00'],
+    accept: 'Use these percentages' },
+  { from: 'percent', to: 'amount', typed: '75', original: ['75', '50.00'], alternate: ['6.00', '6.00'],
+    accept: 'Use these amounts' },
+]) {
+  test(`an unfinished ${scenario.from} split keeps its fields and requires a choice before using the other mode`, () => {
+    const parent = { id: 'cash-expense', updated_at: 'p1', currency: 'USD', amount_cents: -1200 };
+    const { render, requests } = splitEditor(parent);
+    button(render(), 'Add split').props.onPress();
+    changeSplitMode(render(), 'percent');
+    changeSplitMode(render(), scenario.from);
+    splitFields(render())[0].onChangeText(scenario.typed);
+    assert.equal(button(render(), 'Save split').props.disabled, true);
+
+    changeSplitMode(render(), scenario.to);
+    const alternate = render();
+    assert.deepEqual(splitFields(alternate).map(({ value }) => value), scenario.alternate);
+    const save = button(alternate, 'Save split').props;
+    assert.equal(save.disabled, true);
+    save.onPress();
+    assert.deepEqual(requests, []);
+
+    changeSplitMode(alternate, scenario.from);
+    assert.deepEqual(splitFields(render()).map(({ value }) => value), scenario.original);
+    assert.equal(button(render(), 'Save split').props.disabled, true);
+
+    changeSplitMode(render(), scenario.to);
+    button(render(), scenario.accept).props.onPress();
+    const confirmed = button(render(), 'Save split').props;
+    assert.equal(confirmed.disabled, false);
+    confirmed.onPress();
+    assert.deepEqual(requests[0].parts.map(({ amountCents }) => amountCents), [-600, -600]);
+  });
+}
+
+test('a two-cent split retains the exact entered percentages when both modes assign the same cents', () => {
+  const parent = { id: 'cash-expense', updated_at: 'p1', currency: 'USD', amount_cents: -2 };
+  const { render, requests } = splitEditor(parent);
+  button(render(), 'Add split').props.onPress();
+  changeSplitMode(render(), 'percent');
+  const [firstShare, secondShare] = splitFields(render());
+  firstShare.onChangeText('60');
+  secondShare.onChangeText('40,0');
+  changeSplitMode(render(), 'amount');
+  assert.deepEqual(splitFields(render()).map(({ value }) => value), ['0.01', '0.01']);
+  changeSplitMode(render(), 'percent');
+  assert.deepEqual(splitFields(render()).map(({ value }) => value), ['60', '40,0']);
+  const save = button(render(), 'Save split').props;
+  assert.equal(save.disabled, false);
+  save.onPress();
+  assert.deepEqual(requests[0].parts.map(({ amountCents }) => amountCents), [-1, -1]);
+});
+
+test('a failed split refresh leaves Cancel reachable and preserves the reviewed amount', () => {
+  const parent = { id: 'original', updated_at: 'p1', has_splits: true, currency: 'USD', amount_cents: -300 };
+  const { render, result } = splitEditor(parent, [
+    { id: 'part-a', updated_at: 'a1', amount_cents: -100 },
+    { id: 'part-b', updated_at: 'b1', amount_cents: -200 },
+  ]);
   button(render(), 'Edit split').props.onPress();
   const edited = render();
   assert.equal(button(edited, 'Save split').props.disabled, false);

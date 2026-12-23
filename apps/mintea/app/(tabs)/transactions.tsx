@@ -30,7 +30,9 @@ import {
   applyReversibleLedgerBulkAction,
   BUDGET_CURRENCY,
   canBulkChangeVisibility,
+  canReviewManualActivityBalance,
   categoryTreeQuery,
+  fetchTransaction,
   formatFullDate,
   formatTransactionDate,
   hydrateTransactions,
@@ -52,6 +54,7 @@ import {
   type ActivitySearchSettings,
   type DateRange,
   type LedgerBulkOperation,
+  type MinteaClient,
   type SavedActivitySearch,
   type TransactionFilters,
   type TransactionPage,
@@ -63,7 +66,7 @@ import { categoryImpactContext } from '../../lib/categoryImpact';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useRouteModal } from '../../lib/routeModal';
-import { recordedActivityKey, sameActivityScope, type RecordedActivityOutcome } from '../../lib/recordedActivityOutcome';
+import { recordedActivityBalanceNote, recordedActivityKey, sameActivityScope, type RecordedActivityOutcome } from '../../lib/recordedActivityOutcome';
 import { editedActivityKey, isManualActivityEditTarget, type EditedActivityOutcome } from '../../lib/editedActivityOutcome';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { inlineEscape } from '../../lib/useInlineFocus';
@@ -133,6 +136,8 @@ type BulkRequest = { kind: 'apply'; operation: LedgerBulkOperation } | { kind: '
 type MerchantRequest = { kind: 'apply'; change: BulkMerchantChange } | { kind: 'undo'; undoId: string };
 type ScopedRequest<T> = T & { workspace: string };
 type AppliedSearch = SavedActivitySearch & { workspace: string; householdId: string; settings: ActivitySearchSettings };
+type ConfirmedEntry = { id: string; accountId: string; completedAt?: number };
+type SettledResults = { householdId: string; updatedAt: number; rows: readonly { id: string }[] };
 
 const MAX_SELECTION = 100;
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -148,6 +153,11 @@ const DIRECTIONS: { value: Direction; label: string }[] = [
   { value: 'income', label: 'Money in' },
   { value: 'expense', label: 'Money out' },
 ];
+const EDIT_CONFIRMATIONS = {
+  updated: 'Transaction updated',
+  undone: 'Last transaction edit undone',
+  moved: 'Transaction moved',
+} as const;
 const LINK_KEYS = ['accountId', 'merchantId', 'categoryId', 'review', 'visibility', 'startDate', 'endDate', 'mine'] as const;
 const FILTER_LABELS: Record<MultiFilter, string> = {
   accounts: 'Accounts',
@@ -227,6 +237,25 @@ function exactAmountFromSearch(value: string) {
   if (cents === null || (cents === 0 && sign)) return null;
   const direction: Direction | undefined = sign === '+' ? 'income' : sign ? 'expense' : undefined;
   return { cents, direction, marked };
+}
+
+function useEntryOutsideFilters(client: MinteaClient, entry: ConfirmedEntry | null, results: SettledResults | null) {
+  const id = entry?.id ?? '';
+  const completedAt = entry?.completedAt;
+  const absent = Boolean(entry && completedAt !== undefined && results && results.updatedAt >= completedAt &&
+    !results.rows.some((row) => row.id === id));
+  // Verify the entry after each settled list refresh. The editor also writes to
+  // its own detail cache, so those values cannot establish current access.
+  const detail = useQuery({
+    queryKey: ['activity-confirmation', id, completedAt, results?.updatedAt],
+    queryFn: () => fetchTransaction(client, id),
+    enabled: absent, gcTime: 0, retry: false,
+  });
+  const row = detail.data;
+  return Boolean(absent && entry && results && detail.isSuccess && detail.isFetchedAfterMount &&
+    !detail.isFetching && !detail.isPaused && !detail.isPlaceholderData && detail.dataUpdatedAt >= results.updatedAt &&
+    row?.id === entry.id && row.account_id === entry.accountId && row.household_id === results.householdId &&
+    !row.deleted_at && !row.parent_id && !row.has_splits);
 }
 
 export default function TransactionsRoute() {
@@ -439,8 +468,15 @@ function Transactions() {
   const recordingOutcome = pendingRecording?.entry ? pendingRecording : previousConfirmation;
   const activityScope = session && householdId
     ? { viewerId: session.user.id, householdId, revision: access?.revision ?? 0, sessionScope } : null;
-  const recordedEntry = recordingOutcome?.entry && activityScope && sameActivityScope(recordingOutcome, activityScope) &&
-    entryAccounts?.eligible.some(({ id }) => id === recordingOutcome.entry?.accountId) ? recordingOutcome.entry : null;
+  const scopedRecording = recordingOutcome && activityScope && sameActivityScope(recordingOutcome, activityScope)
+    ? recordingOutcome.entry : undefined;
+  const recordedAccount = entryAccounts?.eligible.find(({ id }) => id === scopedRecording?.accountId);
+  const recordedEntry = recordedAccount ? scopedRecording : undefined;
+  const recordedTransfer = Boolean(recordedEntry?.destinationAccountId);
+  const recordedDestination = entryAccounts?.eligible.find(({ id }) => id === recordedEntry?.destinationAccountId);
+  const reviewableBalances = [recordedAccount, recordedDestination].filter((account) => canReviewManualActivityBalance(account, session?.user.id));
+  const latestBalanceAccounts = useRef<string[]>([]);
+  latestBalanceAccounts.current = focused ? reviewableBalances.map(({ id }) => id) : [];
   const [editToken, setEditToken] = useState<string | null>(null);
   // Details can retire either receipt while Activity is covered.
   const [previousEditToken, setPreviousEditToken] = useState<string | null>(null);
@@ -991,6 +1027,14 @@ function Transactions() {
   const updatingLedger = !offline && !invalidLink && (loadingLedger || searchPending ||
     (page.isFetching && !page.isFetchingNextPage));
   const keepSummarySpace = updatingLedger && (searchPending || hasResultContext) && summaryHeight > 0;
+  const settledResults = focused && householdId && hasResultContext && queryResult && !busy && !page.isFetching &&
+    page.isSuccess && !resultsIncomplete && !page.isPlaceholderData && !unverifiedCache && !overlappingSplits &&
+    !notice?.refresh && !staleFilters.length
+    ? { householdId, updatedAt: page.dataUpdatedAt, rows: transactions } : null;
+  const recordedOutsideFilters = useEntryOutsideFilters(client,
+    recordedEntry ? { ...recordedEntry, completedAt: recordingOutcome?.completedAt } : null, settledResults);
+  const editedOutsideFilters = useEntryOutsideFilters(client, editedEntry, settledResults);
+  const excludedByFilters = '. Your current Activity filters don’t show it.';
 
   function beginActivityEdit(id: string, accountId: string) {
     if (!activityScope) return;
@@ -1137,16 +1181,29 @@ function Transactions() {
           </View>
         </View>
 
-        {recordedEntry ? (
+        {recordedEntry && recordedAccount ? (
           <View className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-2 rounded-lg border border-mint-200 bg-mint-50 px-3 py-1.5 dark:border-mint-900 dark:bg-mint-950/50">
-            <Text role="status" accessibilityLiveRegion="polite"
-              className="min-w-0 flex-1 basis-[140px] text-sm font-medium text-mint-950 dark:text-mint-100">
-              {recordedEntry.isTransfer ? 'Transfer recorded' : 'Transaction recorded'}
-            </Text>
-            <BulkButton label={recordedEntry.isTransfer ? 'View transfer' : 'View transaction'} disabled={false} onPress={(event) => {
+            <View className="min-w-0 flex-1 basis-[140px]">
+              <Text role="status" accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-950 dark:text-mint-100">
+                {(recordedTransfer ? 'Transfer recorded' : 'Transaction recorded') + (recordedOutsideFilters ? excludedByFilters : '')}
+              </Text>
+              <Text className="text-xs leading-4 text-mint-950 dark:text-mint-100">
+                {recordedActivityBalanceNote(recordedAccount, recordedTransfer)}
+              </Text>
+            </View>
+            <BulkButton label={recordedTransfer ? 'View transfer' : 'View transaction'} disabled={false} onPress={(event) => {
               if (!entryAccessIsCurrent()) return;
               openModal({ pathname: '/transaction/[id]', params: { id: recordedEntry.id } }, event.currentTarget, () => heading.current);
             }} />
+            {reviewableBalances.map((account) => (
+              <BulkButton key={account.id} disabled={!focused}
+                label={recordedTransfer ? (account.id === recordedAccount.id ? 'Source balance' : 'Destination balance') : 'Review balance'}
+                accessibilityLabel={`Review balance for ${activityAccounts?.labels.get(account.id) ?? account.name}`}
+                onPress={(event) => {
+                  if (!entryAccessIsCurrent() || !latestBalanceAccounts.current.includes(account.id)) return;
+                  openModal({ pathname: '/account/[id]', params: { id: account.id } }, event.currentTarget, () => heading.current);
+                }} />
+            ))}
             <BulkButton label="Dismiss confirmation" disabled={false} onPress={() => {
               if (confirmationToken) queryClient.removeQueries({ queryKey: recordedActivityKey(confirmationToken), exact: true });
               setConfirmationToken(null);
@@ -1161,13 +1218,13 @@ function Transactions() {
           </View>
         ) : null}
 
-        {editedEntry ? (
+        {editedEntry?.result ? (
           <View className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-2 rounded-lg border border-mint-200 bg-mint-50 px-3 py-1.5 dark:border-mint-900 dark:bg-mint-950/50">
             <Text role="status" accessibilityLiveRegion="polite"
               className="min-w-0 flex-1 basis-[140px] text-sm font-medium text-mint-950 dark:text-mint-100">
-              {editedEntry.result === 'undone' ? 'Last transaction edit undone' : 'Transaction updated'}
+              {EDIT_CONFIRMATIONS[editedEntry.result] + (editedOutsideFilters ? excludedByFilters : '')}
             </Text>
-            <BulkButton label="View updated transaction" disabled={!online} onPress={(event) => {
+            <BulkButton label={editedEntry.result === 'moved' ? 'View moved transaction' : 'View updated transaction'} disabled={!online} onPress={(event) => {
               if (!entryAccessIsCurrent() || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== editedEntry) return;
               const activityEdit = beginActivityEdit(editedEntry.id, editedEntry.accountId);
               openModal({ pathname: '/transaction/[id]', params: { id: editedEntry.id, ...(activityEdit ? { activityEdit } : {}) } }, event.currentTarget,
@@ -1769,8 +1826,9 @@ function Transactions() {
   );
 }
 
-function BulkButton({ label, disabled, onPress, primary = false }: {
+function BulkButton({ label, accessibilityLabel, disabled, onPress, primary = false }: {
   label: string;
+  accessibilityLabel?: string;
   disabled: boolean;
   onPress: (event: GestureResponderEvent) => void;
   primary?: boolean;
@@ -1780,6 +1838,7 @@ function BulkButton({ label, disabled, onPress, primary = false }: {
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
       className={`min-h-11 justify-center rounded-lg px-2.5 disabled:opacity-50 ${FOCUS} ${primary
         ? 'bg-mint-700 hover:bg-mint-800'

@@ -898,12 +898,22 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const checking = { ...reads.accounts.data[0], name: 'Willow Checking' };
   reads.accounts = successful([checking, { ...checking, id: 'savings' }]);
   const transfers = ['cash', 'savings'].map((id, index) => ({ ...purchase, id: `transfer-${index}`, account_id: id,
-    transfer_pair_id: 'paired', description: 'Transfer', amount_cents: index ? 1275 : -1275 }));
+    transfer_pair_id: `transfer-${1 - index}`, description: 'Move the tea fund', amount_cents: index ? 1275 : -1275 }));
   reads.activity = successful({ pages: [{ transactions: transfers, nextPage: null }] });
   const transferred = render();
-  assert.match(transferred, /Willow Checking · Account 1.*Willow Checking · Account 2/);
+  assert.match(transferred, /Move the tea fund.*From · Willow Checking · Account 1.*To · Willow Checking · Account 2/);
   assert.deepEqual(evidenceAccounts, [checking, { ...checking, id: 'savings' }]);
-  assert.equal([...actions.keys()].filter((label) => label.includes('Willow Checking · Account')).length, 2);
+  for (const [index, direction] of ['from', 'to'].entries()) {
+    const label = [...actions.keys()].find((name) => name.startsWith(`Move the tea fund, Transfer ${direction}, Willow Checking · Account ${index + 1}`));
+    const opener = {};
+    actions.get(label)({ currentTarget: opener });
+    assert.deepEqual(routes.pop(), { pathname: '/transaction/[id]', params: { id: `transfer-${index}` } });
+    assert.equal(routeFocus.at(-1).opener, opener);
+  }
+  hideDetails = true;
+  assert.doesNotMatch(render(), /Willow Checking|Move the tea fund/);
+  assert.equal(calls.get('activity'), false);
+  hideDetails = false;
   reads.accounts.isFetching = true;
   assert.doesNotMatch(render(), /Willow Checking/);
   assert.equal(evidenceAccounts, undefined);
@@ -1080,17 +1090,73 @@ test('recent activity uses the measured column and text scale for its row layout
     '../ActivityGlyph': { ActivityGlyph: () => 'Transaction mark' }, '../ui': { Card: pass, Money: pass },
   });
   const today = '2026-12-21';
-  const rows = [{ id: 'groceries', name: 'Groceries', category: 'Food', amountCents: -1275, currency: 'USD', date: today }];
+  const rows = [{ id: 'groceries', name: 'Groceries', category: 'Food', amountCents: -1275, currency: 'USD', date: today,
+    account: 'Willow Checking · Account 2', accountId: 'willow' }];
   const render = () => renderToStaticMarkup(createElement(Activity, { today, rows, onRow: empty }));
   render();
   measure({ nativeEvent: { layout: { width: 359 } } });
   assert.doesNotMatch(render(), /Transaction mark/);
-  assert.match(render(), /Groceries.*Food/);
+  assert.match(render(), /Groceries.*Willow Checking · Account 2.*Food/);
   measure({ nativeEvent: { layout: { width: 510 } } });
   assert.match(render(), /Transaction mark.*Groceries/);
   fontScale = 1.5;
   assert.doesNotMatch(render(), /Transaction mark/);
-  assert.match(render(), /Groceries.*Food/);
+  assert.match(render(), /Groceries.*Willow Checking · Account 2.*Food/);
+});
+
+test('recent activity groups a verified transfer once, fills the preview, and opens either leg by its own target', () => {
+  const targets = new Map();
+  const opened = [];
+  const { Activity } = loadOverview('Activity.tsx', {
+    react: { useState: (initial) => [initial, empty] },
+    'react-native': { Pressable: ({ children, onPress, accessibilityLabel }) => {
+      targets.set(accessibilityLabel, onPress);
+      return children;
+    }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.6 }) },
+    '@mintea/core': { formatFullDate, formatTransactionDate: dates.formatTransactionDate, formatMoney },
+    '../ActivityGlyph': { ActivityGlyph: empty },
+    '../ui': { Card: pass, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
+  });
+  const today = '2026-12-22';
+  const transfer = { name: 'Move the tea fund', category: 'Transfer', date: today, currency: 'USD' };
+  const from = { ...transfer, id: 'out', amountCents: -1237, transferPairId: 'in',
+    accountId: 'checking-1', account: 'Willow Checking · Account 1' };
+  const to = { ...transfer, id: 'in', amountCents: 1237, transferPairId: 'out', pending: true,
+    accountId: 'checking-2', account: 'Willow Checking · Account 2' };
+  const other = Array.from({ length: 6 }, (_, index) => ({ id: `ordinary-${index}`, name: `Ordinary ${index}`,
+    accountId: 'checking-1', category: 'Food', amountCents: -700, currency: 'USD', date: today }));
+  const render = (rows, fallback) => {
+    targets.clear();
+    return renderToStaticMarkup(createElement(Activity, { rows, fallback, today, onRow: (...target) => opened.push(target) }));
+  };
+  const preview = render([to, ...other.slice(0, 4), from, ...other.slice(4)]);
+  assert.equal(preview.match(/Move the tea fund/g)?.length, 1);
+  assert.match(preview, /Move the tea fund.*From · Willow Checking · Account 1.*-\$12\.37.*To · Willow Checking · Account 2.*Pending.*\$12\.37/);
+  assert.match(preview, /Ordinary 4/);
+  assert.doesNotMatch(preview, /Ordinary 5/);
+  assert.equal(targets.size, 7);
+  for (const [direction, entry] of [['from', from], ['to', to]]) {
+    const [label, open] = [...targets].find(([key]) => key.startsWith(`Move the tea fund, Transfer ${direction}`));
+    assert.ok(label.includes(entry.account));
+    assert.ok(label.includes('December 22, 2026'));
+    assert.equal(label.includes('Pending'), entry === to);
+    const opener = {};
+    open({ currentTarget: opener });
+    assert.deepEqual(opened.pop(), [entry.id, opener]);
+  }
+
+  for (const change of [
+    { transferPairId: undefined }, { transferPairId: 'other' }, { account: undefined },
+    { date: '2026-12-21' }, { amountCents: 1300 }, { currency: 'CAD' }, { name: 'Bank transfer' },
+    { accountId: from.accountId }, { accountId: undefined },
+  ]) {
+    const ungrouped = render([from, { ...to, ...change }]);
+    assert.equal(targets.size, 2);
+    assert.match(ungrouped, /Transfer out/);
+    assert.doesNotMatch(ungrouped, /From ·|To ·/);
+  }
+  assert.doesNotMatch(render([from]), /Account 2|Transfer in/);
+  assert.doesNotMatch(render([from, to], 'Refresh to verify recent activity.'), /Move the tea fund|Willow Checking/);
 });
 
 test('a bill total needs the same active accounts, including the card and its payment source', () => {
@@ -1203,7 +1269,7 @@ test('Overview retains the unverified closing date for evidence without drawing 
   assert.doesNotMatch(render([first, row(last.date, 1290, 1, 0)]), /Add earlier balances/);
 });
 
-test('the balance headline announces partial coverage once for updated and carried amounts', () => {
+test('Overview separates current account totals from the partial chart and keeps freshness details', () => {
   const { balancePointStatus } = loadOverview('../FinancialChart.tsx', {
     'react-native': {}, 'react-native-svg': {}, 'd3-shape': {}, '@expo/vector-icons/Ionicons': {},
     '@mintea/core': { formatFullDate }, '../lib/plot': {}, '../lib/theme': {},
@@ -1214,21 +1280,23 @@ test('the balance headline announces partial coverage once for updated and carri
     '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M'] },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/choiceKeyboard': { moveInlineRadio: empty },
-    '../ui': { Card: pass, ErrorNotice: empty, Skeleton: empty, Money: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Skeleton: empty, Money: ({ cents }) => formatMoney(cents) },
     '../FinancialChart': { FinancialChart: (props) => props.comparison, balancePointStatus },
     './TrendControls': { TrendControls: empty },
   });
   const render = (recordedAccounts, eligibleAccounts = 5) => renderToStaticMarkup(createElement(TrendPanel, {
     preset: '1M', currency: 'USD', currencies: ['USD'], openAccounts() {},
-    summary: { netCents: 10000, assetsCents: 10000, liabilitiesCents: 0 },
+    summary: { netCents: 20000, assetsCents: 21500, liabilitiesCents: -1500 },
     data: [{ date: '2026-12-22', netCents: 10000, balanceCoverage: {
       netWorth: { eligibleAccounts, coveredAccounts: 2, recordedAccounts,
         lastRecordedDate: recordedAccounts ? '2026-12-22' : '2026-12-21' },
     } }],
   }));
   for (const recorded of [0, 1, 2]) {
-    assert.equal(render(recorded).match(/2 of 5 accounts/g)?.length, 1);
-    assert.doesNotMatch(render(recorded, 2), /2 of 2 accounts/);
+    assert.match(render(recorded), /Current account totals.*Assets.*\$215\.00.*Liabilities.*\$15\.00/);
+    assert.doesNotMatch(render(recorded), /2 of 5 accounts/);
+    assert.match(render(recorded, 2), /Latest assets/);
+    assert.doesNotMatch(render(recorded, 2), /Current account totals|2 of 2 accounts/);
   }
   assert.match(render(1), /1 of 2 balances updated/);
   assert.match(render(0), /Latest reading Dec 21/);

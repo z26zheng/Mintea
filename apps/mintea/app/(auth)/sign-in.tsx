@@ -30,7 +30,7 @@ type Action = 'password' | SocialProvider | 'resend';
 
 export default function SignIn() {
   const {
-    session, isLoading, isRecoveringPassword, mfaStatus, signIn, signUp,
+    session, sessionScope, isLoading, isRecoveringPassword, mfaStatus, signIn, signUp,
     resendConfirmation, providers, signInWithProvider, authReturn, linkError, clearLinkError,
     resumedInvite, resumeInvite, familySwitch, authTask, setPasswordResetDraft, cancelWebSignIn,
   } = useAuth();
@@ -56,11 +56,13 @@ export default function SignIn() {
   const pastedWebInvite = Platform.OS === 'web' && reviewFamily && (familySwitch?.pasted ?? !invite);
   const externalInvite = pastedWebInvite ? null : invite;
   const iosStatus = Platform.OS === 'ios' && !isSignUp ? statusKey : null;
-  const iosSignedIn = Platform.OS === 'ios' && Boolean(session);
+  const signedIn = Boolean(session);
   const status = isSignUp ? null : signInStatusCopy(statusKey, providers.includes('google'), providers.includes('apple'));
   const emailInput = useRef<TextInput>(null);
   const passwordInput = useRef<TextInput>(null);
   const activeAction = useRef<{ kind: Action } | null>(null);
+  const previousScope = useRef(sessionScope);
+  const webPasswordForm = useRef({});
   const cancelWebSignInRef = useRef(cancelWebSignIn);
   cancelWebSignInRef.current = cancelWebSignIn;
   const [email, setEmail] = useState('');
@@ -73,6 +75,7 @@ export default function SignIn() {
   const [busy, setBusy] = useState<Action | null>(null);
   const [confirmation, setConfirmation] = useState<{ email: string; sent: boolean } | null>(null);
   const cooldown = useEmailCooldown();
+  const clearCooldown = cooldown.clear;
 
   function clearPassword() {
     setPassword('');
@@ -102,7 +105,16 @@ export default function SignIn() {
   }, [authTask, taskEntry]));
 
   useLayoutEffect(() => {
-    if (iosSignedIn || iosStatus || statusKey === 'switch-account') setEmail('');
+    webPasswordForm.current = {};
+    if (previousScope.current !== sessionScope || signedIn || statusKey) setEmail('');
+    previousScope.current = sessionScope;
+    // A successful password sign-in can publish its session before it finishes
+    // claiming a web destination. Keep that action until it settles.
+    if (!signedIn) {
+      activeAction.current = null;
+      setBusy(null);
+      clearCooldown();
+    }
     setPassword('');
     setPasswordTouched(false);
     setConfirmation(null);
@@ -110,7 +122,7 @@ export default function SignIn() {
     setError(null);
     setProviderError(null);
     setNotice(status?.notice ?? null);
-  }, [mode, iosSignedIn, iosStatus, status?.notice, statusKey]);
+  }, [clearCooldown, mode, sessionScope, signedIn, status?.notice, statusKey]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -122,6 +134,11 @@ export default function SignIn() {
   }, [cancelGoogle]);
 
   if (isLoading || mfaStatus === 'checking') return <Loading label="Opening Mintea…" />;
+  // Wait for the local password response to claim a task before the SDK's
+  // earlier session notification can send this form to its destination.
+  if (Platform.OS === 'web' && typeof taskEntry === 'string' && !isSignUp && session && busy === 'password') {
+    return <Loading label="Opening Mintea…" />;
+  }
   if (session && mfaStatus !== 'ready') {
     // Native provider returns already hold their invitation in AuthProvider.
     const routeInvite = Platform.OS !== 'web' && authReturn?.flow === 'oauth' && authReturn.invite === invite ? null : invite;
@@ -147,7 +164,8 @@ export default function SignIn() {
     return action;
   }
 
-  function finish() {
+  function finish(action: NonNullable<typeof activeAction.current>) {
+    if (activeAction.current !== action) return;
     activeAction.current = null;
     setBusy(null);
   }
@@ -182,37 +200,45 @@ export default function SignIn() {
       passwordInput.current?.focus();
       return;
     }
-    if (!start('password')) return;
+    const action = start('password');
+    if (!action) return;
     dismissNativeAuthKeyboard();
 
     try {
       if (isSignUp) {
         const result = await signUp(email, password, externalInvite, reviewFamily);
+        if (activeAction.current !== action) return;
         if (result.status === 'confirmation-required') showConfirmation(true);
         else clearPassword();
       } else {
-        await signIn(email, password, reviewFamily);
-        clearPassword();
+        await signIn(email, password, reviewFamily, Platform.OS === 'web' ? webPasswordForm.current : undefined);
+        if (activeAction.current === action) clearPassword();
       }
     } catch (caught) {
+      if (activeAction.current !== action) return;
       if (caught instanceof AuthActionError && caught.needsConfirmation) showConfirmation(false);
       else setError(caught instanceof Error ? caught.message : 'Could not continue. Try again.');
     } finally {
-      finish();
+      finish(action);
     }
   }
 
   async function resend() {
-    if (!confirmation || !cooldown.canResend() || !start('resend')) return;
+    if (!confirmation || !cooldown.canResend()) return;
+    const action = start('resend');
+    if (!action) return;
     try {
       await resendConfirmation(confirmation.email, externalInvite);
+      if (activeAction.current !== action) return;
       setConfirmation({ ...confirmation, sent: true });
       cooldown.start();
       setNotice('If your address still needs confirmation, a new link is on its way.');
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not send the email. Try again.');
+      if (activeAction.current === action) {
+        setError(caught instanceof Error ? caught.message : 'Could not send the email. Try again.');
+      }
     } finally {
-      finish();
+      finish(action);
     }
   }
 
@@ -226,11 +252,11 @@ export default function SignIn() {
       const result = pastedWebInvite
         ? await signInWithProvider(provider, null, switching, true)
         : await signInWithProvider(provider, invite, switching);
-      if (activeAction.current === action && (Platform.OS !== 'web' || result === false)) finish();
+      if (Platform.OS !== 'web' || result === false) finish(action);
     } catch (caught) {
       if (activeAction.current !== action) return;
       setProviderError(caught instanceof AuthActionError ? caught.message : 'Could not open sign-in. Try again.');
-      finish();
+      finish(action);
     }
   }
 
@@ -300,7 +326,11 @@ export default function SignIn() {
         ref={emailInput}
         label="Email address"
         value={email}
-        onChangeText={(value) => { setEmail(value); setError(null); }}
+        onChangeText={(value) => {
+          if (value.trim().toLowerCase() !== email.trim().toLowerCase()) webPasswordForm.current = {};
+          setEmail(value);
+          setError(null);
+        }}
         onBlur={() => { if (email) setEmailTouched(true); }}
         autoCapitalize="none"
         autoCorrect={false}

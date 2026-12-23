@@ -9,11 +9,11 @@ import {
   accountsQuery,
   ACTIVITY_SETUP_HELP,
   BUDGET_CURRENCY,
+  canReviewManualActivityBalance,
   captureManualTransaction,
   categoryTreeQuery,
   formatExactMoney,
   formatFullDate,
-  isManualAccountCurrency,
   manualActivityAccounts,
   isValidIsoDate,
   parseManualAccountAmount,
@@ -28,7 +28,7 @@ import {
 import { useAuth } from '../../lib/auth';
 import { useTransferAccountSetup } from '../../lib/accountAccessBoundary';
 import { refreshRecordedActivity } from '../../lib/refreshRecordedActivity';
-import { deliverRecordedActivity } from '../../lib/recordedActivityOutcome';
+import { deliverRecordedActivity, recordedActivityBalanceNote } from '../../lib/recordedActivityOutcome';
 import { manualRecordingScope, manualRecordingStore } from '../../lib/manualRecording';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { categoryImpact, categoryImpactContext } from '../../lib/categoryImpact';
@@ -124,12 +124,6 @@ function accountHint(account: AccountRow | undefined) {
     .filter(Boolean).join(' · ');
 }
 
-function canReviewSavedBalance(account: AccountRow | undefined, viewerId: string | undefined): account is AccountRow {
-  return Boolean(account && account.owner_user_id === viewerId && account.is_manual && !account.plaid_item_id &&
-    !account.plaid_account_id && account.type !== 'real_estate' && Number.isSafeInteger(account.current_balance_cents) &&
-    isManualAccountCurrency(account.currency));
-}
-
 function NewTransaction() {
   const { client, queryViewer, session, sessionScope } = useAuth();
   const router = useRouter();
@@ -192,6 +186,7 @@ function NewTransaction() {
   const [connectionMessage, setConnectionMessage] = useState<string | null>(null);
   const saving = useRef(false);
   const completedExit = useRef(false);
+  const completedAt = useRef<number | undefined>(undefined);
   const recordedHeading = useRef<Text>(null);
   const fromBalanceTrigger = useRef<View>(null);
   const toBalanceTrigger = useRef<View>(null);
@@ -291,6 +286,7 @@ function NewTransaction() {
       return captureManualTransaction(client, input);
     },
     onSuccess: (_, request) => {
+      completedAt.current = Date.now();
       if (request.localScope) void manualRecordingStore.forget(request.localScope, request.input.requestId).catch(() => {});
       setRecordingIssue(null);
       refreshRecordedActivity(queryClient);
@@ -342,7 +338,7 @@ function NewTransaction() {
   const balanceActionsReady = Boolean(recorded && !checking && monitor.verifiedScope() && monitor.getSnapshot().revision === revision);
   const latestBalanceAccounts = useRef<string[]>([]);
   latestBalanceAccounts.current = balanceActionsReady
-    ? [savedFrom, savedTo].filter((account) => canReviewSavedBalance(account, completed?.viewerId)).map(({ id }) => id) : [];
+    ? [savedFrom, savedTo].filter((account) => canReviewManualActivityBalance(account, completed?.viewerId)).map(({ id }) => id) : [];
 
   useEffect(() => {
     if (!recorded || !completed || !focused || completedExit.current || balanceReturn.current ||
@@ -352,7 +348,10 @@ function NewTransaction() {
       replaceModal({ pathname: '/transaction/[id]', params: { id: recorded, focus: 'add-receipt' } });
     } else if (typeof activityReturn === 'string' && router.canGoBack() && deliverRecordedActivity(queryClient, activityReturn, {
       viewerId: completed.viewerId, householdId: completed.input.householdId, revision, sessionScope,
-    }, { id: recorded, accountId: completed.input.accountId, isTransfer: completed.input.kind === 'transfer' })) {
+    }, {
+      id: recorded, accountId: completed.input.accountId,
+      ...(completed.input.destinationAccountId ? { destinationAccountId: completed.input.destinationAccountId } : {}),
+    }, completedAt.current)) {
       completedExit.current = true;
       dismiss();
     } else if (recordedHeading.current) {
@@ -388,7 +387,7 @@ function NewTransaction() {
   }
 
   function reviewBalanceAction(account: AccountRow | undefined, label: string, trigger: RefObject<View | null>) {
-    if (!canReviewSavedBalance(account, completed?.viewerId)) return null;
+    if (!canReviewManualActivityBalance(account, completed?.viewerId)) return null;
     return <Button ref={trigger} label={label} variant="ghost" disabled={!balanceActionsReady}
       accessibilityLabel={`Review balance for ${accountChoiceLabel(account, accountQualifiers)}`} onPress={(event) => {
         if (!focused || completedExit.current || balanceReturn.current || !latestBalanceAccounts.current.includes(account.id) ||
@@ -576,12 +575,9 @@ function NewTransaction() {
               ['Account', accountChoiceLabel(savedFrom, accountQualifiers)],
               ['Date', formatFullDate(savedInput.date)],
             ]}
-            note={savedTo ? 'No money moved in Mintea. The account balances stay as they were.'
-              : savedFrom.is_manual ? savedFrom.visibility === 'family' ? 'This entry leaves the shared balance unchanged.'
-                : 'This entry leaves your balance unchanged.'
-                : 'Your bank updates the balance. Check for a duplicate when this account syncs.'}
+            note={recordedActivityBalanceNote(savedFrom, Boolean(savedTo))}
           >
-            {canReviewSavedBalance(savedFrom, completed?.viewerId) || canReviewSavedBalance(savedTo, completed?.viewerId) ? (
+            {canReviewManualActivityBalance(savedFrom, completed?.viewerId) || canReviewManualActivityBalance(savedTo, completed?.viewerId) ? (
               <View className="flex-row flex-wrap gap-1">
                 {reviewBalanceAction(savedFrom, savedTo ? 'Review source balance' : 'Review balance', fromBalanceTrigger)}
                 {reviewBalanceAction(savedTo, 'Review destination balance', toBalanceTrigger)}

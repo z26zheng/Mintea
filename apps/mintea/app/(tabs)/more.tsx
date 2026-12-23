@@ -4,7 +4,7 @@ import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { AppearancePicker, ProfileShortcut, useUnreadCount } from '../../components/AppNavigation';
 import { Card, DecorativeIcon, Divider, PageHeader, Screen } from '../../components/ui';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
-import { destinationHref, inbox, moreGroups } from '../../lib/appDestinations';
+import { destinationHref, inbox, moreGroups, settings, type Destination } from '../../lib/appDestinations';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 
@@ -27,6 +27,23 @@ export default function More() {
     remember(href, event.currentTarget, () => heading.current);
   };
 
+  function destinationRow(row: Destination & { detail: string }) {
+    const href = destinationHref(row);
+    return (
+      <Link href={href} asChild>
+        <Pressable onPress={row.modal ? track(href) : undefined} accessibilityRole="link" accessibilityLabel={`${row.label}. ${row.detail}`}
+          className={`min-h-16 flex-row items-center gap-3.5 px-4 py-3 ${hover} ${focus}`}>
+          <DecorativeIcon name={row.icon} size={21} color={colors.accent} />
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">{row.label}</Text>
+            <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{row.detail}</Text>
+          </View>
+          <DecorativeIcon name="chevron-forward" size={16} color={colors.textMuted} />
+        </Pressable>
+      </Link>
+    );
+  }
+
   return (
     <Screen scroll>
       <PageHeader title="More" titleRef={heading} action={
@@ -41,6 +58,7 @@ export default function More() {
       } />
       <ProfileShortcut placement="more" current="more" />
       <WorkspaceSearchButton placement="more" />
+      <Card className="mx-4 mb-3 overflow-hidden">{destinationRow(settings)}</Card>
       <Link href="/review" asChild>
         <Pressable onPress={track('/review')} accessibilityRole="link" accessibilityLabel="Weekly review. Check spending changes and upcoming bills."
           className={`mx-4 min-h-16 flex-row items-center gap-3 rounded-[22px] border border-mint-200 bg-mint-50 px-4 py-3 hover:bg-mint-100 active:bg-mint-100 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900 ${focus}`}>
@@ -59,25 +77,12 @@ export default function More() {
           <View key={title} className={`min-w-0 gap-2 ${columns ? 'flex-1' : ''}`}>
             <Text accessibilityRole="header" aria-level={2} className={groupHeading}>{title}</Text>
             <Card className="overflow-hidden">
-              {rows.map((row, index) => {
-                const href = destinationHref(row);
-                return (
-                  <Fragment key={row.route}>
-                    {index > 0 ? <View className="ml-8"><Divider /></View> : null}
-                    <Link href={href} asChild>
-                      <Pressable onPress={'modal' in row ? track(href) : undefined} accessibilityRole="link" accessibilityLabel={`${row.label}. ${row.detail}`}
-                        className={`min-h-16 flex-row items-center gap-3.5 px-4 py-3 ${hover} ${focus}`}>
-                        <DecorativeIcon name={row.icon} size={21} color={colors.accent} />
-                        <View className="min-w-0 flex-1 gap-0.5">
-                          <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">{row.label}</Text>
-                          <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{row.detail}</Text>
-                        </View>
-                        <DecorativeIcon name="chevron-forward" size={16} color={colors.textMuted} />
-                      </Pressable>
-                    </Link>
-                  </Fragment>
-                );
-              })}
+              {rows.map((row, index) => (
+                <Fragment key={row.route}>
+                  {index > 0 ? <View className="ml-8"><Divider /></View> : null}
+                  {destinationRow(row)}
+                </Fragment>
+              ))}
             </Card>
           </View>
         ))}

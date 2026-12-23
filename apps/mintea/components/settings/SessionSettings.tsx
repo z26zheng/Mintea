@@ -96,6 +96,7 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
   } : {};
   const disabled = busy || leave.isPending || invitationSwitch?.enabled === false;
   const switching = action === 'switch-account';
+  const account = session?.user.email?.trim() || 'Current Mintea account';
   const profile = profileLayout !== undefined;
   const belowIdentity = profile && profileLayout !== 'inline';
   const stacked = profileLayout === 'stacked';
@@ -144,15 +145,19 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
 
   const explanation = action ? (
     <>
-      <Text ref={confirmation} tabIndex={-1} accessibilityRole="header" aria-level={3} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+      <Text ref={confirmation} tabIndex={-1} accessibilityRole="header" aria-level={3}
+        className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
         {switching ? 'Switch accounts?' : 'Sign out of Mintea?'}
+        {!invitationSwitch ? (
+          <Text className="text-sm font-semibold tracking-normal text-ink-800 dark:text-ink-100">{'\n'}{account}</Text>
+        ) : null}
       </Text>
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-        {switching ? 'Sign out here to use another account. ' : ''}
+        {switching ? 'Sign in with another account after signing out. ' : ''}
         {invitationSwitch ? 'Mintea will keep this invitation so you can review it after signing in. ' : ''}
         {invitationSwitch?.mayNeedRepaste ? 'If you use Google or follow an email link, paste it again after signing in. ' : ''}
         Other devices stay signed in. Banks stay connected.
-        {Platform.OS === 'web' ? ' You’ll lose unsaved drafts and scenarios in all tabs of this browser.'
+        {Platform.OS === 'web' ? ' All Mintea tabs in this browser will sign out and lose unsaved drafts and scenarios.'
           : hasDrafts ? ' You’ll lose unsaved settings drafts and scenarios on this device.' : ' Unsaved scenarios on this device will close.'}
       </Text>
       {leave.isError ? <ErrorNotice message={Platform.OS === 'web'
@@ -172,30 +177,32 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
 
   return (
     <View className="max-w-full gap-3" {...escape} onAccessibilityEscape={action ? cancel : undefined}>
-      <View collapsable={android ? false : undefined}
-        className={belowIdentity ? 'items-stretch gap-3' : 'flex-row flex-wrap items-center justify-between gap-3'}>
-        {children ?? (invitationSwitch ? null : (
-          <Text selectable className="max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{session?.user.email}</Text>
-        ))}
-        {android ? (
-          // Keep the initiating native view attached. Its keyboard focus stays
-          // on Cancel, with the confirmation after it in the normal Tab order.
-          <View ref={decision} collapsable={false} className={action ? `${decisionStyle} w-full` : 'max-w-full'}
-            onLayout={action ? revealDecision : undefined}>
-            {explanation}
-            <View collapsable={false} className={action ? decisionRow : initialRow}>
+      {android || !action ? (
+        <View collapsable={android ? false : undefined}
+          className={belowIdentity ? 'items-stretch gap-3' : 'flex-row flex-wrap items-center justify-between gap-3'}>
+          {!action ? children ?? (invitationSwitch ? null : (
+            <Text selectable className="max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{account}</Text>
+          )) : null}
+          {android ? (
+            // Keep the initiating native view attached. Its keyboard focus stays
+            // on Cancel, with the confirmation after it in the normal Tab order.
+            <View ref={decision} collapsable={false} className={action ? `${decisionStyle} w-full` : 'max-w-full'}
+              onLayout={action ? revealDecision : undefined}>
+              {explanation}
+              <View collapsable={false} className={action ? decisionRow : initialRow}>
+                {sessionButton('switch-account')}
+                {!invitationSwitch ? sessionButton('signed-out') : null}
+                {confirm}
+              </View>
+            </View>
+          ) : (
+            <View className={initialRow}>
               {sessionButton('switch-account')}
               {!invitationSwitch ? sessionButton('signed-out') : null}
-              {confirm}
             </View>
-          </View>
-        ) : !action ? (
-          <View className={initialRow}>
-            {sessionButton('switch-account')}
-            {!invitationSwitch ? sessionButton('signed-out') : null}
-          </View>
-        ) : null}
-      </View>
+          )}
+        </View>
+      ) : null}
       {!android && action ? (
         <View ref={decision} collapsable={false} onLayout={revealDecision} className={decisionStyle}>
           {explanation}

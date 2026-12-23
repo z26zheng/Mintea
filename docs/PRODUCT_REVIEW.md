@@ -1,6 +1,6 @@
 # Product, bug and design review
 
-December 22, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
+December 23, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
 
 ## Scope and method
 
@@ -22,6 +22,22 @@ development environment. Hosted release checks remain separate.
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Four offline Android instrumentation tests passed on API 36. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry after invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Shared-device checks, December 23
+
+| Task | What the check showed |
+|---|---|
+| Switch users | With two browser tabs open, Taylor chose **Switch account** on Profile. Both tabs reached sign-in without a previous email or password. Only the initiating tab offered a different Google account. Switching from Riley to Taylor replaced the $2,476.59 Overview in the other tab with Taylor’s $8,554.75. |
+| Leave an account chooser open | While one tab showed a local imitation of the Google chooser, the other signed in as Riley and signed out. Completing the old choice could not sign Taylor in. Starting a new switch worked. Hosted Google redirects still need a separate check. |
+| Recover from an old email | All six tests for repeated or superseded links failed before the fix. They cover each pairing of signup and reset requests, plus two tabs opening one link. With local GoTrue, an older reset left the newer one usable. Two tabs made one exchange request and recovery kept financial data hidden. |
+| Find Settings on a small phone | At 320 × 480 in WebKit, **Profile** and **Settings** were both on the first screen of **More**. The Settings row moved from 980 to 239 pixels below the top. Arrow keys kept focus in Search. A shorter simulated keyboard viewport kept the selected result visible. The test ended at the signed-out notice. |
+| Leave a form | Component checks cover a late sign-in, confirmation or reset response after an account switch. The previous email, password and link errors stay cleared. On native, leaving a pending exchange also releases the loading screen. |
+
+The browser used two fictional households and a local provider. The separate
+[authentication checks](../scripts/test-local-auth.mjs) used the Supabase SDK,
+local GoTrue and a local mailbox. They also covered confirmation resend on a
+second client, revocation on other devices, offline sign-out and both orders
+of a two-inbox address change. No external email or live bank was required.
 
 ### Budget carry after an early copy, December 22
 
@@ -68,6 +84,25 @@ Historical balances and the peer export expected the original three-entry
 household, which had gained simulator and browser activity. The same
 assertions passed on the clean fixture, including 75 currency comparisons
 and a 1,204-row CAD round trip. Hosted sync and release remain unverified.
+
+### Shared devices and interrupted sign-in, December 22
+
+An offline bank approval could stay queued and keep the sign-out buttons
+disabled. The Settings tests now check immediate failure and an available
+exit. Separate notification tests cover reconnecting while phone cleanup
+is still pending.
+
+Two browser tests reproduced sign-in waiting for an earlier tab’s reset
+or Google exchange. The second login now completes before either response
+returns. Neither response can replace that login. A stalled exchange exits
+after 20 seconds. A separate test delayed the security check after a
+successful password submission. The household stayed covered and the
+reader could retry or sign out after ten seconds.
+
+A password typo on a supported web link no longer loses the destination
+when the same person corrects the password in place. Tests cover changing
+the email, switching methods, leaving the form, reloading and receiving a
+different login. None of those cases resumes the failed attempt.
 
 ### Everyday access and recovery, December 22
 

@@ -1,6 +1,6 @@
 # Mintea on iOS and Android
 
-Updated December 22, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
+Updated December 23, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
 ## Current state
 
@@ -13,8 +13,20 @@ action and never requests a bank login.
 ### Daily tasks to verify on both platforms
 
 - From Overview, open **Search**, find “switch account” and cancel. Open
-  Profile in More, switch to a second fictional household and relaunch.
-  Check the former user's drafts, session and cached data are absent.
+  **More → Profile** and choose **Sign out**. Check the email, cancel and
+  confirm focus returns to the button. Choose **Switch account**, sign into
+  a second fictional household and relaunch. Check the former user's drafts,
+  session and cached data are absent. Start with a short display and the
+  keyboard open. In **More**, both **Profile** and **Settings** should be
+  easy to find. In Search try “log out of this phone”.
+- Request two reset emails. Try the older link and then the newer one.
+  Reopen the newer link while the exchange is pending. Check that the
+  original request completes once. If a link is still loading when the
+  user leaves, confirm that the next sign-in form stays usable and empty.
+- While offline, try to disconnect a test bank or approve a bank change.
+  Verify the error leaves sign-out available. Reconnect after switching.
+  Check that the bank request never runs and that the device retries any
+  pending notification removal for the previous login.
 - From the lock screen, start an unlock and then sign out. Late results from
   biometrics must leave private content covered. If sign-out fails, retry
   without uncovering the workspace. On Android, check hardware Tab, Back
@@ -63,9 +75,10 @@ different example clears unfinished text and keeps saved sample changes.
 
 Four Android receipt instrumentation tests passed on API 36 with an offline
 test host. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry
-after invalid input. The current iOS simulator run and integrated QA remain in
-progress. Physical capture, assistive technology and distribution checks are
-deferred. [Android receipts](ANDROID_RECEIPTS.md) · [Verification log](PRODUCT_REVIEW.md)
+after invalid input. The [shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23)
+include a compact WebKit viewport and native component tests. Repeat the
+new link and keyboard checks in signed apps. Physical capture, assistive
+technology and distribution checks are deferred. [Android receipts](ANDROID_RECEIPTS.md) · [Verification log](PRODUCT_REVIEW.md)
 
 On an iPhone 17e simulator the Release app opened the sample household. Assigning the $86.42 Cove Market purchase to Groceries left $781.90 in planned categories. Marking Radio Wave paid reduced expected bills by $14.99 to $1,920.99. Both changes survived navigation between sample screens.
 

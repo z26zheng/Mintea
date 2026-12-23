@@ -1,7 +1,7 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
 import { useReportingDate } from '../../lib/useReportingDate';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { AccessibilityInfo, AppState, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { onlineManager } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,6 +18,7 @@ import { SavingsFundingEditor } from '../../components/planning/SavingsFundingEd
 import { SavingsGoals } from '../../components/planning/SavingsGoals';
 import { usePlanProfile } from '../../components/planning/usePlanAccounts';
 import { Button, Card, DecorativeIcon, ErrorNotice, IconBadge, IconButton, SegmentedControl, Skeleton } from '../../components/ui';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { retainedReview } from '../../lib/retainedReview';
 import { useTheme } from '../../lib/theme';
 import { MAX_LOCAL_GOALS, usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
@@ -44,14 +45,17 @@ function syncErrorMessage(error: Error): string {
   return 'Could not verify synced goals. Check your connection and try again.';
 }
 
-function PlanNavigation({ section, select }: { section: Section; select: (section: Section) => void }) {
+function PlanNavigation({ section, select, cashFlowTab }: {
+  section: Section; select: (section: Section) => void; cashFlowTab: RefObject<View | null>;
+}) {
   const { colors, isDark } = useTheme();
   return (
     <View role="group" accessibilityLabel="Planning tools" className="flex-row gap-1 rounded-2xl border border-ink-200 bg-white p-1 dark:border-ink-800 dark:bg-ink-900">
       {SECTIONS.map(({ value, label, icon }) => {
         const active = value === section;
         return (
-          <Pressable key={value} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }} aria-pressed={active}
+          <Pressable key={value} ref={value === 'cashflow' ? cashFlowTab : undefined}
+            accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }} aria-pressed={active}
             onPress={() => select(value)}
             className={`min-h-11 min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-1 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${active
               ? 'bg-[#0A4937] dark:bg-mint-200' : 'hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
@@ -77,6 +81,8 @@ function Plan({ calendar }: { calendar: Calendar }) {
   const online = useSyncExternalStore(listenOnline, isOnline, isOnline);
   const params = useLocalSearchParams<{ section?: string; goalLocation?: string; task?: string }>();
   const section: Section = params.section === 'debt' || params.section === 'cashflow' ? params.section : 'goals';
+  const returnFromOverdueBill = section === 'cashflow' && params.task === 'overdue-bill-return';
+  const cashFlowTab = useRef<View>(null);
   const [visited, setVisited] = useState<Section[]>([section]);
   const [debtMode, setDebtMode] = useState<DebtMode>('compare');
   const [debtForecast, setDebtForecast] = useState<CashDebtForecastPlan | null>(null);
@@ -106,6 +112,18 @@ function Plan({ calendar }: { calendar: Calendar }) {
   }, []);
   const workspace = usePlanningWorkspace();
   const today = useReportingDate(timezone);
+  useFocusEffect(useCallback(() => {
+    if (!calendarReady || !focused || !returnFromOverdueBill) return;
+    const frame = requestAnimationFrame(() => {
+      const target = cashFlowTab.current;
+      if (target) {
+        if (Platform.OS === 'web') focusReturnedControl({ opener: target, fallback: () => null }, document);
+        else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+      }
+      router.setParams({ task: undefined });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [calendarReady, focused, householdId, reader, returnFromOverdueBill, router, today]));
   const state = workspace.data;
   const reloadGoals = workspace.sync.reload;
   const goalsPending = online && !workspace.sync.paused && workspace.sync.loading;
@@ -231,7 +249,8 @@ function Plan({ calendar }: { calendar: Calendar }) {
           <View className="gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
             <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Plan</Text>
             <View className="w-full sm:max-w-[500px] lg:flex-1">
-              <PlanNavigation section={section} select={(next) => router.setParams({ section: next, task: undefined })} />
+              <PlanNavigation section={section} cashFlowTab={cashFlowTab}
+                select={(next) => router.setParams({ section: next, task: undefined })} />
             </View>
           </View>
 
@@ -320,7 +339,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
             <View className={section === 'cashflow' ? '' : 'hidden'} accessibilityElementsHidden={section !== 'cashflow'} importantForAccessibility={section === 'cashflow' ? 'auto' : 'no-hide-descendants'}>
               <Text className="mb-3 text-sm text-ink-700 dark:text-ink-200">{state?.remember ? 'Scenarios saved on this device' : 'Scenarios last until you close or reload'}</Text>
               <CashFlowWorkspace active={calendarReady && focused && section === 'cashflow'} today={today} scenarios={state?.scenarios ?? []}
-                onRevealBudgetPurchase={revealBudgetPurchase}
+                onRevealBudgetPurchase={revealBudgetPurchase} returnFromOverdueBill={returnFromOverdueBill}
                 debtPlan={debtForecast} onClearDebtPlan={() => setDebtForecast(null)} onEditDebtPlan={() => {
                   if (debtForecast) setDebtMode(reviewedPortfolio ? 'compare' : 'single');
                   router.setParams({ section: 'debt' });

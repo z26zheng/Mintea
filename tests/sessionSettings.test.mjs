@@ -137,7 +137,7 @@ function setup(platform = 'web') {
     './PushNotificationSettings': { PushNotificationSettings: empty },
   };
   modules['../auth/useEmailCooldown'] = { useEmailCooldown: load('useEmailCooldown', {
-    react: { ...modules.react, useEffect: (effect) => { if (screen.runCooldown) effect(); } },
+    react: { ...modules.react, useCallback: (callback) => callback, useEffect: (effect) => { if (screen.runCooldown) effect(); } },
     '../../lib/authFlow': { CONFIRMATION_RESEND_DELAY_MS },
   }, '../apps/mintea/components/auth/useEmailCooldown.ts') };
   modules['./PasswordSettings'] = { PasswordSettings: load('PasswordSettings', modules) };
@@ -187,7 +187,9 @@ test('Family invitations offer one switch action, explain the handoff, and requi
     assert.equal(ui.buttons.has('Sign out'), false);
     render();
     ui.press('Switch account');
-    assert.match(render(), /keep this invitation so you can review it after signing in/);
+    const confirmation = render();
+    assert.match(confirmation, /keep this invitation so you can review it after signing in/);
+    assert.doesNotMatch(confirmation, /taylor@example\.test/);
     ui.press('Cancel');
     assert.doesNotMatch(render(), /keep this invitation/);
     assert.equal(attempts, 0);
@@ -397,7 +399,7 @@ test('Access can sign out during a pending password reset without sending anothe
   ui.render({ access: true, topic: 'session' });
   assert.equal(ui.buttons.get('Sign out').disabled, false);
   ui.press('Sign out');
-  assert.match(ui.render({ access: true, topic: 'session' }), /unsaved drafts and scenarios in all tabs of this browser/);
+  assert.match(ui.render({ access: true, topic: 'session' }), /All Mintea tabs in this browser will sign out and lose unsaved drafts and scenarios/);
   ui.press('Sign out');
   await ui.settled();
   assert.deepEqual(ui.events, ['taylor@example.test', 'exit', 'clear']);
@@ -498,12 +500,57 @@ test('Profile and Access reveal the entire decision on layout, including when it
   }
 });
 
+test('the decision identifies the signed-in account once in Profile and Access at every width', () => {
+  const address = `${'long-address'.repeat(4)}@example.test`;
+  for (const platform of ['web', 'ios', 'android']) {
+    const ui = setup(platform);
+    ui.user.email = address;
+    for (const [width, fontScale] of [[320, 2], [1280, 1]]) {
+      Object.assign(ui.screen, { width, fontScale });
+      for (const access of [false, true]) {
+        for (const [action, title] of [['Switch account', 'Switch accounts?'], ['Sign out', 'Sign out of Mintea?']]) {
+          ui.remount();
+          ui.render({ access });
+          ui.press(action);
+          const hasDrafts = action === 'Switch account';
+          const markup = ui.render({ access, hasDrafts });
+          const decision = renderToStaticMarkup(createElement(pass, null, ui.screen.layout.children));
+          assert.ok(decision.includes(title), `${platform} ${width} ${action}`);
+          assert.ok(decision.includes(address), `${platform} ${width} ${action}`);
+          assert.equal(markup.split(address).length, 2);
+          assert.match(decision, /Other devices stay signed in\. Banks stay connected\./);
+          assert.match(decision, platform === 'web' ? /All Mintea tabs in this browser will sign out and lose unsaved drafts and scenarios/
+            : hasDrafts ? /unsaved settings drafts and scenarios on this device/ : /Unsaved scenarios on this device will close/);
+          for (const label of ['Cancel', action]) {
+            assert.ok(ui.buttons.has(label));
+            assert.ok(!ui.buttons.get(label).disabled);
+          }
+          assert.deepEqual(ui.events, []);
+          ui.press('Cancel');
+          assert.doesNotMatch(ui.render({ access }), /Switch accounts\?|Sign out of Mintea\?/);
+        }
+      }
+    }
+  }
+});
+
+test('unavailable addresses use a generic account label for the local and other-device decisions', () => {
+  const ui = setup();
+  ui.user.email = undefined;
+  ui.render({ access: true });
+  ui.press('Sign out');
+  assert.match(ui.render({ access: true }), /Sign out of Mintea\?\s+Current Mintea account/);
+  ui.press('Cancel');
+  ui.remount();
+  assert.match(ui.render({ access: true, topic: 'other-sessions' }), /Current Mintea account.*tabs that share it stay active/);
+});
+
 test('switching accounts requires confirmation and cancels with Escape or loss of focus', () => {
   const ui = setup();
   ui.render();
   ui.press('Switch account');
   assert.equal(ui.screen.topic, null);
-  assert.match(ui.render({ hasDrafts: true }), /Switch accounts\?.*unsaved drafts/);
+  assert.match(ui.render({ hasDrafts: true }), /Switch accounts\?.*unsaved drafts/s);
   assert.deepEqual(ui.events, []);
   ui.screen.key({ key: 'Escape', isComposing: true });
   assert.match(ui.render(), /Switch accounts\?/);

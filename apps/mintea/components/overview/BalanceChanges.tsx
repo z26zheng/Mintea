@@ -178,7 +178,8 @@ export function BalanceChanges(props: Props) {
   const [expanded, setExpanded] = useState(false);
   const trigger = useRef<View>(null);
   const id = useId();
-  const count = props.scope.last.coverage?.eligibleAccounts ?? 0;
+  const coverage = props.scope.last.coverage;
+  const count = coverage && coverage.coveredAccounts === coverage.eligibleAccounts ? coverage.eligibleAccounts : 0;
   return (
     <View className={`mx-3 mb-1 rounded-2xl sm:mx-4 ${expanded ? 'bg-ink-50 px-1 dark:bg-ink-950' : ''}`}>
       <Pressable ref={trigger} accessibilityRole="button" accessibilityState={{ expanded }}
@@ -186,7 +187,7 @@ export function BalanceChanges(props: Props) {
         className={`min-h-11 flex-row flex-wrap items-center gap-x-2 rounded-xl px-1.5 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
         <DecorativeIcon name="analytics-outline" size={17} color={colors.accent} />
         <Text className={`min-w-[106px] flex-1 ${button}`}>What changed?</Text>
-        <Text className={detail}>{count} {count === 1 ? 'account' : 'accounts'}</Text>
+        {count > 0 ? <Text className={detail}>{count} {count === 1 ? 'account' : 'accounts'}</Text> : null}
         <DecorativeIcon name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} />
       </Pressable>
       <View nativeID={id}>

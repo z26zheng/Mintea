@@ -77,9 +77,17 @@ const GROUPS = [
   { value: 'hidden', label: 'Hidden' },
 ] as const;
 type BillGroup = (typeof GROUPS)[number]['value'];
+type BillMode = (typeof MODES)[number]['value'];
 type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; nominalDate: string } };
 type PaymentTarget = { scope: string; billId: string; nominalDate: string };
 type PaymentFeedback = { message: string; target: PaymentTarget; status: 'paid' | 'skipped' };
+type CalendarPayment = {
+  target: PaymentTarget;
+  origin: 'upcoming' | 'cashflow';
+  previousMode: BillMode;
+  previousMonth: string | null;
+  previousDay: string | null;
+};
 type CalendarStatusFocus = {
   billId: string;
   nominalDate: string;
@@ -145,7 +153,7 @@ export default function Bills() {
   const compactBillGroups = !stackBillGroups && (contentWidth || width) - 64 < 340 * fontScale;
   const wrapModes = (contentWidth || width) - 32 < 310 * fontScale;
   const [days, setDays] = useState<BillWindowDays>(30);
-  const [mode, setMode] = useState<(typeof MODES)[number]['value']>('upcoming');
+  const [mode, setMode] = useState<BillMode>('upcoming');
   const [opened, setOpened] = useState<BillDialogStack<Dialog> | null>(null);
   const dialogId = useRef(0);
   const scroll = useRef<ScrollView>(null);
@@ -166,9 +174,7 @@ export default function Bills() {
   const manageSearchInput = useRef<TextInput>(null);
   const [monthChoice, setMonthChoice] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const [calendarPayment, setCalendarPayment] = useState<{
-    target: PaymentTarget; previousMonth: string | null; previousDay: string | null;
-  } | null>(null);
+  const [calendarPayment, setCalendarPayment] = useState<CalendarPayment | null>(null);
   const calendarStatusFocus = useRef<CalendarStatusFocus | null>(null);
   const calendarStatusRow = useRef<View>(null);
   const [savedCalendarStatus, setSavedCalendarStatus] = useState<CalendarStatusFocus | null>(null);
@@ -386,6 +392,8 @@ export default function Bills() {
     }
     const intent = billOverviewIntent(fromOverview, fromOverview === 'requests' ? requestsReady : ready);
     if (!intent || intent === consumedOverview.current || (intent !== 'requests' && (!today || !defaultCurrency))) return;
+    const addFromShortcut = intent === 'add' || intent === 'add-subscription';
+    if (addFromShortcut && (!recurring.hasScope || changing.current || calendarPhase === 'saving')) return;
     if (intent === 'past-due' && !completeHistory) return;
     if ((intent === 'upcoming' || intent === 'estimate-review' || intent === 'past-due' ||
       (intent === 'calendar' && (billDay !== undefined || forecastDay !== undefined))) &&
@@ -422,7 +430,8 @@ export default function Bills() {
         : 'This date is no longer in your upcoming bills. Review the current calendar.') : null);
       setReturnSubscription(null);
       if (intent === 'past-due' && selected && typeof billPlanId === 'string' && typeof billNominalDate === 'string') {
-        setCalendarPayment({ target: { scope: reviewScope, billId: billPlanId, nominalDate: billNominalDate }, previousMonth: monthChoice, previousDay: selectedDay });
+        setCalendarPayment({ target: { scope: reviewScope, billId: billPlanId, nominalDate: billNominalDate },
+          origin: 'cashflow', previousMode: mode, previousMonth: monthChoice, previousDay: selectedDay });
       } else setCalendarPayment(null);
       setMode('calendar');
       scroll.current?.scrollTo({ y: 0, animated: false });
@@ -458,15 +467,13 @@ export default function Bills() {
         });
         else AccessibilityInfo.sendAccessibilityEvent(title, 'focus');
       });
-    } else if (intent === 'add' && today && defaultCurrency) {
-      setMode('upcoming');
-      resetSave();
-      setFeedback(null);
-      const entry = { id: ++dialogId.current, dialog: newBill(today, defaultCurrency, 'bill') };
-      setOpened(openBillDialog(null, reviewScope, entry, 'new'));
+    } else if (addFromShortcut && today && defaultCurrency) {
+      const subscription = intent === 'add-subscription';
+      setMode(subscription ? 'subscriptions' : 'upcoming');
+      openDialog(newBill(today, defaultCurrency, subscription ? 'subscription' : 'bill'));
     }
-  }, [billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, forecastDay, fromOverview, monthChoice, ready,
-    recurring.historyStatus, recurring.isRefreshing, requestsReady, resetSave, reviewScope, router, selectedDay, today]);
+  }, [billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, forecastDay, fromOverview, mode, monthChoice, ready,
+    recurring.hasScope, recurring.historyStatus, recurring.isRefreshing, requestsReady, resetSave, reviewScope, router, selectedDay, today]);
   useEffect(() => {
     if (!fromStatement || !ready || !data || recurring.isRefreshing || recurring.historyStatus === 'checking') return;
     const statement = data.events.find(({ bill }) => bill.id === fromStatement && isCardStatementPlan(bill.plan));
@@ -607,7 +614,8 @@ export default function Bills() {
 
   function showUpdatedPayment() {
     if (!paymentFeedback || !reviewablePayment) return;
-    setCalendarPayment({ target: paymentFeedback.target, previousMonth: monthChoice, previousDay: selectedDay });
+    setCalendarPayment({ target: paymentFeedback.target, origin: 'upcoming', previousMode: mode,
+      previousMonth: monthChoice, previousDay: selectedDay });
     setReturnSubscription(null);
     setMonthChoice(`${reviewablePayment.date.slice(0, 7)}-01`);
     setSelectedDay(reviewablePayment.date);
@@ -620,13 +628,21 @@ export default function Bills() {
     });
   }
 
-  function returnToUpcoming() {
+  function restoreCalendarPayment(link: CalendarPayment) {
+    setMonthChoice(link.previousMonth);
+    setSelectedDay(link.previousDay);
+    setCalendarPayment(null);
+  }
+
+  function returnFromPayment() {
     if (!paymentLink || calendarPhase === 'saving') return;
     if (calendarPhase === 'checking') cancelCalendar();
-    setMonthChoice(paymentLink.previousMonth);
-    setSelectedDay(paymentLink.previousDay);
-    setCalendarPayment(null);
-    setMode('upcoming');
+    restoreCalendarPayment(paymentLink);
+    setMode(paymentLink.previousMode);
+    if (paymentLink.origin === 'cashflow') {
+      router.navigate({ pathname: '/(tabs)/plan', params: { section: 'cashflow', task: 'overdue-bill-return' } });
+      return;
+    }
     requestAnimationFrame(() => {
       if (!upcomingHeading.current) return;
       if (Platform.OS === 'web') upcomingHeading.current.focus();
@@ -862,10 +878,11 @@ export default function Bills() {
                     accessibilityState={{ selected: mode === value }}
                     aria-pressed={mode === value}
                     onPress={() => {
-                      if (value === 'upcoming' && paymentLink) {
-                        returnToUpcoming();
+                      if (value === 'upcoming' && paymentLink?.origin === 'upcoming') {
+                        returnFromPayment();
                         return;
                       }
+                      if (value !== 'calendar' && paymentLink?.origin === 'cashflow') restoreCalendarPayment(paymentLink);
                       if (value !== 'calendar' && calendarPhase === 'checking') cancelCalendar();
                       if (value === 'subscriptions' && mode !== value) setRequestedSubscription(undefined);
                       if (value !== 'calendar' || mode !== 'calendar') setReturnSubscription(null);
@@ -1163,8 +1180,9 @@ export default function Bills() {
                                   setReturnSubscription(null);
                                   setMode('subscriptions');
                                 }} disabled={calendarPhase === 'saving'} /> : null}
-                              {selectedPayment ? <Button className="mb-2 ml-4 self-start" label="Return to Upcoming" variant="ghost"
-                                onPress={returnToUpcoming}
+                              {paymentLink ? <Button className="mb-2 ml-4 self-start"
+                                label={paymentLink.origin === 'cashflow' ? 'Back to Cash flow' : 'Return to Upcoming'} variant="ghost"
+                                onPress={returnFromPayment}
                                 disabled={calendarPhase === 'saving'} /> : null}
                               {selectedEvents.length ? <BillEvents key={selectedPayment ? `${selectedPayment.billId}:${selectedPayment.nominalDate}` : undefined}
                                 initialExpanded={selectedPayment ? selectedEvents.find((event) =>

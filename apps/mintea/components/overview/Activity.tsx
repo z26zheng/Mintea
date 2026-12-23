@@ -5,6 +5,10 @@ import { ActivityGlyph } from '../ActivityGlyph';
 import { Card, Money } from '../ui';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+const rowAction = `hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus}`;
+const titleText = 'text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]';
+const smallText = 'text-xs leading-4 web:[overflow-wrap:anywhere]';
+const detailText = `${smallText} text-ink-600 dark:text-ink-300`;
 
 export function SectionTop({ title, action, onPress, heading, onLayout }: {
   title: string; action: string; onPress?: (event: GestureResponderEvent) => void;
@@ -23,11 +27,107 @@ export function SectionTop({ title, action, onPress, heading, onLayout }: {
 
 export type RecentRow = {
   id: string; name: string; category: string; amountCents: number;
-  date: string; currency: string; pending?: boolean; account?: string;
+  date: string; currency: string; pending?: boolean; account?: string; accountId?: string; transferPairId?: string | null;
 };
 
+type RecentTransfer = [from: RecentRow, to: RecentRow];
+type ActivityItem = { entry: RecentRow; transfer?: RecentTransfer };
+type OpenActivityRow = (id: string, opener: unknown) => void;
+
+function recentActivityItems(rows: RecentRow[]) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const grouped = new Set<string>();
+  const items: ActivityItem[] = [];
+  for (const entry of rows) {
+    if (grouped.has(entry.id)) continue;
+    const paired = entry.transferPairId ? byId.get(entry.transferPairId) : undefined;
+    // Both entries must come from the verified page and have visible account
+    // labels. Keep differing dates or descriptions visible on their own rows.
+    if (paired?.transferPairId === entry.id && entry.account && paired.account && entry.accountId && paired.accountId &&
+      entry.accountId !== paired.accountId && entry.name === paired.name && entry.date === paired.date &&
+      entry.currency === paired.currency && Number.isSafeInteger(entry.amountCents) &&
+      entry.amountCents !== 0 && entry.amountCents === -paired.amountCents) {
+      grouped.add(paired.id);
+      items.push({ entry, transfer: entry.amountCents < 0 ? [entry, paired] : [paired, entry] });
+    } else {
+      items.push({ entry });
+    }
+    if (items.length === 6) break;
+  }
+  return items;
+}
+
+function rowLabel(entry: RecentRow, category: string, account?: string) {
+  const { name, amountCents, currency, pending, date } = entry;
+  const amount = Number.isSafeInteger(amountCents) ? `${formatMoney(amountCents, { currency })} ${currency}` : 'Amount out of range';
+  return [name, category, account, amount, pending ? 'Pending' : null, formatFullDate(date)].filter(Boolean).join(', ');
+}
+
+function ActivityRow({ entry, compact, today, onRow }: {
+  entry: RecentRow; compact: boolean; today: string; onRow: OpenActivityRow;
+}) {
+  const category = entry.transferPairId && Number.isSafeInteger(entry.amountCents) && entry.amountCents !== 0
+    ? entry.amountCents < 0 ? 'Transfer out' : 'Transfer in' : entry.category;
+  return (
+    <Pressable onPress={(event) => onRow(entry.id, event.currentTarget)} accessibilityRole="button"
+      accessibilityLabel={rowLabel(entry, category, entry.account)}
+      className={`flex-row items-start gap-x-3 px-4 py-2.5 sm:px-6 ${rowAction}`}>
+      {!compact ? <ActivityGlyph name={entry.name} category={entry.category} compact /> : null}
+      <View className={`min-w-0 flex-1 gap-x-3 gap-y-1 ${compact ? '' : 'flex-row items-start'}`}>
+        <View className={`min-w-0 gap-0.5 ${compact ? '' : 'flex-1'}`}>
+          <Text className={titleText}>{entry.name}</Text>
+          {entry.account ? <Text className={detailText}>{entry.account}</Text> : null}
+          {!compact ? <Text className={detailText}>{category}</Text> : null}
+        </View>
+        <View className={compact ? 'min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'min-w-0 max-w-[40%] shrink items-end gap-1'}>
+          <Money cents={entry.amountCents} size="sm" currency={entry.currency} colorize="income-only" />
+          <Text className={`${detailText} ${compact ? 'max-w-full' : 'text-right'}`}>
+            {entry.pending ? 'Pending · ' : ''}{formatTransactionDate(entry.date, today)}
+            {compact ? ` · ${category}` : ''}
+          </Text>
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+function ActivityTransfer({ transfer: [from, to], compact, today, onRow }: {
+  transfer: RecentTransfer; compact: boolean; today: string; onRow: OpenActivityRow;
+}) {
+  return (
+    <View className="px-4 py-2.5 sm:px-6">
+      <View className="flex-row items-start gap-3">
+        {!compact ? <ActivityGlyph name={from.name} category="Transfer" compact /> : null}
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className={titleText}>{from.name}</Text>
+          <Text className={detailText}>Transfer · {formatTransactionDate(from.date, today)}</Text>
+        </View>
+      </View>
+      <View className={`mt-1 gap-0.5 ${compact ? '' : 'pl-12'}`}>
+        {([['From', from], ['To', to]] as const).map(([direction, entry]) => (
+          <Pressable key={entry.id} onPress={(event) => onRow(entry.id, event.currentTarget)} accessibilityRole="button"
+            accessibilityLabel={rowLabel(entry, `Transfer ${direction.toLowerCase()}`, entry.account)}
+            className={`min-h-11 justify-center rounded-lg px-2 py-1.5 ${rowAction}`}>
+            <View className={`min-w-0 gap-x-3 gap-y-0.5 ${compact ? 'flex-row flex-wrap items-baseline' : 'flex-row items-start justify-between'}`}>
+              <View className={`min-w-0 max-w-full ${compact ? 'w-full' : 'flex-1'}`}>
+                <Text className={`${smallText} font-medium text-mint-700 dark:text-mint-300`}>
+                  {direction} · <Text className="underline">{entry.account}</Text>
+                </Text>
+                {entry.pending ? <Text className={detailText}>Pending</Text> : null}
+              </View>
+              <View className={compact ? 'max-w-full' : 'min-w-0 max-w-[42%] shrink'}>
+                <Money cents={entry.amountCents} currency={entry.currency} size="sm" />
+              </View>
+            </View>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export function Activity({ rows, today, onAll, onRow, children, fallback, heading }: {
-  rows: RecentRow[]; today: string; onAll?: (event: GestureResponderEvent) => void; onRow: (id: string, opener: unknown) => void;
+  rows: RecentRow[]; today: string; onAll?: (event: GestureResponderEvent) => void; onRow: OpenActivityRow;
   heading?: Ref<Text>;
   children?: ReactNode; fallback?: ReactNode;
 }) {
@@ -39,28 +139,11 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
       <SectionTop title="Recent activity" action="See all" onPress={onAll} heading={heading}
         onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)} />
       {children}
-      {fallback ?? rows.map((entry, index) => (
-        <Pressable key={entry.id} onPress={(event) => onRow(entry.id, event.currentTarget)}
-          accessibilityRole="button" accessibilityLabel={[entry.name, entry.category, entry.account,
-            Number.isSafeInteger(entry.amountCents) ? `${formatMoney(entry.amountCents, { currency: entry.currency })} ${entry.currency}` : 'Amount out of range',
-            entry.pending ? 'Pending' : null, formatFullDate(entry.date)].filter(Boolean).join(', ')}
-          className={`px-4 hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 sm:px-6 ${focus}`}>
-          <View className={`min-h-[67px] flex-row flex-wrap items-start gap-x-3 gap-y-1 py-3 ${index ? 'border-t border-ink-100 dark:border-ink-800' : ''}`}>
-            {!compact ? <ActivityGlyph name={entry.name} category={entry.category} /> : null}
-            <View className={`${compact ? 'min-w-full' : 'min-w-[122px]'} flex-1 gap-1`}>
-              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{entry.name}</Text>
-              <Text className="text-xs leading-4 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
-                {entry.category}{entry.account ? ` · ${entry.account}` : ''}
-              </Text>
-            </View>
-            <View className={`${compact ? 'max-w-full flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'max-w-[44%] items-end gap-1'}`}>
-              <Money cents={entry.amountCents} size="sm" currency={entry.currency} colorize="income-only" />
-              <Text className={`${compact ? '' : 'text-right'} text-xs leading-4 text-ink-600 dark:text-ink-300`}>
-                {entry.pending ? 'Pending · ' : ''}{formatTransactionDate(entry.date, today)}
-              </Text>
-            </View>
-          </View>
-        </Pressable>
+      {fallback ?? recentActivityItems(rows).map(({ entry, transfer }, index) => (
+        <View key={entry.id} className={index ? 'border-t border-ink-100 dark:border-ink-800' : undefined}>
+          {transfer ? <ActivityTransfer transfer={transfer} compact={compact} today={today} onRow={onRow} />
+            : <ActivityRow entry={entry} compact={compact} today={today} onRow={onRow} />}
+        </View>
       ))}
     </Card>
   );

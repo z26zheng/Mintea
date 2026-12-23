@@ -243,6 +243,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
       });
     },
     recordingOutcome: () => cache.getQueryData(recordingOutcome.recordedActivityKey(activityReturn))?.entry,
+    recordingCompletedAt: () => cache.getQueryData(recordingOutcome.recordedActivityKey(activityReturn))?.completedAt,
     waitForStage(promise) { stage = promise; },
     dispatchCapture() { return mutationOptions.mutationFn(result.variables); },
     retireSetup() { handoff.clear(scene); },
@@ -726,22 +727,26 @@ test('record and add receipt is exclusive and hands off while the ledger refresh
   refresh.resolve();
 });
 
-test('Record returns once to the originating list with the exact saved entry', async () => {
+test('Record returns once to the originating list with the exact entry and its save time', async (t) => {
   const screen = draftScreen('web', { link: 'checking', activityReturn: 'origin' });
   screen.expectRecordingOutcome();
   fillRecording(screen)('Header').onSave();
   const refresh = Promise.withResolvers();
   screen.pauseRefresh(refresh.promise);
   screen.focus(false);
+  const now = Date.now();
+  const clock = t.mock.method(Date, 'now', () => now);
   await screen.saved();
   screen.render();
   assert.equal(screen.recordingOutcome(), undefined);
   assert.equal(screen.guarded, false);
 
+  clock.mock.mockImplementation(() => now + 100);
   screen.focus(true);
   screen.render();
   screen.render();
-  assert.deepEqual(screen.recordingOutcome(), { id: 'saved-transaction', accountId: 'checking', isTransfer: false });
+  assert.deepEqual(screen.recordingOutcome(), { id: 'saved-transaction', accountId: 'checking' });
+  assert.equal(screen.recordingCompletedAt(), now);
   assert.deepEqual(screen.commands.filter(([type]) => type !== 'keyboard'), [['dismiss']]);
   refresh.resolve();
 });
@@ -761,7 +766,7 @@ test('a recorded transfer returns its source entry and is identified as a transf
   assert.equal(screen.requests[0].input.destinationAccountId, 'savings');
   await screen.saved();
   screen.render();
-  assert.deepEqual(screen.recordingOutcome(), { id: 'saved-transaction', accountId: 'checking', isTransfer: true });
+  assert.deepEqual(screen.recordingOutcome(), { id: 'saved-transaction', accountId: 'checking', destinationAccountId: 'savings' });
   assert.deepEqual(screen.commands.filter(([type]) => type !== 'keyboard'), [['dismiss']]);
 });
 

@@ -171,6 +171,7 @@ export function usePlanningWorkspace() {
     queryKey: key,
     queryFn: () => loadWorkspace(userId!, householdId!),
     enabled: calendarReady && !!storageKey,
+    networkMode: 'always',
     staleTime: 'static',
     // Category edits and other shell-wide invalidations should never reset an
     // active in-memory workspace. Native data is loaded at first access.

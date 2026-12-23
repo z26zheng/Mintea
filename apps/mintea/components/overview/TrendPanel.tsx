@@ -143,8 +143,10 @@ export function TrendPanel({
     ? formatShortDate(day) : `${formatShortDate(day)}, ${day.slice(0, 4)}`;
   const through = latest && (small && start?.slice(0, 4) === latest.date.slice(0, 4)
     ? formatShortDate(latest.date) : `${formatShortDate(latest.date)}, ${latest.date.slice(0, 4)}`);
-  const recordedDate = latest?.coverage?.lastRecordedDate;
-  const latestStatus = latest ? balancePointStatus(latest, recordedDate ? `Latest reading ${showDate(recordedDate)}` : undefined) : null;
+  const latestCoverage = latest?.coverage;
+  const partialCoverage = latestCoverage && latestCoverage.coveredAccounts < latestCoverage.eligibleAccounts;
+  const recordedDate = latestCoverage?.lastRecordedDate;
+  const latestStatus = latest ? balancePointStatus(latest, recordedDate ? `Latest reading ${showDate(recordedDate)}` : undefined, false) : null;
   const context = [balance.scopeChanged ? 'Accounts in this trend changed' : null,
     latestStatus !== 'Recorded' ? latestStatus : null].filter(Boolean).join(' · ');
   const unverifiedNotice = balanceEndpoints?.hasUnverified
@@ -279,15 +281,22 @@ export function TrendPanel({
       {!balancesStale ? <Pressable accessibilityRole="button" onPress={openAccounts}
         accessibilityHint="Open account balances in this currency."
         className={`mx-3 flex-row items-center gap-2 rounded-lg border-t border-ink-100 px-1 py-2.5 hover:bg-ink-50 sm:py-3 dark:border-ink-800 dark:hover:bg-ink-800 ${focus}`}>
-        {summary ? [
-          { label: 'Latest assets', amount: summary.assetsCents },
-          { label: (summary.liabilitiesCents ?? 0) > 0 ? 'Latest net credit' : 'Latest liabilities', amount: summary.liabilitiesCents === null ? null : Math.abs(summary.liabilitiesCents) },
-        ].map(({ label, amount }) => (
-          <View key={label} className="min-w-0 flex-1 gap-1">
-            <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{label}</Text>
-            <Money cents={amount} currency={currency} size={panelWidth > 440 ? 'lg' : 'sm'} />
+        {summary ? (
+          <View className="min-w-0 flex-1 gap-1.5">
+            {partialCoverage ? <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Current account totals</Text> : null}
+            <View className="flex-row gap-2">
+              {[
+                { label: 'Assets', amount: summary.assetsCents },
+                { label: (summary.liabilitiesCents ?? 0) > 0 ? 'Net credit' : 'Liabilities', amount: summary.liabilitiesCents === null ? null : Math.abs(summary.liabilitiesCents) },
+              ].map(({ label, amount }) => (
+                <View key={label} className="min-w-0 flex-1 gap-1">
+                  <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{partialCoverage ? label : `Latest ${label.toLowerCase()}`}</Text>
+                  <Money cents={amount} currency={currency} size={panelWidth > 440 ? 'lg' : 'sm'} />
+                </View>
+              ))}
+            </View>
           </View>
-        )) : <Text className="min-w-0 flex-1 text-sm font-medium text-ink-700 dark:text-ink-200">View accounts in {currency}</Text>}
+        ) : <Text className="min-w-0 flex-1 text-sm font-medium text-ink-700 dark:text-ink-200">View accounts in {currency}</Text>}
         <Ionicons name="chevron-forward" color={colors.textMuted} size={16} aria-hidden accessible={false} />
       </Pressable> : null}
     </Card>

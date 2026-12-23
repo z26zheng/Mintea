@@ -196,9 +196,24 @@ up to the next foreground check to appear.
 Open **Profile** in the sidebar or **More → Profile** on a phone. The
 identity card shows **Switch account** and **Sign out**. Both are also
 available from **Settings → Access**. Searching for “log out” or “switch
-user” opens the controls for review. Each action asks for confirmation
-and warns about unsaved work. Switching signs out here and offers a fresh
-sign-in. Other signed-in devices and linked banks stay connected.
+user” opens the controls for review. Check the email and the warning about
+unsaved work. **Cancel** keeps the workspace. Switching ends this sign-in
+and opens an empty sign-in form. Browser tabs sharing this login sign out
+together. Other devices and linked banks stay connected.
+
+The new form clears the previous email, password, notices and link errors.
+Only the tab that chose **Switch account** asks for a different account.
+Finishing an old account chooser after signing in and out elsewhere must
+leave both tabs signed out. Verify this with the [shared-device checks](../PRODUCT_REVIEW.md#shared-device-checks-december-23).
+
+If a phone is offline, a failed bank confirmation leaves the exit
+available. When connectivity returns, notification cleanup may retry.
+A failed bank request needs a new decision.
+
+If the security check after sign-in stalls for ten seconds, Mintea keeps
+the household covered and offers **Try again** or **Cancel and sign out**.
+A late answer cannot open the household. Another browser tab can still sign
+in while a password reset or Google callback waits for a reply.
 
 On a trusted device, choose **Settings → Access → Sign out other devices**
 to stop other Mintea sign-ins from renewing. Review the account first.
@@ -234,6 +249,13 @@ If a signup confirmation link has expired or was opened on another
 device, request a fresh one from that screen. Use the email address
 from signup and open the replacement in the browser or app that sent
 the new request. The original password is unnecessary for this step.
+
+Each email request has an opaque ID. Before starting a signup or reset
+exchange, Mintea checks that it still has the matching request and local
+verifier. Opening an older email cannot consume a newer one. Opening a
+link twice leaves the first exchange and its family invitation intact.
+The requesting browser removes the code and request ID from the address.
+The local test checks that two tabs make only one exchange request.
 
 For an email account, open **Settings → Access → Password and sign-in**
 and request a reset for the current address. Reopening Access preserves the

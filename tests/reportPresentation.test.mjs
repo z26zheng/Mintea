@@ -971,6 +971,31 @@ test('a first-day Overview balance explains how to get a trend and retires a pin
   }
 });
 
+test('Overview puts partial coverage beside the displayed balance at small and large sizes', async () => {
+  const imports = await chartImports();
+  const balance = (date, coveredAccounts, eligibleAccounts = 5) => ({ date, valueCents: 247659,
+    coverage: { eligibleAccounts, coveredAccounts, recordedAccounts: coveredAccounts, lastRecordedDate: date } });
+  const first = balance('2026-12-21', 1);
+  const last = balance('2026-12-22', 2);
+  const props = { chartType: 'line', featured: true, granularity: 'daily', label: 'Net worth',
+    headlineLabel: 'Latest net worth', headlineCents: last.valueCents };
+  for (const [platform, width, fontScale] of [['ios', 272, 2], ['web', 720, 1]]) {
+    const chart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', imports, { platform, fontScale });
+    const render = (series = [first, last]) => chart.render({ ...props, series });
+    render().find('View').onLayout({ nativeEvent: { layout: { width } } });
+    const initial = render();
+    assert.match(initial.text, /Closing balance · 2 of 5 accounts.*\$2,476\.59/);
+    assert.match(initial.find('Text', '$2,476.59').accessibilityLabel, /2 of 5 accounts/);
+    assert.equal(initial.text.match(/2 of 5 accounts/g)?.length, 1);
+    chartControl(initial).onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } });
+    const inspected = render();
+    assert.match(inspected.text, /2026-12-21 · 1 of 5 accounts.*\$2,476\.59/);
+    assert.equal(inspected.text.match(/1 of 5 accounts/g)?.length, 1);
+    assert.match(render([balance(last.date, 5)]).text, /Closing balance.*\$2,476\.59/);
+    assert.doesNotMatch(render([balance(last.date, 5)]).text, /5 of 5 accounts/);
+  }
+});
+
 test('an Overview cash-flow line restores its period summary when a refresh leaves one point', async () => {
   const chart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', await chartImports());
   const series = [{ date: '2026-12-01', valueCents: -550 }, { date: '2026-12-02', valueCents: 3100 }];

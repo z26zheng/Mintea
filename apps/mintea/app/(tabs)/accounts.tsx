@@ -234,6 +234,8 @@ export default function Accounts() {
   const multipleListCurrencies = combined || acrossCurrencies;
   const groups = groupAccountsByCurrency(showing, multipleListCurrencies ? currencies : [currency], byBank);
   const matchCount = showing.length + hiddenMatches.length;
+  const zeroBalancesFiltered = hideZero && zeros > 0;
+  const listFilteredEmpty = !searchTerms.length && matchCount === 0 && (hidden.length > 0 || zeroBalancesFiltered);
   const connectionLabels = bankConnectionLabels(
     (institutions.data ?? []).filter((item) => item.household_id === householdId), readerId,
   );
@@ -358,7 +360,8 @@ export default function Accounts() {
                     <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">Group by bank</Text>
                   </Pressable> : null}
                   {zeros ? (
-                    <Pressable accessibilityRole="button" onPress={() => setHideZero(!hideZero)}
+                    <Pressable accessibilityRole="button" accessibilityLabel={`${hideZero ? 'Show' : 'Hide'} zero balances (${zeros})`}
+                      onPress={() => setHideZero(!hideZero)}
                       className="min-h-11 justify-center rounded-xl bg-ink-100 px-3 hover:bg-ink-200 focus-visible:ring-2 focus-visible:ring-mint-500 dark:bg-ink-800">
                       <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">{hideZero ? 'Show' : 'Hide'} zero balances ({zeros})</Text>
                     </Pressable>
@@ -371,6 +374,13 @@ export default function Accounts() {
                   {multipleListCurrencies ? ' All currencies searched.' : ''}
                 </Text> : null}
               </View>
+              {listFilteredEmpty ? (
+                <Text role="status" accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                  No accounts are shown.
+                  {hidden.length > 0 ? ' Select Hidden to view hidden accounts.' : ''}
+                  {zeroBalancesFiltered ? ' Select Show zero balances to include zero-balance accounts.' : ''}
+                </Text>
+              ) : null}
               {hiddenMatches.length ? (
                 <View className="gap-2">
                   <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Hidden accounts</Text>

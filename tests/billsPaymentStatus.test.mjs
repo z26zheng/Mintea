@@ -62,7 +62,8 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   document.activeElement = document.body;
   function setActive(control) { document.activeElement = control; browserEvent('focusin', control); }
   const searchParams = {};
-  const router = { setParams(values) { Object.assign(searchParams, values); } };
+  const destinations = [];
+  const router = { setParams(values) { Object.assign(searchParams, values); }, navigate(href) { destinations.push(href); } };
   const frames = new Map();
   let frameId = 0;
   const result = {
@@ -137,6 +138,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     document, modals, browserEvent, setActive, control: () => new Control(),
     trackingRefreshes,
     focusEvents,
+    destinations,
     searchParams,
     flushFrames() { for (const callback of frames.values()) callback(); frames.clear(); },
     focus(value) { focused = value; },
@@ -196,6 +198,40 @@ test('Bill Search tasks open contextual views and keep the choice of bill with t
   history.browseBills();
   assert.equal(ui.render().find('AssistedBillHistory'), undefined);
   assert.equal(ui.render().find('Pressable', 'Manage').accessibilityState.selected, true);
+});
+
+test('the subscription shortcut waits for the open bill editor and only classifies its new draft', async () => {
+  const ui = workspace({ historyStatus: 'ready', bills: [bill] });
+  const writes = [];
+  ui.result.change = async (input) => { writes.push(input); };
+  ui.render().find('Pressable', 'Manage').onPress();
+  ui.render().find('BillScheduleRows').onEdit(bill);
+  const original = ui.render().find('BillEditor');
+  const draft = { ...original.initial, name: 'Updated phone bill' };
+
+  ui.searchParams.fromOverview = 'add-subscription';
+  const stillOpen = ui.render().find('BillEditor');
+  assert.equal(stillOpen.initial, original.initial);
+  assert.equal(stillOpen.creating, false);
+  assert.equal(stillOpen.visible, true);
+  assert.equal(ui.searchParams.fromOverview, 'add-subscription');
+  assert.deepEqual(writes, []);
+
+  stillOpen.onSave(draft);
+  await new Promise(setImmediate);
+  ui.render();
+  const screen = ui.render();
+  const editor = screen.find('BillEditor');
+  assert.equal(screen.find('Pressable', 'Subscriptions').accessibilityState.selected, true);
+  assert.equal(editor.title, 'Add subscription');
+  assert.equal(editor.creating, true);
+  assert.equal(editor.initial.classification, 'subscription');
+  assert.equal(editor.initial.name, '');
+  assert.equal(editor.visible, true);
+  assert.equal(ui.searchParams.fromOverview, undefined);
+  assert.deepEqual(writes, [{ change: 'save', id: plan.id, editedAt: plan.updated_at, input: draft, estimate: undefined }]);
+  assert.equal(writes[0].input.classification, 'bill');
+  assert.equal(ui.render().all('BillEditor').length, 1);
 });
 
 test('request history waits for a verified scope and remains reachable when schedules fail to load', () => {
@@ -303,7 +339,7 @@ test('Manage finds a move outside Calendar and restores only after reviewing the
   assert.match(ui.render().text, /Original due date restored to December 23, 2026/);
 });
 
-test('Plan’s past-due link rechecks the occurrence and opens its actions on the effective date', async () => {
+test('Plan’s past-due review opens the verified effective date and returns to Cash flow', async () => {
   const date = '2026-11-01';
   const nominalDate = '2026-11-03';
   const expected = { bill, date, nominalDate, status: 'expected', override: { moved_date: date }, amountCents: 3200 };
@@ -332,18 +368,44 @@ test('Plan’s past-due link rechecks the occurrence and opens its actions on th
   await new Promise(setImmediate);
   assert.deepEqual(writes, [{ change: 'occurrence', event: expected, status: 'paid', fromReview: false, movedDate: date }]);
 
-  calendarView.find('Button', 'Return to Upcoming').onPress();
-  const upcomingView = ui.render();
-  upcomingView.find('Pressable', 'Past-due schedules').onPress();
-  assert.ok(ui.render().all('BillEvents').some(({ events }) => events.includes(expected)));
+  const paid = { ...expected, status: 'paid' };
+  ui.data.overdue = [another];
+  ui.data.events = [another, paid];
+  const reviewed = ui.render();
+  assert.equal(reviewed.find('BillEvents').initialExpanded, paid);
+  assert.equal(reviewed.find('Button', 'Return to Upcoming'), undefined);
+  reviewed.find('Button', 'Back to Cash flow').onPress();
+  assert.deepEqual(ui.destinations, [{ pathname: '/(tabs)/plan', params: { section: 'cashflow', task: 'overdue-bill-return' } }]);
+  assert.equal(ui.render().find('Pressable', 'Upcoming').accessibilityState.selected, true);
 
   ui.data.overdue = [another];
   Object.assign(ui.searchParams, destination);
   ui.render();
   const stale = ui.render();
   assert.match(stale.text, /Could not verify that bill and due date/);
-  assert.equal(stale.find('Button', 'Return to Upcoming'), undefined);
+  assert.equal(stale.find('Button', 'Back to Cash flow'), undefined);
   assert.ok(stale.all('BillEvents').every(({ initialExpanded }) => !initialExpanded));
+});
+
+test('a Plan review leaves the Bills tab switch in Bills and retires a different household’s return link', () => {
+  const date = '2026-11-01';
+  const due = { bill, date, nominalDate: date, status: 'expected', amountCents: 3200 };
+  const ui = workspace({ historyStatus: 'ready', bills: [bill], events: [due] });
+  ui.data.overdue = [due];
+  const open = () => {
+    Object.assign(ui.searchParams, { fromOverview: 'past-due', forecastDay: date, billPlanId: bill.id, billNominalDate: date });
+    ui.render();
+    return ui.render();
+  };
+
+  open().find('Pressable', 'Upcoming').onPress();
+  assert.equal(ui.render().find('Pressable', 'Upcoming').accessibilityState.selected, true);
+  assert.deepEqual(ui.destinations, []);
+
+  assert.ok(open().find('Button', 'Back to Cash flow'));
+  ui.result.reviewScope = 'reader.other-household';
+  assert.equal(ui.render().find('Button', 'Back to Cash flow'), undefined);
+  assert.deepEqual(ui.destinations, []);
 });
 
 test('Upcoming and Subscriptions agree on duplicate counts for the verified reader', () => {

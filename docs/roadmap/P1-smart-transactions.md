@@ -18,8 +18,20 @@ account. The same shortcut is available from eligible account details.
 A direct save shows the amount, date and account. Transfers show both
 accounts. **Done** returns to the previous screen. From Activity, the
 result offers a link to the saved entry without changing the current
-filters. Recording activity leaves manual balances unchanged. An entry
-added manually to a connected account may duplicate the next bank import.
+filters. When a verified save, edit or Undo falls outside those filters,
+Activity explains why the entry is missing. A pending search or a partial
+page alone cannot establish that a filter excludes the entry.
+
+In Overview, Recent activity groups the two sides of a verified transfer
+when both are available. Choose **From** or **To** to open the corresponding
+entry. Unmatched rows keep their own links.
+
+Recording activity leaves manual balances unchanged. When Activity offers
+**Review balance**, it opens the account used for this entry. A transfer
+can offer **Source balance** and **Destination balance** separately.
+Check each balance against the corresponding statement before changing it.
+An entry added manually to a connected account may duplicate the next
+bank import.
 
 While a search changes, Activity clears the previous matches and pauses
 pagination. Returning from a purchase on the web restores focus to its row
@@ -55,7 +67,10 @@ review. Absence of a confirmation is inconclusive.
 For an eligible manual entry, open **Actions → Move to another account**.
 Choose a destination, check both names and confirm **Move transaction**.
 The original entry, its tags and its private receipts stay together. Account
-balances are recorded separately. To reverse a move, review a move back.
+balances are recorded separately. If Activity was filtered to the original
+account, choose **View moved transaction** to check the destination.
+Returning to Activity keeps the original filter. To reverse a move,
+review a move back.
 
 Both accounts must be active, private manual accounts belonging to the
 same person and household, in the same currency. Property and investment

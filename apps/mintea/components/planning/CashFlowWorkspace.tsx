@@ -16,6 +16,7 @@ const MODES: { value: Mode; label: string }[] = [
 
 export function CashFlowWorkspace({
   today, scenarios, saving, onSave, onRemove, active, remembered, canKeep, debtPlan, onClearDebtPlan, onEditDebtPlan, onRevealBudgetPurchase,
+  returnFromOverdueBill = false,
 }: {
   today: string;
   scenarios: readonly SavedCashFlowScenario[];
@@ -29,6 +30,7 @@ export function CashFlowWorkspace({
   onClearDebtPlan: () => void;
   onEditDebtPlan: () => void;
   onRevealBudgetPurchase?: RevealBudgetPurchase;
+  returnFromOverdueBill?: boolean;
 }) {
   const [mode, setMode] = useState<Mode>('daily');
   const [monthlyVisited, setMonthlyVisited] = useState(false);
@@ -36,8 +38,9 @@ export function CashFlowWorkspace({
   const budgetPurchase = useBudgetPurchase(active, today);
   const purchaseRequest = budgetPurchase?.request;
   const openedPurchase = useRef<object>(null);
-  const daily = mode === 'daily';
+  const daily = mode === 'daily' || returnFromOverdueBill;
   useEffect(() => { if (debtPlan?.id) setMode('daily'); }, [debtPlan?.id]);
+  useEffect(() => { if (returnFromOverdueBill) setMode('daily'); }, [returnFromOverdueBill]);
   useEffect(() => {
     if (!purchaseRequest || openedPurchase.current === purchaseRequest) return;
     openedPurchase.current = purchaseRequest;
@@ -48,7 +51,7 @@ export function CashFlowWorkspace({
     <View className="gap-4">
       <SegmentedControl
         options={MODES}
-        value={mode}
+        value={daily ? 'daily' : 'monthly'}
         onChange={(next) => {
           if (next === 'monthly') setMonthlyVisited(true);
           setMode(next);

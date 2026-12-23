@@ -244,17 +244,18 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   [accounts, details, household, profile.id, unavailable]);
   const activityLabels = verified && activityVisible ? labels : undefined;
   const rows = useMemo(() => {
-    if (!page || !categories.data || activityChanged) return [];
-    return hydrateTransactions(page.transactions.slice(0, 6), {
+    if (!activityVisible || !page || !categories.data || activityChanged) return [];
+    return hydrateTransactions(page.transactions, {
       accounts, categories: categories.data, merchants: page.merchants,
     }).map((entry) => ({
       id: entry.id, name: entry.merchant?.name ?? entry.description, date: entry.date,
       category: entry.transfer_pair_id ? 'Transfer' : entry.has_splits ? 'Split'
         : transactionCategoryLabel(entry.category_id, entry.category?.name),
-      account: activityLabels?.get(entry.account_id), amountCents: entry.amount_cents,
+      account: activityLabels?.get(entry.account_id), accountId: entry.account_id,
+      transferPairId: entry.transfer_pair_id, amountCents: entry.amount_cents,
       currency: entry.currency, pending: entry.is_pending,
     }));
-  }, [accounts, activityLabels, activityChanged, categories.data, page]);
+  }, [accounts, activityLabels, activityChanged, activityVisible, categories.data, page]);
 
   const monthly = useMemo(() => {
     if (!period.data || period.data.truncated) return null;

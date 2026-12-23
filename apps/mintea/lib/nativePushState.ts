@@ -164,12 +164,13 @@ export function createPushEnrollment({
   }
 
   async function reconcile({
-    reader, userId, identityKnown, available, canRenew, getPermission, renew,
+    reader, userId, identityKnown, available, canReconcile, canRenew, getPermission, renew,
   }: {
     reader: PushReader | null;
     userId: string | null;
     identityKnown: boolean;
     available: boolean;
+    canReconcile: () => boolean;
     canRenew: () => boolean;
     getPermission: () => Promise<boolean>;
     renew: (id: string) => Promise<boolean>;
@@ -177,9 +178,12 @@ export function createPushEnrollment({
     try {
       await ready();
       const binding = state.binding;
-      if (!binding) return;
+      if (!binding || !canReconcile()) return;
       if (binding.phase === 'revoking' || !available || (userId && binding.userId !== userId) ||
           (identityKnown && !samePushReader(reader, binding))) {
+        // Reconnection can arrive before the earlier offline removal fails.
+        const pending = revocation;
+        if (pending && (await pending || state.binding?.id !== binding.id || !canReconcile())) return;
         await revoke();
         return;
       }

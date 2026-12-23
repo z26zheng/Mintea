@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { QueryClient, QueryObserver, onlineManager } from '@tanstack/query-core';
 import { MAX_SECURE_CHUNK_BYTES, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
 
 const moduleUrl = new URL('../apps/mintea/lib/planningStorage.ts', import.meta.url).href;
@@ -12,7 +13,10 @@ globalThis.minteaPlanDevice = native;
 const workspaceModules = {
   '@tanstack/react-query': `export const onlineManager = {};
     export const useMutation = ({ mutationFn }) => ({ mutateAsync: mutationFn });
-    export const useQuery = ({ queryKey }) => ({ data: queryKey[0] === 'profile' ? device.profile : undefined });
+    export const useQuery = (options) => {
+      device.captureQuery?.(options);
+      return { data: options.queryKey[0] === 'profile' ? device.profile : undefined };
+    };
     export const useQueryClient = () => device.client;`,
   react: 'export const useCallback = null, useSyncExternalStore = null;',
   'expo-secure-store': `export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 1;
@@ -25,7 +29,7 @@ const workspaceModules = {
     isSavingsSyncUnavailable = null, recordSyncedSavingsContribution = null, saveSyncedSavingsGoal = null,
     isValidIsoDate = () => true, queryKeys = { profile: ['profile'] }, syncedSavingsGoalsKey = () => ['synced'];`,
   './auth': 'export const useAuth = () => ({ session: { user: { id: device.profile.id } } });',
-  './householdCalendar': 'export const useHouseholdCalendar = () => null, useRequireHouseholdCalendar = () => () => {};',
+  './householdCalendar': 'export const useHouseholdCalendar = () => device.calendar ?? null, useRequireHouseholdCalendar = () => () => {};',
 };
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
   if (context.parentURL === workspaceUrl) {
@@ -92,6 +96,47 @@ test('a failed chunk or manifest write leaves the previous saved catalog readabl
   await removeDevicePlanningValue(store, key);
   assert.equal(await readDevicePlanningValue(store, key), null);
   assert.equal(store.data.size, 0);
+});
+
+test('a first device-plan read runs offline with a verified calendar while synced goals wait for connection', async (t) => {
+  const userId = 'offline-planner';
+  const goal = { id: 'goal', name: 'Emergency savings', targetCents: 100_000, savedCents: 500, monthlyCents: 200, targetDate: null };
+  const store = memory();
+  const workspace = { goals: [goal], scenarios: [], remember: true };
+  store.data.set('mintea.plans.v2.' + userId, JSON.stringify(workspace));
+  native.platform = 'ios';
+  native.storage = store;
+  native.profile = { id: userId, household_id: 'household' };
+  native.calendar = { ready: true, profile: { data: native.profile, isSuccess: true } };
+  const queries = new Map();
+  native.captureQuery = (options) => queries.set(options.queryKey[0], options);
+  const wasOnline = onlineManager.isOnline();
+  const client = new QueryClient();
+  onlineManager.setOnline(false);
+  t.after(() => {
+    client.clear();
+    onlineManager.setOnline(wasOnline);
+    delete native.calendar;
+    delete native.captureQuery;
+  });
+
+  usePlanningWorkspace();
+  const local = new QueryObserver(client, queries.get('personal-plans'));
+  const synced = new QueryObserver(client, queries.get('synced'));
+  const stopLocal = local.subscribe(() => {});
+  const stopSynced = synced.subscribe(() => {});
+  try {
+    await new Promise(setImmediate);
+    assert.deepEqual(local.getCurrentResult().data, workspace);
+    assert.equal(synced.getCurrentResult().fetchStatus, 'paused');
+  } finally {
+    stopLocal();
+    stopSynced();
+  }
+
+  native.calendar.ready = false;
+  usePlanningWorkspace();
+  assert.equal(queries.get('personal-plans').enabled, false);
 });
 
 test('deleting an account clears plans even when a legacy copy was being loaded', async () => {

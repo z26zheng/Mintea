@@ -129,6 +129,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   const scroll = useRef<ScrollView>(null);
   const heading = useRef<Text>(null);
   const categoryAmounts = useId();
+  const sampleNotice = useId();
   const opener = useRef<unknown>(null);
   const reviewButton = useRef<View>(null);
   const limitButtons = useRef(new Map<string, View>());
@@ -266,6 +267,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
     if (!target || target === '_self') session?.reset();
   };
   const accountDestination = signedIn ? '/(tabs)/dashboard' : { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } } as const;
+  const showAccountSetup = isSupabaseConfigured && !signedIn;
   const categorize = (category: string) => {
     const updated = { ...assignments, [row.id]: category };
     updateSample((current) => ({ ...current, assignments: { ...current.assignments, [row.id]: category } }));
@@ -273,9 +275,10 @@ function Preview({ signedIn }: { signedIn: boolean }) {
   };
   const primaryExit = (
     <Pressable accessibilityRole={isSupabaseConfigured ? 'link' : 'button'} onPress={isSupabaseConfigured ? undefined : exitDemo}
+      aria-describedby={showAccountSetup ? sampleNotice : undefined}
       className={`min-h-11 justify-center rounded-full bg-ink-900 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 hover:bg-ink-700 dark:bg-mint-300 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 dark:hover:bg-mint-200`}>
       <Text className="text-sm font-semibold text-white dark:text-ink-950">
-        {!isSupabaseConfigured ? 'Exit demo' : signedIn ? 'Open app' : 'Start free'}
+        {!isSupabaseConfigured ? 'Exit demo' : signedIn ? 'Open app' : 'Create account'}
       </Text>
     </Pressable>
   );
@@ -316,7 +319,7 @@ function Preview({ signedIn }: { signedIn: boolean }) {
               <Ionicons name="refresh-outline" size={16} color={colors.textMuted} accessible={false} />
               <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Reset</Text>
             </Pressable>
-            {isSupabaseConfigured && !signedIn ? (
+            {showAccountSetup ? (
               <Link href="/(auth)/sign-in" asChild onPress={discardOnExitLink}>
                 <Pressable accessibilityRole="link" className={`min-h-11 justify-center rounded-xl px-2 ${focus}`}>
                   <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Sign in</Text>
@@ -339,7 +342,11 @@ function Preview({ signedIn }: { signedIn: boolean }) {
             <View className="min-w-[144px] flex-1 gap-1">
               <Text className="text-sm font-medium text-mint-700 dark:text-mint-300">Interactive demo · {formatFullDate(sampleDate)}</Text>
               <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1} className="max-w-full self-start rounded-md text-3xl font-semibold tracking-[-1.35px] text-ink-900 dark:text-ink-50 sm:text-[42px] sm:leading-tight">{previewPages[page]}</Text>
-              <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">Fictional data. Edits stay here.</Text>
+              <Text nativeID={showAccountSetup ? sampleNotice : undefined} className="text-sm leading-5 text-ink-500 dark:text-ink-400">
+                {showAccountSetup
+                  ? 'Fictional data. Account setup clears sample edits.'
+                  : 'Fictional data. Edits stay here.'}
+              </Text>
             </View>
             {page === 'overview'
               ? <SampleActions width={width} readableWidth={readableWidth} onOpen={go} />

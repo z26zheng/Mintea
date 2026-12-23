@@ -87,11 +87,12 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   }, [client, mfaStatus, token, userId, foreground]);
 
   useEffect(() => {
-    if (!foreground) return;
-    const canRenew = () => AppState.currentState === 'active' && live.current.authenticated && live.current.unlocked &&
+    if (!foreground || !online) return;
+    const canReconcile = () => AppState.currentState === 'active' && readOnline();
+    const canRenew = () => canReconcile() && live.current.authenticated && live.current.unlocked &&
       samePushReader(reader, live.current.reader);
     void pushEnrollment.reconcile({
-      reader, userId, identityKnown, available: Boolean(pushProjectId), canRenew,
+      reader, userId, identityKnown, available: Boolean(pushProjectId), canReconcile, canRenew,
       getPermission: nativePushPermission,
       renew: async (id) => {
         const result = await withPushTimeout((signal) => client.rpc('renew_native_push_device', { p_id: id }).abortSignal(signal));
@@ -99,7 +100,7 @@ export function NativePushProvider({ children }: PropsWithChildren) {
         return result.data === true;
       },
     });
-  }, [authenticated, client, foreground, identityKnown, reader, revision, unlocked, userId]);
+  }, [authenticated, client, foreground, identityKnown, online, reader, revision, unlocked, userId]);
 
   const binding = snapshot.binding;
   const deviceId = binding?.phase === 'active' ? binding.id : null;

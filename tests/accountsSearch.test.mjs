@@ -87,6 +87,7 @@ function accountsPage(rows) {
       checked: tree.find(({ props }) => props['aria-checked'])?.props.children[1].props.children,
       status: tree.find(({ props }) => props.accessibilityLiveRegion === 'polite')?.props.children.join(''),
       hidden: tree.find(({ props }) => props.accessibilityLabel?.includes('hidden accounts ('))?.props,
+      zeroBalances: tree.find(({ props }) => props.accessibilityLabel?.includes('zero balances ('))?.props,
       clear: tree.find(({ props }) => props.accessibilityLabel === 'Clear account search')?.props.onPress,
     };
   }
@@ -165,4 +166,33 @@ test('a single account has the same search and clear path', () => {
   assert.match(page.render().status, /^No visible matches/);
   page.render().clear();
   assert.equal(page.render().rows.length, 1);
+});
+
+test('an empty filtered list explains how to review hidden and zero-balance accounts', () => {
+  const zero = account('New cash account', 'USD', { current_balance_cents: 0 });
+  const hidden = account('Hidden account', 'USD', { is_hidden: true });
+  const page = accountsPage([zero, hidden]);
+  assert.deepEqual(page.render().rows.map(({ account }) => account.id), [zero.id]);
+  assert.equal(page.render().status, undefined);
+  page.render().zeroBalances.onPress();
+
+  const filtered = page.render();
+  assert.deepEqual(filtered.rows, []);
+  assert.match(filtered.status, /Select Hidden.*Select Show zero balances/);
+  filtered.hidden.onPress();
+  assert.deepEqual(page.render().rows.map(({ account }) => account.id), [hidden.id]);
+  assert.equal(page.render().status, undefined);
+  page.render().zeroBalances.onPress();
+  assert.deepEqual(page.render().rows.map(({ account }) => account.id), [hidden.id, zero.id]);
+});
+
+test('the only hidden account can be revealed from the unsearched list', () => {
+  const hidden = account('Hidden savings', 'USD', { is_hidden: true });
+  const page = accountsPage([hidden]);
+  const filtered = page.render();
+  assert.deepEqual(filtered.rows, []);
+  assert.match(filtered.status, /Select Hidden/);
+  filtered.hidden.onPress();
+  assert.deepEqual(page.render().rows.map(({ account }) => account.id), [hidden.id]);
+  assert.equal(page.render().status, undefined);
 });

@@ -37,6 +37,12 @@ function screen(name, limitStore) {
   let retainedScope = null;
   const activities = [];
   const planMounts = [];
+  const planReturns = [];
+  const focusEffects = [];
+  const focusedControls = [];
+  const cashFlowTab = {};
+  const frames = new Map();
+  let frameId = 0;
   const dates = [];
   const spending = [];
   const queries = [];
@@ -72,10 +78,13 @@ function screen(name, limitStore) {
         return runtime.jsxs(type, props, key);
       },
     },
-    'react-native': { Text: pass, View: pass, Pressable: pass, ScrollView: pass, Platform: { OS: 'web' } },
+    'react-native': { Text: pass, View: pass, ScrollView: pass, Platform: { OS: 'web' }, Pressable: (props) => {
+      if (props.accessibilityLabel === 'Cash flow' && props.ref) props.ref.current = cashFlowTab;
+      return props.children;
+    } },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    'expo-router': { useIsFocused: () => true, useFocusEffect: noop,
+    'expo-router': { useIsFocused: () => true, useFocusEffect: (effect) => { focusEffects.push(effect); },
       useRouter: () => navigation, useLocalSearchParams: () => params, useNavigation: () => navigation },
     '@tanstack/react-query': {
       onlineManager: { subscribe: () => noop, isOnline: () => online },
@@ -118,6 +127,7 @@ function screen(name, limitStore) {
     '../../components/ui': ui,
     '../../lib/auth': { useAuth: () => ({ client: {}, session: viewer ? { user: { id: viewer } } : null, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/modalRouteFocus': { focusReturnedControl: ({ opener }) => { focusedControls.push(opener); } },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width: 800 }) },
     '../../lib/formKeyboard': { formKeyboardDismissMode: () => 'none', decimalFormAmount: (value) => value },
     '../../lib/useReportingDate': {
@@ -158,8 +168,9 @@ function screen(name, limitStore) {
       sync: { goals: [], available: false, loading: true },
     }) },
     '../../components/planning/CashFlowWorkspace': {
-      CashFlowWorkspace: ({ active, today, onRevealBudgetPurchase }) => {
+      CashFlowWorkspace: ({ active, today, onRevealBudgetPurchase, returnFromOverdueBill }) => {
         planMounts.push({ active, today });
+        if (active && returnFromOverdueBill) planReturns.push(today);
         if (active) {
           plans.push(today);
           purchaseReveals.push(onRevealBudgetPurchase);
@@ -172,7 +183,9 @@ function screen(name, limitStore) {
     const source = readFileSync(new URL(`../apps/mintea/${file}.tsx`, import.meta.url), 'utf8');
     const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
     const exports = {};
-    new Function('require', 'exports', outputText)(resolve, exports);
+    new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', outputText)(
+      resolve, exports, (callback) => { frames.set(++frameId, callback); return frameId; }, (id) => frames.delete(id), {},
+    );
     return exports;
   }
 
@@ -199,7 +212,9 @@ function screen(name, limitStore) {
   const exports = load(`app/(tabs)/${name}`, (key) => module[key] ?? (key.startsWith('.') ? {} : require(key)));
   return {
     activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews, purchaseReveals, siblingKeys, limitControls,
-    paramChanges, reminders,
+    paramChanges, reminders, planReturns, focusedControls, cashFlowTab,
+    focus() { return focusEffects.map((effect) => effect()).filter(Boolean); },
+    flushFrames() { for (const callback of frames.values()) callback(); frames.clear(); },
     setParams(value) { params = value; },
     setInstant(value) { observedInstant = new Date(value); },
     setBudgetResults(results) { budgetResults = results; },
@@ -207,6 +222,7 @@ function screen(name, limitStore) {
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
       slot = 0;
       limitControls.clear();
+      focusEffects.length = 0;
       profile = nextProfile;
       viewer = nextViewer;
       return renderToStaticMarkup(React.createElement(exports.default));
@@ -230,6 +246,33 @@ test('Plan reveals only a connected Budget heading in its active scene', () => {
   assert.deepEqual(actions, []);
   reveal(title, () => true);
   assert.deepEqual(actions, [['focus', true], ['scroll', 'center']]);
+});
+
+test('an overdue-bill return focuses Cash flow once the reporting calendar is verified', () => {
+  const plan = screen('plan');
+  const current = { isSuccess: true, data: reader };
+  plan.setParams({ section: 'cashflow', task: 'overdue-bill-return' });
+  plan.render({ isSuccess: true, data: { ...reader, id: 'previous-reader' } });
+  plan.focus();
+  plan.flushFrames();
+  assert.deepEqual(plan.planReturns, []);
+  assert.deepEqual(plan.focusedControls, []);
+
+  plan.render(current);
+  assert.deepEqual(plan.planReturns, ['2026-12-31']);
+  const cleanups = plan.focus();
+  cleanups.forEach((cancel) => cancel());
+  plan.flushFrames();
+  assert.deepEqual(plan.focusedControls, []);
+
+  plan.focus();
+  plan.flushFrames();
+  assert.deepEqual(plan.focusedControls, [plan.cashFlowTab]);
+  assert.deepEqual(plan.paramChanges, [{ task: undefined }]);
+  plan.render(current);
+  plan.focus();
+  plan.flushFrames();
+  assert.equal(plan.focusedControls.length, 1);
 });
 
 test('Budget waits for a verified calendar before rendering a month or starting its reads', () => {

@@ -1059,6 +1059,8 @@ const landingLink = loadRoute('components/landing/LandingLink.web.tsx', {
 
 function loadLanding(overrides = {}, globals = {}) {
   return loadRoute('components/landing/LandingPage.web.tsx', {
+    'expo-router': { useFocusEffect: empty },
+    '../../lib/modalRouteFocus': modalRouteFocus,
     './LandingLink.web': landingLink,
     '../../landing.css': {}, '../BrandMark': { MinteaMark: empty },
     './sampleGraph': graph, '../../lib/sample': sample,
@@ -1091,9 +1093,52 @@ test('release previews show the entire welcome page without offering unavailable
   const configured = renderToStaticMarkup(createElement(LandingPage));
   assert.match(configured, /href="\/sign-in"[^>]*>Sign in/);
   assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
+  assert.match(configured, /href="\/preview"[^>]*data-landing-preview[^>]*>Try the demo/);
   const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
   assert.match(signedIn, /href="\/dashboard"[^>]*>Open app/);
   assert.doesNotMatch(signedIn, /href="\/sign-in/);
+});
+
+test('returning from the preview restores the exact homepage link once', () => {
+  let onFocus;
+  const restored = [];
+  const frames = new Map();
+  let frame = 0;
+  class Element {
+    constructor(opener) { this.opener = opener; }
+    closest(selector) { return selector === 'a[data-landing-preview]' ? this.opener : null; }
+  }
+  const tour = new Element();
+  const child = new Element(tour);
+  const document = {};
+  const LandingPage = loadLanding({
+    react: { ...require('react'), useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
+    'expo-router': { useFocusEffect: (effect) => { onFocus = effect; } },
+    '../../lib/modalRouteFocus': { focusReturnedControl: (target, doc) => { assert.equal(doc, document); restored.push(target.opener); } },
+  }, { Element, document, requestAnimationFrame: (run) => { frames.set(++frame, run); return frame; },
+    cancelAnimationFrame: (id) => frames.delete(id) });
+  const page = LandingPage({});
+  function flush() {
+    for (const run of frames.values()) run();
+    frames.clear();
+  }
+  assert.equal(onFocus(), undefined);
+  page.props.onClick({ target: child, defaultPrevented: false });
+  assert.equal(onFocus(), undefined);
+  page.props.onClick({ target: new Element(), defaultPrevented: true });
+  assert.equal(onFocus(), undefined);
+  page.props.onClick({ target: child, defaultPrevented: true });
+  onFocus();
+  assert.deepEqual(restored, []);
+  flush();
+  assert.deepEqual(restored, [tour]);
+  onFocus();
+  flush();
+  assert.deepEqual(restored, [tour]);
+  page.props.onClick({ target: child, defaultPrevented: true });
+  onFocus()();
+  flush();
+  assert.deepEqual(restored, [tour]);
 });
 
 test('native cold provider failures restore the switch form alongside any family invitation', () => {
@@ -1157,6 +1202,7 @@ test('landing sample net worth reveals the plotted date, amount and change for m
     },
   });
   const main = findElement(LandingPage({}), 'main');
+  const firstStoryHook = hook;
   const [hero] = Children.toArray(main.props.children);
   const [, story] = Children.toArray(hero.props.children);
   const history = sample.sampleHistory();
@@ -1170,7 +1216,7 @@ test('landing sample net worth reveals the plotted date, amount and change for m
   let cleanup;
   function render() {
     cleanup?.();
-    hook = 0;
+    hook = firstStoryHook;
     const tree = story.type();
     const [, card] = Children.toArray(tree.props.children);
     const children = Children.toArray(card.props.children);
@@ -1334,6 +1380,7 @@ test('landing tour links describe actions visitors can perform in the sample', (
   });
   const markup = renderToStaticMarkup(createElement(HowItWorks));
   assert.match(markup, /href="\/preview\?section=accounts"[^>]*aria-describedby="tour-accounts-description"/);
+  assert.match(markup, /href="\/preview\?section=accounts"[^>]*data-landing-preview/);
   assert.match(markup, /href="\/preview\?section=review"[^>]*aria-describedby="tour-review-description"/);
   assert.match(markup, /href="\/preview\?section=report"[^>]*aria-describedby="tour-report-description"/);
   assert.match(markup, /Put a purchase in a category and see the budget update/);
@@ -1850,6 +1897,21 @@ test('configured exit links discard the demo only when followed in the same tab'
   }
 });
 
+test('the logged-out preview explains the sample reset and links directly to account setup', () => {
+  const preview = webPreview('overview');
+  const signedOut = preview.render();
+  assert.match(signedOut, /href="\/\(auth\)\/sign-in\?mode=sign-up">Create account<\/a>/);
+  const notice = preview.actions.get('Create account')['aria-describedby'];
+  assert.ok(notice);
+  assert.ok(signedOut.includes(`<span id="${notice}">Fictional data. Account setup clears sample edits.</span>`));
+  const signedIn = webPreview('overview', 320, { signedIn: true }).render();
+  assert.match(signedIn, /href="\/\(tabs\)\/dashboard">Open app<\/a>/);
+  assert.doesNotMatch(signedIn, /Account setup clears sample edits/);
+  const offline = webPreview('overview', 320, { configured: false }).render();
+  assert.match(offline, /Exit demo/);
+  assert.doesNotMatch(offline, /Create account|Account setup/);
+});
+
 test('demo Back focuses the pointer opener even when the browser leaves focus elsewhere', () => {
   const screen = webPreview('overview');
   screen.render();
@@ -2040,7 +2102,7 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
       },
     },
     '../../components/ui': { Card: pass, PageHeader: ({ action }) => action, DecorativeIcon: empty, Divider: empty, Screen: pass },
-    '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: empty },
+    '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: () => 'search shortcut' },
     '../../lib/appDestinations': appDestinations,
     '../../lib/routeModal': { useRememberRouteModal: () => (path, opener) => {
       assert.equal(path, opener);
@@ -2051,10 +2113,12 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
   for ([width, fontScale, unread] of [[320, 1, 0], [1024, 1, 1], [1024, 2, 105]]) {
     paths.length = 0;
     remembered.length = 0;
-    assert.match(renderToStaticMarkup(createElement(More)), /profile shortcut.*Weekly review/);
+    assert.match(renderToStaticMarkup(createElement(More)), /profile shortcut.*search shortcut.*Settings.*Weekly review/);
     assert.deepEqual(remembered, ['/review', '/credit', '/holdings', '/family', '/import', '/export']);
     assert.deepEqual(paths.filter((path) => !remembered.includes(path)), [
-      '/(tabs)/notifications', '/(tabs)/bills', '/(tabs)/plan', '/(tabs)/reports', '/(tabs)/settings',
+      '/(tabs)/notifications',
+      { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } },
+      '/(tabs)/bills', '/(tabs)/plan', '/(tabs)/reports',
     ]);
   }
 });

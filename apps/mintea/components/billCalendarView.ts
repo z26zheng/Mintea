@@ -58,7 +58,7 @@ export function billHistoryStatus({ checking, unavailable, hasResult, truncated 
 
 export function billOverviewIntent(value: string | string[] | undefined, canOpen: boolean) {
   if (!canOpen) return null;
-  return value === 'add' || value === 'calendar' || value === 'upcoming' || value === 'past-due' || value === 'estimate-review' ||
+  return value === 'add' || value === 'add-subscription' || value === 'calendar' || value === 'upcoming' || value === 'past-due' || value === 'estimate-review' ||
     value === 'cancel' || value === 'compare-prices' || value === 'requests' ? value : null;
 }
 

@@ -25,7 +25,7 @@ const empty = () => null;
 class AuthActionError extends Error {}
 
 function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
-  fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown } = {}) {
+  fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty } = {}) {
   const actions = new Map();
   const fields = new Map();
   const calls = [];
@@ -136,7 +136,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         }),
       },
       Easing: { out: empty },
-      Keyboard: { dismiss: empty },
+      Keyboard: { dismiss: dismissKeyboard },
     },
     'react-native-safe-area-context': { SafeAreaView: pass, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0, ...insets }) },
     'react-native-svg': { __esModule: true, default: pass, Circle: empty, Defs: pass, LinearGradient: pass, Path: empty, Stop: empty },
@@ -182,8 +182,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     return exports;
   }
   if (path.startsWith('app/(auth)/')) {
-    const { AuthFrame, AuthNotice, AuthResourceLinks } = load('components/auth/AuthFrame.tsx');
-    Object.assign(module['../../components/auth/AuthFrame'], { AuthFrame, AuthNotice, AuthResourceLinks });
+    const { AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx');
+    Object.assign(module['../../components/auth/AuthFrame'], { AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard });
   }
   if (['app/(auth)/forgot-password.tsx', 'app/(auth)/reset-password.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
     module['../../components/auth/SignedInAccountHelp'] = load('components/auth/SignedInAccountHelp.tsx', {
@@ -522,6 +522,91 @@ test('iOS clears a retained email and password when the sign-in route receives a
   assert.deepEqual(screen.hiddenNotices, []);
 });
 
+test('local sign-out clears Mintea-entered credentials from a retained sign-in form on every platform', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = view('app/(auth)/sign-in.tsx', { platform });
+    screen.render();
+    screen.fields.get('Email address').onChangeText('previous@example.test');
+    screen.fields.get('Password').onChangeText('fixture-password');
+    screen.receiveLink({ status: 'signed-out' });
+    assert.equal(screen.fields.get('Email address').value, '', platform);
+    assert.equal(screen.fields.get('Password').value, '', platform);
+  }
+});
+
+test('a web session arriving and signing out in another tab clears the retained sign-in form', () => {
+  for (const observedLogin of [true, false]) {
+    const auth = { session: null, sessionScope: {} };
+    const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', auth });
+    screen.render();
+    screen.fields.get('Email address').onChangeText('previous@example.test');
+    screen.fields.get('Password').onChangeText('fixture-password');
+    auth.session = { user: { id: 'other-reader' } };
+    auth.sessionScope = {};
+    if (observedLogin) screen.render();
+
+    auth.session = null;
+    auth.sessionScope = {};
+    const markup = screen.receiveLink({});
+    assert.match(markup, /Sign in to Mintea/);
+    assert.equal(screen.fields.get('Email address').value, '');
+    assert.equal(screen.fields.get('Password').value, '');
+  }
+});
+
+test('sign-in dismisses the native keyboard only for the first valid submission', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const events = [];
+    const pending = Promise.withResolvers();
+    const screen = view('app/(auth)/sign-in.tsx', {
+      platform, dismissKeyboard: () => events.push('dismiss'),
+      auth: { signIn: () => { events.push('submit'); return pending.promise; } },
+    });
+    screen.render();
+    await screen.actions.get('Sign in').onPress();
+    assert.deepEqual(events, [], platform);
+    screen.fields.get('Email address').onChangeText('reader@example.test');
+    screen.fields.get('Password').onChangeText('fixture-password');
+    screen.render();
+    const submit = screen.actions.get('Sign in').onPress;
+    const first = submit();
+    await submit();
+    assert.deepEqual(events, platform === 'web' ? ['submit'] : ['dismiss', 'submit'], platform);
+    pending.resolve();
+    await first;
+  }
+});
+
+test('a response from before account switch cannot restore the earlier email confirmation or disable sign-in', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const original = Promise.withResolvers();
+    const replacement = Promise.withResolvers();
+    const attempts = [original, replacement];
+    const screen = view('app/(auth)/sign-in.tsx', { platform, auth: { signIn: () => attempts.shift().promise } });
+    function submit(email) {
+      screen.render();
+      screen.fields.get('Email address').onChangeText(email);
+      screen.fields.get('Password').onChangeText('fixture-password');
+      screen.render();
+      return screen.actions.get('Sign in').onPress();
+    }
+
+    const pendingOriginal = submit('previous@example.test');
+    screen.receiveLink({ status: 'switch-account' });
+    assert.equal(screen.actions.get('Sign in').disabled, false, platform);
+    const pendingReplacement = submit('next@example.test');
+    original.reject(Object.assign(new AuthActionError('Confirm the previous address'), { needsConfirmation: true }));
+    await pendingOriginal;
+    assert.doesNotMatch(screen.render(), /previous@example.test|Confirm your email/, platform);
+    assert.equal(screen.fields.get('Email address').value, 'next@example.test', platform);
+    assert.equal(screen.fields.get('Email address').editable, false, platform);
+    replacement.resolve();
+    await pendingReplacement;
+    screen.render();
+    assert.equal(screen.fields.get('Email address').editable, true, platform);
+  }
+});
+
 test('the account switch form releases provider and password actions after browser cancellation', async () => {
   const browser = Promise.withResolvers();
   const starts = [];
@@ -597,6 +682,33 @@ test('an Apple sign-in retry uses account switch mode only when the route restor
     await screen.actions.get('Sign in with Apple').onPress();
     assert.deepEqual(starts, [['apple', null, status === 'switch-account']]);
   }
+});
+
+test('the web sign-in form keeps its retry marker for password corrections and retires it on an email edit', async () => {
+  const attempts = [];
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'web',
+    auth: { signIn: async (_email, _password, _reviewFamily, marker) => {
+      attempts.push(marker);
+      throw new AuthActionError('Incorrect password');
+    } },
+  });
+  screen.render();
+  screen.fields.get('Email address').onChangeText('first@example.test');
+  screen.fields.get('Password').onChangeText('incorrect-password');
+  screen.render();
+  await screen.actions.get('Sign in').onPress();
+  screen.render();
+  screen.fields.get('Password').onChangeText('corrected-password');
+  screen.render();
+  await screen.actions.get('Sign in').onPress();
+  screen.render();
+  screen.fields.get('Email address').onChangeText('other@example.test');
+  screen.render();
+  await screen.actions.get('Sign in').onPress();
+  assert.equal(attempts.length, 3);
+  assert.deepEqual(attempts[0], {});
+  assert.equal(attempts[0], attempts[1]);
+  assert.notEqual(attempts[1], attempts[2]);
 });
 
 test('native Home is disabled while submitting signup and returns on email confirmation', async () => {

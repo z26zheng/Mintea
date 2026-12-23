@@ -12,6 +12,7 @@ import * as native from '../apps/mintea/lib/nativeAuth.ts';
 import * as signInEmail from '../apps/mintea/lib/signInEmailChange.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
+import { readMfaStatus } from '../packages/core/src/domain/mfa.ts';
 
 const nativeStorageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
 const chunksUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
@@ -33,9 +34,9 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 function authProvider(path, first, callback, {
   signupSession = null, afterConfirmationRequest,
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
-  revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
+  revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult, afterPasswordSignIn,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, locks, emailChange, resetRequest, beforeResetVerifier,
-  resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult,
+  resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult, readAssurance,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = sharedItems ?? new Map(stored);
@@ -117,9 +118,11 @@ function authProvider(path, first, callback, {
     signInWithPassword: async () => {
       beforePasswordSignIn?.();
       if (!passwordSession) return { error: { message: 'Invalid login credentials' } };
-      store(passwordSession);
-      authEvent('SIGNED_IN', passwordSession);
-      return { error: null, data: { session: passwordSession } };
+      const next = passwordSession;
+      store(next);
+      authEvent('SIGNED_IN', next);
+      if (afterPasswordSignIn) await afterPasswordSignIn();
+      return { error: null, data: { session: next } };
     },
     updateUser: async ({ password }) => {
       beforePasswordRequest?.();
@@ -134,7 +137,7 @@ function authProvider(path, first, callback, {
     signOut: async () => assert.fail('Sign-out must target the departing credential explicitly.'),
     startAutoRefresh: async () => {},
     stopAutoRefresh: async () => {},
-    mfa: { getAuthenticatorAssuranceLevel: async () => ({}) },
+    mfa: { getAuthenticatorAssuranceLevel: readAssurance ?? (async () => ({})) },
   } };
   function memo(create, deps) {
     const slot = index++;
@@ -150,7 +153,14 @@ function authProvider(path, first, callback, {
         if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial;
         return [slots[slot], (next) => { slots[slot] = typeof next === 'function' ? next(slots[slot]) : next; }];
       },
-      useEffect(effect, deps) { memo(() => { effects.push(effect); }, deps); },
+      useEffect(effect, deps) {
+        const slot = index++;
+        const previous = slots[slot];
+        if (previous && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
+        const next = { deps };
+        slots[slot] = next;
+        effects.push(() => { previous?.cleanup?.(); next.cleanup = effect(); });
+      },
     },
     'react/jsx-runtime': { jsx: (_type, props) => props.value },
     'react-native': { Platform: { OS: platform }, AppState: {
@@ -173,7 +183,7 @@ function authProvider(path, first, callback, {
       browserOpen.options = args[2];
       return browserOpen.promise;
     } },
-    '@mintea/core': { parseAuthLink, readMfaStatus: async () => mfaStatus, getDeviceTimeZone: () => 'UTC' },
+    '@mintea/core': { parseAuthLink, readMfaStatus: readAssurance ? readMfaStatus : async () => mfaStatus, getDeviceTimeZone: () => 'UTC' },
     './authFlow': flow, './authSession': boundaries, './assuranceState': assurance, './signInEmailChange': signInEmail,
     './nativeAuth': native,
     './webSignInRecovery': webRecovery,
@@ -275,6 +285,79 @@ function authProvider(path, first, callback, {
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+const noSecondFactor = { data: { currentLevel: 'aal1', nextLevel: 'aal1' }, error: null };
+const needsSecondFactor = { data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null };
+
+test('a hung assurance check after password sign-in times out closed and retries the same credential', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = knownSession('reader');
+  const pending = Promise.withResolvers();
+  const retry = Promise.withResolvers();
+  const tokens = [];
+  const view = authProvider('/sign-in', null, null, { readAssurance: (token) => {
+    tokens.push(token);
+    return tokens.length === 1 ? pending.promise : retry.promise;
+  } });
+  view.render();
+  await tick();
+  view.setPasswordSession(first);
+  await view.render().signIn(first.user.email, 'A fictional password');
+  assert.equal(view.render().mfaStatus, 'checking');
+  assert.equal(view.render().queryViewer, null);
+  t.mock.timers.tick(9_999);
+  assert.equal(view.render().mfaStatus, 'checking');
+  t.mock.timers.tick(1);
+  const stalled = view.render();
+  assert.equal(stalled.mfaStatus, 'unavailable');
+  assert.equal(stalled.queryViewer, null);
+  assert.equal(stalled.session.user.id, first.user.id);
+  assert.deepEqual(tokens, [first.access_token]);
+
+  stalled.recheckMfa();
+  assert.equal(view.render().mfaStatus, 'checking');
+  assert.deepEqual(tokens, [first.access_token, first.access_token]);
+  pending.resolve(noSecondFactor);
+  await tick();
+  assert.equal(view.render().queryViewer, null, 'the previous attempt cannot open the household during retry');
+  retry.resolve(needsSecondFactor);
+  await tick();
+  assert.equal(view.render().mfaStatus, 'required');
+  assert.equal(view.render().queryViewer, null);
+});
+
+test('canceling a hung assurance check leaves the late result unable to open an old or replacement household', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = knownSession('first');
+  const next = knownSession('replacement');
+  const pending = Promise.withResolvers();
+  const replacement = Promise.withResolvers();
+  const view = authProvider('/sign-in', null, null, {
+    readAssurance: (token) => token === first.access_token ? pending.promise : replacement.promise,
+  });
+  view.render();
+  await tick();
+  view.setPasswordSession(first);
+  await view.render().signIn(first.user.email, 'A fictional password');
+  view.render();
+  t.mock.timers.tick(10_000);
+  assert.equal(view.render().mfaStatus, 'unavailable');
+  view.disconnect();
+  await view.render().signOut();
+  assert.equal(view.render().session, null);
+  assert.equal(view.items.has(view.key), false);
+  assert.deepEqual(view.revocations, []);
+  view.reconnect();
+  view.signIn(next);
+  assert.equal(view.render().mfaStatus, 'checking');
+  pending.resolve(noSecondFactor);
+  await tick();
+  assert.equal(view.render().session.user.id, next.user.id);
+  assert.equal(view.render().queryViewer, null);
+  replacement.resolve(noSecondFactor);
+  await tick();
+  assert.equal(view.render().queryViewer, next.user.id);
+});
 
 test('an initial SDK notification cannot replace the authoritative session read', async () => {
   for (const platform of ['web', 'ios', 'android']) {
@@ -956,6 +1039,89 @@ test('navigation away, a rejected password and password recovery retire the open
     await reopened.render().signIn('new@example.test', 'Fictional password');
     assert.equal(reopened.render().finishAuthTask('new-reader').path, null, exit);
   }
+});
+
+test('a corrected password resumes only the same web form’s safe task and consumes it once', async () => {
+  for (const [uri, destination] of [
+    ['/transaction/new?accountId=private', '/transaction/new'],
+    ['/account/new?transferSetup=private', '/account/new'],
+    ['/import?household=private', '/import'],
+    ['/budget?month=2027-04&account=private', { pathname: '/(tabs)/budget', params: { month: '2027-04' } }],
+    ['/transactions?review=1&account=private', { pathname: '/(tabs)/transactions', params: { review: '1' } }],
+  ]) {
+    const view = authProvider(uri, null);
+    view.render();
+    await tick();
+    openTaskSignIn(view);
+    const form = {};
+    await assert.rejects(view.render().signIn('reader@example.test', 'Incorrect password', false, form));
+    assert.equal(view.tabItems.has('mintea.web-sign-in-task'), false);
+    assert.doesNotMatch(JSON.stringify([...view.tabItems, ...view.items]), /reader@example|accountId|household=|private/);
+    view.setPasswordSession(knownSession('reader'));
+    await view.render().signIn('reader@example.test', 'Correct password', false, form);
+    const signedIn = view.render();
+    assert.deepEqual(flow.signedInDestination(null, signedIn.finishAuthTask('reader').path, true), destination, uri);
+    assert.equal(signedIn.finishAuthTask('reader').path, null);
+  }
+});
+
+test('a failed password’s web task cannot follow an email edit, different method, or replacement login', async () => {
+  for (const reason of ['email edit', 'Google', 'recovery', 'leave', 'reload', 'replacement']) {
+    const view = authProvider('/transaction/new?accountId=private', null);
+    view.render();
+    await tick();
+    const signInPath = openTaskSignIn(view);
+    const form = {};
+    await assert.rejects(view.render().signIn('reader@example.test', 'Incorrect password', false, form));
+    const auth = view.render();
+    if (reason === 'Google') {
+      await auth.signInWithProvider('google');
+      assert.equal(auth.authTask.peek(), null);
+    } else if (reason === 'recovery') {
+      await auth.requestPasswordReset('reader@example.test');
+    } else if (reason === 'leave') {
+      auth.authTask.leaveWebSignIn(new URL(`https://example.test${signInPath}`).searchParams.get('task'),
+        new URL('https://example.test/help'));
+    }
+    if (reason === 'reload') {
+      const reopened = authProvider(signInPath, null, null, { tabStored: view.tabItems });
+      reopened.render();
+      await tick();
+      reopened.setPasswordSession(knownSession('replacement'));
+      await reopened.render().signIn('reader@example.test', 'Correct password', false, {});
+      assert.equal(reopened.render().finishAuthTask('replacement').path, null);
+      continue;
+    }
+    if (reason === 'replacement') view.signIn(knownSession('replacement'));
+    else {
+      view.setPasswordSession(knownSession('replacement'));
+      await view.render().signIn(reason === 'email edit' ? 'other@example.test' : 'reader@example.test',
+        'Correct password', false, reason === 'email edit' ? {} : form);
+    }
+    assert.equal(view.render().finishAuthTask('replacement').path, null, reason);
+  }
+});
+
+test('an accepted password response cannot claim a retry task if its session was replaced while returning', async () => {
+  const started = Promise.withResolvers();
+  const complete = Promise.withResolvers();
+  const view = authProvider('/transaction/new', null, null, { afterPasswordSignIn: () => {
+    started.resolve();
+    return complete.promise;
+  } });
+  view.render();
+  await tick();
+  openTaskSignIn(view);
+  const form = {};
+  await assert.rejects(view.render().signIn('reader@example.test', 'Incorrect password', false, form));
+  view.setPasswordSession(knownSession('reader'));
+  const retry = view.render().signIn('reader@example.test', 'Correct password', false, form);
+  await started.promise;
+  // Use the same user on a different login to exercise the exact-token check.
+  view.signIn(knownSession('reader', 1, 'replacement-session'));
+  complete.resolve();
+  await retry;
+  assert.equal(view.render().finishAuthTask('reader').path, null);
 });
 
 test('a queued web OAuth launch is dropped when Back leaves sign-in', async () => {
@@ -1838,6 +2004,27 @@ function browserResetAttempt(name) {
   };
 }
 
+test('sign-out clears the previous reader’s link error while preserving a new sign-out prompt', async () => {
+  const first = knownSession('first');
+  const reset = browserResetAttempt('expired');
+  const view = authProvider(reset.path, first, null, { stored: [['mintea.auth-signed-in-reset', reset.record]] });
+  view.items.set(`${view.key}-code-verifier`, reset.verifier);
+  view.render();
+  await tick();
+  const current = view.render();
+  assert.equal(current.session.user.id, 'first');
+  assert.equal(current.authReturn?.outcome, 'failed');
+  assert.match(current.linkError, /expired/);
+
+  view.disconnect();
+  await current.authTask.endSession('switch-account', current.signOut);
+  const signedOut = view.render();
+  assert.equal(signedOut.session, null);
+  assert.equal(signedOut.authReturn, null);
+  assert.equal(signedOut.linkError, null);
+  assert.equal(signedOut.authTask.signInStatus(), 'switch-account');
+});
+
 for (const flowName of ['recovery', 'oauth']) {
   test(`a new tab can sign in while the ${flowName} code exchange is still pending`, async () => {
     const serial = boundaries.createAuthCommandQueue();
@@ -2492,26 +2679,33 @@ test('failed cold Apple returns distinguish account switches from ordinary sign-
   }
 });
 
-test('sign-out during a native exchange retires the result before it can open the account', async () => {
-  const exchange = Promise.withResolvers();
-  const view = authProvider('/', null, knownSession('stale-reader'), { ...ios, deferExchange: exchange.promise });
-  view.render();
-  await tick();
-  const auth = view.render();
-  const opened = auth.signInWithProvider('google', null, false);
-  await tick();
-  const [{ options }] = view.authorizations;
-  view.browserOpen.resolve({ type: 'success', url: `${options.redirectTo}&code=in-flight` });
-  await tick();
-  assert.equal(view.calls.length, 1);
-  const signedOut = auth.signOut();
-  await signedOut;
-  assert.equal(view.render().session, null);
-  exchange.resolve();
-  await opened;
-  assert.equal(view.render().session, null);
-  assert.equal(view.items.has(view.key), false);
-  assert.equal(view.render().authReturn, null);
+test('sign-out during a native exchange releases sign-in and retires the late result', async () => {
+  for (const options of [ios, android]) {
+    const exchange = Promise.withResolvers();
+    const view = authProvider('/', null, knownSession('stale-reader'), { ...options, deferExchange: exchange.promise });
+    view.render();
+    await tick();
+    const auth = view.render();
+    const opened = auth.signInWithProvider('google', null, false);
+    await tick();
+    const [authorization] = view.authorizations;
+    view.browserOpen.resolve({ type: 'success', url: `${authorization.options.redirectTo}&code=in-flight` });
+    await tick();
+    try {
+      assert.equal(view.calls.length, 1);
+      assert.equal(view.render().isLoading, true);
+      view.disconnect();
+      await auth.signOut();
+      assert.equal(view.render().session, null);
+      assert.equal(view.render().isLoading, false, options.platform);
+    } finally {
+      exchange.resolve();
+      await opened;
+    }
+    assert.equal(view.render().session, null);
+    assert.equal(view.items.has(view.key), false);
+    assert.equal(view.render().authReturn, null);
+  }
 });
 
 test('a canceled native provider exchange releases loading and password sign-in before the response', async () => {

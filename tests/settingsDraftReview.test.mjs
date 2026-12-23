@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 import * as commands from '../apps/mintea/lib/workspaceCommands.ts';
+import { destinationHref, tools } from '../apps/mintea/lib/appDestinations.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as drafts from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
@@ -221,13 +222,17 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   const slots = [];
   let hook;
   let saving = false;
+  let routeEffects;
   function useState(initial) {
     const n = hook++;
     if (!(n in slots)) slots[n] = initial;
     return [slots[n], (update) => { slots[n] = typeof update === 'function' ? update(slots[n]) : update; }];
   }
   const modules = {
-    react: { Fragment, useState, useEffect: empty, useId: () => 'results', useCallback: (fn) => fn, useRef: (current) => ({ current }) },
+    react: {
+      Fragment, useState, useEffect: (effect) => { routeEffects?.push(effect); },
+      useId: () => 'results', useCallback: (fn) => fn, useRef: (current) => ({ current }),
+    },
     'react-native': {
       Platform: { OS: 'web' }, useWindowDimensions: () => dimensions,
       Text: pass, ScrollView: ({ children }) => createElement('section', null, children), View: pass,
@@ -277,7 +282,12 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   Object.assign(dimensions, { width: 667, height: 375 });
   render();
   panels.access.revealSession(decision);
-  for (const [width, height, fontScale] of [[640, 260, 1], [667, 375, 1], [320, 530, 2], [1280, 260, 1]]) {
+  // At 320 × 530 the two-row section bar left only 229px for a 257px
+  // switch confirmation. The header must be able to move with the panel.
+  for (const [width, height, fontScale] of [
+    [320, 530, 1], [320, 568, 1], [360, 520, 1], [390, 650, 1.25],
+    [640, 260, 1], [667, 375, 1], [320, 530, 2], [1280, 260, 1],
+  ]) {
     Object.assign(dimensions, { width, height, fontScale });
     const page = render();
     assert.match(page, /<section>SettingsSearch settings.*Account controls<\/section>/, `${width} × ${height} at ${fontScale}`);
@@ -293,6 +303,27 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   Object.assign(dimensions, { width: 667, height: 375, fontScale: 1 });
   render();
   assert.deepEqual(scrolls, Array(2).fill({ block: 'nearest', inline: 'nearest' }));
+
+  const settingsLink = destinationHref(tools.find(({ route }) => route === 'settings'));
+  for (const [width, height, fontScale] of [[320, 530, 2], [1280, 740, 1]]) {
+    Object.assign(dimensions, { width, height, fontScale });
+    render();
+    buttons.get('Access').onPress();
+    render();
+    fields.get('Search settings').onChangeText('unrelated search');
+    assert.match(render(), /No settings found/);
+    if (typeof settingsLink !== 'string') Object.assign(params, settingsLink.params);
+    routeEffects = [];
+    render();
+    for (const effect of routeEffects) effect();
+    routeEffects = undefined;
+    render();
+    assert.equal(fields.get('Search settings').value, '');
+    assert.equal(buttons.get('Profile').accessibilityState.selected, true);
+    assert.equal(panels.profile.topic, null);
+    assert.equal(params.task, undefined);
+  }
+
   buttons.get('Profile').onPress();
   render();
   panels.profile.onNameDraft({ value: 'Personal draft', profile });

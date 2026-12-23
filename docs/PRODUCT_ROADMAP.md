@@ -1,6 +1,6 @@
 # Mintea product roadmap
 
-Updated December 22, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
+Updated December 23, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
 
 ## What a household should be able to do
 
@@ -12,20 +12,26 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 
 Before expanding a service, verify this sequence on a phone and a laptop.
 Use two unrelated fictional households and start one of them empty.
+The [shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23)
+cover two browser tabs, delayed links and a short screen. Repeat them after
+changes to sign-in, navigation or saved drafts.
 
 | Task | Development build | Release check |
 |---|---|---|
-| Leave or switch accounts | Profile offers **Switch account** and **Sign out**. Open Profile from the sidebar or **More**. Find both actions in Search or **Settings → Access**. | Cancel with a draft open. Then switch and try Back, a second tab, a cold start and an outdated web page. No earlier household data should appear. |
+| Leave or switch accounts | Open **Profile** from the sidebar or **More**. Choose **Switch account** or **Sign out** and check the email before confirming. Search and **Settings → Access** offer the same choices. | Cancel with a draft open. Try an offline bank action, then sign out. After switching, try Back, a second tab, a cold start and an outdated page. No earlier household data should appear. |
 | Recover a saved sign-in | Retry the connection or choose **Forget this sign-in** from the locked screen. | Interrupt a refresh, retry and forget during the retry. Release the old response, reload and check a new household. |
 | Protect a lost device | On a trusted device, choose **Settings → Access → Sign out other devices**. Other sessions lose renewal and may retain access until expiry. | Verify that the other login cannot renew. This login, tabs sharing it and unrelated accounts should still work. |
-| Find a task | Open Search from Overview on a phone or the sidebar on a laptop. The sign-out result opens the controls for review. | Search for “logout” at 320 pixels. Check both confirmation choices and the return focus after Cancel. |
+| Find a task | Open Search from Overview on a phone or the sidebar on a laptop. The sign-out result opens the controls for review. | Search for “log out of this phone” at 320 pixels with the keyboard open. Reach the result by arrow keys and verify that Cancel returns focus to the opener. |
+| Find the first bill or savings goal | Search for “track a bill”, “add a subscription” or “create a savings goal”. Each opens its own setup path. | Open the subscription shortcut during a bill edit. Finish or cancel that draft and verify the new form starts as a subscription. |
+| Find a missing account | An empty filtered list explains when **Hidden** or **Show zero balances** will reveal a saved account. | Hide the only account. Repeat with a zero opening balance and both filters. Verify the balance was never removed. |
+| Check the balance chart | A partial balance shows the available account coverage beside the figure. Recent activity groups a verified transfer under one heading with separate **From** and **To** links. | Use two currencies and incomplete balance history. Open each side of a transfer and verify a single unmatched entry stays visible. |
 | Customize Overview | Choose **Edit overview**. Hide a card or restore it under **Hidden cards**. The layout belongs to this account on this device. | Reopen the editor after saving, check the order, turn privacy on and switch users. |
 | Resume a task | Web sign-in can return to a blank account, transaction or import form, the requested budget month or the review queue. | Reload the same sign-in page, try a different tab, then cancel, switch accounts or use a reset link. No record identifiers or drafts should cross sessions. |
 | Start with a budget | Overview shows the current budget before the first account exists. **Skip for now** hides account setup until reopened or the view remounts. | Set the first limit, revisit Overview, add a manual account and check the first purchase against the plan. |
 | Check a sign-in email | **Settings → Access → Sign-in email** shows the current address. Builds with verified two-inbox confirmation can offer an address change for eligible email accounts. | Verify both link orders, sign-in with the new address, unchanged household, MFA and a switch during a pending request. Hosted activation remains gated. |
-| Get back in | A signed-in reader can choose password settings or switch accounts when a link no longer applies. An expired signup link offers a fresh confirmation email. Email users can request a reset from **Password and sign-in** or the sign-in screen. Native social providers are opt-in build choices. | Test recovery on the requesting device, expired links, a replacement session, MFA and a lost connection. |
+| Get back in | A signed-in reader can choose password settings or switch accounts when a link no longer applies. An expired signup link offers a fresh confirmation email. Email users can request a reset from **Password and sign-in** or the sign-in screen. Native social providers are opt-in build choices. | Open an older link after requesting a new one. Open the latest link twice. Check the requesting device, MFA, an account change and a lost connection. |
 | Choose a bank connection | Accounts, Settings and disconnect review distinguish repeated institution names. Owners see unique phone endings where available. Other matches have numbered labels. Search finds visible accounts across currencies without changing the net-worth currency. | Try two connections at one institution, matching account masks and a second reader. Verify the selected connection before removing it. |
-| Check a saved entry | Use **Record activity** in the account. Confirm the signed amount, date and account on a direct save. Returning to Activity offers the exact saved entry even if filters exclude it. | Use two accounts with the same name. Try a transfer, a refund and a session change during a save. |
+| Check a saved entry | Use **Record activity** in the account. Confirm the signed amount, date and account on a direct save. Activity links to the saved entry and eligible balances. **View moved transaction** opens the entry even when the original account filter excludes it. | Use two accounts with the same name. Try a transfer, a refund and a session change during a save. |
 | Review an invitation | Open **Family → Join a family**. Confirm the recipient and choose **Switch account** if needed. | Check a different email, cancel, then sign in as the recipient. Confirm that switching alone leaves membership unchanged. |
 | Find an amount | Choose **Find exact amount** after typing a value in Transactions. Include a sign for money in or out. | Compare the original receipt with its category totals in Reports and verify the correct account. |
 | Record money once | Add an account manually, choose a CSV or start a bank connection. Activity carries a single eligible account into a new transaction. Both forms guard against unconfirmed saves. | Lose a confirmation, retry the original save and verify a single account or transaction. |
@@ -37,9 +43,11 @@ Use two unrelated fictional households and start one of them empty.
 | Track a private request | Search for cancellation, negotiation or bill requests. Repeated requests on the same day show a time when the other labels match. | Close a fictional request without a provider outcome. The bill should stay scheduled. |
 | Check an interrupted save | **Check recording** verifies the original request. Only **Retry recording** in the open form resends the same details. [Recovery rules](roadmap/P1-smart-transactions.md#check-an-interrupted-save) | Lose the response after a commit. Confirm one purchase after reload. A second login for the same owner must not see the first login’s confirmation. |
 | Finish a budget copied early | After month-end, open **Budget → Options → Review last month’s limits → Review carry on existing limits**. Choose the limits to adjust and confirm. | Check a $100 base with $40 remaining. Repeat the review, change a source purchase and interrupt a save. The base and other categories should stay intact. |
+| Follow an overdue bill | Open the overdue payment from the daily forecast in Plan. Choose **Back to Cash flow** to return to that forecast. | Open the bill from both Upcoming and the daily forecast. Check the return destination and keyboard focus for each. |
 | Undo a bill status | **Review payment** opens the matching day with the payment expanded. Undo and return to Upcoming. | Mark paid and skip a one-time bill. Check that Undo restores it to the chosen window without adding a transaction. |
 | Find and fix a mistake | Search managed bills across lists. Reveal a newly created category group. Move eligible purchases between private manual accounts. Recover the most recent eligible removal in Activity for up to ten minutes, even after closing the confirmation. The review distinguishes accounts with matching names. | Check a different bill list, a filtered category tree and an ineligible shared transaction. Confirm totals after Undo. |
-| Take data with you | Import, export and archive keep Close within reach on phones. | Check keyboard focus, draft cancellation, filenames and the contents of the exported files. |
+| Divide a purchase | Switch between amounts and percentages. When a draft is unfinished or rounding would change a cent, review the parts before saving. | Try an incomplete split, a negative offset and a large purchase. Confirm the saved parts still add up to the exact total. |
+| Take data with you | Export distinguishes accounts with the same name in the picker and preview. Import, export and archive keep Close within reach on phones. | Select each of two matching names. Check the records in each CSV and that filenames omit account names. |
 
 ## What works in the development branch
 

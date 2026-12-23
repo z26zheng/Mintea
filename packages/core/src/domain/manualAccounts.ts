@@ -12,6 +12,12 @@ export function isManualAccountCurrency(currency: string): boolean {
   return TWO_DECIMAL_CURRENCIES.has(currency);
 }
 
+export function canReviewManualActivityBalance(account: AccountRow | undefined, viewerId: string | undefined): account is AccountRow {
+  return Boolean(account && account.owner_user_id === viewerId && account.is_manual && !account.plaid_item_id &&
+    !account.plaid_account_id && account.type !== 'real_estate' && Number.isSafeInteger(account.current_balance_cents) &&
+    isManualAccountCurrency(account.currency));
+}
+
 export function canConfirmManualAccountBalance(account: AccountRow, viewerId: string): boolean {
   return account.owner_user_id === viewerId && account.is_manual && account.type === 'depository' && account.is_asset &&
     !account.plaid_item_id && !account.plaid_account_id && !account.is_hidden && !account.deleted_at && !account.merged_into_account_id &&

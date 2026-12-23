@@ -48,6 +48,7 @@ import {
   type AuthIntent,
   type AuthTaskIntent,
   type NativeOAuthAttempt,
+  type WebPasswordOutcome,
 } from './authFlow';
 
 export type SignUpResult = { status: 'signed-in' } | { status: 'confirmation-required' };
@@ -102,7 +103,7 @@ type AuthState = {
   linkError: string | null;
   clearLinkError: () => void;
   cancelWebSignIn: () => void;
-  signIn: (email: string, password: string, reviewFamily?: boolean) => Promise<void>;
+  signIn: (email: string, password: string, reviewFamily?: boolean, webPasswordForm?: object) => Promise<void>;
   signUp: (email: string, password: string, invite?: string | null, reviewFamily?: boolean) => Promise<SignUpResult>;
   resendConfirmation: (email: string, invite?: string | null) => Promise<void>;
   providers: readonly SocialProvider[];
@@ -136,6 +137,7 @@ const NATIVE_OAUTH_KEY = `${authSessionKey}-native-oauth`;
 const NATIVE_VERIFIER_KEY = `${authSessionKey}-code-verifier`;
 const LINK_FAILED = authReturnFailureMessage(null);
 const RESTORE_WAIT_MS = 1_500;
+const ASSURANCE_WAIT_MS = 10_000;
 const PROVIDERS = socialProviders(
   Constants.executionEnvironment === 'storeClient' ? 'expo-go' : Platform.OS,
   Constants.expoConfig?.extra?.nativeSignIn,
@@ -475,19 +477,23 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     Platform.OS === 'web' && typeof window !== 'undefined' ? {
       location: initialWebLocation ?? window.location, storage: () => window.sessionStorage, newId: Crypto.randomUUID,
     } : undefined));
-  const runSignInCommand = useCallback(<T,>(command: () => Promise<T>, reviewFamily = false) => {
+  const runSignInCommand = useCallback(<T,>(command: (canClaimPasswordTask: boolean) => Promise<T>, reviewFamily = false,
+    passwordAttempt?: { form: object; outcome: WebPasswordOutcome }) => {
     if (Platform.OS === 'web') clearWebSignInRecovery();
     return runAuthCommand(async () => {
       clearWebOAuthAttempt();
       if (Platform.OS !== 'web') nativeReturns.cancel();
-      const cancel = Platform.OS === 'web' ? authTask.beginWebSignIn(window.location) : undefined;
+      const finishPassword = Platform.OS === 'web' && passwordAttempt && !reviewFamily
+        ? authTask.beginWebPasswordSignIn(window.location, passwordAttempt.form) : null;
+      const cancel = Platform.OS === 'web' && !finishPassword ? authTask.beginWebSignIn(window.location) : undefined;
       signingInForFamily.current = reviewFamily;
-      try { return await command(); }
+      try { return await command(Boolean(finishPassword)); }
       catch (error) {
         cancel?.();
-        if (cancel) void writeAuthTaskIntent(null);
+        if (cancel || finishPassword) void writeAuthTaskIntent(null);
         throw error;
       } finally {
+        if (finishPassword && passwordAttempt) finishPassword(passwordAttempt.outcome, window.location);
         signingInForFamily.current = false;
       }
     });
@@ -518,11 +524,22 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       return;
     }
     let active = true;
-    void readMfaStatus(() => client.auth.mfa.getAuthenticatorAssuranceLevel(token)).then((status) => {
-      if (active) setAssurance({ userId, token, status });
-    });
-    return () => { active = false; };
-  }, [client, mfaCheck, token, userId]);
+    const finish = (status: Awaited<ReturnType<typeof readMfaStatus>>) => {
+      if (!active) return;
+      active = false;
+      clearTimeout(timeout);
+      const current = boundary.snapshot();
+      if (current.scope === dataScope && current.session?.access_token === token) {
+        setAssurance({ userId, token, status });
+      }
+    };
+    const timeout = setTimeout(() => finish('unavailable'), ASSURANCE_WAIT_MS);
+    void readMfaStatus(() => client.auth.mfa.getAuthenticatorAssuranceLevel(token)).then(finish);
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+    };
+  }, [boundary, client, dataScope, mfaCheck, token, userId]);
 
   const recheckMfa = useCallback(() => {
     setAssurance(null);
@@ -785,6 +802,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         void writeAuthTaskIntent(null);
         setRecoveryScope(null);
         setAuthReturn(null);
+        setLinkError(null);
         setResumedInvite(null);
         setFamilySwitch(null);
         setPasswordResetDraft('');
@@ -1360,11 +1378,25 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       void writeAuthTaskIntent(null);
     },
 
-    signIn: (email, password, reviewFamily) => runSignInCommand(async () => {
-      await clearNativeOAuth();
-      const { error } = await client.auth.signInWithPassword({ email: normalizeEmail(email), password });
-      if (error) throw friendlyAuthError(error, 'Could not sign in. Try again.');
-    }, reviewFamily),
+    signIn: (email, password, reviewFamily, webPasswordForm) => {
+      const attempt: { form: object; outcome: WebPasswordOutcome } | undefined = webPasswordForm
+        ? { form: webPasswordForm, outcome: 'discard' } : undefined;
+      return runSignInCommand(async (canClaimPasswordTask) => {
+        await clearNativeOAuth();
+        const { data, error } = await client.auth.signInWithPassword({ email: normalizeEmail(email), password });
+        if (error) {
+          if (attempt && invalidCredentials(error)) attempt.outcome = 'retry';
+          throw friendlyAuthError(error, 'Could not sign in. Try again.');
+        }
+        if (attempt && canClaimPasswordTask && data.session) {
+          const { access_token: token } = data.session;
+          const stored = await sessionStorage.getItem(authSessionKey).catch(() => null);
+          if (token === storedAccessToken(stored) && token === boundary.snapshot().session?.access_token) {
+            attempt.outcome = 'accepted';
+          }
+        }
+      }, reviewFamily, attempt);
+    },
 
     signUp: (email, password, invite, reviewFamily) => runSignInCommand(async () => {
       await clearNativeOAuth();
@@ -1646,9 +1678,13 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+function invalidCredentials({ code, message }: { code?: string; message: string }) {
+  return code === 'invalid_credentials' || message.toLowerCase().includes('invalid login credentials');
+}
+
 function friendlyAuthError({ code, message }: { code?: string; message: string }, fallback: string): AuthActionError {
   const lower = message.toLowerCase();
-  if (code === 'invalid_credentials' || lower.includes('invalid login credentials')) {
+  if (invalidCredentials({ code, message })) {
     return new AuthActionError('That email and password combination is not right.');
   }
   if (code === 'email_not_confirmed' || lower.includes('email not confirmed')) {

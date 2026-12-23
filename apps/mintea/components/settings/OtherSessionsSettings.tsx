@@ -38,6 +38,7 @@ export function OtherSessionsSettings({ topic, onTopic, targetRef, disabled }: S
   const complete = reviewedScope === sessionScope && exit.isSuccess;
   const error = reviewedScope === sessionScope && exit.isError ? exit.error : null;
   const unavailable = disabled || !session || mfaStatus !== 'ready';
+  const email = session?.user.email?.trim();
 
   function confirm() {
     if (unavailable || !focused || !expanded || submitting.current || complete) return;
@@ -53,7 +54,7 @@ export function OtherSessionsSettings({ topic, onTopic, targetRef, disabled }: S
         expanded={expanded} disabled={disabled || exit.isPending} onToggle={() => onTopic(expanded ? null : topicKey)}>
         {(close) => (
           <>
-            {session?.user.email ? <Text selectable className={body}>{session.user.email}</Text> : null}
+            {session ? <Text selectable={Boolean(email)} className={body}>{email || 'Current Mintea account'}</Text> : null}
             <Text className={body}>This sign-in and any tabs that share it stay active. Other devices may still open Mintea until their current access expires.</Text>
             {error ? <ErrorNotice message={error instanceof AuthActionError ? error.message
               : 'Couldn’t confirm that other devices signed out. Try again.'} /> : null}

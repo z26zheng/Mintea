@@ -38,7 +38,10 @@ function VerificationSession() {
     return (
       <AuthFrame title="Checking your sign-in" glyph="lock-closed-outline">
         <Loading />
-        <AuthenticatorHelp />
+        <AuthenticatorHelp disabled={cancelling} />
+        {!isLoading && session ? (
+          <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} disabled={false} {...cancellation} />
+        ) : null}
       </AuthFrame>
     );
   }

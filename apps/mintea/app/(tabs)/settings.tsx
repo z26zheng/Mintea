@@ -69,8 +69,11 @@ function SettingsWorkspace() {
   const layoutHeight = useSettingsHeight(height) / fontScale;
   const wide = width / fontScale >= 1060 && layoutHeight >= 510;
   const compact = !wide && layoutHeight < 510 && width / fontScale >= 520;
-  const scrollHeader = layoutHeight < (compact ? 400 : 510);
   const wrapSections = !wide && width / fontScale < 360;
+  // Reserve space for a multi-line confirmation and both actions above
+  // the phone tabs. At 320px the section buttons need a second row.
+  const headerThreshold = wide ? 510 : compact ? 400 : wrapSections ? 620 : 560;
+  const scrollHeader = layoutHeight < headerThreshold;
   const current = resolveSettingsSection(section);
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   const [query, setQuery] = useState('');

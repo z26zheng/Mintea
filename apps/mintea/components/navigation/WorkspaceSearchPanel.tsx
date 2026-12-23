@@ -1,12 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps,
+  AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { SceneModal } from '../SceneModal';
 import { useTheme } from '../../lib/theme';
+import { useWebVisualViewport } from '../../lib/useWebVisualViewport';
 import { moveWorkspaceResult, searchWorkspaceCommands, submittedSearchResult, type WorkspaceCommand } from '../../lib/workspaceCommands';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
@@ -20,8 +21,10 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
 }) {
   const { colors } = useTheme();
   const { width, height, fontScale } = useWindowDimensions();
-  const desktop = Platform.OS === 'web' && width >= 640;
   const isWeb = Platform.OS === 'web';
+  const bounds = useWebVisualViewport(isWeb && visible);
+  const desktop = isWeb && (bounds?.width ?? width) >= 640;
+  const visibleHeight = bounds?.height ?? height;
   const field = useRef<TextInput>(null);
   const list = useRef<ScrollView>(null);
   const id = useId();
@@ -29,7 +32,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   const [active, setActive] = useState(0);
   const [panelHeight, setPanelHeight] = useState(0);
   const scale = Math.max(1, fontScale);
-  const shortWindow = height / scale < 400;
+  const shortWindow = visibleHeight / scale < 400;
   // Native landscape can lose more space when the keyboard opens. Measure
   // the panel so the input can keep focus while its header compacts.
   const compact = shortWindow || (panelHeight > 0 && panelHeight / scale < 320);
@@ -76,15 +79,21 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
 
   return (
     <SceneModal transparent visible={visible} animationType="none" statusBarTranslucent navigationBarTranslucent
-      onShow={() => { if (!isWeb) field.current?.focus(); }} onRequestClose={requestClose} onDismiss={dismissed}
+      onShow={() => {
+        const input = field.current;
+        if (isWeb || !input) return;
+        // Leave room for Quick access on compact screens until the reader chooses to type.
+        if (compact) AccessibilityInfo.sendAccessibilityEvent(input, 'focus');
+        else input.focus();
+      }} onRequestClose={requestClose} onDismiss={dismissed}
       {...(isWeb ? { 'aria-labelledby': `${id}-title` } : { accessibilityLabel: 'Search Mintea' })}>
-      <SafeAreaView className="flex-1 bg-ink-950/50" edges={['top', 'bottom', 'left', 'right']}>
+      <SafeAreaView className="flex-1 bg-ink-950/50" style={bounds} edges={['top', 'bottom', 'left', 'right']}>
         {isWeb ? (
           <View className="absolute inset-0" aria-hidden {...{ onClick: close }} />
         ) : <Pressable className="absolute inset-0" accessible={false} importantForAccessibility="no" onPress={close} />}
         <KeyboardAvoidingView pointerEvents="box-none" behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           className={`min-h-0 flex-1 px-3 ${desktop ? 'items-center' : 'justify-end py-2'}`}
-          style={desktop ? { paddingTop: shortWindow ? 8 : Math.min(92, height * 0.12), paddingBottom: shortWindow ? 8 : 16 } : undefined}>
+          style={desktop ? { paddingTop: shortWindow ? 8 : Math.min(92, visibleHeight * 0.12), paddingBottom: shortWindow ? 8 : 16 } : undefined}>
           <View accessibilityViewIsModal onLayout={(event) => setPanelHeight(event.nativeEvent.layout.height)}
             className={`min-h-0 w-full max-w-[580px] flex-1 overflow-hidden rounded-[24px] border border-ink-200 bg-white shadow-xl dark:border-ink-700 dark:bg-ink-900 ${desktop ? 'max-h-[496px]' : 'self-center'}`}>
             <View className={`shrink-0 border-b border-ink-100 pt-2 dark:border-ink-800 ${compact ? 'pb-2 pl-2 pr-14' : 'gap-2 px-4 pb-3'}`}>
@@ -127,8 +136,9 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                 </Pressable>
               </View>
             </View>
+            {/* Web's on-drag mode would also blur the input on scrollTo. */}
             <ScrollView ref={list} className="min-h-0 flex-1" contentContainerClassName={`gap-1 px-2 sm:px-3 ${compact ? 'py-1' : 'py-3'}`}
-              keyboardShouldPersistTaps="always" keyboardDismissMode="on-drag">
+              keyboardShouldPersistTaps="always" keyboardDismissMode={isWeb ? 'none' : 'on-drag'}>
               <Text accessibilityLiveRegion="polite" aria-live="polite"
                 className="px-3 pb-1 text-xs font-semibold text-ink-600 dark:text-ink-300">
                 {results.length === 0 ? 'No matching pages or tasks' : query.trim()

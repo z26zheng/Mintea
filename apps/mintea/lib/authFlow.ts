@@ -273,6 +273,7 @@ type WebSignIn = {
   storage: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
   newId: () => string;
 };
+export type WebPasswordOutcome = 'accepted' | 'retry' | 'discard';
 const WEB_SIGN_IN_KEY = 'mintea.web-sign-in-task';
 const webEntryId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -291,6 +292,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
   let pending: { task: AuthTaskDestination; expiresAt: number } | null = null;
   let entryId: string | null = null;
   let needsClaim = false;
+  let passwordRetryForm: object | null = null;
   let receivedNativeDestination = false;
   // Session changes can unmount Settings before its signOut promise settles.
   // Keep the chosen sign-in prompt in this tab only, never the prior identity.
@@ -300,6 +302,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
     pending = { task, expiresAt: now() + AUTH_INTENT_TTL_MS };
     entryId = null;
     needsClaim = Boolean(web && typeof task !== 'string');
+    passwordRetryForm = null;
   }
 
   // A protected tab's navigator may not have mounted when its layout
@@ -335,6 +338,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
     if (pending && typeof pending.task !== 'string') pending = null;
     entryId = null;
     needsClaim = false;
+    passwordRetryForm = null;
   }
 
   function abandon() {
@@ -393,11 +397,30 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
       return entryId;
     },
     beginWebSignIn(location: WebLocation) {
-      if (entryId ? entryId !== signInEntry(location) : needsClaim) discardPublicTask();
+      if (passwordRetryForm || (entryId ? entryId !== signInEntry(location) : needsClaim)) discardPublicTask();
       clearSignInEntry();
       needsClaim = false;
       const attempt = pending;
       return () => discardPublicTask(attempt);
+    },
+    beginWebPasswordSignIn(location: WebLocation, form: object) {
+      if (passwordRetryForm && passwordRetryForm !== form) discardPublicTask();
+      const id = signInEntry(location);
+      if (!id || id !== entryId || !pending || typeof pending.task === 'string') return null;
+      const attempt = pending;
+      clearSignInEntry();
+      // Only the local password response can claim this task. A login
+      // arriving from another tab must not be able to take it while we wait.
+      needsClaim = true;
+      return (outcome: WebPasswordOutcome, current: WebLocation) => {
+        if (pending !== attempt) return;
+        if (id !== signInEntry(current) || attempt.expiresAt <= now()) discardPublicTask(attempt);
+        else if (outcome === 'retry' && !userId) passwordRetryForm = form;
+        else if (outcome === 'accepted' && userId) {
+          needsClaim = false;
+          passwordRetryForm = null;
+        } else discardPublicTask(attempt);
+      };
     },
     leaveWebSignIn(id: string, location: WebLocation) {
       if (!userId && entryId === id && entryId !== signInEntry(location)) discardPublicTask();

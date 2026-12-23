@@ -207,7 +207,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '../../lib/auth': { useAuth: () => ({ client: {}, sessionScope: bank.reader ?? reader, session: { user: { id: 'reader' } } }) },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, revision: 3, monitor: { getSnapshot: () => editAccess } }) },
     '../../lib/editedActivityOutcome': {
-      deliverEditedActivity: (_cache, token, scope, entry, result) => editDeliveries.push({ token, scope, entry, result }),
+      deliverEditedActivity: (_cache, token, scope, entry, result, sourceAccountId) => editDeliveries.push({ token, scope, entry, result, sourceAccountId }),
       updateEditedActivityRemoval: (_cache, scope, id, change) => editRemovals.push({ scope, id, change }),
     },
     '../../lib/accountDisambiguation': accountDisambiguation,
@@ -1011,6 +1011,25 @@ test('a manual move shows the reviewed source and destination and reopens the sa
   assert.equal(saved('LedgerActionDialog'), undefined);
   assert.ok(saved('Text', ({ children }) => String(children).startsWith('Wallet')));
   assert.ok(saved('Text', ({ children }) => children === 'Transaction moved.'));
+});
+
+test('the editor delivers a confirmed move to its Activity origin only under the current access revision', async () => {
+  for (const revoke of [false, true]) {
+    const screen = transactionScreen({ moveTarget: true, activityEdit: 'activity-origin', record: { household_id: 'home' } });
+    reviewMove(screen)('Button', 'Move transaction').onPress();
+    assert.deepEqual(screen.editDeliveries, []);
+    if (revoke) screen.setEditAccess({ revision: 4 });
+    await screen.finishAction();
+    if (revoke) assert.deepEqual(screen.editDeliveries, []);
+    else {
+      const [receipt] = screen.editDeliveries;
+      assert.equal(receipt.token, 'activity-origin');
+      assert.equal(receipt.result, 'moved');
+      assert.equal(receipt.sourceAccountId, 'checking');
+      assert.equal(receipt.entry.id, 'transaction');
+      assert.equal(receipt.entry.account_id, 'wallet');
+    }
+  }
 });
 
 test('move and removal confirmations identify the exact entry before any change', () => {

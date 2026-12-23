@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   approvePlaidActivityReview, fetchPlaidActivityReviews, formatFullDate, profileQuery, restorePlaidActivityAllocations,
   reportingTimestampFormatter, syncIssueNotice, syncPlaidItem, type PlaidActivityReview,
@@ -16,6 +16,7 @@ import { SettingsHeading } from './SettingsLinks';
 const body = 'text-sm leading-5 text-ink-600 dark:text-ink-400';
 const title = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 const REVIEW_BATCH = 50;
+const offlineReview = new Error('Connect to the internet to continue this bank review.');
 
 type FocusRequest = { id: string; priorState: PlaidActivityReview['state'] };
 
@@ -62,8 +63,11 @@ function ReviewCard({ review, detected, request, changed, fallback }: {
   const isRemoval = review.kind === 'transfer_removal';
   const mutation = useMutation({
     mutationKey: ['settings', 'bank-activity-review'],
+    networkMode: 'always',
+    retry: false,
     mutationFn: async (action: BankReviewAction) => {
       setNotice(null);
+      if (!onlineManager.isOnline()) throw offlineReview;
       if (action === 'sync' && review.item_id) {
         const result = await syncPlaidItem(client, review.item_id, { transactionsOnly: true });
         if (result.activityReviewsRequired) return 'The bank update changed or another correction needs review.';
@@ -77,7 +81,9 @@ function ReviewCard({ review, detected, request, changed, fallback }: {
       setNotice(message);
       if (!message) changed({ id: review.id, priorState: review.state }, action === 'sync');
     },
-    onSettled: () => cache.invalidateQueries(),
+    onSettled: (_, error) => {
+      if (error !== offlineReview) return cache.invalidateQueries();
+    },
   });
 
   return (

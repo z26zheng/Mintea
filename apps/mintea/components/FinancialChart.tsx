@@ -47,14 +47,14 @@ function OverviewPlotMarks({ children, takeTransition }: { children: ReactNode; 
   return <Animated.View pointerEvents="none" style={{ opacity }}>{children}</Animated.View>;
 }
 
-export function balancePointStatus(point: FinancialChartPoint, carriedLabel?: string) {
+export function balancePointStatus(point: FinancialChartPoint, carriedLabel?: string, includeCoverage = true) {
   const coverage = point.coverage;
   if (!coverage) return null;
   const status = !coverage.recordedAccounts
     ? carriedLabel ?? (coverage.lastRecordedDate ? `Carried from ${formatFullDate(coverage.lastRecordedDate)}` : 'Carried forward')
     : coverage.recordedAccounts < coverage.coveredAccounts
       ? `${coverage.recordedAccounts} of ${coverage.coveredAccounts} balances updated` : 'Recorded';
-  return coverage.coveredAccounts < coverage.eligibleAccounts
+  return includeCoverage && coverage.coveredAccounts < coverage.eligibleAccounts
     ? `${status} · ${coverage.coveredAccounts} of ${coverage.eligibleAccounts} accounts represented` : status;
 }
 
@@ -357,6 +357,9 @@ export function FinancialChart({
   const headlineTitle = featured
     ? active ? pointDate(active) : includeZero ? 'Period total' : 'Closing balance'
     : active ? describePoint(active) : headlineLabel;
+  const headlineCoverage = featured && !includeZero ? (active ?? series.at(-1))?.coverage : undefined;
+  const coverageLabel = headlineCoverage && headlineCoverage.coveredAccounts < headlineCoverage.eligibleAccounts
+    ? `${headlineCoverage.coveredAccounts} of ${headlineCoverage.eligibleAccounts} accounts` : null;
   const story = formatMoney(displayedValue, { currency });
   const headlineCharacters = useMemo(() => {
     if (!featured) return 0;
@@ -567,7 +570,7 @@ export function FinancialChart({
       <View className={compact ? "px-4" : "px-4 pb-1"}>
         {headlineLabel ? (
           <Text className={`text-sm text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''}`}>
-            {headlineTitle}
+            {coverageLabel ? `${headlineTitle} · ${coverageLabel}` : headlineTitle}
           </Text>
         ) : null}
         {/* Native automatic fitting can reduce a full-width headline to a dot
@@ -575,7 +578,7 @@ export function FinancialChart({
             Compute a readable size once, then let large text wrap naturally. */}
         <Text
           numberOfLines={Platform.OS === 'web' && !wrap ? 1 : undefined}
-          accessibilityLabel={featured && !active ? `${headlineLabel}, ${story}` : story}
+          accessibilityLabel={featured && !active ? [headlineLabel, coverageLabel, story].filter(Boolean).join(', ') : story}
           className="max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere]"
           style={{
             color: displayedValue < 0 && !featured ? colors.negative : colors.text,
@@ -741,7 +744,7 @@ export function FinancialChart({
           {featured && active?.coverage ? (
             // Keep wrapping point details below the hit area so the plot
             // stays put while the pointer or a finger moves across it.
-            <Text className="mt-1 px-4 text-sm font-medium leading-5 text-ink-600 dark:text-ink-300">{balancePointStatus(active)}</Text>
+            <Text className="mt-1 px-4 text-sm font-medium leading-5 text-ink-600 dark:text-ink-300">{balancePointStatus(active, undefined, !coverageLabel)}</Text>
           ) : null}
           <View className={`${inlineLegend ? 'mt-1 flex-row flex-wrap items-center gap-x-2' : 'mt-2'} px-4 ${showStats ? 'justify-between' : 'justify-end'}`}>
             {showStats ? <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-1">

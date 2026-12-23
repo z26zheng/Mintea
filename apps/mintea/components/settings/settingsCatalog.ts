@@ -17,7 +17,11 @@ export const settingsTopics = {
   name: { label: 'Display name', detail: 'Your Family can see your name and sign-in email.', section: 'profile', icon: 'person-outline', keywords: 'edit profile identity change remove clear' },
   timezone: { label: 'Reporting time zone', detail: 'Set the reporting day for your household.', section: 'profile', icon: 'time-outline', keywords: 'timezone calendar day city location' },
   appearance: { label: 'Appearance', detail: 'Choose a theme for this device.', section: 'profile', icon: 'contrast-outline', keywords: 'theme dark light mode system display' },
-  session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline', keywords: 'logout log off signout logoff change accounts user users different profile session end' },
+  session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline',
+    keywords: 'logout log off signout logoff change accounts user users different profile session end',
+    exactAliases: ['sign out here', 'log out here', 'sign out on this device', 'log out on this device',
+      'sign out of this device', 'log out of this device', 'sign out of this browser', 'log out of this browser',
+      'sign out of mintea', 'switch to another account'] },
   'other-sessions': { label: 'Sign out other devices', detail: 'Keep this sign-in and end your other Mintea sessions.', section: 'access', icon: 'shield-checkmark-outline', keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote' },
   connect: { label: 'Connect a bank', detail: 'Link through Plaid.', section: 'banks', icon: 'add-circle-outline', keywords: 'add link plaid institution account different phone' },
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
@@ -30,6 +34,7 @@ export const settingsTopics = {
   section: SettingsSection;
   icon: ComponentProps<typeof Ionicons>['name'];
   keywords: string;
+  exactAliases?: readonly string[];
   nativeOnly?: boolean;
 }>;
 
@@ -80,6 +85,7 @@ export type SettingsResult = {
   section: SettingsSection;
   keywords: string;
   icon: SettingsDestination['icon'];
+  exactAliases?: readonly string[];
   nativeOnly?: boolean;
 } & ({ topic: SettingsTopic } | { path: Href });
 
@@ -120,6 +126,7 @@ export function searchSettings(query: string, native: boolean, drafts?: Settings
   const words = text.split(' ');
   return searchIndex.flatMap((entry) => {
     if (entry.nativeOnly && !native) return [];
+    if (entry.exactAliases?.includes(text)) return [{ entry, rank: 1 }];
     const title = normalize(entry.label);
     const titleWords = title.split(' ');
     const matches = (terms: string[]) => words.every((word) => terms.some((term) => term.startsWith(word)));

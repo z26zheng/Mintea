@@ -17,7 +17,7 @@ const secondDelivery = '593384e6-c673-41f7-b387-3f1d57cf64cc';
 const reader = { userId: 'user', sessionId: '446ec9aa-de97-4fa3-b15d-558bc1292d96' };
 const deviceId = '0410a6ba-4dd2-4479-8330-365d7cee0cd3';
 
-function loadProvider(t) {
+function loadProvider(t, { connection = { online: true }, signedOut = false, pushEnrollment } = {}) {
   const routes = [];
   const dismissals = [];
   let segments = ['(tabs)', 'dashboard'];
@@ -30,7 +30,6 @@ function loadProvider(t) {
   const timers = new Map();
   let cursor = 0;
   let receive;
-  let online = true;
   const unlocked = { userId: reader.userId, preference: 'on', locked: false, privacyReady: true, appState: 'active' };
   let lock = unlocked;
   const getLockSnapshot = () => lock;
@@ -71,7 +70,7 @@ function loadProvider(t) {
       useSyncExternalStore: (_, getSnapshot) => getSnapshot(),
     },
     'react/jsx-runtime': { jsx: () => null },
-    '@tanstack/react-query': { onlineManager: { isOnline: () => online, subscribe: () => () => {} } },
+    '@tanstack/react-query': { onlineManager: { isOnline: () => connection.online, subscribe: () => () => {} } },
     'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
     'expo-router': {
       usePathname: () => '/' + segments.at(-1), useSegments: () => segments,
@@ -89,7 +88,8 @@ function loadProvider(t) {
       clearLastNotificationResponse() {},
     },
     './auth': { useAuth: () => ({
-      client, session: { user: { id: reader.userId }, access_token: 'token' }, mfaStatus: 'ready', queryViewer: reader.userId,
+      client, session: signedOut ? null : { user: { id: reader.userId }, access_token: 'token' },
+      mfaStatus: 'ready', queryViewer: signedOut ? null : reader.userId,
     }) },
     './accountAccessBoundary': { useAccountAccess: () => ({ ...accessState, managed: true, monitor }) },
     './deviceLock': { useDeviceLock: () => ({ ...lock, getSnapshot: getLockSnapshot }) },
@@ -98,7 +98,7 @@ function loadProvider(t) {
     './nativeTabIntent': { nativeTabHandoff: handoff },
     './pushEnrollment.native': {
       pushProjectId: 'test', withPushTimeout: (work) => work(),
-      pushEnrollment: { getSnapshot: () => enrollment, reconcile: async () => {} },
+      pushEnrollment: pushEnrollment ?? { getSnapshot: () => enrollment, reconcile: async () => {} },
     },
   };
   const exports = {};
@@ -116,7 +116,7 @@ function loadProvider(t) {
     tap(deliveryId) {
       receive({ actionIdentifier: 'default', notification: { request: { content: { data: { deliveryId } } } } });
     },
-    setOnline(value) { online = value; },
+    setOnline(value) { connection.online = value; },
     runRetryTimer() {
       const retry = [...timers].find(([, delay]) => delay === 1_000)?.[0];
       if (!retry) return false;
@@ -126,6 +126,57 @@ function loadProvider(t) {
     },
     setLocked(locked) { lock = { ...unlocked, locked }; },
   };
+}
+
+for (const reconnectBeforeFailure of [false, true]) {
+  test(`foreground reconnect retries old push removal ${reconnectBeforeFailure ? 'while the offline request is pending' : 'after an offline failure'}`, async (t) => {
+    const connection = { online: false };
+    const binding = { ...reader, id: deviceId, proof: 'a'.repeat(64), phase: 'active' };
+    let stored = binding;
+    const firstAttempt = Promise.withResolvers();
+    const offlineResponse = Promise.withResolvers();
+    const revoked = [];
+    let started = false;
+    const pushEnrollment = nativePushState.createPushEnrollment({
+      load: async () => stored,
+      save: async (next) => { stored = next; },
+      identifiers: () => assert.fail('Sign-out must not enroll a new device'),
+      requestPermission: () => assert.fail('Sign-out must not prompt for permission'),
+      getToken: () => assert.fail('Sign-out must not fetch a device token'),
+      async revokeRemote(pending) {
+        if (!started) {
+          started = true;
+          firstAttempt.resolve();
+          await offlineResponse.promise;
+          throw new Error('Offline request failed');
+        }
+        if (!connection.online) throw new Error('Offline');
+        revoked.push(pending);
+      },
+    });
+    const signingOut = pushEnrollment.revoke();
+    await firstAttempt.promise;
+    const provider = loadProvider(t, { connection, signedOut: true, pushEnrollment });
+    provider.render();
+    assert.equal(stored.phase, 'revoking');
+
+    if (!reconnectBeforeFailure) {
+      offlineResponse.resolve();
+      assert.equal(await signingOut, false);
+    }
+    provider.setOnline(true);
+    provider.render();
+    await new Promise((resolve) => setImmediate(resolve));
+    if (reconnectBeforeFailure) {
+      offlineResponse.resolve();
+      assert.equal(await signingOut, false);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    assert.deepEqual(revoked, [{ ...binding, phase: 'revoking' }]);
+    assert.equal(stored, null);
+    assert.deepEqual(provider.routes, []);
+  });
 }
 
 async function startLookup(provider) {

@@ -22,6 +22,8 @@ import { SettingsDisclosure, SettingsHeading, type SettingsPanelProps } from './
 import { settingsTopics } from './settingsCatalog';
 import { sameSettingsConnection, type BankPhoneDraft, type SettingsDrafts } from './settingsDrafts';
 
+const offlineDisconnect = new Error('Connect to the internet before disconnecting your bank.');
+
 function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef }: {
   expanded: boolean;
   onToggle: () => void;
@@ -72,8 +74,11 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   });
   const mutation = useMutation({
     mutationKey: ['settings'],
+    networkMode: 'always',
+    retry: false,
     mutationFn: async (type: PlaidDisconnectMode) => {
       if (!owner) throw new Error('Only the connection owner can make this change.');
+      if (!onlineManager.isOnline()) throw offlineDisconnect;
       return disconnectPlaidItem(client, item.id, type);
     },
     onSuccess: async (result) => {
@@ -86,7 +91,9 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
       onPhoneDraft();
       await queries.invalidateQueries();
     },
-    onError: () => queries.invalidateQueries({ queryKey: ['plaid-disconnect-progress'] }),
+    onError: (error) => {
+      if (error !== offlineDisconnect) return queries.invalidateQueries({ queryKey: ['plaid-disconnect-progress'] });
+    },
   });
   const close = () => { mutation.reset(); phoneEdit.reset(); setAction(null); };
   const date = item.last_balance_refreshed_at && new Date(item.last_balance_refreshed_at);

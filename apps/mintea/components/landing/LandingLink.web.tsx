@@ -9,5 +9,6 @@ function Anchor({ onPress: _onPress, ...props }: AnchorProps & { onPress?: unkno
 }
 
 export function LandingLink({ href, ...props }: Omit<AnchorProps, 'href'> & { href: Href }) {
-  return <Link href={href} push asChild><Anchor {...props} /></Link>;
+  const path = typeof href === 'string' ? href.split('?')[0] : href.pathname;
+  return <Link href={href} push asChild><Anchor {...props} data-landing-preview={path === '/preview' ? '' : undefined} /></Link>;
 }

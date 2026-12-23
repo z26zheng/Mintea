@@ -82,6 +82,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const accountCatalog = { isSuccess: true, data: [{ id: accountId, name: 'Checking', visibility: 'family', household_id: 'household', currency: 'USD' }],
     refetch: async () => { reads.push('accounts'); } };
   const merchantCatalog = { isSuccess: true, data: [] };
+  const details = new Map();
   const page = { isSuccess: true, hasNextPage: false, refetch: async () => { reads.push('page'); },
     fetchNextPage: async () => { reads.push('next page'); },
     data: { pages: [{ transactions: [transaction], merchants: [], tagIdsByTransaction: {} }] } };
@@ -141,7 +142,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
       onlineManager: { isOnline: () => online },
       useQuery: ({ queryKey }) => ['recorded-activity-outcome', 'edited-activity-outcome'].includes(queryKey[0]) ? { data: cache.getQueryData(queryKey) } : ({
         accounts: accountCatalog, profile, merchants: merchantCatalog,
-      })[queryKey[0]] ?? { isSuccess: true, data: [] },
+      })[queryKey[0]] ?? (queryKey[0] === 'activity-confirmation' ? details.get(queryKey[1]) : null) ?? { isSuccess: true, data: [] },
       useInfiniteQuery: (options) => { queryKey = options.queryKey; queryEnabled = options.enabled !== false; return page; },
       useQueryClient: () => cache,
       useMutation: (callbacks) => ({ mutate: (variables) => {
@@ -209,14 +210,19 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     setViewer(id, household_id) { profile.data = viewer = { ...viewer, id, household_id }; },
     changeSession() { sessionScope = {}; },
     setFocused(value) { focused = value; },
-    deliverRecording(token, id) {
+    setDetail(entry, dataUpdatedAt = Date.now()) {
+      const detail = { data: entry, isSuccess: true, isFetchedAfterMount: true, dataUpdatedAt };
+      details.set(entry.id, detail);
+      return detail;
+    },
+    deliverRecording(token, id, destinationAccountId) {
       return recordingOutcome.deliverRecordedActivity(cache, token,
         { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope },
-        { id, accountId, isTransfer: false });
+        { id, accountId, ...(destinationAccountId ? { destinationAccountId } : {}) });
     },
-    deliverEdit(token, entry, result = 'updated') {
+    deliverEdit(token, entry, result = 'updated', sourceAccountId) {
       editOutcome.deliverEditedActivity(cache, token,
-        { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope }, entry, result);
+        { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope }, entry, result, sourceAccountId);
     },
     changeEditRemoval(id, kind, requestId) {
       editOutcome.updateEditedActivityRemoval(cache,
@@ -759,8 +765,11 @@ test('Activity displays a saved entry outside the review search without resettin
   assert.equal(screen.deliverRecording('other-origin', 'other-transaction'), false);
   assert.equal(screen.deliverRecording(activityReturn, 'saved-transaction'), true);
   assert.equal(screen.deliverRecording(activityReturn, 'other-transaction'), false);
+  screen.page.dataUpdatedAt = Date.now();
+  screen.setDetail({ ...transaction, id: 'saved-transaction', account_id: accountId, household_id: 'household', is_hidden: false });
   screen.render();
-  const banner = screen.find(({ props }) => props.role === 'status' && props.children === 'Transaction recorded');
+  const banner = screen.find(({ props }) => props.role === 'status' &&
+    props.children === 'Transaction recorded. Your current Activity filters don’t show it.');
   assert.equal(banner.props.accessibilityLiveRegion, 'polite');
   const opener = {};
   screen.action('View transaction').props.onPress({ currentTarget: opener });
@@ -772,6 +781,103 @@ test('Activity displays a saved entry outside the review search without resettin
   screen.action('Dismiss confirmation').props.onPress();
   screen.render();
   assert.equal(screen.action('View transaction'), undefined);
+});
+
+test('manual recordings explain the unchanged balance and open the verified account without resetting filters', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = activityScreen({ params: { accountId, review: '1' }, platform });
+    Object.assign(screen.accountCatalog.data[0], {
+      owner_user_id: 'reader', visibility: 'private', is_manual: true, type: 'depository', current_balance_cents: 2500,
+    });
+    screen.render();
+    const filters = screen.filters();
+    screen.action('Add transaction').props.onPress({ currentTarget: {} });
+    const { activityReturn } = screen.opened[0].params;
+    assert.equal(screen.deliverRecording(activityReturn, 'saved-expense'), true);
+    screen.render();
+    assert.ok(screen.find(({ props }) => props.children === 'This entry leaves your balance unchanged.'));
+    const review = screen.action('Review balance for Checking');
+    const opener = {};
+    review.props.onPress({ currentTarget: opener });
+    assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id: accountId } });
+    assert.equal(screen.openDetails.at(-1).opener, opener);
+    assert.deepEqual(screen.filters(), filters);
+
+    screen.accountCatalog.data[0].is_hidden = true;
+    screen.render();
+    assert.equal(screen.action('Review balance for Checking'), undefined);
+    review.props.onPress({ currentTarget: {} });
+    assert.equal(screen.opened.length, 2);
+  }
+});
+
+test('manual transfer balance shortcuts follow the exact source and destination', () => {
+  const screen = activityScreen({ platform: 'android' });
+  const source = Object.assign(screen.accountCatalog.data[0], {
+    owner_user_id: 'reader', visibility: 'private', is_manual: true, type: 'depository', current_balance_cents: 2500,
+  });
+  screen.accountCatalog.data.push({ ...source, id: 'savings', name: 'Savings' });
+  screen.render();
+  screen.action('Add transaction').props.onPress({ currentTarget: {} });
+  screen.deliverRecording(screen.opened[0].params.activityReturn, 'transfer', 'savings');
+  screen.render();
+  assert.ok(screen.action('View transfer'));
+  assert.ok(screen.find(({ props }) => props.children === 'No money moved in Mintea. The account balances stay as they were.'));
+  screen.action('Review balance for Savings').props.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id: 'savings' } });
+  screen.action('Review balance for Checking').props.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id: accountId } });
+});
+
+test('a purchase moved to another account remains reachable from its original Activity filter', () => {
+  const screen = activityScreen({ params: { accountId }, platform: 'ios' });
+  const destination = { ...screen.accountCatalog.data[0], id: 'wallet', name: 'Wallet' };
+  screen.accountCatalog.data.push(destination);
+  const purchase = { ...transaction, id: 'purchase', account_id: accountId, household_id: 'household', is_hidden: false };
+  screen.page.data.pages[0].transactions = [purchase];
+  screen.render();
+  const filters = screen.filters();
+  screen.list().props.renderItem({ item: purchase }).props.children.props.onPress({ currentTarget: {} });
+  const { activityEdit } = screen.opened[0].params;
+  assert.ok(activityEdit);
+  const moved = { ...purchase, account_id: destination.id };
+  screen.deliverEdit(activityEdit, moved, 'moved', 'other');
+  screen.render();
+  assert.equal(screen.action('View moved transaction'), undefined);
+
+  screen.deliverEdit(activityEdit, moved, 'moved', accountId);
+  screen.page.data = { pages: [{ transactions: [], merchants: [], tagIdsByTransaction: {} }] };
+  screen.page.dataUpdatedAt = Date.now();
+  screen.setDetail(moved);
+  screen.render();
+  assert.ok(screen.find(({ props }) => props.role === 'status' &&
+    props.children === 'Transaction moved. Your current Activity filters don’t show it.'));
+  screen.action('View moved transaction').props.onPress({ currentTarget: {} });
+  assert.equal(screen.opened.at(-1).pathname, '/transaction/[id]');
+  assert.equal(screen.opened.at(-1).params.id, purchase.id);
+  assert.deepEqual(screen.filters(), filters);
+
+  const { activityEdit: followUp } = screen.opened.at(-1).params;
+  screen.deliverEdit(followUp, { ...moved, amount_cents: -1400 });
+  screen.render();
+  assert.ok(screen.action('View updated transaction'));
+});
+
+test('Activity offers balance information without an edit shortcut for bank or partner accounts', () => {
+  for (const manual of [true, false]) {
+    const screen = activityScreen();
+    Object.assign(screen.accountCatalog.data[0], {
+      owner_user_id: 'partner', visibility: 'family', is_manual: manual, type: 'depository', current_balance_cents: 2500,
+      plaid_item_id: manual ? null : 'connected',
+    });
+    screen.render();
+    screen.action('Add transaction').props.onPress({ currentTarget: {} });
+    screen.deliverRecording(screen.opened[0].params.activityReturn, 'recorded-income');
+    screen.render();
+    assert.ok(screen.find(({ props }) => props.children === (manual ? 'This entry leaves the shared balance unchanged.'
+      : 'Your bank updates the balance. Check for a duplicate when this account syncs.')));
+    assert.equal(screen.action('Review balance for Checking'), undefined);
+  }
 });
 
 test('a corrected CAD purchase can be reopened after leaving the exact-amount search results', () => {
@@ -818,13 +924,47 @@ test('a corrected CAD purchase can be reopened after leaving the exact-amount se
   assert.equal(screen.action('View updated transaction'), undefined);
   screen.page.data = { pages: [{ transactions: [], merchants: [], tagIdsByTransaction: {} }] };
   screen.setFocused(true);
+  const plain = () => screen.find(({ props }) => props.role === 'status' && props.children === 'Transaction updated');
+  const excluded = () => screen.find(({ props }) => props.role === 'status' &&
+    props.children === 'Transaction updated. Your current Activity filters don’t show it.');
   screen.render();
-  const banner = screen.find(({ props }) => props.role === 'status' && props.children === 'Transaction updated');
+  assert.ok(plain(), 'an empty page alone does not prove the row was filtered out');
+  screen.page.dataUpdatedAt = Date.now();
+  const detail = screen.setDetail(correction);
+  screen.render();
+  const banner = excluded();
   assert.equal(banner.props.accessibilityLiveRegion, 'polite');
   assert.match(renderedText(screen.list().props.ListEmptyComponent), /No matching transactions/);
   assert.equal(screen.list().key, listKey);
   assert.deepEqual(screen.filters(), filters);
 
+  for (const [target, unavailable, ready] of [
+    [screen.page, { hasNextPage: true }, { hasNextPage: false }],
+    [screen.page, { isFetching: true }, { isFetching: false }],
+    [screen.page, { dataUpdatedAt: 1 }, { dataUpdatedAt: screen.page.dataUpdatedAt }],
+    [detail, { isFetchedAfterMount: false }, { isFetchedAfterMount: true }],
+    [detail, { isSuccess: false, isError: true }, { isSuccess: true, isError: false }],
+    [detail, { data: { ...correction, deleted_at: day } }, { data: correction }],
+    [detail, { data: { ...correction, household_id: 'other' } }, { data: correction }],
+  ]) {
+    Object.assign(target, unavailable);
+    screen.render();
+    assert.ok(plain());
+    assert.equal(excluded(), undefined);
+    Object.assign(target, ready);
+  }
+
+  screen.page.dataUpdatedAt = detail.dataUpdatedAt + 1;
+  screen.render();
+  assert.ok(plain(), 'a newer list refresh needs a fresh access check');
+  screen.setDetail(correction, screen.page.dataUpdatedAt);
+  screen.render();
+  assert.ok(excluded());
+
+  screen.page.data.pages[0].transactions = [correction];
+  screen.render();
+  assert.ok(plain(), 'presence in the current result rules out filter exclusion');
+  screen.page.data.pages[0].transactions = [];
   screen.setOnline(false);
   screen.render();
   const offlineView = screen.action('View updated transaction');

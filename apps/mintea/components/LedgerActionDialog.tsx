@@ -1,8 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode, type Ref } from 'react';
-import { Platform, Pressable, ScrollView, Text, View, type ViewStyle } from 'react-native';
+import { createContext, useCallback, useContext, useState, type ReactNode, type Ref } from 'react';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useTheme } from '../lib/theme';
+import { useWebVisualViewport } from '../lib/useWebVisualViewport';
 import { PickerBackdrop, PickerModal } from './PickerModal';
 
 const DialogEntryFocus = createContext<((tag: number) => () => void) | null>(null);
@@ -71,24 +72,7 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
 }
 
 function FormViewport({ children }: { children: ReactNode }) {
-  const [bounds, setBounds] = useState<ViewStyle>();
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    // Web modals occupy the layout viewport. Mobile keyboards can resize and
-    // pan the visible viewport without resizing that modal.
-    const update = () => {
-      const { width, height, offsetTop, offsetLeft } = viewport;
-      setBounds({ position: 'absolute', top: offsetTop, left: offsetLeft, width, height });
-    };
-    update();
-    viewport.addEventListener('resize', update);
-    viewport.addEventListener('scroll', update);
-    return () => {
-      viewport.removeEventListener('resize', update);
-      viewport.removeEventListener('scroll', update);
-    };
-  }, []);
+  const bounds = useWebVisualViewport(true);
   return <View className="flex-1" style={bounds}>{children}</View>;
 }
 

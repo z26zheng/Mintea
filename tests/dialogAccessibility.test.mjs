@@ -342,6 +342,7 @@ const dialogReact = {
   useCallback: (callback) => callback,
   useState: (value) => [value, () => {}],
 };
+const unusedViewport = { useWebVisualViewport: () => undefined };
 
 test('transaction confirmation exposes its title as the dialog name and a level 2 heading', () => {
   const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
@@ -349,6 +350,7 @@ test('transaction confirmation exposes its title as the dialog name and a level 
     'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useWebVisualViewport': unusedViewport,
     './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
   });
   const dialog = LedgerActionDialog({ title: 'Remove this transaction?', onClose() {} });
@@ -362,6 +364,7 @@ test('a protected receipt backdrop keeps the dim surface without dismissing thro
     'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useWebVisualViewport': unusedViewport,
     './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
   });
   const onClose = () => {};
@@ -385,6 +388,7 @@ test('Android form dialog Close targets the current entry control and clears it 
     'react-native': { Platform, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useWebVisualViewport': unusedViewport,
     './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
   });
   const render = (form = true, visible = true) => LedgerActionDialog({ title: 'Receipts', onClose() {}, form, visible, children: 'Receipt form' });
@@ -430,11 +434,14 @@ test('a web form dialog follows the visual viewport as the keyboard resizes and 
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else delete globalThis.window;
   });
+  const react = { ...dialogReact, useEffect(setup) { effect = setup; }, useState: () => [bounds, (value) => { bounds = value; }] };
+  const viewportModule = load('lib/useWebVisualViewport.ts', { react });
   const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
-    react: { ...dialogReact, useEffect(setup) { effect = setup; }, useState: () => [bounds, (value) => { bounds = value; }] },
+    react,
     'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useWebVisualViewport': viewportModule,
     './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
   });
   const modal = LedgerActionDialog({ title: 'Review receipt items', form: true, onClose() {} });
@@ -446,8 +453,9 @@ test('a web form dialog follows the visual viewport as the keyboard resizes and 
   visualViewport.height = 244;
   events.get('resize')();
   visualViewport.offsetTop = 60;
+  visualViewport.offsetLeft = 15;
   events.get('scroll')();
-  assert.deepEqual(render().props.style, { position: 'absolute', top: 60, left: 0, width: 390, height: 244 });
+  assert.deepEqual(render().props.style, { position: 'absolute', top: 60, left: 15, width: 390, height: 244 });
   cleanup();
   assert.equal(events.size, 0);
 });
@@ -600,5 +608,4 @@ test('authentication submissions preserve editable web focus and can dismiss the
   Platform.OS = 'android';
   dismissNativeAuthKeyboard();
   assert.equal(dismissals, 1);
-  assert.match(read('app/(auth)/sign-in.tsx'), /if \(!start\('password'\)\) return;\s+dismissNativeAuthKeyboard\(\);/);
 });

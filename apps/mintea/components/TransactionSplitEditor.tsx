@@ -37,6 +37,19 @@ function decimal(value: number): string {
   return `${value < 0 ? '-' : ''}${magnitude / 100n}.${String(magnitude % 100n).padStart(2, '0')}`;
 }
 
+function splitValue(text: string) {
+  const value = decimalFormAmount(text);
+  return value === null ? null : parseSplitHundredths(value);
+}
+
+function allocatePercentages(total: number, values: (number | null)[]) {
+  const shares = values.filter((value): value is number => value !== null);
+  return shares.length === values.length && shares.length >= 2 &&
+    shares.every((value) => value > 0 && value <= WHOLE_PERCENT) &&
+    shares.reduce((sum, value) => sum + value, 0) === WHOLE_PERCENT
+    ? allocateSplitCents(total, shares) : null;
+}
+
 export function TransactionSplitEditor({ parent, categoryById, receiptVisibility, receiptScanScope, receiptSeed,
   onReceiptSeedConsumed, disabled = false, onChanged, onActiveChange }: {
   parent: TransactionRow;
@@ -59,6 +72,7 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
     parent: TransactionRow; visibility: AccountVisibility; seed?: ReceiptSplitSeed;
   } | null>(null);
   const [mode, setMode] = useState<SplitMode>('amount');
+  const [modeReview, setModeReview] = useState<'unfinished' | 'inexact' | null>(null);
   const categoryOpener = useRef<unknown>(null);
   const [picking, setPicking] = useState<number | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -131,18 +145,16 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
     const amounts = existing.length >= 2
       ? existing.map((part) => part.amount_cents)
       : allocateSplitCents(parent.amount_cents, [1, 1]);
-    const weights = amounts.every((amount) => amount * direction > 0)
-      ? amounts.map(Math.abs) : amounts.map(() => 1);
-    const percentages = allocateSplitCents(WHOLE_PERCENT, weights);
     setDraft(amounts.map((amount, index) => ({
       key: nextKey.current++,
       id: existing[index]?.id,
       amount: decimal(amount * direction),
-      percent: decimal(percentages[index]!),
+      percent: '',
       categoryId: existing[index]?.category_id ?? (existing[index] ? null : parent.category_id),
       description: existing[index]?.description,
     })));
     setMode('amount');
+    setModeReview(null);
     setError(null);
   }
 
@@ -168,6 +180,7 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
     setDraft(draft.map((part, index) => mode === 'amount'
       ? { ...part, amount: decimal(even[index]! * direction) }
       : { ...part, percent: decimal(even[index]!) }));
+    setModeReview(null);
     setError(null);
   }
 
@@ -199,25 +212,53 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
       onRetry={() => splits.refetch()} />;
   }
 
-  const values = draft?.map((part) => {
-    const value = decimalFormAmount(part[mode]);
-    return value === null ? null : parseSplitHundredths(value);
-  }) ?? [];
-  const validValues = values.filter((value): value is number => value !== null);
-  const validPercentage = validValues.length === values.length && values.length >= 2 &&
-    validValues.every((value) => value > 0 && value <= WHOLE_PERCENT) &&
-    validValues.reduce((sum, value) => sum + value, 0) === WHOLE_PERCENT;
+  const values = draft?.map((part) => splitValue(part[mode])) ?? [];
   const allocated = mode === 'percent'
-    ? validPercentage ? allocateSplitCents(draftParent.amount_cents, validValues) : null
-    : validValues.map((value) => value * direction);
+    ? allocatePercentages(draftParent.amount_cents, values)
+    : values.flatMap((value) => value === null ? [] : [value * direction]);
   const remaining = BigInt(draftParent.amount_cents) - (allocated ?? []).reduce((sum, value) => sum + BigInt(value), 0n);
-  const canSave = allocated !== null && allocated.length >= 2 && allocated.length === values.length &&
+  const fullyAllocated = allocated !== null && allocated.length >= 2 && allocated.length === values.length &&
     allocated.every((value) => value !== 0) && remaining === 0n;
+  const canSave = fullyAllocated && !modeReview;
+  const otherMode = mode === 'amount' ? 'Percentage' : 'Amount';
+  const notice = error ?? (modeReview && draft ? modeReview === 'unfinished'
+    ? `Your ${otherMode} draft is unfinished. Switch back to continue it, or review this allocation.`
+    : 'These amounts don’t convert exactly to percentages. Switch back to Amount to keep them, or review the shares here.' : null);
   const remainderText = mode === 'percent'
     ? 'Enter positive shares that total 100%.'
     : remaining !== 0n
       ? `${formatTransactionAmount(remaining, currency, false)} left to assign.`
       : 'Enter a nonzero amount in every part.';
+
+  function changeMode(next: SplitMode) {
+    if (!draft || next === mode || saving.current || save.isPending) return;
+    setMode(next);
+    setError(null);
+    if (modeReview) {
+      setModeReview(null);
+      return;
+    }
+    if (!fullyAllocated || !allocated) {
+      setModeReview('unfinished');
+      return;
+    }
+
+    const amounts = allocated.map((value) => value * direction);
+    if (next === 'amount') {
+      setDraft(draft.map((part, index) => ({ ...part, amount: decimal(amounts[index]!) })));
+      return;
+    }
+
+    const matches = (shares: (number | null)[]) => allocatePercentages(draftParent.amount_cents, shares)
+      ?.every((value, index) => value === allocated[index]);
+    if (matches(draft.map((part) => splitValue(part.percent)))) return;
+    const shares = amounts.every((value) => value > 0) ? allocateSplitCents(WHOLE_PERCENT, amounts) : null;
+    if (shares && matches(shares)) {
+      setDraft(draft.map((part, index) => ({ ...part, percent: decimal(shares[index]!) })));
+    } else {
+      setModeReview('inexact');
+    }
+  }
 
   return (
     <Card className="mb-5 gap-4 p-4">
@@ -232,7 +273,7 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
           </Text>
         </View>
       </View>
-      {error ? <ErrorNotice message={error} /> : null}
+      {notice ? <ErrorNotice message={notice} /> : null}
       {reviewed && splitUnavailable ? <ErrorNotice message="Could not verify the latest parts. Your draft is still here."
         onRetry={() => splits.refetch()} /> : null}
       {reviewed && !splitUnavailable && (stale || disabled) ? (
@@ -241,11 +282,7 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
       {draft ? (
         <>
           {draftParent.amount_cents !== 0 ? (
-            <SegmentedControl options={modes} value={mode} onChange={(value) => {
-              if (save.isPending) return;
-              setMode(value);
-              setError(null);
-            }} />
+            <SegmentedControl options={modes} value={mode} onChange={changeMode} />
           ) : null}
           {draft.map((part, index) => {
             const formatted = mode === 'percent' && allocated && allocated[index] !== undefined
@@ -263,7 +300,10 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
                     value={part[mode]}
                     editable={!save.isPending}
                     keyboardType={mode === 'amount' ? 'numbers-and-punctuation' : 'decimal-pad'}
-                    onChangeText={(value) => update(part.key, { [mode]: value })}
+                    onChangeText={(value) => {
+                      if (value !== part[mode]) setModeReview(null);
+                      update(part.key, { [mode]: value });
+                    }}
                     className="w-[100px]"
                   />
                   <Pressable
@@ -303,11 +343,15 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
             <Button label="Divide evenly" variant="ghost" disabled={save.isPending} onPress={divideEvenly} />
           </View>
           <Text aria-live="polite" className="text-sm text-ink-600 dark:text-ink-300">
-            {canSave ? 'Fully allocated.' : validPercentage && !canSave && mode === 'percent'
+            {fullyAllocated ? 'Fully allocated.' : allocated && mode === 'percent'
               ? 'A share rounds to zero. Increase it or use fewer parts.' : remainderText}
           </Text>
           {mode === 'amount' ? (
             <Text className="text-xs text-ink-600 dark:text-ink-300">Enter a negative amount for an offset.</Text>
+          ) : null}
+          {modeReview && fullyAllocated ? (
+            <Button label={mode === 'amount' ? 'Use these amounts' : 'Use these percentages'} variant="secondary"
+              disabled={save.isPending || disabled || stale || splitUnavailable || verifyingSplit} onPress={() => setModeReview(null)} />
           ) : null}
           <View className="flex-row flex-wrap gap-2">
             <Button label="Cancel" variant="secondary" disabled={save.isPending} onPress={() => {

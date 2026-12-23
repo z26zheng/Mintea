@@ -39,7 +39,9 @@ test('everyday sign-out and switching phrases open the session settings', () => 
   for (const phrase of [
     'log out', 'sign out', 'switch accounts', 'switch users', 'sign me out', 'How do I log out of Mintea?',
     'switch to another account', 'sign in as a different user', 'sign in with another account',
+    'sign out on this phone', 'log out of this phone', 'logout on this phone',
   ]) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, session, phrase);
+  assert.equal(searchWorkspaceCommands('logout other devices')[0]?.id, 'other-sessions');
 
   assert.deepEqual(searchWorkspaceCommands('change my email address')[0]?.href,
     { pathname: '/(tabs)/settings', params: { section: 'access', task: 'email' } });
@@ -84,7 +86,18 @@ test('common tasks lead to the right workspace, with explicit combined currency 
     ['ask mintea', 'reports'], ['cash flow report', 'reports'], ['saved searches', 'transactions'],
     ['purchase lots', 'holdings'], ['family permissions', 'family'], ['recurring contributions', 'goals'],
     ['compare prices', 'bill-negotiation'], ['irregular budget', 'budget'], ['merge history', 'duplicates'],
+    ['add my first account', 'add-account'], ['enter a transaction', 'add-transaction'],
   ]) assert.equal(searchWorkspaceCommands(phrase)[0]?.id, id, phrase);
+});
+
+test('first-time bill, subscription and goal searches open their setup destinations', () => {
+  for (const [phrases, pathname, params] of [
+    [['track a bill', 'track a recurring bill', 'add a bill'], '/(tabs)/bills', { fromOverview: 'add' }],
+    [['add a subscription', 'track a subscription'], '/(tabs)/bills', { fromOverview: 'add-subscription' }],
+    [['create a savings goal', 'add a savings goal'], '/(tabs)/plan', { section: 'goals' }],
+  ]) {
+    for (const phrase of phrases) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, { pathname, params }, phrase);
+  }
 });
 
 test('service task searches open the relevant review screen without running an action', () => {
@@ -99,14 +112,20 @@ test('service task searches open the relevant review screen without running an a
 });
 
 test('the five phone tabs stay intact and modal destinations do not register as tabs', async () => {
-  const { daily, destinationHref, destinations, inbox, moreGroups, phone, planning, tools } =
+  const { daily, destinationHref, destinations, inbox, moreGroups, phone, planning, settings, tools } =
     await import('../apps/mintea/lib/appDestinations.ts');
   assert.deepEqual(phone.map(({ route }) => route), ['dashboard', 'accounts', 'transactions', 'budget', 'more']);
-  const desktop = [...daily, ...planning, ...tools].map(destinationHref);
+  const pathname = (item) => typeof item === 'string' ? item : item.pathname;
+  const desktop = [...daily, ...planning, ...tools].map(destinationHref).map(pathname);
   assert.equal(new Set(desktop).size, desktop.length);
   assert.deepEqual(desktop.filter((item) => !item.startsWith('/(tabs)/')), ['/credit', '/holdings', '/family']);
-  for (const tab of destinations) assert.equal(destinationHref(tab), '/(tabs)/' + tab.route);
-  const mobile = [...phone, inbox, ...moreGroups.flatMap(({ rows }) => rows)].map(destinationHref);
+  for (const tab of destinations) assert.equal(pathname(destinationHref(tab)), '/(tabs)/' + tab.route);
+  const mobile = [...phone, inbox, settings, ...moreGroups.flatMap(({ rows }) => rows)].map(destinationHref).map(pathname);
   assert.deepEqual(new Set(mobile), new Set([...desktop, '/(tabs)/more']));
   assert.equal(new Set(mobile).size, mobile.length);
+
+  const settingsHref = { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } };
+  assert.deepEqual(destinationHref(tools.find(({ route }) => route === 'settings')), settingsHref);
+  assert.deepEqual(destinationHref(settings), settingsHref);
+  assert.deepEqual(searchWorkspaceCommands('settings')[0]?.href, settingsHref);
 });

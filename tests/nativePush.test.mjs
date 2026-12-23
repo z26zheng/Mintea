@@ -39,7 +39,7 @@ function fakeEnrollment(overrides = {}) {
 
 function reconcile(enrollment, args = {}) {
   return enrollment.reconcile({
-    reader, userId: reader.userId, identityKnown: true, available: true, canRenew: () => true,
+    reader, userId: reader.userId, identityKnown: true, available: true, canReconcile: () => true, canRenew: () => true,
     getPermission: async () => true, renew: async () => true,
     ...args,
   });

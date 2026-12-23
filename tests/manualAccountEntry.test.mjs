@@ -635,7 +635,7 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
   ]);
 });
 
-function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = []) {
+function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
@@ -646,8 +646,12 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   const writes = [];
   const switchWrites = [];
   const opened = [];
+  const nativeFocusEvents = [];
+  const blurListeners = new Set();
+  let focused = true;
   let settleSwitch;
   let switchDone;
+  let visibilityDone;
   let position = 0;
   let exit;
   const virtual = (type, props) => ({ type, props });
@@ -663,7 +667,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     './accountDisambiguation': accountDisambiguation,
     './auth': { useAuth: () => viewer },
   });
-  const { default: Route } = load('app/account/[id].tsx', {
+  const modules = {
     react: {
       useState(initialValue) {
         const index = position++;
@@ -673,11 +677,29 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       useRef(initialValue) { return slots[position++] ??= { current: initialValue }; },
       useEffect: (effect) => effects.push(effect),
       useCallback: (callback) => callback,
+      useId: () => 'account-detail',
+      useLayoutEffect(effect) {
+        const index = position++;
+        effects.push(() => {
+          slots[index]?.();
+          slots[index] = effect();
+        });
+      },
     },
     'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
     'react-native': { Keyboard: { dismiss: noop }, Platform: { OS: platform },
+      AccessibilityInfo: { sendAccessibilityEvent: (...args) => nativeFocusEvents.push(args) },
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
-    'expo-router': { useFocusEffect: noop, useLocalSearchParams: () => ({ id: 'card' }), useIsFocused: () => true, useRouter: () => ({}) },
+    'expo-router': {
+      useLocalSearchParams: () => ({ id: 'card' }),
+      useIsFocused: () => focused,
+      useRouter: () => ({}),
+      useNavigation: () => ({ addListener(event, listener) {
+        assert.equal(event, 'blur');
+        blurListeners.add(listener);
+        return () => blurListeners.delete(listener);
+      } }),
+    },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       useQueryClient: () => ({ invalidateQueries: noop }),
@@ -689,25 +711,29 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
           ...slots[index],
           reset: () => { slots[index] = undefined; },
           mutate(variables) {
-            if (!variables?.field) return options.mutationFn(variables);
+            const visibilityWrite = familyVisibility && (Array.isArray(variables) || variables?.accounts);
+            if (!variables?.field && !visibilityWrite) return options.mutationFn(variables);
             slots[index] = { variables, isPending: true };
             options.onMutate?.();
-            switchDone = options.mutationFn(variables).then(async (data) => {
-              await options.onSuccess(data, variables);
-              options.onSettled();
+            const done = options.mutationFn(variables).then(async (data) => {
+              await options.onSuccess?.(data, variables);
+              await options.onSettled?.();
               slots[index] = { variables, data, isSuccess: true };
-            }, (error) => {
-              options.onError(error);
-              options.onSettled();
+            }, async (error) => {
+              await options.onError?.(error);
+              await options.onSettled?.();
               slots[index] = { variables, error, isError: true };
             });
+            if (visibilityWrite) visibilityDone = done;
+            else switchDone = done;
           },
         };
       },
     },
     '@mintea/core': {
       accountsWithInstitutionsQuery: () => ({ queryKey: ['accounts'] }), profileQuery: () => ({ queryKey: ['profile'] }),
-      canReconcileManualAccount: () => false, canConfirmManualAccountBalance,
+      canReconcileManualAccount: (row, viewerId) => row.type === 'depository' && row.is_asset && row.owner_user_id === viewerId,
+      canConfirmManualAccountBalance,
       formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, manualActivityAccounts, reviewAccountEdits, reviewManualCardLimit,
       saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
       saveManualAccount: (_, basis, patch) => writes.push({ legacy: true, basis, patch }),
@@ -735,7 +761,19 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     '../../lib/routeModal': { useRouteModal: () => (href) => opened.push(href) },
     '../../lib/manualAccountEntry': { normalizeOpeningBalance },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-  });
+  };
+  modules['../../lib/useEvidenceFocus'] = load('lib/useEvidenceFocus.ts', modules);
+  if (familyVisibility) {
+    const { AccountVisibilityReview } = load('components/family/FamilyVisibility.tsx', {
+      ...modules,
+      '@mintea/core': { reportCurrencyCode: (currency) => currency, ...familyVisibility },
+      '../SceneModal': hosts,
+      '../DialogFocusReturn': hosts,
+      '../ui': hosts,
+    });
+    modules['../../components/family/FamilyVisibility'] = { AccountVisibilityReview };
+  }
+  const { default: Route } = load('app/account/[id].tsx', modules);
   function render() {
     position = 0;
     const nodes = [];
@@ -753,7 +791,13 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   }
   render();
   return {
-    render, writes, switchWrites, opened, roster, profile, viewer, get exit() { return exit; },
+    render, writes, switchWrites, opened, roster, profile, viewer, nativeFocusEvents, get exit() { return exit; },
+    get visibilityDone() { return visibilityDone; },
+    setFocused(next) {
+      focused = next;
+      if (!next) for (const listener of blurListeners) listener();
+      return render();
+    },
     refreshAccount(patch) { account = { ...account, ...patch }; },
     finishSwitch(revision, latest) {
       const updated = { ...account, ...switchWrites.at(-1).patch, updated_at: revision };
@@ -767,6 +811,70 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     },
   };
 }
+
+test('native account detail restores its opening shortcut or heading when a child closes', (t) => {
+  const frames = new Map();
+  let frameId = 0;
+  Object.assign(globalThis, {
+    requestAnimationFrame(callback) { frames.set(++frameId, callback); return frameId; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  });
+  t.after(() => {
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+  });
+  const paint = () => {
+    for (const [id, callback] of frames) {
+      frames.delete(id);
+      callback();
+    }
+  };
+
+  for (const platform of ['ios', 'android', 'web']) {
+    for (const [label, route, initial] of [
+      ['History', 'history', {}],
+      ['Reconcile', 'reconcile', { type: 'depository', is_asset: true }],
+      ['Statements', 'statement', {}],
+    ]) {
+      const editor = manualCardEditor('viewer', initial, platform);
+      const shortcut = editor.render()(label);
+      shortcut.ref.current = {};
+      shortcut.onPress();
+      assert.deepEqual(editor.opened, [{ pathname: `/account/${route}`, params: { id: 'card' } }]);
+      paint();
+      assert.deepEqual(editor.nativeFocusEvents, []);
+      editor.setFocused(false);
+      paint();
+      assert.deepEqual(editor.nativeFocusEvents, []);
+
+      const remounted = {};
+      editor.setFocused(true)(label).ref.current = remounted;
+      paint();
+      const expected = platform === 'web' ? [] : [[remounted, 'focus']];
+      assert.deepEqual(editor.nativeFocusEvents, expected, `${platform} ${label}`);
+      if (platform !== 'web') assert.equal(editor.nativeFocusEvents[0][0], remounted);
+      editor.setFocused(false);
+      editor.setFocused(true);
+      paint();
+      assert.deepEqual(editor.nativeFocusEvents, expected);
+    }
+  }
+
+  const editor = manualCardEditor();
+  const history = editor.render()('History');
+  history.ref.current = {};
+  history.onPress();
+  editor.setFocused(false);
+  editor.refreshAccount({ id: 'no-longer-available' });
+  history.ref.current = null;
+  const find = editor.setFocused(true);
+  assert.equal(find('History'), undefined);
+  const heading = {};
+  find('ModalHeader').titleRef.current = heading;
+  paint();
+  assert.equal(editor.nativeFocusEvents.length, 1);
+  assert.equal(editor.nativeFocusEvents[0][0], heading);
+});
 
 test('account detail and removal identify a duplicate without qualifying the editable name', () => {
   const duplicate = { id: 'twin', household_id: 'home', owner_user_id: 'viewer', name: 'Card',
@@ -960,6 +1068,52 @@ test('balance confirmation handles older backends, duplicate taps and a changed 
   const changed = render();
   assert.ok(!changed.some(({ label }) => label === 'Done'));
   assert.ok(changed.some(({ label }) => label === 'Confirm today’s balance'));
+});
+
+test('account privacy can be confirmed while other account controls remain locked', async () => {
+  const review = {
+    householdId: 'home', audienceKey: 'audience', otherMembers: 1,
+    accounts: [{ account_id: 'card', name: 'Card', visibility: 'family', nextVisibility: 'private',
+      currency: 'CAD', balance_cents: -1_100, updated_at: 'revision' }],
+  };
+  const writes = [];
+  const response = Promise.withResolvers();
+  const editor = manualCardEditor('viewer', {}, 'web', [], {
+    async previewFamilyVisibility(_client, householdId, choices) {
+      assert.equal(householdId, review.householdId);
+      assert.deepEqual(choices, [{ accountId: 'card', visibility: 'private', expectedUpdatedAt: 'revision' }]);
+      return review;
+    },
+    applyFamilyVisibility(_client, reviewed) {
+      writes.push(reviewed);
+      return response.promise;
+    },
+  });
+  editor.render()('Review privacy').onPress();
+  await editor.visibilityDone;
+  editor.render();
+  let find = editor.render();
+  assert.equal(find('Name').editable, false);
+  assert.equal(find('Hide account from Accounts').disabled, true);
+  assert.equal(find('Remove account').disabled, true);
+  editor.roster.isError = true;
+  assert.equal(editor.render()('Confirm private access').disabled, true);
+  editor.roster.isError = false;
+  find = editor.render();
+  assert.equal(find('Confirm private access').disabled, false);
+
+  find('Confirm private access').onPress();
+  assert.deepEqual(writes, [review]);
+  assert.equal(editor.render()('Confirm private access').loading, true);
+  assert.equal(editor.render()('Name').editable, false);
+  editor.refreshAccount({ visibility: 'private', updated_at: 'private-revision' });
+  response.resolve([{ account_id: 'card', visibility: 'private', updated_at: 'private-revision' }]);
+  await editor.visibilityDone;
+  editor.render();
+  find = editor.render();
+  assert.equal(find('Confirm private access'), undefined);
+  assert.equal(find('Review sharing').disabled, false);
+  assert.equal(find('Name').editable, true);
 });
 
 test('web visibility switches stay focusable and announce their own writes while every write is locked', async () => {

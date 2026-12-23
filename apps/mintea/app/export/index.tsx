@@ -12,9 +12,11 @@ import { AccountPicker } from '../../components/AccountPicker';
 import { DateInput } from '../../components/DateInput';
 import { RequireAuth } from '../../components/RequireAuth';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen } from '../../components/ui';
-import { useClient } from '../../lib/auth';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
+import { accountChoiceLabel } from '../../lib/accountDisambiguation';
+import { useAuth } from '../../lib/auth';
 import { canSaveFiles, saveTextFile } from '../../lib/saveFile';
+import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
 import { useReportingDate } from '../../lib/useReportingDate';
 
@@ -51,7 +53,7 @@ type PreparedExport = {
 };
 
 function Export() {
-  const client = useClient();
+  const { client, queryViewer } = useAuth();
   const router = useRouter();
   const navigation = useNavigation();
   const { monitor, revision: accessRevision } = useAccountAccess() ?? {};
@@ -65,6 +67,11 @@ function Export() {
     queryFn: ({ signal }) => fetchActiveAccountsForExport(client, undefined, signal),
     enabled: canSaveFiles,
   });
+  const householdId = profile.isSuccess && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === queryViewer
+    ? profile.data.household_id : undefined;
+  const accountChoices = householdId && accounts.isSuccess && !accounts.isPaused && !accounts.isPlaceholderData
+    ? accounts.data : undefined;
+  const accountQualifiers = useAccountDisambiguation(accountChoices, queryViewer ?? undefined, householdId);
   const [dataSet, setDataSet] = useState<DataSet>('transactions');
   const [accountId, setAccountId] = useState<string | null>(null);
   const [pickingAccount, setPickingAccount] = useState(false);
@@ -78,7 +85,8 @@ function Export() {
     mounted.current = true;
     return () => { mounted.current = false; activeRead.current?.abort(); };
   }, []);
-  const account = accounts.data?.find(({ id }) => id === accountId);
+  const account = accountChoices?.find(({ id }) => id === accountId);
+  const accountScope = account ? `${accountChoiceLabel(account, accountQualifiers)} · ${account.currency}` : undefined;
   const custom = dataSet === 'transactions' && period === 'custom';
   const datesInvalid = custom && (!isValidIsoDate(start) || !isValidIsoDate(end) || start > end);
   const calendarRequired = dataSet === 'transactions' && period !== 'all' && !custom;
@@ -98,7 +106,7 @@ function Export() {
     meta: { shareChanges: false },
     mutationFn: async (signal: AbortSignal): Promise<PreparedExport> => {
       const today = timeZone ? toIsoDateInTimeZone(new Date(), timeZone) : undefined;
-      const scope = account ? `${account.name} · ${account.currency}` : 'All accessible accounts';
+      const scope = accountScope ?? 'All accessible accounts';
       // Keep private account names out of filenames and share-sheet previews.
       const suffix = account ? '-single-account' : '';
       const filename = safeFileName(`mintea-${dataSet}${suffix}${today ? `-${today}` : ''}`, 'csv');
@@ -212,14 +220,17 @@ function Export() {
               <Card className="min-w-0 flex-1 gap-4 p-5">
                 <View className="gap-2">
                   <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Accounts</Text>
-                  <Text className={muted}>{account ? `${account.name} · ${account.currency}` : accountId ? 'Selected account unavailable' : 'All accessible accounts'}</Text>
+                  <Text className={`${muted} web:[overflow-wrap:anywhere]`}>{accountScope ?? (accountId ? 'Selected account unavailable' : 'All accessible accounts')}</Text>
                   <View className="flex-row flex-wrap gap-2">
                     <Button label={accountId ? 'Change account' : 'Choose one account'} variant="secondary"
-                      disabled={busy || !accounts.data?.length} onPress={() => setPickingAccount(true)} />
+                      disabled={busy || !accountChoices?.length} onPress={() => setPickingAccount(true)} />
                     {accountId ? <Button label="Use all accounts" variant="ghost" disabled={busy}
                       onPress={() => { setAccountId(null); resetPreview(); }} /> : null}
                   </View>
                   {accounts.isError ? <ErrorNotice message="Could not load the account list." onRetry={() => accounts.refetch()} /> : null}
+                  {accounts.data?.length && !householdId ? (profile.isError || profile.isPaused
+                    ? <ErrorNotice message="Could not verify the household for individual account selection." onRetry={() => profile.refetch()} />
+                    : <Text accessibilityLiveRegion="polite" className={muted}>Checking the household for account selection…</Text>) : null}
                 </View>
                 {dataSet === 'transactions' ? (
                   <View className="gap-3 border-t border-ink-100 pt-4 dark:border-ink-800">
@@ -264,7 +275,7 @@ function Export() {
                   <>
                     <View accessibilityLiveRegion="polite" className="gap-2 rounded-xl bg-mint-50 p-4 dark:bg-mint-950">
                       <Text className="text-2xl font-semibold text-ink-900 dark:text-ink-50">{preview.count.toLocaleString()} CSV rows</Text>
-                      <Text className={muted}>{preview.scope}</Text>
+                      <Text className={`${muted} web:[overflow-wrap:anywhere]`}>{preview.scope}</Text>
                       {preview.activity ? <Text className={muted}>{preview.range ? `${preview.range.start} through ${preview.range.end}` : 'All transaction dates'}</Text> : null}
                       {preview.activity && preview.count > 0 ? (
                         <Text className={muted}>{preview.activity.posted.toLocaleString()} posted · {preview.activity.pending.toLocaleString()} pending · {preview.activity.split.toLocaleString()} split allocations</Text>
@@ -295,8 +306,9 @@ function Export() {
         )}
       </View>
       {canSaveFiles ? <AccountPicker
-        visible={pickingAccount}
-        accounts={accounts.data ?? []}
+        visible={pickingAccount && !!accountChoices?.length}
+        accounts={accountChoices ?? []}
+        qualifiers={accountQualifiers}
         selectedId={accountId}
         subtitle="Export only records from this account"
         onClose={() => setPickingAccount(false)}

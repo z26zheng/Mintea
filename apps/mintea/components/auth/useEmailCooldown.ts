@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CONFIRMATION_RESEND_DELAY_MS } from '../../lib/authFlow';
 
@@ -12,6 +12,10 @@ export function useEmailCooldown(resumeUntil = 0) {
   const [localSeconds, setSeconds] = useState(() => remainingSeconds(resumeUntil));
   const seconds = Math.max(localSeconds, remainingSeconds(resumeUntil));
   const running = seconds > 0;
+  const clear = useCallback(() => {
+    deadline.current = 0;
+    setSeconds(0);
+  }, []);
 
   useEffect(() => {
     if (!running) return;
@@ -31,9 +35,6 @@ export function useEmailCooldown(resumeUntil = 0) {
       setSeconds(CONFIRMATION_RESEND_DELAY_MS / 1_000);
       return deadline.current;
     },
-    clear() {
-      deadline.current = 0;
-      setSeconds(0);
-    },
+    clear,
   };
 }

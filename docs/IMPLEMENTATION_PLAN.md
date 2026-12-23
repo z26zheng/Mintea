@@ -28,9 +28,10 @@ leave the session, recover access, enter a balance and fix a mistake.
 Requests, recovery links and drafts belong to the original reader. If a
 save response is lost, check the original operation before offering a new one.
 
-The first-week review now includes reloading sign-in, leaving a submitted
-entry without confirmation, finding indistinguishable account names, and
-undoing a bill status. Test the negative cases with two browser tabs, two
+The first-week review covers reloading sign-in, leaving a submitted entry
+without confirmation, distinguishing matching account names and undoing a
+bill status. Include searches in everyday language, a list emptied by
+filters and a local plan opened offline after verifying the calendar. Test the negative cases with two browser tabs, two
 logins for one fictional owner and a separate household. [Everyday tasks](PRODUCT_ROADMAP.md#everyday-tasks-come-first)
 
 For an unchanged manual cash balance, record the household date only after

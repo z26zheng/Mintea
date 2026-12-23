@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import type { Href } from 'expo-router';
+import { useFocusEffect, type Href } from 'expo-router';
 import { sampleGraph, samplePlotWidth } from './sampleGraph';
 import { formatFullDate, formatMoney, formatShortDate, resolveRange } from '@mintea/core';
 
 import '../../landing.css';
 import { MinteaMark } from '../BrandMark';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
 import { Arrow, MoneyStories } from './MoneyStories.web';
 import { HowItWorks } from './HowItWorks.web';
@@ -226,6 +227,14 @@ function ClosingScene({ primary, label }: { primary: Href; label: string }) {
 }
 
 export function LandingPage({ configured = true, isAuthenticated = false }: { configured?: boolean; isAuthenticated?: boolean }) {
+  const previewOpener = useRef<HTMLAnchorElement | null>(null);
+  useFocusEffect(useCallback(() => {
+    const target = previewOpener.current;
+    previewOpener.current = null;
+    if (!target) return;
+    const frame = requestAnimationFrame(() => focusReturnedControl({ opener: target, fallback: () => null }, document));
+    return () => cancelAnimationFrame(frame);
+  }, []));
   // On a direct visit the SPA resolves the session before mounting the
   // landing sections. The browser's initial fragment jump may already have run.
   useEffect(() => {
@@ -239,7 +248,12 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
   const primary = !configured ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
   const label = !configured ? 'Open demo' : signedIn ? 'Open app' : 'Start free';
   return (
-    <div className="mintea-landing">
+    <div className="mintea-landing" onClick={(event) => {
+      // Expo handles same-tab navigation before the click bubbles here.
+      if (event.defaultPrevented && event.target instanceof Element) {
+        previewOpener.current = event.target.closest<HTMLAnchorElement>('a[data-landing-preview]');
+      }
+    }}>
       <a className="mt-skip" href="#main-content">Skip to content</a>
       <header id="top" tabIndex={-1} className="mt-shell mt-topbar">
         <Brand />

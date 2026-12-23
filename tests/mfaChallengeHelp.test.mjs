@@ -14,7 +14,7 @@ function screen(platform) {
     signOut() { assert.fail('Opening Help must keep the verification session'); },
     resumeInvite() { assert.fail('Opening Help must keep the pending invitation in place'); },
   };
-  const fixture = { params: platform === 'web' ? { '#': `token=${invite}` } : { invite }, factors: [], attempts: [] };
+  const fixture = { params: platform === 'web' ? { '#': `token=${invite}` } : { invite }, factors: [], attempts: [], replaced: [] };
   const jsx = (type, props, key) => ({ type, props, key });
   const frames = new Map();
   let focused = true;
@@ -42,7 +42,8 @@ function screen(platform) {
     'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View', Keyboard: { dismiss() {} } },
     'expo-router': {
       Link: 'Link', Redirect: 'Redirect', useIsFocused: () => focused, useLocalSearchParams: () => fixture.params,
-      useFocusEffect: (fn) => useEffect(() => { if (focused) return fn(); }, [focused]), useRouter: () => ({}),
+      useFocusEffect: (fn) => useEffect(() => { if (focused) return fn(); }, [focused]),
+      useRouter: () => ({ replace: (href) => fixture.replaced.push(href) }),
     },
     'react-native-safe-area-context': {}, 'react-native-svg': {}, '@expo/vector-icons/Ionicons': {}, '../BrandMark': {}, '../ui': {},
     '../../lib/theme': {}, '../../lib/formKeyboard': {}, '../../lib/authFlow': flow,
@@ -152,6 +153,31 @@ test('public authenticator Help is available during checking, load failures, and
     const destination = view.render().find(({ type }) => type === 'FinishSignIn');
     assert.equal(destination.props.invite, invite);
   }
+});
+
+test('a failed assurance check offers Retry, and the reader can sign out while the retry is still checking', async () => {
+  const view = screen('web');
+  view.fixture.params = {};
+  view.auth.resumedInvite = null;
+  view.auth.mfaStatus = 'unavailable';
+  view.auth.recheckMfa = () => { view.auth.mfaStatus = 'checking'; };
+  const exit = Promise.withResolvers();
+  let calls = 0;
+  view.auth.signOut = () => { calls++; return exit.promise; };
+  view.auth.resumeInvite = (token) => assert.equal(token, null);
+
+  const control = (label) => view.render().find(({ props }) => props.label === label)?.props;
+  assert.ok(control('Cancel and sign out'));
+  control('Try again').onPress();
+  assert.equal(view.auth.mfaStatus, 'checking');
+  const cancel = control('Cancel and sign out');
+  cancel.onPress();
+  cancel.onPress();
+  assert.equal(calls, 1);
+  assert.equal(control('Signing out…').disabled, true);
+  exit.resolve();
+  await tick();
+  assert.deepEqual(view.fixture.replaced, [{ pathname: '/(auth)/sign-in', params: {} }]);
 });
 
 test('cancelling verification during an account switch preserves the private Family review across sign-in', async () => {

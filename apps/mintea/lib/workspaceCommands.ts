@@ -15,7 +15,7 @@ export type WorkspaceCommand = {
 
 // This catalog contains only app destinations. A command never runs a mutation.
 export const workspaceCommands: readonly WorkspaceCommand[] = [
-  { id: 'add-transaction', label: 'Add transaction', detail: 'Open a new transaction form', icon: 'add-circle-outline', href: '/transaction/new', keywords: 'record manual purchase income expense refund transfer', quick: true },
+  { id: 'add-transaction', label: 'Add transaction', detail: 'Open a new transaction form', icon: 'add-circle-outline', href: '/transaction/new', keywords: 'record enter manual purchase income expense refund transfer', quick: true },
   { id: 'overview', label: 'Overview', detail: 'Balances and recent activity', icon: 'grid-outline', href: '/(tabs)/dashboard', keywords: 'home dashboard net worth balance chart', quick: true },
   { id: 'transactions', label: 'Transactions', detail: 'Find and review posted activity', icon: 'swap-horizontal-outline', href: '/(tabs)/transactions', keywords: 'activity ledger purchases transaction expenses history saved searches receipts split filters undo bulk edit', quick: true },
   { id: 'accounts', label: 'Accounts', detail: 'Balances, cards and loans', icon: 'wallet-outline', href: '/(tabs)/accounts', keywords: 'bank account savings checking loan credit', quick: true },
@@ -37,10 +37,15 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'notifications', label: 'Alerts and notifications', detail: 'Inbox and alert preferences', icon: 'notifications-outline', href: '/(tabs)/notifications', keywords: 'inbox notification emails reminders alert settings unread' },
   { id: 'weekly-review', label: 'Weekly review', detail: 'See what changed and what is due', icon: 'list-outline', href: '/review', keywords: 'overview review recap week wrap up recent spending' },
   { id: 'review-transactions', label: 'Review transactions', detail: 'Open activity that needs review', icon: 'file-tray-outline', href: { pathname: '/(tabs)/transactions', params: { review: '1', resetFilters: '1' } }, keywords: 'uncategorized transaction review queue check imports' },
-  { id: 'add-account', label: 'Add account manually', detail: 'Open the new account form', icon: 'wallet-outline', href: '/account/new', keywords: 'new manual account add balance checking cash loan' },
+  { id: 'add-account', label: 'Add account manually', detail: 'Open the new account form', icon: 'wallet-outline', href: '/account/new', keywords: 'new first manual account add balance checking cash loan' },
   { id: 'add-property', label: 'Add real estate', detail: 'Open the property form', icon: 'home-outline', href: '/account/new-property', keywords: 'new property home valuation mortgage net worth' },
-  { id: 'add-bill', label: 'Add bill', detail: 'Open a new bill form', icon: 'calendar-outline', href: { pathname: '/(tabs)/bills', params: { fromOverview: 'add' } }, keywords: 'new recurring payment bill scheduled expense' },
-  { id: 'goals', label: 'Savings goals', detail: 'Plan → Goals', icon: 'flag-outline', href: { pathname: '/(tabs)/plan', params: { section: 'goals' } }, keywords: 'save savings goal target vacation progress contributions recurring schedule transfer evidence' },
+  { id: 'add-bill', label: 'Add bill', detail: 'Open a new bill form', icon: 'calendar-outline',
+    href: { pathname: '/(tabs)/bills', params: { fromOverview: 'add' } },
+    keywords: 'new create track recurring payment bill scheduled expense', exactAliases: ['track bill', 'track recurring bill'] },
+  { id: 'add-subscription', label: 'Add subscription', detail: 'Open a new subscription form', icon: 'calendar-outline',
+    href: { pathname: '/(tabs)/bills', params: { fromOverview: 'add-subscription' } }, keywords: 'new create track recurring subscription' },
+  { id: 'goals', label: 'Savings goals', detail: 'Plan → Savings', icon: 'flag-outline', href: { pathname: '/(tabs)/plan', params: { section: 'goals' } },
+    keywords: 'add create new save savings goal target vacation progress contributions recurring schedule transfer evidence' },
   { id: 'automated-savings', label: 'Automated savings', detail: 'Review transfer schedules for synced goals', icon: 'repeat-outline',
     href: { pathname: '/(tabs)/plan', params: { section: 'goals', goalLocation: 'synced', task: 'automated-savings' } },
     keywords: 'automatic savings set up stop pause resume revoke restart transfer schedule' },
@@ -56,7 +61,12 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
 
   { id: 'connect-bank', label: 'Connect a bank', detail: 'Settings → Banks', icon: 'add-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } }, keywords: 'link bank institution plaid add account' },
 
-  { id: 'session', label: 'Sign out or switch account', detail: 'Settings → Access', icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } }, keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea', quick: true },
+  { id: 'session', label: 'Sign out or switch account', detail: 'Settings → Access', icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } },
+    keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea',
+    exactAliases: ['sign out here', 'log out here', 'sign out on this device', 'log out on this device',
+      'sign out this device', 'log out this device', 'sign out this browser', 'log out this browser',
+      'sign out on this phone', 'log out on this phone', 'logout on this phone',
+      'sign out this phone', 'log out this phone'], quick: true },
   { id: 'other-sessions', label: 'Sign out other devices', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'other-sessions' } }, keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote' },
   { id: 'bank-settings', label: 'Bank connections', detail: 'Settings → Banks', icon: 'business-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, keywords: 'manage bank plaid connections sync refresh institution edit change phone number disconnect reconnect' },
   { id: 'tool-settings', label: 'Organization and data tools', detail: 'Settings → Tools', icon: 'options-outline', href: { pathname: '/(tabs)/settings', params: { section: 'tools', task: 'section' } }, keywords: 'organize settings tool files categories rules import export' },
