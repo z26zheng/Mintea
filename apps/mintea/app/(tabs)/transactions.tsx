@@ -1,6 +1,6 @@
 import { useReportingDate } from '../../lib/useReportingDate';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent, type Ref } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -74,6 +74,7 @@ import { useBreakpoint } from '../../lib/breakpoints';
 import { inlineEscape } from '../../lib/useInlineFocus';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useTheme } from '../../lib/theme';
+import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
 import { ErrorNotice, Skeleton } from '../../components/ui';
@@ -309,6 +310,7 @@ function Transactions() {
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
   const { colors } = useTheme();
+  const motionAllowed = useMotionAllowed();
   const { isWide } = useBreakpoint();
   const { width, height, fontScale } = useWindowDimensions();
   const [contentWidth, setContentWidth] = useState(0);
@@ -1316,9 +1318,21 @@ function Transactions() {
       () => (search ? searchField.current : null) ?? heading.current);
   }
 
+  function searchIsFocused() {
+    return searchField.current !== null && typeof document !== 'undefined' &&
+      document.activeElement === (searchField.current as unknown);
+  }
+
+  const keepSearchFocus = Platform.OS === 'web' ? {
+    onMouseDown(event: MouseEvent) {
+      if (event.button === 0 && searchIsFocused()) event.preventDefault();
+    },
+  } : {};
+
   function removeRefinement(clear: () => void) {
-    // The pressed chip is about to leave the tab order.
-    if (Platform.OS === 'web') filtersTrigger.current?.focus();
+    // Return keyboard focus from the disappearing control. A reader still
+    // typing in search can continue without moving their caret.
+    if (Platform.OS === 'web' && !searchIsFocused()) filtersTrigger.current?.focus();
     clear();
   }
 
@@ -1430,10 +1444,14 @@ function Transactions() {
             <Pressable accessibilityRole="button" accessibilityLabel="Refresh transactions"
               disabled={refreshDisabled} accessibilityState={{ disabled: refreshDisabled, busy: page.isRefetching }}
               onPress={refreshTransactions}
+              {...keepSearchFocus}
               className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 py-2 hover:bg-ink-100 disabled:opacity-60 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS} ${CONTROL_FEEDBACK}`}>
-              {page.isRefetching ? <ActivityIndicator color={colors.accent} />
-                : <Ionicons name="refresh" size={18} color={colors.textMuted} accessible={false} aria-hidden />}
-              {layout.showControlLabels ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">Refresh</Text> : null}
+              {page.isRefetching && motionAllowed ? <ActivityIndicator color={colors.accent} size={18} />
+                : <Ionicons name={page.isRefetching ? 'hourglass-outline' : 'refresh'} size={18}
+                  color={page.isRefetching ? colors.accent : colors.textMuted} accessible={false} aria-hidden />}
+              {layout.showControlLabels ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
+                {page.isRefetching ? 'Refreshing…' : 'Refresh'}
+              </Text> : null}
             </Pressable>
             {canImport || entryBlocked ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Import transactions"
@@ -1588,22 +1606,24 @@ function Transactions() {
                 onChangeText={changeSearch}
                 onSubmitEditing={({ nativeEvent }) => changeSearch(nativeEvent.text, true)}
                 returnKeyType="search"
+                submitBehavior="submit"
+                blurOnSubmit={false}
                 autoCorrect={false}
                 placeholder={layout.showAddLabel ? 'Search transactions' : 'Search'}
                 placeholderTextColor={colors.textMuted}
                 maxLength={160}
                 autoCapitalize="none"
-                className="min-h-10 min-w-0 flex-1 py-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50"
+                className="min-h-11 min-w-0 flex-1 py-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50"
               />
               {searchInput ? (
                 <Pressable
                   onPress={clearSearch}
                   accessibilityRole="button"
                   accessibilityLabel="Clear transaction search"
-                  hitSlop={8}
-                  className={`h-9 w-8 items-center justify-center rounded-lg ${FOCUS}`}
+                  {...keepSearchFocus}
+                  className={`h-11 w-11 shrink-0 items-center justify-center rounded-lg ${FOCUS}`}
                 >
-                  <Ionicons name="close-circle" size={17} color={colors.textMuted} />
+                  <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} aria-hidden />
                 </Pressable>
               ) : null}
             </View>
@@ -1616,6 +1636,7 @@ function Transactions() {
                 accessibilityState={{ expanded: showFilters }}
                 aria-expanded={showFilters}
                 onPress={() => setShowFilters((visible) => !visible)}
+                {...keepSearchFocus}
                 className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border ${toolbarControlWidth} ${FOCUS} ${CONTROL_FEEDBACK} ${showFilters || narrowed
                   ? 'border-mint-300 bg-mint-100 dark:border-mint-800 dark:bg-mint-950'
                   : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}
@@ -1680,7 +1701,7 @@ function Transactions() {
           <ScrollView keyboardShouldPersistTaps="handled" className="mx-4 mb-1 grow-0 rounded-xl border border-ink-200/80 bg-white dark:border-ink-800 dark:bg-ink-900"
             style={{ maxHeight: Math.max(64, Math.min(126, height * 0.22)) }}
             contentContainerClassName="flex-row flex-wrap items-center gap-1.5 p-2" nestedScrollEnabled>
-            {narrowed ? <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} /> : null}
+            {narrowed ? <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} {...keepSearchFocus} /> : null}
             {filterChips}
           </ScrollView>
         ) : null}
@@ -1711,6 +1732,7 @@ function Transactions() {
                     </Pressable>
                   )}
                   <Pressable testID={`remove-filter-${name}`} onPress={() => removeRefinement(clear)}
+                    {...keepSearchFocus}
                     accessibilityRole="button" accessibilityLabel={`Remove ${title} filter: ${label}`}
                     className={`h-11 w-11 shrink-0 items-center justify-center rounded-r-xl hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS}`}>
                     <Ionicons name="close" size={16} color={colors.accent} accessible={false} />
@@ -1718,7 +1740,7 @@ function Transactions() {
                 </View>
               ))}
             </ScrollView>
-            <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} />
+            <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} {...keepSearchFocus} />
           </View>
         ) : null}
         {activeUndo ? (
@@ -1873,7 +1895,7 @@ function Transactions() {
               extraData={activeSelection}
               keyExtractor={(transaction) => transaction.id}
               keyboardShouldPersistTaps="handled"
-              refreshControl={Platform.OS !== 'web' && canRefresh ? (
+              refreshControl={Platform.OS !== 'web' && motionAllowed && canRefresh ? (
                 <RefreshControl refreshing={page.isRefetching} onRefresh={refreshTransactions}
                   tintColor={colors.accent} colors={[colors.accent]} />
               ) : undefined}
@@ -2159,18 +2181,20 @@ function Transactions() {
   );
 }
 
-function BulkButton({ ref, label, accessibilityLabel, disabled, onPress, primary = false }: {
+function BulkButton({ ref, label, accessibilityLabel, disabled, onPress, onMouseDown, primary = false }: {
   ref?: Ref<NativeView>;
   label: string;
   accessibilityLabel?: string;
   disabled: boolean;
   onPress: (event: GestureResponderEvent) => void;
+  onMouseDown?: (event: MouseEvent) => void;
   primary?: boolean;
 }) {
   return (
     <Pressable
       ref={ref}
       onPress={onPress}
+      {...{ onMouseDown }}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
