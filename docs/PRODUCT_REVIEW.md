@@ -17,7 +17,7 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | Fresh local PostgreSQL 17.12 databases passed the ledger and deletion checks on all 220 migrations through contract `20261223033000`. A populated 209-to-220 upgrade preserved the records and each reader’s access. The broader 61-scenario API run used the earlier 219-migration schema. [Local results](#local-database-checks-december-23) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | A fresh local PostgreSQL 17.12 database applied all 221 migrations through contract `20261223033000` and passed all 61 API scenarios. A populated 209-to-221 upgrade preserved records and each reader’s access. [Local results](#local-database-checks-december-23) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Sign-in and first use | The phone Overview links directly to Profile. Local component checks cover compact navigation, switching accounts, interrupted access retries and Back in the native sample. Earlier loopback and simulated-device runs tested signing out and switching between fictional households. [Everyday checks](#finding-a-purchase-and-leaving-the-app-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
@@ -26,31 +26,42 @@ development environment. Hosted release checks remain separate.
 
 ### Local database checks, December 23
 
-A fresh PostgreSQL 17.12 database applied the earlier 219 migrations through
-`20261223033000`. It started with seven fictional accounts and 302
-transactions. All 61 API scenarios passed in one run through PostgREST
-16.8. The checks included 75 independent exchange-rate comparisons
-and a 1,204-row CAD import among 1,488 paged entries. At 220 migrations,
-the ledger and deletion checks passed against fresh PostgreSQL databases
-through PostgREST. The ledger check confirmed that a simultaneous sharing
-edit on either transfer account rejects a stale recording without saving
-either entry or a receipt. These checks used fictional households and local
-substitutes for external services.
-[Ledger check](../CONTRIBUTING.md#optional-local-ledger-integration-check) · [Deletion check](../CONTRIBUTING.md#optional-local-account-deletion-check)
+At `b2f03581`, a fresh PostgreSQL 17.12 database applied all 221 migrations
+through contract `20261223033000`. It started with seven fictional accounts
+and 302 transactions. All 61 API scenarios passed in one run through
+PostgREST 16.8. Authenticated account and transaction reads enforced row
+security. The scenarios included a 1,204-row CAD import and pagination
+across 1,488 entries. The run used local substitutes for authentication,
+storage, and external providers. The focused ledger and deletion checks
+also passed earlier on fresh databases with 220 migrations.
+[Ledger script](../scripts/test-local-ledger.mjs) · [Deletion script](../scripts/test-local-account-deletion.mjs) · [Local verification guide](../CONTRIBUTING.md#optional-local-account-deletion-check)
 
-A populated database at migration 209 contained four accounts, 12 balance
-observations, four memberships, 36 transactions and 35 capture receipts.
-Applying the next eleven migrations in order preserved every recorded row
-and revision. The owner, another Family member and an unrelated reader
-continued to see 20, 19 and eight transactions respectively. The member
-categorized and undid two existing entries. The account owner replaced
-the description of a purchase and both sides of a transfer. The pre-upgrade
-Family-to-private transfer retained its original capture IDs with old and
-new client arguments, including after its private account became shared.
-A stale new write left the ledger and receipts unchanged. A corrected
-retry saved exactly two entries and one receipt. In order, the visibility
-patch cleared the simulated deployment revision and kept its predecessor
-contract. Applying it out of order failed and rolled back.
+A separate fixture upgraded from 209 to 221 migrations. It preserved four
+accounts, 12 balance observations, four memberships, 36 transactions, 35
+capture receipts, and the original row revisions. The owner, another Family
+member, and an unrelated reader still saw 20, 19, and eight transactions,
+respectively. After the upgrade, the member categorized and undid two existing
+entries. The owner replaced the description of a purchase and both transfer
+legs without changing balances.
+
+Four unreviewed requests to record an expense or transfer on a Family
+account returned HTTP 400 with `22023` and an update message. Two reviewed
+transfers with stale visibility, one for each account, returned `MT409`.
+The rejected requests left the ledger and receipts intact. A corrected
+request saved exactly two entries and one receipt. An older client saved
+an expense and a transfer using private accounts. Replaying either request
+returned the same IDs. The pre-upgrade Family-to-private transfer replayed
+with old and new arguments after an account became shared. When a Family
+account became private, a member who previously recorded an entry in it
+could no longer retrieve the entry ID.
+[Capture migration tests](../tests/manualCaptureMigration.test.mjs)
+
+The ordered deletion-lock, recording-visibility, and legacy-recording patches
+each cleared the simulated deployment revision and kept the preceding backend
+contract. The separate out-of-order checks returned `P0001` for each patch
+and preserved migration history, the contract, the simulated revision, and the
+existing RPC definition.
+[Release procedure](RELEASE.md#rehearsal-and-verification)
 
 A separate test helper initially ran migrations in PostgreSQL single-user
 mode. The resulting account table was in the system identifier range.

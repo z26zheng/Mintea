@@ -81,11 +81,11 @@ review of the accounts, entries and Family audience on both sides.
 [Recovery checks](PRODUCT_REVIEW.md#category-recovery-and-description-replacement-december-23)
 
 The release gate requires schema contract `20261223033000` and the matching
-published Edge revision. The populated local upgrade to 220 migrations and
-the focused ledger and deletion checks passed. The broader 61-scenario API
-run used the earlier 219-migration schema. Hosted verification, provider
-connections and signed store review remain pending.
-[Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
+published Edge revision. All 61 local API scenarios passed on a fresh database
+with 221 migrations. A populated upgrade from 209 to 221 preserved the ledger
+and each reader’s access. Hosted verification, provider connections, and signed
+store review remain pending.
+[Database verification](PRODUCT_REVIEW.md#local-database-checks-december-23) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 
 ## 1. Architecture
 

@@ -69,12 +69,11 @@ observed results from planned tests. The local rehearsal upgraded a populated
 PostgreSQL 17 database from 19 migrations to 179, including stops on both sides of
 the compatibility cutover and a failed worker rollout with a simulated deployment.
 The latest [local database checks](PRODUCT_REVIEW.md#local-database-checks-december-23)
-cover a populated upgrade from 209 to 220 migrations through contract
+cover a populated upgrade from 209 to 221 migrations through contract
 `20261223033000`. The upgrade kept existing records and each reader’s
-access. Fresh 220-migration databases also passed the ledger and deletion
-checks. The broader 61-scenario API run used the earlier 219-migration
-schema. Earlier iOS simulator and Android emulator runs each switched
-between two fictional households. Hosted rollout, independent review,
+access. A separate fresh installation with 221 migrations passed all 61
+local API scenarios. Earlier iOS simulator and Android emulator runs each
+switched between two fictional households. Hosted rollout, independent review,
 physical device checks and signed store builds remain open.
 
 | Area | Implemented locally | Remaining work |

@@ -224,12 +224,20 @@ integration can start a production build before GitHub Actions finishes.
 
 ## Rehearsal and verification
 
-A populated local upgrade from 209 to 220 migrations preserved existing
-rows, revisions, transfer receipts and per-reader visibility. Fresh
-220-migration databases passed the focused ledger and deletion checks at
-contract `20261223033000`. An earlier clean installation with 219 migrations
-passed all 61 local API scenarios. See the
-[fixture and recovery results](PRODUCT_REVIEW.md#local-database-checks-december-23).
+All 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST
+installation with 221 migrations through contract `20261223033000`.
+A separate populated upgrade from 209 to 221 preserved rows, revisions,
+capture receipts, and each reader’s access. It confirmed that older clients
+can still save and replay private activity. New unreviewed Family entries
+returned HTTP 400 with `22023`. Stale reviewed transfers returned `MT409`.
+The rejected requests left the ledger and receipts intact.
+[Local database results](PRODUCT_REVIEW.md#local-database-checks-december-23)
+
+The local out-of-order checks for `20261222154500`, `20261223014000`, and
+`20261223015000` each returned `P0001` and rolled back. Migration history,
+the backend contract, the recorded revision, and the RPC definition stayed
+intact. See the
+[guide to running the focused database checks](../CONTRIBUTING.md#optional-local-account-deletion-check).
 Hosted deployment and worker verification remain separate release gates.
 
 The local PostgreSQL 17 upgrade from 215 to 216 retained all 30 accounts,
