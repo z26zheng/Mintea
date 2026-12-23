@@ -17,7 +17,7 @@ const secondDelivery = '593384e6-c673-41f7-b387-3f1d57cf64cc';
 const reader = { userId: 'user', sessionId: '446ec9aa-de97-4fa3-b15d-558bc1292d96' };
 const deviceId = '0410a6ba-4dd2-4479-8330-365d7cee0cd3';
 
-function notificationSettingsButtons(push) {
+function renderNotificationSettings(push, disabled = false) {
   const file = new URL('../apps/mintea/components/settings/PushNotificationSettings.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -29,8 +29,12 @@ function notificationSettingsButtons(push) {
   };
   const exports = {};
   new Function('require', 'exports', outputText)((name) => modules[name], exports);
-  const settings = exports.PushNotificationSettings({ disabled: false });
-  return settings.props.children.props.children.filter((child) => child?.type === 'Button').map(({ props }) => props);
+  const settings = exports.PushNotificationSettings({ disabled });
+  return settings.props.children.props.children;
+}
+
+function notificationSettingsButtons(push) {
+  return renderNotificationSettings(push).filter((child) => child?.type === 'Button').map(({ props }) => props);
 }
 
 test('native notification preflight recognizes Android app and channel settings without prompting', async () => {
@@ -255,6 +259,53 @@ test('retryable notification permission, failed checks and disabled builds have 
   assert.equal(unsupported.status, 'unsupported');
   assert.equal(unsupported.canEnable, false);
   assert.equal(unsupported.openDeviceSettings, undefined);
+});
+
+test('a failed permission check can be retried while notifications are on or removal is pending', async (t) => {
+  for (const [phase, status, label] of [
+    ['active', 'on', 'Turn off on this device'],
+    ['revoking', 'removing', 'Retry removal'],
+  ]) {
+    let permissionReads = 0;
+    let removals = 0;
+    const binding = { ...reader, id: deviceId, phase };
+    const view = loadProvider(t, {
+      pushEnrollment: {
+        getSnapshot: () => ({ loaded: true, busy: false, binding }),
+        reconcile: async () => {},
+        revoke: () => { removals++; },
+      },
+      permissionStatus: async () => {
+        if (++permissionReads === 1) throw new Error('Permission check failed');
+        return 'allowed';
+      },
+    });
+    async function settle() {
+      for (let pass = 0; pass < 4; pass++) { view.render(); await Promise.resolve(); }
+      return view.render();
+    }
+    const notice = (nodes) => nodes.find((node) => node?.type === 'ErrorNotice');
+    const failed = await settle();
+    assert.equal(failed.status, status);
+    assert.equal(typeof failed.retryPermission, 'function');
+    const settings = renderNotificationSettings(failed);
+    assert.equal(notice(settings)?.props.message, 'Could not check notification access.');
+    assert.equal(notice(settings).props.onRetry, failed.retryPermission);
+    assert.equal(notice(renderNotificationSettings(failed, true)).props.onRetry, undefined);
+    assert.equal(notice(renderNotificationSettings({ ...failed, busy: true })).props.onRetry, undefined);
+    const removal = settings.find((node) => node?.type === 'Button');
+    assert.equal(removal.props.label, label);
+    assert.equal(removal.props.disabled, false);
+
+    notice(settings).props.onRetry();
+    const checked = await settle();
+    assert.equal(checked.status, status);
+    assert.equal(permissionReads, 2);
+    assert.equal(removals, 0);
+    assert.equal(notice(renderNotificationSettings(checked)), undefined);
+    removal.props.onPress();
+    assert.equal(removals, 1);
+  }
 });
 
 test('an active device can repair blocked notifications offline or turn them off without a server check', async (t) => {

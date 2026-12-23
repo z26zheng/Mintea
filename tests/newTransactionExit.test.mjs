@@ -720,6 +720,32 @@ test('a wrong-currency addition keeps the original source and blocks recording',
   assert.deepEqual(screen.requests, []);
 });
 
+test('a hidden transfer source cannot turn a USD amount into a CAD expense', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const [checking, savings] = screen.catalog.data;
+  const canadian = { ...savings, id: 'canadian', name: 'Canadian', currency: 'CAD' };
+  screen.catalog.data.push(canadian);
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('Field', 'Amount (USD)').onChangeText('37.21');
+  screen.render()('Field', 'Description (optional)').onChangeText('Train fare');
+  screen.catalog.data = [{ ...checking, is_hidden: true }, savings, canadian];
+  screen.render()('SegmentedControl').onChange('expense');
+  screen.render()('PickerField', 'Account').onPress();
+  const picker = screen.render()('AccountPicker');
+  picker.onSelect(canadian);
+  picker.onClose();
+  const form = screen.render();
+  assert.equal(form('Field', 'Description').value, 'Train fare');
+  assert.equal(form('Field', 'Amount (CAD)').value, '');
+  form('Header').onSave();
+  assert.deepEqual(screen.requests, []);
+  form('Field', 'Amount (CAD)').onChangeText('51.19');
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests.length, 1);
+  assert.equal(screen.requests[0].input.amountCents, 5119);
+  assert.equal(screen.requests[0].input.currency, 'CAD');
+});
+
 test('a transfer never reuses its amount in a changed source currency', () => {
   const screen = draftScreen('web', { link: 'checking' });
   screen.render()('SegmentedControl').onChange('transfer');
@@ -737,9 +763,252 @@ test('a transfer never reuses its amount in a changed source currency', () => {
   assert.equal(screen.render()('Field', 'Amount (EUR)').value, '');
 });
 
+test('a purchase keeps its amount for a same-currency account and clears it for a different currency', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const [, savings] = screen.catalog.data;
+  const canadian = { ...savings, id: 'canadian', name: 'Canadian', currency: 'CAD' };
+  screen.catalog.data.push(canadian);
+  fillRecording(screen);
+  const select = (account) => {
+    screen.render()('PickerField', 'Account').onPress();
+    const picker = screen.render()('AccountPicker');
+    picker.onSelect(account);
+    picker.onClose();
+    return screen.render();
+  };
+  assert.equal(select(savings)('Field', 'Amount (USD)').value, '12.50');
+  let form = select(canadian);
+  assert.equal(form('Field', 'Amount (CAD)').value, '');
+  assert.equal(form('Field', 'Description').value, 'Coffee');
+  assert.ok(form('Text', (props) => props.accessibilityLiveRegion === 'polite' && [].concat(props.children).includes('CAD')));
+  form('Header').onSave();
+  assert.deepEqual(screen.requests, []);
+  form('Field', 'Amount (CAD)').onChangeText('17');
+  form = screen.render();
+  form('Header').onSave();
+  assert.equal(screen.requests[0].input.currency, 'CAD');
+  assert.equal(screen.requests[0].input.amountCents, 1700);
+});
+
+test('an ordinary amount keeps its original currency when the suggested account disappears', () => {
+  const screen = draftScreen('web');
+  const [checking, savings] = screen.catalog.data;
+  screen.catalog.data = [checking];
+  fillRecording(screen);
+  const replacement = { ...savings, currency: 'EUR' };
+  screen.catalog.data = [replacement];
+  let form = screen.render();
+  assert.equal(form('PickerField', 'Account').value, 'Choose an account');
+  assert.equal(form('Field', 'Amount').value, '12.50');
+  form('PickerField', 'Account').onPress();
+  const picker = screen.render()('AccountPicker');
+  picker.onSelect(replacement);
+  picker.onClose();
+  form = screen.render();
+  assert.equal(form('Field', 'Amount (EUR)').value, '');
+  form('Header').onSave();
+  assert.deepEqual(screen.requests, []);
+});
+
+test('returning from Transfer preserves the connected account of a purchase draft', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const [checking, savings] = screen.catalog.data;
+  screen.catalog.data = [{ ...checking, is_manual: false, plaid_item_id: 'bank' }, savings];
+  let form = fillRecording(screen);
+  form('SegmentedControl').onChange('transfer');
+  form = screen.render();
+  assert.equal(form('PickerField', 'From account').value, 'Choose an account');
+  form('SegmentedControl').onChange('expense');
+  form = screen.render();
+  assert.equal(form('PickerField', 'Account').value, 'checking');
+  assert.equal(form('Field', 'Amount (USD)').value, '12.50');
+  assert.equal(form('Field', 'Description').value, 'Coffee');
+  form('Header').onSave();
+  assert.equal(screen.requests[0].input.accountId, checking.id);
+  assert.equal(screen.requests[0].input.amountCents, 1250);
+});
+
+test('returning from Transfer does not record a purchase in the previously suggested account', () => {
+  const screen = draftScreen('ios');
+  const [checking, savings] = screen.catalog.data;
+  screen.catalog.data = [savings];
+  let form = fillRecording(screen);
+  assert.equal(form('PickerField', 'Account').value, 'savings');
+
+  const connected = { ...checking, is_manual: false, plaid_item_id: 'bank' };
+  screen.catalog.data = [savings, connected];
+  screen.render()('PickerField', 'Account').onPress();
+  const picker = screen.render()('AccountPicker');
+  picker.onSelect(connected);
+  picker.onClose();
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('SegmentedControl').onChange('expense');
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests[0].input.accountId, checking.id);
+});
+
+function pickDraftAccount(screen, field, account) {
+  screen.render()('PickerField', field).onPress();
+  const picker = screen.render()('AccountPicker');
+  assert.ok(picker.accounts.some(({ id }) => id === account.id));
+  picker.onSelect(account);
+  picker.onClose();
+  return screen.render();
+}
+
+test('toggling to Expense and back keeps the chosen same-currency transfer source and destination', () => {
+  for (const changePurchaseAccount of [false, true]) {
+    const screen = draftScreen('web', { link: 'checking' });
+    const [checking, savings] = screen.catalog.data;
+    const wallet = { ...savings, id: 'wallet', name: 'Wallet' };
+    const extra = { ...checking, id: 'extra', name: 'Other checking' };
+    screen.catalog.data.push(wallet, extra);
+    screen.render()('SegmentedControl').onChange('transfer');
+    pickDraftAccount(screen, 'From account', savings);
+    pickDraftAccount(screen, 'To account', wallet)('Field', 'Amount (USD)').onChangeText('24.75');
+    screen.render()('SegmentedControl').onChange('expense');
+    const purchase = changePurchaseAccount ? pickDraftAccount(screen, 'Account', extra) : screen.render();
+    assert.equal(purchase('PickerField', 'Account').value, changePurchaseAccount ? extra.name : checking.name);
+
+    purchase('SegmentedControl').onChange('transfer');
+    const transfer = screen.render();
+    assert.equal(transfer('PickerField', 'From account').value, savings.name);
+    assert.equal(transfer('PickerField', 'To account').value, wallet.name);
+    assert.equal(transfer('Field', 'Amount (USD)').value, '24.75');
+    transfer('Header').onSave();
+    assert.equal(screen.requests.length, 1);
+    const { accountId, destinationAccountId, currency, amountCents } = screen.requests[0].input;
+    assert.deepEqual([accountId, destinationAccountId, currency, amountCents], [savings.id, wallet.id, 'USD', 2475]);
+  }
+});
+
+test('returning to Transfer requires a new source choice if the retained source is unavailable or changes currency', () => {
+  for (const change of [{ is_hidden: true }, { id: 'replacement' }, { currency: 'CAD' }]) {
+    const screen = draftScreen('web', { link: 'checking' });
+    const [checking, savings] = screen.catalog.data;
+    const wallet = { ...savings, id: 'wallet', name: 'Wallet' };
+    screen.catalog.data.push(wallet);
+    screen.render()('SegmentedControl').onChange('transfer');
+    pickDraftAccount(screen, 'From account', savings);
+    pickDraftAccount(screen, 'To account', wallet)('Field', 'Amount (USD)').onChangeText('12');
+    screen.render()('SegmentedControl').onChange('expense');
+    screen.catalog.data = [checking, { ...savings, ...change }, wallet];
+    screen.render()('SegmentedControl').onChange('transfer');
+    const unavailable = screen.render();
+    assert.match(unavailable('PickerField', 'From account').error, /changed or is unavailable/);
+    assert.equal(unavailable('PickerField', 'To account').disabled, true);
+    assert.equal(unavailable('Header').disabled, true);
+    unavailable('Header').onSave();
+    assert.deepEqual(screen.requests, []);
+  }
+});
+
+test('returning to a transfer in another currency clears the amount entered as an expense', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const [checking, savings] = screen.catalog.data;
+  const canadian = { ...savings, currency: 'CAD' };
+  const wallet = { ...canadian, id: 'wallet', name: 'Wallet' };
+  screen.catalog.data = [checking, canadian, wallet];
+  screen.render()('SegmentedControl').onChange('transfer');
+  pickDraftAccount(screen, 'From account', canadian);
+  pickDraftAccount(screen, 'To account', wallet)('Field', 'Amount (CAD)').onChangeText('10');
+  screen.render()('SegmentedControl').onChange('expense');
+  const purchase = screen.render();
+  assert.equal(purchase('Field', 'Amount (USD)').value, '');
+  purchase('Field', 'Amount (USD)').onChangeText('54.11');
+  screen.render()('SegmentedControl').onChange('transfer');
+  const transfer = screen.render();
+  assert.equal(transfer('PickerField', 'From account').value, canadian.name);
+  assert.equal(transfer('PickerField', 'To account').value, wallet.name);
+  assert.equal(transfer('Field', 'Amount (CAD)').value, '');
+  transfer('Header').onSave();
+  assert.deepEqual(screen.requests, []);
+  transfer('SegmentedControl').onChange('expense');
+  assert.equal(screen.render()('Field', 'Amount (USD)').value, '', 'the old expense amount was cleared, not merely hidden');
+});
+
+test('explicit transfer choices still guard closing the form after switching to Expense', () => {
+  for (const [field, index] of [['From account', 0], ['To account', 1]]) {
+    const screen = draftScreen('web', { link: 'checking' });
+    screen.render()('SegmentedControl').onChange('transfer');
+    pickDraftAccount(screen, field, screen.catalog.data[index])('SegmentedControl').onChange('expense');
+    screen.render();
+    assert.equal(screen.guarded, true, field);
+    assert.deepEqual(screen.requests, []);
+  }
+});
+
+test('a transfer amount in another currency is cleared on returning to the purchase account', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const [checking, savings] = screen.catalog.data;
+  screen.catalog.data = [checking, { ...savings, currency: 'CAD' }];
+  fillRecording(screen)('SegmentedControl').onChange('transfer');
+  screen.render()('PickerField', 'From account').onPress();
+  const picker = screen.render()('AccountPicker');
+  picker.onSelect(screen.catalog.data[1]);
+  picker.onClose();
+  assert.equal(screen.render()('Field', 'Amount (CAD)').value, '');
+  screen.render()('Field', 'Amount (CAD)').onChangeText('24.75');
+  screen.render()('SegmentedControl').onChange('expense');
+  const form = screen.render();
+  assert.equal(form('PickerField', 'Account').value, 'checking');
+  assert.equal(form('Field', 'Amount (USD)').value, '');
+  form('Header').onSave();
+  assert.deepEqual(screen.requests, []);
+});
+
+test('creating a transfer destination keeps the chosen purchase account through the editor remount', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const [checking, savings] = screen.catalog.data;
+  fillRecording(screen)('PickerField', 'Account').onPress();
+  let picker = screen.render()('AccountPicker');
+  picker.onSelect(savings);
+  picker.onClose();
+
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('PickerField', 'From account').onPress();
+  picker = screen.render()('AccountPicker');
+  picker.onSelect(checking);
+  picker.onClose();
+  screen.render()('Button', 'Add manual account').onPress();
+  const { transferSetup } = screen.commands.at(-1)[1].params;
+  screen.focus(false);
+  screen.render();
+  const added = { ...savings, id: 'envelope', name: 'Envelope' };
+  screen.handoff.confirm(transferSetup, 'reader', 'household', added.id);
+  screen.catalog.data = [checking, savings, added];
+  screen.rotateAccess();
+  screen.focus(true);
+  screen.render();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const transfer = screen.render();
+  assert.equal(transfer('PickerField', 'From account').value, 'checking');
+  transfer('SegmentedControl').onChange('expense');
+  const purchase = screen.render();
+  assert.equal(purchase('PickerField', 'Account').value, 'savings');
+  purchase('Header').onSave();
+  assert.equal(screen.requests[0].input.accountId, savings.id);
+});
+
+test('visiting Transfer from a clean purchase form keeps its suggested account clean', () => {
+  const screen = draftScreen('web');
+  screen.catalog.data = screen.catalog.data.slice(0, 1);
+  let form = screen.render();
+  assert.equal(form('PickerField', 'Account').value, 'checking');
+  assert.equal(screen.guarded, false);
+  form('SegmentedControl').onChange('transfer');
+  form = screen.render();
+  assert.equal(form('PickerField', 'From account').value, 'checking');
+  form('SegmentedControl').onChange('expense');
+  form = screen.render();
+  assert.equal(form('PickerField', 'Account').value, 'checking');
+  assert.equal(screen.guarded, false);
+});
+
 test('a selected transfer destination must still belong to this reader and be available when saving', () => {
   for (const change of [
-    { currency: 'EUR' }, { is_hidden: true }, { deleted_at: '2026-12-20' },
+    { currency: 'EUR' }, { is_hidden: true }, { deleted_at: '2026-12-20' }, { id: 'replacement' },
     { owner_user_id: 'partner', visibility: 'family' }, { household_id: 'another-household' },
   ]) {
     const screen = draftScreen('web', { link: 'checking' });
@@ -752,7 +1021,9 @@ test('a selected transfer destination must still belong to this reader and be av
     picker.onClose();
     assert.equal(screen.render()('Header').disabled, false);
 
+    screen.render()('SegmentedControl').onChange('expense');
     screen.catalog.data = [source, { ...destination, ...change }];
+    screen.render()('SegmentedControl').onChange('transfer');
     const get = screen.render();
     assert.equal(get('Header').disabled, true);
     get('Header').onSave();
@@ -1307,8 +1578,11 @@ test('a narrow Refund form previews the incoming credit and requires a verified 
   form('AccountPicker').onSelect(form('AccountPicker').accounts[0]);
   form('AccountPicker').onClose();
   form = screen.render();
-  assert.equal(form('TransactionAmount').currency, 'CAD');
+  assert.equal(form('Field', 'Amount (CAD)').value, '');
+  assert.equal(form('TransactionAmount'), undefined);
   assert.equal(form('PickerField', 'Original expense category (required)').value, 'Dining');
+  form('Field', 'Amount (CAD)').onChangeText('5.78');
+  assert.equal(screen.render()('TransactionAmount').currency, 'CAD');
   expenses.type = 'income';
   screen.render();
   screen.saveShortcut();

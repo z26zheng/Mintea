@@ -41,6 +41,7 @@ function addedOwnAccount(before: string, after: string, viewer: string, househol
 }
 
 type RejectedRecording = {
+  transactionAccount: { id: string | null; suggestedId: string | null };
   kind: ManualCaptureKind | 'refund';
   category: CategoryRow | null;
   accountId: string;
@@ -79,7 +80,9 @@ function onlyRecordingVisibilityChanged(before: string, after: string, viewer: s
 type TransferDraft = {
   accountId: string | null;
   destinationId: string | null;
+  transactionAccount: { id: string | null; suggestedId: string | null };
   sourceCurrency?: string;
+  sourceChosen: boolean;
   amount: string;
   description: string;
   date: string;
