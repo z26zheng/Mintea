@@ -50,7 +50,15 @@ function loadModule(code, dependencies, browser, env, webFetch = fetch) {
 
 // Keep the provider logic real while rendering hooks locally without a DOM,
 // browser automation, Expo runtime, or additional React test dependencies.
-function mountProvider({ client, storage, storageKey, href, makeSdk, env, webFetch }) {
+function mountProvider({ client, storage, storageKey, href, makeSdk, env, authFetch, webFetch = authFetch }) {
+  check(typeof authFetch === 'function', 'All authentication requests must use the local-only transport.');
+  // Standalone auth clients do not inherit createClient's global fetch.
+  // Preserve a more restrictive adapter when it wraps the local fetch itself.
+  class LocalAuthClient extends AuthClient {
+    constructor(options) {
+      super({ ...options, fetch: options.fetch ?? authFetch });
+    }
+  }
   const slots = [];
   let index = 0;
   let effects = [];
@@ -97,11 +105,11 @@ function mountProvider({ client, storage, storageKey, href, makeSdk, env, webFet
     'react-native-url-polyfill/auto': {},
     'react-native': reactNative,
     'expo-crypto': { randomUUID },
-    '@supabase/supabase-js': { AuthClient, createClient: makeSdk },
+    '@supabase/supabase-js': { AuthClient: LocalAuthClient, createClient: makeSdk },
     '@mintea/core': core,
     './sessionStorage': sessionStorage,
     './nativeAuth': nativeAuth,
-  }, browser, env);
+  }, browser, env, authFetch);
   check(supabase.authSessionKey === storageKey, 'The fixture must use the same storage key as Mintea.');
   const { AuthProvider } = loadModule(compileLib('auth.tsx'), {
     react: hooks,
@@ -163,6 +171,8 @@ async function run() {
   const storageKey = `sb-${local.hostname.split('.')[0]}-auth-token`;
   const env = { EXPO_PUBLIC_SUPABASE_URL: base, EXPO_PUBLIC_SUPABASE_ANON_KEY: anonKey };
   let readerRequests = 0;
+  let resetRequests = 0;
+  let codeExchanges = 0;
   let logoutResponse;
 
   async function localFetch(input, init) {
@@ -175,7 +185,12 @@ async function run() {
       if (!user.ok) return user;
       return Response.json([{ id: (await user.json()).id }]);
     }
-    const response = fetch(input, { ...init, redirect: 'manual', signal: init?.signal ?? AbortSignal.timeout(8000) });
+    check(url.origin === base || url.href === mail.href, 'Fixture request left the configured loopback endpoints.');
+    if (url.origin === base && url.pathname === '/auth/v1/recover') resetRequests++;
+    if (url.origin === base && url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'pkce') codeExchanges++;
+    const deadline = AbortSignal.timeout(8000);
+    const signal = init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
+    const response = fetch(input, { ...init, redirect: 'manual', signal });
     if (url.origin === base && url.pathname === '/auth/v1/logout') logoutResponse = response;
     return response;
   }
@@ -195,6 +210,7 @@ async function run() {
     return {
       storage,
       shared,
+      authFetch: localFetch,
       client: makeSdk(base, anonKey, { auth: {
         storage, storageKey, flowType: 'pkce', detectSessionInUrl: false, autoRefreshToken: false,
       } }),
@@ -351,7 +367,10 @@ async function run() {
     let wrongEmailRejected = false;
     try { await settings.requestPasswordReset(second.email); } catch { wrongEmailRejected = true; }
     check(wrongEmailRejected, 'Signed-in Settings should reject a reset request for another email.');
+    const requestsBefore = resetRequests;
+    const exchangesBefore = codeExchanges;
     await settings.requestPasswordReset(first.email);
+    check(resetRequests === requestsBefore + 1, 'The isolated reset must use the guarded fixture transport.');
     const callback = await verifyEmail(await captureEmail());
     check(authFlow.webAuthCode(callback.href) && authFlow.readAuthReturn(callback.href).attempt?.startsWith(authFlow.SIGNED_IN_RESET_PREFIX),
       'The real GoTrue return should preserve the provider’s signed-in reset attempt.');
@@ -360,6 +379,7 @@ async function run() {
     recovered = mountProvider({ ...primary, storageKey, href: callback.href, makeSdk, env });
     const reset = await untilState(recovered, (state) => state.isRecoveringPassword && state.mfaStatus === 'ready',
       'The provider should enter recovery after exchanging the real code.');
+    check(codeExchanges === exchangesBefore + 1, 'The isolated code exchange must use the guarded fixture transport.');
     check(!recovered.location.searchParams.has('code') && !reset.queryViewer, 'Recovery should scrub the code and keep financial data hidden.');
     const blocked = await reset.client.from('local_auth_reader').select('id');
     check(blocked.error, 'Financial requests should be blocked until recovery completes.');
