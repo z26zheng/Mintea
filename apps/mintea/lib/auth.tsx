@@ -617,7 +617,16 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
     };
     receiveSession.current = onSession;
-    const { data: subscription } = client.auth.onAuthStateChange(onSession);
+    const { data: subscription } = client.auth.onAuthStateChange((event, next) => {
+      // A rejected refresh still emits SIGNED_OUT even if conditional cleanup
+      // kept a newer login. Only publish the exit if this reader really left.
+      if (event === 'SIGNED_OUT' && initialized) {
+        const { scope } = boundary.snapshot();
+        void sessionStorage.getItem(authSessionKey).then((raw) => {
+          if (active && raw === null && boundary.snapshot().scope === scope) onSession(event, null);
+        }).catch(() => {});
+      } else onSession(event, next);
+    });
     let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
     let reconcileRevision = 0;
     function reconcileBrowserSession() {
