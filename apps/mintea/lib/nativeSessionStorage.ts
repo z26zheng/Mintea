@@ -221,18 +221,11 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
           onUnconfirmed();
         })) return false;
       } catch (error) {
-        if (unconfirmed) throw error;
-        // A fallback deletion of the committed pointer must not expose a
-        // plaintext copy. Leave legacy data alone while cancellation is possible.
-        const legacySafe = retiredLegacy.has(key) || await legacy.getItem(retirementKey(key)) !== null ||
-          await legacy.getItem(key) === null;
-        if (!legacySafe) throw error;
-        if (await secure.getItem(key) !== previousPointer || !canCommit()) return false;
-        try {
-          await secure.removeItem(key);
-        } catch (removeError) {
-          if (await secure.getItem(key) !== null) throw removeError;
-        }
+        // A missing pointer cannot identify which session was removed.
+        // Only a matching marker can prove an interrupted checked sign-out.
+        // Keep the original pointer for retry when its replacement failed.
+        if (!unconfirmed && !canCommit()) return false;
+        throw error;
       }
       onCommit();
       return true;

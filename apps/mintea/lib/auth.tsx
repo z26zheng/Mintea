@@ -671,6 +671,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // and still deliver its notification after the local session is retired.
       if (next && boundary.wasRetired(next)) return;
       const previous = boundary.snapshot();
+      // The SDK can announce a local exit again after the confirmed switch
+      // has handed an invitation to the signed-out screen. The first exit
+      // still has to invalidate a pending startup read, even without a user.
+      if (event === 'SIGNED_OUT' && signedOut && !previous.session) return;
       if (next && event !== 'PASSWORD_RECOVERY' && Platform.OS === 'web') {
         // A running tab can receive SIGNED_IN for another tab's reset
         // before the storage listener runs. Guard it before publication.
@@ -965,7 +969,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (initial.session) {
         boundary.retire(initial.session);
         if (isCurrent()) {
-          const invitation = keepInvite && isActive() ? keepInvite : null;
+          // The screen could lose focus while SecureStore acknowledges the
+          // commit. The active-input check belongs before that commit.
+          const invitation = keepInvite;
           receiveSession.current?.('SIGNED_OUT', null);
           if (invitation && !boundary.snapshot().session) setFamilySwitch(invitation);
         }
