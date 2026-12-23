@@ -2,7 +2,7 @@ import { transactionCategoryLabel } from '../../components/transactionPresentati
 import { useReportingDate } from '../../lib/useReportingDate';
 import { CombinedBalanceLink } from '../../components/overview/TrendControls';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
-import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -20,7 +20,8 @@ import {
 } from '@mintea/core';
 
 import { useAuth, useClient } from '../../lib/auth';
-import { activityAccountCatalog } from '../../lib/accountDisambiguation';
+import { accountChoiceLabel, activityAccountCatalog } from '../../lib/accountDisambiguation';
+import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
 import { useRouteModal } from '../../lib/routeModal';
@@ -49,6 +50,7 @@ import { PlaidConnectionFeedback } from '../../components/PlaidConnectOptions';
 import { AccountSetupCard } from '../../components/overview/Welcome';
 import { savingsRateNeedsReview, UncategorizedIncomeReview } from '../../components/UncategorizedIncomeReview';
 import { SpendingEvidenceAccounts } from '../../components/SpendingTransactions';
+import { AccountPicker } from '../../components/AccountPicker';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
@@ -115,6 +117,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const router = useRouter();
   const open = useRouteModal();
   const importTrigger = useRef<View>(null);
+  const historyTrigger = useRef<View>(null);
   const activityHeading = useRef<Text>(null);
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -137,6 +140,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const sync = useAccountRefresh(accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id));
   const { refreshing, refresh } = sync;
   const [chosen, choose] = useState<string | null>(null);
+  const [choosingHistoryAccount, setChoosingHistoryAccount] = useState(false);
   const [preset, setPreset] = useState<RangePreset>('6M');
   const [trendDisplay, setTrendDisplay] = useState(DEFAULT_TREND_DISPLAY);
   const currencies = accountCurrencies(accounts);
@@ -149,16 +153,23 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const monthlyVisible = details ? visible.some(usesMonthlyActivity) : budgetVisible || visible.includes('cash');
   const currencyAccounts = accounts.filter((account) => reportCurrencyCode(account.currency) === currency);
   const summary = currencyAccounts.some((account) => account.include_in_net_worth) ? summarizeNetWorth(currencyAccounts) : null;
-  const manual = currencyAccounts.find((account) => account.owner_user_id === profile.id && account.is_manual &&
-    !account.plaid_item_id && !account.is_hidden && account.include_in_net_worth && account.type !== 'real_estate' &&
+  const household = profile.household_id;
+  const historyAccounts = verified && chartVisible ? currencyAccounts.filter((account) =>
+    account.household_id === household && account.owner_user_id === profile.id && account.include_in_net_worth &&
+    account.is_manual && !account.plaid_item_id && !account.plaid_account_id && !account.is_hidden &&
+    !account.deleted_at && !account.merged_into_account_id && account.type !== 'real_estate' &&
     Number.isSafeInteger(account.current_balance_cents) && isManualAccountCurrency(account.currency) &&
     (trendDisplay.metric === 'cash' ? account.is_asset && account.type === 'depository'
       : trendDisplay.metric === 'assets' ? account.is_asset
-      : trendDisplay.metric === 'liabilities' ? !account.is_asset : trendDisplay.metric === 'netWorth'));
+        : trendDisplay.metric === 'liabilities' ? !account.is_asset : trendDisplay.metric === 'netWorth')) : [];
+  const historyQualifiers = useAccountDisambiguation(historyAccounts.length ? accounts : undefined, profile.id, household);
+  const historyPickerVisible = choosingHistoryAccount && historyAccounts.length > 1;
+  useEffect(() => {
+    if (choosingHistoryAccount && !historyPickerVisible) setChoosingHistoryAccount(false);
+  }, [choosingHistoryAccount, historyPickerVisible]);
   const today = useReportingDate(profile.timezone);
   const month = today.slice(0, 7) + '-01';
   const monthName = formatMonthName(today);
-  const household = profile.household_id;
   const historyScope = useMemo(() => overviewHistoryScope(profile.id, household, accounts), [accounts, household, profile.id]);
   const earliest = useQuery({ queryKey: [...queryKeys.earliestFinancialActivity, currency, 'overview', historyScope],
     queryFn: () => fetchEarliestFinancialActivityDate(client, currency),
@@ -248,6 +259,17 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const setup = verified ? entryAccounts.setup : null;
   const add = () => open(setup ? { pathname: '/account/new', params: { recordActivity: '1' } } : '/transaction/new',
     addAction.current, () => addAction.current);
+  const openHistory = (id: string) => open({ pathname: '/account/history', params: { id, add: '1' } },
+    historyTrigger.current, () => historyTrigger.current ?? addAction.current);
+  const onlyHistoryAccount = historyAccounts.length === 1 ? historyAccounts[0] : undefined;
+  const earlierBalances = historyAccounts.length ? {
+    label: onlyHistoryAccount ? `Add earlier balances to ${accountChoiceLabel(onlyHistoryAccount, historyQualifiers)}` : 'Add earlier balances',
+    trigger: historyTrigger,
+    open: () => {
+      if (onlyHistoryAccount) openHistory(onlyHistoryAccount.id);
+      else setChoosingHistoryAccount(true);
+    },
+  } : undefined;
   const activityFailed = unavailable || activityChanged || unavailableRead(recent) || unavailableRead(categories);
   const bills = recurring.data?.upcoming ?? [];
   const billAccessChanged = recurring.data && !recurring.data.truncated &&
@@ -305,8 +327,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         error={unavailableRead(chart) || earliestFailed}
         balancesStale={unavailable}
         retry={() => earliestFailed ? earliest.refetch() : chart.refetch()}
-        addHistory={manual ? (event) => open({ pathname: '/account/history', params: { id: manual.id, add: '1' } },
-          event.currentTarget, () => addAction.current) : undefined}
+        earlierBalances={earlierBalances}
         openAccounts={openAccounts} openCombined={openCombined} openCashFlow={preset !== 'ALL' || earliest.isSuccess ? cashFlowReport : undefined}
         balanceDetails={!unavailable && household ? (details) => (
           <BalanceChanges key={`${details.metric}-${currency}-${preset}-${details.first.date}-${details.last.date}`}
@@ -508,6 +529,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           </View>
         </View>
       </ScrollView>
+      <AccountPicker visible={historyPickerVisible} accounts={historyAccounts} qualifiers={historyQualifiers}
+        subtitle="Choose where to record earlier balances" returnFocusRef={historyTrigger}
+        onClose={() => setChoosingHistoryAccount(false)} onSelect={(account) => {
+          if (historyPickerVisible && historyAccounts.some(({ id }) => id === account.id)) openHistory(account.id);
+        }} />
       {prefs.editor}
     </SafeAreaView>
   </SpendingEvidenceAccounts>;

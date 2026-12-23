@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Platform, Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
@@ -32,7 +32,7 @@ export type { TrendDisplay } from './TrendControls';
 export const DEFAULT_TREND_DISPLAY: TrendDisplay = { metric: 'netWorth', chart: 'line' };
 
 export function TrendPanel({
-  data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, addHistory,
+  data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, earlierBalances,
   openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, fill = false, balancesStale = false,
 }: {
   data?: FinancialSeriesPoint[];
@@ -45,7 +45,7 @@ export function TrendPanel({
   error: boolean;
   retry: () => void;
   openAccounts: (event: GestureResponderEvent) => void;
-  addHistory?: (event: GestureResponderEvent) => void;
+  earlierBalances?: { label: string; trigger: Ref<View>; open: () => void };
   openCashFlow?: () => void;
   openCombined?: () => void;
   balanceDetails?: (period: BalanceChangePeriod) => ReactNode;
@@ -265,10 +265,10 @@ export function TrendPanel({
       {!balancesStale && total !== null && unverifiedNotice ? (
         <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice}</Text>
       ) : null}
-      {data && !error && !outOfRange && !noBalanceScope && metric !== 'cashFlow' && balance.observations < 2 && addHistory ? (
-        <Pressable accessibilityRole="button" onPress={addHistory}
+      {data && !error && !outOfRange && !noBalanceScope && metric !== 'cashFlow' && balance.observations < 2 && earlierBalances ? (
+        <Pressable ref={earlierBalances.trigger} accessibilityRole="button" onPress={earlierBalances.open}
           className={`mx-4 min-h-11 flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
-          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Add earlier balances</Text>
+          <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">{earlierBalances.label}</Text>
           <Ionicons aria-hidden name="arrow-forward" color={colors.accent} size={15} accessible={false} />
         </Pressable>
       ) : null}

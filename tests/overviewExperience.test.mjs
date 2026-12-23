@@ -573,13 +573,15 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import CSV.*Credit center shortcut/);
 });
 
-test('the empty Overview shows the monthly budget, lets the reader skip and reopen setup, then guides first entry', () => {
+test('the empty Overview shows the monthly budget, lets the reader skip and reopen setup, then guides first entry', async (context) => {
   const actions = new Map();
   const routes = [];
   const calls = new Map();
   const slots = [];
   const effects = [];
   const focused = [];
+  const routeFocus = [];
+  let historyPicker;
   let slot = 0;
   let width = 390;
   const setFocus = (name) => ({ focus: () => focused.push(name) });
@@ -639,7 +641,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const shared = {
     react, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
     'expo-router': { useRouter: () => ({ navigate: (href) => routes.push(href) }) },
-    '../../lib/routeModal': { useRouteModal: () => (href) => routes.push(href) },
+    '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => {
+      routeFocus.push({ opener, fallback });
+      routes.push(href);
+    } },
     '@mintea/core': core, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../ui': ui,
   };
@@ -665,6 +670,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../lib/breakpoints': breakpoints,
     '../../lib/overview': overview, '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
     '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/useAccountDisambiguation': loadOverview('../../lib/useAccountDisambiguation.ts', {
+      react, '@tanstack/react-query': { useQuery: () => ({}) }, '@mintea/core': { plaidItemsQuery: empty },
+      './accountDisambiguation': accountDisambiguation, './auth': { useAuth: () => ({ queryViewer: 'reader' }) },
+      './bankConnectionLabels': {},
+    }),
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
     '../../lib/recurringBills': { useRecurringBills: () => ({}) },
     '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({ sync: { goals: [] }, localGoals: [] }) },
@@ -679,7 +689,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/PrivateOverview': { PrivateOverview: () => 'Details hidden' },
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
-    '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: () => 'Balance chart' },
+    '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({ earlierBalances }) => {
+      if (earlierBalances) {
+        attach(earlierBalances.trigger, earlierBalances.label);
+        actions.set(earlierBalances.label, earlierBalances.open);
+      }
+      return 'Balance chart';
+    } },
+    '../../components/AccountPicker': { AccountPicker: (props) => { historyPicker = props; return null; } },
     '../../components/overview/MonthlyCards': monthly,
     '../../components/UncategorizedIncomeReview': incomeReview,
     '../../components/SpendingTransactions': { SpendingEvidenceAccounts: ({ accounts, children }) => { evidenceAccounts = accounts; return children; } },
@@ -784,6 +801,53 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(render(), /Willow Checking/);
   assert.equal(evidenceAccounts, undefined);
   assert.ok(![...actions.keys()].some((label) => label.includes('Willow Checking')));
+
+  await context.test('earlier balances disclose a single target and require a qualified choice for duplicate names', () => {
+    const second = { ...checking, id: 'savings' };
+    reads.accounts = successful([checking, { ...second, is_hidden: true }]);
+    render();
+    actions.get('Add earlier balances to Willow Checking · Account 1')();
+    assert.deepEqual(routes.pop(), { pathname: '/account/history', params: { id: 'cash', add: '1' } });
+    assert.equal(historyPicker.visible, false);
+    assert.equal(routeFocus.at(-1).opener, historyPicker.returnFocusRef.current);
+
+    reads.accounts = successful([checking, second,
+      { ...checking, id: 'family', visibility: 'family', owner_user_id: 'another-user', name: 'Family checking' },
+      { ...checking, id: 'linked', plaid_account_id: 'bank-account', name: 'Bank checking' }]);
+    render();
+    const priorRoutes = routes.length;
+    actions.get('Add earlier balances')();
+    render();
+    assert.equal(routes.length, priorRoutes);
+    assert.equal(historyPicker.visible, true);
+    assert.deepEqual(historyPicker.accounts.map(({ id }) => id), ['cash', 'savings']);
+    assert.deepEqual(historyPicker.accounts.map((entry) => accountDisambiguation.accountChoiceLabel(entry, historyPicker.qualifiers)),
+      ['Willow Checking · Account 1', 'Willow Checking · Account 2']);
+    historyPicker.onClose();
+    render();
+    assert.equal(historyPicker.visible, false);
+    assert.equal(routes.length, priorRoutes);
+
+    actions.get('Add earlier balances')();
+    render();
+    historyPicker.onSelect(second);
+    historyPicker.onClose();
+    assert.deepEqual(routes.pop(), { pathname: '/account/history', params: { id: 'savings', add: '1' } });
+    assert.equal(routeFocus.at(-1).opener, historyPicker.returnFocusRef.current);
+    assert.equal(routeFocus.at(-1).fallback(), historyPicker.returnFocusRef.current);
+
+    render();
+    actions.get('Add earlier balances')();
+    render();
+    reads.accounts.isFetching = true;
+    render();
+    assert.equal(historyPicker.visible, false);
+    historyPicker.onSelect(second);
+    assert.equal(routes.length, priorRoutes);
+    reads.accounts.isFetching = false;
+    render();
+    assert.equal(historyPicker.visible, false);
+  });
 });
 
 test('the first-visit artwork is one static decorative vector with light and dark materials', () => {
@@ -940,16 +1004,20 @@ test('Overview retains the unverified closing date for evidence without drawing 
   const render = (data) => renderToStaticMarkup(createElement(TrendPanel, {
     data, preset: '1M', currency: 'USD', currencies: ['USD'], openAccounts() {},
     summary: { netCents: 888, assetsCents: 888, liabilitiesCents: 5 },
+    earlierBalances: { label: 'Add earlier balances to Willow Checking · Account 1', trigger: null, open() {} },
     balanceDetails: (scope) => { evidence.push(scope); return null; },
   }));
 
-  assert.match(render([first, last]), /No verified USD balance for December 20, 2026/);
+  const incomplete = render([first, last]);
+  assert.match(incomplete, /No verified USD balance for December 20, 2026/);
+  assert.match(incomplete, /Add earlier balances to Willow Checking · Account 1/);
   assert.match(charts[0].headlineLabel, /December 17, 2026/);
   assert.deepEqual(charts[0].series.map(({ date, valueCents }) => [date, valueCents]), [[first.date, 1250]]);
   assert.equal(evidence[0].last.date, last.date);
   assert.equal(evidence[0].last.valueCents, null);
   assert.match(render([last]), /No verified USD balance for December 20, 2026/);
   assert.equal(charts.length, 1);
+  assert.doesNotMatch(render([first, row(last.date, 1290, 1, 0)]), /Add earlier balances/);
 });
 
 test('Overview fades only the next requested chart in the same account scope with motion allowed', (context) => {
