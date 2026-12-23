@@ -30,21 +30,22 @@ export function SettingsRow({ label, detail, icon, disabled, expanded, disclosur
   highlighted?: boolean;
 }) {
   const { colors } = useTheme();
+  const emphasized = highlighted || expanded;
   return (
     <Pressable {...props} accessibilityRole={kind ?? 'button'} accessibilityLabel={label} accessibilityHint={detail}
       {...(highlighted === undefined ? {} : { role: 'option', 'aria-selected': highlighted, tabIndex: -1 } as const)}
       accessibilityState={{ expanded, disabled: Boolean(disabled) }} aria-expanded={expanded} aria-controls={disclosureId} disabled={disabled}
-      className={`min-h-[60px] flex-row items-center gap-3 px-3.5 py-2.5 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:active:bg-ink-700 sm:px-4 ${
-        highlighted ? 'bg-mint-50 dark:bg-mint-950' : 'hover:bg-ink-50 dark:hover:bg-ink-800'
+      className={`min-h-[60px] flex-row items-center gap-3 px-3.5 py-2.5 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 sm:px-4 ${
+        emphasized ? 'bg-mint-50 dark:bg-mint-950' : 'hover:bg-ink-50 dark:hover:bg-ink-800'
       }`}>
-      <View className="h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-ink-100 dark:bg-ink-800">
-        <DecorativeIcon name={icon} size={17} color={colors.textMuted} />
+      <View className={`h-9 w-9 shrink-0 items-center justify-center rounded-xl ${emphasized ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-100 dark:bg-ink-800'}`}>
+        <DecorativeIcon name={icon} size={17} color={emphasized ? colors.accent : colors.textMuted} />
       </View>
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="text-base font-medium tracking-tight text-ink-900 dark:text-ink-50">{label}</Text>
         {detail ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">{detail}</Text> : null}
       </View>
-      <DecorativeIcon name={expanded ? 'chevron-down' : 'chevron-forward'} size={16} color={colors.textMuted} />
+      <DecorativeIcon name={expanded ? 'chevron-down' : 'chevron-forward'} size={16} color={emphasized ? colors.accent : colors.textMuted} />
     </Pressable>
   );
 }
@@ -94,7 +95,7 @@ export function SettingsDisclosure({ children, expanded, onToggle, disabled, tar
     <View ref={container} collapsable={false} tabIndex={-1}>
       <SettingsRow {...row} expanded={expanded} disabled={disabled} onPress={onToggle} ref={trigger}
         disclosureId={expanded ? id : undefined} />
-      {expanded ? <View nativeID={id} className="gap-3 border-t border-ink-200/70 px-4 py-4 dark:border-ink-800 sm:px-5">
+      {expanded ? <View nativeID={id} className="gap-3 border-t border-ink-200/70 bg-ink-50/50 px-4 py-4 dark:border-ink-800 dark:bg-ink-950/30 sm:px-5">
         {typeof children === 'function' ? children(close) : children}
       </View> : null}
     </View>
@@ -104,7 +105,7 @@ export function SettingsDisclosure({ children, expanded, onToggle, disabled, tar
 export function SettingsHeading({ children, ref }: { children: string; ref?: Ref<Text> }) {
   return (
     <Text ref={ref} tabIndex={ref ? -1 : undefined} accessibilityRole="header" aria-level={3}
-      className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{children}</Text>
+      className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50 sm:text-lg">{children}</Text>
   );
 }
 

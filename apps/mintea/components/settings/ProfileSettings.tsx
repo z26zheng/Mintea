@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -8,23 +8,25 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { useTheme } from '../../lib/theme';
+import { LeafContours } from '../overview/MonthlyCards';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { SessionSettings } from './SessionSettings';
-import { SettingsDisclosure, SettingsLinks, type SettingsPanelProps } from './SettingsLinks';
+import { SettingsDisclosure, SettingsHeading, SettingsLinks, type SettingsPanelProps } from './SettingsLinks';
 import { familyLinks, settingsTopics } from './settingsCatalog';
 import { sameSettingsProfile, type NameDraft, type TimeZoneDraft } from './settingsDrafts';
 
-function Identity({ name, email }: { name: string; email: string }) {
+function Identity({ name, email, inline }: { name: string; email: string; inline: boolean }) {
   const initials = name ? name.split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase()
     : Array.from(email)[0]?.toUpperCase() || 'M';
   return (
-    <View className="max-w-full grow basis-[210px] flex-row items-center gap-3">
-      <View aria-hidden className="h-12 w-12 shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900">
-        <Text numberOfLines={1} className="text-lg font-semibold text-mint-800 dark:text-mint-200">{initials}</Text>
+    <View className={`min-w-0 max-w-full flex-row items-center gap-3 sm:gap-4 ${inline ? 'flex-1' : 'w-full'}`}>
+      <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        className="h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-mint-700 bg-mint-800 dark:border-mint-400/40 sm:h-14 sm:w-14">
+        <Text maxFontSizeMultiplier={1.35} numberOfLines={1} className="text-xl font-semibold text-white dark:text-mint-100">{initials}</Text>
       </View>
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text numberOfLines={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{name || 'Your profile'}</Text>
-        <Text selectable className="text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{email}</Text>
+      <View className="min-w-0 flex-1 gap-1">
+        <Text numberOfLines={2} className="text-2xl font-semibold leading-tight tracking-tight text-ink-950 dark:text-white sm:text-[28px]">{name || 'Your profile'}</Text>
+        <Text selectable className="text-sm text-ink-700 dark:text-mint-100 web:[overflow-wrap:anywhere]">{email}</Text>
       </View>
     </View>
   );
@@ -223,7 +225,7 @@ function Appearance({ topic, onTopic, busy, targetRef }: SettingsPanelProps & { 
             <Pressable key={key} accessibilityRole="button" accessibilityLabel={label + ' theme'} aria-pressed={active}
               accessibilityState={{ selected: active, busy: setMode.isPending }} aria-busy={setMode.isPending} disabled={!isReady || busy}
               onPress={() => { if (!setMode.isPending && !active) setMode.mutate(key); }}
-              className={`min-h-12 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2 focus-visible:ring-2 focus-visible:ring-mint-600 sm:flex-row sm:gap-2 ${active ? 'bg-white dark:bg-ink-700' : 'hover:bg-white/50 dark:hover:bg-ink-700/50'}`}>
+              className={`min-h-12 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 web:motion-safe:transition-colors web:motion-safe:duration-150 sm:flex-row sm:gap-2 ${active ? 'bg-white dark:bg-ink-700' : 'hover:bg-white/50 active:bg-white/75 dark:hover:bg-ink-700/50 dark:active:bg-ink-700'}`}>
               <Ionicons name={icon} color={active ? colors.accent : colors.textMuted} size={17} accessible={false} />
               <Text className="text-center text-sm font-medium text-ink-800 dark:text-ink-100">{label}</Text>
             </Pressable>
@@ -244,44 +246,62 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, hasD
 }) {
   const { session, client } = useAuth();
   const profile = useQuery(profileQuery(client));
+  const { width, fontScale } = useWindowDimensions();
+  const [identityWidth, setIdentityWidth] = useState(0);
+  const readableIdentity = (identityWidth || width - 64) / Math.max(1, fontScale);
+  const identityLayout = readableIdentity >= 540 ? 'inline' : readableIdentity >= 250 ? 'below' : 'stacked';
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   const [notice, setNotice] = useState('');
   const toggle = (choice: 'name' | 'timezone') => {
     onTopic(topic === choice ? null : choice);
   };
-  const data = !profile.isError && profile.data?.id === session?.user.id ? profile.data : undefined;
+  const data = !profile.isError && !profile.isPlaceholderData && profile.data?.id === session?.user.id ? profile.data : undefined;
   const name = data?.display_name?.trim() ?? '';
   return (
-    <View className="gap-3">
-      <Card className="p-4 sm:p-5">
-        <SessionSettings hasDrafts={hasDrafts} revealSession={revealSession} targetRef={topic === 'identity' ? targetRef : undefined} onStart={() => onTopic(null)}>
-          <Identity name={name} email={session?.user.email || 'Signed in'} />
-        </SessionSettings>
-      </Card>
+    <View className="gap-4 sm:gap-5">
+      <View testID="settings-identity-card"
+        className="relative overflow-hidden rounded-[26px] border border-mint-200 bg-mint-50 px-4 py-4 dark:border-mint-800 dark:bg-mint-900 sm:px-6 sm:py-5">
+        <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+          className="absolute inset-0">
+          <LeafContours />
+        </View>
+        <View testID="settings-identity-content" onLayout={({ nativeEvent }) => setIdentityWidth(nativeEvent.layout.width)}>
+          <SessionSettings profileLayout={identityLayout} hasDrafts={hasDrafts} revealSession={revealSession}
+            targetRef={topic === 'identity' ? targetRef : undefined} onStart={() => onTopic(null)}>
+            <Identity name={name} email={session?.user.email || 'Signed in'} inline={identityLayout === 'inline'} />
+          </SessionSettings>
+        </View>
+      </View>
       {profile.isError ? <ErrorNotice message="Your profile couldn’t load." onRetry={() => profile.refetch()} /> : null}
-      {!data && profile.isPending ? <Card className="p-4"><Skeleton className="h-12 w-full" /></Card> : null}
-      <Card className="overflow-hidden">
-        {data ? (
-          <>
-            <SettingsDisclosure targetRef={topic === 'name' ? targetRef : undefined} label={settingsTopics.name.label} icon={settingsTopics.name.icon}
-              detail={nameDraft ? 'Unsaved draft' : name || 'Add a name'} expanded={topic === 'name'} onToggle={() => toggle('name')} disabled={busy}>
-              {(close) => <DisplayNameForm profile={data} draft={nameDraft} onDraft={onNameDraft}
-                close={close} onSaved={(removed) => setNotice(removed ? 'Display name removed.' : 'Display name saved.')} />}
-            </SettingsDisclosure>
-            <Divider />
-            <SettingsDisclosure targetRef={topic === 'timezone' ? targetRef : undefined} label={settingsTopics.timezone.label} icon={settingsTopics.timezone.icon}
-              detail={timeZoneDraft ? 'Unsaved draft' : data.timezone.replaceAll('_', ' ')}
-              expanded={topic === 'timezone'} onToggle={() => toggle('timezone')} disabled={busy}>
-              {(close) => <ReportingZoneForm profile={data} draft={timeZoneDraft} onDraft={onTimeZoneDraft}
-                close={close} onSaved={() => setNotice('Household time zone updated.')} />}
-            </SettingsDisclosure>
-            <Divider />
-          </>
-        ) : null}
-        <Appearance targetRef={targetRef} topic={topic} onTopic={onTopic} busy={busy} />
-      </Card>
-      {notice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-700 dark:text-mint-300">{notice}</Text> : null}
-      <SettingsLinks items={familyLinks} disabled={busy} />
+      <View className="gap-2">
+        <SettingsHeading>Preferences</SettingsHeading>
+        <Card className="overflow-hidden">
+          {!data && profile.isPending ? <View className="p-4"><Skeleton className="h-12 w-full" /></View> : null}
+          {data ? (
+            <>
+              <SettingsDisclosure targetRef={topic === 'name' ? targetRef : undefined} label={settingsTopics.name.label} icon={settingsTopics.name.icon}
+                detail={nameDraft ? 'Unsaved draft' : name || 'Add a name'} expanded={topic === 'name'} onToggle={() => toggle('name')} disabled={busy}>
+                {(close) => <DisplayNameForm profile={data} draft={nameDraft} onDraft={onNameDraft}
+                  close={close} onSaved={(removed) => setNotice(removed ? 'Display name removed.' : 'Display name saved.')} />}
+              </SettingsDisclosure>
+              <Divider />
+              <SettingsDisclosure targetRef={topic === 'timezone' ? targetRef : undefined} label={settingsTopics.timezone.label} icon={settingsTopics.timezone.icon}
+                detail={timeZoneDraft ? 'Unsaved draft' : data.timezone.replaceAll('_', ' ')}
+                expanded={topic === 'timezone'} onToggle={() => toggle('timezone')} disabled={busy}>
+                {(close) => <ReportingZoneForm profile={data} draft={timeZoneDraft} onDraft={onTimeZoneDraft}
+                  close={close} onSaved={() => setNotice('Household time zone updated.')} />}
+              </SettingsDisclosure>
+              <Divider />
+            </>
+          ) : null}
+          <Appearance targetRef={targetRef} topic={topic} onTopic={onTopic} busy={busy} />
+        </Card>
+        {notice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-700 dark:text-mint-300">{notice}</Text> : null}
+      </View>
+      <View className="gap-2">
+        <SettingsHeading>Sharing and alerts</SettingsHeading>
+        <SettingsLinks items={familyLinks} disabled={busy} />
+      </View>
     </View>
   );
 }

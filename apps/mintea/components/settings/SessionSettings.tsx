@@ -5,7 +5,7 @@ import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-quer
 
 import { useAuth } from '../../lib/auth';
 import type { SignInStatus } from '../../lib/authFlow';
-import { useTheme } from '../../lib/theme';
+import { palette, useTheme } from '../../lib/theme';
 import { Button, DecorativeIcon, ErrorNotice } from '../ui';
 
 type SessionProps = {
@@ -14,6 +14,7 @@ type SessionProps = {
   targetRef?: Ref<View>;
   onStart?: () => void;
   revealSession?: (node: View) => void;
+  profileLayout?: 'inline' | 'below' | 'stacked';
   invitationSwitch?: { enabled: boolean; mayNeedRepaste?: boolean; confirm: () => Promise<void> };
 };
 
@@ -21,9 +22,9 @@ const androidFocusBorder = 'android:border-2 android:focus:border-ink-950 dark:a
 
 // Profile and Access use the same two-step flow. Opening a shortcut, a search
 // result or a deep link can focus the controls but never ends a session.
-export function SessionSettings({ hasDrafts, children, targetRef, onStart, revealSession, invitationSwitch }: SessionProps) {
+export function SessionSettings({ hasDrafts, children, targetRef, onStart, revealSession, invitationSwitch, profileLayout }: SessionProps) {
   const { session, signOut, authTask } = useAuth();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const android = Platform.OS === 'android';
   const focused = useIsFocused();
   const queries = useQueryClient();
@@ -94,10 +95,21 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
   } : {};
   const disabled = busy || leave.isPending || invitationSwitch?.enabled === false;
   const switching = action === 'switch-account';
-  const control = 'min-h-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
-  const initialRow = `max-w-full flex-row flex-wrap items-center gap-1 ${disabled ? 'opacity-50' : ''}`;
-  const decisionStyle = 'gap-2 border-t border-ink-200 pt-3 dark:border-ink-800 web:scroll-my-2';
+  const profile = profileLayout !== undefined;
+  const belowIdentity = profile && profileLayout !== 'inline';
+  const stacked = profileLayout === 'stacked';
+  const control = 'min-h-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 web:motion-safe:transition-colors web:motion-safe:duration-150';
+  const initialRow = `max-w-full ${belowIdentity ? 'w-full' : ''} ${stacked ? 'gap-2' : `flex-row flex-wrap items-center ${profile ? 'gap-2' : 'gap-1'}`} ${disabled ? 'opacity-50' : ''}`;
+  const decisionStyle = `gap-2 border-t pt-3 web:scroll-my-2 ${profile ? 'border-mint-200 dark:border-mint-700' : 'border-ink-200 dark:border-ink-800'}`;
   const decisionRow = 'flex-row flex-wrap justify-end gap-2 pt-1';
+  const switchSurface = profile
+    ? 'border border-mint-700 bg-mint-700 hover:bg-mint-800 active:bg-mint-900 dark:border-mint-200 dark:bg-mint-200 dark:hover:bg-mint-100 dark:active:bg-mint-300'
+    : 'bg-mint-50 hover:bg-mint-100 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900';
+  const signOutSurface = profile
+    ? 'border border-mint-300 bg-white/70 hover:bg-white active:bg-mint-100 dark:border-mint-600 dark:bg-mint-950 dark:hover:bg-mint-800 dark:active:bg-mint-900'
+    : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800';
+  const switchIconColor = profile ? (isDark ? palette.mint[950] : palette.white) : colors.accent;
+  const switchLabelColor = profile ? 'text-white dark:text-mint-950' : 'text-mint-800 dark:text-mint-300';
 
   function revealDecision() {
     if (focused && decision.current) revealSession?.(decision.current);
@@ -109,21 +121,22 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
     const hidden = android && action !== null && !cancelAction;
     const inactive = cancelAction ? leave.isPending : disabled;
     const label = cancelAction ? 'Cancel' : switchAction ? 'Switch account' : 'Sign out';
+    const profileAction = profile && !cancelAction;
     const surface = cancelAction ? 'min-h-12 min-w-11 border-ink-300 bg-white px-3 dark:border-ink-700 dark:bg-ink-800'
-      : switchAction ? 'bg-mint-50 hover:bg-mint-100 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900'
-        : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800';
-    const border = cancelAction ? '' : 'android:border-transparent';
+      : switchAction ? switchSurface : signOutSurface;
+    const border = cancelAction || profileAction ? '' : 'android:border-transparent';
+    const sizing = profileAction ? `!px-3 ${stacked ? 'w-full' : belowIdentity ? 'grow' : ''}` : '';
     const opacity = cancelAction && inactive ? 'opacity-50' : '';
+    const labelColor = switchAction && !cancelAction ? switchLabelColor : 'text-ink-700 dark:text-ink-200';
     return (
       <Pressable ref={switchAction ? switchButton : signOutButton} accessibilityRole="button" accessibilityLabel={label}
         disabled={inactive || hidden} accessibilityState={{ disabled: inactive || hidden }}
         tabIndex={hidden ? -1 : undefined} importantForAccessibility={hidden ? 'no-hide-descendants' : undefined}
         onPress={cancelAction ? cancel : () => start(status)}
-        className={`${control} ${androidFocusBorder} ${surface} ${border} ${opacity} ${hidden ? 'hidden' : ''}`}>
+        className={`${control} ${androidFocusBorder} ${surface} ${border} ${sizing} ${opacity} ${hidden ? 'hidden' : ''}`}>
         {!cancelAction ? <DecorativeIcon name={switchAction ? 'swap-horizontal-outline' : 'log-out-outline'} size={17}
-          color={switchAction ? colors.accent : colors.textMuted} /> : null}
-        <Text className={`min-w-0 shrink text-center text-sm font-semibold ${switchAction && !cancelAction
-          ? 'text-mint-800 dark:text-mint-300' : 'text-ink-700 dark:text-ink-200'}`}>{label}</Text>
+          color={switchAction ? switchIconColor : colors.textMuted} /> : null}
+        <Text className={`min-w-0 shrink text-center text-sm font-semibold ${labelColor}`}>{label}</Text>
       </Pressable>
     );
   }
@@ -157,7 +170,8 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
 
   return (
     <View className="max-w-full gap-3" {...escape} onAccessibilityEscape={action ? cancel : undefined}>
-      <View collapsable={android ? false : undefined} className="flex-row flex-wrap items-center justify-between gap-3">
+      <View collapsable={android ? false : undefined}
+        className={belowIdentity ? 'items-stretch gap-3' : 'flex-row flex-wrap items-center justify-between gap-3'}>
         {children ?? (invitationSwitch ? null : (
           <Text selectable className="max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{session?.user.email}</Text>
         ))}

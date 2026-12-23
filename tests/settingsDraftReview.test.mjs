@@ -42,7 +42,8 @@ function editor(initial, save) {
   };
   const modules = {
     react: { useMemo: (fn) => fn(), useState: state },
-    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, Pressable: pass },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, Pressable: pass,
+      useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => current.online },
@@ -79,13 +80,14 @@ function editor(initial, save) {
     },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: current.profile.id } } }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../overview/MonthlyCards': { LeafContours: empty },
     '../ui': {
       Button: (props) => { buttons.set(props.label, props); return props.label; },
       Field: (props) => { fields.set(props.label, props); return null; },
       Card: pass, Divider: empty, Skeleton: empty, ErrorNotice: ({ message }) => message,
     },
     './SettingsLinks': { SettingsDisclosure: ({ children, expanded, label }) => expanded
-      ? typeof children === 'function' ? children(() => settlements.push(label)) : children : null, SettingsLinks: empty },
+      ? typeof children === 'function' ? children(() => settlements.push(label)) : children : null, SettingsLinks: empty, SettingsHeading: pass },
     './SessionSettings': { SessionSettings: pass },
     './settingsCatalog': catalog,
     './settingsDrafts': drafts,
@@ -260,6 +262,12 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   render();
   assert.equal(buttons.has('Review 1 draft'), false);
   assert.equal(panels.profile.hasDrafts, false);
+  for (const title of ['Profile', 'Banks', 'Tools', 'Access']) {
+    assert.match(buttons.get(title).className, /basis-\[46%\]/);
+    assert.match(buttons.get(title).className, /web:motion-safe:transition-colors/);
+    assert.match(buttons.get(title).className, /focus-visible:ring-2/);
+    assert.equal(buttons.get(title).accessibilityState.selected, title === 'Profile');
+  }
   const scrolls = [];
   const decision = { scrollIntoView: (options) => scrolls.push(options) };
   panels.profile.revealSession(decision);

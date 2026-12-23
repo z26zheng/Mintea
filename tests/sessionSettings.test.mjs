@@ -12,6 +12,7 @@ import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts'
 const require = createRequire(import.meta.url);
 const pass = ({ children }) => children;
 const empty = () => null;
+const palette = JSON.parse(readFileSync(new URL('../apps/mintea/lib/palette.json', import.meta.url), 'utf8'));
 
 function load(component, modules, path = '../apps/mintea/components/settings/' + component + '.tsx') {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -26,7 +27,8 @@ function load(component, modules, path = '../apps/mintea/components/settings/' +
 function setup(platform = 'web') {
   const authTask = createAuthTask();
   authTask.setUser('reader');
-  const screen = { focused: true, busy: false, profile: { id: 'reader', display_name: 'Taylor', timezone: 'UTC' } };
+  const screen = { focused: true, busy: false, width: 390, fontScale: 1,
+    profile: { id: 'reader', display_name: 'Taylor', timezone: 'UTC' } };
   const session = { user: { id: 'reader', email: 'taylor@example.test', app_metadata: { provider: 'email' } } };
   const scope = {};
   let sessionScope = scope;
@@ -51,13 +53,16 @@ function setup(platform = 'web') {
     },
     'react-native': {
       Platform: { OS: platform }, Text: pass,
+      useWindowDimensions: () => ({ width: screen.width, fontScale: screen.fontScale }),
       BackHandler: { addEventListener: (_event, handler) => {
         screen.back = handler;
         return { remove: () => { if (screen.back === handler) screen.back = undefined; } };
       } },
       View: (props) => {
         if (props.onKeyDown) screen.key = props.onKeyDown;
-        if (props.onLayout) screen.layout = props;
+        if (props.testID === 'settings-identity-card') screen.identityCard = props;
+        if (props.testID === 'settings-identity-content') screen.identityContent = props;
+        else if (props.onLayout) screen.layout = props;
         if (props.onAccessibilityEscape) screen.accessibilityEscape = props.onAccessibilityEscape;
         return props.children;
       },
@@ -69,7 +74,7 @@ function setup(platform = 'web') {
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => !screen.offline },
       useIsMutating: () => Number(screen.busy),
-      useQuery: () => ({ data: screen.profile, isPending: !screen.profile, isError: screen.error }),
+      useQuery: () => ({ data: screen.profile, isPending: !screen.profile, isError: screen.error, isPlaceholderData: screen.placeholder }),
       useQueryClient: () => ({ clear: () => events.push('clear') }),
       useMutation: (options) => {
         const [status, setStatus] = useState({});
@@ -97,7 +102,8 @@ function setup(platform = 'web') {
       if (screen.offline) throw new Error('private details');
       authTask.setUser(null);
     } }) },
-    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/theme': { palette, useTheme: () => ({ colors: {}, isDark: screen.isDark }) },
+    '../overview/MonthlyCards': { LeafContours: empty },
     '../ui': {
       Button: (props) => { buttons.set(props.label, props); return props.label; },
       ErrorNotice: ({ message }) => message, Card: pass, DecorativeIcon: empty, Divider: empty, Skeleton: empty,
@@ -287,6 +293,7 @@ test('Profile always offers both actions once, including pending, failed and sta
   for (const result of [
     { profile: ui.screen.profile }, { profile: undefined }, { profile: undefined, error: true },
     { profile: { id: 'previous', display_name: 'Previous owner' }, error: false },
+    { profile: { id: 'reader', display_name: 'Previous owner' }, placeholder: true },
   ]) {
     Object.assign(ui.screen, result);
     const text = ui.render();
@@ -299,6 +306,38 @@ test('Profile always offers both actions once, including pending, failed and sta
   ui.render();
   assert.equal(ui.buttons.get('Sign out').disabled, true);
   assert.equal(ui.buttons.get('Switch account').disabled, true);
+});
+
+test('Profile keeps both labeled actions in the identity card and stacks them when large type needs the space', () => {
+  const ui = setup();
+  const text = ui.render();
+  assert.match(text, /Taylor.*taylor@example\.test.*Switch account.*Sign out.*Preferences.*Sharing and alerts/);
+  assert.match(ui.screen.identityCard.className, /bg-mint-50.*dark:bg-mint-900/);
+
+  ui.screen.width = 1907;
+  ui.screen.identityContent.onLayout({ nativeEvent: { layout: { width: 742 } } });
+  ui.render();
+  const actionStyles = (label) => ui.buttons.get(label).className.split(/\s+/);
+  assert.equal(actionStyles('Switch account').includes('grow'), false);
+  assert.equal(actionStyles('Switch account').includes('w-full'), false);
+  assert.match(ui.buttons.get('Switch account').className, /web:motion-safe:transition-colors/);
+  assert.match(ui.buttons.get('Sign out').className, /focus-visible:ring-2/);
+
+  ui.screen.width = 320;
+  ui.screen.identityContent.onLayout({ nativeEvent: { layout: { width: 256 } } });
+  ui.render();
+  assert.ok(actionStyles('Switch account').includes('grow'));
+  assert.ok(actionStyles('Sign out').includes('grow'));
+
+  ui.screen.fontScale = 1.75;
+  ui.screen.isDark = true;
+  assert.match(ui.render(), /Taylor.*Switch account.*Sign out/);
+  for (const label of ['Switch account', 'Sign out']) {
+    assert.ok(actionStyles(label).includes('w-full'));
+    assert.match(ui.buttons.get(label).className, /min-h-11/);
+    assert.equal(ui.buttons.get(label).disabled, false);
+  }
+  assert.deepEqual(ui.events, []);
 });
 
 test('Profile and Access reveal the entire decision on layout, including when its height changes', () => {

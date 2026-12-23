@@ -21,6 +21,7 @@ import {
 } from '../../components/settings/settingsCatalog';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+const colorMotion = 'web:motion-safe:transition-colors web:motion-safe:duration-150';
 
 export default function Settings() {
   // Keep edits through a verified viewer's session refresh, but drop the
@@ -40,7 +41,7 @@ function SettingsWorkspace() {
   const { width, height, fontScale } = useWindowDimensions();
   const wide = width / fontScale >= 1060;
   const compact = !wide && height / fontScale < 510 && width / fontScale >= 520;
-  const wrapSections = !wide && width / fontScale < 340;
+  const wrapSections = !wide && width / fontScale < 360;
   const current = resolveSettingsSection(section);
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   const [query, setQuery] = useState('');
@@ -192,7 +193,7 @@ function SettingsWorkspace() {
   } : {};
   const listProps = isWeb ? { role: 'listbox' as unknown as ViewProps['role'], 'aria-label': 'Matching settings' } : {};
   const search = (
-    <View className="min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-200 bg-white pl-3 dark:border-ink-700 dark:bg-ink-900">
+    <View className={`min-h-11 flex-row items-center gap-2 rounded-2xl border border-ink-200 bg-white pl-3 dark:border-ink-700 dark:bg-ink-900 web:focus-within:border-mint-500 dark:web:focus-within:border-mint-400 ${colorMotion}`}>
       <Ionicons aria-hidden name="search-outline" size={17} color={colors.textMuted} accessible={false} />
       <TextInput ref={input} nativeID="settings-search-input" inputMode="search" accessibilityLabel="Search settings" placeholder="Search settings"
         placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} editable={!busy}
@@ -221,7 +222,7 @@ function SettingsWorkspace() {
       {query.length ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Clear settings search" disabled={busy}
           onPress={() => { updateQuery(''); input.current?.focus(); }}
-          className={`h-11 w-11 items-center justify-center rounded-lg ${focus}`}>
+          className={`h-11 w-11 items-center justify-center rounded-xl hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${focus} ${colorMotion}`}>
           <Ionicons name="close" size={18} color={colors.textMuted} accessible={false} />
         </Pressable>
       ) : null}
@@ -229,7 +230,7 @@ function SettingsWorkspace() {
   );
 
   const navigation = (
-    <View className={wide ? 'gap-1' : 'flex-row flex-wrap gap-0.5 rounded-xl bg-ink-100 p-1 dark:bg-ink-800'}
+    <View className={`gap-1 rounded-2xl border border-ink-200/80 bg-white p-1.5 dark:border-ink-800 dark:bg-ink-900 ${wide ? '' : 'flex-row flex-wrap'}`}
       role="group" accessibilityLabel="Settings sections">
       {settingsSections.map(({ key, title, description, icon }) => {
         const selected = !searching && key === current.key;
@@ -237,11 +238,17 @@ function SettingsWorkspace() {
           <Pressable key={key} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={description}
             accessibilityState={{ selected, disabled: busy }} aria-pressed={selected} disabled={busy}
             testID={`settings-section-${key}`} onPress={() => navigate(key)}
-            className={`min-h-11 items-center rounded-lg ${focus} ${wide
-              ? 'flex-row gap-3 px-3 py-2.5'
-              : `min-w-0 flex-1 justify-center px-1 py-2 ${wrapSections ? 'basis-[46%]' : ''}`} ${selected
-              ? 'bg-white dark:bg-ink-700' : 'hover:bg-white/65 dark:hover:bg-ink-800'}`}>
-            {wide ? <Ionicons name={icon} color={selected ? colors.accent : colors.textMuted} size={19} accessible={false} /> : null}
+            className={`min-h-11 items-center rounded-xl ${focus} ${colorMotion} ${wide
+              ? 'flex-row gap-2.5 px-2 py-2.5'
+              : `min-w-0 justify-center px-1 py-2 ${wrapSections ? 'grow basis-[46%]' : 'flex-1'}`} ${selected
+              ? 'bg-mint-50 active:bg-mint-100 dark:bg-mint-950 dark:active:bg-mint-900'
+              : 'hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700'}`}>
+            {wide ? (
+              <View className={`h-9 w-9 shrink-0 items-center justify-center rounded-xl ${selected
+                ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-100 dark:bg-ink-800'}`}>
+                <Ionicons name={icon} color={selected ? colors.accent : colors.textMuted} size={18} accessible={false} aria-hidden />
+              </View>
+            ) : null}
             <View className={wide ? 'min-w-0 flex-1 gap-0.5' : ''}>
               <Text className={`font-semibold ${wide ? 'text-base' : 'text-center text-sm'} ${selected
                 ? 'text-mint-800 dark:text-mint-300' : 'text-ink-700 dark:text-ink-200'}`}>{title}</Text>
@@ -254,13 +261,13 @@ function SettingsWorkspace() {
   );
 
   const title = (
-    <View className={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 ${compact ? '' : 'pb-3 pt-4 sm:pb-5 sm:pt-8'}`}>
+    <View className={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 ${compact ? '' : 'pb-3 pt-4 sm:pb-6 sm:pt-9'}`}>
       <Title>Settings</Title>
       {dirty ? (
         <Pressable accessibilityRole="button" accessibilityLabel={`Review ${draftLabel}`}
           accessibilityHint={draftLinks.length === 1 ? draftLinks[0]!.detail : 'Choose an unsaved setting to review.'}
           disabled={busy} onPress={resumeDraft}
-          className={`min-h-11 flex-row items-center gap-1.5 rounded-xl px-2 hover:bg-mint-50 dark:hover:bg-mint-950 ${focus}`}>
+          className={`min-h-11 flex-row items-center gap-1.5 rounded-xl px-2 hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${focus} ${colorMotion}`}>
           <Ionicons name="create-outline" color={colors.accent} size={17} accessible={false} />
           <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{draftLabel}</Text>
         </Pressable>
@@ -269,10 +276,10 @@ function SettingsWorkspace() {
   );
 
   return (
-    <Screen maxWidth="5xl">
+    <Screen maxWidth="6xl">
       {wide ? <View className="px-4 sm:px-7">{title}</View> : null}
-      <View className={`min-h-0 flex-1 px-4 sm:px-7 ${wide ? 'flex-row gap-7' : compact ? 'gap-1.5 pt-1.5' : 'gap-3'}`}>
-        <View className={wide ? 'w-56 gap-3' : compact ? 'gap-1.5' : 'gap-2'}>
+      <View className={`min-h-0 flex-1 px-4 sm:px-7 ${wide ? 'flex-row gap-8' : compact ? 'gap-1.5 pt-1.5' : 'gap-3'}`}>
+        <View className={wide ? 'w-60 shrink-0 gap-3' : compact ? 'gap-1.5' : 'gap-2'}>
           <View className={compact ? 'flex-row items-center gap-4' : ''}>
             {wide ? null : title}
             <View className={compact ? 'min-w-0 flex-1' : ''}>{search}</View>
@@ -315,7 +322,7 @@ function SettingsWorkspace() {
           contentContainerClassName="pb-20">
           <View ref={panelContent} collapsable={false} className="gap-3">
             <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2}
-              className={wide ? 'text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50'
+              className={wide ? 'text-2xl font-semibold tracking-tight text-ink-900 dark:text-ink-50'
                 : isWeb ? 'sr-only' : 'text-sm font-semibold text-ink-700 dark:text-ink-300'}>{current.title}</Text>
             {current.key === 'profile' ? <ProfileSettings {...panelProps} hasDrafts={dirty} nameDraft={drafts.name} timeZoneDraft={drafts.timezone}
               onNameDraft={(name) => setDrafts((previous) => ({ ...previous, name }))}
