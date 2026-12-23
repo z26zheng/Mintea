@@ -975,6 +975,17 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     function reconcileBrowserSession() {
       const revision = ++reconcileRevision;
       clearTimeout(reconcileTimer);
+      const current = boundary.snapshot().session;
+      if (initialized && !restoreIssue && current && 'readSessionSnapshot' in sessionStorage) {
+        // Storage events can arrive late, and a restored page may have missed
+        // them. Retire the visible workspace from the live storage snapshot
+        // before waiting for the replacement sign-in or SDK broadcast.
+        const stored = sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY);
+        if (stored && !matchesStoredSession(stored.session, current)) {
+          onSession('SIGNED_OUT', null);
+          if (stored.session === null) return;
+        }
+      }
       // Let the SDK's broadcast deliver its specific event first. The storage
       // check also covers browsers where BroadcastChannel isn't available.
       reconcileTimer = setTimeout(async () => {
@@ -1000,15 +1011,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             onSession('SIGNED_OUT', null);
             return;
           }
-          if (current && raw) {
-            const candidate = JSON.parse(raw) as Session;
-            const id = localSessionId(candidate);
-            if (!id || id !== localSessionId(current) || candidate.user?.id !== current.user.id) {
-              // Storage already replaced this account. A refresh or recovery
-              // read for the newcomer must not keep the old workspace visible.
-              onSession('SIGNED_OUT', null);
-            }
-          }
+          if (current && !matchesStoredSession(raw, current)) onSession('SIGNED_OUT', null);
           const { data, error } = await client.auth.getSession();
           const next = data.session;
           if (error || !next) return;
@@ -1027,17 +1030,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }, 150);
     }
     function onStorage(event: StorageEvent) {
-      if (event.key === null || event.key === authSessionKey) {
-        // Close an open workspace immediately when shared storage confirms the
-        // credential is gone. The event itself may predate a replacement login.
-        if (event.newValue === null && initialized && !restoreIssue && boundary.snapshot().session &&
-            'readSessionSnapshot' in sessionStorage &&
-            sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY)?.session === null) {
-          clearTimeout(reconcileTimer);
-          reconcileRevision++;
-          onSession('SIGNED_OUT', null);
-        } else reconcileBrowserSession();
-      }
+      if (event.key === null || event.key === authSessionKey) reconcileBrowserSession();
       if (event.key === RECOVERY_KEY && event.newValue === null && event.oldValue) {
         const prior = boundary.snapshot();
         if (!prior.recovering || !prior.session) return;
