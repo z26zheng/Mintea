@@ -10,7 +10,7 @@ import { focusReturnedControl, type FocusTargets } from '../lib/modalRouteFocus'
  * which opener was in use when the picker opened (e.g. the destination of a
  * transfer), then restore it only after the trap is gone and focus is idle.
  */
-export function usePickerReturnFocus(visible: boolean, explicit?: RefObject<unknown>) {
+export function usePickerReturnFocus(visible: boolean, explicit?: RefObject<unknown>, fallback?: RefObject<unknown>) {
   const previous = useRef<HTMLElement | null>(null);
   const opening = useRef<FocusTargets | null>(null);
 
@@ -18,7 +18,7 @@ export function usePickerReturnFocus(visible: boolean, explicit?: RefObject<unkn
     if (Platform.OS !== 'web') return;
     if (visible) {
       const opener = previous.current;
-      opening.current = { opener: explicit?.current ?? opener, fallback: () => explicit?.current ?? opener };
+      opening.current = { opener: explicit?.current ?? opener, fallback: () => explicit?.current ?? fallback?.current ?? opener };
       return;
     }
     // Capture before a TextInput's autoFocus can move focus into the portal.
@@ -26,7 +26,7 @@ export function usePickerReturnFocus(visible: boolean, explicit?: RefObject<unkn
       const active = document.activeElement;
       previous.current = active instanceof HTMLElement && active !== document.body ? active : null;
     };
-  }, [explicit, visible]);
+  }, [explicit, fallback, visible]);
 
   return useCallback(() => {
     const target = opening.current;

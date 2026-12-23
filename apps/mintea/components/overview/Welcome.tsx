@@ -9,10 +9,12 @@ import { PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { FirstBankAction } from './FirstBankAction';
 import { WelcomeIllustration } from './WelcomeIllustration';
 
-export function Welcome({ householdId, page, nextFocus, children }: {
+export function Welcome({ householdId, page, nextFocus, recovery, firstAccount = true, children }: {
   householdId: string;
   page: 'Overview' | 'Accounts';
-  nextFocus?: RefObject<unknown>;
+  nextFocus?: RefObject<Text | null>;
+  recovery?: ReactNode;
+  firstAccount?: boolean;
   children?: ReactNode;
 }) {
   const router = useRouter();
@@ -20,12 +22,14 @@ export function Welcome({ householdId, page, nextFocus, children }: {
     <SafeAreaView edges={['left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <Screen scroll maxWidth="6xl">
         <View className="w-full max-w-5xl self-center px-4 pb-6 pt-4 sm:px-8 sm:pt-8">
-          <Text accessibilityRole="header" aria-level={1}
+          <Text ref={nextFocus} tabIndex={nextFocus && Platform.OS === 'web' ? -1 : undefined}
+            accessibilityRole="header" aria-level={1}
             className="mb-3 text-base font-semibold text-ink-700 dark:text-ink-200 sm:mb-4">
             {page}
           </Text>
           <PlaidConnectionFeedback />
-          <AccountSetupCard householdId={householdId} nextFocus={nextFocus}
+          {recovery}
+          <AccountSetupCard householdId={householdId} nextFocus={nextFocus} firstAccount={firstAccount}
             secondaryAction={<Button label="Open Budget" variant="ghost" className="px-2.5"
               onPress={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: '1' } })} />} />
           <View>
@@ -40,11 +44,12 @@ export function Welcome({ householdId, page, nextFocus, children }: {
   );
 }
 
-export function AccountSetupCard({ householdId, nextFocus, headingRef, secondaryAction }: {
+export function AccountSetupCard({ householdId, nextFocus, headingRef, secondaryAction, firstAccount = true }: {
   householdId: string;
   nextFocus?: RefObject<unknown>;
   headingRef?: Ref<Text>;
   secondaryAction?: ReactNode;
+  firstAccount?: boolean;
 }) {
   const open = useRouteModal();
   const { fontScale } = useWindowDimensions();
@@ -64,7 +69,7 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, secondary
             <Text ref={headingRef} tabIndex={headingRef && Platform.OS === 'web' ? -1 : undefined}
               accessibilityRole="header" aria-level={2}
               className={`font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${illustrated ? 'text-[43px] leading-[47px] tracking-[-1.4px]' : 'text-3xl tracking-tight'}`}>
-              Add your first account
+              {firstAccount ? 'Add your first account' : 'Add an account'}
             </Text>
             <Text className="max-w-md text-base text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
               Enter a balance or bring your transaction history from a bank or another app.

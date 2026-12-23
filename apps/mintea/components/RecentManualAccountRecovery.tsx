@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, Text, View } from 'react-native';
 import { onlineManager, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -15,10 +15,12 @@ import { Button, Card, ErrorNotice, Loading } from './ui';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const localDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export function RecentManualAccountRecovery({ client, readerId, householdId }: {
+export function RecentManualAccountRecovery({ client, readerId, householdId, returnFocusRef, renderEmptyAccounts }: {
   client: MinteaClient;
   readerId: string;
   householdId: string;
+  returnFocusRef?: RefObject<Text | null>;
+  renderEmptyAccounts?: (recovery: ReactNode, firstAccount: boolean) => ReactNode;
 }) {
   const cache = useQueryClient();
   const trigger = useRef<View>(null);
@@ -29,7 +31,7 @@ export function RecentManualAccountRecovery({ client, readerId, householdId }: {
   const heading = useRef<Text>(null);
   const focus = useInlineFocus();
   const [offlineError, setOfflineError] = useState(false);
-  const returnFocus = usePickerReturnFocus(opened, trigger);
+  const returnFocus = usePickerReturnFocus(opened, trigger, returnFocusRef);
   const listKey = ['recent-manual-account-removals', readerId, householdId] as const;
   const list = useInfiniteQuery({
     queryKey: listKey,
@@ -94,25 +96,25 @@ export function RecentManualAccountRecovery({ client, readerId, householdId }: {
     restore.mutate(review);
   }
 
-  const removals = list.data && !list.isPaused && (!list.isError || list.isFetchNextPageError)
+  const removals = list.data && !list.isPaused && !list.isPlaceholderData && (!list.isError || list.isFetchNextPageError)
     ? list.data.pages.flatMap((page) => page.removals) : [];
-  if (!opened && !removals.length) {
-    if (list.isError || list.isPaused) {
-      return <ErrorNotice message="Couldn’t check for recently removed accounts." onRetry={() => void list.refetch()} />;
-    }
-    return null;
+  const unavailable = list.isError || list.isPaused ? (
+    <ErrorNotice message="Couldn’t check for recently removed accounts." onRetry={() => void list.refetch()} />
+  ) : null;
+  if (!renderEmptyAccounts && !opened && !removals.length) {
+    return unavailable;
   }
   const review = preview.isSuccess && !preview.isPaused && !preview.isFetching ? preview.data : null;
 
-  return (
-    <View className="mb-4 gap-2">
-      {removals.length > 0 ? <Button ref={trigger} label="Recently removed" variant="secondary" className="self-start" onPress={() => {
-        report(null);
-        setSelected(null);
-        setOpened(true);
-        void list.refetch();
-      }} /> : null}
-      <LedgerActionDialog title={selected ? 'Review account recovery' : 'Recently removed accounts'}
+  function openRecovery() {
+    report(null);
+    setSelected(null);
+    setOpened(true);
+    void list.refetch();
+  }
+
+  const dialog = (
+    <LedgerActionDialog title={selected ? 'Review account recovery' : 'Recently removed accounts'}
         visible={opened} titleRef={(node) => {
           heading.current = node;
           focus.target<Text>('title')(node);
@@ -191,7 +193,31 @@ export function RecentManualAccountRecovery({ client, readerId, householdId }: {
               ) : null}
           </>
         )}
-      </LedgerActionDialog>
+    </LedgerActionDialog>
+  );
+
+  if (renderEmptyAccounts) {
+    const firstAccount = list.isSuccess === true && !list.isError && !list.isPaused && !list.isPlaceholderData && !removals.length;
+    return renderEmptyAccounts(<>
+      {removals.length ? (
+        <Card className="mb-4 gap-3 p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-5">
+          <View className="min-w-0 gap-1 sm:flex-1 sm:basis-52">
+            <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+              Recover an account
+            </Text>
+            <Text className={detail}>Review a removed account and restore it privately.</Text>
+          </View>
+          <Button ref={trigger} label="Review removed accounts" className="self-start sm:self-center" onPress={openRecovery} />
+        </Card>
+      ) : unavailable ? <View className="mb-4">{unavailable}</View> : null}
+      {dialog}
+    </>, firstAccount);
+  }
+
+  return (
+    <View className="mb-4 gap-2">
+      {removals.length ? <Button ref={trigger} label="Recently removed" variant="secondary" className="self-start" onPress={openRecovery} /> : null}
+      {dialog}
     </View>
   );
 }

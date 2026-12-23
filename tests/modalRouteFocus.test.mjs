@@ -210,9 +210,9 @@ test('account-picker dismissal keeps focus in Amount or returns it to the To acc
   };
   const exports = {};
   new Function('require', 'exports', 'document', 'HTMLElement', outputText)((id) => modules[id], exports, doc, Element);
-  const render = (visible, opener) => {
+  const render = (visible, opener, fallback) => {
     cursor = 0;
-    return exports.usePickerReturnFocus(visible, opener);
+    return exports.usePickerReturnFocus(visible, opener, fallback);
   };
 
   render(false, from);
@@ -224,6 +224,16 @@ test('account-picker dismissal keeps focus in Amount or returns it to the To acc
     dismissed();
     assert.equal(doc.activeElement, focusedAfterClose === amount ? amount : to.current);
   }
+  const trigger = { current: new Element() };
+  const heading = { current: new Element() };
+  doc.activeElement = trigger.current;
+  render(true, trigger, heading);
+  trigger.current.isConnected = false;
+  trigger.current = null;
+  const dismissed = render(false, trigger, heading);
+  doc.activeElement = doc.body;
+  dismissed();
+  assert.equal(doc.activeElement, heading.current);
 });
 
 function dialogFixture() {

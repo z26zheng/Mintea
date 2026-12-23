@@ -196,12 +196,14 @@ export default function Accounts() {
   if (!accounts.data.length) {
     if (profile.isPaused) return <ErrorNotice message="Reconnect to check household settings." onRetry={() => profile.refetch()} />;
     if (profile.isPending) return <Loading label="Checking household settings…" />;
-    if (!householdId) return <ErrorNotice message="Your household settings couldn’t be verified." onRetry={() => profile.refetch()} />;
+    if (!readerId || !householdId) return <ErrorNotice message="Your household settings couldn’t be verified." onRetry={() => profile.refetch()} />;
     return (
-      <Welcome householdId={householdId} page="Accounts" nextFocus={heading}>
-        {recentRemovals}
-        <View className="mt-4"><CreditCenterLink link={creditLink} onPress={openCredit} /></View>
-      </Welcome>
+      <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId}
+        returnFocusRef={heading} renderEmptyAccounts={(recovery, firstAccount) => (
+          <Welcome householdId={householdId} page="Accounts" nextFocus={heading} recovery={recovery} firstAccount={firstAccount}>
+            <View className="mt-4"><CreditCenterLink link={creditLink} onPress={openCredit} /></View>
+          </Welcome>
+        )} />
     );
   }
 

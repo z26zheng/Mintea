@@ -634,6 +634,90 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import CSV.*Credit center shortcut/);
 });
 
+test('empty Accounts shows private recovery ahead of creation only when removals are available', () => {
+  const actions = new Map();
+  const slots = [];
+  let slot = 0;
+  let read;
+  let listKey;
+  let previewEnabled;
+  let retry = 0;
+  const ui = {
+    Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
+    ErrorNotice: ({ message, onRetry }) => { actions.set('Retry', onRetry); return message; },
+    Card: pass, Screen: pass, Loading: ({ label }) => label,
+  };
+  const native = {
+    Platform: { OS: 'web' }, View: pass, useWindowDimensions: () => ({ fontScale: 1 }),
+    Text: ({ children, 'aria-level': level }) => createElement(level ? 'h' + level : 'span', null, children),
+  };
+  const { Welcome } = loadOverview('Welcome.tsx', {
+    'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
+    'expo-router': { useRouter: () => ({}) }, '../../lib/routeModal': { useRouteModal: empty },
+    '../ui': ui, '../PlaidConnectOptions': { PlaidConnectionFeedback: empty }, './WelcomeIllustration': { WelcomeIllustration: empty },
+    './FirstBankAction': { FirstBankAction: () => 'Connect a bank' },
+  });
+  const { RecentManualAccountRecovery } = loadOverview('../RecentManualAccountRecovery.tsx', {
+    react: {
+      useRef: (current) => ({ current }),
+      useState(initial) {
+        const index = slot++;
+        if (!(index in slots)) slots[index] = initial;
+        return [slots[index], (value) => { slots[index] = value; }];
+      },
+    },
+    'react-native': native,
+    '@tanstack/react-query': {
+      useQueryClient: empty,
+      useInfiniteQuery: ({ queryKey }) => { listKey = queryKey; return { refetch: () => { retry++; }, ...read }; },
+      useQuery: ({ enabled }) => { previewEnabled = enabled; return {}; },
+      useMutation: () => ({ reset: empty }),
+    },
+    '@mintea/core': {}, '../lib/accountAccessBoundary': { useAccountOutcome: () => ({ report: empty }) },
+    '../lib/useInlineFocus': { useInlineFocus: () => ({ target: empty, request: empty, cancel: empty }) },
+    './LedgerActionDialog': { LedgerActionDialog: ({ title, visible, children }) => visible ? createElement('dialog', null, title, children) : null },
+    './PickerModal': { usePickerReturnFocus: empty }, './ui': ui,
+  });
+  const client = {};
+  const render = (state) => {
+    read = state;
+    slot = 0;
+    actions.clear();
+    return renderToStaticMarkup(createElement(RecentManualAccountRecovery, {
+      client, readerId: 'reader', householdId: 'home', renderEmptyAccounts: (recovery, firstAccount) => createElement(Welcome, {
+        householdId: 'home', page: 'Accounts', recovery, firstAccount,
+      }, 'Credit center shortcut'),
+    }));
+  };
+  const ready = (removals) => ({ isSuccess: true, data: { pages: [{ removals }] } });
+  const recovery = ready([{ id: 'checking', name: 'Private checking', currency: 'USD', removed_at: '2026-12-23T15:00:00Z' }]);
+
+  const first = render(ready([]));
+  assert.match(first, /<h2>Add your first account<\/h2>.*Add manual account.*Import CSV.*Open Budget.*Credit center shortcut/);
+  assert.doesNotMatch(first, /Recover an account|Review removed accounts/);
+  const returning = render(recovery);
+  assert.match(returning, /<h1>Accounts<\/h1>.*<h2>Recover an account<\/h2>.*restore it privately.*Review removed accounts.*<h2>Add an account<\/h2>.*Add manual account/);
+  assert.doesNotMatch(returning, /Add your first account|Private checking/);
+  assert.deepEqual(listKey, ['recent-manual-account-removals', 'reader', 'home']);
+  assert.equal(previewEnabled, false);
+  actions.get('Review removed accounts')();
+  assert.equal(retry, 1);
+  assert.match(render({ ...recovery, isFetching: true }), /Checking recent removals/);
+  render(recovery);
+  actions.get('Review recovery for Private checking')();
+  render(recovery);
+  assert.equal(previewEnabled, true);
+
+  for (const state of [{ isPending: true }, { ...recovery, isPlaceholderData: true },
+    { ...recovery, isError: true }, { ...recovery, isPaused: true }]) {
+    slots.length = 0;
+    const unavailable = render(state);
+    assert.doesNotMatch(unavailable, /Review removed accounts|Private checking|Add your first account/);
+    assert.match(unavailable, /Add an account.*Add manual account.*Import CSV.*Open Budget/);
+    if (state.isError || state.isPaused) assert.match(unavailable, /Couldn’t check for recently removed accounts/);
+  }
+});
+
 test('the empty Overview shows the monthly budget, lets the reader skip and reopen setup, then guides first entry', async (context) => {
   const actions = new Map();
   const routes = [];

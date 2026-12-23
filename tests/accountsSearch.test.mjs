@@ -76,6 +76,7 @@ function accountsPage(rows) {
     '../../lib/overview': overview,
     '../../components/ui': types('Badge Button Card Divider ErrorNotice IconBadge IconButton Loading Money PageHeader Row'),
     '../../components/AccountRefresh': { ...types('RefreshFeedback'), useAccountRefresh: () => ({}) },
+    '../../components/RecentManualAccountRecovery': types('RecentManualAccountRecovery'),
   };
   const loaded = {};
   new Function('require', 'exports', outputText)((name) => modules[name] ?? {}, loaded);
@@ -98,6 +99,7 @@ function accountsPage(rows) {
       hidden: tree.find(({ props }) => props.accessibilityLabel?.includes('hidden accounts ('))?.props,
       zeroBalances: tree.find(({ props }) => props.accessibilityLabel?.includes('zero balances ('))?.props,
       clear: tree.find(({ props }) => props.accessibilityLabel === 'Clear account search')?.props.onPress,
+      recovery: tree.find(({ type }) => type === 'RecentManualAccountRecovery')?.props,
     };
   }
   return {
@@ -106,6 +108,16 @@ function accountsPage(rows) {
     openFromOverview(currency) { params = { currency, fromOverview: '1' }; },
   };
 }
+
+test('empty Accounts renders recovery only for the current verified reader and household', () => {
+  const page = accountsPage([]);
+  const { recovery } = page.render();
+  assert.equal(recovery.readerId, 'reader');
+  assert.equal(recovery.householdId, 'home');
+  assert.equal(typeof recovery.renderEmptyAccounts, 'function');
+  page.data.profile.id = 'another-reader';
+  assert.equal(page.render().recovery, undefined);
+});
 
 test('search finds other-currency accounts without changing the currency or net-worth inputs', () => {
   const usd = [account('Cash'), account('Debit'), account('Card'), account('Savings')];
