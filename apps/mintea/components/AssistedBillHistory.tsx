@@ -31,6 +31,7 @@ const strong = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 const panel = 'gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-800';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
 const officialLink = /^https:\/\/([a-z0-9]+[a-z0-9-]*\.)+[a-z]{2,}(\/[A-Za-z0-9/_~.-]*)?$/;
+const zonedTime = /[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 const resultLabels = {
   provider_declined: 'The provider declined the concierge request. You can still ask them directly.',
@@ -116,12 +117,58 @@ function ProviderHandoff({ item, authorized }: { item: AssistedBillCase; authori
   );
 }
 
-function CaseSummary({ item, name }: { item: AssistedBillCase; name?: string | undefined }) {
+function caseSummary(item: AssistedBillCase, name: string | undefined, now: Date) {
+  const savedDate = item.created_at.slice(0, 10);
+  const parsed = isValidIsoDate(savedDate) && zonedTime.test(item.created_at) ? Date.parse(item.created_at) : NaN;
+  const utc = Number.isFinite(parsed) ? new Date(parsed).toISOString() : undefined;
+  const date = utc?.slice(0, 10) ?? savedDate;
+  return {
+    title: `${item.provider.name} · ${item.kind === 'cancel' ? 'Cancellation' : 'Negotiation'}`,
+    name: name && name !== item.provider.name ? name : undefined,
+    status: assistedBillStatus(item, now),
+    date: isValidIsoDate(date) ? formatFullDate(date) : 'Date unavailable',
+    time: utc ? `${utc.slice(11, 19)} UTC` : undefined,
+  };
+}
+
+type RequestSummary = ReturnType<typeof caseSummary> & { distinction?: string };
+
+function requestHistoryRows(items: AssistedBillCase[], titleFor: (billId: string) => string | undefined, now: Date) {
+  const groups = new Map<string, RequestSummary[]>();
+  const rows = items.map((entry) => {
+    const summary: RequestSummary = caseSummary(entry, entry.bill_id ? titleFor(entry.bill_id) : undefined, now);
+    const signature = JSON.stringify([summary.title, summary.name, summary.status, summary.date]);
+    const group = groups.get(signature);
+    if (group) group.push(summary);
+    else groups.set(signature, [summary]);
+    return { entry, summary };
+  });
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const byTime = new Map<string | undefined, RequestSummary[]>();
+    for (const summary of group) {
+      const simultaneous = byTime.get(summary.time);
+      if (simultaneous) simultaneous.push(summary);
+      else byTime.set(summary.time, [summary]);
+    }
+    // The history is already in server order. Only rows that share the same
+    // displayed time need a number, so no identifier has to be shown or read.
+    for (const [time, simultaneous] of byTime) {
+      simultaneous.forEach((summary, index) => {
+        const number = simultaneous.length > 1 ? `Request ${index + 1} of ${simultaneous.length}` : undefined;
+        summary.distinction = [time, number].filter(Boolean).join(' · ') || 'Time unavailable';
+      });
+    }
+  }
+  return rows;
+}
+
+function CaseSummary({ summary }: { summary: RequestSummary }) {
   return (
     <View className="min-w-0 flex-1 gap-1">
-      <Text className={strong}>{item.provider.name} · {item.kind === 'cancel' ? 'Cancellation' : 'Negotiation'}</Text>
-      {name && name !== item.provider.name ? <Text className={detail}>{name}</Text> : null}
-      <Text className={detail}>{assistedBillStatus(item)} · {formatFullDate(item.created_at.slice(0, 10))}</Text>
+      <Text className={strong}>{summary.title}</Text>
+      {summary.name ? <Text className={detail}>{summary.name}</Text> : null}
+      <Text className={detail}>{[summary.status, summary.date, summary.distinction].filter(Boolean).join(' · ')}</Text>
     </View>
   );
 }
@@ -170,9 +217,10 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
     refetchInterval: visible ? 30_000 : false,
     refetchOnWindowFocus: 'always',
   });
-  const items = history.data?.pages.flat() ?? [];
-  const listedItem = items.find(({ id }) => id === selectedId);
-  const unlisted = visible && Boolean(selectedId && !listedItem);
+  const summaryTime = new Date();
+  const rows = requestHistoryRows(history.data?.pages.flat() ?? [], titleFor, summaryTime);
+  const listed = rows.find(({ entry }) => entry.id === selectedId);
+  const unlisted = visible && Boolean(selectedId && !listed);
   const detailQuery = useQuery({
     queryKey: ['assisted-bill-detail', queryViewer, selectedId],
     queryFn: ({ signal }) => selectedId ? assistedBillRequestDetail(client, selectedId, signal) : null,
@@ -182,7 +230,8 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
     refetchInterval: unlisted ? 30_000 : false,
     refetchOnWindowFocus: 'always',
   });
-  const item = listedItem ?? detailQuery.data;
+  const item = listed?.entry ?? detailQuery.data;
+  const selectedSummary = item && (listed?.summary ?? caseSummary(item, item.bill_id ? titleFor(item.bill_id) : undefined, summaryTime));
   const detailError = unlisted && detailQuery.isError;
   const currentConfirmation = item && confirmation?.caseId === item.id &&
     (confirmation.action === 'withdrawn' || confirmation.revision === item.revision) ? confirmation : null;
@@ -235,7 +284,8 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
       await Promise.all([history.refetch(), ...(unlisted ? [detailQuery.refetch()] : [])]);
       if (!active.current) return;
       setConfirmation(null);
-      setFeedback(action === 'withdrawn' ? 'Permission withdrawn.' : 'Request outcome recorded.');
+      setFeedback(action === 'withdrawn' ? 'Permission withdrawn.'
+        : action === 'closed_without_change' ? 'Request closed without recording a provider outcome.' : 'Request outcome recorded.');
     } catch (failure) {
       if (active.current) {
         setError(failure instanceof Error ? failure.message : 'Could not confirm this update.');
@@ -268,15 +318,16 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
       {!selectedId && !history.isPending ? (
         <>
           <Text className={detail}>Review your private cancellation and negotiation requests, offers, and outcomes.</Text>
-          {items.map((entry) => (
+          {rows.map(({ entry, summary }) => (
             <Pressable key={entry.id} ref={entry.id === returnId ? requestRow : undefined}
-              accessibilityRole="button" className={`min-h-14 flex-row items-center gap-3 ${panel} ${focus}`}
+              accessibilityRole="button" accessibilityLabel={[summary.title, summary.name, summary.status, summary.date, summary.distinction].filter(Boolean).join(', ')}
+              className={`min-h-14 flex-row items-center gap-3 ${panel} ${focus}`}
               onPress={() => openCase(entry.id)}>
-              <CaseSummary item={entry} name={entry.bill_id ? titleFor(entry.bill_id) : undefined} />
+              <CaseSummary summary={summary} />
               <DecorativeIcon name="chevron-forward" size={17} color={colors.textMuted} />
             </Pressable>
           ))}
-          {history.isSuccess && !items.length ? (
+          {history.isSuccess && !rows.length ? (
             <View className="items-start gap-2">
               <Text className={detail}>You have no private bill requests yet. Check a tracked bill for cancellation or price options.</Text>
               {browseBills ? <Button label="Browse tracked bills" variant="secondary" onPress={browseBills} /> : null}
@@ -287,7 +338,7 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
       ) : null}
       {item && currentConfirmation ? (
         <>
-          <CaseSummary item={item} name={item.bill_id ? titleFor(item.bill_id) : undefined} />
+          {selectedSummary ? <CaseSummary summary={selectedSummary} /> : null}
           {confirmsWithDate(currentConfirmation.action) ? (
             <>
               <BillDateInput label={currentConfirmation.action === 'confirmed_cancelled' ? 'Effective cancellation date' : 'Date accepted with provider'}
@@ -316,7 +367,7 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
       ) : null}
       {item && !currentConfirmation ? (
         <>
-          <CaseSummary item={item} name={item.bill_id ? titleFor(item.bill_id) : undefined} />
+          {selectedSummary ? <CaseSummary summary={selectedSummary} /> : null}
           {!terminal ? (
             <Text className={detail}>{permissionCurrent
               ? `Concierge permission ends at ${new Date(item.expires_at).toISOString().slice(11, 16)} UTC on ${formatFullDate(item.expires_at.slice(0, 10))} unless you withdraw sooner.`

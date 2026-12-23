@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import * as concierge from '../packages/core/src/domain/assistedBills.ts';
+import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 
 const ui = Object.fromEntries(['Button', 'DecorativeIcon', 'ErrorNotice', 'Field', 'Loading'].map((name) => [name, name]));
 const directory = new URL('../apps/mintea/components/', import.meta.url);
@@ -53,8 +54,8 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       ...concierge,
       addBillDays: () => '2099-01-01',
       formatExactMoney: (amount) => `$${(amount / 100).toFixed(2)}`,
-      formatFullDate: (date) => date,
-      isValidIsoDate: (value) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value),
+      formatFullDate,
+      isValidIsoDate,
       submitAssistedBill: async (_client, ...args) => { calls.submits.push(args); return 'new-case'; },
       resolveAssistedBill: async (_client, ...args) => { calls.writes.push(args); },
     },
@@ -95,7 +96,8 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     return {
       text: strings.join(' '),
       get: (type, label) => elements.find((element) => element.type === type && (!label ||
-        element.props.label === label || element.props.accessibilityRole === label))?.props,
+        element.props.label === label || element.props.accessibilityRole === label || element.props.accessibilityLabel === label))?.props,
+      getAll: (type, role) => elements.filter((element) => element.type === type && element.props.accessibilityRole === role).map(({ props }) => props),
     };
   }
 
@@ -176,6 +178,71 @@ test('review Back targets the provider or request row that opened the detail', (
     assert.ok(requestRow.ref);
     assert.equal(requestList.get('BudgetDialog').focusTarget, requestRow.ref);
   }
+});
+
+test('only repeated history labels show UTC time, with a numbered distinction for identical times', () => {
+  const withdrawn = { ...ready, kind: 'cancel', status: 'withdrawn', result: null, authorized: false,
+    resolution: { action: 'withdrawn', date: null }, history: [] };
+  const cases = [
+    { ...withdrawn, id: 'opaque-later', created_at: '2026-12-22T23:30:00Z' },
+    { ...withdrawn, id: 'opaque-first', created_at: '2026-12-23T00:10:43.900+01:00' },
+    { ...withdrawn, id: 'opaque-second', created_at: '2026-12-22T23:10:43.121Z' },
+    { ...withdrawn, id: 'opaque-older', created_at: '2026-12-21T20:00:00Z' },
+    { ...withdrawn, id: 'opaque-other', bill_id: 'cottage', created_at: '2026-12-22T19:00:00Z' },
+  ];
+  const label = 'Example internet · Cancellation, Withdrawn, December 22, 2026';
+  for (const platform of ['web', 'ios', 'android']) {
+    const fixture = harness('AssistedBillHistory', { platform, cases });
+    const render = () => fixture.render('AssistedBillHistory', {
+      close() {}, titleFor: (id) => id === 'cottage' ? 'Cottage connection' : undefined,
+      canReviewSchedule: () => false, reviewSchedule() {},
+    });
+    const screen = render();
+    assert.deepEqual(screen.getAll('Pressable', 'button').map(({ accessibilityLabel }) => accessibilityLabel), [
+      `${label}, 23:30:00 UTC`, `${label}, 23:10:43 UTC · Request 1 of 2`, `${label}, 23:10:43 UTC · Request 2 of 2`,
+      'Example internet · Cancellation, Withdrawn, December 21, 2026',
+      'Example internet · Cancellation, Cottage connection, Withdrawn, December 22, 2026',
+    ]);
+    assert.match(screen.text, /Withdrawn · December 22, 2026 · 23:10:43 UTC · Request 2 of 2/);
+    assert.doesNotMatch(screen.text, /opaque-|MT-1234|20:00:00|19:00:00/);
+    const second = `${label}, 23:10:43 UTC · Request 2 of 2`;
+    screen.get('Pressable', second).onPress();
+    const detail = render();
+    assert.equal(detail.get('BudgetDialog').focusKey, 'opaque-second');
+    assert.match(detail.text, /23:10:43 UTC · Request 2 of 2/);
+    detail.get('Button', 'Back to all requests').onPress();
+    const returned = render();
+    assert.ok(returned.get('BudgetDialog').focusTarget);
+    assert.equal(returned.get('BudgetDialog').focusTarget, returned.get('Pressable', second).ref);
+  }
+});
+
+test('repeated requests with unavailable timestamps get distinguishable labels without invented times', () => {
+  const fixture = harness('AssistedBillHistory', { cases: [
+    { ...ready, id: 'opaque-one', created_at: 'unavailable' },
+    { ...ready, id: 'opaque-two', created_at: 'unavailable' },
+    { ...ready, id: 'opaque-three', created_at: '2026-12-22' },
+    { ...ready, id: 'opaque-four', created_at: '2026-12-22' },
+  ] });
+  const screen = fixture.render('AssistedBillHistory', { close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {} });
+  const labels = screen.getAll('Pressable', 'button').map(({ accessibilityLabel }) => accessibilityLabel);
+  assert.match(labels[0], /Date unavailable, Request 1 of 2$/);
+  assert.match(labels[1], /Date unavailable, Request 2 of 2$/);
+  assert.match(labels[2], /December 22, 2026, Request 1 of 2$/);
+  assert.match(labels[3], /December 22, 2026, Request 2 of 2$/);
+  assert.doesNotMatch(screen.text, /\bUTC\b|opaque-/);
+});
+
+test('closing a private bill request confirms that no provider outcome was recorded', async () => {
+  const fixture = harness('AssistedBillHistory');
+  const screen = () => fixture.render('AssistedBillHistory', {
+    initialId: ready.id, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  screen().get('Button', 'Close without a provider outcome').onPress();
+  screen().get('Button', 'Confirm close request').onPress();
+  await flush();
+  assert.deepEqual(fixture.calls.writes, [[ready, 'fixture-request-id', 'closed_without_change', null]]);
+  assert.match(screen().text, /Request closed without recording a provider outcome\./);
 });
 
 test('web and native copy or save only the generated request and private evidence checklist', async () => {
