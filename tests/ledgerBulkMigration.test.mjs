@@ -621,6 +621,43 @@ test('reversible bulk categories restore the exact prior choices and reject a co
     assert.deepEqual(await entries(changedIds), afterRemoval);
     await assert.rejects(undo(conflicted.undo_id), { code: '40001' });
 
+    for (const [accountId, reviewedVisibility, changedVisibility] of [
+      [account, 'family', 'private'], [privateAccount, 'private', 'family'],
+    ]) {
+      const affected = await record('Activity in an account changing visibility', { accountId });
+      const stable = await record('Activity in an unchanged account', { accountId: cadAccount, currency: 'CAD' });
+      const selected = [affected, stable];
+      const changeVisibility = (visibility) => asUser(db, owner, () =>
+        db.query('update accounts set visibility = $1 where id = $2', [visibility, accountId]));
+      const requestId = crypto.randomUUID();
+      const applied = await apply(await revisions(selected), owner, category, requestId);
+      const receipt = () => first('select restore_rows, result from ledger_bulk_undos where id = $1', [applied.undo_id]);
+      const afterApply = await entries(selected);
+      const savedReceipt = await receipt();
+      assert.deepEqual(savedReceipt.restore_rows.account_visibility, { [accountId]: reviewedVisibility, [cadAccount]: 'family' });
+
+      await changeVisibility(changedVisibility);
+      assert.deepEqual(await entries(selected), afterApply);
+      const confirmation = await check(requestId).catch((error) => error.code);
+      const reversal = await undo(applied.undo_id).catch((error) => error.code);
+      assert.deepEqual([confirmation, reversal], ['40001', '40001'], `${reviewedVisibility} to ${changedVisibility}`);
+      assert.deepEqual(await entries(selected), afterApply);
+      assert.deepEqual(await receipt(), savedReceipt);
+
+      await changeVisibility(reviewedVisibility);
+      assert.deepEqual(await check(requestId), applied);
+      const restored = await undo(applied.undo_id);
+      const afterUndo = await entries(selected);
+      const completedReceipt = await receipt();
+      assert.deepEqual(completedReceipt.restore_rows, { account_visibility: savedReceipt.restore_rows.account_visibility });
+      assert.deepEqual(await undo(applied.undo_id), restored);
+      await changeVisibility(changedVisibility);
+      await assert.rejects(undo(applied.undo_id), { code: '40001' });
+      assert.deepEqual(await entries(selected), afterUndo);
+      assert.deepEqual(await receipt(), completedReceipt);
+      await changeVisibility(reviewedVisibility);
+    }
+
     const memberReceipt = await apply(await revisions([legacy]), outsider);
     await db.query('update household_members set membership_token = gen_random_uuid() where user_id = $1', [outsider]);
     await assert.rejects(undo(memberReceipt.undo_id, outsider), { code: '40001' });

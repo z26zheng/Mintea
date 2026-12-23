@@ -221,7 +221,7 @@ function NewTransaction() {
         setTransferCurrency(draft.sourceCurrency);
         setTransferSourceChosen(draft.sourceChosen);
         setDestinationId(draft.destinationId);
-        setAmountDraft({ value: draft.amount, currency: draft.sourceCurrency });
+        setAmountDraft({ value: draft.amount, currency: draft.amountCurrency });
         setDescription(draft.description);
         setDateOverride(draft.date);
         setTagIds(draft.tagIds);
@@ -264,8 +264,9 @@ function NewTransaction() {
   }, [dirty, singleId]);
   const transactionAccountId = accountId ?? (dirty ? suggested.current : singleId);
   const selectedId = isTransfer ? transferSourceId : transactionAccountId;
-  const source = sourceOptions.find((account) =>
-    account.id === selectedId && (!isTransfer || !transferCurrency || account.currency === transferCurrency));
+  const transferSource = ownedManual.find((account) =>
+    account.id === transferSourceId && (!transferCurrency || account.currency === transferCurrency));
+  const source = isTransfer ? transferSource : eligible.find((account) => account.id === transactionAccountId);
   const transferDestinations = source ? ownedManual.filter((account) =>
     account.id !== source.id && account.currency === source.currency,
   ) : [];
@@ -499,8 +500,8 @@ function NewTransaction() {
     }
     if (next === 'transfer') {
       if (transferSourceId !== null) {
-        // Keep the original ID and currency so a stale source requires a new choice.
-        changeAmountCurrency(transferCurrency);
+        // A missing source must be reviewed before its currency can affect a draft.
+        changeAmountCurrency(transferSource?.currency);
         return;
       }
       const selectedSource = ownedManual.find((account) => account.id === source?.id);
@@ -598,7 +599,7 @@ function NewTransaction() {
     if (native) Keyboard.dismiss();
     if (isTransfer && scope && ownerId && householdId) {
       const transferSetup = handoff.begin(scene, ownerId, householdId, revision, scope, {
-        accountId: selectedId, destinationId, sourceCurrency: transferCurrency ?? amountDraft.currency,
+        accountId: selectedId, destinationId, sourceCurrency: transferCurrency, amountCurrency: amountDraft.currency,
         sourceChosen: transferSourceChosen,
         transactionAccount: { id: accountId, suggestedId: suggested.current },
         amount, description, date, tagIds: [...tagIds], notes, showDetails,
