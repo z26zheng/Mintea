@@ -5,7 +5,8 @@ import { useMotionAllowed } from '../lib/useMotionAllowed';
 
 function AttachedModal({ animationType = 'none', ...props }: ModalProps) {
   const visible = props.visible ?? true;
-  const motionAllowed = useMotionAllowed(animationType !== 'none', true);
+  // A picker can request an instant close and stay mounted for its next opening.
+  const motionAllowed = useMotionAllowed(true, true);
   const preferred = motionAllowed ? animationType : 'none';
   const [transition, setTransition] = useState(() => ({ visible, animationType: preferred }));
   // React Native Web completes animated transitions on animationend. Changing

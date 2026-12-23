@@ -14,7 +14,7 @@ import {
 import { sessionStorage } from './sessionStorage';
 import { authSessionKey, sessionDataClient, withSignInEmailClient, withWebOAuthClient } from './supabase';
 import { SIGN_IN_EMAIL_CHANGE_PATH, emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
-import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, storedAccessToken } from './authSession';
+import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, storedAccessToken, type AuthStorageEntry } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
   createNativeLinkQueue, initialNativeUrl, isNativeOAuthPath, NATIVE_OAUTH_CALLBACK, NATIVE_OAUTH_TTL_MS,
@@ -266,13 +266,16 @@ async function authSessionId(client: MinteaClient, session: Session): Promise<st
   return !error && claims?.sub === session.user.id && typeof claims.session_id === 'string' ? claims.session_id : null;
 }
 
-async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof readAuthReturn>): Promise<Session | null | false> {
+type ReturnSession = { session: Session | null; signedInResetRecord?: string };
+
+async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof readAuthReturn>): Promise<ReturnSession | false> {
   const { data, error } = await client.auth.getSession();
   if (error) return false;
-  if (!info.attempt?.startsWith(SIGNED_IN_RESET_PREFIX)) return data.session;
+  if (!info.attempt?.startsWith(SIGNED_IN_RESET_PREFIX)) return { session: data.session };
   if (info.flow !== 'recovery' || !data.session) return false;
   const raw = await readFlowStorage(SIGNED_IN_RESET_KEY);
-  return matchesSignedInReset(raw, info.attempt, await authSessionId(client, data.session), Date.now()) ? data.session : false;
+  return raw && matchesSignedInReset(raw, info.attempt, await authSessionId(client, data.session), Date.now())
+    ? { session: data.session, signedInResetRecord: raw } : false;
 }
 
 let recoveryStorage = Promise.resolve();
@@ -410,11 +413,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   }, []);
 
   const exchangeStoredCode = useCallback(async (code: string, expected: Session | null, isCurrent: () => boolean,
-    requireRecovery = false) => {
+    { requireRecovery = false, signedInResetRecord }: { requireRecovery?: boolean; signedInResetRecord?: string } = {}) => {
     const verifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
     const matches = (raw: string | null) => isCurrent() && matchesStoredSession(raw, expected);
+    // Another tab can replace the reset while keeping the same login. Bind
+    // both writes to the reset record validated for this browser callback.
+    const resetExpectation: readonly AuthStorageEntry[] = signedInResetRecord === undefined ? [] : [[SIGNED_IN_RESET_KEY, signedInResetRecord]];
     if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null]],
-      [[NATIVE_VERIFIER_KEY, verifier]])) return null;
+      [[NATIVE_VERIFIER_KEY, verifier], ...resetExpectation])) return null;
     // The SDK consumes its verifier and saves its result in private storage.
     // Only a still-current attempt may publish anything to the live session.
     const result = await withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code));
@@ -423,7 +429,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const accepted = next && (!requireRecovery || recovery) && (!expected || expected.user.id === next.user.id) ? next : null;
     if (!accepted) return null;
     const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches,
-      [[authSessionKey, JSON.stringify(accepted)]], [[NATIVE_VERIFIER_KEY, null]],
+      [[authSessionKey, JSON.stringify(accepted)]], [[NATIVE_VERIFIER_KEY, null], ...resetExpectation],
       () => receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted));
     return committed ? result : null;
   }, []);
@@ -518,8 +524,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           return false;
         }
         const { scope } = boundary.snapshot();
-        const result = await exchangeStoredCode(link.code, expected,
-          () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope, info.flow === 'recovery');
+        const result = await exchangeStoredCode(link.code, expected.session,
+          () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope, { requireRecovery: info.flow === 'recovery' });
         const linked = result?.data.session ?? null;
         const current = boundary.snapshot();
         const recovering = current.recovering && current.session?.access_token === linked?.access_token;
@@ -721,8 +727,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             if (!isOAuth) {
               const expected = await sessionForReturn(client, callback.info);
               const { scope } = boundary.snapshot();
-              return expected !== false ? exchangeStoredCode(code, expected,
-                () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope, callback.info.flow === 'recovery') : null;
+              return expected !== false ? exchangeStoredCode(code, expected.session,
+                () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope,
+                { requireRecovery: callback.info.flow === 'recovery', signedInResetRecord: expected.signedInResetRecord }) : null;
             }
             if (!authSessionKey || !oauth || bootSession) return null;
             const isCurrent = () => oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&

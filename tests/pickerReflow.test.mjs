@@ -10,6 +10,7 @@ import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
+import { loadMotionHook } from './support/motionHook.mjs';
 
 function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id: 'food', name: 'Food', categories: [{ id: 'cafes', name: 'Cafes' }] }] } = {}) {
   const source = new URL(`../apps/mintea/components/${file}.tsx`, import.meta.url);
@@ -222,6 +223,117 @@ test('the account picker releases the web focus trap on selection without an exi
     assert.equal(render().props.animationType, os === 'web' ? 'none' : animation);
   }
 });
+
+function pickerMotionScene(os) {
+  let reduced = false;
+  let cursor = 0;
+  const listeners = new Set();
+  const state = [];
+  const effects = new Map();
+  const pendingEffects = [];
+  const add = (_name, listener) => { listeners.add(listener); };
+  function useEffect(effect, dependencies) {
+    const slot = cursor++;
+    const previous = effects.get(slot);
+    if (previous && dependencies.every((value, i) => value === previous.dependencies[i])) return;
+    pendingEffects.push(() => {
+      previous?.cleanup?.();
+      effects.set(slot, { dependencies, cleanup: effect() });
+    });
+  }
+  const react = {
+    useEffect, useLayoutEffect: useEffect,
+    useState(initial) {
+      const slot = cursor++;
+      if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+      return [state[slot], (value) => { state[slot] = value; }];
+    },
+  };
+  const runtime = {
+    Platform: { OS: os }, Modal: 'Modal', AccessibilityInfo: {
+      addEventListener(name, listener) { add(name, listener); return { remove: () => listeners.delete(listener) }; },
+      isReduceMotionEnabled: async () => reduced,
+    },
+  };
+  const modules = {
+    react, 'react-native': runtime, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    '../lib/useMotionAllowed': loadMotionHook({ react, 'react-native': runtime }, {
+      matchMedia: () => ({ get matches() { return reduced; }, addEventListener: add,
+        removeEventListener: (_name, listener) => listeners.delete(listener) }),
+    }),
+  };
+  const source = new URL('../apps/mintea/components/SceneModal.tsx', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
+    fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => modules[name], exports);
+  return {
+    render(props) {
+      cursor = 0;
+      const scene = exports.SceneModal(props);
+      const modal = scene?.type(scene.props);
+      pendingEffects.splice(0).forEach((effect) => effect());
+      return modal?.props;
+    },
+    setReduced(value) {
+      reduced = value;
+      for (const listener of listeners) listener(reduced);
+    },
+    listeners,
+    unmount() { effects.forEach(({ cleanup }) => cleanup?.()); },
+  };
+}
+
+for (const [os, width, animation] of [['web', 1100, 'fade'], ['web', 320, 'slide'], ['ios', 320, 'slide'], ['android', 320, 'slide']]) {
+  test(`an account picker reopens with the live motion preference after immediate selection dismissal (${os}, ${animation})`, async () => {
+    const account = { id: 'to', name: 'Destination', type: 'depository', is_asset: true, current_balance_cents: 0, currency: 'USD' };
+    const picker = renderer('AccountPicker', { os, width });
+    const scene = pickerMotionScene(os);
+    let visible = true;
+    let selectedId;
+    const events = [];
+    const render = () => picker.render('AccountPicker', {
+      visible, accounts: [account], selectedId, dismissWithoutAnimation: os !== 'web',
+      onSelect: (selection) => { selectedId = selection.id; events.push('selected'); },
+      onClose: () => { visible = false; events.push('closed'); },
+      onDismiss: () => events.push('dismissed'),
+    });
+    const row = (pickerView) => find(pickerView, 'FlatList').renderItem({ item: account }).props;
+    try {
+      assert.equal(scene.render(render().props), undefined);
+      assert.equal(scene.render(render().props).visible, true);
+      await Promise.resolve();
+      row(render()).onPress();
+      const closing = scene.render(render().props);
+      assert.equal(closing.visible, false);
+      assert.equal(closing.animationType, 'none', os);
+      closing.onDismiss();
+      assert.deepEqual(events, ['selected', 'closed', 'dismissed']);
+
+      visible = true;
+      const reopened = render();
+      assert.equal(scene.render(reopened.props).animationType, animation, os);
+      assert.equal(row(reopened).accessibilityState.checked, true);
+
+      visible = false;
+      assert.equal(scene.render(render().props).animationType, 'none', os);
+      scene.setReduced(true);
+      visible = true;
+      assert.equal(scene.render(render().props).animationType, 'none', os);
+      visible = false;
+      assert.equal(scene.render(render().props).animationType, 'none', os);
+      scene.setReduced(false);
+      visible = true;
+      assert.equal(scene.render(render().props).animationType, animation, os);
+      assert.equal(scene.listeners.size, 1);
+      assert.deepEqual(events, ['selected', 'closed', 'dismissed']);
+    } finally {
+      scene.unmount();
+    }
+    assert.equal(scene.listeners.size, 0);
+  });
+}
 
 test('duplicate option qualifiers stay visible and searchable when the picker narrows', () => {
   const view = renderer('AccountPicker', { os: 'web', width: 320 });
