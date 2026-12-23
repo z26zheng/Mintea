@@ -115,7 +115,7 @@ const blockerMessages: Record<FamilyExitBlocker, string> = {
   unverified: 'Mintea could not verify every record type. Check again before leaving.',
 };
 
-export function FamilySeparationReview({ client, readerId, householdId, checking, expanded, onExpandedChange, triggerRef, onSharing, onLeave }: {
+export function FamilySeparationReview({ client, readerId, householdId, checking, expanded, onExpandedChange, triggerRef, onTriggerLayout, onSharing, onLeave }: {
   client: MinteaClient;
   readerId: string;
   householdId: string;
@@ -123,6 +123,7 @@ export function FamilySeparationReview({ client, readerId, householdId, checking
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   triggerRef?: Ref<View>;
+  onTriggerLayout?: () => void;
   onSharing: () => void;
   onLeave: (revision: string) => Promise<void>;
 }) {
@@ -173,7 +174,7 @@ export function FamilySeparationReview({ client, readerId, householdId, checking
 
   return (
     <Card className="overflow-hidden">
-      <Pressable ref={triggerRef} accessibilityRole="button" accessibilityLabel="Separation review"
+      <Pressable ref={triggerRef} onLayout={onTriggerLayout} accessibilityRole="button" accessibilityLabel="Separation review"
         accessibilityHint="Review what changes when you leave Family." accessibilityState={{ expanded, disabled: checking }} aria-expanded={expanded}
         aria-controls={expanded ? id : undefined} disabled={checking} onPress={() => onExpandedChange(!expanded)}
         className="min-h-12 flex-row items-center justify-between gap-3 rounded-lg px-4 py-3 hover:bg-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:hover:bg-ink-800 dark:focus-visible:ring-mint-300 sm:px-5">

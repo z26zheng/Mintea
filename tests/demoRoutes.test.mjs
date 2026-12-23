@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { Children, createElement, isValidElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
 
 import { createAccountFormReceipt, createTransferAccountSetup } from '../apps/mintea/lib/accountAccess.ts';
@@ -231,6 +232,201 @@ test('a confirmed pasted invitation uses a tokenless switch route and a new link
   fragment = `token=${next}`;
   assert.equal(Gate(), null);
   assert.equal(Gate().props.href, `/(auth)/sign-in#token=${next}`);
+});
+
+function invitationScreen() {
+  const token = 'a'.repeat(64);
+  const slots = [];
+  const previews = [];
+  const switches = [];
+  const joins = [];
+  const queryClient = new QueryClient();
+  let index = 0;
+  const auth = { session: { user: { id: 'reader', email: 'reader@example.test' } }, sessionScope: {}, mfaStatus: 'ready' };
+  function useState(initial) {
+    const slot = index++;
+    if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial;
+    return [slots[slot], (value) => { slots[slot] = typeof value === 'function' ? value(slots[slot]) : value; }];
+  }
+  const Button = () => null;
+  const Field = () => null;
+  const ErrorNotice = () => null;
+  const SessionSettings = () => null;
+  const { default: Route } = loadRoute('app/family/accept.tsx', {
+    react: {
+      useState, useRef: (current) => useState(() => ({ current }))[0],
+      useLayoutEffect: (effect, deps) => {
+        const slot = index++;
+        const previous = slots[slot];
+        if (previous && deps.every((value, i) => value === previous.deps[i])) return;
+        previous?.cleanup();
+        slots[slot] = { deps, cleanup: effect() };
+      },
+    },
+    'expo-router': { useRouter: () => ({ replace: empty }), useLocalSearchParams: () => ({ token }), useIsFocused: () => true },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, ScrollView: pass },
+    '@tanstack/react-query': {
+      onlineManager, useQueryClient: () => queryClient,
+      useMutation: (options) => {
+        const [observer] = useState(() => new MutationObserver(queryClient, options));
+        observer.setOptions(options);
+        return { ...observer.getCurrentResult(), reset: () => observer.reset(),
+          mutate: (variables) => { void observer.mutate(variables).catch(empty); } };
+      },
+    },
+    '@mintea/core': {
+      previewFamilyInvitation: (_client, requestedToken) => {
+        const request = Promise.withResolvers();
+        previews.push({ ...request, token: requestedToken });
+        return request.promise;
+      },
+      fetchProfile: async () => ({ id: 'reader', household_id: 'current' }),
+      acceptReviewedFamilyInvitation: (_client, requestedToken, revision) => {
+        const request = Promise.withResolvers();
+        joins.push({ ...request, token: requestedToken, revision });
+        return request.promise;
+      },
+    },
+    '../../lib/auth': { useAuth: () => ({ ...auth, switchFamilyAccount: (invitation, isActive) => {
+      const request = Promise.withResolvers();
+      switches.push({ ...request, invitation, isActive });
+      return request.promise;
+    } }), useClient: empty },
+    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': { preparePlanningForFamilyJoin: async () => empty },
+    '../../lib/useDismiss': { useDismiss: () => empty }, '../../lib/supabase': { isSupabaseConfigured: true },
+    '../../components/settings/SessionSettings': { SessionSettings },
+    '../../components/ui': { Screen: pass, Card: pass, Button, Field, IconBadge: empty, ModalHeader: empty, ErrorNotice },
+  });
+  const invitation = Route().type();
+  slots.length = 0;
+  return {
+    token, previews, switches, joins, auth,
+    render() {
+      index = 0;
+      const tree = invitation.type(invitation.props);
+      return {
+        button: (label) => findElement(tree, Button, ({ label: text }) => text === label)?.props,
+        field: findElement(tree, Field)?.props,
+        switchAction: findElement(tree, SessionSettings)?.props.invitationSwitch,
+        error: findElement(tree, ErrorNotice)?.props.message,
+      };
+    },
+  };
+}
+
+const settleInvitation = () => new Promise((resolve) => setImmediate(resolve));
+const joinableInvitation = { status: 'ready', revision: 'reviewed', source_household_id: 'current', target_name: 'New family' };
+
+test('confirming a switch retires a stalled preview, and a failed switch allows a fresh review', async () => {
+  for (const outcome of ['resolve', 'reject']) {
+    const screen = invitationScreen();
+    const check = screen.render().button('Check invitation').onPress;
+    check();
+    await settleInvitation();
+    assert.equal(screen.render().button('Checking invitation…').loading, true);
+    const switchAction = screen.render().switchAction;
+    assert.equal(switchAction.enabled, true);
+    const leaving = switchAction.confirm();
+    assert.equal(screen.switches[0].invitation.token, screen.token);
+    assert.equal(screen.switches[0].isActive(), true);
+    assert.equal(screen.render().switchAction.enabled, false);
+    check();
+    await assert.rejects(switchAction.confirm(), /Check your invitation/);
+    assert.equal(screen.previews.length, 1);
+
+    screen.switches[0].reject(new Error('Sign-out failed'));
+    await assert.rejects(leaving, /Sign-out failed/);
+    const ready = screen.render();
+    assert.equal(ready.switchAction.enabled, true);
+    assert.equal(ready.button('Check invitation').disabled, false);
+    ready.button('Check invitation').onPress();
+    await settleInvitation();
+    screen.previews[0][outcome](outcome === 'resolve' ? joinableInvitation : new Error('Old request failed'));
+    await settleInvitation();
+    assert.equal(screen.render().error, undefined);
+    assert.equal(screen.render().button('Join family'), undefined);
+    assert.equal(screen.render().button('Checking invitation…').loading, true);
+    screen.previews[1].resolve(joinableInvitation);
+    await settleInvitation();
+    assert.ok(screen.render().button('Join family'));
+  }
+});
+
+test('an offline preview reports reconnect without queuing or disabling the switch', async () => {
+  const screen = invitationScreen();
+  try {
+    onlineManager.setOnline(false);
+    screen.render().button('Check invitation').onPress();
+    await settleInvitation();
+    assert.equal(screen.render().error, 'Reconnect to check the invitation.');
+    assert.equal(screen.render().switchAction.enabled, true);
+    assert.deepEqual(screen.previews, []);
+    const leaving = screen.render().switchAction.confirm();
+    assert.equal(screen.switches.length, 1);
+    screen.switches[0].resolve();
+    await leaving;
+  } finally {
+    onlineManager.setOnline(true);
+  }
+  await settleInvitation();
+  assert.deepEqual(screen.previews, []);
+});
+
+test('confirming a switch before preview dispatch suppresses that read', async () => {
+  const screen = invitationScreen();
+  const original = screen.render();
+  original.button('Check invitation').onPress();
+  const leaving = original.switchAction.confirm();
+  await settleInvitation();
+  assert.deepEqual(screen.previews, []);
+  assert.equal(screen.render().error, undefined);
+  screen.switches[0].resolve();
+  await leaving;
+});
+
+test('stale switch confirmations cannot sign out after input or session changes', async () => {
+  const screen = invitationScreen();
+  const original = screen.render();
+  original.field.onChangeText('b'.repeat(64));
+  original.field.onChangeText(screen.token);
+  assert.equal(screen.render().field.value, screen.token);
+  await assert.rejects(original.switchAction.confirm(), /Check your invitation/);
+  const beforeSessionChange = screen.render().switchAction;
+  screen.auth.sessionScope = {};
+  screen.render();
+  await assert.rejects(beforeSessionChange.confirm(), /Check your invitation/);
+  assert.deepEqual(screen.switches, []);
+});
+
+test('joining excludes confirm, and a retired preview cannot launch a join from a stale button', async () => {
+  const screen = invitationScreen();
+  screen.render().button('Check invitation').onPress();
+  await settleInvitation();
+  screen.previews[0].resolve(joinableInvitation);
+  await settleInvitation();
+  const reviewed = screen.render();
+  reviewed.button('Join family').onPress();
+  await assert.rejects(reviewed.switchAction.confirm(), /Check your invitation/);
+  await settleInvitation();
+  assert.equal(screen.render().switchAction.enabled, false);
+  assert.equal(screen.joins[0].revision, joinableInvitation.revision);
+  screen.joins[0].reject(new Error('Join failed'));
+  await settleInvitation();
+
+  screen.render().button('Check invitation').onPress();
+  await settleInvitation();
+  screen.previews[1].resolve(joinableInvitation);
+  await settleInvitation();
+  const ready = screen.render();
+  const leaving = ready.switchAction.confirm();
+  ready.button('Join family').onPress();
+  await settleInvitation();
+  assert.equal(screen.joins.length, 1);
+  screen.switches[0].reject(new Error('Sign-out failed'));
+  await assert.rejects(leaving, /Sign-out failed/);
+  ready.button('Join family').onPress();
+  await settleInvitation();
+  assert.equal(screen.joins.length, 1);
 });
 
 test('without a Supabase client, only welcome, guides and preview can mount on web or native', () => {

@@ -11,6 +11,26 @@ export function formatTransactionAmount(cents: number | bigint, currency: string
   return formatExactMoney(cents, currency, signed);
 }
 
+// Recognize the currency marks used by the ledger's en-US formatter.
+// A bare $, £, ¥ or ₩ can refer to more than one currency when pasted.
+const DISPLAYED_CURRENCIES = new Map([
+  ['A$', 'AUD'], ['CA$', 'CAD'], ['CN¥', 'CNY'], ['EC$', 'XCD'], ['HK$', 'HKD'],
+  ['MX$', 'MXN'], ['NT$', 'TWD'], ['NZ$', 'NZD'], ['R$', 'BRL'], ['US$', 'USD'],
+  ['€', 'EUR'], ['₪', 'ILS'], ['₹', 'INR'], ['₱', 'PHP'], ['₫', 'VND'],
+  ['FCFA', 'XAF'], ['F CFA', 'XOF'], ['CFPF', 'XPF'], ['CG.', 'XCG'],
+]);
+
+export function displayedAmountParts(value: string) {
+  const match = /^([+\-−]?)(?:(\p{Sc}|[A-Za-z]{1,3}\p{Sc}|(?:[A-Za-z]{3}|FCFA|F\sCFA|CFPF|Cg\.)(?=\s))\s*([+\-−]?))?([\d.,]*\d)(?:\s+([A-Za-z]{3}))?$/iu.exec(value.trim());
+  if (!match) return null;
+  const [, leading, prefix, inner, amount, suffix] = match;
+  if ((prefix && suffix) || (leading && inner)) return null;
+  const marker = (prefix ?? suffix ?? '').toUpperCase().replace(/\s/g, ' ');
+  const currency = DISPLAYED_CURRENCIES.get(marker) ?? (/^[A-Z]{3}$/.test(marker) ? marker : undefined);
+  if (marker && !currency && !['$', '£', '¥', '₩'].includes(marker)) return null;
+  return { amount: amount!, sign: leading || inner, marked: Boolean(marker), currency };
+}
+
 type LedgerAmount = { currency: string; amount_cents: number; is_pending: boolean };
 type LedgerEntry = LedgerAmount & { date: string };
 type LedgerTotal = { currency: string; pending: boolean; cents: bigint | null };
