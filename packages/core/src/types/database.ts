@@ -2395,6 +2395,19 @@ export type Database = {
         Args: { p_transaction_id: string };
         Returns: { transaction: TransactionRow; context: Database['public']['Functions']['transaction_editor_context']['Returns'][number] }[];
       };
+      preview_manual_description_replacement: {
+        Args: { p_id: string; p_revision: string };
+        Returns: {
+          review_revision: string;
+          scope: 'transaction' | 'transfer';
+          current_visibility: 'private' | 'shared';
+          counterpart_visibility: 'private' | 'shared' | null;
+        }[];
+      };
+      replace_reviewed_manual_description: {
+        Args: { p_id: string; p_review_revision: string; p_description: string; p_request_id: string };
+        Returns: void;
+      };
       preview_plaid_posted_date_restore: {
         Args: { p_transaction_id: string; p_expected_updated_at: string };
         Returns: {

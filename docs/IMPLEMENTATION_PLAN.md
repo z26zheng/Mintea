@@ -73,8 +73,15 @@ archive previews. The previous ledger function retains its original grants.
 An older client must require an update to open a currency-specific search.
 [Amount lookup](roadmap/P1-smart-transactions.md#search-and-review)
 
-The release gate requires schema contract `20261223022000` and the matching
-published Edge revision. The populated isolated run reached 216 migrations. Hosted
+For a lost bulk category response, check the existing operation by its
+request ID. Keep the check available within the same Activity session when
+the reader changes filters. Reject Undo after access changes or a later edit
+to any affected row. Replacing a stored manual description requires a fresh
+review of the accounts, entries and Family audience on both sides.
+[Recovery checks](PRODUCT_REVIEW.md#category-recovery-and-description-replacement-december-23)
+
+The release gate requires schema contract `20261223033000` and the matching
+published Edge revision. All 219 migrations and 61 local API scenarios passed on a fresh installation. Hosted
 verification, provider connections and signed store review remain pending.
 [Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 

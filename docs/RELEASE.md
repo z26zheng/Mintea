@@ -182,12 +182,14 @@ integration can start a production build before GitHub Actions finishes.
    must stop before recording either entry. Review the new audience, retry
    and verify a single pair. An older client can still save private entries
    and recover existing receipts. It must update before sharing a new one.
-   Apply [reversible category edits](../supabase/migrations/20261223022000_reversible_bulk_categories.sql).
+   Apply [reversible category edits](../supabase/migrations/20261223022000_reversible_bulk_categories.sql)
+   and [stored description replacement](../supabase/migrations/20261223033000_replace_manual_description.sql).
    Drop a successful category reply in a local test. Only the original
    editor with current access should be able to recover the change.
-   Change one affected entry and check that Undo leaves the entire
-   batch unchanged.
-   Verify contract `20261223022000` and a cleared deployment revision before
+   Change a description on one affected entry and check that Undo leaves
+   the entire batch unchanged. Confirm transfer edits update both labels
+   together and that a changed Family audience invalidates the review.
+   Verify contract `20261223033000` and a cleared deployment revision before
    deploying workers.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
@@ -204,7 +206,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261223022000@<full commit SHA>` for the exact build.
+   result must equal `20261223033000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -213,6 +215,12 @@ integration can start a production build before GitHub Actions finishes.
    A failed probe leaves the last production web version in place.
 
 ## Rehearsal and verification
+
+A clean installation with 219 migrations at `20261223033000` passed all
+61 local API scenarios on the first run. Two populated upgrades retained
+their row counts. See [fixture corrections and counts](PRODUCT_REVIEW.md#local-database-checks-december-23)
+and [ledger recovery checks](PRODUCT_REVIEW.md#category-recovery-and-description-replacement-december-23).
+Hosted deployment and worker verification remain separate release gates.
 
 The local PostgreSQL 17 upgrade from 215 to 216 retained all 30 accounts,
 343 transactions and seven memberships. It preserved the earlier ledger

@@ -7,6 +7,27 @@ export async function fetchTransactionEditorContext(client: MinteaClient, transa
 }
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+export type ManualDescriptionReview = Database['public']['Functions']['preview_manual_description_replacement']['Returns'][number];
+
+export async function fetchManualDescriptionReview(
+  client: MinteaClient, entry: Pick<TransactionRow, 'id' | 'updated_at'>, signal: RequestSignal,
+): Promise<ManualDescriptionReview | null> {
+  const rows = unwrap(await client.rpc('preview_manual_description_replacement', {
+    p_id: entry.id, p_revision: entry.updated_at,
+  }).abortSignal(signal));
+  return rows[0] ?? null;
+}
+
+export async function replaceManualDescription(
+  client: MinteaClient, change: { id: string; review: ManualDescriptionReview; description: string; requestId: string },
+): Promise<void> {
+  const { error } = await client.rpc('replace_reviewed_manual_description', {
+    p_id: change.id, p_review_revision: change.review.review_revision,
+    p_description: change.description, p_request_id: change.requestId,
+  });
+  unwrap({ data: true, error });
+}
+
 export type ManualTransactionMoveTarget = Database['public']['Functions']['preview_manual_transaction_move']['Returns'][number];
 export type ReviewedManualTransactionMove = {
   id: string;

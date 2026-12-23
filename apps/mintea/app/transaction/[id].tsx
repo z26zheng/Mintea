@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Switch } from '../../components/Switch';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, usePathname, useRoute, useRouter } from 'expo-router';
@@ -9,11 +9,11 @@ import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountsQuery, applyReviewedTransactionAction, BUDGET_CURRENCY, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
-  fetchManualTransactionMoveTargets, fetchManualTransferRemovalPreview, fetchPlaidRestorePreview, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
+  fetchManualDescriptionReview, fetchManualTransactionMoveTargets, fetchManualTransferRemovalPreview, fetchPlaidRestorePreview, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
   inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
-  moveManualTransaction, parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, removeReviewedManualTransfer, restorePlaidField, sameTransactionEditorSnapshot, sameTransactionTags,
+  moveManualTransaction, parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, removeReviewedManualTransfer, replaceManualDescription, restorePlaidField, sameTransactionEditorSnapshot, sameTransactionTags,
   saveTransactionEdit, tagsQuery, transactionQuery, transferCandidatesQuery, undoManualTransactionRemoval,
-  type PlaidRestoreField, type PlaidRestorePreview, type ReviewedManualTransactionMove, type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
+  type ManualDescriptionReview, type PlaidRestoreField, type PlaidRestorePreview, type ReviewedManualTransactionMove, type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -51,6 +51,7 @@ import { TransactionAmount } from '../../components/TransactionAmount';
 import { TransactionFormHeader } from '../../components/TransactionFormHeader';
 import { LedgerActionChoice, LedgerActionDialog } from '../../components/LedgerActionDialog';
 import { DialogFocusReturn } from '../../components/DialogFocusReturn';
+import { ReceiptEntryControl as DialogEntryControl } from '../../components/ReceiptDialogContent';
 import { LeafContours } from '../../components/overview/MonthlyCards';
 import { FamilyTransactionAttribution } from '../../components/family/FamilyTransactionAttribution';
 import { FamilyReviewAssignment } from '../../components/family/FamilyReviewAssignment';
@@ -60,7 +61,7 @@ type EditorSection = 'details' | 'actions';
 const SECTIONS: { value: EditorSection; label: string }[] = [
   { value: 'details', label: 'Details' }, { value: 'actions', label: 'Actions' },
 ];
-type EditorDialog = 'bank' | 'receipt' | 'discard' | 'reload' | 'remove' | 'remove-transfer' | 'move' | 'unlink' | 'unlink-match';
+type EditorDialog = 'bank' | 'receipt' | 'discard' | 'reload' | 'remove' | 'remove-transfer' | 'move' | 'unlink' | 'unlink-match' | 'replace-description';
 const DIRECTIONS: { value: Direction; label: string }[] = [
   { value: 'out', label: 'Money out' }, { value: 'in', label: 'Money in / refund' },
 ];
@@ -72,6 +73,13 @@ type Draft = {
 };
 type BankRequest = {
   field: PlaidRestoreField; baseline: Baseline; accountRevision: string; reader: object; attempt: string;
+};
+type DescriptionReview = {
+  baseline: Baseline; accountRevision: string; accessRevision: number; reader: object; attempt: string;
+  draft: string; decision?: { review: ManualDescriptionReview; description: string };
+};
+type DescriptionReplacement = Pick<DescriptionReview, 'reader' | 'accessRevision' | 'attempt'> & {
+  decision: NonNullable<DescriptionReview['decision']>;
 };
 type EditorForm = { baseline: Baseline; draft: Draft };
 type SaveRequest = { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
@@ -87,6 +95,14 @@ type RemovalOutcome =
   | { status: 'transfer-removed' | 'transfer-unconfirmed' }
   | { status: 'restored' | 'expired' | 'unconfirmed' };
 const REMOVAL_UNDO_MS = 10 * 60 * 1000;
+const REPLACEMENT_DESCRIPTION_LIMIT = 200;
+const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
+const readOnline = () => onlineManager.isOnline();
+
+function isDescriptionReviewError(error: unknown) {
+  const code = (error as (Error & { code?: string }) | null)?.code;
+  return ['40001', '42501', '22023', 'PGRST202', '42883'].includes(code ?? '');
+}
 
 function draftFrom({ transaction, context }: Baseline): Draft {
   return {
@@ -189,6 +205,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const openModal = useRouteModal();
   const navigation = useNavigation<NavigationProp<{ 'transaction/[id]': { focus?: string } }>>();
   const focused = useIsFocused();
+  const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
   const pathname = usePathname();
   const route = useRoute();
   const queryClient = useQueryClient();
@@ -211,6 +228,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const bankReturnTarget = useRef<Text>(null);
   const bankAmountTrigger = useRef<View>(null);
   const bankDateTrigger = useRef<View>(null);
+  const descriptionTrigger = useRef<View>(null);
+  const descriptionHeading = useRef<Text>(null);
+  const descriptionReader = useRef(sessionScope);
+  descriptionReader.current = sessionScope;
   const wrongChargeHelpTrigger = useRef<View>(null);
   const pendingOperation = useRef(false);
   const reloadingRef = useRef(false);
@@ -263,6 +284,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const [dialog, setDialog] = useState<EditorDialog | null>(null);
   const [bankRequest, setBankRequest] = useState<BankRequest | null>(null);
   const [bankIssue, setBankIssue] = useState<string | null>(null);
+  const [descriptionReview, setDescriptionReview] = useState<DescriptionReview | null>(null);
+  const [descriptionIssue, setDescriptionIssue] = useState<string | null>(null);
+  const liveDescriptionReview = useRef<DescriptionReview | null>(null);
   const [moveDecision, setMoveDecision] = useState<MoveDecision | null>(null);
   const [addReceiptOnOpen, setAddReceiptOnOpen] = useState(false);
   const [receiptSeed, setReceiptSeed] = useState<ReceiptSplitSeed>();
@@ -322,6 +346,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     setInvalidAttempts(0);
     setDialog(null);
     setBankRequest(null);
+    setDescriptionReview(null);
     setMoveDecision(null);
     setReloadError(false);
   }
@@ -373,7 +398,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     return true;
   }
 
-  async function reload(resetAction = true) {
+  async function reload(resetAction = true, stillCurrent = () => true) {
     if (reloadingRef.current) return;
     if (!onlineManager.isOnline()) {
       setReloadError(true);
@@ -385,12 +410,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     setReloadError(false);
     try {
       const record = await transaction.refetch();
+      if (!stillCurrent()) return;
       if (record.isError || record.isPaused || !record.data) {
         setReloadError(true);
         return;
       }
       initialize(record.data);
       setBankIssue(null);
+      setDescriptionIssue(null);
       setStatus(null);
       setUpdateBlocked(null);
       setUndo(null);
@@ -468,6 +495,42 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       void queryClient.invalidateQueries();
     },
     onSettled: () => { pendingOperation.current = false; },
+  });
+
+  function descriptionAccessIsCurrent(review: Pick<DescriptionReview, 'reader' | 'accessRevision'>) {
+    const accountAccess = access?.monitor.getSnapshot();
+    return navigation.isFocused() && descriptionReader.current === review.reader && (!access?.managed ||
+      (accountAccess?.status === 'ready' && accountAccess.revision === review.accessRevision));
+  }
+
+  const replaceDescription = useMutation({
+    networkMode: 'always',
+    gcTime: 0,
+    retry: false,
+    mutationFn: (input: DescriptionReplacement) =>
+      replaceManualDescription(client, { id, ...input.decision, requestId: input.attempt }),
+    onSuccess: async (_, input) => {
+      if (liveDescriptionReview.current?.attempt === input.attempt && descriptionAccessIsCurrent(input)) {
+        // Keep the old description out of the editor until its replacement is read back.
+        setDescriptionIssue('Description replaced. Reload to view the saved transaction.');
+        setDescriptionReview(null);
+        setDialog(null);
+        const entry = await reload(false, () => descriptionAccessIsCurrent(input));
+        if (entry && descriptionAccessIsCurrent(input)) {
+          setStatus(input.decision.review.scope === 'transfer' ? 'Descriptions replaced on both transfer entries.' : 'Description replaced.');
+          reportActivityEdit(entry, 'updated');
+          scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
+        }
+      }
+      await queryClient.invalidateQueries();
+    },
+    onError: (error) => {
+      if (!isDescriptionReviewError(error)) void queryClient.invalidateQueries();
+    },
+    onSettled: (_, error) => {
+      pendingOperation.current = false;
+      if (!error) replaceDescription.reset();
+    },
   });
 
   const action = useMutation({
@@ -646,7 +709,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     gcTime: 0,
     refetchOnMount: 'always',
   });
-  const pending = save.isPending || action.isPending || undoRemoval.isPending || move.isPending || restore.isPending || reloading;
+  const pending = save.isPending || action.isPending || undoRemoval.isPending || move.isPending || restore.isPending || replaceDescription.isPending || reloading;
   const loadError = transaction.isError;
   const busy = pending || (splitOpen && !loadError);
   const restoreAccount = accounts.data?.find((entry) => entry.id === baseline?.account_id);
@@ -685,6 +748,53 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const reviewedBank = reviewingBank && !pending && bankPreview.isSuccess && !bankPreview.isFetching &&
     !bankPreview.isPaused && !bankPreview.isPlaceholderData && bankPreview.data?.field === bankRequest?.field
     ? bankPreview.data : null;
+  const descriptionAccount = accounts.data?.find((entry) => entry.id === baseline?.account_id);
+  const offerDescriptionReplacement = Boolean(session && baseline && !baseline.plaid_transaction_id && !baseline.authorized_date && !baseline.is_pending &&
+    !baseline.deleted_at && !baseline.parent_id && !baseline.has_splits && !baseline.plaid_split_adjustment &&
+    (!baseline.transfer_pair_id || form?.baseline.context.manually_recorded_pair) &&
+    accounts.isSuccess && !accounts.isPaused && !accounts.isPlaceholderData &&
+    descriptionAccount?.owner_user_id === session.user.id && descriptionAccount.household_id === baseline.household_id &&
+    !descriptionAccount.deleted_at && !descriptionAccount.merged_into_account_id && !descriptionAccount.merged_at);
+  const descriptionReady = offerDescriptionReplacement && online && focused && !review?.dirty && !staleSnapshot &&
+    transaction.isSuccess && !transaction.isPaused && !transaction.isFetching && !accounts.isFetching;
+  const descriptionOpen = dialog === 'replace-description' && descriptionReview && !loadError && descriptionAccessIsCurrent(descriptionReview);
+  const descriptionCurrent = descriptionOpen && descriptionReady && descriptionReview?.baseline === form?.baseline &&
+    descriptionReview.accountRevision === descriptionAccount?.updated_at;
+  const descriptionPreview = useQuery({
+    queryKey: ['manual-description-review', session?.user.id, id, descriptionReview?.attempt],
+    queryFn: ({ signal }) => fetchManualDescriptionReview(client, descriptionReview!.baseline.transaction, signal),
+    enabled: Boolean(descriptionCurrent && !descriptionReview?.decision && !pending),
+    staleTime: 'static',
+    gcTime: 0,
+    retry: false,
+  });
+  const descriptionScope = descriptionCurrent && descriptionPreview.isSuccess && !descriptionPreview.isFetching &&
+    !descriptionPreview.isPaused && !descriptionPreview.isPlaceholderData ? descriptionPreview.data : null;
+  const descriptionNeedsReview = isDescriptionReviewError(replaceDescription.error);
+  const descriptionUnconfirmed = Boolean(replaceDescription.error && !descriptionNeedsReview);
+  useLayoutEffect(() => {
+    liveDescriptionReview.current = descriptionOpen ? descriptionReview : null;
+    return () => { liveDescriptionReview.current = null; };
+  }, [descriptionOpen, descriptionReview]);
+  useEffect(() => {
+    if (dialog === 'replace-description' && !descriptionOpen) {
+      setDescriptionReview(null);
+      setDialog(null);
+      replaceDescription.reset();
+    }
+  }, [descriptionOpen, dialog]);
+  const isConfirmingDescription = Boolean(descriptionOpen && descriptionReview?.decision);
+  const descriptionIsVisible = Boolean(descriptionOpen);
+  useLayoutEffect(() => {
+    if (!descriptionIsVisible) return;
+    const frame = requestAnimationFrame(() => {
+      const heading = descriptionHeading.current;
+      if (!heading) return;
+      if (Platform.OS === 'web') heading.focus();
+      else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [descriptionIsVisible, isConfirmingDescription]);
   const latestBankReview = useRef<PlaidRestorePreview | null>(null);
   useLayoutEffect(() => {
     latestBankReview.current = reviewedBank;
@@ -743,14 +853,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [removalOutcome]);
   const removalStatus = removalOutcome?.status;
   useEffect(() => {
-    if (!focused || (!removalStatus && !bankIssue)) return;
+    if (!focused || (!removalStatus && !bankIssue && !descriptionIssue)) return;
     const frame = requestAnimationFrame(() => {
       if (!outcomeHeading.current) return;
       if (Platform.OS === 'web') outcomeHeading.current.focus();
       else AccessibilityInfo.sendAccessibilityEvent(outcomeHeading.current, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [bankIssue, focused, removalStatus]);
+  }, [bankIssue, descriptionIssue, focused, removalStatus]);
   const confirmationOpen = dialog === 'discard' || dialog === 'reload';
   const activeDialog = confirmationOpen || (!loadError && (dialog !== 'receipt' || canManageReceipts)) ? dialog : null;
   const blocksExit = busy || leaving || Boolean(!loadError && picker) || Boolean(activeDialog && activeDialog !== 'discard');
@@ -936,12 +1046,13 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       </Screen>
     );
   }
-  if (bankIssue) return (
+  const reloadIssue = bankIssue ?? descriptionIssue;
+  if (reloadIssue) return (
     <Screen maxWidth="5xl">
-      <ModalHeader title="Check this purchase" titleRef={outcomeHeading} onClose={dismiss} closeDisabled={reloading} />
+      <ModalHeader title={bankIssue ? 'Check this purchase' : 'Check this transaction'} titleRef={outcomeHeading} onClose={dismiss} closeDisabled={reloading} />
       <View className="gap-3 p-4 sm:p-6">
-        <ErrorNotice message={bankIssue} />
-        {reloadError ? <ErrorNotice message="Could not reload the purchase. Check your connection and try again." /> : null}
+        <ErrorNotice message={reloadIssue} />
+        {reloadError ? <ErrorNotice message="Could not reload the transaction. Check your connection and try again." /> : null}
         <Button label="Reload transaction" loading={reloading} onPress={requestReload} />
       </View>
     </Screen>
@@ -1027,6 +1138,51 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
   const account = accounts.data?.find((entry) => entry.id === record.account_id);
   const accountName = account ? accountChoiceLabel(account, accountQualifiers) : undefined;
+  function openDescriptionReview() {
+    if (!descriptionReady || !descriptionAccount || !form || dialog || !canCommit(form.baseline)) return;
+    const request = { baseline: form.baseline, accountRevision: descriptionAccount.updated_at, accessRevision: access?.revision ?? 0,
+      reader: sessionScope, attempt: randomUUID(), draft: '' };
+    if (!descriptionAccessIsCurrent(request)) return;
+    replaceDescription.reset();
+    setDescriptionReview(request);
+    setDialog('replace-description');
+  }
+  function closeDescriptionReview() {
+    if (pendingOperation.current || liveDescriptionReview.current !== descriptionReview) return;
+    if (descriptionUnconfirmed) setDescriptionIssue('We couldn’t confirm the replacement. Reload to see the saved description.');
+    liveDescriptionReview.current = null;
+    replaceDescription.reset();
+    setDescriptionReview(null);
+    setDialog(null);
+  }
+  function changeReplacementDescription(text: string) {
+    if (!descriptionReview || liveDescriptionReview.current !== descriptionReview || !descriptionAccessIsCurrent(descriptionReview) ||
+        descriptionReview.decision || pendingOperation.current) return;
+    setDescriptionReview({ ...descriptionReview, draft: text });
+  }
+  const replacementLength = Array.from(descriptionReview?.draft.trim() ?? '').length;
+  const replacementValid = replacementLength > 0 && replacementLength <= REPLACEMENT_DESCRIPTION_LIMIT;
+  function reviewReplacement() {
+    if (!descriptionReview || liveDescriptionReview.current !== descriptionReview || !descriptionAccessIsCurrent(descriptionReview) ||
+        !descriptionScope || !replacementValid || !form || !canCommit(form.baseline)) return;
+    Keyboard.dismiss();
+    liveDescriptionReview.current = null;
+    setDescriptionReview({ ...descriptionReview, decision: { review: descriptionScope, description: descriptionReview.draft.trim() } });
+  }
+  function confirmDescriptionReplacement() {
+    if (!descriptionReview?.decision || liveDescriptionReview.current !== descriptionReview || !descriptionAccessIsCurrent(descriptionReview) ||
+        pendingOperation.current || descriptionNeedsReview || !onlineManager.isOnline()) return;
+    if (!descriptionUnconfirmed && (!descriptionCurrent || !form || !canCommit(form.baseline))) return;
+    pendingOperation.current = true;
+    setUndo(null);
+    setStatus(null);
+    const { reader, accessRevision, attempt, decision } = descriptionReview;
+    replaceDescription.mutate({ reader, accessRevision, attempt, decision });
+  }
+  const replacementScope = descriptionReview?.decision?.review ?? descriptionScope;
+  const currentLeg = current.amount_cents < 0 ? 'Money out' : 'Money in';
+  const otherLeg = current.amount_cents < 0 ? 'Money in' : 'Money out';
+  const visibilityLabel = (visibility: 'private' | 'shared') => visibility === 'shared' ? 'Shared with Family' : 'Private account';
   function compareWithBank(field: PlaidRestoreField) {
     if (bankHelpDisabled || !restoreReady || !form || !restoreAccount || !canCommit(form.baseline)) return;
     if (!(field === 'amount' ? current.amount_overridden : current.date_overridden)) return;
@@ -1374,6 +1530,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
               </Card>
               {dirty ? <Text className="text-xs text-ink-600 dark:text-ink-400">Save or reset your edits to use these actions.</Text> : null}
               <View className="flex-row flex-wrap gap-2 self-start">
+                {offerDescriptionReplacement ? <Button ref={descriptionTrigger} label="Replace stored description" variant="secondary"
+                  disabled={busy || dirty || !descriptionReady} onPress={openDescriptionReview} /> : null}
                 {mayMove ? <Button label="Move to another account" variant="secondary" disabled={busy || dirty || staleSnapshot}
                   onPress={() => {
                     move.reset();
@@ -1508,6 +1666,75 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                     </Text>
                   )}
             <Button label="Cancel" variant="secondary" disabled={pending} onPress={cancelBankReview} />
+          </ScrollView>
+        </LedgerActionDialog>
+      ) : null}
+      {descriptionOpen && descriptionReview ? (
+        <LedgerActionDialog form title={isConfirmingDescription ? 'Confirm description replacement' : 'Replace stored description'}
+          titleRef={descriptionHeading} onClose={closeDescriptionReview} dismissOnBackdrop={!pending}>
+          <DialogFocusReturn fallback={descriptionTrigger} section={bankReturnTarget} />
+          <ScrollView key={isConfirmingDescription ? 'confirm' : 'entry'} className="min-h-0 shrink"
+            keyboardShouldPersistTaps="handled" keyboardDismissMode={formKeyboardDismissMode(Platform.OS)} contentContainerClassName="gap-3 p-4">
+            {replaceDescription.isPending ? <Loading label="Replacing description…" />
+              : descriptionUnconfirmed ? (
+                <>
+                  <ErrorNotice message="We couldn’t confirm the replacement. Check its result before trying a different description." />
+                  {!online || transaction.isPaused ? <Text className="text-sm text-ink-700 dark:text-ink-300">Reconnect to check the replacement.</Text> : null}
+                  <DialogEntryControl><Button label="Check replacement" disabled={!online || transaction.isPaused} onPress={confirmDescriptionReplacement} /></DialogEntryControl>
+                </>
+              ) : !online || transaction.isPaused || accounts.isPaused || descriptionPreview.isPaused ? (
+                <ErrorNotice message="Reconnect to review the stored description." />
+              ) : transaction.isFetching || accounts.isFetching || descriptionPreview.isFetching || descriptionPreview.isPending && descriptionCurrent ? (
+                <Loading label="Checking which descriptions can be replaced…" />
+              ) : descriptionNeedsReview || !descriptionCurrent ? (
+                <ErrorNotice message="The transaction or account changed. Reload it and review the replacement again." onRetry={() => {
+                  closeDescriptionReview();
+                  requestReload();
+                }} />
+              ) : descriptionPreview.isError ? (
+                <ErrorNotice message="Could not verify which descriptions can be replaced." onRetry={() => void descriptionPreview.refetch()} />
+              ) : replacementScope ? (
+                <>
+                  <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
+                    Regular edits change the displayed description and keep the original. This replaces both stored versions{replacementScope.scope === 'transfer' ? ' on both sides of the transfer.' : ' for this transaction.'}
+                  </Text>
+                  <View className="gap-1 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+                    {replacementScope.scope === 'transfer' && replacementScope.counterpart_visibility ? (
+                      <>
+                        <Text className="text-sm text-ink-700 dark:text-ink-300">{currentLeg} · {visibilityLabel(replacementScope.current_visibility)}</Text>
+                        <Text className="text-sm text-ink-700 dark:text-ink-300">{otherLeg} · {visibilityLabel(replacementScope.counterpart_visibility)}</Text>
+                      </>
+                    ) : <Text className="text-sm text-ink-700 dark:text-ink-300">{visibilityLabel(replacementScope.current_visibility)}</Text>}
+                  </View>
+                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+                    Mintea offers no Undo for this change. Notes, receipts, other fields, and previously downloaded copies may still contain the old text. Historical backups can also retain it.
+                  </Text>
+                  {descriptionReview.decision ? (
+                    <>
+                      <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Replacement description</Text>
+                      <Text className="text-sm text-ink-700 dark:text-ink-300 web:[overflow-wrap:anywhere]">{descriptionReview.decision.description}</Text>
+                      <DialogEntryControl><Button label="Replace description" variant="danger" disabled={busy} onPress={confirmDescriptionReplacement} /></DialogEntryControl>
+                      <Button label="Edit replacement" variant="secondary" disabled={busy} onPress={() => {
+                        if (liveDescriptionReview.current === descriptionReview && descriptionAccessIsCurrent(descriptionReview)) {
+                          liveDescriptionReview.current = null;
+                          setDescriptionReview({ ...descriptionReview, decision: undefined });
+                        }
+                      }} />
+                    </>
+                  ) : (
+                    <>
+                      <DialogEntryControl><Field label="Replacement description" value={descriptionReview.draft} onChangeText={changeReplacementDescription}
+                        maxLength={REPLACEMENT_DESCRIPTION_LIMIT * 2} returnKeyType="next" submitBehavior="submit" onSubmitEditing={reviewReplacement}
+                        error={replacementLength > REPLACEMENT_DESCRIPTION_LIMIT ? `Use ${REPLACEMENT_DESCRIPTION_LIMIT} characters or fewer.` : undefined} /></DialogEntryControl>
+                      <Button label="Review replacement" disabled={!replacementValid || busy} onPress={reviewReplacement} />
+                    </>
+                  )}
+                </>
+              ) : (
+                <ErrorNotice message="Replacement is available for eligible manually recorded entries you own. Split entries and imported entries are ineligible. For a transfer, you must own both accounts and both entries must still be linked." />
+              )}
+            {updateBlocked ? <ErrorNotice message={updateBlocked} /> : null}
+            <Button label={descriptionUnconfirmed ? 'Close review' : 'Cancel'} variant="ghost" disabled={pending} onPress={closeDescriptionReview} />
           </ScrollView>
         </LedgerActionDialog>
       ) : null}

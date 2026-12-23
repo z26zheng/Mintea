@@ -16,7 +16,7 @@ import { formatMoney } from '../packages/core/src/domain/money.ts';
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
   moveTarget = false, moveError, moveRead = {}, bank = {}, categoryGroups = [], treeStatus = {}, platform = 'ios', activityEdit,
-  insets = { top: 0, right: 0, bottom: 0, left: 0 }, pair = {}, context = {}, qualifiers = new Map() } = {}) {
+  insets = { top: 0, right: 0, bottom: 0, left: 0 }, pair = {}, context = {}, qualifiers = new Map(), manualDescription = {} } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -29,6 +29,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const undos = [];
   const moves = [];
   const restores = [];
+  const descriptionWrites = [];
   const cacheWrites = [];
   const reader = {};
   const editAccess = { status: 'ready', revision: 3 };
@@ -102,7 +103,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     setParams: (change) => Object.assign(params, change),
   };
   const modules = {
-    react: { useState, useEffect, useLayoutEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn },
+    react: { useState, useEffect, useLayoutEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn,
+      useSyncExternalStore: (_, read) => read() },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() {} }, Text: 'Text', View: 'View', ScrollView: 'ScrollView',
       AccessibilityInfo: { sendAccessibilityEvent: (control) => focusedControls.push(control) },
@@ -119,6 +121,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       onlineManager: { isOnline: () => !bank.offline },
       useQuery: (options) => { const { queryKey } = options;
         return queryKey[0] === 'bank-restore-preview' ? bankRead(options) : queryKey[1] === 'editor' ? editorResult()
+        : queryKey[0] === 'manual-description-review' ? {
+          isSuccess: true, data: manualDescription.preview, ...manualDescription.read,
+          refetch: async () => { manualDescription.retried = true; },
+        }
         : queryKey[1] === 'detail' ? { isSuccess: true, data: pair.transaction, ...pair.status }
         : queryKey[0] === 'transfer-removal-preview' ? { isSuccess: true, data: pair.removalPreview, ...pair.removalRead }
         : ({ isSuccess: true, ...(queryKey[0] === 'category-tree' ? treeStatus : {}),
@@ -160,15 +166,17 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
           mutate(variables) {
             mutations[index] = { isPending: true, variables };
             pendingAction = (async () => {
+              let failure = null;
               try {
                 const result = await options.mutationFn(variables);
                 await options.onSuccess?.(result, variables);
                 mutations[index] = { isSuccess: true, data: result, variables };
               } catch (error) {
+                failure = error;
                 await options.onError?.(error, variables);
                 mutations[index] = { isError: true, error, variables };
               } finally {
-                options.onSettled?.();
+                options.onSettled?.(mutations[index].data, failure, variables);
               }
             })();
           },
@@ -188,6 +196,13 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
             : { date: input.bankDate, date_overridden: false }) } };
         if (bank.lostResponse) throw new Error('Raw storage error');
         return latest;
+      },
+      replaceManualDescription: async (_client, input) => {
+        descriptionWrites.push(input);
+        if (manualDescription.error) throw manualDescription.error;
+        latest = { ...latest, transaction: { ...latest.transaction, updated_at: 'replacement-revision',
+          description: input.description, original_description: input.description } };
+        if (manualDescription.lostResponse && descriptionWrites.length === 1) throw new Error('Private transport error');
       },
       applyReviewedTransactionAction: async (_client, id) => { removals.push({ id }); unavailable = true; },
       removeReviewedManualTransfer: async (_client, id, request) => {
@@ -243,11 +258,11 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
+  const browser = platform === 'web' ? { history: { state: null }, location: { pathname: '/transaction/transaction' }, addEventListener() {}, removeEventListener() {} } : undefined;
   new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'window', outputText)(
     (id) => modules[id] ?? components, exports,
     (callback) => { timers.add(callback); return callback; }, (callback) => timers.delete(callback),
-    (callback) => { callback(); return 1; }, () => {},
-    { history: { state: null }, location: { pathname: '/transaction/transaction' }, addEventListener() {}, removeEventListener() {} },
+    (callback) => { callback(); return 1; }, () => {}, browser,
   );
   return {
     dispatched,
@@ -258,6 +273,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     undos,
     moves,
     restores,
+    descriptionWrites,
     cacheWrites,
     editDeliveries,
     editRemovals,
@@ -270,6 +286,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     setMotionAllowed(value) { motionAllowed = value; },
     finishSave() { assert.ok(saveRequest); return saveRequest(); },
     restoreAccess() { unavailable = false; },
+    currentRecord() { return latest.transaction; },
     receiveRevision(changes) { latest = { ...latest, transaction: { ...latest.transaction, ...changes } }; },
     back(action) { assert.ok(removeGuard); removeGuard({ data: { action } }); },
     suspend() {
@@ -1364,4 +1381,107 @@ test('an unsupported transaction uses legacy reviewed removal and dismisses with
   assert.equal(get('Button', 'Undo removal'), undefined);
   assert.deepEqual(screen.removals, [{ id: 'transaction' }]);
   assert.deepEqual(screen.dismissed, [true]);
+});
+
+function openDescriptionReplacement(screen) {
+  screen.render();
+  const details = screen.render();
+  assert.equal(details('Button', 'Replace stored description'), undefined);
+  details('SegmentedControl').onChange('actions');
+  screen.render()('Button', 'Replace stored description').onPress();
+  return screen.render();
+}
+
+const privateDescriptionReview = {
+  review_revision: 'reviewed-description', scope: 'transaction', current_visibility: 'private', counterpart_visibility: null,
+};
+
+test('owner can explicitly replace both stored descriptions after reviewing a new value', async () => {
+  const screen = transactionScreen({ record: { description: 'Displayed text', original_description: 'Sensitive original text', notes: 'Existing notes' },
+    manualDescription: { preview: privateDescriptionReview }, platform: 'web' });
+  let get = openDescriptionReplacement(screen);
+  const dialog = get('LedgerActionDialog', ({ title }) => title === 'Replace stored description');
+  assert.equal(dialog.form, true);
+  assert.ok(get('DialogFocusReturn', ({ fallback }) => fallback));
+  assert.ok(get('Text', ({ children }) => [children].flat().join('').includes('Regular edits change the displayed description')));
+  assert.ok(get('Text', ({ children }) => String(children).includes('previously downloaded copies')));
+  assert.equal(get('Text', ({ children }) => [children].flat().join('').includes('Sensitive original text')), undefined);
+  assert.equal(get('Field', 'Replacement description').value, '');
+
+  get('Field', 'Replacement description').onChangeText('x'.repeat(201));
+  get = screen.render();
+  assert.equal(get('Button', 'Review replacement').disabled, true);
+  get('Field', 'Replacement description').onChangeText('  Daily purchase  ');
+  screen.render()('Field', 'Replacement description').onSubmitEditing();
+  get = screen.render();
+  assert.ok(get('LedgerActionDialog', ({ title }) => title === 'Confirm description replacement'));
+  assert.equal(get('Text', ({ children }) => children === 'Daily purchase').children, 'Daily purchase');
+  assert.equal(screen.descriptionWrites.length, 0);
+  get('Button', 'Replace description').onPress();
+  await screen.finishAction();
+  assert.deepEqual(screen.descriptionWrites, [{ id: 'transaction', requestId: 'fixed-removal-id', review: privateDescriptionReview, description: 'Daily purchase' }]);
+  assert.equal(screen.currentRecord().description, 'Daily purchase');
+  assert.equal(screen.currentRecord().original_description, 'Daily purchase');
+  assert.equal(screen.currentRecord().notes, 'Existing notes');
+  get = screen.render();
+  assert.ok(get('Text', ({ children }) => children === 'Description replaced.'));
+  assert.equal(get('Button', 'Undo last save'), undefined);
+});
+
+test('transfer replacement describes which leg is shared without displaying another account name', () => {
+  for (const amount_cents of [-1200, 1200]) {
+    const screen = transactionScreen({ record: { amount_cents, transfer_pair_id: 'second' }, context: { manually_recorded_pair: true },
+      manualDescription: { preview: { ...privateDescriptionReview, scope: 'transfer', counterpart_visibility: 'shared' } } });
+    const get = openDescriptionReplacement(screen);
+    const text = (snippet) => get('Text', ({ children }) => [children].flat().join('').includes(snippet));
+    assert.ok(text('on both sides of the transfer'));
+    assert.ok(text(amount_cents < 0 ? 'Money out · Private account' : 'Money in · Private account'));
+    assert.ok(text(amount_cents < 0 ? 'Money in · Shared with Family' : 'Money out · Shared with Family'));
+    assert.deepEqual(screen.descriptionWrites, []);
+  }
+});
+
+test('replacement requires an owned entry and a fresh reviewed snapshot', () => {
+  for (const config of [{ accountOwner: 'partner' }, { record: { parent_id: 'original' } }, { record: { plaid_transaction_id: 'import' } }]) {
+    const screen = transactionScreen({ ...config, manualDescription: { preview: privateDescriptionReview } });
+    screen.render();
+    screen.render()('SegmentedControl').onChange('actions');
+    assert.equal(screen.render()('Button', 'Replace stored description'), undefined);
+  }
+
+  const unavailable = transactionScreen({ manualDescription: { preview: null } });
+  const get = openDescriptionReplacement(unavailable);
+  assert.match(get('ErrorNotice', ({ message }) => message.includes('eligible manually recorded')).message, /own both accounts and both entries must still be linked/);
+  assert.equal(get('Button', 'Review replacement'), undefined);
+
+  for (const revoke of [
+    (screen) => screen.setEditAccess({ status: 'checking' }),
+    (screen) => screen.receiveRevision({ updated_at: 'external-change' }),
+    (screen) => screen.suspendLayout(),
+  ]) {
+    const screen = transactionScreen({ manualDescription: { preview: privateDescriptionReview } });
+    openDescriptionReplacement(screen)('Field', 'Replacement description').onChangeText('New text');
+    screen.render()('Button', 'Review replacement').onPress();
+    const confirm = screen.render()('Button', 'Replace description');
+    revoke(screen);
+    confirm.onPress();
+    assert.deepEqual(screen.descriptionWrites, []);
+  }
+});
+
+test('a lost replacement response can be confirmed only with the exact prior request', async () => {
+  const screen = transactionScreen({ manualDescription: { preview: privateDescriptionReview, lostResponse: true } });
+  openDescriptionReplacement(screen)('Field', 'Replacement description').onChangeText('Reviewed text');
+  screen.render()('Button', 'Review replacement').onPress();
+  screen.render()('Button', 'Replace description').onPress();
+  await screen.finishAction();
+  let get = screen.render();
+  assert.ok(get('ErrorNotice', ({ message }) => message.includes('couldn’t confirm the replacement')));
+  assert.equal(get('Field', 'Replacement description'), undefined);
+  assert.equal(get('Button', 'Edit replacement'), undefined);
+  get('Button', 'Check replacement').onPress();
+  await screen.finishAction();
+  assert.deepEqual(screen.descriptionWrites, [screen.descriptionWrites[0], screen.descriptionWrites[0]]);
+  get = screen.render();
+  assert.ok(get('Text', ({ children }) => children === 'Description replaced.'));
 });

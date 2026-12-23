@@ -466,8 +466,10 @@ A newer reversible batch, a changed row, a changed original category, or
 withdrawn access can make the entire Undo unavailable. Retrying a completed
 Undo returns its recorded result without changing the rows again. After an
 interrupted save, **Check update** checks the current receipt without
-resending the edit. An unavailable check can mean there is no current
-receipt. Refresh the ledger before making another edit.
+resending the edit. Opening a saved search or following a link with new
+filters keeps the check available in the same Activity session. Dismissing
+the notice, switching accounts or losing access retires the control.
+An unavailable check can mean there is no current receipt. Refresh the ledger before making another edit.
 
 Apply migration `20261223022000` before publishing these controls. The new
 category action preserves review status. The older categorization endpoint
@@ -602,6 +604,26 @@ still create a first split. Replacement and removal require the current
 editor. Removing a split discards its active parts and their individual
 annotations after confirmation. Earlier archived parts stay archived.
 
+### Replace a stored description
+
+Open an eligible manually recorded entry and choose **Actions → Replace
+stored description**. Review the replacement and who can see the entry.
+This changes both the displayed and original description. The current
+account owner can replace an eligible description on ordinary activity
+recorded by a Family member. For a recorded transfer, the person who
+recorded it must still own both accounts. Review shows each side’s
+visibility, and confirming replaces both descriptions on both entries.
+
+A changed entry, account, or Family audience requires a fresh review.
+**Check replacement** retries the confirmed request if the reply was
+lost. An exact retry of a still-current replacement leaves its revisions
+intact. Replacing a description retires older edits and category Undo
+that depend on the previous transaction revision. Previously downloaded
+files, notes, receipts and backups can still hold the old text.
+
+Apply migration `20261223033000` before publishing the replacement action.
+[Local recovery checks](../PRODUCT_REVIEW.md#category-recovery-and-description-replacement-december-23)
+
 ### Third vertical slice: category groups — shipped
 
 Categories could be renamed and moved since the first release, but the groups
@@ -732,7 +754,7 @@ and draft stay in memory. Applying new prices closes file selection. To
 attach a new file, choose it again and tap **Save receipt**.
 
 iOS uses Apple Vision. Android includes a bundled English Tesseract scanner.
-Four offline instrumentation tests passed on an API 36 emulator. Physical
+Seven offline Android tests passed on API 36, four for image recognition and three for PDF previews. Physical
 camera and end-to-end file checks remain deferred. Verify Play declarations
 and the exact release bundle’s dependencies and permissions.
 [Apple Vision](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) · [Android receipts](../ANDROID_RECEIPTS.md)

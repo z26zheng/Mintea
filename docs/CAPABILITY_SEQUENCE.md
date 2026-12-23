@@ -14,7 +14,7 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261223022000` and verify the matching Edge revision before publishing a client |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261223033000` and verify the matching Edge revision before publishing a client |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | A useful first visit | Product preview, account setup, working auth return and correct empty/error states |
 | Bills and planning | Enough eligible history for estimates, explicit assumptions for projections and correction controls |
@@ -75,7 +75,7 @@ These features need regression coverage whenever the definition of posted activi
 |---|---|---|---|
 | 27 | Monthly budget accuracy | Implemented — posted spending, exclusions, splits, credits, weekly cap reviews, daily room through month end, exact dates, upcoming target timeline, private funding checks, upcoming expense reminders, private refill calculations and savings previews | Compare filtered breakdowns across month boundaries |
 | 28 | Notification delivery | Implemented — common connection checks, signed email feedback and independent push dispatch | Verify scheduled evaluation and delayed delivery on staging |
-| 29 | Native release | The iOS simulator and Android 16 emulator switched between fictional users and reopened signed out. Four Android receipt tests passed offline on API 36 | Repeat saved-picture review on iOS. Physical devices, hosted provider redirects and store review remain pending |
+| 29 | Native release | The iOS simulator and Android 16 emulator switched between fictional users and reopened signed out. Seven Android receipt tests passed offline on API 36, covering image recognition and PDF previews | Repeat saved-picture review on iOS. Physical devices, hosted provider redirects and store review remain pending |
 | 30 | Family joining with existing data | Partial — invitation preview shows whether personal goals, reports and saved searches can move. Caps for deleted tags and open Family goals protect the original household | Review populated moves and ownership |
 
 ## Phase 3 — Reach the user · 31–35

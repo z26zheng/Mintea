@@ -215,6 +215,22 @@ completed cleanup and verifies the remaining member’s ledger and subscriptions
 It simulates connection acknowledgements and authentication. It never
 contacts a hosted account, a bank or an identity provider.
 
+### Optional local ledger integration check
+
+Use the same local database binaries for the ledger check.
+
+```sh
+MINTEA_LOCAL_LEDGER_QA=1 node --experimental-strip-types scripts/test-local-ledger.mjs
+```
+
+The check uses Mintea's ledger queries through the real Supabase SDK and
+PostgREST. It discards successful HTTP replies to verify that a category
+update can be checked and undone from a second session for the same editor.
+It also checks household isolation, stale Family reviews, exact description
+replacement retries, invalidation of an earlier category Undo and paired
+transfer descriptions with unchanged balances. The fixture supplies synthetic
+session claims and exercises the database and client queries.
+
 ### E2E testing
 
 There is no automated E2E harness yet (Playwright for web is the likely first

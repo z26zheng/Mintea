@@ -17,11 +17,56 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | The isolated PostgreSQL 17 run reached 216 migrations, contract `20261223013000`. All 61 local API scenarios passed on a clean installation. The latest populated upgrade preserved 30 accounts, 343 transactions and seven memberships. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | A clean PostgreSQL 17.12 installation passed the [deletion rehearsal](#cleanup-during-a-family-role-change-december-23) on 219 migrations through contract `20261223033000`. The same schema passed all 61 API scenarios in one run through PostgREST 16.8. Two populated upgrades preserved their account, transaction and membership counts. [Local results](#local-database-checks-december-23) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
-| Receipt scanning | Four offline Android instrumentation tests passed on API 36. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry after invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
+| Receipt scanning | Seven offline Android instrumentation tests passed on API 36. Four cover picture recognition and recovery. Three cover PDF rendering, cleanup and invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Local database checks, December 23
+
+A fresh PostgreSQL 17.12 database applied all 219 migrations through
+`20261223033000`. It started with seven fictional accounts and 302
+transactions. All 61 API scenarios passed in one run through PostgREST
+16.8. The checks included 75 independent exchange-rate comparisons
+and a 1,204-row CAD import among 1,488 paged entries. The separate
+[ledger check](../CONTRIBUTING.md#optional-local-ledger-integration-check)
+and [deletion check](../CONTRIBUTING.md#optional-local-account-deletion-check)
+passed on new databases with the same schema. These checks used local
+substitutes for sign-in and external services.
+
+An earlier installation used 218 migrations and the same starting counts.
+PostgREST enforced a 1,000-row response limit. The first run passed 55 of 61 scenarios. The
+other six passed after restoring a missing sample CSV, restarting the
+mock workers with the current local gateway key and retrying one
+interrupted synthetic sign-in. No app changes were needed for those six.
+The suite included 75 historical exchange-rate comparisons and a round
+trip of 1,204 CAD entries. Authentication, storage, bank, mail and push
+services used local substitutes.
+
+A separate populated upgrade from migration 209 to 218 retained 302
+transactions, seven accounts and seven memberships. The later 217 to
+218 rehearsal retained 343 transactions, 31 accounts and seven memberships.
+That fixture had an earlier development version of the category check.
+The test replaced that function in place and retained its grants. The
+fresh installation tested the tracked migrations without that workaround.
+
+### Category recovery and description replacement, December 23
+
+A loopback API used fictional households and a local sign-in substitute.
+The test discarded successful replies for a two-entry category change
+and a stored-description replacement. A fresh sign-in by the category
+editor recovered the receipt with a read-only check and undid the
+batch. Other readers were denied. The account owner could replace a
+description on activity recorded by another Family member. A Family
+join invalidated an open description review and required a new one.
+
+Retrying the exact description replacement returned success and kept
+the revisions from the first commit. That commit invalidated the entire
+earlier category Undo. On a $45.67 transfer, replacement from the
+private destination updated both stored descriptions on both entries.
+Balances, transfer links and original capture IDs stayed the same.
+Family search found the new description on the shared side. [Transaction roadmap](roadmap/P1-smart-transactions.md#replace-a-stored-description)
 
 ### Bill comparison and savings guidance, December 23
 
@@ -120,8 +165,7 @@ The receipt stayed incomplete and no balances changed. The pending
 deletion prevented the role edit. Two concurrent retries returned the
 same result. The surviving ledger and subscription history stayed intact.
 
-The fixture applied 213 migrations and used fictional identities and
-simulated disconnect acknowledgements. Hosted cleanup remains unverified.
+The test passed with the first 213 migrations and with all 219. Both runs used fictional identities and simulated disconnect acknowledgements. Hosted cleanup remains unverified.
 
 ### Account deletion, December 23
 

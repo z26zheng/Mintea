@@ -39,6 +39,7 @@ changes to sign-in, navigation or saved drafts.
 | Choose a bank connection | Accounts, Settings and disconnect review distinguish repeated institution names. Owners see unique phone endings where available. Other matches have numbered labels. Search finds visible accounts across currencies without changing the net-worth currency. | Try two connections at one institution, matching account masks and a second reader. Verify the selected connection before removing it. |
 | Check a saved entry | Use **Record activity** in the account. Confirm the signed amount, date and account on a direct save. Activity links to the saved entry and eligible balances. **View moved transaction** opens the entry even when the original account filter excludes it. | Use two accounts with the same name. Try a transfer, a refund and a session change during a save. |
 | Review an invitation | Open **Family → Join a family**. Confirm the recipient and choose **Switch account** if needed. | Check a different email, cancel, then sign in as the recipient. Confirm that switching alone leaves membership unchanged. |
+| Check an interrupted category change | **Check update** survives a new Activity filter in the same session. A confirmed batch can offer **Undo**. | Switch to a saved search after losing the save response. Check the original request. Change a row from a second session and confirm that Undo does not overwrite it. |
 | Find an amount | Choose **Find exact amount** after typing a value in Transactions. Include a sign for money in or out. Paste `−CA$24.83` to match a CAD expense. | Compare equal amounts in two currencies, save the filter and try it from an older client. Verify the account, the original receipt and its totals in Reports. |
 | Record money once | Add an account manually, choose a CSV or start a bank connection. Activity carries a single eligible account into a new transaction. Both forms guard against unconfirmed saves. | Lose a confirmation, retry the original save and verify a single account or transaction. |
 | Restore a bank value | Under **Bank import**, compare and restore one verified date or amount on an eligible edited purchase. The other edits stay in place. | Update the bank value between review and confirmation. Reject the stale review and require a fresh decision. [Scope](roadmap/P1-smart-transactions.md#reviewing-bank-values) |
@@ -64,11 +65,10 @@ implementation. The [review and verification log](PRODUCT_REVIEW.md) separates
 observed results from planned tests. The local rehearsal upgraded a populated
 PostgreSQL 17 database from 19 migrations to 179, including stops on both sides of
 the compatibility cutover and a failed worker rollout with a simulated deployment.
-All 61 local API scenarios passed, including transfer removals, duplicate
-subscriptions, split bill payments, concurrent category imports and cross-household access checks.
-The [cleanup rehearsal](PRODUCT_REVIEW.md#cleanup-during-a-family-role-change-december-23) now also covers a concurrent role edit.
-The populated upgrade before that lock patch reached
-216 migrations through contract `20261223013000`. The iOS simulator and Android
+A fresh [cleanup rehearsal](PRODUCT_REVIEW.md#cleanup-during-a-family-role-change-december-23) passed on all 219 migrations through contract `20261223033000`.
+All 61 local API scenarios passed in a single run on the same schema.
+[Database checks](PRODUCT_REVIEW.md#local-database-checks-december-23)
+cover ledger recovery, historical exchange rates and populated upgrades. The iOS simulator and Android
 emulator each switched between two fictional households. Hosted rollout,
 independent review and signed store builds remain open. Physical device
 tests are deferred.
@@ -94,7 +94,7 @@ tests are deferred.
 
 An earlier iPhone 17e simulator run checked local sign-in, reports and Apple
 Vision with synthetic receipts. Android now bundles offline English receipt
-recognition. Four instrumentation tests passed on an Android API 36 emulator.
+recognition. Seven offline tests passed on Android API 36, including three for private PDF previews.
 Both mobile clients switched users and reopened after sign-out. The Android
 emulator also read a saved receipt, applied $0.83 in adjustments and saved two
 parts totaling $11.32. Repeat the saved-picture flow with Apple Vision.
@@ -134,7 +134,7 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
-| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261223022000`, bulk category recovery, the [currency search permissions](RELEASE.md#rehearsal-and-verification), the transfer review permissions and payment guard, the reviewed deletion permissions, the existing-limit carry permissions, the private observation table and restore permissions, the manual balance confirmation permissions, the bill evidence guard and the matching worker revision before publishing. |
+| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261223033000`, reviewed descriptions and bulk category recovery, the [currency search permissions](RELEASE.md#rehearsal-and-verification), the transfer review permissions and payment guard, the reviewed deletion permissions, the existing-limit carry permissions, the private observation table and restore permissions, the manual balance confirmation permissions, the bill evidence guard and the matching worker revision before publishing. |
 | Service records and deletion | Check that unresolved credit cleanup or a pending test transfer blocks deletion before bank and receipt cleanup. Retry after resolution. Change a household member or replace an account without changing the count. Require another review before unlinking a bank. Verify that another reader’s manual subscription survives with matching paused. [Credit center](CREDIT_CENTER.md) · [Assisted bills](ASSISTED_BILLS.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Matched bank transfers | With [transfer removal review](../supabase/migrations/20261221057000_review_removed_bank_transfers.sql), remove one side of a matched $12 transfer. Confirm that only the owner can approve, withdraw and retry. An unchanged repost should restore the match and zero both totals. A $13 repost should remain separate for review. |
 | Split payments | Divide a posted $140 payment into $85 and $55. Check that Weekly review, the calendar and Before payday still count it as paid. Reject and restore the match, then remove the split. |
