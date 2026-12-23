@@ -1,9 +1,14 @@
-import { fetchActivitySavedSearches, fetchProfile, readMfaStatus, readSavedReportView, type Database, type FamilySharingEvent, type FamilySharingHistoryRow, type MinteaClient, type SavedActivitySearch, type SavedCashFlowScenario, type SavingsGoal } from '@mintea/core';
+import {
+  fetchActivitySavedSearches, fetchProfile, readMfaStatus, readSavedReportView, verifyExportTransactionRevisions,
+  type Database, type ExportTransactionRevision, type FamilySharingEvent, type FamilySharingHistoryRow, type MinteaClient,
+  type SavedActivitySearch, type SavedCashFlowScenario, type SavingsGoal,
+} from '@mintea/core';
 import { checkExportActive } from './exportCancellation';
 
 import {
   ARCHIVE_FIELDS, ARCHIVE_LIMIT, archiveIds, archiveInteger, assembleArchive, assertArchiveAccess, canArchiveBill,
-  canArchiveInvestmentCashFlows, canArchiveOpenLots, isArchiveInteger, projectArchiveRows, projectArchiveSharingHistory, readArchivePages,
+  canArchiveInvestmentCashFlows, canArchiveOpenLots, isArchiveInteger, projectArchiveAttributions, projectArchiveRows,
+  projectArchiveSharingHistory, readArchivePages,
   type ArchiveAccess, type ArchiveLocalPlan, type ArchiveRow, type ArchiveRows, type ArchiveSection,
   type ArchiveSharingHistory, type PortableSharingHistory,
 } from './archive';
@@ -373,10 +378,53 @@ function assertArchiveAccountDetails(reviewed: ArchiveAccess, ...checks: Archive
   }
 }
 
+const ledgerChanged = 'Transactions changed or could not be verified. Prepare the archive again.';
+
+function archiveTransactionRevisions(rows: ArchiveRow[], access: ArchiveAccess): ExportTransactionRevision[] {
+  return rows.map(({ id, account_id, updated_at, is_hidden }) => {
+    if (typeof id !== 'string' || typeof account_id !== 'string' || typeof updated_at !== 'string' || typeof is_hidden !== 'boolean') {
+      throw new Error(ledgerChanged);
+    }
+    return { id, household_id: access.householdId, account_id, updated_at, is_hidden };
+  });
+}
+
+type ReviewedArchiveLedger = {
+  revisions: ExportTransactionRevision[];
+  transactions: ArchiveRow[];
+  attributions: ReturnType<typeof projectArchiveAttributions>;
+};
+
+async function verifyArchiveLedger(client: MinteaClient, access: ArchiveAccess, ledger: ReviewedArchiveLedger, signal: AbortSignal) {
+  await verifyExportTransactionRevisions(client, ledger.revisions, signal).catch(() => {
+    checkExportActive(signal);
+    throw new Error(ledgerChanged);
+  });
+
+  // Attributions change independently of transaction row revisions. Check the
+  // disclosed rows and compare the same anonymized view used in the file.
+  const ids = ledger.attributions.map(({ transaction_id }) => transaction_id);
+  const current: ArchiveRow[] = [];
+  for (let offset = 0; offset < ids.length; offset += ID_BATCH) {
+    checkExportActive(signal);
+    const batch = ids.slice(offset, offset + ID_BATCH);
+    const rows = await paged(() => table(client, 'family_transaction_attributions', ARCHIVE_FIELDS.family_attributions, signal)
+      .eq('household_id', access.householdId).in('transaction_id', batch), signal, () => {}, ['transaction_id']).catch(() => {
+        checkExportActive(signal);
+        throw new Error(ledgerChanged);
+      });
+    if (rows.length !== batch.length) throw new Error(ledgerChanged);
+    current.push(...rows);
+  }
+  if (JSON.stringify(projectArchiveAttributions(ledger.transactions, current, access)) !== JSON.stringify(ledger.attributions)) {
+    throw new Error(ledgerChanged);
+  }
+}
+
 export async function verifyArchiveBeforeSave(
   client: MinteaClient, access: ArchiveAccess, sharingHistory: PortableSharingHistory,
   savingsTransfers: ArchiveSavingsTransferReview, openLots: OpenLotsReview, activitySearches: SavedActivitySearch[], signal: AbortSignal,
-  options: { investmentDisposals?: ArchiveRow[]; irregularFunding?: ArchiveRow[] } = {},
+  options: { investmentDisposals?: ArchiveRow[]; irregularFunding?: ArchiveRow[]; ledger?: ReviewedArchiveLedger } = {},
 ) {
   const before = await readArchiveAccess(client, access.readerId, signal);
   assertArchiveAccess(access, before);
@@ -391,6 +439,7 @@ export async function verifyArchiveBeforeSave(
     options.irregularFunding ? readArchiveIrregularFunding(client, access.readerId, signal) : undefined,
   ]);
   assertSavingsGoalVersions(versions, await readArchiveSavingsGoalVersions(client, access, signal));
+  if (options.ledger) await verifyArchiveLedger(client, before, options.ledger, signal);
   const after = await readArchiveAccess(client, access.readerId, signal);
   assertArchiveAccess(access, after);
   assertSharingAccountVersions(access, before, current);
@@ -437,9 +486,10 @@ export async function prepareArchive(client: MinteaClient, options: {
     restrict: (query: Query) => Query = (query) => query, keys?: string[]) => {
     const values = [...ids];
     const results: ArchiveRow[] = [];
+    const fields = section === 'transactions' ? [...ARCHIVE_FIELDS.transactions, 'updated_at'] : ARCHIVE_FIELDS[section];
     for (let start = 0; start < values.length; start += ID_BATCH) {
       const batch = values.slice(start, start + ID_BATCH);
-      const loaded = await paged(() => restrict(table(client, name, ARCHIVE_FIELDS[section], signal).in(column, batch)), signal, addPage, keys);
+      const loaded = await paged(() => restrict(table(client, name, fields, signal).in(column, batch)), signal, addPage, keys);
       results.push(...loaded);
     }
     return results;
@@ -562,6 +612,7 @@ export async function prepareArchive(client: MinteaClient, options: {
   };
   return {
     access, archive: assembleArchive(rows, access, localPlan, createdAt, sharingHistory),
+    ledgerRevisions: archiveTransactionRevisions(transactions, access),
     savingsTransfers: { goals: goalsForTransferReview, receipts: savings_transfer_receipts },
     openLots,
     investmentDisposals: investment_disposals,

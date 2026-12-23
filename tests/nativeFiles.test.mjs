@@ -463,6 +463,28 @@ test('native handoff validates names, limits exposure to a single file, and clea
   device.available = true;
 });
 
+test('native export validation runs after availability and before any private file is staged', async () => {
+  const availability = Promise.withResolvers();
+  device.availabilityGate = availability.promise;
+  const count = device.shared.length;
+  let checked = false;
+  try {
+    const pending = saveTextFile('mintea-accounts.csv', 'synthetic', 'text/csv', () => true, async () => {
+      checked = true;
+      assert.equal(device.storage.size, 0);
+      throw new Error('Transactions changed. Prepare the export again.');
+    });
+    assert.equal(checked, false);
+    availability.resolve(true);
+    await assert.rejects(pending, /Prepare the export again/);
+    assert.equal(checked, true);
+    assert.equal(device.shared.length, count);
+    assert.equal(device.storage.size, 0);
+  } finally {
+    delete device.availabilityGate;
+  }
+});
+
 test('a CSV handoff checks the caller and foreground again after sharing availability resolves', async () => {
   const shares = device.shared.length;
   try {

@@ -67,6 +67,22 @@ export type ArchiveAccess = {
   familyGoals: ArchiveRow[];
 };
 
+export function projectArchiveAttributions(ledger: ArchiveRow[], rows: ArchiveRow[], access: ArchiveAccess) {
+  const sharedIds = archiveIds(access.accounts.filter((row) => row.visibility === 'family'));
+  const attributable = new Map(ledger.filter((row) => row.is_hidden === false && !row.parent_id
+    && !row.transfer_pair_id && archiveReference(row.account_id, sharedIds)).map((row) => [row.id, row.account_id]));
+  // Group within one export without exposing member IDs or stable labels.
+  const labels = new Map<string, string>();
+  return rows.flatMap(({ transaction_id, account_id, member_user_id }) => {
+    if (typeof transaction_id !== 'string' || typeof account_id !== 'string'
+      || attributable.get(transaction_id) !== account_id || typeof member_user_id !== 'string' || !member_user_id) return [];
+    if (member_user_id === access.readerId) return [{ transaction_id, attributed_to: 'reader' }];
+    const label = labels.get(member_user_id) ?? `family_member_${labels.size + 1}`;
+    labels.set(member_user_id, label);
+    return [{ transaction_id, attributed_to: label }];
+  });
+}
+
 export type ArchiveSharingHistory = {
   startedAt: string | null;
   events: readonly FamilySharingEvent[];
@@ -267,20 +283,7 @@ export function assembleArchive(
   }
   const ledger = rows.transactions.filter(scoped);
   const transactionIds = archiveIds(ledger);
-  // Preserve grouping within one export without exposing member IDs, emails
-  // or a stable identifier for matching someone across archives.
-  const sharedIds = archiveIds(access.accounts.filter((row) => row.visibility === 'family'));
-  const attributable = new Map(ledger.filter((row) => row.is_hidden === false && !row.parent_id
-    && !row.transfer_pair_id && archiveReference(row.account_id, sharedIds)).map((row) => [row.id, row.account_id]));
-  const labels = new Map<string, string>();
-  const family_attributions = rows.family_attributions.flatMap(({ transaction_id, account_id, member_user_id }) => {
-    if (typeof transaction_id !== 'string' || typeof account_id !== 'string'
-      || attributable.get(transaction_id) !== account_id || typeof member_user_id !== 'string' || !member_user_id) return [];
-    if (member_user_id === access.readerId) return [{ transaction_id, attributed_to: 'reader' }];
-    const label = labels.get(member_user_id) ?? `family_member_${labels.size + 1}`;
-    labels.set(member_user_id, label);
-    return [{ transaction_id, attributed_to: label }];
-  });
+  const family_attributions = projectArchiveAttributions(ledger, rows.family_attributions, access);
   const transactionAccounts = new Map(ledger.map((row) => [row.id, row.account_id]));
   const ownedAccounts = archiveIds(access.accounts.filter((account) => account.owner_user_id === access.readerId));
   const ownedTransactionIds = archiveIds(ledger.filter((transaction) => archiveReference(transaction.account_id, ownedAccounts)));

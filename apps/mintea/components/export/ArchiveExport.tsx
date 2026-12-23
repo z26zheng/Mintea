@@ -76,7 +76,7 @@ function PreviewCounts({ preview }: { preview: Prepared }) {
 }
 
 export function ArchiveExport({ readerId }: { readerId: string }) {
-  const { client, session } = useAuth();
+  const { client, session, sessionScope } = useAuth();
   const { monitor, revision: accessRevision } = useAccountAccess() ?? {};
   const workspace = usePlanningWorkspace();
   const [preview, setPreview] = useState<Prepared | null>(null);
@@ -86,10 +86,14 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
+  const preparedScope = useRef<object | null>(null);
+  const currentScope = useRef(sessionScope);
+  currentScope.current = sessionScope;
   useFocusEffect(useCallback(() => () => {
     active.current?.abort();
     active.current = null;
     setPreview(null);
+    preparedScope.current = null;
     setApproved(false);
     setOperation(null);
     setProgress(0);
@@ -125,7 +129,10 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
           : workspace.data.remember ? 'secure_device_storage' : 'current_app_session',
         onProgress: (count) => { if (active.current === controller) setProgress(count); },
       });
-      if (active.current === controller) setPreview(next);
+      if (active.current === controller && currentScope.current === sessionScope) {
+        preparedScope.current = sessionScope;
+        setPreview(next);
+      }
     } catch (caught) {
       if (active.current === controller) setError(caught instanceof Error ? caught.message : 'Could not prepare the archive.');
     } finally {
@@ -136,20 +143,31 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
 
   async function download() {
     if (active.current || !preview || !approved || readerId !== session?.user.id) return;
+    if (preparedScope.current !== sessionScope) {
+      setPreview(null);
+      setApproved(false);
+      setError('Sign-in changed. Prepare the archive again.');
+      return;
+    }
     const controller = begin('save');
     const isCurrent = () => {
       const access = monitor?.getSnapshot();
       return active.current === controller && !controller.signal.aborted &&
+        currentScope.current === sessionScope &&
         (!access || (access.status === 'ready' && access.revision === accessRevision));
     };
     try {
-      await verifyArchiveBeforeSave(client, preview.access, preview.archive.data.account_sharing_history,
-        preview.savingsTransfers, preview.openLots, preview.activitySearches, controller.signal,
-        { irregularFunding: preview.irregularFunding, investmentDisposals: preview.investmentDisposals });
       if (!isCurrent()) return;
       const contents = JSON.stringify(preview.archive, null, 2);
       const today = toIsoDateInTimeZone(new Date(preview.archive.created_at), preview.access.timezone);
-      const handedOff = await saveTextFile(safeFileName(`mintea-archive-${today}`, 'json'), contents, 'application/json', isCurrent);
+      const handedOff = await saveTextFile(safeFileName(`mintea-archive-${today}`, 'json'), contents, 'application/json', isCurrent,
+        () => verifyArchiveBeforeSave(client, preview.access, preview.archive.data.account_sharing_history,
+          preview.savingsTransfers, preview.openLots, preview.activitySearches, controller.signal, {
+            irregularFunding: preview.irregularFunding,
+            investmentDisposals: preview.investmentDisposals,
+            ledger: { revisions: preview.ledgerRevisions, transactions: preview.archive.data.transactions,
+              attributions: preview.archive.data.family_attributions },
+          }));
       if (handedOff && isCurrent()) setNotice(Platform.OS === 'web' ? 'Archive download started.'
         : 'Share sheet closed. If you saved a copy, look for it at the destination you chose.');
     } catch (caught) {

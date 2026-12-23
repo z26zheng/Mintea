@@ -3,9 +3,10 @@ import { Keyboard, Platform, Pressable, Text, View } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigation, useRouter } from 'expo-router';
 import {
-  accountExportColumns, exportCurrencyCounts, fetchAccountsForExport, fetchActiveAccountsForExport,
+  accountExportColumns, exportCurrencyCounts, exportTransactionRevisions, fetchAccountsForExport, fetchActiveAccountsForExport,
   fetchTransactionsForExport, isValidIsoDate, profileQuery, resolveRange, safeFileName, summarizeExportedTransactions,
-  toCsv, toIsoDateInTimeZone, transactionExportColumns, type DateRange,
+  toCsv, toIsoDateInTimeZone, transactionExportColumns, verifyExportTransactionRevisions,
+  type AccountRow, type DateRange, type ExportTransactionRevision,
 } from '@mintea/core';
 
 import { AccountPicker } from '../../components/AccountPicker';
@@ -40,11 +41,15 @@ function dateRange(period: Period, today: string | undefined, start: string, end
   return { start: from.toISOString().slice(0, 10), end: today };
 }
 
+type ExportAccountAccess = Pick<AccountRow, 'id' | 'household_id' | 'owner_user_id' | 'visibility' | 'merged_into_account_id' | 'is_hidden' | 'name'>;
 type PreparedExport = {
   filename: string;
   csv: string;
   count: number;
-  accountIds: string[];
+  accounts: ExportAccountAccess[];
+  accountFilter: string | undefined;
+  reader: { id: string | null; sessionScope: object };
+  transactions?: ExportTransactionRevision[];
   scope: string;
   range: DateRange | undefined;
   currencies: [string, number][];
@@ -52,8 +57,14 @@ type PreparedExport = {
   activity?: { posted: number; pending: number; split: number };
 };
 
+function accountAccess({ id, household_id, owner_user_id, visibility, merged_into_account_id, is_hidden, name }: ExportAccountAccess): ExportAccountAccess {
+  return { id, household_id, owner_user_id, visibility, merged_into_account_id, is_hidden, name };
+}
+
 function Export() {
-  const { client, queryViewer } = useAuth();
+  const { client, queryViewer, sessionScope } = useAuth();
+  const reader = useRef({ id: queryViewer, sessionScope });
+  reader.current = { id: queryViewer, sessionScope };
   const router = useRouter();
   const navigation = useNavigation();
   const { monitor, revision: accessRevision } = useAccountAccess() ?? {};
@@ -99,12 +110,16 @@ function Export() {
   }
 
   function finishRead(signal: AbortSignal) {
-    if (activeRead.current?.signal === signal) activeRead.current = null;
+    if (activeRead.current?.signal !== signal) return;
+    activeRead.current.abort();
+    activeRead.current = null;
   }
 
   const prepare = useMutation({
     meta: { shareChanges: false },
     mutationFn: async (signal: AbortSignal): Promise<PreparedExport> => {
+      const preparingReader = reader.current;
+      const accountFilter = accountId ?? undefined;
       const today = timeZone ? toIsoDateInTimeZone(new Date(), timeZone) : undefined;
       const scope = accountScope ?? 'All accessible accounts';
       // Keep private account names out of filenames and share-sheet previews.
@@ -114,7 +129,7 @@ function Export() {
         const rows = await fetchAccountsForExport(client, accountId ?? undefined, signal);
         return {
           filename, count: rows.length, scope, range: undefined,
-          accountIds: rows.map(({ id }) => id),
+          accounts: rows.map(accountAccess), accountFilter, reader: preparingReader,
           csv: toCsv(rows, accountExportColumns()),
           currencies: exportCurrencyCounts(rows),
           hidden: rows.filter((row) => row.is_hidden).length,
@@ -127,9 +142,15 @@ function Export() {
         onProgress: ({ loaded: count }) => { if (mounted.current && !signal.aborted) setLoaded(count); },
       });
       const { currencies, hidden, ...activity } = summarizeExportedTransactions(rows);
+      const includedAccounts = new Map<string, ExportAccountAccess>();
+      for (const row of rows) {
+        if (!row.account) throw new Error('Account access changed. Prepare the CSV again.');
+        includedAccounts.set(row.account_id, accountAccess(row.account));
+      }
       return {
         filename, scope, range, count: rows.length, currencies, hidden, activity,
-        accountIds: [...new Set(rows.map(({ account_id }) => account_id))],
+        accounts: [...includedAccounts.values()], accountFilter, reader: preparingReader,
+        transactions: exportTransactionRevisions(rows),
         csv: toCsv(rows, transactionExportColumns()),
       };
     },
@@ -142,23 +163,37 @@ function Export() {
       const isCurrent = () => {
         const access = monitor?.getSnapshot();
         return mounted.current && !signal.aborted && navigation.isFocused() &&
+          prepared.reader.id === reader.current.id && prepared.reader.sessionScope === reader.current.sessionScope &&
           (!access || (access.status === 'ready' && access.revision === accessRevision));
       };
-      if (!isCurrent()) return false;
-      // Recheck account access before handing a prepared snapshot to the file picker.
-      const current = await fetchActiveAccountsForExport(client, accountId ?? undefined, signal);
-      if (!isCurrent()) return false;
-      const currentIds = new Set(current.map(({ id }) => id));
-      if (prepared.accountIds.some((id) => !currentIds.has(id))) {
-        throw new Error('Account access changed. Prepare the CSV again.');
+      if (!prepared.reader.id || prepared.reader.id !== reader.current.id || prepared.reader.sessionScope !== reader.current.sessionScope) {
+        throw new Error('Sign-in changed. Prepare the CSV again.');
       }
-      return saveTextFile(prepared.filename, prepared.csv, 'text/csv', isCurrent);
+      if (!isCurrent()) return false;
+      return saveTextFile(prepared.filename, prepared.csv, 'text/csv', isCurrent, async () => {
+        const verificationFailed = () => {
+          throw new Error('Could not verify account access. Prepare the CSV again.');
+        };
+        const details = prepared.transactions === undefined
+          ? await fetchAccountsForExport(client, prepared.accountFilter, signal).catch(verificationFailed)
+          : undefined;
+        const current = details ?? await fetchActiveAccountsForExport(client, prepared.accountFilter, signal).catch(verificationFailed);
+        if (!isCurrent()) return;
+        const currentAccounts = new Map(current.map((row) => [row.id, accountAccess(row)]));
+        // Account balances and institution names can change independently of permission or ledger revisions.
+        if (prepared.accounts.some((row) => JSON.stringify(currentAccounts.get(row.id)) !== JSON.stringify(row)) ||
+            (details && toCsv(details, accountExportColumns()) !== prepared.csv)) {
+          throw new Error('Account details or access changed. Prepare the CSV again.');
+        }
+        if (prepared.transactions) await verifyExportTransactionRevisions(client, prepared.transactions, signal);
+      });
     },
     onSettled: (_result, _error, { signal }) => finishRead(signal),
     gcTime: 0,
   });
   const busy = prepare.isPending || save.isPending;
-  const preview = prepare.data;
+  const preview = prepare.data && prepare.data.reader.id === queryViewer && prepare.data.reader.sessionScope === sessionScope
+    ? prepare.data : undefined;
 
   function resetPreview() {
     activeRead.current?.abort();

@@ -4,12 +4,17 @@ import test from 'node:test';
 
 const archiveUrl = new URL('../apps/mintea/lib/archive.ts', import.meta.url).href;
 const loaderUrl = new URL('../apps/mintea/lib/archiveQueries.ts', import.meta.url).href;
+const coreUrl = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  if (context.parentURL?.startsWith(coreUrl.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+    return nextResolve(specifier + '.ts', context);
+  }
   if ([loaderUrl, archiveUrl].includes(context.parentURL) && specifier === './exportCancellation') {
     return nextResolve('./exportCancellation.ts', context);
   }
   if (context.parentURL === loaderUrl && specifier === '@mintea/core') {
     const stub = `
+      export { verifyExportTransactionRevisions } from '${new URL('db/export.ts', coreUrl).href}';
       export const fetchActivitySavedSearches = async (client, household, signal, includeQuery) => {
         const { data, error } = await client.rpc('list_activity_saved_searches_v2', { p_household_id: household, p_include_query: includeQuery })
           .abortSignal(signal);
@@ -170,7 +175,8 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
   tagAssignments = [], maxPage = 1, historyPage, profileState, accountVersions, ownedId = 'mine', sharedId = 'shared',
   transferReceipts = () => [], savingsRevision = () => 2, contributionPlans = () => [], contributionPlanEntries = () => [],
   openLotJournals = () => [], openLotHoldings = () => [], investmentDisposals = () => [], irregularFundingChecks = () => [],
-  ownedAccountType = 'depository', accountState = (row) => row, activitySearches = () => [], archivedBalances } = {}) {
+  ownedAccountType = 'depository', accountState = (row) => row, activitySearches = () => [], archivedBalances,
+  ledgerState = (rows) => rows, attributionState = (rows) => rows } = {}) {
   let profileReads = 0;
   const requests = [];
   const account = (id, visibility, owner_user_id, household_id = 'family') => ({
@@ -184,15 +190,16 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
     accounts: () => (revokeAfterRead && profileReads > 1 ? accountRows.filter((row) => row.id !== sharedId) : accountRows).map(
       (row) => accountState({ ...row, updated_at: accountVersions?.(row.id) ?? row.updated_at })),
     account_balances: () => archivedBalances ?? [{ id: 'balance', account_id: sharedId, household_id: 'family', balance_cents: 123n }],
-    transactions: () => [{ id: 'entry', account_id: sharedId, household_id: 'family', is_hidden: false, deleted_at: null, amount_cents: -12n },
+    transactions: () => ledgerState([{ id: 'entry', account_id: sharedId, household_id: 'family', is_hidden: false,
+      deleted_at: null, updated_at: date, amount_cents: -12n },
       ...portableMetadata ? [{ id: 'owned-entry', account_id: ownedId, household_id: 'family', deleted_at: null,
-        amount_cents: -25n, category_id: 'groceries', category_overridden: true, needs_review: true }] : []],
+        is_hidden: false, updated_at: date, amount_cents: -25n, category_id: 'groceries', category_overridden: true, needs_review: true }] : []]),
     categories: () => portableMetadata ? [{ id: 'groceries', group_id: 'everyday', household_id: 'family', name: 'Groceries' }] : [],
     category_groups: () => portableMetadata ? [{ id: 'everyday', household_id: 'family', name: 'Everyday', type: 'expense' }] : [],
-    family_transaction_attributions: () => [
+    family_transaction_attributions: () => attributionState([
       { account_id: sharedId, household_id: 'family', transaction_id: 'entry', member_user_id: 'SECRET-R', revision: 'SECRET' },
       { account_id: ownedId, household_id: 'family', transaction_id: 'other', member_user_id: 'SECRET-S' },
-    ],
+    ]),
     investment_holdings: () => [{ id: 'visible', account_id: sharedId }, { id: 'other', account_id: 'other-private' }, ...openLotHoldings()],
     investment_open_lot_journals: openLotJournals,
     list_investment_disposals: investmentDisposals,
@@ -846,4 +853,26 @@ test('saving a reviewed archive requires ordinary account details to match the p
   await verify();
   limit = 200n;
   await assert.rejects(verify(), /account details changed/i);
+});
+
+test('saving an archive rejects edited shared transactions, missing rows and withdrawn Family attributions', async () => {
+  let mode = 'current';
+  const fixture = createStub({
+    ledgerState: (rows) => mode === 'deleted' ? rows.map((row) => ({ ...row, deleted_at: date }))
+      : mode === 'edited' ? rows.map((row) => ({ ...row, updated_at: '2026-12-21T12:01:00.000Z', notes: 'Updated note' }))
+        : rows,
+    attributionState: (rows) => mode === 'withdrawn' ? [] : rows,
+  });
+  const prepared = await prepareArchive(fixture, options());
+  const { access, archive, savingsTransfers, openLots, activitySearches, ledgerRevisions } = prepared;
+  assert.equal(ledgerRevisions[0].updated_at, date);
+  assert.equal(archive.data.transactions[0].updated_at, undefined);
+  const check = () => verifyArchiveBeforeSave(fixture, access, archive.data.account_sharing_history,
+    savingsTransfers, openLots, activitySearches, options().signal, {
+      ledger: { revisions: ledgerRevisions, transactions: archive.data.transactions, attributions: archive.data.family_attributions },
+    });
+  await check();
+  for (mode of ['edited', 'deleted', 'withdrawn']) {
+    await assert.rejects(check(), /Transactions changed.*Prepare the archive again/);
+  }
 });

@@ -8,7 +8,7 @@ import { parseCsv } from '../packages/core/src/domain/csvImport.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
 import * as disambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 
-function exportScreen({ accounts = [], rows = [] } = {}) {
+function exportScreen({ accounts = [], rows = [], verify = async () => {} } = {}) {
   const file = new URL('../apps/mintea/app/export/index.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8') + '\nexport { Export };', {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -57,17 +57,21 @@ function exportScreen({ accounts = [], rows = [] } = {}) {
         return accountId ? rows.filter(({ account_id }) => account_id === accountId) : rows;
       },
       fetchActiveAccountsForExport: async (_, id) => id ? accounts.filter((row) => row.id === id) : accounts,
+      exportTransactionRevisions: (rows) => rows.map(({ id, household_id, account_id, updated_at, is_hidden }) =>
+        ({ id, household_id, account_id, updated_at, is_hidden })),
+      verifyExportTransactionRevisions: verify,
     },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/DateInput': { DateInput: 'DateInput' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen'].map((name) => [name, name])),
-    '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader' }) },
+    '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader', sessionScope: state }) },
     '../../lib/accountDisambiguation': disambiguation,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (rows, viewerId, householdId) =>
       rows && viewerId && householdId ? disambiguation.distinguishAccounts(rows, new Map(), { viewerId, householdId }) : new Map() },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => null },
-    '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, content, mime, isCurrent) => {
+    '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, content, mime, isCurrent, verifyBeforeHandoff) => {
+      await verifyBeforeHandoff?.();
       if (!isCurrent()) return false;
       files.push({ name, content, mime });
       return true;
@@ -107,6 +111,29 @@ test('CSV only applies a relative date range once the household calendar is know
   button('Preview CSV').onPress();
   assert.equal((await mutations.at(-1)).filename, 'mintea-transactions-2026-12-31.csv');
   assert.deepEqual(reads.at(-1).range, { start: '2026-01-01', end: '2026-12-31' });
+});
+
+test('CSV never hands off a prepared copy until current account and ledger revisions pass', async () => {
+  const account = { id: 'shared', household_id: 'home', owner_user_id: 'other', visibility: 'family', name: 'Checking' };
+  const old = { id: 'row', household_id: 'home', account_id: account.id, account, description: 'Before', is_hidden: false,
+    date: '2026-12-25', currency: 'USD', amount_cents: 200, tags: [], updated_at: '2026-12-25T09:34:00.000Z' };
+  let actualVersion = old.updated_at;
+  const screen = exportScreen({ accounts: [account], rows: [old], verify: async (_, reviewed) => {
+    assert.equal(reviewed.length, 1);
+    assert.equal(reviewed[0].id, old.id);
+    assert.equal(reviewed[0].account_id, account.id);
+    if (reviewed[0].updated_at !== actualVersion) throw new Error('Transactions changed. Prepare the export again.');
+  } });
+  screen.button('Preview CSV').onPress();
+  await screen.mutations.at(-1);
+  screen.button('Download CSV').onPress();
+  assert.equal(await screen.mutations.at(-1), true);
+  assert.equal(screen.files.length, 1);
+
+  actualVersion = '2026-12-25T10:30:00.000Z';
+  screen.button('Download CSV').onPress();
+  await assert.rejects(screen.mutations.at(-1), /Prepare the export again/);
+  assert.equal(screen.files.length, 1);
 });
 
 test('CSV export identifies a same-name account in the picker, selected scope and preview', async () => {

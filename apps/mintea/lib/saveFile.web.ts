@@ -1,6 +1,9 @@
 export const canSaveFiles = true;
 
-export async function saveTextFile(filename: string, contents: string, mimeType = 'text/csv', isCurrent?: () => boolean) {
+export async function saveTextFile(filename: string, contents: string, mimeType = 'text/csv',
+  isCurrent?: () => boolean, verifyBeforeHandoff?: () => Promise<void>) {
+  if (isCurrent && !isCurrent()) return false;
+  if (verifyBeforeHandoff) await verifyBeforeHandoff();
   if (isCurrent && !isCurrent()) return false;
   const url = URL.createObjectURL(new Blob([contents], { type: `${mimeType};charset=utf-8` }));
   const link = document.createElement('a');

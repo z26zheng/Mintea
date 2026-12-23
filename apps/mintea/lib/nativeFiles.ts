@@ -117,7 +117,8 @@ cleanInterruptedExports();
 
 let sharing = false;
 export async function sharePrivateFile(filename: string, contents: string | Uint8Array, mime: string,
-  { encoding, isCurrent }: { encoding?: 'base64'; isCurrent?: () => boolean } = {},
+  { encoding, isCurrent, verifyBeforeHandoff }:
+    { encoding?: 'base64'; isCurrent?: () => boolean; verifyBeforeHandoff?: () => Promise<void> } = {},
 ) {
   const options = shareOptions(filename, mime);
   const canPresent = () => AppState.currentState === 'active' && (isCurrent?.() ?? true);
@@ -126,24 +127,34 @@ export async function sharePrivateFile(filename: string, contents: string | Uint
   sharing = true;
   let folder: Directory | undefined;
   let opened = false;
+  const fileError = 'Could not prepare this file. Check storage space and sharing availability, then try again.';
   try {
-    const available = await Sharing.isAvailableAsync();
+    let available: boolean;
+    try {
+      available = await Sharing.isAvailableAsync();
+    } catch {
+      throw new Error(fileError);
+    }
     if (!canPresent()) return false;
-    if (!available) throw new Error('Sharing unavailable');
-    cleanInterruptedExports();
-    folder = new Directory(exportCache(), `${Date.now()}-${randomUUID()}`);
-    folder.create({ intermediates: true });
-    const file = new File(folder, filename);
-    file.create();
-    file.write(contents, encoding ? { encoding } : undefined);
-    if (!file.size) throw new Error('No content');
+    if (!available) throw new Error(fileError);
+    if (verifyBeforeHandoff) await verifyBeforeHandoff();
     if (!canPresent()) return false;
-    await Sharing.shareAsync(file.uri, options);
-    // Dismissal is also reported on cancellation. Never claim a file was saved.
-    opened = true;
-    return true;
-  } catch {
-    throw new Error('Could not prepare this file. Check storage space and sharing availability, then try again.');
+    try {
+      cleanInterruptedExports();
+      folder = new Directory(exportCache(), `${Date.now()}-${randomUUID()}`);
+      folder.create({ intermediates: true });
+      const file = new File(folder, filename);
+      file.create();
+      file.write(contents, encoding ? { encoding } : undefined);
+      if (!file.size) throw new Error(fileError);
+      if (!canPresent()) return false;
+      await Sharing.shareAsync(file.uri, options);
+      // Dismissal is also reported on cancellation. Never claim a file was saved.
+      opened = true;
+      return true;
+    } catch {
+      throw new Error(fileError);
+    }
   } finally {
     sharing = false;
     if (folder) {
