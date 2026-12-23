@@ -813,6 +813,22 @@ test('canceling a failed profile exit dismisses its reload warning only after th
   assert.doesNotMatch(ui.render(), /Sign-out hasn’t been confirmed/);
 });
 
+test('leaving Profile without acknowledging a failed exit keeps the warning for reload', async () => {
+  const ui = setup();
+  ui.render();
+  ui.press('Switch account');
+  ui.render();
+  ui.screen.offline = true;
+  ui.press('Switch account');
+  await ui.settled();
+  assert.match(ui.render(), /Sign-out hasn’t been confirmed/);
+  ui.screen.focused = false;
+  ui.render();
+  ui.screen.focused = true;
+  assert.doesNotMatch(ui.render(), /Sign-out hasn’t been confirmed/);
+  assert.deepEqual(ui.events, ['exit']);
+});
+
 test('showing the original decision after a failed exit does not take focus back from Retry', async () => {
   for (const action of ['Sign out', 'Switch account']) {
     const ui = setup();

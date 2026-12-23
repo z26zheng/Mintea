@@ -67,19 +67,23 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
     setAction(status);
   }
 
-  function cancel() {
-    if (submitting.current) return;
-    if (leave.isError && Platform.OS === 'web') dismissExitWarning();
+  function resetReview() {
     retryFocus.cancel();
     leave.reset();
     setAction(null);
+  }
+
+  function cancel() {
+    if (submitting.current) return;
+    if (leave.isError && Platform.OS === 'web') dismissExitWarning();
+    resetReview();
   }
 
   useEffect(() => {
     if (!focused) {
       retryFocus.cancel();
       previous.current = null;
-      if (action && !submitting.current) cancel();
+      if (action && !submitting.current) resetReview();
       return;
     }
     const last = previous.current;
