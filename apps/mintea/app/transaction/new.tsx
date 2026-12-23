@@ -163,6 +163,7 @@ function NewTransaction() {
   // A connected account can hold a purchase draft even when it cannot be used for transfers.
   const [transferSourceId, setTransferSourceId] = useState<string | null>(null);
   const [transferCurrency, setTransferCurrency] = useState<string | undefined>();
+  const [transferSourceChosen, setTransferSourceChosen] = useState(false);
   const [destinationId, setDestinationId] = useState<string | null>(null);
   const [amountDraft, setAmountDraft] = useState<{ value: string; currency?: string; cleared?: boolean }>({ value: '' });
   const amount = amountDraft.value;
@@ -218,6 +219,7 @@ function NewTransaction() {
         suggested.current = draft.transactionAccount.suggestedId;
         setTransferSourceId(draft.accountId);
         setTransferCurrency(draft.sourceCurrency);
+        setTransferSourceChosen(draft.sourceChosen);
         setDestinationId(draft.destinationId);
         setAmountDraft({ value: draft.amount, currency: draft.sourceCurrency });
         setDescription(draft.description);
@@ -244,7 +246,7 @@ function NewTransaction() {
     ? manualActivityAccounts(accounts.data, householdId, ownerId) : null;
   const eligible = entry?.eligible ?? [];
   const dirty = Boolean(amount || description || notes || tagIds.length || category || kind !== 'expense'
-    || accountId !== initialAccountId || (dateOverride !== null && dateOverride !== today));
+    || accountId !== initialAccountId || transferSourceChosen || destinationId !== null || (dateOverride !== null && dateOverride !== today));
   // Keep the displayed date once a draft has begun, including across midnight.
   useEffect(() => {
     if (!dirty) setDraftDay(null);
@@ -496,10 +498,17 @@ function NewTransaction() {
       }
     }
     if (next === 'transfer') {
+      if (transferSourceId !== null) {
+        // Keep the original ID and currency so a stale source requires a new choice.
+        changeAmountCurrency(transferCurrency);
+        return;
+      }
       const selectedSource = ownedManual.find((account) => account.id === source?.id);
-      setTransferCurrency(source?.currency);
-      setTransferSourceId(selectedSource?.id ?? null);
-      if (!selectedSource) setDestinationId(null);
+      if (selectedSource) {
+        setTransferSourceId(selectedSource.id);
+        setTransferCurrency(selectedSource.currency);
+        changeAmountCurrency(selectedSource.currency);
+      }
     } else if (isTransfer) {
       changeAmountCurrency(eligible.find((account) => account.id === transactionAccountId)?.currency);
     }
@@ -590,6 +599,7 @@ function NewTransaction() {
     if (isTransfer && scope && ownerId && householdId) {
       const transferSetup = handoff.begin(scene, ownerId, householdId, revision, scope, {
         accountId: selectedId, destinationId, sourceCurrency: transferCurrency ?? amountDraft.currency,
+        sourceChosen: transferSourceChosen,
         transactionAccount: { id: accountId, suggestedId: suggested.current },
         amount, description, date, tagIds: [...tagIds], notes, showDetails,
       }, sessionScope, source?.currency);
@@ -906,10 +916,11 @@ function NewTransaction() {
             if (isTransfer) {
               setTransferCurrency(account.currency);
               setTransferSourceId(account.id);
+              setTransferSourceChosen(true);
+              if (account.id !== source?.id) setDestinationId(null);
             } else {
               setAccountId(account.id);
             }
-            if (account.id !== source?.id) setDestinationId(null);
           }
         }}
         returnFocusRef={picker === 'destination' ? destinationTrigger : accountTrigger}

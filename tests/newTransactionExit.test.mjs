@@ -847,6 +847,97 @@ test('returning from Transfer does not record a purchase in the previously sugge
   assert.equal(screen.requests[0].input.accountId, checking.id);
 });
 
+function pickDraftAccount(screen, field, account) {
+  screen.render()('PickerField', field).onPress();
+  const picker = screen.render()('AccountPicker');
+  assert.ok(picker.accounts.some(({ id }) => id === account.id));
+  picker.onSelect(account);
+  picker.onClose();
+  return screen.render();
+}
+
+test('toggling to Expense and back keeps the chosen same-currency transfer source and destination', () => {
+  for (const changePurchaseAccount of [false, true]) {
+    const screen = draftScreen('web', { link: 'checking' });
+    const [checking, savings] = screen.catalog.data;
+    const wallet = { ...savings, id: 'wallet', name: 'Wallet' };
+    const extra = { ...checking, id: 'extra', name: 'Other checking' };
+    screen.catalog.data.push(wallet, extra);
+    screen.render()('SegmentedControl').onChange('transfer');
+    pickDraftAccount(screen, 'From account', savings);
+    pickDraftAccount(screen, 'To account', wallet)('Field', 'Amount (USD)').onChangeText('24.75');
+    screen.render()('SegmentedControl').onChange('expense');
+    const purchase = changePurchaseAccount ? pickDraftAccount(screen, 'Account', extra) : screen.render();
+    assert.equal(purchase('PickerField', 'Account').value, changePurchaseAccount ? extra.name : checking.name);
+
+    purchase('SegmentedControl').onChange('transfer');
+    const transfer = screen.render();
+    assert.equal(transfer('PickerField', 'From account').value, savings.name);
+    assert.equal(transfer('PickerField', 'To account').value, wallet.name);
+    assert.equal(transfer('Field', 'Amount (USD)').value, '24.75');
+    transfer('Header').onSave();
+    assert.equal(screen.requests.length, 1);
+    const { accountId, destinationAccountId, currency, amountCents } = screen.requests[0].input;
+    assert.deepEqual([accountId, destinationAccountId, currency, amountCents], [savings.id, wallet.id, 'USD', 2475]);
+  }
+});
+
+test('returning to Transfer requires a new source choice if the retained source is unavailable or changes currency', () => {
+  for (const change of [{ is_hidden: true }, { id: 'replacement' }, { currency: 'CAD' }]) {
+    const screen = draftScreen('web', { link: 'checking' });
+    const [checking, savings] = screen.catalog.data;
+    const wallet = { ...savings, id: 'wallet', name: 'Wallet' };
+    screen.catalog.data.push(wallet);
+    screen.render()('SegmentedControl').onChange('transfer');
+    pickDraftAccount(screen, 'From account', savings);
+    pickDraftAccount(screen, 'To account', wallet)('Field', 'Amount (USD)').onChangeText('12');
+    screen.render()('SegmentedControl').onChange('expense');
+    screen.catalog.data = [checking, { ...savings, ...change }, wallet];
+    screen.render()('SegmentedControl').onChange('transfer');
+    const unavailable = screen.render();
+    assert.match(unavailable('PickerField', 'From account').error, /changed or is unavailable/);
+    assert.equal(unavailable('PickerField', 'To account').disabled, true);
+    assert.equal(unavailable('Header').disabled, true);
+    unavailable('Header').onSave();
+    assert.deepEqual(screen.requests, []);
+  }
+});
+
+test('returning to a transfer in another currency clears the amount entered as an expense', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const [checking, savings] = screen.catalog.data;
+  const canadian = { ...savings, currency: 'CAD' };
+  const wallet = { ...canadian, id: 'wallet', name: 'Wallet' };
+  screen.catalog.data = [checking, canadian, wallet];
+  screen.render()('SegmentedControl').onChange('transfer');
+  pickDraftAccount(screen, 'From account', canadian);
+  pickDraftAccount(screen, 'To account', wallet)('Field', 'Amount (CAD)').onChangeText('10');
+  screen.render()('SegmentedControl').onChange('expense');
+  const purchase = screen.render();
+  assert.equal(purchase('Field', 'Amount (USD)').value, '');
+  purchase('Field', 'Amount (USD)').onChangeText('54.11');
+  screen.render()('SegmentedControl').onChange('transfer');
+  const transfer = screen.render();
+  assert.equal(transfer('PickerField', 'From account').value, canadian.name);
+  assert.equal(transfer('PickerField', 'To account').value, wallet.name);
+  assert.equal(transfer('Field', 'Amount (CAD)').value, '');
+  transfer('Header').onSave();
+  assert.deepEqual(screen.requests, []);
+  transfer('SegmentedControl').onChange('expense');
+  assert.equal(screen.render()('Field', 'Amount (USD)').value, '', 'the old expense amount was cleared, not merely hidden');
+});
+
+test('explicit transfer choices still guard closing the form after switching to Expense', () => {
+  for (const [field, index] of [['From account', 0], ['To account', 1]]) {
+    const screen = draftScreen('web', { link: 'checking' });
+    screen.render()('SegmentedControl').onChange('transfer');
+    pickDraftAccount(screen, field, screen.catalog.data[index])('SegmentedControl').onChange('expense');
+    screen.render();
+    assert.equal(screen.guarded, true, field);
+    assert.deepEqual(screen.requests, []);
+  }
+});
+
 test('a transfer amount in another currency is cleared on returning to the purchase account', () => {
   const screen = draftScreen('web', { link: 'checking' });
   const [checking, savings] = screen.catalog.data;
@@ -917,7 +1008,7 @@ test('visiting Transfer from a clean purchase form keeps its suggested account c
 
 test('a selected transfer destination must still belong to this reader and be available when saving', () => {
   for (const change of [
-    { currency: 'EUR' }, { is_hidden: true }, { deleted_at: '2026-12-20' },
+    { currency: 'EUR' }, { is_hidden: true }, { deleted_at: '2026-12-20' }, { id: 'replacement' },
     { owner_user_id: 'partner', visibility: 'family' }, { household_id: 'another-household' },
   ]) {
     const screen = draftScreen('web', { link: 'checking' });
@@ -930,7 +1021,9 @@ test('a selected transfer destination must still belong to this reader and be av
     picker.onClose();
     assert.equal(screen.render()('Header').disabled, false);
 
+    screen.render()('SegmentedControl').onChange('expense');
     screen.catalog.data = [source, { ...destination, ...change }];
+    screen.render()('SegmentedControl').onChange('transfer');
     const get = screen.render();
     assert.equal(get('Header').disabled, true);
     get('Header').onSave();
