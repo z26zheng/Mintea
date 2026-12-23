@@ -84,7 +84,7 @@ function screen(name, limitStore) {
     } },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    'expo-router': { useIsFocused: () => true, useFocusEffect: (effect) => { focusEffects.push(effect); },
+    'expo-router': { useIsFocused: () => true, usePathname: () => `/${name}`, useFocusEffect: (effect) => { focusEffects.push(effect); },
       useRouter: () => navigation, useLocalSearchParams: () => params, useNavigation: () => navigation },
     '@tanstack/react-query': {
       onlineManager: { subscribe: () => noop, isOnline: () => online },
@@ -209,6 +209,13 @@ function screen(name, limitStore) {
   module['../../lib/householdCalendar'] = load('lib/householdCalendar', (key) =>
     key === 'react' ? instrumentedReact : key === 'react/jsx-runtime' ? instrumentedRuntime
       : key === '../components/ui' ? ui : require(key));
+  if (name === 'budget' && limitStore) {
+    module['../../components/budget/BudgetLimitDialog'] = load('components/budget/BudgetLimitDialog', (key) =>
+      key === './BudgetDialog' ? module['../../components/budget/BudgetDialog']
+        : key === '../ui' ? ui
+          : key === '../../lib/useWebDraftReloadGuard' ? { useWebDraftReloadGuard: noop }
+            : key === '../../lib/transactionEditorExit' ? {} : module[key] ?? require(key));
+  }
   const exports = load(`app/(tabs)/${name}`, (key) => module[key] ?? (key.startsWith('.') ? {} : require(key)));
   return {
     activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews, purchaseReveals, siblingKeys, limitControls,
@@ -558,6 +565,13 @@ test('Budget defers history navigation until the old month’s limit editor clos
   assert.equal(control('dialog').subtitle, '2026-11-01');
   assert.equal(view.reminders.at(-1).blocked, true);
   control('dialog').close();
+  assert.match(render(), /Your unsaved budget changes will be cleared/);
+  control('Keep editing').onPress();
+  assert.match(render(), /Budget month 2026-11-01/);
+  assert.equal(control('Monthly limit (USD)').value, '51.42');
+  control('dialog').close();
+  render();
+  control('Discard changes').onPress();
   assert.match(render(), /Budget month 2026-10-01/);
 });
 
