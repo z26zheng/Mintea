@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Text, View } from 'react-native';
 import { loadReceiptPdf, renderReceiptPage } from '../lib/receiptPdf.web';
@@ -17,7 +17,7 @@ function ReceiptPage({ pdf, number, label }: { pdf: PDFDocumentProxy; number: nu
   const [text, setText] = useState('');
   const [reading, setReading] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!canvas.current) return;
     setState('loading');
     setText('');
@@ -58,7 +58,9 @@ export function PdfReceiptPreview({ file, label }: { file: Blob; label: string }
     if (previous.current !== page && document.activeElement === document.body) pagination.current?.focus();
     previous.current = page;
   }, [page]);
-  useEffect(() => {
+  // Suspense disconnects layout effects when it hides the preview. Restart
+  // the document and pagination before a revealed preview can paint.
+  useLayoutEffect(() => {
     setDoc(null);
     setPage(1);
     return loadReceiptPdf(file, (pdf) => setDoc({ file, pdf }), () => setDoc({ file, pdf: null }));
