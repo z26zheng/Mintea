@@ -51,7 +51,7 @@ function renderedText(node) {
   return node?.props ? renderedText(node.props.children) : '';
 }
 
-function activityScreen({ params = {}, fontScale = 1, online = true, wide = true, width = 390, effects = false, platform = 'web' } = {}) {
+function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390, effects = false, platform = 'web' } = {}) {
   const dismissal = dismissalHarness(platform);
   const slots = [];
   let index = 0;
@@ -156,7 +156,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '../../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide }) },
     '../../lib/useInlineFocus': { inlineEscape: (close) => ({ onKeyUp: ({ key }) => { if (key === 'Escape') close(); } }) },
     '../../lib/modalRouteFocus': modalRouteFocus,
-    '../../lib/formKeyboard': formKeyboard,
+    '../../lib/formKeyboard': { ...formKeyboard, decimalFormAmount: (amount) => formKeyboard.decimalFormAmount(amount, locale) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/bulkPicker': bulkPicker,
     '../../lib/categoryImpact': categoryImpact,
@@ -432,6 +432,28 @@ test('an exact amount keeps the identified account, review scope, and dates whil
   assert.equal(screen.action('Search transactions').props.value, '');
   assert.ok(screen.action('Edit amount filter: Exactly 24.83'));
   assert.deepEqual(params, { accountId, review: '1', startDate: '2026-12-01', endDate: '2026-12-21' });
+});
+
+test('exact amount accepts displayed grouped prices on a comma keyboard without reinterpreting ambiguous input', () => {
+  for (const [text, expected] of [['-$1,234.50', 123450], ['−$1,234,567.89', 123456789], ['-12,34', 1234],
+    ['-1,234', null], ['-0,005', null], ['-1,23.45', null], ['-01,234.50', null], ['-1,234.005', null]]) {
+    const screen = activityScreen({ locale: 'de-DE' });
+    screen.render();
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text } });
+    screen.render();
+    const shortcut = screen.action('Find exact amount · Money out');
+    if (expected === null) {
+      assert.equal(shortcut, undefined, text);
+      assert.equal(screen.filters().search, text);
+      continue;
+    }
+    assert.ok(shortcut, text);
+    shortcut.props.onPress();
+    screen.render();
+    assert.equal(screen.filters().direction, 'expense');
+    assert.equal(screen.filters().minCents, expected);
+    assert.equal(screen.filters().maxCents, expected);
+  }
 });
 
 test('exact amount fills standard saved-search filters and unsigned values retain direction', () => {

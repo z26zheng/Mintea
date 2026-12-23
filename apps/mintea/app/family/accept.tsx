@@ -49,6 +49,13 @@ function firstParam(value: string | string[] | undefined): string {
   return Array.isArray(value) ? value[0] ?? '' : value ?? '';
 }
 
+function invitationToken(input: string) {
+  if (Platform.OS === 'web') {
+    return readFamilyInvitationInput(input, typeof window !== 'undefined' ? window.location.origin : undefined);
+  }
+  return readFamilyInvitationInput(input, process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN);
+}
+
 function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   initialToken: string; switchReview: boolean; pastedHandoff: boolean;
 }) {
@@ -67,7 +74,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   const submitting = useRef(false);
   const active = useRef(focused);
   const latestInput = useRef(token);
-  const validToken = readFamilyInvitationInput(token, Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : undefined);
+  const validToken = invitationToken(token);
   const original = normalizeInviteToken(initialToken);
   const pasted = pastedHandoff || validToken !== original;
   useLayoutEffect(() => {

@@ -34,7 +34,7 @@ import { categoryImpact, categoryImpactContext } from '../../lib/categoryImpact'
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { BREAKPOINTS } from '../../lib/breakpoints';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
-import { useRouteModal } from '../../lib/routeModal';
+import { useReplaceRouteModal, useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useTheme } from '../../lib/theme';
@@ -127,6 +127,7 @@ function NewTransaction() {
   const { client, queryViewer, session, sessionScope } = useAuth();
   const router = useRouter();
   const openModal = useRouteModal();
+  const replaceModal = useReplaceRouteModal();
   const focused = useIsFocused();
   const { handoff, scene, monitor, revision } = useTransferAccountSetup();
   const motionAllowed = useMotionAllowed();
@@ -334,7 +335,7 @@ function NewTransaction() {
         !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision) return;
     if (addReceipt) {
       completedExit.current = true;
-      router.replace({ pathname: '/transaction/[id]', params: { id: recorded, focus: 'add-receipt' } });
+      replaceModal({ pathname: '/transaction/[id]', params: { id: recorded, focus: 'add-receipt' } });
     } else if (typeof activityReturn === 'string' && router.canGoBack() && deliverRecordedActivity(queryClient, activityReturn, {
       viewerId: completed.viewerId, householdId: completed.input.householdId, revision, sessionScope,
     }, { id: recorded, accountId: completed.input.accountId, isTransfer: completed.input.kind === 'transfer' })) {
@@ -355,7 +356,7 @@ function NewTransaction() {
   function viewRecorded() {
     if (!recorded || !focused || completedExit.current || !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision) return;
     completedExit.current = true;
-    router.replace({ pathname: '/transaction/[id]', params: { id: recorded } });
+    replaceModal({ pathname: '/transaction/[id]', params: { id: recorded } });
   }
 
   function changeKind(next: EntryKind) {
