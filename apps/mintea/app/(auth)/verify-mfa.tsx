@@ -80,16 +80,29 @@ function CancelVerification({ invite, reviewFamily, disabled, action, cancelling
   reviewFamily: boolean;
   disabled: boolean;
 }) {
-  const { signOut, resumeInvite } = useAuth();
+  const { signOut, resumeInvite, familySwitch, switchFamilyAccount } = useAuth();
+  const focused = useIsFocused();
+  const pending = reviewFamily ? familySwitch : null;
+  const activeSwitch = useRef(pending);
+  useEffect(() => {
+    activeSwitch.current = focused ? pending : null;
+    return () => { activeSwitch.current = null; };
+  }, [focused, pending]);
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
 
   async function cancel() {
-    if (disabled || action.current) return;
+    if (!focused || disabled || action.current) return;
     action.current = 'cancel';
     onCancelChange(true);
     setError(null);
     try {
+      if (pending) {
+        // The signed-out route carries only the review intent. Keep the
+        // pasted invitation in the provider until the next direct sign-in.
+        await switchFamilyAccount(pending, () => activeSwitch.current === pending);
+        return;
+      }
       await signOut();
       resumeInvite(invite);
       router.replace(reviewFamily ? familySwitchDestination('/(auth)/sign-in')

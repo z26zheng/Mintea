@@ -154,6 +154,57 @@ test('public authenticator Help is available during checking, load failures, and
   }
 });
 
+test('cancelling verification during an account switch preserves the private Family review across sign-in', async () => {
+  for (const [platform, status] of [['web', 'required'], ['android', 'unavailable'], ['ios', 'required']]) {
+    const view = screen(platform);
+    view.fixture.params = { resume: flow.FAMILY_SWITCH_RESUME };
+    view.auth.mfaStatus = status;
+    view.auth.familySwitch = { token: invite, pasted: true, from: null };
+    const attempts = [];
+    const gate = Promise.withResolvers();
+    view.auth.switchFamilyAccount = async (pending, isActive) => {
+      attempts.push(pending);
+      assert.equal(isActive(), true);
+      await gate.promise;
+      assert.equal(isActive(), true);
+      view.auth.session = null;
+    };
+    const cancel = view.render().find(({ props }) => props.label === 'Cancel and sign out');
+    cancel.props.onPress();
+    cancel.props.onPress();
+    assert.deepEqual(attempts, [view.auth.familySwitch]);
+    gate.resolve();
+    await tick();
+    const route = view.render().find(({ type }) => type === 'Redirect').props.href;
+    assert.deepEqual(route, { pathname: '/(auth)/sign-in', params: { resume: 'family-switch', status: 'switch-account' } });
+    assert.doesNotMatch(JSON.stringify(route), new RegExp(invite));
+    view.auth.session = { user: { id: 'recipient' } };
+    view.auth.mfaStatus = 'ready';
+    const review = view.render().find(({ type }) => type === 'FinishSignIn');
+    assert.deepEqual(review.props, { reviewFamily: true, invite });
+  }
+});
+
+test('leaving verification retires a delayed account switch and a failed exit can be retried', async () => {
+  const view = screen('web');
+  view.fixture.params = { resume: flow.FAMILY_SWITCH_RESUME };
+  view.auth.familySwitch = { token: invite, pasted: true, from: null };
+  const guards = [];
+  view.auth.switchFamilyAccount = async (_, isActive) => {
+    guards.push(isActive);
+    if (guards.length === 1) throw new Error('Unexpected provider text');
+  };
+  const cancel = () => view.render().find(({ props }) => props.label === 'Cancel and sign out').props.onPress();
+  cancel();
+  await tick();
+  assert.ok(view.render().some(({ props }) => props.children === 'Could not sign out. Try again.'));
+  cancel();
+  assert.equal(guards[1](), true);
+  view.setFocused(false);
+  view.render();
+  assert.equal(guards[1](), false);
+});
+
 test('a backup factor remains usable and leaving for Help clears the code while preserving password recovery', async () => {
   const view = screen('web');
   view.auth.isRecoveringPassword = true;
