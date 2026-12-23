@@ -12,6 +12,7 @@ import {
 } from '@mintea/core';
 
 import { sessionStorage } from './sessionStorage';
+import { commitSessionExit } from './commitSessionExit';
 import { authSessionKey, sessionDataClient, withSignInEmailClient, withSignInMfaClient, withWebOAuthClient } from './supabase';
 import { SIGN_IN_EMAIL_CHANGE_PATH, emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
 import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, storedAccessToken, webExchangeKey, type AuthStorageEntry } from './authSession';
@@ -982,7 +983,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         // before waiting for the replacement sign-in or SDK broadcast.
         const stored = sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY);
         if (stored && !matchesStoredSession(stored.session, current)) {
-          onSession('SIGNED_OUT', null);
+          commitSessionExit(() => onSession('SIGNED_OUT', null));
           if (stored.session === null) return;
         }
       }
