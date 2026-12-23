@@ -18,12 +18,14 @@ type Props = {
 const body = 'text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 
 export function SignInEmailSettings(props: Props) {
-  const { session, sessionScope, canChangeSignInEmail } = useAuth();
-  const [panel, setPanel] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  const { session, sessionScope, canChangeSignInEmail, retainingSession } = useAuth();
+  const [panel, setPanel] = useState(() => ({ scope: sessionScope, revision: 0, eligible: canChangeSignInEmail }));
   if (panel.scope !== sessionScope) {
-    setPanel({ scope: sessionScope, revision: panel.revision + 1 });
+    setPanel({ scope: sessionScope, revision: panel.revision + 1, eligible: canChangeSignInEmail });
     return null;
   }
+  const eligible = retainingSession ? panel.eligible : canChangeSignInEmail;
+  if (eligible !== panel.eligible) setPanel({ ...panel, eligible });
 
   return (
     <>
@@ -31,15 +33,16 @@ export function SignInEmailSettings(props: Props) {
         {session.user.email}
       </Text> : null}
       <Text className={body}>Family members can see your sign-in email in People, even if you set a display name.</Text>
-      {canChangeSignInEmail ? <ChangeEmail key={panel.revision} {...props} /> : (
+      {eligible ? <ChangeEmail key={panel.revision} {...props} /> : !retainingSession ? (
         <Text className={body}>Email changes aren’t available here. If you use Google or Apple, manage your address with that provider.</Text>
-      )}
+      ) : null}
     </>
   );
 }
 
-function ChangeEmail({ disabled, draft, onDraft }: Props) {
-  const { sessionScope, checkSignInEmail, requestSignInEmailChange } = useAuth();
+function ChangeEmail({ disabled: settingsBusy, draft, onDraft }: Props) {
+  const { sessionScope, retainingSession, checkSignInEmail, requestSignInEmailChange } = useAuth();
+  const disabled = settingsBusy || retainingSession;
   const [status, setStatus] = useState<SignInEmailStatus | null>(null);
   const [checking, setChecking] = useState(true);
   const [checkError, setCheckError] = useState(false);
@@ -52,6 +55,7 @@ function ChangeEmail({ disabled, draft, onDraft }: Props) {
   const validation = email.trim() ? validateAuthEmail(email) : undefined;
 
   useEffect(() => {
+    if (retainingSession) return;
     let active = true;
     setChecking(true);
     setCheckError(false);
@@ -66,7 +70,7 @@ function ChangeEmail({ disabled, draft, onDraft }: Props) {
       if (active) setChecking(false);
     });
     return () => { active = false; };
-  }, [checkSignInEmail, revision]);
+  }, [checkSignInEmail, retainingSession, revision]);
 
   const request = useMutation({
     mutationKey: settingsAuthMailKey,
@@ -85,7 +89,8 @@ function ChangeEmail({ disabled, draft, onDraft }: Props) {
     },
     onSettled: () => { submitted.current = null; },
   });
-  const changeUnavailable = disabled || checking || !status || request.isPending;
+  const checkUnavailable = disabled || checking || request.isPending;
+  const changeUnavailable = checkUnavailable || !status;
 
   function send() {
     if (disabled || checking || submitted.current || !status || !scopedDraft || validateAuthEmail(email)) return;
@@ -122,7 +127,7 @@ function ChangeEmail({ disabled, draft, onDraft }: Props) {
       <View className="flex-row flex-wrap gap-2">
         {editing ? <>
           <Button label={email ? 'Discard address' : 'Cancel'} variant="ghost" disabled={disabled || request.isPending} onPress={() => {
-            if (submitted.current) return;
+            if (disabled || submitted.current) return;
             focus.request('change-email');
             setEditing(false);
             if (scopedDraft) onDraft(undefined, scopedDraft);
@@ -135,8 +140,12 @@ function ChangeEmail({ disabled, draft, onDraft }: Props) {
             label={status?.pendingEmail ? 'Request another change' : 'Change sign-in email'} variant="secondary"
             disabled={changeUnavailable} onPress={() => { request.reset(); setEditing(true); }} />
         )}
-        <Button label="Check email status" variant="ghost" loading={checking} disabled={disabled || checking || request.isPending}
-          onPress={() => { request.reset(); setRevision((current) => current + 1); }} />
+        <Button label="Check email status" variant="ghost" loading={checking} disabled={checkUnavailable}
+          onPress={() => {
+            if (checkUnavailable || submitted.current) return;
+            request.reset();
+            setRevision((current) => current + 1);
+          }} />
       </View>
     </>
   );

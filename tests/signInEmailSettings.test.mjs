@@ -37,7 +37,7 @@ function setup(platform = 'web') {
   let field;
   let settlement;
   const view = {
-    scope, current, checks, requests, buttons, focusMoves, draft: undefined, eligible: true, disabled: false,
+    scope, current, checks, requests, buttons, focusMoves, draft: undefined, eligible: true, retaining: false, disabled: false,
     check: async () => current,
     send: async (address) => ({ ...current, pendingEmail: address }),
     field: () => field,
@@ -95,7 +95,9 @@ function setup(platform = 'web') {
         } };
       },
     },
-    '../../lib/auth': { AuthActionError, useAuth: () => ({ ...auth, canChangeSignInEmail: view.eligible }) },
+    '../../lib/auth': { AuthActionError, useAuth: () => ({
+      ...auth, canChangeSignInEmail: view.eligible, retainingSession: view.retaining,
+    }) },
     '../../lib/authFlow': { validateAuthEmail },
     './settingsMutations': mutations,
     '../ui': {
@@ -257,6 +259,61 @@ test('Cancel and Discard address return focus to the email editor’s entry butt
     assert.equal(ui.draft, undefined);
     assert.deepEqual(ui.requests, []);
   }
+});
+
+test('a retained sign-in keeps the eligible email editor and draft read-only until status can be checked again', async () => {
+  const ui = setup();
+  ui.check = async () => ({ ...ui.current, pendingEmail: 'awaiting@example.test' });
+  ui.render();
+  await tick();
+  ui.render();
+  ui.press('Request another change');
+  ui.render();
+  ui.field().onChangeText('retained@example.test');
+  ui.render();
+  const draft = ui.draft;
+
+  ui.retaining = true;
+  ui.eligible = false;
+  assert.doesNotMatch(ui.render(), /Email changes aren’t available here/);
+  assert.equal(ui.field().value, draft.value);
+  assert.equal(ui.field().editable, false);
+  for (const label of ['Check email status', 'Send confirmation emails', 'Discard address']) {
+    assert.equal(ui.buttons.get(label).disabled, true);
+  }
+  ui.press('Send confirmation emails');
+  ui.press('Check email status');
+  ui.press('Discard address');
+  ui.field().onChangeText('unverified@example.test');
+  ui.render();
+  await tick();
+  assert.equal(ui.draft, draft);
+  assert.deepEqual(ui.requests, []);
+  assert.deepEqual(ui.checks, [[]]);
+
+  ui.retaining = false;
+  ui.eligible = true;
+  ui.render();
+  await tick();
+  assert.match(ui.render(), /Awaiting confirmation for awaiting@example\.test/);
+  assert.equal(ui.field().value, draft.value);
+  assert.equal(ui.field().editable, true);
+  assert.equal(ui.buttons.get('Send confirmation emails').disabled, false);
+  assert.deepEqual(ui.checks, [[], []]);
+
+  ui.eligible = false;
+  assert.match(ui.render(), /Email changes aren’t available here/);
+  assert.equal(ui.field(), undefined);
+});
+
+test('opening email settings during retention does not imply a social sign-in or request a status check', async () => {
+  const ui = setup();
+  ui.retaining = true;
+  ui.eligible = false;
+  assert.doesNotMatch(ui.render(), /Email changes aren’t available here/);
+  await tick();
+  assert.equal(ui.field(), undefined);
+  assert.deepEqual(ui.checks, []);
 });
 
 test('successful submission restores focus when the entry button is ready and respects focus moved elsewhere', async () => {
