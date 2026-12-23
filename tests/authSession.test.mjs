@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
 import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 
 import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, guardSessionWrites, recoverySessionId } from '../apps/mintea/lib/authSession.ts';
@@ -97,6 +98,63 @@ test('an old refresh write cannot restore a signed-out browser session or overwr
   await assert.rejects(oldTab.setItem(key, refreshed), /stale refresh/);
   assert.equal(await oldTab.getItem(key), replacement);
 });
+
+for (const timing of ['before response', 'after final read', 'after removal', 'new verifier only', 'unchanged']) {
+  test(`a failed SDK refresh cleans up only the attempted session and verifier (${timing})`, async () => {
+    const key = 'fixture-session';
+    const verifier = key + '-code-verifier';
+    const saved = (id) => JSON.stringify({
+      ...session(id, id + '-token'), refresh_token: id + '-refresh', expires_at: 1,
+    });
+    const values = new Map([[key, saved('first')], [verifier, 'first verifier']]);
+    const replace = () => {
+      // Even an already-expired replacement belongs to its own refresh attempt.
+      values.set(key, saved('second'));
+      values.set(verifier, 'second verifier');
+    };
+    let response = false;
+    let writes = 0;
+    const store = createWebAuthStorage(() => ({
+      getItem: (name) => values.get(name) ?? null,
+      setItem: (name, value) => values.set(name, value),
+      removeItem: (name) => values.delete(name),
+    }), async (write) => {
+      if (response && !writes++ && timing === 'after final read') replace();
+      const result = write();
+      if (response && writes === 1 && timing === 'after removal') replace();
+      return result;
+    });
+    let calls = 0;
+    const refuse = async (url, init) => {
+      assert.equal(new URL(url).searchParams.get('grant_type'), 'refresh_token');
+      assert.equal(JSON.parse(init.body).refresh_token, 'first-refresh');
+      calls++;
+      if (timing === 'before response') replace();
+      if (timing === 'new verifier only') values.set(verifier, 'second verifier');
+      response = true;
+      return Response.json({ error: 'invalid_grant', error_description: 'Fixture expired' }, { status: 400 });
+    };
+    const guarded = guardSessionWrites(store, key, () => new AuthRetryableFetchError('stale refresh', 409), refuse);
+    const auth = new AuthClient({
+      url: 'https://example.test/auth/v1', storage: guarded, storageKey: key,
+      autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true,
+      fetch: guarded.fetch,
+    });
+    try {
+      const { error } = await auth.refreshSession();
+      assert.ok(error);
+      assert.equal(calls, 1);
+      if (timing === 'unchanged') assert.equal(values.size, 0);
+      else {
+        assert.equal(values.get(key), saved(timing === 'new verifier only' ? 'first' : 'second'));
+        assert.equal(values.get(verifier), 'second verifier');
+      }
+      assert.equal(writes, 1, 'credential and related cleanup share one storage transaction');
+    } finally {
+      await auth.dispose();
+    }
+  });
+}
 
 test('a credential replacement inside the old read/delete interval wins over a waiting sign-out', async () => {
   const key = 'fixture-session';

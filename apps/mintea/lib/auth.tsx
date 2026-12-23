@@ -792,7 +792,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (forgetting) return;
         if (next) void receiveRestoredSession(event === 'INITIAL_SESSION' ? 'SIGNED_IN' : event, next, expected).catch(() => {});
         else if (event === 'SIGNED_OUT') void reconcileRestoreStorage(expected);
-      } else if (event === 'SIGNED_OUT' && (bootstrapRetired || Platform.OS === 'web' && initialized)) {
+      } else if (event === 'SIGNED_OUT' && (bootstrapRetired || initialized)) {
         // A delayed SDK notification cannot sign out a newer credential.
         const { scope } = boundary.snapshot();
         void readStoredSignIn().then((stored) => {

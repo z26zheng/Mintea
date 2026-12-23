@@ -17,12 +17,12 @@ const KEYCHAIN_OPTIONS: SecureStore.SecureStoreOptions = {
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 export const authSessionKey = url ? `sb-${new URL(url).hostname.split('.')[0]}-auth-token` : '';
 type AuthStore = ReturnType<typeof createWebAuthStorage> | ReturnType<typeof createNativeSessionStorage>;
-const storage: AuthStore = Platform.OS === 'web' ? createWebAuthStorage() : createNativeSessionStorage({
+export const sessionStorage: AuthStore = Platform.OS === 'web' ? createWebAuthStorage() : createNativeSessionStorage({
   getItem: (key) => SecureStore.getItemAsync(key, KEYCHAIN_OPTIONS),
   setItem: (key, value) => SecureStore.setItemAsync(key, value, KEYCHAIN_OPTIONS),
   removeItem: (key) => SecureStore.deleteItemAsync(key, KEYCHAIN_OPTIONS),
 }, AsyncStorage);
 
-export const sessionStorage = guardSessionWrites<AuthStore>(storage, authSessionKey,
+export const sdkSessionStorage = guardSessionWrites<AuthStore>(sessionStorage, authSessionKey,
   // A retryable SDK error discards the refresh without removing a replacement.
   () => new AuthRetryableFetchError('Your session changed. Try again.', 409));

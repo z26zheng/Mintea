@@ -5,7 +5,7 @@ import * as Crypto from 'expo-crypto';
 import { AuthClient, createClient, type Session } from '@supabase/supabase-js';
 import { createMinteaClient, type Database, type MinteaClient } from '@mintea/core';
 
-import { authSessionKey, sessionStorage } from './sessionStorage';
+import { authSessionKey, sdkSessionStorage } from './sessionStorage';
 import { installNativeAuthPrimitives } from './nativeAuth';
 
 export { authSessionKey } from './sessionStorage';
@@ -34,7 +34,8 @@ export const supabase: MinteaClient | null = isSupabaseConfigured
   ? createMinteaClient({
       url,
       anonKey,
-      storage: sessionStorage,
+      storage: sdkSessionStorage,
+      fetch: sdkSessionStorage.fetch,
       // AuthProvider exchanges PKCE returns only on the routes Mintea issues.
       detectSessionInUrl: false,
     })
