@@ -614,8 +614,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // A refresh can finish saving just before sign-out wins the storage lock
       // and still deliver its notification after the local session is retired.
       if (next && boundary.wasRetired(next)) return;
-      sessionEvent = next;
       const previous = boundary.snapshot();
+      if (previous.session) {
+        const previousId = localSessionId(previous.session);
+        const nextId = next && localSessionId(next);
+        const replaced = next && (next.user.id !== previous.session.user.id || previousId && nextId && previousId !== nextId);
+        if (event === 'SIGNED_OUT' || replaced) boundary.retire(previous.session);
+      }
+      sessionEvent = next;
       const scope = boundary.record(event, next);
       const changedUser = authTask.setUser(next?.user.id ?? null);
       if (next && !previous.session && !signingInForFamily.current) setFamilySwitch(null);
@@ -761,8 +767,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (forgetting) return;
         if (next) void receiveRestoredSession(event === 'INITIAL_SESSION' ? 'SIGNED_IN' : event, next, expected).catch(() => {});
         else if (event === 'SIGNED_OUT') void reconcileRestoreStorage(expected);
-      } else if (bootstrapRetired && event === 'SIGNED_OUT') {
-        // A delayed SDK sign-out from bootstrap must not retire a new login.
+      } else if (event === 'SIGNED_OUT' && (bootstrapRetired || Platform.OS === 'web' && initialized)) {
+        // A delayed SDK notification cannot sign out a newer credential.
         const { scope } = boundary.snapshot();
         void readStoredSignIn().then((stored) => {
           if (active && stored === null && scope === boundary.snapshot().scope) onSession(event, null);
@@ -805,7 +811,6 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             if (!id || id !== localSessionId(current) || candidate.user?.id !== current.user.id) {
               // Storage already replaced this account. A refresh or recovery
               // read for the newcomer must not keep the old workspace visible.
-              boundary.retire(current);
               onSession('SIGNED_OUT', null);
             }
           }

@@ -359,6 +359,52 @@ test('a stale email change cannot update a replacement session or remove its cal
   assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement verifier');
 });
 
+test('a delayed SDK sign-out cannot eject a replacement login in the same browser', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const replacement = knownSession('replacement');
+  const view = authProvider('/settings', knownSession('first'));
+  view.render();
+  await tick();
+
+  // A storage event can report the old session's removal before the SDK
+  // broadcasts that same sign-out. The reader can sign in again meanwhile.
+  view.store(null);
+  view.storageChanged();
+  t.mock.timers.tick(150);
+  await tick();
+  assert.equal(view.render().session, null);
+  view.setPasswordSession(replacement);
+  await view.render().signIn(replacement.user.email, 'fixture-password');
+  view.render();
+  await tick();
+  assert.equal(view.render().queryViewer, 'replacement');
+
+  view.notify('SIGNED_OUT', null);
+  await tick();
+  assert.equal(view.render().session?.access_token, replacement.access_token);
+  assert.equal(view.render().queryViewer, 'replacement');
+  assert.equal(JSON.parse(view.items.get(view.key)).access_token, replacement.access_token);
+});
+
+test('a delayed email update from a replaced login cannot restore the previous browser reader', async () => {
+  const first = knownSession('first');
+  const replacement = knownSession('replacement');
+  const view = authProvider('/settings', first);
+  view.render();
+  await tick();
+  // BroadcastChannel can deliver the sign-in before browser storage reconciliation.
+  view.receive('SIGNED_IN', replacement);
+  view.render();
+  await tick();
+  assert.equal(view.render().queryViewer, 'replacement');
+
+  view.notify('USER_UPDATED', { ...first, user: { ...first.user, email: 'old-account@example.test' } });
+  await tick();
+  assert.equal(view.render().session?.user.id, 'replacement');
+  assert.equal(view.render().queryViewer, 'replacement');
+  assert.equal(await view.render().client.accessToken(), replacement.access_token);
+});
+
 test('only a confirmed web sign-out arms recovery, including when only shared storage changes', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const signal of ['cold', 'sdk', 'storage', 'replacement', 'sign-in started']) {
@@ -373,6 +419,7 @@ test('only a confirmed web sign-out arms recovery, including when only shared st
       await tick();
     } else if (signal !== 'cold') {
       view.receive('SIGNED_OUT', null);
+      await tick();
     }
     view.visit('/sign-in');
     if (signal === 'replacement') view.signIn(knownSession('next'));
