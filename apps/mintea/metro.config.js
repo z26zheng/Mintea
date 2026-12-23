@@ -20,7 +20,7 @@ if (isStoreBuild(process.env)) {
   }
   checkProductionClientTarget(process.env);
   checkStoreSupportContact(process.env);
-  if (process.env.EAS_BUILD_PLATFORM === 'ios') checkIosStoreSignIn(process.env);
+  checkIosStoreSignIn(process.env);
 } else {
   assertPublicClient(process.env);
 }
