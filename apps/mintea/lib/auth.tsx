@@ -675,14 +675,15 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // has handed an invitation to the signed-out screen. The first exit
       // still has to invalidate a pending startup read, even without a user.
       if (event === 'SIGNED_OUT' && signedOut && !previous.session) return;
-      if (next && event !== 'PASSWORD_RECOVERY' && Platform.OS === 'web') {
-        // A running tab can receive SIGNED_IN for another tab's reset
-        // before the storage listener runs. Guard it before publication.
+      if (next && Platform.OS === 'web') {
+        // A broadcast can arrive after another tab has replaced the login.
+        // Even explicit recovery must still match the stored credential.
         const stored = 'readSessionSnapshot' in sessionStorage
           ? sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY) : null;
         if (!stored || storedAccessToken(stored.session) !== next.access_token) return;
         const id = localSessionId(next);
-        if (readRecoveryRecord(stored.recovery, next.user.id, id, Date.now())) {
+        // Older tabs can announce a reset without writing a recovery marker.
+        if (event !== 'PASSWORD_RECOVERY' && readRecoveryRecord(stored.recovery, next.user.id, id, Date.now())) {
           const sameReset = previous.recovering && previous.session?.user.id === next.user.id &&
             localSessionId(previous.session) === id;
           event = sameReset ? 'TOKEN_REFRESHED' : 'PASSWORD_RECOVERY';
