@@ -3197,6 +3197,72 @@ test('verification rejects mismatched sessions, other tabs’ writes, and cancel
   }
 });
 
+for (const exit of ['Back', 'sign-out', 'account switching']) {
+  test(`native verification handles ${exit} during the final SecureStore write`, async () => {
+    const key = 'sb-project-auth-token';
+    const pointerWrite = Promise.withResolvers();
+    const finishPointer = Promise.withResolvers();
+    const removalWrite = Promise.withResolvers();
+    const finishRemoval = Promise.withResolvers();
+    function memory(beforeSet) {
+      const values = new Map();
+      return {
+        getItem: async (name) => values.get(name) ?? null,
+        async setItem(name, value) {
+          await beforeSet?.(name, value);
+          values.set(name, value);
+        },
+        removeItem: async (name) => { values.delete(name); },
+      };
+    }
+    const secure = memory(async (name, value) => {
+      if (name !== key) return;
+      if (value.startsWith('session-v2:b:')) {
+        pointerWrite.resolve();
+        await finishPointer.promise;
+      }
+      if (value.startsWith('session-v2:removed:')) {
+        removalWrite.resolve();
+        await finishRemoval.promise;
+      }
+    });
+    const nativeStorage = createNativeSessionStorage(secure, memory());
+    await nativeStorage.setItem(key, JSON.stringify(knownSession('reader')));
+    const verified = elevated('reader');
+    const { view, state, first } = await startChallenge({ platform: 'ios', nativeStorage, mfaClient: async () => verified });
+    const controller = new AbortController();
+    const verification = state.verifySignInAuthenticator(verifiedFactor, '123456', controller.signal);
+    await pointerWrite.promise;
+    controller.abort();
+    const invite = { token: 'a'.repeat(64), pasted: true, from: null };
+    const leaving = exit === 'sign-out' ? state.signOut() : exit === 'account switching'
+      ? state.switchFamilyAccount(invite, () => true) : null;
+    finishPointer.resolve();
+    await verification;
+
+    if (leaving) {
+      await removalWrite.promise;
+      assert.equal(view.render().session?.access_token, first.access_token);
+      assert.equal(view.render().queryViewer, null);
+      finishRemoval.resolve();
+      await leaving;
+      assert.equal(view.render().session, null);
+      assert.equal(await nativeStorage.getItem(key), null);
+      assert.deepEqual(view.revocations, [[verified.access_token, 'local']]);
+      if (exit === 'account switching') assert.deepEqual(view.render().familySwitch, invite);
+    } else {
+      const pending = view.render();
+      assert.equal(pending.sessionScope, state.sessionScope);
+      assert.equal(pending.session?.access_token, verified.access_token);
+      assert.deepEqual(JSON.parse(await nativeStorage.getItem(key)), pending.session);
+      assert.equal(pending.mfaStatus, 'checking');
+      assert.equal(pending.queryViewer, null);
+      await tick();
+      assert.equal(view.render().queryViewer, 'reader');
+    }
+  });
+}
+
 test('verification keeps a password recovery session isolated until password reset completes', async () => {
   const marker = JSON.stringify({ userId: 'reader', sessionId: 'reader-session', expiresAt: Date.now() + 60_000 });
   const { view, state } = await startChallenge({ stored: [['mintea.auth-recovery', marker]],

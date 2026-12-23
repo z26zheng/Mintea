@@ -130,6 +130,7 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261222154500'/);
       assert.match(args.at(-1), /finish_account_deletion\(uuid\)/);
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223014000'/);
+      assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223015000'/);
       assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
       return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
@@ -265,7 +266,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         await db.query('update mintea_deploy.backend set revision = $1', [revision]);
         return;
       }
-      if (step === '20261223014000') {
+      if (step === '20261223014000' || step === '20261223015000') {
         assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: '20261223013000' }]);
         const previous = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid)';
         const checked = previous.slice(0, -1) + ',text,text)';

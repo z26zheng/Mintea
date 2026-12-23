@@ -1,4 +1,4 @@
-import type { MinteaClient } from '@mintea/core';
+import type { CategoryRow, ManualCaptureKind, MinteaClient } from '@mintea/core';
 import type { QueryClient } from '@tanstack/react-query';
 import type { CsvAccountSetup } from './csvImportChecklist';
 
@@ -39,6 +39,42 @@ function addedOwnAccount(before: string, after: string, viewer: string, househol
   }
 }
 
+type RejectedRecording = {
+  kind: ManualCaptureKind | 'refund';
+  category: CategoryRow | null;
+  accountId: string;
+  destinationId: string | null;
+  currency: string;
+  amount: string;
+  description: string;
+  date: string;
+  tagIds: string[];
+  notes: string;
+  showDetails: boolean;
+};
+
+// A visibility conflict rotates the query cache and remounts the form. Carry
+// user input only if that change affected the reader's selected accounts alone.
+function onlyRecordingVisibilityChanged(before: string, after: string, viewer: string, household: string, draft: RejectedRecording) {
+  type Scope = [string, string[][], [string, string, string | null, string][]];
+  try {
+    const normalize = (scope: string) => {
+      const [home, members, accounts] = JSON.parse(scope) as Scope;
+      const selected = new Set(draft.destinationId ? [draft.accountId, draft.destinationId] : [draft.accountId]);
+      for (const account of accounts) {
+        if (!selected.delete(account[0])) continue;
+        if (account[1] !== viewer || !['family', 'private'].includes(account[3])) return;
+        account[3] = '';
+      }
+      if (home === household && selected.size === 0) return JSON.stringify([home, members, accounts]);
+    };
+    const original = normalize(before);
+    return before !== after && original !== undefined && original === normalize(after);
+  } catch {
+    return false;
+  }
+}
+
 type TransferDraft = {
   accountId: string | null;
   destinationId: string | null;
@@ -53,6 +89,9 @@ type TransferDraft = {
 
 /** One in-memory handoff for the exact account form opened from a transfer. */
 export function createTransferAccountSetup() {
+  const rejected = new WeakMap<object, {
+    sessionScope: object; viewer: string; household: string; revision: number; scope: string; draft: RejectedRecording;
+  }>();
   let pending: {
     token: string; viewer: string; household: string; sessionScope: object; destinationCurrency?: string; addedId?: string;
     // A hidden React Activity disconnects effects without retiring the route.
@@ -62,6 +101,27 @@ export function createTransferAccountSetup() {
   } | null = null;
 
   return {
+    rememberRejected<Cache>(scene: object, viewer: string, household: string, sessionScope: object,
+      revision: number, monitor: ReturnType<typeof createAccountAccessMonitor<Cache>>, draft: RejectedRecording) {
+      const scope = monitor.verifiedScope();
+      if (!scope || monitor.getSnapshot().revision !== revision) return;
+      const entry = { sessionScope, viewer, household, revision, scope, draft };
+      rejected.set(scene, entry);
+      // A check already in flight might predate the failed save. If the form
+      // stays mounted, it still owns its fields and must not replay them later.
+      return monitor.verifyAfterReturn().then(() => {
+        if (rejected.get(scene) === entry && monitor.getSnapshot().revision === revision) rejected.delete(scene);
+      });
+    },
+    takeRejected(scene: object, viewer: string, household: string, sessionScope: object, revision: number, scope: string) {
+      const entry = rejected.get(scene);
+      if (!entry || entry.revision >= revision) return;
+      rejected.delete(scene);
+      if (entry.sessionScope === sessionScope && entry.viewer === viewer && entry.household === household &&
+          entry.revision + 1 === revision && onlyRecordingVisibilityChanged(entry.scope, scope, viewer, household, entry.draft)) {
+        return entry.draft;
+      }
+    },
     begin(scene: object, viewer: string, household: string, revision: number, scope: string,
       draft: TransferDraft, sessionScope: object, destinationCurrency?: string) {
       const token = globalThis.crypto?.randomUUID?.() ?? `transfer-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -91,6 +151,7 @@ export function createTransferAccountSetup() {
           addedOwnAccount(handoff.scope, scope, viewer, household, addedId)) return handoff.draft;
     },
     clear(scene: object) {
+      rejected.delete(scene);
       if (pending?.drafts.has(scene)) pending = null;
     },
   };
