@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
+import { guardSessionWrites } from '../apps/mintea/lib/authSession.ts';
 import { MAX_SECURE_CHUNK_BYTES, splitIntoChunks, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
 
 const storageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
@@ -55,6 +57,35 @@ function deferred() {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+test('a native startup refresh retry leaves a newly published recovery verifier intact', async () => {
+  const { storage, open } = fixture();
+  const verifier = key + '-code-verifier';
+  const saved = JSON.stringify({ user: { id: 'first' }, access_token: 'first-token', refresh_token: 'first-refresh', expires_at: 1 });
+  await storage.setItem(key, saved);
+  await storage.setItem(verifier, 'first verifier');
+  let calls = 0;
+  const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('stale refresh', 409), async (url, init) => {
+    assert.equal(new URL(url).searchParams.get('grant_type'), 'refresh_token');
+    assert.equal(JSON.parse(init.body).refresh_token, 'first-refresh');
+    if (++calls === 1) {
+      assert.equal(await storage.updateIfCurrent(key, (raw) => raw === saved,
+        [[verifier, 'new recovery verifier']], [[verifier, 'first verifier']]), true);
+      return Response.json({ error: 'Fixture temporarily unavailable' }, { status: 503 });
+    }
+    return Response.json({ error: 'invalid_grant', error_description: 'Fixture expired' }, { status: 400 });
+  });
+  const auth = new AuthClient({ url: 'https://example.test/auth/v1', storage: guarded, storageKey: key,
+    autoRefreshToken: true, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true, fetch: guarded.fetch });
+  try {
+    await auth.initialize();
+    assert.equal(calls, 2);
+    assert.equal(await open().getItem(verifier), 'new recovery verifier');
+    assert.equal(await open().getItem(key), saved);
+  } finally {
+    await auth.dispose();
+  }
+});
 
 test('older numeric chunks remain readable and the next write retires them and plaintext', async () => {
   const { secure, legacy, storage, open } = fixture();
