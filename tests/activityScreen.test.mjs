@@ -1677,6 +1677,50 @@ test('an empty filtered ledger leaves one reset next to the filters and preserve
   }
 });
 
+test('after first-account recording, the empty review queue offers Activity without clearing other filters', () => {
+  const params = { review: '1' };
+  const before = activityScreen({ params, effects: true, width: 320, wide: false });
+  before.accountCatalog.data = [];
+  before.page.data.pages[0].transactions = [];
+  before.render();
+  before.action('Add manual account').props.onPress({ currentTarget: {} });
+  assert.deepEqual(before.opened, [{ pathname: '/account/new', params: { recordActivity: '1' } }]);
+
+  // Account creation rotates the access cache. The originating review link
+  // still applies when the new account and its first purchase are verified.
+  const after = activityScreen({ params: { ...params, accountId }, effects: true, width: 320, wide: false });
+  after.setAccess({ revision: 1 });
+  after.page.data.pages[0].transactions = [];
+  after.render();
+  assert.match(renderedText(after.list().props.ListEmptyComponent), /No matching transactions/);
+  after.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'Coffee' } });
+  after.render();
+  assert.deepEqual(after.filters(), { includeRowReferences: true, needsReview: true, accountIds: [accountId], search: 'Coffee' });
+  assert.equal(after.action('View transaction'), undefined);
+
+  const viewActivity = () => [...elements(after.list().props.ListEmptyComponent)].find(({ props }) => props.label === 'View Activity');
+  const view = viewActivity();
+  assert.ok(view);
+  after.setAccess({ status: 'checking' });
+  view.props.onPress();
+  after.render();
+  assert.equal(after.filters().needsReview, true);
+  after.setAccess({ status: 'ready' });
+  after.render();
+  viewActivity().props.onPress();
+  after.render();
+  after.render();
+  assert.deepEqual(after.filters(), { includeRowReferences: true, accountIds: [accountId], search: 'Coffee' });
+  assert.equal(viewActivity(), undefined);
+
+  const purchase = { ...transaction, id: 'first-purchase', description: 'Coffee', household_id: 'household',
+    account_id: accountId, is_hidden: false, needs_review: false };
+  after.page.data.pages[0].transactions = [purchase];
+  after.render();
+  after.list().props.renderItem({ item: purchase }).props.children.props.onPress({ currentTarget: {} });
+  assert.equal(after.opened.at(-1).params.id, purchase.id);
+});
+
 test('quick search commits the keyboard value and cancels any older pending query', () => {
   const screen = activityScreen({ params: { accountId }, wide: false, effects: true });
   screen.page.data.pages[0].transactions = [];

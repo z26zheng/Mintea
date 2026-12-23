@@ -1034,6 +1034,13 @@ function Transactions() {
     forgetLinkedFilters('accountId', 'merchantId', 'categoryId', 'startDate', 'endDate', 'mine');
   }
 
+  function changeScope(scope: Scope) {
+    if (state.scope === scope) return;
+    setState((current) => ({ ...current, scope, attributedToMe: scope !== 'hidden' && current.attributedToMe }));
+    if (scope === 'hidden') forgetLinkedFilters('review', 'visibility', 'mine');
+    else forgetLinkedFilters('review', 'visibility');
+  }
+
   function changeMultiFilter(name: MultiFilter, next: string[]) {
     setState((current) => ({ ...current, [name]: next }));
     const linkedParam = LINKED_MULTI_FILTERS[name];
@@ -1406,13 +1413,7 @@ function Transactions() {
           accessibilityState={{ selected: state.scope === value }}
           aria-pressed={state.scope === value}
           testID={`transactions-scope-${value}`}
-          onPress={() => {
-            if (state.scope === value) return;
-            setState((current) => ({ ...current, scope: value,
-              attributedToMe: value !== 'hidden' && current.attributedToMe }));
-            if (value === 'hidden') forgetLinkedFilters('review', 'visibility', 'mine');
-            else forgetLinkedFilters('review', 'visibility');
-          }}
+          onPress={() => changeScope(value)}
           className={`min-h-11 items-center justify-center rounded-lg ${wrapScopes
             ? 'basis-[48%] grow px-1'
             : 'flex-1 px-1.5 sm:min-w-[68px] sm:flex-initial sm:px-2.5'} ${segmentSurface(state.scope === value)}`}
@@ -1974,8 +1975,13 @@ function Transactions() {
                             : setup ? ACTIVITY_SETUP_HELP[setup]
                             : entryBlocked ? null : canImport ? 'Import a CSV or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
                   </Text>
-                  {search || staleFilters.length ? (
+                  {state.scope !== 'activity' || search || staleFilters.length ? (
                     <View className="flex-row flex-wrap justify-center gap-2">
+                      {state.scope !== 'activity' ? <BulkButton label="View Activity" disabled={false} onPress={() => {
+                        if (!activityAccessIsCurrent()) return;
+                        changeScope('activity');
+                        returnBulkFocus('heading');
+                      }} /> : null}
                       {search ? <BulkButton label="Clear search" disabled={false} onPress={clearSearch} /> : null}
                       {staleFilters.length ? <BulkButton label="Remove unavailable filters" disabled={false} onPress={removeUnavailableFilters} /> : null}
                     </View>

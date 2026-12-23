@@ -288,6 +288,7 @@ function NewTransaction() {
     : undefined;
   const categoryNote = manualImpact && verifiedCategories && categoryGroup && currentCategory
     ? categoryImpact(currentCategory, categoryGroup.type, manualImpact) : null;
+  const outsideBudgetCurrency = source && source.currency !== BUDGET_CURRENCY && (kind === 'expense' || isRefund);
 
   const receiptEligible = Boolean(canUseReceiptFiles && !isTransfer && ownerId && source?.owner_user_id === ownerId);
   const create = useMutation({
@@ -637,6 +638,13 @@ function NewTransaction() {
       </View> : null}
     </View>
   );
+  const previewDescription = isTransfer ? 'Records two linked entries and keeps the transfer out of cash flow. Update account balances from Accounts.'
+    : isRefund ? expenseCategory ? `Money returned reduces ${expenseCategory.name} spending in Reports.`
+      : 'Choose the original expense category so the money returned reduces that spending in Reports.'
+      : `${categoryNote ?? (outsideBudgetCurrency ? 'The entry appears in Activity. Its category determines how it counts in Reports.'
+        : 'The entry appears in Activity. Its category determines how it counts in Reports and Budget.')} Update account balances from Accounts.`;
+  const previewCurrencyNote = outsideBudgetCurrency
+    ? ` The monthly budget counts only ${BUDGET_CURRENCY} activity, so this ${isRefund ? 'refund' : 'expense'} won’t change it.` : '';
   const preview = (
     <View className="min-w-0 gap-2 overflow-hidden rounded-[22px] bg-[#0A4937] px-5 py-4 dark:bg-[#104734] sm:px-6 sm:py-5">
       <LeafContours />
@@ -656,10 +664,7 @@ function NewTransaction() {
         )
       ) : null}
       <Text accessibilityLiveRegion={isRefund || manualImpact ? 'polite' : undefined} className="text-sm leading-5 text-mint-100 web:[overflow-wrap:anywhere]">
-        {isTransfer ? 'Records two linked entries and keeps the transfer out of cash flow. Update account balances from Accounts.'
-          : isRefund ? expenseCategory ? `Money returned reduces ${expenseCategory.name} spending in Reports.`
-            : 'Choose the original expense category so the money returned reduces that spending in Reports.'
-            : `${categoryNote ?? 'The entry appears in Activity. Its category determines how it counts in Reports and Budget.'} Update account balances from Accounts.`}
+        {previewDescription + previewCurrencyNote}
       </Text>
     </View>
   );

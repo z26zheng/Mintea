@@ -1788,6 +1788,32 @@ test('ordinary entry explains exceptional reporting effects and records the sele
   }
 });
 
+test('the first non-USD purchase and refund previews explain why the USD cap stays unchanged', () => {
+  const dining = { id: 'dining', name: 'Dining', system_key: null };
+  for (const currency of ['CAD', 'USD']) {
+    for (const kind of ['expense', 'refund']) {
+      const screen = draftScreen('web', { link: 'checking', categoryGroups: [{ type: 'expense', categories: [dining] }] });
+      screen.catalog.data[0].currency = currency;
+      screen.render()('SegmentedControl').onChange(kind);
+      const form = screen.render();
+      form('Field', `Amount (${currency})`).onChangeText('4.75');
+      form('Field', 'Description').onChangeText('Lunch');
+      screen.render()('PickerField', kind === 'refund' ? 'Original expense category (required)' : 'Category (optional)').onPress();
+      const picker = screen.render()('CategoryPicker');
+      picker.onSelect(dining);
+      picker.onClose();
+      const read = screen.render();
+      const note = read('Text', ({ children }) => typeof children === 'string' && children.includes('monthly budget counts only USD'));
+      if (currency === 'CAD') assert.match(note.children, new RegExp(`this ${kind} won’t change it`));
+      else assert.equal(note, undefined);
+      assert.equal(read('TransactionAmount').currency, currency);
+      read('Header').onSave();
+      assert.equal(screen.requests[0].input.currency, currency);
+      assert.equal(screen.requests[0].input.categoryId, dining.id);
+    }
+  }
+});
+
 test('the capture retains only its request key before dispatch and clears it on a definitive result', async () => {
   const screen = draftScreen('web', { link: 'checking' });
   const staged = Promise.withResolvers();
