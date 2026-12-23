@@ -182,11 +182,13 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
   const [notice, setNotice] = useState('');
   const [transactionId, select] = useState(linkedEntry);
   const [reviewFrom, setReviewFrom] = useState<PreviewPage>('overview');
+  const [activityFrom, setActivityFrom] = useState<'overview' | 'report'>('overview');
   const scroll = useRef<ScrollView>(null);
   const heading = useRef<Text>(null);
   const accountsHeading = useRef<Text>(null);
   const accountsOffset = useRef(0);
-  const [headingUpdate, setHeadingUpdate] = useState({ announcement: '' });
+  const [headingUpdate, setHeadingUpdate] = useState<{ announcement: string } | null>(null);
+  const handledHeading = useRef(headingUpdate);
   const lastRouteParams = useRef(routeParams);
   const clearingLink = useRef(false);
   useLayoutEffect(() => {
@@ -206,21 +208,25 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
       monthlyCents: useMonthly ? seed.monthlyCents : current.monthlyCents,
     }));
     if (editing !== linkedLimit) Keyboard.dismiss();
-    scroll.current?.scrollTo({ y: 0, animated: false });
     setPage(linkedPage);
     select(linkedEntry);
     setReviewFrom('overview');
+    setActivityFrom('overview');
     edit(linkedLimit);
     setDraft(undefined);
     setNotice('');
     setHeadingUpdate({ announcement: '' });
   }, [basket, editing, hasLinkParams, linkedEntry, linkedLimit, linkedPage, linkedPaid, monthly, routeParams, section]);
   useEffect(() => {
+    const moved = headingUpdate && handledHeading.current !== headingUpdate;
+    handledHeading.current = headingUpdate;
+    // Scroll the destination after it has rendered, before moving screen-reader focus.
+    if (moved) scroll.current?.scrollTo({ y: 0, animated: false });
     if (!heading.current) return;
     AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
     // Native live regions announce on Android. VoiceOver needs a queued result
     // after focus moves to the heading of the destination panel.
-    if (Platform.OS === 'ios' && headingUpdate.announcement) {
+    if (Platform.OS === 'ios' && moved && headingUpdate.announcement) {
       AccessibilityInfo.announceForAccessibilityWithOptions(headingUpdate.announcement, { queue: true });
     }
   }, [headingUpdate]);
@@ -252,7 +258,6 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
   const go = useCallback((next: PreviewPage, message = '') => {
     if (next !== page || message || editing) {
       setHeadingUpdate({ announcement: message });
-      scroll.current?.scrollTo({ y: 0, animated: false });
     }
     Keyboard.dismiss();
     edit(null);
@@ -260,15 +265,17 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
     setPage(next);
     setNotice(message);
   }, [page, editing]);
-  const previous = selectedPlan ? 'budget' : page === 'review' ? reviewFrom : 'overview';
+  const previous = selectedPlan ? 'budget'
+    : page === 'review' ? reviewFrom : page === 'activity' ? activityFrom : 'overview';
+  const goBack = useCallback(() => go(previous), [go, previous]);
   useFocusEffect(useCallback(() => {
     if (Platform.OS !== 'android' || page === 'overview') return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      go(previous);
+      goBack();
       return true;
     });
     return () => listener.remove();
-  }, [go, page, previous]));
+  }, [goBack, page]));
 
   function editLimit(category: string) {
     setNotice('');
@@ -290,6 +297,11 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
     go('review');
   }
 
+  function openActivity() {
+    setActivityFrom(page === 'report' ? 'report' : 'overview');
+    go('activity');
+  }
+
   function showAccountBalances() {
     scroll.current?.scrollTo({ y: accountsOffset.current, animated: false });
     requestAnimationFrame(() => {
@@ -305,7 +317,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
   }
 
   function close() {
-    if (page !== 'overview') go(previous);
+    if (page !== 'overview') goBack();
     else leaveSample();
   }
 
@@ -342,7 +354,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
     <Card className="gap-1 rounded-[22px] p-2">
       <Task label="Explore balances" description="See the accounts and their recorded history." icon="wallet-outline" onPress={() => go('accounts')} />
       <Task label="See cash flow" description={`${formatMoney(report.spendingCents)} spent in June`} icon="swap-vertical-outline" onPress={() => go('report')} />
-      <Task label="Read the activity" icon="list-outline" onPress={() => go('activity')} />
+      <Task label="Read the activity" icon="list-outline" onPress={openActivity} />
     </Card>
   );
 
@@ -435,7 +447,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                   </View>
                   <Progress ratio={report.spendingCents / reportScale} tone="amber" />
                 </View>
-                <Button label="View the sample activity" variant="secondary" className="self-start" onPress={() => go('activity')} />
+                <Button label="View the sample activity" variant="secondary" className="self-start" onPress={openActivity} />
               </Card>
             </> : null}
 
@@ -573,6 +585,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                 <GoalProjection date={goal.completionDate} months={goal.months} motion={motion} />
               </Card>
             </> : null}
+            {page !== 'overview' && !selectedPlan ? <Button variant="ghost" label={backLabel} onPress={goBack} /> : null}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

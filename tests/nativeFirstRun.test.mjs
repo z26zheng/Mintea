@@ -134,6 +134,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     'react-native': {
       useWindowDimensions: () => viewport, Platform: { OS: platform }, Image: (props) => { images.push(props); return null; },
       Dimensions: { get: () => viewport, addEventListener: listen },
+      BackHandler: { addEventListener: listen },
       Pressable: button, KeyboardAvoidingView: pass, ScrollView: ({ children, ref }) => {
         if (ref) ref.current = { scrollTo: (position) => scrolls.push(position) };
         return children;
@@ -1331,6 +1332,60 @@ test('native sample budget, bill, and savings controls recompute their fictional
   assert.match(savings.render(), /2 months at this pace/);
 });
 
+test('native sample subpages offer a footer Back and keep edits when returning to the overview', () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = view('components/sample/NativeSampleHousehold.tsx', { platform, width: 320, height: 568, fontScale: 1.5 });
+    const press = (prefix) => [...screen.actions].find(([label]) => label?.startsWith(prefix))[1].onPress();
+    assert.doesNotMatch(screen.render(), /Back to Sample household/);
+    press('Mark a bill paid,');
+    assert.match(screen.render(), /Back to Sample household.*Upcoming bills.*Mark Radio Wave paid.*Back to Sample household$/);
+    press('Mark Radio Wave paid');
+    assert.match(screen.render(), /1 of 4 bills marked paid.*Back to Sample household$/);
+    press('Back to Sample household');
+    assert.match(screen.render(), /Sample household.*\$1,920\.99 still expected/);
+    assert.deepEqual(screen.scrolls.at(-1), { y: 0, animated: false });
+    assert.equal(screen.focus.at(-1), 'Sample household');
+    assert.deepEqual(screen.calls, []);
+    press('Mark a bill paid,');
+    assert.match(screen.render(), /Undo Radio Wave payment.*Back to Sample household$/);
+  }
+});
+
+test('native sample Back follows cash flow and transaction drilldowns in order', () => {
+  for (const platform of ['ios', 'android']) {
+    let keyboardDismissals = 0;
+    const screen = view('components/sample/NativeSampleHousehold.tsx', {
+      platform, params: { section: 'report' }, dismissKeyboard: () => { keyboardDismissals++; },
+    });
+    const press = (prefix) => [...screen.actions].find(([label]) => label?.startsWith(prefix))[1].onPress();
+    screen.render();
+    press('View the sample activity');
+    assert.match(screen.render(), /Back to June cash flow.*June activity.*Back to June cash flow$/);
+    press('Maple Coffee,');
+    assert.match(screen.render(), /Back to June activity.*Review a transaction.*Back to June activity$/);
+    press('Back to June activity');
+    assert.match(screen.render(), /June activity.*Back to June cash flow$/);
+    assert.equal(screen.focus.at(-1), 'June activity');
+    assert.deepEqual(screen.scrolls.at(-1), { y: 0, animated: false });
+
+    if (platform === 'android') {
+      screen.focusCurrentRoute();
+      const hardwareBack = [...screen.listeners.get('hardwareBackPress')][0];
+      assert.equal(hardwareBack(), true);
+      screen.blurCurrentRoute();
+    } else press('Back to June cash flow');
+    assert.match(screen.render(), /June cash flow.*View the sample activity.*Back to Sample household$/);
+    assert.equal(screen.focus.at(-1), 'June cash flow');
+    assert.equal(keyboardDismissals, 4);
+    assert.deepEqual(screen.calls, []);
+
+    press('Back to Sample household');
+    screen.render();
+    press('Read the activity');
+    assert.match(screen.render(), /Back to Sample household.*June activity.*Back to Sample household$/);
+  }
+});
+
 test('native sample interrupts motion when guests undo a bill or enable Reduce Motion', async () => {
   const bills = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'bills' } });
   bills.render();
@@ -1399,7 +1454,8 @@ test('canceling a limit edit returns to the same unchanged budget before leaving
   assert.deepEqual(screen.focus, ['June budget']);
   for (const close of ['Cancel', 'Back to June budget']) {
     [...screen.actions].find(([label]) => label.startsWith('Groceries,'))[1].onPress();
-    screen.render();
+    assert.equal(screen.render().match(/Back to June budget/g)?.length, 1);
+    assert.equal(screen.actions.has('Cancel'), true);
     screen.fields.get('Groceries limit (USD)').onChangeText('800');
     assert.match(screen.render(), /\$456\.84 left with the new limit/);
     const announcements = screen.focus.length;
