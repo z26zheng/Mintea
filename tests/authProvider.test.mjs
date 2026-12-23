@@ -34,7 +34,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 function authProvider(path, first, callback, {
   signupSession = null, afterConfirmationRequest,
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
-  revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult, afterPasswordSignIn,
+  revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult, readAssurance,
 } = {}) {
@@ -91,6 +91,12 @@ function authProvider(path, first, callback, {
     await afterConfirmationRequest?.();
     return { error: null, data: { session } };
   }
+  async function passwordResponse() {
+    const session = passwordSession;
+    await beforePasswordSignIn?.();
+    return session ? { error: null, data: { session } }
+      : { error: { message: 'Invalid login credentials' }, data: { session: null } };
+  }
   const client = { auth: {
     onAuthStateChange(listener) { authEvent = listener; return { data: { subscription: { unsubscribe() {} } } }; },
     initialize: initialize ?? (async () => ({})),
@@ -116,13 +122,12 @@ function authProvider(path, first, callback, {
       return { error: null };
     },
     signInWithPassword: async () => {
-      beforePasswordSignIn?.();
-      if (!passwordSession) return { error: { message: 'Invalid login credentials' } };
-      const next = passwordSession;
-      store(next);
-      authEvent('SIGNED_IN', next);
-      if (afterPasswordSignIn) await afterPasswordSignIn();
-      return { error: null, data: { session: next } };
+      const result = await passwordResponse();
+      if (result.data.session) {
+        store(result.data.session);
+        authEvent('SIGNED_IN', result.data.session);
+      }
+      return result;
     },
     updateUser: async ({ password }) => {
       beforePasswordRequest?.();
@@ -204,6 +209,7 @@ function authProvider(path, first, callback, {
       withSignInMfaClient: mfaClient,
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
       withWebOAuthClient: (verifier, run, publishVerifier) => run({
+        signInWithPassword: passwordResponse,
         signUp: ({ email, options }) => sendConfirmation(email, options, publishVerifier, signupSession),
         resend: ({ email, options }) => sendConfirmation(email, options, publishVerifier),
         signInWithOAuth: async (credentials) => {
@@ -1113,25 +1119,28 @@ test('a failed password’s web task cannot follow an email edit, different meth
   }
 });
 
-test('an accepted password response cannot claim a retry task if its session was replaced while returning', async () => {
+test('a password response cannot replace a newer login or claim the older form’s task', async () => {
   const started = Promise.withResolvers();
   const complete = Promise.withResolvers();
-  const view = authProvider('/transaction/new', null, null, { afterPasswordSignIn: () => {
-    started.resolve();
-    return complete.promise;
+  let retrying = false;
+  const view = authProvider('/transaction/new', null, null, { beforePasswordSignIn: () => {
+    if (retrying) { started.resolve(); return complete.promise; }
   } });
   view.render();
   await tick();
   openTaskSignIn(view);
   const form = {};
   await assert.rejects(view.render().signIn('reader@example.test', 'Incorrect password', false, form));
+  retrying = true;
   view.setPasswordSession(knownSession('reader'));
-  const retry = view.render().signIn('reader@example.test', 'Correct password', false, form);
+  const retry = assert.rejects(view.render().signIn('reader@example.test', 'Correct password', false, form), /sign-in changed/);
   await started.promise;
-  // Use the same user on a different login to exercise the exact-token check.
-  view.signIn(knownSession('reader', 1, 'replacement-session'));
+  const replacement = knownSession('reader', 1, 'replacement-session');
+  view.signIn(replacement);
   complete.resolve();
   await retry;
+  assert.deepEqual(view.render().session, replacement);
+  assert.deepEqual(JSON.parse(view.items.get(view.key)), replacement);
   assert.equal(view.render().finishAuthTask('reader').path, null);
 });
 
@@ -1160,6 +1169,57 @@ test('a queued web OAuth launch is dropped when Back leaves sign-in', async () =
   assert.deepEqual(view.redirects, []);
   assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
   assert.equal(result, false);
+});
+
+test('a delayed password response cannot sign in after leaving the web form', async () => {
+  for (const exit of ['Back', 'blur followed by returning to the same address']) {
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const view = authProvider('/sign-in', null, null, {
+      beforePasswordSignIn() { started.resolve(); return release.promise; },
+    });
+    view.render();
+    await tick();
+    const reader = knownSession('departed');
+    const controller = new AbortController();
+    view.setPasswordSession(reader);
+    const login = view.render().signIn(reader.user.email, 'Fictional password', false, {}, controller.signal);
+    const abandoned = assert.rejects(login, /sign-in changed/i);
+    await started.promise;
+    if (exit === 'Back') view.visit('/');
+    else controller.abort();
+    release.resolve();
+    await abandoned;
+    assert.equal(view.render().session, null, exit);
+    assert.equal(view.items.has(view.key), false, exit);
+  }
+});
+
+test('a password response cannot publish after a newer sign-in changed shared storage without a broadcast', async () => {
+  for (const signedOutAgain of [false, true]) {
+    const sharedItems = new Map();
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const older = authProvider('/sign-in', null, null, {
+      sharedItems, beforePasswordSignIn() { started.resolve(); return release.promise; },
+    });
+    const newer = authProvider('/sign-in', null, null, { sharedItems });
+    older.render();
+    newer.render();
+    await tick();
+    older.setPasswordSession(knownSession('previous'));
+    const stale = assert.rejects(older.render().signIn('previous@example.test', 'Fictional password'), /sign-in changed/i);
+    await started.promise;
+
+    const next = knownSession('newer');
+    newer.setPasswordSession(next);
+    await newer.render().signIn('newer@example.test', 'Fictional password');
+    if (signedOutAgain) await newer.render().signOut();
+    release.resolve();
+    await stale;
+    assert.equal(older.render().session, null);
+    assert.deepEqual(JSON.parse(sharedItems.get(older.key) ?? 'null'), signedOutAgain ? null : next);
+  }
 });
 
 test('a web OAuth response cannot redirect the demo or carry over the sign-in task', async () => {

@@ -72,6 +72,7 @@ type AuthReturnState = {
 };
 
 type FamilySwitch = { token: string; pasted: boolean; from: string | null };
+type WebPasswordAttempt = { form?: object | undefined; outcome: WebPasswordOutcome; isCurrent: () => boolean };
 
 type StoredSignIn = { raw: string; session: Session | null };
 type RestoreIssue = StoredSignIn | 'unavailable';
@@ -105,7 +106,7 @@ type AuthState = {
   linkError: string | null;
   clearLinkError: () => void;
   cancelWebSignIn: () => void;
-  signIn: (email: string, password: string, reviewFamily?: boolean, webPasswordForm?: object) => Promise<void>;
+  signIn: (email: string, password: string, reviewFamily?: boolean, webPasswordForm?: object, signal?: AbortSignal) => Promise<void>;
   signUp: (email: string, password: string, invite?: string | null, reviewFamily?: boolean) => Promise<SignUpResult>;
   resendConfirmation: (email: string, invite?: string | null) => Promise<void>;
   providers: readonly SocialProvider[];
@@ -295,6 +296,34 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
   return { redirectTo, inviteRecord, emailRecord, taskIntent };
 }
 
+async function requestWebPasswordSignIn(credentials: { email: string; password: string }, isCurrent: () => boolean,
+  publish: (next: Session) => void, signal?: AbortSignal) {
+  const changed = () => new AuthActionError('Your sign-in changed. Try again.');
+  const reservation: AuthStorageEntry = [WEB_EXCHANGE_KEY, Crypto.randomUUID()];
+  const vacant = (raw: string | null) => raw === null && isCurrent();
+  if (!authSessionKey || !await sessionStorage.updateIfCurrent(authSessionKey, vacant, [reservation])) throw changed();
+
+  let committed = false;
+  try {
+    // The SDK normally stores the password response before returning it.
+    // Publish only while the form still owns this reservation.
+    const result = await withWebOAuthClient(null, (auth) => auth.signInWithPassword(credentials), undefined, signal);
+    if (!isCurrent()) throw changed();
+    const next = result.data.session;
+    if (!result.error && next) {
+      committed = await sessionStorage.updateIfCurrent(authSessionKey, vacant,
+        [[WEB_EXCHANGE_KEY, null], [authSessionKey, JSON.stringify(next)]], [reservation], () => publish(next));
+      if (!committed) throw changed();
+    }
+    return result;
+  } finally {
+    // Failed and abandoned attempts can remove only their own reservation.
+    if (!committed) {
+      await sessionStorage.updateIfCurrent(authSessionKey, () => true, [[WEB_EXCHANGE_KEY, null]], [reservation]).catch(() => {});
+    }
+  }
+}
+
 // Keep signup and resend writes private until we can publish the new request
 // and its verifier together. An SDK error must not clear another tab's link.
 async function requestConfirmation(email: string, password: string | null, invite: string | null,
@@ -481,12 +510,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       location: initialWebLocation ?? window.location, storage: () => window.sessionStorage, newId: Crypto.randomUUID,
     } : undefined));
   const runSignInCommand = useCallback(<T,>(command: (canClaimPasswordTask: boolean) => Promise<T>, reviewFamily = false,
-    passwordAttempt?: { form: object; outcome: WebPasswordOutcome }) => {
+    passwordAttempt?: WebPasswordAttempt) => {
     if (Platform.OS === 'web') clearWebSignInRecovery();
     return runAuthCommand(async () => {
+      if (passwordAttempt && !passwordAttempt.isCurrent()) throw new AuthActionError('Your sign-in changed. Try again.');
       clearWebOAuthAttempt();
       if (Platform.OS !== 'web') nativeReturns.cancel();
-      const finishPassword = Platform.OS === 'web' && passwordAttempt && !reviewFamily
+      const finishPassword = passwordAttempt?.form && !reviewFamily
         ? authTask.beginWebPasswordSignIn(window.location, passwordAttempt.form) : null;
       const cancel = Platform.OS === 'web' && !finishPassword ? authTask.beginWebSignIn(window.location) : undefined;
       signingInForFamily.current = reviewFamily;
@@ -1467,12 +1497,19 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       void writeAuthTaskIntent(null);
     },
 
-    signIn: (email, password, reviewFamily, webPasswordForm) => {
-      const attempt: { form: object; outcome: WebPasswordOutcome } | undefined = webPasswordForm
-        ? { form: webPasswordForm, outcome: 'discard' } : undefined;
+    signIn: (email, password, reviewFamily, webPasswordForm, signal) => {
+      const location = Platform.OS === 'web' ? window.location.href : null;
+      const epoch = callbackEpoch.current;
+      const attempt: WebPasswordAttempt | undefined = location === null ? undefined : {
+        form: webPasswordForm, outcome: 'discard',
+        isCurrent: () => !signal?.aborted && location === window.location.href && receiveSession.current !== null &&
+          epoch === callbackEpoch.current && boundary.snapshot().scope === dataScope,
+      };
       return runSignInCommand(async (canClaimPasswordTask) => {
         await clearNativeOAuth();
-        const { data, error } = await client.auth.signInWithPassword({ email: normalizeEmail(email), password });
+        const credentials = { email: normalizeEmail(email), password };
+        const { data, error } = attempt ? await requestWebPasswordSignIn(credentials, attempt.isCurrent,
+          (next) => receiveSession.current?.('SIGNED_IN', next), signal) : await client.auth.signInWithPassword(credentials);
         if (error) {
           if (attempt && invalidCredentials(error)) attempt.outcome = 'retry';
           throw friendlyAuthError(error, 'Could not sign in. Try again.');

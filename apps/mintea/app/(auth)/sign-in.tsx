@@ -71,7 +71,7 @@ export default function SignIn() {
   });
   const emailInput = useRef<TextInput>(null);
   const passwordInput = useRef<TextInput>(null);
-  const activeAction = useRef<{ kind: Action } | null>(null);
+  const activeAction = useRef<{ kind: Action; cancellation?: AbortController | undefined } | null>(null);
   const previousScope = useRef(sessionScope);
   const webPasswordForm = useRef({});
   const cancelWebSignInRef = useRef(cancelWebSignIn);
@@ -94,7 +94,14 @@ export default function SignIn() {
     setPasswordTouched(false);
   }
 
-  useClearOnLeave(clearPassword);
+  useClearOnLeave(() => {
+    clearPassword();
+    const action = activeAction.current;
+    if (!action?.cancellation) return;
+    activeAction.current = null;
+    action.cancellation.abort();
+    setBusy(null);
+  });
 
   const cancelGoogle = useCallback(() => {
     if (activeAction.current?.kind !== 'google') return;
@@ -123,6 +130,7 @@ export default function SignIn() {
     // A successful password sign-in can publish its session before it finishes
     // claiming a web destination. Keep that action until it settles.
     if (!signedIn) {
+      activeAction.current?.cancellation?.abort();
       activeAction.current = null;
       setBusy(null);
       clearCooldown();
@@ -174,7 +182,8 @@ export default function SignIn() {
 
   function start(kind: Action) {
     if (activeAction.current) return null;
-    const action = { kind };
+    const action = { kind, cancellation: Platform.OS === 'web' && kind === 'password' && !isSignUp
+      ? new AbortController() : undefined };
     activeAction.current = action;
     setBusy(kind);
     setError(null);
@@ -249,7 +258,8 @@ export default function SignIn() {
         if (result.status === 'confirmation-required') showConfirmation(true);
         else clearPassword();
       } else {
-        await signIn(email, password, reviewFamily, Platform.OS === 'web' ? webPasswordForm.current : undefined);
+        await signIn(email, password, reviewFamily, action.cancellation ? webPasswordForm.current : undefined,
+          action.cancellation?.signal);
         if (activeAction.current === action) clearPassword();
       }
     } catch (caught) {

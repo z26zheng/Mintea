@@ -54,6 +54,15 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     handlers.add(listener);
     return { remove: () => handlers.delete(listener) };
   }
+  const browserListeners = new Map();
+  const browser = {
+    addEventListener(event, listener) {
+      if (!browserListeners.has(event)) browserListeners.set(event, new Set());
+      browserListeners.get(event).add(listener);
+    },
+    removeEventListener: (event, listener) => browserListeners.get(event)?.delete(listener),
+    location: { pathname: '/sign-in', search: '' },
+  };
   function requestFrame(callback) {
     if (!deferFrames) return callback();
     frames.set(++frameId, callback);
@@ -217,12 +226,13 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS,
     } });
     const exports = {};
-    new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', 'HTMLElement', outputText)(
+    new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', 'HTMLElement', 'window', outputText)(
       (name) => dependencies[name] ?? require(name), exports, requestFrame, (id) => frames.delete(id),
-      { activeElement: null }, class {},
+      { activeElement: null }, class {}, browser,
     );
     return exports;
   }
+  if (path === 'app/(auth)/sign-in.tsx') module['../../components/auth/useClearOnLeave'] = load('components/auth/useClearOnLeave.ts');
   if (path.startsWith('app/(auth)/')) {
     module['../../lib/useUnobscuredWindowHeight'] = load('lib/useUnobscuredWindowHeight.ts');
     const { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx');
@@ -281,7 +291,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const exports = load(path);
   return {
     actions, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices,
-    listeners, frames,
+    listeners, browserListeners, frames,
     resize(next) {
       Object.assign(viewport, next);
       for (const listener of listeners.get('change') ?? []) listener();
@@ -312,13 +322,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       hiddenNotices.length = 0;
       const Component = exports.LandingPage ?? exports.NativeSampleHousehold ?? exports.default;
       const markup = renderToStaticMarkup(createElement(Component, { configured, signedIn }));
-      const testBrowser = platform === 'web' && typeof window === 'undefined';
-      if (testBrowser) globalThis.window = { addEventListener: empty, removeEventListener: empty };
-      try {
-        effects.splice(0).forEach((effect) => effect());
-      } finally {
-        if (testBrowser) delete globalThis.window;
-      }
+      effects.splice(0).forEach((effect) => effect());
       return markup;
     },
   };
@@ -892,6 +896,34 @@ test('web sign-in cancels Google on blur and ignores a late result after refocus
   await newAction;
   screen.render();
   assert.equal(screen.actions.get('Sign in').disabled, false);
+});
+
+test('leaving web password sign-in clears the password and aborts the pending action', async () => {
+  for (const exit of ['blur', 'pagehide']) {
+    const response = Promise.withResolvers();
+    let signal;
+    const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', auth: {
+      signIn: (_email, _password, _review, _form, currentSignal) => { signal = currentSignal; return response.promise; },
+    } });
+    screen.render();
+    screen.focusCurrentRoute();
+    screen.fields.get('Email address').onChangeText('reader@example.test');
+    screen.fields.get('Password').onChangeText('fixture-password');
+    screen.render();
+    const pending = screen.actions.get('Sign in').onPress();
+    assert.equal(signal?.aborted, false, exit);
+
+    if (exit === 'blur') screen.blurCurrentRoute();
+    else for (const listener of screen.browserListeners.get('pagehide') ?? []) listener();
+    assert.equal(signal.aborted, true, exit);
+    screen.render();
+    assert.equal(screen.fields.get('Password').value, '', exit);
+    assert.equal(screen.fields.get('Email address').editable, true, exit);
+
+    response.reject(new AuthActionError('Abandoned sign-in response'));
+    await pending;
+    assert.doesNotMatch(screen.render(), /Abandoned sign-in response/, exit);
+  }
 });
 
 test('an Apple sign-in retry uses account switch mode only when the route restores it', async () => {
