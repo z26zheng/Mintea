@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
-import { accountAccessFingerprint, createAccountAccessMonitor } from '../apps/mintea/lib/accountAccess.ts';
+import { accountAccessFingerprint, createAccountAccessMonitor, verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
 import * as routeFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 
 const { createModalRouteFocus, focusReturnedControl } = routeFocus;
@@ -234,6 +234,54 @@ test('account-picker dismissal keeps focus in Amount or returns it to the To acc
   doc.activeElement = doc.body;
   dismissed();
   assert.equal(doc.activeElement, heading.current);
+});
+
+test('private recovery focuses the pending notice and the settled notice when the previous target disappears', () => {
+  const { doc, Element } = documentFixture();
+  const outcome = { kind: 'recovery', accountId: 'restored', householdId: 'home', viewer: 'reader', revision: 2 };
+  const file = new URL('../apps/mintea/components/accounts/AccountOutcomeNotice.tsx', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const effects = [];
+  const frames = [];
+  const refs = [];
+  let cursor = 0;
+  const jsx = (type, props) => ({ type, props });
+  const modules = {
+    react: { useRef: (current) => refs[cursor++] ??= { current }, useEffect: (effect) => effects.push(effect) },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
+    'expo-router': { Link: 'Link', useIsFocused: () => true },
+    '../../lib/accountAccess': { verifiedOutcomeAccount },
+    '../../lib/accountAccessBoundary': { useAccountOutcome: () => ({ outcome, revision: 3, report() {} }) },
+    '../../lib/modalRouteFocus': { focusReturnedControl: (target) => focusReturnedControl(target, doc) },
+    '../../lib/routeModal': { useRememberRouteModal: () => () => {} },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../ui': { Card: 'Card', Button: 'Button' },
+  };
+  const ui = {};
+  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)(
+    (id) => modules[id], ui, (fn) => frames.push(fn), () => {},
+  );
+  function nodes(node) {
+    if (Array.isArray(node)) return node.flatMap(nodes);
+    return node?.props ? [node, ...nodes(node.props.children)] : [];
+  }
+  function render(accounts, recoveryCheck) {
+    cursor = 0;
+    const tree = nodes(ui.AccountOutcomeNotice({ accounts, viewer: 'reader', heading: { current: null }, recoveryCheck }));
+    const notice = tree.find(({ props }) => props.ref && props.tabIndex === -1).props;
+    notice.ref.current = new Element();
+    effects.splice(0).forEach((effect) => effect());
+    frames.splice(0).forEach((frame) => frame());
+    return notice.ref.current;
+  }
+  const checking = render([], { checking: true, offline: false, retry() {} });
+  assert.equal(doc.activeElement, checking);
+  checking.isConnected = false;
+  const recovered = render([{ id: 'restored', name: 'Checking', household_id: 'home', owner_user_id: 'reader', visibility: 'private' }]);
+  assert.equal(doc.activeElement, recovered);
 });
 
 function dialogFixture() {

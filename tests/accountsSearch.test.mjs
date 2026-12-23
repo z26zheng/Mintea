@@ -7,6 +7,7 @@ import { filterAccountsForList } from '../packages/core/src/domain/accountList.t
 import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
 import * as overview from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
+import { verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
 
 const file = new URL('../apps/mintea/app/(tabs)/accounts.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -25,6 +26,10 @@ function accountsPage(rows) {
   const visits = [];
   const scrolls = [];
   const layoutEffects = [];
+  const refetches = [];
+  const reads = {};
+  let receipt = { outcome: null, revision: 0 };
+  let online = true;
   let slot = 0;
   let focused = true;
   let params = { currency: 'USD' };
@@ -55,8 +60,9 @@ function accountsPage(rows) {
       useNavigation: () => navigation, useRouter: () => navigation,
     },
     '@tanstack/react-query': {
-      useQuery: ({ queryKey: [key] }) => ({ data: data[key] ?? [], isSuccess: true, isFetched: true }),
-      onlineManager: { isOnline: () => true },
+      useQuery: ({ queryKey: [key] }) => ({ data: data[key] ?? [], isSuccess: true, isFetched: true,
+        refetch: (options) => refetches.push({ key, options }), ...reads[key] }),
+      onlineManager: { isOnline: () => online },
     },
     '@mintea/core': {
       ...accounts, filterAccountsForList, reportCurrencyCode, isValidTimeZone: () => true, visibleCreditCards: () => [],
@@ -72,11 +78,15 @@ function accountsPage(rows) {
     '../../lib/bankConnectionNavigation': {},
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => new Map() },
+    '../../lib/accountAccess': { verifiedOutcomeAccount },
+    '../../lib/accountAccessBoundary': { useAccountOutcome: () => receipt },
     '../../lib/routeModal': { useRouteModal: () => (route) => visits.push(route) },
     '../../lib/overview': overview,
     '../../components/ui': types('Badge Button Card Divider ErrorNotice IconBadge IconButton Loading Money PageHeader Row'),
     '../../components/AccountRefresh': { ...types('RefreshFeedback'), useAccountRefresh: () => ({}) },
     '../../components/RecentManualAccountRecovery': types('RecentManualAccountRecovery'),
+    '../../components/accounts/AccountOutcomeNotice': types('AccountOutcomeNotice'),
+    '../../components/overview/Welcome': types('Welcome'),
   };
   const loaded = {};
   new Function('require', 'exports', outputText)((name) => modules[name] ?? {}, loaded);
@@ -100,10 +110,14 @@ function accountsPage(rows) {
       zeroBalances: tree.find(({ props }) => props.accessibilityLabel?.includes('zero balances ('))?.props,
       clear: tree.find(({ props }) => props.accessibilityLabel === 'Clear account search')?.props.onPress,
       recovery: tree.find(({ type }) => type === 'RecentManualAccountRecovery')?.props,
+      welcome: tree.find(({ type }) => type === 'Welcome')?.props,
+      accountOutcome: tree.find(({ type }) => type === 'AccountOutcomeNotice')?.props,
     };
   }
   return {
-    data, render, visits, scrolls,
+    data, render, visits, scrolls, reads, refetches,
+    confirm(outcome, revision) { receipt = { outcome, revision }; },
+    setOnline(value) { online = value; },
     setFocused(value) { focused = value; },
     openFromOverview(currency) { params = { currency, fromOverview: '1' }; },
   };
@@ -117,6 +131,49 @@ test('empty Accounts renders recovery only for the current verified reader and h
   assert.equal(typeof recovery.renderEmptyAccounts, 'function');
   page.data.profile.id = 'another-reader';
   assert.equal(page.render().recovery, undefined);
+});
+
+test('Accounts retains the restored receipt while the account reloads, with retry and setup available', () => {
+  const page = accountsPage([]);
+  const outcome = { kind: 'recovery', accountId: 'restored', householdId: 'home', viewer: 'reader', revision: 4 };
+  page.confirm(outcome, 4);
+  page.reads.accounts = { isFetching: true };
+  let current = page.render();
+  assert.equal(current.recovery, undefined);
+  assert.equal(current.welcome.firstAccount, false);
+  assert.equal(current.welcome.showSetup, false);
+  assert.equal(current.welcome.recovery.props.recoveryCheck.checking, true);
+  current.welcome.recovery.props.recoveryCheck.setup.toggle();
+  assert.equal(page.render().welcome.showSetup, true);
+
+  page.reads.accounts = { isFetching: false, isPaused: true };
+  page.setOnline(false);
+  assert.equal(page.render().welcome.recovery.props.recoveryCheck.offline, true);
+  page.reads.accounts = { isFetching: false };
+  page.setOnline(true);
+  current = page.render();
+  assert.equal(current.welcome.recovery.props.recoveryCheck.checking, false);
+  current.welcome.recovery.props.recoveryCheck.retry();
+  assert.deepEqual(page.refetches, [{ key: 'accounts', options: { cancelRefetch: false } }]);
+
+  page.data.accounts = [account('restored')];
+  page.confirm(outcome, 5);
+  current = page.render();
+  assert.equal(current.welcome, undefined);
+  assert.equal(current.accountOutcome.recoveryCheck, undefined);
+  assert.equal(current.accountOutcome.accounts[0].id, 'restored');
+});
+
+test('a recovery in another household, reader or access revision cannot replace empty Accounts', () => {
+  const page = accountsPage([]);
+  const receipt = { kind: 'recovery', accountId: 'restored', householdId: 'home', viewer: 'reader', revision: 4 };
+  for (const [outcome, revision] of [[{ ...receipt, householdId: 'old-home' }, 4],
+    [{ ...receipt, viewer: 'another-reader' }, 4], [receipt, 3], [receipt, 6]]) {
+    page.confirm(outcome, revision);
+    const current = page.render();
+    assert.ok(current.recovery);
+    assert.equal(current.welcome, undefined);
+  }
 });
 
 test('search finds other-currency accounts without changing the currency or net-worth inputs', () => {

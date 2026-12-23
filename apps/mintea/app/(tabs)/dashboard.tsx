@@ -600,8 +600,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           ) : null}
           <View className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}>
             {details && !hasAccounts && !skipSetup ? (
-              <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
+              <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')} firstAccount={false}
                 secondaryAction={<>
+                  <Button label="Check for removed accounts" variant="ghost" className="px-2.5"
+                    onPress={() => router.navigate('/(tabs)/accounts')} />
                   <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
                   <Button label="Skip for now" variant="ghost" className="px-2.5"
                     onPress={() => { setupFocus.request('resume'); setSkipSetup(true); }} />

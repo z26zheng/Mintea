@@ -8,39 +8,70 @@ import { useAccountOutcome } from '../../lib/accountAccessBoundary';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
-import { Card, DecorativeIcon, IconButton } from '../ui';
+import { Button, Card, DecorativeIcon, IconButton } from '../ui';
 
-export function AccountOutcomeNotice({ accounts, viewer, heading }: {
+type RecoveryCheck = {
+  checking: boolean;
+  offline: boolean;
+  retry: () => void;
+  setup?: { expanded: boolean; toggle: () => void };
+};
+
+export function AccountOutcomeNotice({ accounts, viewer, heading, recoveryCheck }: {
   heading: RefObject<Text | null>;
   accounts?: readonly AccountRow[];
   viewer: string | undefined;
+  recoveryCheck?: RecoveryCheck;
 }) {
   const { outcome, revision, report } = useAccountOutcome();
   const account = verifiedOutcomeAccount(outcome, accounts, viewer, revision);
+  const checkingRecovery = outcome?.kind === 'recovery' && !account && recoveryCheck;
+  const hasNotice = Boolean(account || checkingRecovery);
+  const phase = checkingRecovery ? 'checking' : 'settled';
   const { colors } = useTheme();
   const focused = useIsFocused();
   const message = useRef<Text>(null);
   const remember = useRememberRouteModal();
   const opened = useRef<View>(null);
-  const announced = useRef<typeof outcome>(null);
+  const announced = useRef<{ outcome: typeof outcome; phase: typeof phase } | null>(null);
   useEffect(() => {
     if (!outcome) return;
     if (revision > outcome.revision + 1) {
       report(null);
       return;
     }
-    if (!account || !focused || announced.current === outcome) return;
+    if (!hasNotice || !focused || (announced.current?.outcome === outcome && announced.current.phase === phase)) return;
     // Recovery can replace the old modal and its trigger in the same frame.
     // Only move idle focus. Never interrupt a subsequent keyboard action.
     const frame = requestAnimationFrame(() => {
       const node = message.current;
       if (!node) return;
-      announced.current = outcome;
+      announced.current = { outcome, phase };
       if (Platform.OS === 'web') focusReturnedControl({ opener: node, fallback: () => null });
       else AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [account?.id, focused, outcome, report, revision]);
+  }, [focused, hasNotice, outcome, phase, report, revision]);
+  if (checkingRecovery) {
+    const { checking, offline, retry, setup } = checkingRecovery;
+    return (
+      <Card className="mb-4 gap-3 border-mint-200 bg-mint-50 p-4 dark:border-mint-800 dark:bg-mint-950 sm:p-5">
+        <View className="gap-1">
+          <Text ref={message} tabIndex={-1} accessibilityRole="header" aria-level={2}
+            className="text-lg font-semibold text-ink-900 dark:text-ink-50">Account restored privately</Text>
+          <Text role="status" accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+            {offline ? 'Reconnect to check for the restored account.' : checking ? 'Checking for the restored account…'
+              : 'The restored account hasn’t appeared in Accounts yet.'}
+          </Text>
+        </View>
+        <View className="flex-row flex-wrap gap-2">
+          <Button label="Check Accounts again" variant="secondary" disabled={offline} onPress={retry} />
+          {setup ? <Button label={setup.expanded ? 'Hide account setup' : 'Set up another account'}
+            variant="ghost" expanded={setup.expanded} onPress={setup.toggle} /> : null}
+        </View>
+      </Card>
+    );
+  }
   if (!outcome || !account) return null;
   const href = { pathname: '/account/[id]', params: { id: account.id } } as const;
   const balanceNote = outcome.kind === 'merge' && outcome.verifiedBalances

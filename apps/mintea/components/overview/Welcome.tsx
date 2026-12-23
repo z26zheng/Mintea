@@ -9,12 +9,13 @@ import { PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { FirstBankAction } from './FirstBankAction';
 import { WelcomeIllustration } from './WelcomeIllustration';
 
-export function Welcome({ householdId, page, nextFocus, recovery, firstAccount = true, children }: {
+export function Welcome({ householdId, page, nextFocus, recovery, firstAccount = true, showSetup = true, children }: {
   householdId: string;
   page: 'Overview' | 'Accounts';
   nextFocus?: RefObject<Text | null>;
   recovery?: ReactNode;
   firstAccount?: boolean;
+  showSetup?: boolean;
   children?: ReactNode;
 }) {
   const router = useRouter();
@@ -29,14 +30,14 @@ export function Welcome({ householdId, page, nextFocus, recovery, firstAccount =
           </Text>
           <PlaidConnectionFeedback />
           {recovery}
-          <AccountSetupCard householdId={householdId} nextFocus={nextFocus} firstAccount={firstAccount}
-            secondaryAction={<Button label="Open Budget" variant="ghost" className="px-2.5"
-              onPress={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: '1' } })} />} />
-          <View>
+          {showSetup ? <>
+            <AccountSetupCard householdId={householdId} nextFocus={nextFocus} firstAccount={firstAccount}
+              secondaryAction={<Button label="Open Budget" variant="ghost" className="px-2.5"
+                onPress={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: '1' } })} />} />
             <Text className="max-w-md px-2.5 text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
               You can set spending limits before adding an account.
             </Text>
-          </View>
+          </> : null}
           {children}
         </View>
       </Screen>

@@ -19,6 +19,8 @@ import { bankConnectionLabels } from '../../lib/bankConnectionLabels';
 import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
+import { verifiedOutcomeAccount, type AccountOutcome } from '../../lib/accountAccess';
+import { useAccountOutcome } from '../../lib/accountAccessBoundary';
 import { useRouteModal } from '../../lib/routeModal';
 import { accountCurrencies, activeCurrency } from '../../lib/overview';
 import { Badge, Button, Card, Divider, ErrorNotice, IconBadge, IconButton, Loading, Money, PageHeader, Row } from '../../components/ui';
@@ -155,6 +157,8 @@ export default function Accounts() {
   const [groupByBank, setGroupByBank] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [showSetupAfter, setShowSetupAfter] = useState<AccountOutcome | null>(null);
+  const { outcome, revision } = useAccountOutcome();
   const profile = useQuery(profileQuery(client));
   const accounts = useQuery(accountsQuery(client));
   const institutions = useQuery(plaidItemsQuery(client));
@@ -171,9 +175,18 @@ export default function Accounts() {
     if (Platform.OS !== 'web') creditFocus.remember('credit');
     openModal('/credit', creditLink.current, () => creditLink.current ?? heading.current);
   };
-  const householdId = !profile.isError && !profile.isPaused && profile.data?.id === readerId ? profile.data?.household_id : undefined;
+  const householdId = !profile.isError && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === readerId
+    ? profile.data?.household_id : undefined;
   const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, householdId, institutions.data);
-  const recentRemovals = readerId && householdId ? (
+  const verifiedAccounts = accounts.isSuccess && !accounts.isPaused && !accounts.isPlaceholderData ? accounts.data : undefined;
+  const waitingForRecovery = outcome?.kind === 'recovery' && outcome.viewer === readerId && outcome.householdId === householdId &&
+    revision >= outcome.revision && revision <= outcome.revision + 1 && !verifiedOutcomeAccount(outcome, verifiedAccounts, readerId, revision);
+  const recoveryCheck = waitingForRecovery ? {
+    checking: accounts.isFetching && !accounts.isPaused,
+    offline: !online || accounts.isPaused,
+    retry: () => { void accounts.refetch({ cancelRefetch: false }); },
+  } : undefined;
+  const recentRemovals = !waitingForRecovery && readerId && householdId ? (
     <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId} />
   ) : null;
 
@@ -185,6 +198,18 @@ export default function Accounts() {
     scroll.current?.scrollTo({ y: 0, animated: false });
     navigation.setParams({ fromOverview: undefined });
   }, [focused, fromOverview, navigation]);
+
+  if (recoveryCheck && householdId && !accounts.data?.length) {
+    const showSetup = showSetupAfter === outcome;
+    return (
+      <Welcome householdId={householdId} page="Accounts" nextFocus={heading} firstAccount={false} showSetup={showSetup}
+        recovery={<AccountOutcomeNotice heading={heading} viewer={readerId} recoveryCheck={{
+          ...recoveryCheck, setup: { expanded: showSetup, toggle: () => setShowSetupAfter(showSetup ? null : outcome) },
+        }} />}>
+        <View className="mt-4"><CreditCenterLink link={creditLink} onPress={openCredit} /></View>
+      </Welcome>
+    );
+  }
 
   if (accounts.isPaused && !accounts.data?.length) {
     return <ErrorNotice message="Reconnect to load accounts." onRetry={() => accounts.refetch()} />;
@@ -292,7 +317,7 @@ export default function Accounts() {
           {adding && !desktop ? <View className="mx-4 mb-4"><AddAccounts /></View> : null}
           <View className="mx-4">
             <PendingMergeDisconnects />
-            <AccountOutcomeNotice heading={heading} accounts={accounts.isSuccess && !accounts.isPaused ? accounts.data : undefined} viewer={readerId} />
+            <AccountOutcomeNotice heading={heading} accounts={verifiedAccounts} viewer={readerId} recoveryCheck={recoveryCheck} />
             <PlaidConnectionFeedback />
             <RefreshFeedback state={sync} />
             {recentRemovals}
