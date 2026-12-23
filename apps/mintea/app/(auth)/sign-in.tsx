@@ -7,7 +7,7 @@ import type { SocialProvider } from '../../lib/nativeAuth';
 import { clearWebSignInRecovery } from '../../lib/webSignInRecovery';
 import {
   MIN_PASSWORD_LENGTH,
-  familyInviteDestination,
+  FAMILY_SWITCH_RESUME, familyInviteDestination, familySwitchDestination,
   familyInviteFromFragment,
   normalizeAuthMode,
   normalizeInviteToken,
@@ -32,7 +32,7 @@ export default function SignIn() {
   const {
     session, isLoading, isRecoveringPassword, mfaStatus, signIn, signUp,
     resendConfirmation, providers, signInWithProvider, authReturn, linkError, clearLinkError,
-    resumedInvite, resumeInvite, authTask, setPasswordResetDraft, cancelWebSignIn,
+    resumedInvite, resumeInvite, familySwitch, authTask, setPasswordResetDraft, cancelWebSignIn,
   } = useAuth();
   const router = useRouter();
   const params = useLocalSearchParams<{
@@ -43,12 +43,18 @@ export default function SignIn() {
     '#'?: string;
     resume?: string;
   }>();
+  const reviewFamily = params.resume === FAMILY_SWITCH_RESUME;
+  const nativeOAuthInvite = Platform.OS !== 'web' && authReturn?.flow === 'oauth' && authReturn.outcome === 'success' && authReturn.invite;
+  const reviewFromMemory = reviewFamily && !nativeOAuthInvite;
   const invite = familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite) ??
+    (reviewFamily ? familySwitch?.token : null) ??
     (params.resume === 'family' ? resumedInvite ?? authReturn?.invite : null) ??
     (authReturn?.flow === 'oauth' && authReturn.outcome === 'success' ? authReturn.invite : null);
   const mode = normalizeAuthMode(params.mode);
   const isSignUp = mode === 'sign-up';
-  const statusKey = normalizeSignInStatus(params.status);
+  const statusKey = normalizeSignInStatus(params.status) ?? (reviewFamily ? 'switch-account' : null);
+  const pastedWebInvite = Platform.OS === 'web' && reviewFamily && (familySwitch?.pasted ?? !invite);
+  const externalInvite = pastedWebInvite ? null : invite;
   const iosStatus = Platform.OS === 'ios' && !isSignUp ? statusKey : null;
   const iosSignedIn = Platform.OS === 'ios' && Boolean(session);
   const status = isSignUp ? null : signInStatusCopy(statusKey, providers.includes('google'), providers.includes('apple'));
@@ -84,7 +90,7 @@ export default function SignIn() {
   }, [authTask, taskEntry]));
 
   useLayoutEffect(() => {
-    if (iosSignedIn || iosStatus) setEmail('');
+    if (iosSignedIn || iosStatus || statusKey === 'switch-account') setEmail('');
     setPassword('');
     setPasswordTouched(false);
     setConfirmation(null);
@@ -92,7 +98,7 @@ export default function SignIn() {
     setError(null);
     setProviderError(null);
     setNotice(status?.notice ?? null);
-  }, [mode, iosSignedIn, iosStatus, status?.notice]);
+  }, [mode, iosSignedIn, iosStatus, status?.notice, statusKey]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -114,14 +120,15 @@ export default function SignIn() {
   if (session && mfaStatus !== 'ready') {
     // Native provider returns already hold their invitation in AuthProvider.
     const routeInvite = Platform.OS !== 'web' && authReturn?.flow === 'oauth' && authReturn.invite === invite ? null : invite;
-    return <Redirect href={familyInviteDestination('/(auth)/verify-mfa', routeInvite, Platform.OS === 'web')} />;
+    return <Redirect href={reviewFromMemory ? familySwitchDestination('/(auth)/verify-mfa')
+      : familyInviteDestination('/(auth)/verify-mfa', routeInvite, Platform.OS === 'web')} />;
   }
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
-  if (session) return <FinishSignIn invite={invite} />;
+  if (session) return <FinishSignIn invite={invite} reviewFamily={reviewFromMemory} />;
 
   const emailError = emailTouched ? validateAuthEmail(email) : undefined;
   const passwordError = passwordTouched ? validateAuthPassword(password, isSignUp) : undefined;
-  const nativeHome = !invite && !linkError ? { disabled: Boolean(busy) } : undefined;
+  const nativeHome = !invite && !reviewFamily && !linkError ? { disabled: Boolean(busy) } : undefined;
 
   function start(action: Action): boolean {
     if (activeAction.current) return false;
@@ -174,11 +181,11 @@ export default function SignIn() {
 
     try {
       if (isSignUp) {
-        const result = await signUp(email, password, invite);
+        const result = await signUp(email, password, externalInvite, reviewFamily);
         if (result.status === 'confirmation-required') showConfirmation(true);
         else clearPassword();
       } else {
-        await signIn(email, password);
+        await signIn(email, password, reviewFamily);
         clearPassword();
       }
     } catch (caught) {
@@ -192,7 +199,7 @@ export default function SignIn() {
   async function resend() {
     if (!confirmation || !cooldown.canResend() || !start('resend')) return;
     try {
-      await resendConfirmation(confirmation.email, invite);
+      await resendConfirmation(confirmation.email, externalInvite);
       setConfirmation({ ...confirmation, sent: true });
       cooldown.start();
       setNotice('If your address still needs confirmation, a new link is on its way.');
@@ -208,7 +215,7 @@ export default function SignIn() {
     dismissNativeAuthKeyboard();
     clearPassword();
     try {
-      await signInWithProvider(provider, invite, statusKey === 'switch-account');
+      await signInWithProvider(provider, externalInvite, statusKey === 'switch-account', pastedWebInvite);
     } catch (caught) {
       setProviderError(caught instanceof AuthActionError ? caught.message : 'Could not open sign-in. Try again.');
       finish();
@@ -228,6 +235,9 @@ export default function SignIn() {
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
           {confirmation.sent ? 'Check your spam folder if the email doesn’t appear.' : 'You can request a new confirmation link below.'}
         </Text>
+        {pastedWebInvite ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          After signing in, open Family → Join a family and paste your invitation again.
+        </Text> : null}
         {error ? <AuthNotice error>{error}</AuthNotice> : null}
         {notice ? <AuthNotice>{notice}</AuthNotice> : null}
         <AuthButton
@@ -267,11 +277,14 @@ export default function SignIn() {
       title={isSignUp ? 'Create your account' : 'Sign in to Mintea'}
       headingNotice={headingNotice}
       nativeHome={nativeHome}
-      description={invite ? 'Use the email address your family invitation was sent to.'
+      description={invite || reviewFamily ? 'Use the email address your family invitation was sent to.'
         : status?.subtitle ?? (isSignUp ? undefined : signInDestinationHint(authTask.peek()))}
     >
       {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
       {notice ? <AuthNotice readWithHeading={Boolean(headingNotice)}>{notice}</AuthNotice> : null}
+      {pastedWebInvite ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        If you use Google or follow an email link, paste the invitation again after signing in.
+      </Text> : null}
       {providersFirst && providerButtons ? <>{providerButtons}<AuthDivider /></> : null}
       <Field
         ref={emailInput}
@@ -322,11 +335,11 @@ export default function SignIn() {
             label="Forgot your password?"
             onPress={() => {
               if (Platform.OS === 'web') cancelWebSignIn();
-              resumeInvite(invite);
+              resumeInvite(externalInvite);
               setPasswordResetDraft(passwordResetPrefill(email));
               router.push({
                 pathname: '/(auth)/forgot-password',
-                ...(invite ? { params: { resume: 'family' } } : {}),
+                ...(externalInvite ? { params: { resume: 'family' } } : {}),
               });
             }}
             disabled={Boolean(busy)}
@@ -346,7 +359,7 @@ export default function SignIn() {
       {!providersFirst && providerButtons ? <><AuthDivider />{providerButtons}</> : null}
 
       <AuthResourceLinks disabled={Boolean(busy)} />
-      {Platform.OS !== 'web' && !invite && !linkError ? (
+      {Platform.OS !== 'web' && !invite && !reviewFamily && !linkError ? (
         <View className="items-start gap-0.5 border-t border-ink-200 pt-2 dark:border-ink-800">
           <AuthTextButton label="Explore a sample household" disabled={Boolean(busy)} onPress={() => {
             if (activeAction.current) return;

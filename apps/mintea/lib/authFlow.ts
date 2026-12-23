@@ -4,6 +4,7 @@ import productionSupabase from '../../../scripts/production-supabase.json' with 
 
 export type SignInStatus = 'signed-out' | 'switch-account';
 export type AuthMode = 'sign-in' | 'sign-up';
+export const FAMILY_SWITCH_RESUME = 'family-switch';
 
 export function normalizeAuthMode(value: string | string[] | undefined): AuthMode {
   return (Array.isArray(value) ? value[0] : value) === 'sign-up' ? 'sign-up' : 'sign-in';
@@ -116,6 +117,29 @@ export function familyInviteFromFragment(fragment: Param): string | null {
   return firstParam(fragment)?.match(/^#?token=([a-f0-9]{64})$/i)?.[1] ?? null;
 }
 
+const familyInviteOrigin = 'https://mintea-seven.vercel.app';
+
+export function readFamilyInvitationInput(input: string, origin?: string): string | null {
+  const value = input.trim();
+  const token = normalizeInviteToken(value);
+  if (token) return token;
+  try {
+    const url = new URL(value);
+    const web = (url.origin === familyInviteOrigin || url.origin === origin) && url.pathname === '/family/accept';
+    const native = url.protocol === 'mintea:' && `${url.hostname}${url.pathname}`.replace(/^\//, '') === 'family/accept';
+    if ((!web && !native) || url.username || url.password) return null;
+    if (url.hash) return url.searchParams.has('token') ? null : familyInviteFromFragment(url.hash);
+    // Keep already-issued browser and native invitation links usable.
+    return url.searchParams.getAll('token').length === 1 ? normalizeInviteToken(url.searchParams.get('token')) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function familySwitchDestination<Path extends '/family/accept' | '/(auth)/sign-in' | '/(auth)/verify-mfa'>(pathname: Path) {
+  return { pathname, params: { resume: FAMILY_SWITCH_RESUME, ...(pathname === '/(auth)/sign-in' ? { status: 'switch-account' } : {}) } };
+}
+
 export function familyInviteDestination<Path extends '/family/accept' | '/(auth)/sign-in' | '/(auth)/verify-mfa'>(
   pathname: Path, invite: string | null, web: boolean,
 ) {
@@ -129,7 +153,7 @@ export function productionFamilyInviteUrl(token: string, supabaseUrl: string | u
   const invite = normalizeInviteToken(token);
   if (!invite || (supabaseUrl !== backend && supabaseUrl !== `${backend}/`)) return null;
   // The browser can read the invitation without including it in HTTP request URLs.
-  return `https://mintea-seven.vercel.app/family/accept#token=${invite}`;
+  return `${familyInviteOrigin}/family/accept#token=${invite}`;
 }
 
 const accountDestinations = {

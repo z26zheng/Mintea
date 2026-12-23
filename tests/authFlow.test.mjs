@@ -14,6 +14,7 @@ import {
   createAuthTask,
   familyInviteDestination,
   familyInviteFromFragment,
+  familySwitchDestination,
   nativeAccountReturnPath,
   normalizeAuthMode,
   normalizeInviteToken,
@@ -22,6 +23,7 @@ import {
   productionFamilyInviteUrl,
   readAuthIntent,
   readAuthReturn,
+  readFamilyInvitationInput,
   readAuthTaskIntent,
   readNativeOAuthAttempt,
   readRecoveryRecord,
@@ -126,6 +128,21 @@ test('a provider failure leaves completed local sign-out successful', async () =
 
 const invite = 'a'.repeat(64);
 const returnOrigin = 'https://mintea.example';
+
+test('Family switch routes carry only a continuation marker and accept Mintea invitations', () => {
+  assert.deepEqual(familySwitchDestination('/(auth)/sign-in'), {
+    pathname: '/(auth)/sign-in', params: { resume: 'family-switch', status: 'switch-account' },
+  });
+  assert.deepEqual(familySwitchDestination('/family/accept'), { pathname: '/family/accept', params: { resume: 'family-switch' } });
+  for (const input of [invite, `  ${invite}  `, `https://mintea-seven.vercel.app/family/accept#token=${invite}`,
+    `${returnOrigin}/family/accept?token=${invite}`, `mintea://family/accept?token=${invite}`]) {
+    assert.equal(readFamilyInvitationInput(input, returnOrigin), invite);
+  }
+  for (const input of [`https://example.test/family/accept#token=${invite}`, `${returnOrigin}/outside?token=${invite}`,
+    `mintea://family/accept?token=${invite}&token=${invite}`, `${returnOrigin}/family/accept?token=${invite}#token=${invite}`]) {
+    assert.equal(readFamilyInvitationInput(input, returnOrigin), null);
+  }
+});
 
 test('auth returns allow a dashboard or one validated family invitation', () => {
   assert.deepEqual(signedInDestination([invite]), {

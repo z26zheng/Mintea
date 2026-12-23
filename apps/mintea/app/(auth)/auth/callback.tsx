@@ -8,7 +8,7 @@ import { FinishSignIn } from '../../../components/auth/FinishSignIn';
 import { useEmailCooldown } from '../../../components/auth/useEmailCooldown';
 import { Field, Loading } from '../../../components/ui';
 import { AuthActionError, useAuth } from '../../../lib/auth';
-import { validateAuthEmail } from '../../../lib/authFlow';
+import { familySwitchDestination, validateAuthEmail } from '../../../lib/authFlow';
 
 export default function AuthCallback() {
   const router = useRouter();
@@ -16,10 +16,11 @@ export default function AuthCallback() {
     resendConfirmation } = useAuth();
 
   if (isLoading || mfaStatus === 'checking') return <Loading label="Finishing sign in…" />;
-  if (session && mfaStatus !== 'ready') return <Redirect href="/(auth)/verify-mfa" />;
+  if (session && mfaStatus !== 'ready') return <Redirect href={authReturn?.reviewFamily
+    ? familySwitchDestination('/(auth)/verify-mfa') : '/(auth)/verify-mfa'} />;
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
   if (authReturn?.outcome === 'success' && session) {
-    return <FinishSignIn invite={authReturn.invite} />;
+    return <FinishSignIn invite={authReturn.invite} reviewFamily={authReturn.reviewFamily} />;
   }
 
   if (session) return <SignedInAccountHelp linkError={linkError} />;
@@ -28,7 +29,7 @@ export default function AuthCallback() {
   function goToSignIn() {
     clearLinkError();
     resumeInvite(invite);
-    router.replace({
+    router.replace(authReturn?.reviewFamily ? familySwitchDestination('/(auth)/sign-in') : {
       pathname: '/(auth)/sign-in',
       ...(invite ? { params: { resume: 'family' } } : {}),
     });

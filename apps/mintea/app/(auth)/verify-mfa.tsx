@@ -8,41 +8,44 @@ import { FinishSignIn } from '../../components/auth/FinishSignIn';
 import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { Field, Loading } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { authenticatorCodeInput, familyInviteDestination, familyInviteFromFragment, normalizeInviteToken } from '../../lib/authFlow';
+import { FAMILY_SWITCH_RESUME, authenticatorCodeInput, familyInviteDestination, familyInviteFromFragment, familySwitchDestination, normalizeInviteToken } from '../../lib/authFlow';
 
 type Authenticator = Awaited<ReturnType<typeof listAuthenticators>>[number];
 type VerificationAction = RefObject<'verify' | 'cancel' | null>;
 type Cancellation = { action: VerificationAction; cancelling: boolean; onCancelChange: (busy: boolean) => void };
 
 export default function VerifyMfaRoute() {
-  const { session, isLoading, isRecoveringPassword, mfaStatus, recheckMfa, authReturn, resumedInvite } = useAuth();
+  const { session, isLoading, isRecoveringPassword, mfaStatus, recheckMfa, authReturn, familySwitch, resumedInvite } = useAuth();
   const action = useRef<VerificationAction['current']>(null);
   const [cancelling, setCancelling] = useState(false);
   const cancellation = { action, cancelling, onCancelChange: setCancelling };
-  const params = useLocalSearchParams<{ invite?: string | string[]; '#'?: string }>();
-  const invite = familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite) ??
+  const params = useLocalSearchParams<{ invite?: string | string[]; '#'?: string; resume?: string }>();
+  const reviewFamily = params.resume === FAMILY_SWITCH_RESUME;
+  const invite = familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite) ?? (reviewFamily ? familySwitch?.token : null) ??
     authReturn?.invite ?? resumedInvite;
 
   if (isLoading || mfaStatus === 'checking') return <Loading label="Checking your sign-in…" />;
-  if (!session) return <Redirect href={familyInviteDestination('/(auth)/sign-in', invite, Platform.OS === 'web')} />;
+  if (!session) return <Redirect href={reviewFamily ? familySwitchDestination('/(auth)/sign-in')
+    : familyInviteDestination('/(auth)/sign-in', invite, Platform.OS === 'web')} />;
   if (mfaStatus === 'ready') {
     if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
-    return <FinishSignIn invite={invite} />;
+    return <FinishSignIn invite={invite} reviewFamily={reviewFamily} />;
   }
   if (mfaStatus === 'unavailable') {
     return (
       <AuthFrame title="Check your sign-in" glyph="lock-closed-outline"
         description="Mintea could not confirm whether this session needs a second step.">
         <AuthButton label="Try again" disabled={cancelling} onPress={() => { if (!action.current) recheckMfa(); }} />
-        <CancelVerification invite={invite} disabled={false} {...cancellation} />
+        <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} disabled={false} {...cancellation} />
       </AuthFrame>
     );
   }
-  return <AuthenticatorChallenge key={session.user.id} invite={invite} {...cancellation} />;
+  return <AuthenticatorChallenge key={session.user.id} invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} {...cancellation} />;
 }
 
-function CancelVerification({ invite, disabled, action, cancelling, onCancelChange }: Cancellation & {
+function CancelVerification({ invite, reviewFamily, disabled, action, cancelling, onCancelChange }: Cancellation & {
   invite: string | null;
+  reviewFamily: boolean;
   disabled: boolean;
 }) {
   const { signOut, resumeInvite } = useAuth();
@@ -57,7 +60,8 @@ function CancelVerification({ invite, disabled, action, cancelling, onCancelChan
     try {
       await signOut();
       resumeInvite(invite);
-      router.replace({ pathname: '/(auth)/sign-in', params: invite ? { resume: 'family' } : {} });
+      router.replace(reviewFamily ? familySwitchDestination('/(auth)/sign-in')
+        : { pathname: '/(auth)/sign-in', params: invite ? { resume: 'family' } : {} });
     } catch {
       setError('Could not sign out. Try again.');
     } finally {
@@ -75,7 +79,7 @@ function CancelVerification({ invite, disabled, action, cancelling, onCancelChan
   );
 }
 
-function AuthenticatorChallenge({ invite, ...cancellation }: Cancellation & { invite: string | null }) {
+function AuthenticatorChallenge({ invite, reviewFamily, ...cancellation }: Cancellation & { invite: string | null; reviewFamily: boolean }) {
   const { client, recheckMfa } = useAuth();
   const focused = useIsFocused();
   const [factors, setFactors] = useState<Authenticator[] | null>(null);
@@ -179,7 +183,7 @@ function AuthenticatorChallenge({ invite, ...cancellation }: Cancellation & { in
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
         Lost your authenticator? Try another one you added or manage authenticators from a verified session. Resetting your password still requires a code.
       </Text>
-      <CancelVerification invite={invite} disabled={busy} {...cancellation} />
+      <CancelVerification invite={invite} reviewFamily={reviewFamily} disabled={busy} {...cancellation} />
     </AuthFrame>
   );
 }

@@ -779,6 +779,97 @@ test('a sign-out queued before a new login cannot clear the replacement session 
   assert.equal(view.items.get(`${view.key}-code-verifier`), 'new-verifier');
 });
 
+test('an invitation switch publishes only an in-memory handoff after local sign-out on web and native', async () => {
+  for (const [platform, pasted] of [['web', true], ['web', false], ['ios', true]]) {
+    const first = knownSession('first');
+    const next = knownSession('following');
+    const token = 'a'.repeat(64);
+    const invite = { token, pasted, from: pasted ? null : token };
+    const view = authProvider('/family/accept', first, null, { platform });
+    view.render();
+    await tick();
+    const old = view.render();
+    await old.switchFamilyAccount(invite, () => true);
+    assert.equal(view.render().session, null);
+    assert.equal(view.render().authTask.signInStatus(), 'switch-account');
+    assert.deepEqual(view.render().familySwitch, invite);
+    assert.equal([...view.items.values(), ...view.tabItems.values()].some((value) => value.includes(token)), false);
+    await assert.rejects(old.client.accessToken(), /session changed/);
+
+    view.setPasswordSession(next);
+    await view.render().signIn('following@example.test', 'fixture-password', true);
+    assert.equal(view.render().session.user.id, 'following');
+    assert.deepEqual(view.render().familySwitch, invite);
+    assert.equal(view.render().authReturn, null);
+    view.signIn(knownSession('unrelated'));
+    assert.equal(view.render().familySwitch, null);
+  }
+});
+
+test('a failed or superseded invitation switch keeps the current login and leaves no handoff', async () => {
+  for (const platform of ['web', 'ios']) {
+    const checked = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const first = knownSession('first');
+    const replacement = knownSession('replacement');
+    let fault = false;
+    let pause = false;
+    const view = authProvider('/family/accept', first, null, {
+      platform,
+      async beforeStorageWrite() {
+        if (fault) throw new Error('Sign-in storage denied');
+        if (pause) { checked.resolve(); await release.promise; }
+      },
+    });
+    view.render();
+    await tick();
+    const old = view.render();
+    const invite = { token: 'a'.repeat(64), pasted: true, from: null };
+    await assert.rejects(old.switchFamilyAccount({ ...invite, token: 'invalid' }, () => true), /valid family invitation/);
+    fault = true;
+    await assert.rejects(old.switchFamilyAccount(invite, () => true), /Allow site data/);
+    fault = false;
+    assert.equal(view.render().familySwitch, null);
+    assert.equal(view.render().session.user.id, 'first');
+
+    let currentInput = invite.token;
+    pause = true;
+    const switching = assert.rejects(old.switchFamilyAccount(invite, () => currentInput === invite.token), /session changed/i);
+    await checked.promise;
+    currentInput = 'b'.repeat(64);
+    release.resolve();
+    await switching;
+    assert.equal(view.render().familySwitch, null);
+    assert.equal(view.render().session.user.id, 'first');
+    assert.deepEqual(view.revocations, []);
+
+    const stale = old.switchFamilyAccount(invite, () => true);
+    view.signIn(replacement);
+    await assert.rejects(stale, /session changed/);
+    assert.equal(view.render().session.user.id, 'replacement');
+    assert.equal(view.render().familySwitch, null);
+  }
+});
+
+test('web Google resumes a blank Family review without storing the pasted invitation', async () => {
+  const token = 'a'.repeat(64);
+  const launch = authProvider('/sign-in?status=switch-account&resume=family-switch', null);
+  launch.render();
+  await tick();
+  await launch.render().signInWithProvider('google', token, true, true);
+  assert.equal(launch.authorizations[0].options.queryParams.prompt, 'select_account');
+  const href = webOAuthReturn(launch);
+  assert.equal(href.includes(token), false);
+  assert.equal([...launch.items.values(), ...launch.tabItems.values()].some((value) => value.includes(token)), false);
+
+  const returned = authProvider(href, null, knownSession('following'), { tabStored: launch.tabItems });
+  returned.render();
+  await tick();
+  assert.equal(returned.render().authReturn.reviewFamily, true);
+  assert.equal(returned.render().authReturn.invite, null);
+  assert.equal(returned.render().familySwitch, null);
+});
+
 test('local sign-out completes during a stalled revocation and preserves a later login and verifier', async () => {
   for (const [platform, hasLocks] of [['web', true], ['web', false], ['ios', false]]) {
     const requests = [];

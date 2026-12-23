@@ -65,7 +65,10 @@ type AuthReturnState = {
   invite: string | null;
   userId: string | null;
   retryAccountSwitch?: true;
+  reviewFamily?: true;
 };
+
+type FamilySwitch = { token: string; pasted: boolean; from: string | null };
 
 type AuthState = {
   client: MinteaClient;
@@ -83,14 +86,16 @@ type AuthState = {
   finishAuthTask: (userId: string) => { path: AuthTaskIntent['path'] | null } | null;
   resumedInvite: string | null;
   resumeInvite: (invite: string | null) => void;
+  familySwitch: FamilySwitch | null;
+  switchFamilyAccount: (invite: FamilySwitch, isActive: () => boolean) => Promise<void>;
   linkError: string | null;
   clearLinkError: () => void;
   cancelWebSignIn: () => void;
-  signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, invite?: string | null) => Promise<SignUpResult>;
+  signIn: (email: string, password: string, reviewFamily?: boolean) => Promise<void>;
+  signUp: (email: string, password: string, invite?: string | null, reviewFamily?: boolean) => Promise<SignUpResult>;
   resendConfirmation: (email: string, invite?: string | null) => Promise<void>;
   providers: readonly SocialProvider[];
-  signInWithProvider: (provider: SocialProvider, invite: string | null, switching: boolean) => Promise<void>;
+  signInWithProvider: (provider: SocialProvider, invite: string | null, switching: boolean, reviewFamily?: boolean) => Promise<void>;
   signOut: () => Promise<void>;
   requestPasswordReset: (email: string, invite?: string | null) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
@@ -168,7 +173,7 @@ function writeTaskStorage(value: string | null) {
   } catch { /* Browsers can deny storage. */ }
 }
 
-type WebOAuthAttempt = { id: string; verifier: string; expiresAt: number; invite: string | null };
+type WebOAuthAttempt = { id: string; verifier: string; expiresAt: number; invite: string | null; reviewFamily?: true };
 
 function readWebOAuthAttempt(id: string | null): WebOAuthAttempt | null {
   if (!id) return null;
@@ -176,7 +181,8 @@ function readWebOAuthAttempt(id: string | null): WebOAuthAttempt | null {
     const attempt: Partial<WebOAuthAttempt> | null = JSON.parse(window.sessionStorage.getItem(WEB_OAUTH_KEY) ?? 'null');
     if (attempt?.id === id && typeof attempt.verifier === 'string' && attempt.verifier &&
         typeof attempt.expiresAt === 'number') {
-      return { id, verifier: attempt.verifier, expiresAt: attempt.expiresAt, invite: normalizeInviteToken(attempt.invite) };
+      return { id, verifier: attempt.verifier, expiresAt: attempt.expiresAt, invite: normalizeInviteToken(attempt.invite),
+        ...(attempt.reviewFamily === true ? { reviewFamily: true } : {}) };
     }
   } catch { /* An unreadable attempt can't authorize a return. */ }
   return null;
@@ -320,6 +326,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const [recoveryScope, setRecoveryScope] = useState<object | null>(null);
   const [linkReturn, setAuthReturn] = useState<AuthReturnState | null>(null);
   const [resumedInvite, setResumedInvite] = useState<string | null>(null);
+  const [familySwitch, setFamilySwitch] = useState<FamilySwitch | null>(null);
+  const signingInForFamily = useRef(false);
   const [passwordResetDraft, setPasswordResetDraft] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
   const [queueLink] = useState(createNativeLinkQueue);
@@ -337,16 +345,19 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     Platform.OS === 'web' && typeof window !== 'undefined' ? {
       location: initialWebLocation ?? window.location, storage: () => window.sessionStorage, newId: Crypto.randomUUID,
     } : undefined));
-  const runSignInCommand = useCallback(<T,>(command: () => Promise<T>) => {
+  const runSignInCommand = useCallback(<T,>(command: () => Promise<T>, reviewFamily = false) => {
     if (Platform.OS === 'web') clearWebSignInRecovery();
     return runAuthCommand(async () => {
       clearWebOAuthAttempt();
       const cancel = Platform.OS === 'web' ? authTask.beginWebSignIn(window.location) : undefined;
+      signingInForFamily.current = reviewFamily;
       try { return await command(); }
       catch (error) {
         cancel?.();
         if (cancel) void writeAuthTaskIntent(null);
         throw error;
+      } finally {
+        signingInForFamily.current = false;
       }
     });
   }, [authTask, runAuthCommand]);
@@ -388,6 +399,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     expectedCallback: number,
     nativeAttempt?: NativeOAuthAttempt,
     webOAuthInvite?: string | null,
+    reviewFamily?: true,
   ) => {
     const start = boundary.snapshot();
     if (expectedCallback !== callbackEpoch.current || nextSession && start.session?.access_token !== nextSession.access_token) return;
@@ -407,6 +419,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         outcome: nextSession ? 'success' : 'failed',
         invite,
         userId: reader,
+        ...(reviewFamily ? { reviewFamily } : {}),
         ...(!nextSession && nativeAttempt?.switching ? { retryAccountSwitch: true } : {}),
       });
     }
@@ -519,6 +532,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const previous = boundary.snapshot();
       const scope = boundary.record(event, next);
       const changedUser = authTask.setUser(next?.user.id ?? null);
+      if (next && !previous.session && !signingInForFamily.current) setFamilySwitch(null);
       if (Platform.OS === 'web' && next) clearWebSignInRecovery();
       if (event === 'SIGNED_OUT') {
         signedOut = true;
@@ -538,6 +552,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         setRecoveryScope(null);
         setAuthReturn(null);
         setResumedInvite(null);
+        setFamilySwitch(null);
         setPasswordResetDraft('');
         if (previous.session) void clearRecovery(client, previous.session);
       }
@@ -683,7 +698,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const flow = recovering ? 'recovery' : callback.info.flow;
         const next = exchanged?.error || (flow === 'recovery' && !recovering) ? null : linked;
         await finishLink({ ...callback.info, flow }, next, taskEpoch, expectedCallback, undefined,
-          isOAuth ? oauth?.invite ?? null : undefined);
+          isOAuth ? oauth?.invite ?? null : undefined, oauth?.reviewFamily);
       }
 
       const next = sessionEvent === undefined ? data.session : sessionEvent;
@@ -729,6 +744,45 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     };
   }, [authTask, boundary, client, finishLink, handleNativeLink, receiveNativeLink, runAuthCommand]);
 
+  const leaveSession = useCallback((keepInvite?: FamilySwitch, isActive: () => boolean = () => true) => {
+    const changed = () => new AuthActionError('Your session changed. Try again.');
+    const initial = boundary.snapshot();
+    if (initial.scope !== dataScope || keepInvite && (!initial.session || !isActive())) {
+      return initial.session || keepInvite ? Promise.reject(changed()) : Promise.resolve();
+    }
+    // Invalidate a queued callback as soon as the user confirms sign-out.
+    nativeLinkSession.current += 1;
+    callbackEpoch.current++;
+    androidAuthReturn.current?.cancel();
+    clearWebOAuthAttempt();
+    const endSession = () => runAuthCommand(async () => {
+      const queued = boundary.snapshot();
+      if (queued.scope !== dataScope) {
+        if (!queued.session && !keepInvite) return;
+        throw changed();
+      }
+      const token = queued.session?.access_token;
+      const related = Platform.OS === 'web' ? [SIGNED_IN_RESET_KEY] : [SIGNED_IN_RESET_KEY, NATIVE_OAUTH_KEY];
+      const isCurrent = () => boundary.snapshot().scope === dataScope;
+      if (!authSessionKey || !await forgetLocalSession(sessionStorage, authSessionKey, token, related,
+        () => isCurrent() && isActive())) throw changed();
+
+      authTask.suppress();
+      void writeAuthTaskIntent(null);
+      void revokeNativePushForSignOut().catch(() => {});
+      if (queued.session) {
+        boundary.retire(queued.session);
+        if (isCurrent()) {
+          const invitation = keepInvite && isActive() ? keepInvite : null;
+          receiveSession.current?.('SIGNED_OUT', null);
+          if (invitation && !boundary.snapshot().session) setFamilySwitch(invitation);
+        }
+      }
+      if (token && onlineManager.isOnline()) void revokeCurrentDeviceSession(client, token);
+    });
+    return Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
+  }, [authTask, boundary, client, dataScope, runAuthCommand]);
+
   const value = useMemo<AuthState>(() => ({
     client: dataClient,
     session,
@@ -749,6 +803,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       return { path };
     },
     resumedInvite,
+    familySwitch,
+    switchFamilyAccount: (invite, isActive) => {
+      if (!normalizeInviteToken(invite.token)) return Promise.reject(new AuthActionError('Enter a valid family invitation.'));
+      return authTask.endSession('switch-account', () => leaveSession(invite, isActive));
+    },
     passwordResetDraft,
     setPasswordResetDraft,
     resumeInvite: setResumedInvite,
@@ -762,13 +821,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       void writeAuthTaskIntent(null);
     },
 
-    signIn: (email, password) => runSignInCommand(async () => {
+    signIn: (email, password, reviewFamily) => runSignInCommand(async () => {
       await clearNativeOAuth();
       const { error } = await client.auth.signInWithPassword({ email: normalizeEmail(email), password });
       if (error) throw friendlyAuthError(error, 'Could not sign in. Try again.');
-    }),
+    }, reviewFamily),
 
-    signUp: (email, password, invite) => runSignInCommand(async () => {
+    signUp: (email, password, invite, reviewFamily) => runSignInCommand(async () => {
       await clearNativeOAuth();
       const { data, error } = await client.auth.signUp({
         email: normalizeEmail(email),
@@ -783,7 +842,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         throw friendlyAuthError(error, 'Could not create your account. Try again.');
       }
       return data?.session ? { status: 'signed-in' } : { status: 'confirmation-required' };
-    }),
+    }, reviewFamily),
 
     resendConfirmation: (email, invite) => runSignInCommand(async () => {
       await clearNativeOAuth();
@@ -796,7 +855,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     }),
 
     providers: PROVIDERS,
-    signInWithProvider: async (provider, invite, switching) => {
+    signInWithProvider: async (provider, invite, switching, reviewFamily) => {
       if (!PROVIDERS.includes(provider)) throw new AuthActionError('This sign-in option is unavailable.');
       const queryParams = provider === 'google' ? { prompt: 'select_account' } : undefined;
       if (Platform.OS === 'web') {
@@ -807,7 +866,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           }
           const id = Crypto.randomUUID();
           launchedWebOAuth.current = id;
-          const redirectTo = await redirectFor('oauth', invite, authTask, { webOAuthAttempt: id });
+          const providerInvite = reviewFamily ? null : invite;
+          const redirectTo = await redirectFor('oauth', providerInvite, authTask, { webOAuthAttempt: id });
           const { url, verifier } = await withWebOAuthClient(null, async (auth, readVerifier) => {
             const { data, error } = await auth.signInWithOAuth({ provider, options: {
               redirectTo, skipBrowserRedirect: true, ...(queryParams && { queryParams }),
@@ -819,7 +879,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           if (!url || !verifier) throw new AuthActionError('Could not reach Google. Try again.');
           try {
             window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
-              id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(invite),
+              id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(providerInvite),
+              ...(reviewFamily ? { reviewFamily: true } : {}),
             } satisfies WebOAuthAttempt));
             window.location.assign(url);
           } catch {
@@ -896,40 +957,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
     },
 
-    signOut: () => {
-      const changed = () => new AuthActionError('Your session changed. Try again.');
-      const initial = boundary.snapshot();
-      if (initial.scope !== dataScope) return initial.session ? Promise.reject(changed()) : Promise.resolve();
-      // Invalidate a queued callback as soon as the user confirms sign-out.
-      nativeLinkSession.current += 1;
-      callbackEpoch.current++;
-      androidAuthReturn.current?.cancel();
-      clearWebOAuthAttempt();
-      const endSession = () => runAuthCommand(async () => {
-        // An in-flight provider exchange or another tab can finish signing
-        // out before this queued command starts. Never apply it to a new login.
-        const queued = boundary.snapshot();
-        if (queued.scope !== dataScope) {
-          if (!queued.session) return;
-          throw changed();
-        }
-        const token = queued.session?.access_token;
-        const related = Platform.OS === 'web' ? [SIGNED_IN_RESET_KEY] : [SIGNED_IN_RESET_KEY, NATIVE_OAUTH_KEY];
-        const isCurrent = () => boundary.snapshot().scope === dataScope;
-        if (!authSessionKey || !await forgetLocalSession(sessionStorage, authSessionKey, token, related, isCurrent)) throw changed();
-
-        authTask.suppress();
-        void writeAuthTaskIntent(null);
-        // Start revoking the departing binding before a replacement can enroll.
-        void revokeNativePushForSignOut().catch(() => {});
-        if (queued.session) {
-          boundary.retire(queued.session);
-          if (isCurrent()) receiveSession.current?.('SIGNED_OUT', null);
-        }
-        if (token && onlineManager.isOnline()) void revokeCurrentDeviceSession(client, token);
-      });
-      return Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
-    },
+    signOut: () => leaveSession(),
 
     requestPasswordReset: (email, invite) => runAuthCommand(async () => {
       if (Platform.OS === 'web') {
@@ -992,7 +1020,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setRecoveryScope((current) => current === dataScope ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
     }),
-  }), [authReturn, authTask, boundary, client, credentialScope, dataClient, dataScope, isLoading, isRecoveringPassword, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session]);
+  }), [authReturn, authTask, boundary, client, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

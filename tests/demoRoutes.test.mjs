@@ -144,13 +144,15 @@ test('a second Family link on an existing route starts a new review without expo
   let token = 'a'.repeat(64);
   let fragment;
   let userId = 'reader';
+  let sessionScope = {};
   let source;
   const { default: Route } = loadRoute('app/family/accept.tsx', {
     react: { useState: (initial) => [source ??= initial, (next) => { source = next; }] },
     'expo-router': { useLocalSearchParams: () => ({ token, '#': fragment }) },
     'react-native': {}, '@tanstack/react-query': {}, '@mintea/core': {},
-    '../../lib/auth': { useAuth: () => ({ session: { user: { id: userId } }, mfaStatus: 'ready' }) },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: userId } }, sessionScope, mfaStatus: 'ready' }) },
     '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': {},
+    '../../components/settings/SessionSettings': {},
     '../../lib/supabase': { isSupabaseConfigured: true }, '../../components/ui': {},
   });
   const Gate = Route().type;
@@ -168,13 +170,38 @@ test('a second Family link on an existing route starts a new review without expo
   assert.notEqual(next.key, first.key);
   assert.ok(!next.key.includes(secondToken));
   assert.equal(render().key, next.key);
+  sessionScope = {};
+  const sameAccount = render();
+  assert.notEqual(sameAccount.key, next.key);
+  assert.equal(sameAccount.props.initialToken, secondToken);
   userId = 'another';
   const changedUser = render();
-  assert.notEqual(changedUser.key, next.key);
+  assert.notEqual(changedUser.key, sameAccount.key);
   fragment = undefined;
   const blank = render();
   assert.notEqual(blank.key, changedUser.key);
   assert.equal(blank.props.initialToken, '');
+});
+
+test('a confirmed pasted invitation uses a tokenless switch route and a new link supersedes it', () => {
+  const saved = 'a'.repeat(64);
+  const next = 'b'.repeat(64);
+  let fragment;
+  let source;
+  const Redirect = () => null;
+  const { default: Route } = loadRoute('app/family/accept.tsx', {
+    react: { useState: (initial) => [source ??= initial, (value) => { source = value; }] },
+    'expo-router': { Redirect, useLocalSearchParams: () => ({ '#': fragment }) },
+    'react-native': { Platform: { OS: 'web' } }, '@tanstack/react-query': {}, '@mintea/core': {},
+    '../../lib/auth': { useAuth: () => ({ session: null, mfaStatus: 'ready', familySwitch: { token: saved, pasted: true, from: null } }) },
+    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': {},
+    '../../components/settings/SessionSettings': {}, '../../lib/supabase': { isSupabaseConfigured: true }, '../../components/ui': {},
+  });
+  const Gate = Route().type;
+  assert.deepEqual(Gate().props.href, { pathname: '/(auth)/sign-in', params: { resume: 'family-switch', status: 'switch-account' } });
+  fragment = `token=${next}`;
+  assert.equal(Gate(), null);
+  assert.equal(Gate().props.href, `/(auth)/sign-in#token=${next}`);
 });
 
 test('without a Supabase client, only welcome, guides and preview can mount on web or native', () => {

@@ -127,6 +127,11 @@ function setup(platform = 'web') {
       position = 0;
       return SessionSettings({ hasDrafts: false });
     },
+    renderInvitationSwitch(confirmation) {
+      position = 0;
+      buttons.clear();
+      return renderToStaticMarkup(createElement(SessionSettings, { hasDrafts: false, invitationSwitch: confirmation }));
+    },
     render({ access = false, hasDrafts = false, topic } = {}) {
       position = 0;
       buttons.clear();
@@ -140,6 +145,36 @@ function setup(platform = 'web') {
     },
   };
 }
+
+test('Family invitations offer one switch action, explain the handoff, and require confirmation', async () => {
+  for (const platform of ['web', 'android']) {
+    const ui = setup(platform);
+    let attempts = 0;
+    const render = (enabled = true) => ui.renderInvitationSwitch({ enabled, confirm: async () => {
+      if (++attempts === 1) throw new Error('Private storage error');
+    } });
+    render(false);
+    assert.equal(ui.buttons.get('Switch account').disabled, true);
+    assert.equal(ui.buttons.has('Sign out'), false);
+    render();
+    ui.press('Switch account');
+    assert.match(render(), /keep this invitation so you can review it after signing in/);
+    ui.press('Cancel');
+    assert.doesNotMatch(render(), /keep this invitation/);
+    assert.equal(attempts, 0);
+
+    ui.press('Switch account');
+    render();
+    ui.press('Switch account');
+    await ui.settled();
+    assert.match(render(), /Couldn’t sign out/);
+    assert.deepEqual(ui.events, []);
+    ui.press('Switch account');
+    await ui.settled();
+    assert.equal(attempts, 2);
+    assert.deepEqual(ui.events, ['clear']);
+  }
+});
 
 test('a password shortcut sends only on request and reopening Access honors the initiating session’s resend window', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000 });

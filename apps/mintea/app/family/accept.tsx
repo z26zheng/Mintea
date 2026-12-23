@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { Platform, ScrollView, Text, View } from 'react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,7 +9,8 @@ import {
 
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { useAuth, useClient } from '../../lib/auth';
-import { familyInviteDestination, familyInviteFromFragment, normalizeInviteToken } from '../../lib/authFlow';
+import { FAMILY_SWITCH_RESUME, familyInviteDestination, familyInviteFromFragment, familySwitchDestination, normalizeInviteToken, readFamilyInvitationInput } from '../../lib/authFlow';
+import { SessionSettings } from '../../components/settings/SessionSettings';
 import { preparePlanningForFamilyJoin } from '../../lib/usePlanningWorkspace';
 import {
   Button,
@@ -47,26 +48,30 @@ function firstParam(value: string | string[] | undefined): string {
   return Array.isArray(value) ? value[0] ?? '' : value ?? '';
 }
 
-function tokenFromInput(value: string): string {
-  try {
-    const url = new URL(value);
-    return familyInviteFromFragment(url.hash) ?? url.searchParams.get('token') ?? value;
-  } catch {
-    return value;
-  }
-}
-
-function AcceptFamilyInvitation({ initialToken }: { initialToken: string }) {
+function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
+  initialToken: string; switchReview: boolean; pastedHandoff: boolean;
+}) {
   const client = useClient();
   const router = useRouter();
+  const focused = useIsFocused();
   const queryClient = useQueryClient();
-  const { session, isLoading } = useAuth();
+  const { session, switchFamilyAccount } = useAuth();
   const [token, setToken] = useState(initialToken);
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<FamilyInvitationReview | null>(null);
+  const [inputRevision, setInputRevision] = useState(0);
+  const [leaving, setLeaving] = useState(false);
   const reviewedToken = useRef<string | null>(null);
   const submitting = useRef(false);
-  const validToken = normalizeInviteToken(tokenFromInput(token.trim()));
+  const active = useRef(focused);
+  const latestInput = useRef(token);
+  const validToken = readFamilyInvitationInput(token, Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : undefined);
+  const original = normalizeInviteToken(initialToken);
+  const pasted = pastedHandoff || validToken !== original;
+  useLayoutEffect(() => {
+    active.current = focused;
+    return () => { active.current = false; };
+  }, [focused]);
 
   const preview = useMutation({
     mutationFn: () => {
@@ -104,7 +109,7 @@ function AcceptFamilyInvitation({ initialToken }: { initialToken: string }) {
     onSettled: () => { submitting.current = false; },
     gcTime: 0,
   });
-  const busy = preview.isPending || accept.isPending;
+  const busy = preview.isPending || accept.isPending || leaving;
 
   function inspect() {
     if (!validToken || submitting.current) return;
@@ -115,12 +120,20 @@ function AcceptFamilyInvitation({ initialToken }: { initialToken: string }) {
     preview.mutate();
   }
 
-  if (isLoading) return <Loading />;
-
-  if (!session) {
-    const invite = normalizeInviteToken(initialToken);
-    return <Redirect href={familyInviteDestination('/(auth)/sign-in', invite, Platform.OS === 'web')} />;
+  async function switchAccount() {
+    const isActive = () => active.current && latestInput.current === token;
+    if (!validToken || submitting.current || !isActive()) throw new Error('Check your invitation and try again.');
+    submitting.current = true;
+    setLeaving(true);
+    try {
+      await switchFamilyAccount({ token: validToken, pasted, from: original }, isActive);
+    } finally {
+      submitting.current = false;
+      if (active.current) setLeaving(false);
+    }
   }
+
+  if (!session) return <Loading />;
 
   return (
     <Screen>
@@ -137,15 +150,18 @@ function AcceptFamilyInvitation({ initialToken }: { initialToken: string }) {
               Review your invitation
             </Text>
             <Text className={`mt-2 ${detail}`}>
-              Signed in as {session.user.email}. Check your invitation and current records before joining.
+              {leaving ? 'Switching accounts…' : `Signed in as ${session.user.email}. Check your invitation and current records before joining.`}
             </Text>
+            {switchReview && !initialToken ? <Text className={`mt-2 ${detail}`}>Paste your invitation again to review it with this account.</Text> : null}
 
             <Field
               label="Invitation link or token"
               value={token}
               onChangeText={(value) => {
                 if (submitting.current) return;
+                latestInput.current = value;
                 setToken(value);
+                setInputRevision((current) => current + 1);
                 setReview(null);
                 setError(null);
                 reviewedToken.current = null;
@@ -160,13 +176,17 @@ function AcceptFamilyInvitation({ initialToken }: { initialToken: string }) {
               className="mt-5"
             />
 
-            <Button label={preview.isPending ? 'Checking invitation…' : review ? 'Check again' : 'Check invitation'}
-              variant={review ? 'ghost' : 'primary'} onPress={inspect} loading={preview.isPending}
-              disabled={!validToken || busy} className="mt-4 self-start" />
+            <View className="mt-4 flex-row flex-wrap items-start gap-3">
+              <Button label={preview.isPending ? 'Checking invitation…' : review ? 'Check again' : 'Check invitation'}
+                variant={review ? 'ghost' : 'primary'} onPress={inspect} loading={preview.isPending} disabled={!validToken || busy} />
+              <SessionSettings key={inputRevision} hasDrafts={false}
+                invitationSwitch={{ enabled: Boolean(validToken) && !busy, mayNeedRepaste: Platform.OS === 'web' && pasted,
+                  confirm: switchAccount }} />
+            </View>
 
-            {error ? <ErrorNotice message={error} /> : null}
+            {error && !leaving ? <ErrorNotice message={error} /> : null}
 
-            {review ? (
+            {review && !leaving ? (
               <View className="mt-4 gap-4 border-t border-ink-200 pt-4 dark:border-ink-700">
                 <Text accessibilityRole="header" aria-level={3} accessibilityLiveRegion="polite" className="text-lg font-semibold text-ink-900 dark:text-ink-50">
                   {review.status === 'joined' ? `You already joined ${review.target_name}` : `Invitation to ${review.target_name}`}
@@ -236,21 +256,29 @@ export default function AcceptFamilyInvitationRoute() {
 }
 
 function InvitationGate() {
-  const { session, isLoading, isRecoveringPassword, mfaStatus } = useAuth();
-  const { token, '#': fragment } = useLocalSearchParams<{ token?: string | string[]; '#'?: string }>();
-  const incoming = familyInviteFromFragment(fragment) ?? firstParam(token);
+  const { session, sessionScope, familySwitch, isLoading, isRecoveringPassword, mfaStatus } = useAuth();
+  const { token, '#': fragment, resume } = useLocalSearchParams<{ token?: string | string[]; '#'?: string; resume?: string }>();
+  const switchReview = resume === FAMILY_SWITCH_RESUME;
+  const from = familyInviteFromFragment(fragment) ?? firstParam(token);
+  const incoming = from || (switchReview ? familySwitch?.token ?? '' : '');
   // A second invitation can reuse the same Expo route. Remount the review
   // before it can be submitted, without putting the invitation in a React key.
-  const [source, setSource] = useState({ incoming, revision: 0 });
-  if (source.incoming !== incoming) {
-    setSource({ incoming, revision: source.revision + 1 });
+  const [source, setSource] = useState({ incoming, sessionScope, revision: 0 });
+  if (source.incoming !== incoming || source.sessionScope !== sessionScope) {
+    setSource({ incoming, sessionScope, revision: source.revision + 1 });
     return null;
   }
   if (isLoading || mfaStatus === 'checking') return <Loading />;
-  if (session && mfaStatus !== 'ready') {
+  if (!session) {
+    return <Redirect href={switchReview || (familySwitch && familySwitch.from === normalizeInviteToken(from)) ? familySwitchDestination('/(auth)/sign-in')
+      : familyInviteDestination('/(auth)/sign-in', normalizeInviteToken(incoming), Platform.OS === 'web')} />;
+  }
+  if (mfaStatus !== 'ready') {
     const invite = normalizeInviteToken(incoming);
-    return <Redirect href={familyInviteDestination('/(auth)/verify-mfa', invite, Platform.OS === 'web')} />;
+    return <Redirect href={switchReview ? familySwitchDestination('/(auth)/verify-mfa')
+      : familyInviteDestination('/(auth)/verify-mfa', invite, Platform.OS === 'web')} />;
   }
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
-  return <AcceptFamilyInvitation key={`${session?.user.id ?? 'guest'}:${source.revision}`} initialToken={incoming} />;
+  return <AcceptFamilyInvitation key={`${session.user.id}:${source.revision}`} initialToken={incoming} switchReview={switchReview}
+    pastedHandoff={Boolean(switchReview && familySwitch?.pasted && incoming === familySwitch.token)} />;
 }
