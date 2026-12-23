@@ -73,6 +73,9 @@ export function AccountPicker({
     setSearch("");
     onClose();
   };
+  // Web releases pointer events before the animated modal releases its focus trap.
+  // Dismiss immediately so the editor can keep focus when the user clicks it.
+  const animationType = web && !visible ? "none" : isWide ? "fade" : "slide";
 
   return (
     <PickerModal
@@ -80,7 +83,7 @@ export function AccountPicker({
       aria-label="Choose an account"
       visible={visible}
       transparent={isWide}
-      animationType={isWide ? "fade" : "slide"}
+      animationType={animationType}
       onRequestClose={close}
       onDismiss={restoreFocus}
     >

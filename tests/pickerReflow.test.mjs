@@ -202,6 +202,27 @@ test('the account chooser keeps its wide layout and does not assign an unknown d
   assert.ok(find(row, 'View', ({ className }) => className?.includes('flex-row flex-wrap')));
 });
 
+test('the account picker releases the web focus trap on selection without an exit animation', () => {
+  const account = { id: 'to', name: 'Destination', type: 'depository', is_asset: true, current_balance_cents: 0, currency: 'USD' };
+  for (const [os, width, animation] of [['web', 1100, 'fade'], ['web', 320, 'slide'], ['ios', 320, 'slide'], ['android', 320, 'slide']]) {
+    const view = renderer('AccountPicker', { os, width });
+    let visible = true;
+    let chosen = null;
+    const render = () => view.render('AccountPicker', {
+      visible, accounts: [account], selectedId: chosen?.id, subtitle: 'Choose the account money went to',
+      onSelect: (selection) => { chosen = selection; }, onClose: () => { visible = false; },
+    });
+    const opened = render();
+    assert.equal(opened.props.animationType, animation);
+    const row = find(opened, 'FlatList').renderItem({ item: account });
+    assert.equal(row.props.accessibilityRole, 'radio');
+    row.props.onPress();
+    assert.equal(chosen, account);
+    assert.equal(render().props.visible, false);
+    assert.equal(render().props.animationType, os === 'web' ? 'none' : animation);
+  }
+});
+
 test('duplicate option qualifiers stay visible and searchable when the picker narrows', () => {
   const view = renderer('AccountPicker', { os: 'web', width: 320 });
   const account = { id: 'one', name: 'Debit', type: 'depository', is_asset: true, current_balance_cents: 100, currency: 'USD', mask: '0001' };

@@ -141,6 +141,52 @@ test('never steals existing focus, restores behind another dialog or focuses a h
   assert.equal(doc.activeElement, opener);
 });
 
+test('account-picker dismissal keeps focus in Amount or returns it to the To account opener', () => {
+  const { doc, Element } = documentFixture();
+  const from = { current: new Element() };
+  const to = { current: new Element() };
+  const amount = new Element();
+  const refs = [];
+  let cursor;
+  let dependencies;
+  let cleanup;
+  const file = new URL('../apps/mintea/components/PickerModal.tsx', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const modules = {
+    react: {
+      useRef: (current) => refs[cursor++] ??= { current },
+      useCallback: (fn) => fn,
+      useLayoutEffect(effect, deps) {
+        if (dependencies && deps.every((value, index) => value === dependencies[index])) return;
+        cleanup?.();
+        cleanup = effect();
+        dependencies = deps;
+      },
+    },
+    'react/jsx-runtime': {}, 'react-native': { Platform: { OS: 'web' } },
+    'react-native-safe-area-context': {}, './SceneModal': {},
+    '../lib/modalRouteFocus': { focusReturnedControl: (target) => focusReturnedControl(target, doc) },
+  };
+  const exports = {};
+  new Function('require', 'exports', 'document', 'HTMLElement', outputText)((id) => modules[id], exports, doc, Element);
+  const render = (visible, opener) => {
+    cursor = 0;
+    return exports.usePickerReturnFocus(visible, opener);
+  };
+
+  render(false, from);
+  for (const focusedAfterClose of [amount, doc.body]) {
+    doc.activeElement = to.current;
+    render(true, to);
+    const dismissed = render(false, from);
+    doc.activeElement = focusedAfterClose;
+    dismissed();
+    assert.equal(doc.activeElement, focusedAfterClose === amount ? amount : to.current);
+  }
+});
+
 function dialogFixture() {
   const { doc, Element } = documentFixture();
   doc.location = { href: '/holdings' };
