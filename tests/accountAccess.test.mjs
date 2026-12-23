@@ -400,6 +400,38 @@ test('slow blocking rechecks offer exits for an already verified account', async
   }
 });
 
+test('a slow same-reader renewal offers exits without a membership read and holds a review through reactivation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let reads = 0;
+  const monitor = createAccountAccessMonitor({
+    initialCache: {}, read: async () => { reads++; return 'scope'; }, replaceCache: () => assert.fail('Changed cache'),
+  });
+  await monitor.activate();
+  monitor.pause();
+  const stop = monitor.waitForSessionVerification();
+  t.mock.timers.tick(1_499);
+  assert.equal(monitor.getSnapshot().status, 'checking');
+  stop();
+  t.mock.timers.tick(1);
+  assert.equal(monitor.getSnapshot().status, 'checking');
+  const finish = monitor.waitForSessionVerification();
+  t.mock.timers.tick(1_500);
+  assert.equal(monitor.getSnapshot().status, 'checking-slow');
+  const review = monitor.reviewRecoveryExit({}, 'signed-out');
+  assert.equal(review.phase, 'confirm');
+  assert.equal(reads, 1);
+  finish();
+  await monitor.activate();
+  assert.equal(reads, 2);
+  assert.equal(monitor.getSnapshot().status, 'ready');
+  assert.equal(monitor.getSnapshot().recoveryExit, review);
+  const request = monitor.beginRecoveryExit(review);
+  monitor.failRecoveryExit(request);
+  assert.equal(monitor.getSnapshot().recoveryExit.phase, 'failed');
+  monitor.cancelRecoveryExit(monitor.getSnapshot().recoveryExit);
+  assert.equal(monitor.getSnapshot().recoveryExit, null);
+});
+
 test('a slow initial access check preserves the exact exit review after it resolves', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const read = deferred();

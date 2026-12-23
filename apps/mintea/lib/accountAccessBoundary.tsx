@@ -29,7 +29,7 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
   children: ReactNode;
   makeQueryClient: () => QueryClient;
 }) {
-  const { client, queryViewer, mfaStatus, sessionScope, isSigningOut } = useAuth();
+  const { client, queryViewer, mfaStatus, sessionScope, isSigningOut, retainingSession } = useAuth();
   const managed = Boolean(queryViewer && mfaStatus === 'ready');
   const monitor = useMemo(() => createAccountAccessMonitor({
     initialCache: makeQueryClient(),
@@ -94,6 +94,10 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
       monitor.pause();
     };
   }, [managed, monitor]);
+
+  useEffect(() => {
+    if (retainingSession) return monitor.waitForSessionVerification();
+  }, [monitor, retainingSession]);
 
   useEffect(() => {
     if (!managed) return;
@@ -338,8 +342,11 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
   useAccountAccessOnFocus();
   const exit = access?.recoveryExit;
   const leaving = Boolean(exit && exit.scope === sessionScope);
-  const blocked = isSigningOut || leaving || Boolean(access?.managed && access.status !== 'ready') || (keepTabs && retainingSession);
-  const recover = access && (leaving || (!isSigningOut && access.managed && isAccessRecovery(access.status))) ? access : null;
+  const slowRenewal = retainingSession && access?.status === 'checking-slow';
+  const blocked = isSigningOut || leaving || Boolean(access?.managed && access.status !== 'ready') ||
+    (keepTabs && retainingSession) || slowRenewal;
+  const recoverable = slowRenewal || (access?.managed && isAccessRecovery(access.status));
+  const recover = access && (leaving || (!isSigningOut && recoverable)) ? access : null;
   const revision = access?.revision ?? 0;
   const receipt = useMemo(() => createAccountFormReceipt(), [access?.monitor]);
   const gate = useMemo(() => ({ blocked, revision }), [blocked, revision]);

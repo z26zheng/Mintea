@@ -1030,6 +1030,11 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   const refreshing = render();
   assert.match(refreshing, /selected navigator.*Checking your sign-in/);
   assert.doesNotMatch(refreshing, /private/);
+  status.status = 'checking-slow';
+  const delayed = render();
+  assert.match(delayed, /selected navigator.*Switch account.*Sign out of this browser/);
+  assert.doesNotMatch(delayed, /private|Check account deletion status/);
+  status.status = 'ready';
   reader.retainingSession = false;
   assert.doesNotMatch(render(), /selected navigator|private/);
   reader.mfaStatus = 'ready';

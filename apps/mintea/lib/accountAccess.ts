@@ -309,6 +309,16 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
 
   return {
     getSnapshot: () => state,
+    waitForSessionVerification() {
+      // Token renewal pauses membership reads but retains the same cache.
+      // Offer exits during a slow renewal without starting a household read.
+      const timer = setTimeout(() => {
+        if (!active && !pending && state.status === 'checking') {
+          publish({ ...state, status: 'checking-slow' });
+        }
+      }, CHECK_RECOVERY_MS);
+      return () => clearTimeout(timer);
+    },
     reviewRecoveryExit(scope: object, action: SignInStatus) {
       if (!isAccessRecovery(state.status) || state.recoveryExit?.scope === scope) return null;
       const review = { scope, action, phase: 'confirm' } as const;

@@ -5,7 +5,7 @@ import { Platform, View } from 'react-native';
 import { useAuth } from '../../lib/auth';
 import { familySwitchDestination } from '../../lib/authFlow';
 import { Loading } from '../ui';
-import { AuthFrame, AuthNotice, AuthResourceLink, AuthTextButton } from './AuthFrame';
+import { AuthButton, AuthFrame, AuthNotice, AuthResourceLink, AuthTextButton } from './AuthFrame';
 
 export type VerificationAction = RefObject<AbortController | 'cancel' | null>;
 export type Cancellation = { action: VerificationAction; cancelling: boolean; onCancelChange: (busy: boolean) => void };
@@ -37,11 +37,15 @@ function SlowVerification({ invite, reviewFamily }: { invite: string | null; rev
   const { verificationExit } = useAuth();
   const action = useRef<VerificationAction['current']>(null);
   const [cancelling, setCancelling] = useState(false);
+  const browser = Platform.OS === 'web';
+  const description = verificationExit === 'failed'
+    ? browser ? 'Your details are hidden here. Close other Mintea tabs and allow site data, then try again.'
+      : 'Your details are hidden. Unlock this device and try again.'
+    : browser ? 'Your details are hidden. Cancelling signs you out of Mintea in all tabs in this browser.'
+      : 'Your details are hidden. Cancelling signs you out of Mintea on this device.';
   return (
     <AuthFrame title={verificationExit ? 'Sign-in paused' : 'Checking your sign-in'} glyph="lock-closed-outline"
-      description={Platform.OS === 'web'
-        ? 'Your details are hidden. Cancelling signs you out of Mintea in all tabs in this browser.'
-        : 'Your details are hidden. Cancelling signs you out of Mintea on this device.'}>
+      description={description}>
       <CancelVerification invite={invite} reviewFamily={reviewFamily} action={action}
         cancelling={cancelling} onCancelChange={setCancelling} />
       <AuthResourceLink href="/help" label="Sign-in help" disabled={cancelling || verificationExit === 'pending'} />
@@ -98,8 +102,9 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
     <View className="gap-2">
       {failed ? <AuthNotice error>Could not sign out. You’re still signed in.</AuthNotice>
         : error ? <AuthNotice error>{error}</AuthNotice> : null}
-      <AuthTextButton label={busy ? 'Signing out…' : failed ? 'Try signing out again' : 'Cancel and sign out'}
-        disabled={busy} onPress={() => { void cancel(); }} />
+      {failed ? <AuthButton label="Try signing out again" disabled={busy} onPress={() => { void cancel(); }} />
+        : <AuthTextButton label={busy ? 'Signing out…' : 'Cancel and sign out'}
+          disabled={busy} onPress={() => { void cancel(); }} />}
       {failed ? <AuthTextButton label="Continue sign-in" disabled={busy} onPress={() => {
         if (focused && !busy && !action.current && activeSwitch.current === pending) resumeVerification();
       }} /> : null}
