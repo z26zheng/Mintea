@@ -211,7 +211,9 @@ function AccessRecovery({ access }: { access: AccessContext }) {
   const { monitor, recoveryGeneration, revision } = access;
   const web = Platform.OS === 'web';
   const retrying = access.status === 'retrying';
-  const slow = access.status === 'checking-slow';
+  // A renewal can start on an existing offline recovery screen. Exits
+  // remain useful, but membership reads cannot restart until it finishes.
+  const slow = !access.managed || access.status === 'checking-slow';
   const heading = useRef<Text>(null);
   const switchButton = useRef<View>(null);
   const signOutButton = useRef<View>(null);
@@ -343,7 +345,7 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
   useAccountAccessOnFocus();
   const exit = access?.recoveryExit;
   const leaving = Boolean(exit && exit.scope === sessionScope);
-  const slowRenewal = retainingSession && access?.status === 'checking-slow';
+  const slowRenewal = retainingSession && Boolean(access && isAccessRecovery(access.status));
   const blocked = isSigningOut || leaving || Boolean(access?.managed && access.status !== 'ready') ||
     (keepTabs && retainingSession) || slowRenewal;
   const recoverable = slowRenewal || (access?.managed && isAccessRecovery(access.status));
