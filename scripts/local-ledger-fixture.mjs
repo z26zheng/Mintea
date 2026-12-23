@@ -1,14 +1,16 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { createClient } from '@supabase/supabase-js';
 
 const origin = 'http://127.0.0.1';
 const migrations = new URL('../supabase/migrations/', import.meta.url);
+const runFile = promisify(execFile);
 const bootstrap = `
   create role anon;
   create role authenticated;
@@ -49,15 +51,6 @@ function seed(readers, memberAgain) {
   `;
 }
 
-// PostgreSQL's standalone mode uses a blank line after the semicolon as a
-// command delimiter. Encode each file so embedded SQL retains its formatting.
-function sqlCommand(sql, stage) {
-  const encoded = Buffer.from(sql).toString('base64');
-  return `do $fixture$ begin execute convert_from(decode('${encoded}', 'base64'), 'UTF8');
-    exception when others then raise exception 'Ledger fixture ${stage} (%): %', sqlstate, sqlerrm;
-    end $fixture$;\n\n`;
-}
-
 function start(executable, args, env, services) {
   const child = spawn(executable, args, { env, stdio: 'ignore' });
   const service = { child, stopped: false };
@@ -73,6 +66,37 @@ async function stop(service) {
   if (!service.stopped) service.child.kill('SIGTERM');
   const timeout = setTimeout(() => { if (!service.stopped) service.child.kill('SIGKILL'); }, 3000);
   try { await service.closed; } finally { clearTimeout(timeout); }
+}
+
+async function setupDatabase({ database, psql, script, temporary, env, signal }) {
+  const args = ['--no-psqlrc', '--no-password', '--quiet', '--set=ON_ERROR_STOP=1',
+    `--host=${temporary}`, '--port=5432', '--username=fixture_admin', '--dbname=postgres'];
+  const options = { cwd: migrations, env, signal, encoding: 'utf8' };
+  const deadline = Date.now() + 20_000;
+  while (true) {
+    signal.throwIfAborted();
+    if (database.stopped || database.error) {
+      throw new Error(`Could not start the disposable PostgreSQL service (${database.error ?? 'exited'}).`);
+    }
+    try {
+      await runFile(psql, [...args, '--command=select 1'], { ...options, timeout: 3000 });
+      break;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error.code !== 2 && !error.killed) {
+        throw new Error(`Could not run the disposable PostgreSQL client (${error.code ?? 'failed'}). Check the local psql binary.`);
+      }
+      if (Date.now() >= deadline) throw new Error('The disposable PostgreSQL service did not accept a local connection.');
+    }
+    await sleep(100, undefined, { signal });
+  }
+  try {
+    await runFile(psql, [...args, `--file=${script}`], { ...options, timeout: 90_000, maxBuffer: 4_000_000 });
+  } catch (error) {
+    signal.throwIfAborted();
+    const diagnostic = error.stderr?.match(/^.*\b(?:ERROR|FATAL|PANIC):[^\r\n]+/m)?.[0];
+    throw new Error(diagnostic ?? `Could not apply the disposable ledger migrations (${error.code ?? error.signal ?? 'failed'}).`);
+  }
 }
 
 function socketFetch(socketPath, runSignal) {
@@ -113,6 +137,7 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
     .filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
   const pgBin = process.env.MINTEA_LOCAL_LEDGER_PG_BIN;
   const pg = (name) => pgBin ? join(pgBin, name) : name;
+  const psql = process.env.MINTEA_LOCAL_LEDGER_PSQL ?? pg('psql');
   const readers = { owner: reader('owner'), member: reader('member'), newcomer: reader('newcomer'), outsider: reader('outsider') };
   const memberAgain = { ...readers.member, session: randomUUID() };
   try {
@@ -127,21 +152,25 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
     if (!names.length || names.some((name) => !/^\d{14}_[\w-]+\.sql$/.test(name))) {
       throw new Error('The fixture expects timestamped SQL migrations.');
     }
-    const input = sqlCommand(bootstrap, 'bootstrap') + names.map((name) =>
-      sqlCommand(readFileSync(new URL(name, migrations), 'utf8'), name)).join('') + sqlCommand(seed(readers, memberAgain), 'seed') +
-      (serviceAccess ? sqlCommand('grant service_role to fixture_api;', 'local service role') : '') +
-      (fixtureSql ? sqlCommand(fixtureSql, 'test setup') : '');
-    const setup = spawnSync(pg('postgres'), ['--single', '-D', data, '-j', 'postgres'], {
-      env, input, encoding: 'utf8', timeout: 90_000, maxBuffer: 4_000_000,
-    });
-    const diagnostic = setup.stderr?.match(/ERROR:\s+Ledger fixture [^\r\n]+/)?.[0];
-    if (setup.status !== 0 || diagnostic || /\b(?:ERROR|FATAL|PANIC):/.test(setup.stderr ?? '')) {
-      throw new Error(diagnostic ?? `Could not apply the disposable ledger migrations (${setup.error?.code ?? setup.status}).`);
-    }
-
     signal.throwIfAborted();
+    // Standalone startup can assign fixture tables OIDs in the system range,
+    // where PostgreSQL skips RLS. Apply migrations through a normal backend.
+    const stages = [bootstrap, ...names.map((name) => `\\i ${name}`), seed(readers, memberAgain)];
+    if (serviceAccess) stages.push('grant service_role to fixture_api;');
+    if (fixtureSql) stages.push(fixtureSql);
+    // Check the effective policy as a real reader, including on a fresh cluster.
+    stages.push(`set local role authenticated;
+      do $$ begin
+        if not row_security_active('public.accounts') or not row_security_active('public.transactions') then
+          raise exception 'Row security must be active for ledger readers';
+        end if;
+      end $$;`);
+    const script = join(temporary, 'setup.sql');
+    writeFileSync(script, stages.map((sql) => `begin;\n${sql}\ncommit;\n`).join('\n'), { mode: 0o600 });
     const database = start(pg('postgres'), ['-D', data, '-c', 'listen_addresses=', '-c', 'port=5432',
       '-c', `unix_socket_directories="${temporary.replaceAll('"', '""')}"`], env, services);
+    await setupDatabase({ database, psql, script, temporary, env, signal });
+
     const key = randomBytes(48).toString('hex');
     const api = start(process.env.MINTEA_LOCAL_LEDGER_POSTGREST ?? 'postgrest', [], {
       ...env, PGRST_DB_URI: `postgresql://fixture_api@/postgres?host=${encodeURIComponent(temporary)}&port=5432`,
