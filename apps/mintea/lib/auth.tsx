@@ -263,6 +263,20 @@ async function authSessionId(client: MinteaClient, session: Session): Promise<st
 
 type ReturnSession = { session: Session | null; signedInResetRecord?: string };
 
+// The isolated SDK client has no access to live session storage. A late
+// answer after the deadline cannot commit a login or consume a newer link.
+async function exchangePrivateCode(verifier: string | null, code: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code)),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 20_000); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof readAuthReturn>): Promise<ReturnSession | false> {
   const { data, error } = await client.auth.getSession();
   if (error) return false;
@@ -398,39 +412,46 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
   const exchangeStoredCode = useCallback(async (code: string, expected: Session | null, isCurrent: () => boolean,
     { requireRecovery = false, signedInResetRecord }: { requireRecovery?: boolean; signedInResetRecord?: string } = {}) => {
-    const verifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
+    // Native links already run in the device's command queue. On the web
+    // serialize only the two local steps so another tab can sign in during
+    // the network exchange. Both writes still compare the stored session.
+    const localStep = Platform.OS === 'web' ? runAuthCommand : <T,>(step: () => Promise<T>) => step();
     const matches = (raw: string | null) => isCurrent() && matchesStoredSession(raw, expected);
-    // Another tab can replace the reset while keeping the same login. Bind
-    // both writes to the reset record validated for this browser callback.
     const resetExpectation: readonly AuthStorageEntry[] = signedInResetRecord === undefined ? [] : [[SIGNED_IN_RESET_KEY, signedInResetRecord]];
-    if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null]],
-      [[NATIVE_VERIFIER_KEY, verifier], ...resetExpectation])) return null;
-    // The SDK consumes its verifier and saves its result in private storage.
-    // Only a still-current attempt may publish anything to the live session.
-    const result = await withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code));
+    const reserved = await localStep(async () => {
+      const verifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
+      if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null]],
+        [[NATIVE_VERIFIER_KEY, verifier], ...resetExpectation])) return null;
+      return { verifier };
+    });
+    if (!reserved || !isCurrent()) return null;
+    const result = await exchangePrivateCode(reserved.verifier, code);
+    if (!result) return null;
     const next = result.error ? null : result.data.session;
     const recovery = !result.error && 'redirectType' in result.data && result.data.redirectType === 'recovery';
     const accepted = next && (!requireRecovery || recovery) && (!expected || expected.user.id === next.user.id) ? next : null;
     if (!accepted) return null;
-    const updates: AuthStorageEntry[] = [];
-    const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...resetExpectation];
-    if (recovery) {
-      const sessionId = localSessionId(accepted);
-      if (!sessionId) return null;
-      const previous = await sessionStorage.getItem(RECOVERY_KEY);
-      // A second callback must not replace the guard on a recovery already
-      // in progress. Otherwise a failed credential write could unlock it.
-      if (expected && readRecoveryRecord(previous, expected.user.id, localSessionId(expected), Date.now())) return null;
-      checks.push([RECOVERY_KEY, previous]);
-      // A tab can open (or a native process can restart) as soon as the
-      // credential is visible. Publish its session-bound guard first.
-      updates.push([RECOVERY_KEY, recoveryRecord(accepted.user.id, sessionId, null, null)]);
-    }
-    updates.push([authSessionKey, JSON.stringify(accepted)]);
-    const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, checks,
-      () => receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted));
-    return committed ? result : null;
-  }, []);
+    return localStep(async () => {
+      const updates: AuthStorageEntry[] = [];
+      const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...resetExpectation];
+      if (recovery) {
+        const sessionId = localSessionId(accepted);
+        if (!sessionId) return null;
+        const previous = await sessionStorage.getItem(RECOVERY_KEY);
+        // A second callback must not replace the guard on a recovery already
+        // in progress. Otherwise a failed credential write could unlock it.
+        if (expected && readRecoveryRecord(previous, expected.user.id, localSessionId(expected), Date.now())) return null;
+        checks.push([RECOVERY_KEY, previous]);
+        // A tab can open (or a native process can restart) as soon as the
+        // credential is visible. Publish its session-bound guard first.
+        updates.push([RECOVERY_KEY, recoveryRecord(accepted.user.id, sessionId, null, null)]);
+      }
+      updates.push([authSessionKey, JSON.stringify(accepted)]);
+      const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, checks,
+        () => receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted));
+      return committed ? result : null;
+    });
+  }, [runAuthCommand]);
 
 
   const finishLink = useCallback(async (
@@ -721,11 +742,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const isOAuth = callback.info.flow === 'oauth';
         const oauth = isOAuth ? readWebOAuthAttempt(callback.info.attempt) : null;
         if (code && !webExchange.current) {
-          const exchange = runAuthCommand(async () => {
+          const exchange = async () => {
             if (signedOut) return null;
             if (!isOAuth) {
-              const expected = await sessionForReturn(client, callback.info);
               const { scope } = boundary.snapshot();
+              const expected = await sessionForReturn(client, callback.info);
               return expected !== false ? exchangeStoredCode(code, expected.session,
                 () => expectedCallback === callbackEpoch.current && scope === boundary.snapshot().scope,
                 { requireRecovery: callback.info.flow === 'recovery', signedInResetRecord: expected.signedInResetRecord }) : null;
@@ -734,23 +755,27 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             const isCurrent = () => oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
               expectedCallback === callbackEpoch.current &&
               readWebOAuthAttempt(oauth.id)?.verifier === oauth.verifier;
-            if (!isCurrent() || await sessionStorage.getItem(authSessionKey) !== null || !isCurrent()) return null;
-            const result = await withWebOAuthClient(oauth.verifier, (auth) => auth.exchangeCodeForSession(code));
-            const linked = result.data.session;
-            if (result.error || !linked) return null;
-            // A tab can sign in while the exchange is in flight. Check again
-            // under the same write lock used for ordinary SDK session writes.
-            if (!await sessionStorage.setIfCurrent?.(authSessionKey, JSON.stringify(linked), (raw) => raw === null && isCurrent())) return null;
-            const stored = storedAccessToken(await sessionStorage.getItem(authSessionKey));
-            const current = boundary.snapshot().session;
-            if (stored !== linked.access_token || expectedCallback !== callbackEpoch.current ||
-                (current && current.access_token !== linked.access_token)) return null;
-            receiveSession.current?.('SIGNED_IN', linked);
-            return result;
-          });
+            const available = await runAuthCommand(async () => isCurrent() &&
+              await sessionStorage.getItem(authSessionKey) === null && isCurrent());
+            if (!available) return null;
+            const result = await exchangePrivateCode(oauth.verifier, code);
+            const linked = result?.data.session;
+            if (!result || result.error || !linked) return null;
+            return runAuthCommand(async () => {
+              // A tab can sign in while the exchange is in flight. Check again
+              // under the same write lock used for ordinary SDK session writes.
+              if (!await sessionStorage.setIfCurrent?.(authSessionKey, JSON.stringify(linked), (raw) => raw === null && isCurrent())) return null;
+              const stored = storedAccessToken(await sessionStorage.getItem(authSessionKey));
+              const current = boundary.snapshot().session;
+              if (stored !== linked.access_token || expectedCallback !== callbackEpoch.current ||
+                  (current && current.access_token !== linked.access_token)) return null;
+              receiveSession.current?.('SIGNED_IN', linked);
+              return result;
+            });
+          };
           // A failed verifier or recovery-marker write invalidates the link.
           // Keep bootstrapping the session that was already on this device.
-          webExchange.current = exchange.catch(() => null);
+          webExchange.current = exchange().catch(() => null);
         }
         const exchanged = await webExchange.current;
         if (!active) return;
