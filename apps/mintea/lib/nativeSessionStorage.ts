@@ -115,6 +115,19 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
     ]);
   }
 
+  async function restorePointer(key: string, published: string | null, previous: string | null) {
+    // The queue covers this adapter. Another instance may have already
+    // replaced the pointer, in which case its chunks must stay untouched.
+    if (published === previous || await secure.getItem(key) !== published) return false;
+    try {
+      if (previous === null) await secure.removeItem(key);
+      else await secure.setItem(key, previous);
+    } catch (error) {
+      if (await secure.getItem(key) !== previous) throw error;
+    }
+    return true;
+  }
+
   async function commit(key: string, value: string, previous: Manifest, canPublish: () => boolean,
     conditional?: ConditionalCommit) {
     const chunks = splitIntoChunks(value, undefined, MAX_CHUNKS);
@@ -131,13 +144,22 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
       await secure.setItem(chunkKey(prefix, index), chunk);
     }
     if (!canPublish()) return false;
-    await secure.setItem(key, `session-v2:${bank}:${chunks.length}`);
+    const published = `session-v2:${bank}:${chunks.length}`;
+    try {
+      await secure.setItem(key, published);
+    } catch (error) {
+      // The native write can commit even when its acknowledgment is lost.
+      // Such a write still needs the same cancellation check as a success.
+      const stored = await secure.getItem(key);
+      if (stored !== published) {
+        if (conditional && stored !== conditional.previousPointer) return false;
+        throw error;
+      }
+    }
     if (conditional && !canPublish()) {
-      // Cancellation can arrive while the native pointer write is in flight.
-      // Restore the prior pointer while its chunks are still available.
-      if (conditional.previousPointer === null) await secure.removeItem(key);
-      else await secure.setItem(key, conditional.previousPointer);
-      await Promise.allSettled([cleanBank(key, bank)]);
+      if (await restorePointer(key, published, conditional.previousPointer)) {
+        await Promise.allSettled([cleanBank(key, bank)]);
+      }
       return false;
     }
     conditional?.onCommit();
@@ -194,12 +216,7 @@ export function createNativeSessionStorage(secure: SessionStorage, legacy: Sessi
       return true;
     }
 
-    // The per-key queue keeps normal writes out until rollback completes. If
-    // the pointer no longer belongs to this write, leave the replacement alone.
-    if (published !== previousPointer && await secure.getItem(key) === published) {
-      if (previousPointer === null) await secure.removeItem(key);
-      else await secure.setItem(key, previousPointer);
-    }
+    await restorePointer(key, published, previousPointer);
     return false;
   }
 

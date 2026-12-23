@@ -158,6 +158,68 @@ test('canceling a conditional credential publication during the pointer write pr
   assert.equal(await open().getItem(key), oldValue);
 });
 
+test('a lost native acknowledgment follows the current decision after the pointer actually changed', async () => {
+  for (const initial of [null, oldValue]) for (const canceled of [true, false]) {
+    const { secure, storage, open } = fixture();
+    if (initial) await storage.setItem(key, initial);
+    const entered = deferred();
+    const resume = deferred();
+    let current = true;
+    let commits = 0;
+    secure.after = async (action, name) => {
+      if (name !== key || !['remove', 'set'].includes(action)) return;
+      entered.resolve();
+      await resume.promise;
+      // Also simulate a lost acknowledgment of the rollback itself.
+      throw new Error('lost native acknowledgment');
+    };
+    const result = storage.updateIfCurrent(key, (raw) => current && raw === initial, [[key, newValue]], [], () => commits++);
+    await entered.promise;
+    current = !canceled;
+    resume.resolve();
+    assert.equal(await result, !canceled);
+    assert.equal(commits, canceled ? 0 : 1);
+    assert.equal(await open().getItem(key), canceled ? initial : newValue);
+  }
+});
+
+test('a rejected pointer write that never landed cannot publish a credential', async () => {
+  const { secure, storage, open } = fixture();
+  await storage.setItem(key, oldValue);
+  secure.before = async (action, name) => {
+    if (action === 'set' && name === key) throw new Error('keystore locked');
+  };
+  await assert.rejects(storage.updateIfCurrent(key, (raw) => raw === oldValue, [[key, newValue]],
+    [], () => assert.fail('A rejected pointer must not publish.')), /keystore locked/);
+  assert.equal(await open().getItem(key), oldValue);
+});
+
+test('a canceled credential publication never rolls back a newer writer', async () => {
+  for (const lost of [false, true]) {
+    const { secure, storage, open } = fixture();
+    await storage.setItem(key, oldValue);
+    const entered = deferred();
+    const resume = deferred();
+    let current = true;
+    let first = true;
+    secure.after = async (action, name) => {
+      if (!first || action !== 'set' || name !== key) return;
+      first = false;
+      entered.resolve();
+      await resume.promise;
+      if (lost) throw new Error('lost native acknowledgment');
+    };
+    const result = storage.updateIfCurrent(key, (raw) => current && raw === oldValue,
+      [[key, newValue]], [], () => assert.fail('A displaced writer must not publish.'));
+    await entered.promise;
+    current = false;
+    await open().setItem(key, 'replacement');
+    resume.resolve();
+    assert.equal(await result, false);
+    assert.equal(await open().getItem(key), 'replacement');
+  }
+});
+
 test('a failed shorter-value cleanup does not fail the committed save, and sign-out retries it', async () => {
   const { secure, storage, open } = fixture();
   await storage.setItem(key, oldValue);
