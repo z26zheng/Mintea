@@ -13,6 +13,7 @@ import * as ScreenCapture from 'expo-screen-capture';
 
 import { Button, ErrorNotice, IconBadge, Loading } from '../components/ui';
 import { useAuth } from './auth';
+import type { SignInStatus } from './authFlow';
 import {
   createDeviceLock, deviceLockCoversSession,
   type DeviceAppState, type DeviceLockAction, type DeviceLockControls,
@@ -173,87 +174,137 @@ export function DeviceLockScene({ children, sensitive }: PropsWithChildren<{ sen
     : scene;
 }
 
+type LockExit = { status: SignInStatus; phase: 'confirm' | 'pending' | 'failed' };
+
 function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLockControls }) {
-  const { signOut } = useAuth();
+  const { authTask, signOut } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const heading = useRef<Text>(null);
-  const leavingRef = useRef(false);
-  const [leaving, setLeaving] = useState(false);
-  const [signOutError, setSignOutError] = useState(false);
+  const switchButton = useRef<View>(null);
+  const signOutButton = useRef<View>(null);
+  const exitRef = useRef<LockExit | null>(null);
+  const [exit, setExit] = useState<LockExit | null>(null);
+  const status = exit?.status ?? null;
+  const priorStatus = useRef(status);
+  const switching = status === 'switch-account';
+  const leaving = exit?.phase === 'pending';
   const sameUser = userId === controls.userId;
   const enabling = sameUser && controls.busy === 'enable';
   const loading = !sameUser || controls.preference === 'loading';
   const unavailable = controls.preference === 'unavailable' || !controls.privacyReady;
   const ready = controls.appState === 'active';
+  const exitDisabled = !ready || loading || enabling || controls.busy === 'disable';
 
   const focusHeading = useCallback(() => {
     if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
   }, []);
 
   useEffect(() => {
-    if (Platform.OS !== 'ios' || !ready) return;
-    const focus = requestAnimationFrame(focusHeading);
+    if (!ready) return;
+    const prior = priorStatus.current;
+    priorStatus.current = status;
+    if (prior === status && Platform.OS !== 'ios') return;
+    const target = prior && !status ? (prior === 'switch-account' ? switchButton : signOutButton) : heading;
+    const focus = requestAnimationFrame(() => {
+      if (target.current) AccessibilityInfo.sendAccessibilityEvent(target.current, 'focus');
+    });
     return () => cancelAnimationFrame(focus);
-  }, [focusHeading, pathname, ready]);
+  }, [pathname, ready, status]);
 
   function runDeviceAction(action: () => Promise<void>) {
-    if (!leavingRef.current) void action();
+    if (!exitRef.current) void action();
   }
 
-  async function leave() {
+  function canLeave() {
     const current = controls.getSnapshot();
-    if (leavingRef.current || current.userId !== userId || current.preference === 'loading' ||
-      current.busy === 'enable' || current.busy === 'disable' ||
-      !deviceLockCoversSession(current, userId)) return;
-    leavingRef.current = true;
-    // Signing out can wait for the network. A late device proof must never
-    // uncover the workspace while this exit is underway.
+    return current.appState === 'active' && current.userId === userId && current.preference !== 'loading' &&
+      current.busy !== 'enable' && current.busy !== 'disable' && deviceLockCoversSession(current, userId);
+  }
+
+  function showExit(next: LockExit | null) {
+    exitRef.current = next;
+    setExit(next);
+  }
+
+  function reviewExit(next: SignInStatus) {
+    if (exitRef.current || !canLeave()) return;
+    // Keep the workspace covered throughout the decision, even if a
+    // biometric result arrives before the reader confirms.
     controls.cancelUnlock();
-    setLeaving(true);
-    setSignOutError(false);
+    showExit({ status: next, phase: 'confirm' });
+  }
+
+  function cancelExit() {
+    if (exitRef.current && exitRef.current.phase !== 'pending') showExit(null);
+  }
+
+  async function leave(review: LockExit) {
+    if (exitRef.current !== review || review.phase === 'pending' || !canLeave()) return;
+    showExit({ status: review.status, phase: 'pending' });
     try {
-      await signOut();
-      router.replace({ pathname: '/(auth)/sign-in', params: { status: 'signed-out' } });
+      await authTask.endSession(review.status, signOut);
+      if (authTask.signInStatus() === review.status) {
+        router.replace({ pathname: '/(auth)/sign-in', params: { status: review.status } });
+      }
     } catch {
-      setSignOutError(true);
-      leavingRef.current = false;
-      setLeaving(false);
+      showExit({ status: review.status, phase: 'failed' });
     }
   }
 
   const content = (
-    <SafeAreaView accessibilityViewIsModal className="flex-1 bg-ink-50 dark:bg-ink-950">
+    <SafeAreaView accessibilityViewIsModal onAccessibilityEscape={exit ? cancelExit : undefined} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="flex-grow justify-center p-6">
         <View className="w-full max-w-sm self-center gap-5">
           <IconBadge name="lock-closed-outline" size={52} tone="accent" />
           <Text ref={heading} accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
-            Mintea is locked
+            {switching ? 'Switch accounts?' : exit ? 'Sign out of Mintea?' : 'Mintea is locked'}
           </Text>
-          {loading || enabling ? <Loading label={enabling ? 'Turning on device lock…' : 'Checking your device lock…'} /> : (
+          {exit ? (
             <>
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-                {unavailable ? 'Mintea needs to verify the device lock setting before opening your workspace.'
-                  : 'Use your device biometrics or passcode to continue.'}
+                This ends your Mintea session on this device and closes unsaved changes.
+                {switching ? ' You can then sign in with another account.' : ''}
               </Text>
-              {controls.error ? <ErrorNotice message={controls.error} /> : null}
-              {unavailable ? (
+              {exit.phase === 'failed' ? <ErrorNotice message="Could not sign out. Try again." /> : null}
+              <View className="gap-2">
+                <Button label="Cancel" variant="secondary" disabled={leaving} onPress={cancelExit} />
+                <Button label={switching ? 'Switch account' : 'Sign out'} disabled={exitDisabled}
+                  accessibilityLabel={leaving ? (switching ? 'Switching accounts…' : 'Signing out…') : undefined}
+                  loading={leaving} onPress={() => { void leave(exit); }} />
+              </View>
+            </>
+          ) : (
+            <>
+              {loading || enabling ? <Loading label={enabling ? 'Turning on device lock…' : 'Checking your device lock…'} /> : (
                 <>
-                  <Button label="Retry device lock" disabled={!ready || leaving || Boolean(controls.busy)}
-                    onPress={() => runDeviceAction(controls.retry)} />
-                  {controls.preference === 'on' ? <Button label="Turn off device lock" variant="secondary"
-                    disabled={!ready || leaving} loading={controls.busy === 'disable'}
-                    onPress={() => runDeviceAction(() => controls.action('disable'))} /> : null}
+                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                    {unavailable ? 'Mintea needs to verify the device lock setting before opening your workspace.'
+                      : 'Use your device biometrics or passcode to continue.'}
+                  </Text>
+                  {controls.error ? <ErrorNotice message={controls.error} /> : null}
+                  {unavailable ? (
+                    <>
+                      <Button label="Retry device lock" disabled={!ready || Boolean(controls.busy)}
+                        onPress={() => runDeviceAction(controls.retry)} />
+                      {controls.preference === 'on' ? <Button label="Turn off device lock" variant="secondary"
+                        disabled={!ready} loading={controls.busy === 'disable'}
+                        onPress={() => runDeviceAction(() => controls.action('disable'))} /> : null}
+                    </>
+                  ) : (
+                    <Button label="Unlock Mintea" disabled={!ready} loading={controls.busy === 'unlock'}
+                      onPress={() => runDeviceAction(() => controls.action('unlock'))} />
+                  )}
                 </>
-              ) : (
-                <Button label="Unlock Mintea" disabled={!ready || leaving}
-                  loading={controls.busy === 'unlock'} onPress={() => runDeviceAction(() => controls.action('unlock'))} />
               )}
+              <View className="gap-2">
+                <Button ref={switchButton} label="Switch account" variant="secondary" disabled={exitDisabled}
+                  onPress={() => reviewExit('switch-account')} />
+                <Button ref={signOutButton} label="Sign out" variant="secondary" disabled={exitDisabled}
+                  onPress={() => reviewExit('signed-out')} />
+              </View>
             </>
           )}
-          {signOutError ? <ErrorNotice message="Could not sign out. Try again." /> : null}
-          <Button label="Sign out" variant="secondary" loading={leaving}
-            disabled={loading || controls.busy === 'enable' || controls.busy === 'disable'} onPress={() => { void leave(); }} />
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -269,7 +320,7 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
   // Mount after the Activity resumes so this window sits above any existing native modal.
   return ready ? (
     <Modal key={pathname} visible animationType="none" statusBarTranslucent navigationBarTranslucent
-      onShow={focusHeading} onRequestClose={() => {}}>
+      onShow={focusHeading} onRequestClose={cancelExit}>
       <SafeAreaProvider>{content}</SafeAreaProvider>
     </Modal>
   ) : null;

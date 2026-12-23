@@ -35,10 +35,13 @@ action and never requests a bank login.
   Verify the error leaves sign-out available. Reconnect after switching.
   Check that the bank request never runs and that the device retries any
   pending notification removal for the previous login.
-- From the lock screen, start an unlock and then sign out. Late results from
-  biometrics must leave private content covered. If sign-out fails, retry
-  without uncovering the workspace. On Android, check hardware Tab, Back
-  and Cancel from each Profile action.
+- From the lock screen, start an unlock and choose **Switch account**.
+  The review must show no name, email or balance. Cancel, repeat and confirm.
+  Sign in as a second fictional user, then repeat with **Sign out**. A late
+  biometric result must leave the old workspace covered. Retry a failed exit
+  while locked. On Android, check hardware Tab, Back and Cancel from each
+  Profile action. Component checks cover these paths. The updated lock
+  screen still needs interactive verification on both platforms.
 - With Device app lock on, leave Mintea for the authenticator during setup.
   After unlocking, finish that same setup. Cancel or change accounts and
   verify that the previous key no longer appears. Test an interrupted

@@ -148,10 +148,16 @@ test('the short desktop sidebar keeps its header and Appearance visible around t
       visit(node.props.children);
     }
     visit(scroll);
-    assert.equal(items.length, 12);
+    assert.equal(items.length, 13);
     const credit = items.find(({ props }) => props.href === '/credit');
     assert.equal(credit?.props.children.props.accessibilityLabel, width === 900 ? 'Credit' : 'Credit center');
-    assert.deepEqual(items.at(-1).props.href, { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } });
+    assert.deepEqual(items.at(-2).props.href, { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } });
+    const help = items.at(-1).props;
+    assert.equal(help.href, '/help');
+    assert.equal(help.asChild, true);
+    assert.equal(help.children.props.accessibilityRole, 'link');
+    assert.equal(help.children.props.accessibilityLabel, 'Help');
+    assert.match(help.children.props.className, /focus-visible:ring-2/);
     assert.ok(items.every(({ props }) => props.children.props.className.includes('min-h-11')));
   }
 });
@@ -284,13 +290,13 @@ test('only the focused web tab owns the keyboard target', () => {
   const { TabScene } = load('TabScene.web.tsx', {
     'expo-router': { useIsFocused: () => focused }, './tabScene.web.css': {},
   });
-  const page = () => renderToStaticMarkup(createElement(TabScene, { label: 'Budget' }, createElement('p', null, 'private data')));
+  const page = () => renderToStaticMarkup(createElement(TabScene, { label: 'Budget', route: 'budget' }, createElement('p', null, 'private data')));
   const hidden = page();
   assert.match(hidden, /inert=""/);
   assert.doesNotMatch(hidden, /mintea-content|Opening page/);
   focused = true;
   const visible = page();
-  assert.match(visible, /<main .*aria-label="Budget".*id="mintea-content".*tabindex="-1"/i);
+  assert.match(visible, /<main .*aria-label="Budget".*id="mintea-content".*data-workspace-route="budget".*tabindex="-1"/i);
   assert.doesNotMatch(visible, /inert=/);
   assert.match(visible, /role="status"><span>Opening Budget…<\/span>/);
   assert.doesNotMatch(hidden, /Opening Budget/);
@@ -491,6 +497,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
 function workspaceSearch(platform, placement = 'sidebar') {
   const dismissal = dismissalHarness(platform);
   let blocked = false;
+  let revision = 0;
   let phase = 'closed';
   let slot = 0;
   let layout;
@@ -502,12 +509,13 @@ function workspaceSearch(platform, placement = 'sidebar') {
   let dialog;
   const refs = [];
   const visits = [];
+  const remembered = [];
   const focusChanges = [];
   const frames = new Map();
   let frame = 0;
-  const router = { navigate: (href) => visits.push(href) };
+  const router = { navigate: (href) => visits.push(href), push: (href) => visits.push(href) };
   class HTMLElement {
-    constructor(name) { this.name = name; }
+    constructor(name, route) { this.name = name; this.dataset = { workspaceRoute: route }; }
     isConnected = true;
     ownerDocument = document;
     getClientRects() { return [1]; }
@@ -543,9 +551,9 @@ function workspaceSearch(platform, placement = 'sidebar') {
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: () => null },
     '../../lib/modalRouteFocus': modalRouteFocus,
-    '../../lib/routeModal': { useRememberRouteModal: () => () => {} },
+    '../../lib/routeModal': { useRememberRouteModal: () => (...target) => remembered.push(target) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../../lib/accountAccessBoundary': { useTabAccess: () => ({ blocked }), TabContent: ({ children }) => blocked ? null : children },
+    '../../lib/accountAccessBoundary': { useTabAccess: () => ({ blocked, revision }), TabContent: ({ children }) => blocked ? null : children },
     '../../lib/workspaceCommands': workspaceCommands,
     './WorkspaceSearchPanel': { WorkspaceSearchPanel: (props) => { panel = props; return null; } },
   }, document, {
@@ -560,8 +568,9 @@ function workspaceSearch(platform, placement = 'sidebar') {
     effects = [];
     return renderToStaticMarkup(createElement(WorkspaceSearchProvider, null, createElement(WorkspaceSearchButton, { placement })));
   };
-  const setBlocked = (value) => {
+  const setBlocked = (value, nextRevision = revision) => {
     blocked = value;
+    revision = nextRevision;
     render();
     cleanUp?.();
     cleanUp = layout();
@@ -573,11 +582,15 @@ function workspaceSearch(platform, placement = 'sidebar') {
       callback();
     }
   };
+  const nextFrame = () => {
+    const queued = [...frames];
+    for (const [id, callback] of queued) if (frames.delete(id)) callback();
+  };
 
   return {
-    visit: () => visits, render, setBlocked, flush,
-    focusChanges, document,
-    node: (name) => new HTMLElement(name),
+    visit: () => visits, render, setBlocked, flush, nextFrame,
+    focusChanges, remembered, document,
+    node: (name, route) => new HTMLElement(name, route),
     launcher: () => launcher,
     setLauncher: (node) => { launcher.ref.current = node; },
     setFallback: (id, node) => { fallbacks.set(id, node); },
@@ -655,6 +668,97 @@ test('workspace Escape preserves IME composition and restores the keyboard short
   search.panel().dismissed();
   search.flush();
   assert.deepEqual(search.focusChanges, ['prior control']);
+});
+
+test('opening Help from keyboard Search records the opener for return focus', () => {
+  const search = workspaceSearch('web');
+  search.setBlocked(false);
+  search.commitEffects();
+  const opener = search.node('sidebar Help search opener');
+  search.document.activeElement = opener;
+  search.pressKey('k', { ctrlKey: true });
+  search.render();
+  search.panel().select(workspaceCommands.searchWorkspaceCommands('contact support')[0]);
+  search.render();
+  search.panel().dismissed();
+  assert.deepEqual(search.visit(), []);
+  search.flush();
+  assert.deepEqual(search.visit(), ['/help']);
+  const [[href, returnFocus]] = search.remembered;
+  assert.equal(href, '/help');
+  assert.equal(returnFocus, opener);
+});
+
+function selectWorkspaceCommand(search, id) {
+  search.open();
+  search.render();
+  search.panel().select(workspaceCommands.workspaceCommands.find((command) => command.id === id));
+  search.render();
+  search.panel().dismissed();
+}
+
+test('plain Search results focus the destination after its tab arrives, including an already active tab', () => {
+  const search = workspaceSearch('web');
+  search.setBlocked(false);
+  const previous = search.node('Search opener');
+  const overview = search.node('Overview main', 'dashboard');
+  const accounts = search.node('Accounts main', 'accounts');
+  search.setFallback('mintea-content', overview);
+  search.document.activeElement = previous;
+
+  selectWorkspaceCommand(search, 'accounts');
+  assert.deepEqual(search.visit(), []);
+  search.nextFrame();
+  assert.deepEqual(search.visit(), ['/(tabs)/accounts']);
+  search.nextFrame();
+  assert.deepEqual(search.focusChanges, []);
+
+  search.setFallback('mintea-content', accounts);
+  search.nextFrame();
+  assert.deepEqual(search.focusChanges, ['Accounts main']);
+
+  search.document.activeElement = search.document.body;
+  selectWorkspaceCommand(search, 'accounts');
+  search.nextFrame();
+  search.nextFrame();
+  assert.deepEqual(search.focusChanges, ['Accounts main', 'Accounts main']);
+});
+
+test('destination focus leaves task prompts and newer interactions alone', () => {
+  const search = workspaceSearch('web');
+  search.setBlocked(false);
+  const overview = search.node('Overview main', 'dashboard');
+  const accounts = search.node('Accounts main', 'accounts');
+  search.setFallback('mintea-content', overview);
+
+  selectWorkspaceCommand(search, 'session');
+  search.nextFrame();
+  search.setFallback('mintea-content', search.node('Settings main', 'settings'));
+  search.nextFrame();
+  assert.deepEqual(search.visit(), [{ pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } }]);
+  assert.deepEqual(search.focusChanges, []);
+
+  for (const interrupt of [
+    () => { search.document.activeElement = search.node('newly focused control'); },
+    () => { search.setDialog(search.node('new dialog')); },
+    () => { search.setFallback('mintea-content', search.node('Budget main', 'budget')); },
+    () => { search.setBlocked(true); },
+    () => { search.setBlocked(false, 1); },
+  ]) {
+    search.setFallback('mintea-content', overview);
+    search.document.activeElement = search.document.body;
+    selectWorkspaceCommand(search, 'accounts');
+    search.nextFrame();
+    interrupt();
+    search.nextFrame();
+
+    search.setFallback('mintea-content', accounts);
+    search.document.activeElement = search.document.body;
+    search.setDialog(null);
+    search.nextFrame();
+    assert.deepEqual(search.focusChanges, []);
+    search.setBlocked(false);
+  }
 });
 
 test('search dismissal skips hidden launchers and leaves a newer focus or dialog alone', () => {
@@ -1018,4 +1122,24 @@ test('iOS workspace search can reopen after losing a dismissal and ignores the o
   search.panel().dismissed();
   search.flush();
   assert.deepEqual(search.visit(), [next.href]);
+});
+
+test('Search carries a completed navigation through access verification but abandons it on revision change', () => {
+  for (const changed of [false, true]) for (const find of [false, true]) {
+    const search = workspaceSearch('web');
+    search.setBlocked(false);
+    search.setFallback('mintea-content', search.node('Overview', 'dashboard'));
+    const transactions = search.node('Transactions', 'transactions');
+    const field = search.node('Search transactions');
+    transactions.querySelector = (selector) => selector === 'input[role="searchbox"]' ? field : null;
+    selectWorkspaceCommand(search, find ? 'find-transaction' : 'transactions');
+    search.nextFrame();
+    search.setBlocked(true);
+    search.setFallback('mintea-content', transactions);
+    search.nextFrame();
+    assert.deepEqual(search.focusChanges, []);
+    search.setBlocked(false, changed ? 1 : 0);
+    search.nextFrame();
+    assert.deepEqual(search.focusChanges, changed ? [] : [find ? 'Search transactions' : 'Transactions']);
+  }
 });

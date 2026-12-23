@@ -711,14 +711,14 @@ test('saved sign-in recovery covers private routes and supports forgetting durin
   assert.match(render(), /Private balance/);
 });
 
-test('configured preview keeps the existing platform-specific account access behavior', () => {
+test('the fictional preview remains available without an account check and private destinations stay gated', () => {
   const screen = createElement(empty);
   for (const platform of ['web', 'ios', 'android']) {
     let shortcutListeners = 0;
     const { layout, AccountAccessScene, ReportingTimeZoneBoundary, WebDetailScene } = loadRoot(platform, {}, () => { shortcutListeners++; });
     assert.equal(shortcutListeners, platform === 'web' ? 0 : 1, platform);
     const scene = layout({ children: screen, route: { name: 'preview' } });
-    assert.equal(Boolean(findElement(scene, AccountAccessScene)), platform === 'web');
+    assert.equal(findElement(scene, AccountAccessScene), undefined, platform);
     assert.equal(findElement(scene, ReportingTimeZoneBoundary), undefined);
     const privateScene = layout({ children: screen, route: { name: '(tabs)' } });
     assert.equal(findElement(privateScene, AccountAccessScene).props.keepTabs, platform === 'web');
@@ -2084,6 +2084,13 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
     if (href === '/(tabs)/notifications') {
       assert.equal(children.props.accessibilityLabel, unread ? `Alerts, ${unread} unread` : 'Alerts');
     }
+    if (href === '/help') {
+      assert.equal(props.asChild, true);
+      assert.equal(children.props.accessibilityRole, 'link');
+      assert.equal(children.props.accessibilityLabel, 'Help');
+      assert.match(children.props.className, /min-h-14/);
+      assert.match(children.props.className, /focus-visible:ring-2/);
+    }
     paths.push(href);
     children.props.onPress?.({ currentTarget: href });
     return children;
@@ -2110,11 +2117,11 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
     } },
     '../../lib/theme': theme,
   });
-  for ([width, fontScale, unread] of [[320, 1, 0], [1024, 1, 1], [1024, 2, 105]]) {
+  for ([width, fontScale, unread] of [[320, 1, 0], [320, 2, 105], [1024, 1, 1]]) {
     paths.length = 0;
     remembered.length = 0;
-    assert.match(renderToStaticMarkup(createElement(More)), /profile shortcut.*search shortcut.*Settings.*Weekly review/);
-    assert.deepEqual(remembered, ['/review', '/credit', '/holdings', '/family', '/import', '/export']);
+    assert.match(renderToStaticMarkup(createElement(More)), /profile shortcut.*search shortcut.*Settings.*Help.*Weekly review/);
+    assert.deepEqual(remembered, ['/help', '/review', '/credit', '/holdings', '/family', '/import', '/export']);
     assert.deepEqual(paths.filter((path) => !remembered.includes(path)), [
       '/(tabs)/notifications',
       { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } },

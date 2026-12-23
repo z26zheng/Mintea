@@ -2,9 +2,14 @@ import type { MutationFilters } from '@tanstack/react-query';
 
 export const settingsAuthMailKey = ['settings', 'auth-mail'] as const;
 
-// Auth mail still counts as settings activity for controls that can edit or send again.
+// Only submitted operations that need to finish before another local exit
+// may block access to the session controls.
+const settingsExitBlock = ['settings', 'blocks-exit'] as const;
+export const settingsSessionExitKey = [...settingsExitBlock, 'session'] as const;
+export const settingsBankDisconnectKey = [...settingsExitBlock, 'bank-disconnect'] as const;
+export const settingsBankReviewKey = [...settingsExitBlock, 'bank-activity-review'] as const;
+export const settingsAccountDeletionKey = [...settingsExitBlock, 'account-deletion'] as const;
+
 export const sessionExitBlockingMutations: MutationFilters = {
-  mutationKey: ['settings'],
-  predicate: ({ options: { mutationKey } }) => mutationKey?.length !== settingsAuthMailKey.length ||
-    mutationKey[1] !== settingsAuthMailKey[1],
+  mutationKey: settingsExitBlock,
 };

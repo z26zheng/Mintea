@@ -12,6 +12,7 @@ import { destinationHref, tools } from '../apps/mintea/lib/appDestinations.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as drafts from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
+import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
 
 const require = createRequire(import.meta.url);
 
@@ -55,13 +56,14 @@ function editor(initial, save) {
       useIsMutating: () => 0,
       useMutation: (options) => {
         const [status, setStatus] = state({});
-        return { ...status, reset: () => setStatus({}), async mutate(input) {
+        return { ...status, reset: () => setStatus({}), async mutate(input, completion) {
           assert.equal(options.networkMode, 'always');
           assert.equal(options.retry, false);
           try {
             const data = await options.mutationFn(input);
             await options.onSuccess(data, input);
             setStatus({ data, isSuccess: true });
+            if (current.formMounted !== false) completion?.onSuccess(data);
           } catch (error) {
             options.onError(error);
             setStatus({ error, isError: true });
@@ -188,6 +190,31 @@ test('a household change with an identical time zone requires discarding the pre
   assert.equal(view.fields.has('City or time zone'), true);
 });
 
+test('a profile save that settles after leaving the form clears only its submitted draft', async () => {
+  for (const [topic, draftKey, setterKey, button, values] of [
+    ['name', 'nameDraft', 'onNameDraft', 'Save name', ['My draft', 'New draft']],
+    ['timezone', 'timeZoneDraft', 'onTimeZoneDraft', 'Save time zone', ['America/Chicago', 'America/Toronto']],
+  ]) {
+    const reply = Promise.withResolvers();
+    const view = editor(profile, () => reply.promise);
+    const submitted = { value: values[0], profile };
+    const props = { topic, [draftKey]: submitted,
+      [setterKey]: (next, expected) => {
+        assert.equal(expected, submitted);
+        if (props[draftKey] === expected) props[draftKey] = next;
+      } };
+    view.render(props);
+    const saving = view.buttons.get(button).onPress();
+    view.current.formMounted = false;
+    const newer = { value: values[1], profile };
+    props[draftKey] = newer;
+    reply.resolve(true);
+    await saving;
+    assert.equal(props[draftKey], newer);
+    assert.deepEqual(view.settlements, []);
+  }
+});
+
 test('the phone compare-and-set request posts both labels in the body and sanitizes provider errors', async () => {
   const { updatePlaidItemPhone } = load('../packages/core/src/db/accounts.ts', () => ({}));
   const prior = '+14155550100';
@@ -211,7 +238,11 @@ test('the phone compare-and-set request posts both labels in the body and saniti
   });
 });
 
-test('Settings scopes the workspace to a verified reader and resumes unsaved tasks without echoing values', () => {
+test('Settings scopes the workspace to a verified reader and resumes unsaved tasks without echoing values', (t) => {
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    addEventListener: empty, removeEventListener: empty,
+  } });
+  t.after(() => { delete globalThis.window; });
   const auth = { queryViewer: 'alex', sessionScope: {}, canChangeSignInEmail: true, retainingSession: false };
   const params = { section: 'profile' };
   const fields = new Map();
@@ -222,6 +253,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   const slots = [];
   let hook;
   let saving = false;
+  let exitPending = false;
   let routeEffects;
   function useState(initial) {
     const n = hook++;
@@ -244,7 +276,8 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
       useRouter: () => ({ setParams: (next) => Object.assign(params, next) }),
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    '@tanstack/react-query': { useIsMutating: () => Number(saving) },
+    '@tanstack/react-query': { useIsMutating: (filters) => filters === mutations.sessionExitBlockingMutations
+      ? Number(exitPending) : Number(saving || exitPending) },
     '../../lib/auth': { useAuth: () => auth },
     '../../lib/workspaceCommands': commands,
     '../../lib/webSignInRecovery': webRecovery,
@@ -253,6 +286,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
     '../../components/ui': { Screen: pass, Title: pass, Card: pass, Divider: empty },
     '../../components/settings/settingsCatalog': catalog,
     '../../components/settings/settingsDrafts': drafts,
+    '../../components/settings/settingsMutations': mutations,
     '../../components/settings/ProfileSettings': { ProfileSettings: (props) => { panels.profile = props; return null; } },
     '../../components/settings/BankSettings': { BankSettings: (props) => { panels.banks = props; return null; } },
     '../../components/settings/AccessSettings': { AccessSettings: (props) => { panels.access = props; return 'Account controls'; } },
@@ -337,6 +371,32 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   saving = true;
   render();
   assert.equal(buttons.get('Review 2 drafts').disabled, true);
+  assert.equal(buttons.get('Access').disabled, false);
+  assert.equal(buttons.get('Profile').disabled, false);
+  assert.equal(buttons.get('Banks').disabled, true);
+  assert.equal(fields.get('Search settings').editable, true);
+  fields.get('Search settings').onChangeText('logout');
+  render();
+  assert.equal(results.get('Sign out or switch account').disabled, false);
+  fields.get('Search settings').onSubmitEditing({ nativeEvent: { text: 'logout' } });
+  render();
+  assert.equal(panels.access.topic, 'session');
+  // A workspace command also works with a retained Settings search.
+  fields.get('Search settings').onChangeText('unrelated search');
+  params.task = 'session';
+  routeEffects = [];
+  render();
+  for (const effect of routeEffects) effect();
+  routeEffects = undefined;
+  render();
+  assert.equal(fields.get('Search settings').value, '');
+  assert.equal(panels.access.topic, 'session');
+  assert.equal(params.task, undefined);
+  exitPending = true;
+  render();
+  assert.equal(buttons.get('Profile').disabled, true);
+  assert.equal(fields.get('Search settings').editable, false);
+  exitPending = false;
   saving = false;
   render();
   buttons.get('Review 2 drafts').onPress();

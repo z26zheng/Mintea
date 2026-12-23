@@ -12,6 +12,7 @@ import { useTheme } from '../../lib/theme';
 import { Button, Card, ErrorNotice, Money } from '../ui';
 import { bankReviewStatus, type BankReviewAction } from './bankReviewState';
 import { SettingsHeading } from './SettingsLinks';
+import { settingsBankReviewKey } from './settingsMutations';
 
 const body = 'text-sm leading-5 text-ink-600 dark:text-ink-400';
 const title = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
@@ -62,7 +63,7 @@ function ReviewCard({ review, detected, request, changed, fallback }: {
   const isSplit = review.kind === 'split_currency';
   const isRemoval = review.kind === 'transfer_removal';
   const mutation = useMutation({
-    mutationKey: ['settings', 'bank-activity-review'],
+    mutationKey: settingsBankReviewKey,
     networkMode: 'always',
     retry: false,
     mutationFn: async (action: BankReviewAction) => {

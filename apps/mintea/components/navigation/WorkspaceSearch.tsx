@@ -38,13 +38,48 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const remember = useRememberRouteModal();
   const focused = useIsFocused();
-  const blocked = useTabAccess()?.blocked;
+  const { blocked, revision } = useTabAccess() ?? {};
   const [phase, setPhase] = useState<Phase>('closed');
   const phaseRef = useRef<Phase>('closed');
   const launcherRef = useRef<LauncherRef | undefined>(undefined);
   const priorFocus = useRef<HTMLElement | null>(null);
   const afterDismiss = useRef<number | null>(null);
+  const destinationFrame = useRef<number | null>(null);
   const available = useRef(false);
+  const checking = useRef(false);
+  const activeRevision = useRef(revision);
+
+  const cancelDestinationFocus = useCallback(() => {
+    if (destinationFrame.current !== null) cancelAnimationFrame(destinationFrame.current);
+    destinationFrame.current = null;
+  }, []);
+
+  const focusDestinationTab = useCallback((route: string, previous: HTMLElement | null, findEntry: boolean) => {
+    const source = document.getElementById('mintea-content');
+    const deadline = performance.now() + 1500;
+    const expectedRevision = activeRevision.current;
+    function readDestination() {
+      destinationFrame.current = null;
+      if (activeRevision.current !== expectedRevision || document.visibilityState !== 'visible' ||
+          performance.now() > deadline || document.querySelector('[aria-modal="true"]')) return;
+      // Changing tabs can briefly hide the whole workspace while access is
+      // checked. Wait only for this navigation in the same access revision.
+      if (checking.current) {
+        destinationFrame.current = requestAnimationFrame(readDestination);
+        return;
+      }
+      if (!available.current) return;
+      const current = document.getElementById('mintea-content');
+      const destination = current?.dataset.workspaceRoute === route ? current : null;
+      if (current && current !== source && !destination) return;
+      // React Native Web may restore the Search opener when the dialog unmounts.
+      // The page can take that focus, but leave any newer control alone.
+      const target = findEntry ? destination?.querySelector('input[role="searchbox"]') : destination;
+      if (focusReturnedControl({ opener: null, fallback: () => target, replaceFocus: previous }, document) !== 'wait') return;
+      destinationFrame.current = requestAnimationFrame(readDestination);
+    }
+    destinationFrame.current = requestAnimationFrame(readDestination);
+  }, []);
 
   const open = useCallback((launcher?: LauncherRef) => {
     if (!available.current || phaseRef.current !== 'closed' || afterDismiss.current !== null) return false;
@@ -53,11 +88,12 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
       const active = document.activeElement;
       priorFocus.current = active instanceof HTMLElement && active !== document.body ? active : null;
     }
+    cancelDestinationFocus();
     launcherRef.current = launcher;
     phaseRef.current = 'open';
     setPhase('open');
     return true;
-  }, []);
+  }, [cancelDestinationFocus]);
 
   const close = useCallback((command?: WorkspaceCommand) => {
     if (phaseRef.current !== 'open') return;
@@ -90,8 +126,14 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
       if (phaseRef.current !== 'closed' || !available.current) return;
       if (command) {
         const pathname = typeof command.href === 'string' ? command.href : command.href.pathname;
-        if (pathname.startsWith('/(tabs)/')) router.navigate(command.href);
-        else {
+        if (pathname.startsWith('/(tabs)/')) {
+          // Settings disclosures and other task-specific routes own their focus.
+          const findEntry = command.id === 'find-transaction';
+          if (Platform.OS === 'web' && (typeof command.href === 'string' || findEntry)) {
+            focusDestinationTab(pathname.slice('/(tabs)/'.length), previous, findEntry);
+          }
+          router.navigate(command.href);
+        } else {
           remember(command.href, launcher?.current ?? previous, workspaceFocusFallback);
           router.push(command.href);
         }
@@ -104,12 +146,18 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
         AccessibilityInfo.sendAccessibilityEvent(launcher.current, 'focus');
       }
     });
-  }, [remember, reset, router]);
+  }, [focusDestinationTab, remember, reset, router]);
 
   useLayoutEffect(() => {
+    if (!focused || activeRevision.current !== revision) cancelDestinationFocus();
+    activeRevision.current = revision;
     available.current = focused && !blocked;
+    checking.current = focused && Boolean(blocked);
     return () => {
+      // A scheduled read stops on unmount. A synchronous same-revision
+      // recheck reinstates checking before the next frame.
       available.current = false;
+      checking.current = false;
       // Access checks and suspended screens can remove the modal without a
       // dismissal callback. Retire its pending selection before resuming.
       if (phaseRef.current !== 'closed') {
@@ -121,7 +169,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
         afterDismiss.current = null;
       }
     };
-  }, [blocked, focused, reset]);
+  }, [blocked, cancelDestinationFocus, focused, reset, revision]);
 
   useEffect(() => {
     // Android does not provide Modal.onDismiss. The next frame is after the

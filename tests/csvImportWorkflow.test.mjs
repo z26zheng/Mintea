@@ -121,7 +121,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       } },
     },
     'expo-router': {
-      useRouter: () => ({ replace: (target) => { depart(['replace', target]); destinations.push(target); } }),
+      useRouter: () => ({ dismissTo: (target) => { depart(['dismissTo', target]); destinations.push(target); } }),
       useNavigation: () => navigation,
       usePathname: () => '/import',
       useRoute: () => ({ key: 'import' }),
@@ -505,7 +505,7 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
     await view.complete({ plan: { toImport: [fresh], duplicates: [duplicate], possibleMatches: [], pendingMatches: [], rows: preview.input.rows },
       imported: 1, changed: false });
     view.show().button('Review account in Activity').onPress();
-    assert.deepEqual(view.destinations, [{ pathname: '/(tabs)/transactions', params: { accountId: account.id, review: '1' } }]);
+    assert.deepEqual(view.destinations, [{ pathname: '/(tabs)/transactions', params: { accountId: account.id, review: '1', resetFilters: '1' } }]);
   }
 });
 
@@ -1094,7 +1094,7 @@ test('a posting import blocks removal until its receipt appears, even if cache r
   receipt.button('Done').onPress();
   receipt.button('Review account in Activity').onPress();
   assert.deepEqual(view.departures, [
-    ['dismiss'], ['replace', { pathname: '/(tabs)/transactions', params: { accountId: account.id, review: '1' } }],
+    ['dismiss'], ['dismissTo', { pathname: '/(tabs)/transactions', params: { accountId: account.id, review: '1', resetFilters: '1' } }],
   ]);
   refresh.resolve();
   await completing;

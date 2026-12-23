@@ -13,12 +13,13 @@ also includes services that require outside partners.
 
 | Outcome | Prerequisites |
 |---|---|
-| Daily access | Keep sign-out and switching visible on Profile. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
+| Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
 | Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261222161000` and verify the matching Edge revision before publishing a client |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | A useful first visit | Product preview, account setup, working auth return and correct empty/error states |
 | Bills and planning | Enough eligible history for estimates, explicit assumptions for projections and correction controls |
 | Safe alerts | Per-recipient visibility, current conditions, idempotency, preferences and suppression before scheduled delivery |
+| Web receipts | Open a private PDF in the signed-in gallery. Verify the versioned reader, text fallback, page controls and account changes before release. [Private receipts](roadmap/P1-smart-transactions.md#private-receipts) |
 | Native files | Native pickers, camera, sharing and on-device receipt scanning implemented. Verify physical camera, permissions, file integrity and cleanup. [Android receipt verification](ANDROID_RECEIPTS.md) |
 | Store release | Verify signed builds, public Help, Privacy and account deletion URLs, publisher contact, provider registration and device flows. [Builds](STORE_BUILDS.md) · [Submission](STORE_SUBMISSION.md) |
 | Portfolio analysis | Holdings and price history before allocation, performance and tax lots |

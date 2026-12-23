@@ -552,8 +552,8 @@ function ImportWorkflow({ client, readerId, householdId, today, profileUnavailab
               <View className="flex-row flex-wrap gap-2">
                 <Button label="Done" onPress={exit.close} disabled={exitBusy} />
                 {done.count > 0 ? (
-                  <Button label="Review account in Activity" variant="secondary" disabled={exitBusy} onPress={() => router.replace({
-                    pathname: '/(tabs)/transactions', params: { accountId: done.scope.destination.id, review: '1' },
+                  <Button label="Review account in Activity" variant="secondary" disabled={exitBusy} onPress={() => router.dismissTo({
+                    pathname: '/(tabs)/transactions', params: { accountId: done.scope.destination.id, review: '1', resetFilters: '1' },
                   })} />
                 ) : null}
                 {!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0 ? <Button label="Preview again" variant="secondary"

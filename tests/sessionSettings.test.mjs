@@ -39,6 +39,9 @@ function setup(platform = 'web') {
   let pending;
   let position;
   const state = [];
+  const isMutating = (filters) => [
+    ...(screen.busy ? [['settings']] : []), ...screen.pendingKeys,
+  ].filter((mutationKey) => filters.mutationKey.every((value, i) => mutationKey[i] === value)).length;
   const useState = (initial) => {
     const slot = position++;
     if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
@@ -61,6 +64,7 @@ function setup(platform = 'web') {
       } },
       View: (props) => {
         if (props.onKeyDown) screen.key = props.onKeyDown;
+        if (props.nativeID === 'profile-session-actions') screen.sessionActions = props;
         if (props.testID === 'settings-identity-card') screen.identityCard = props;
         if (props.testID === 'settings-identity-content') screen.identityContent = props;
         else if (props.onLayout) screen.layout = props;
@@ -74,12 +78,9 @@ function setup(platform = 'web') {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => !screen.offline },
-      useIsMutating: (filters) => [
-        ...(screen.busy ? [['settings']] : []), ...screen.pendingKeys,
-      ].filter((mutationKey) => filters.mutationKey.every((value, i) => mutationKey[i] === value) &&
-        (!filters.predicate || filters.predicate({ options: { mutationKey } }))).length,
+      useIsMutating: isMutating,
       useQuery: () => ({ data: screen.profile, isPending: !screen.profile, isError: screen.error, isPlaceholderData: screen.placeholder }),
-      useQueryClient: () => ({ clear: () => events.push('clear') }),
+      useQueryClient: () => ({ clear: () => events.push('clear'), isMutating }),
       useMutation: (options) => {
         const [status, setStatus] = useState({});
         return { ...status, reset: () => setStatus({}), mutate(value) {
@@ -408,23 +409,33 @@ test('Access can sign out during a pending password reset without sending anothe
   await reset;
 });
 
-test('an auth email request leaves exit available, while every other settings write still blocks it', () => {
+test('only selected in-flight operations block switching accounts', async () => {
   const ui = setup();
-  ui.screen.pendingKeys.push(mutations.settingsAuthMailKey);
+  ui.screen.pendingKeys.push(mutations.settingsAuthMailKey, ['settings']);
   ui.render({ access: true });
   assert.equal(ui.buttons.get('Switch account').disabled, false);
   ui.press('Switch account');
   assert.match(ui.render({ access: true }), /Switch accounts\?/);
   assert.equal(ui.buttons.get('Switch account').disabled, false);
-  for (const key of [['settings'], ['settings', 'banks'], ['settings', 'auth-mail', 'unrelated']]) {
+  for (const key of [
+    mutations.settingsSessionExitKey, mutations.settingsAccountDeletionKey, mutations.settingsBankDisconnectKey, mutations.settingsBankReviewKey,
+  ]) {
+    const confirm = ui.buttons.get('Switch account').onPress;
     ui.screen.pendingKeys.push(key);
+    confirm(); // A second operation may start before React updates the buttons.
+    assert.deepEqual(ui.events, []);
     ui.render({ access: true });
     assert.equal(ui.screen.disclosureControls.get('Sign out or switch account').disabled, true);
     assert.equal(ui.buttons.get('Switch account').disabled, true);
     ui.press('Switch account');
     assert.deepEqual(ui.events, []);
     ui.screen.pendingKeys.pop();
+    ui.render({ access: true });
   }
+  ui.press('Switch account');
+  await ui.settled();
+  assert.deepEqual(ui.events, ['exit', 'clear']);
+  assert.equal(ui.authTask.signInStatus(), 'switch-account');
 });
 
 test('Profile always offers both actions once, including pending, failed and stale profile reads', () => {
@@ -443,8 +454,8 @@ test('Profile always offers both actions once, including pending, failed and sta
   }
   ui.screen.busy = true;
   ui.render();
-  assert.equal(ui.buttons.get('Sign out').disabled, true);
-  assert.equal(ui.buttons.get('Switch account').disabled, true);
+  assert.equal(ui.buttons.get('Sign out').disabled, false);
+  assert.equal(ui.buttons.get('Switch account').disabled, false);
 });
 
 test('Profile keeps both labeled actions in the identity card and stacks them when large type needs the space', () => {
@@ -452,6 +463,8 @@ test('Profile keeps both labeled actions in the identity card and stacks them wh
   const text = ui.render();
   assert.match(text, /Taylor.*taylor@example\.test.*Switch account.*Sign out.*Preferences.*Sharing and alerts/);
   assert.match(ui.screen.identityCard.className, /bg-mint-50.*dark:bg-mint-900/);
+  assert.deepEqual(ui.screen.sessionActions.children.map(({ props }) => props.accessibilityLabel), ['Switch account', 'Sign out']);
+  assert.match(ui.screen.sessionActions.className, /web:scroll-my-2/);
 
   ui.screen.width = 1907;
   ui.screen.identityContent.onLayout({ nativeEvent: { layout: { width: 742 } } });

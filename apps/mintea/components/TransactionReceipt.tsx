@@ -17,6 +17,7 @@ import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
 import type { ReceiptScanImage, ReceiptScanResult } from '../lib/receiptScanData';
 import { useTheme } from '../lib/theme';
 import { LedgerActionDialog } from './LedgerActionDialog';
+import { PdfReceiptPreview } from './PdfReceiptPreview';
 import { ReceiptDialogContent, ReceiptEntryControl } from './ReceiptDialogContent';
 import { ReceiptPasteReview, type PastedReceiptItem } from './ReceiptPasteReview';
 import { Button, ErrorNotice, Field } from './ui';
@@ -72,7 +73,7 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
   onRead?: ((loadImage: LoadScanImage) => void) | undefined;
 }) {
   const [view, setView] = useState<{
-    imageUri?: string; openDocument?: () => void; dispose?: () => void; loadScanImage?: LoadScanImage;
+    imageUri?: string; pdfFile?: Blob; dispose?: () => void; loadScanImage?: LoadScanImage;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -91,8 +92,6 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
   }, [file, receipt.content_type]);
   const loadScanImage = !error ? view?.loadScanImage : undefined;
   const showRead = Boolean(loadScanImage && onRead);
-  const openDocument = !error && view?.openDocument;
-
   return (
     <View className="gap-3">
       <Text accessibilityRole="header" aria-level={3} className={title}>{receiptLabel(receipt)}</Text>
@@ -101,6 +100,8 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
           <Image {...previewAccessibility} accessibilityLabel={`Preview of ${receiptLabel(receipt)}`} source={{ uri: view.imageUri }}
             onError={() => setError('Could not display a preview of this receipt.')}
             resizeMode="contain" style={{ width: '100%', height: 240 }} />
+        ) : Platform.OS === 'web' && view.pdfFile ? (
+          <PdfReceiptPreview file={view.pdfFile} label={receiptLabel(receipt)} />
         ) : <Text className={detail}>PDF document · {kb(receipt.size_bytes)}</Text>
       ) : <Text accessibilityLiveRegion="polite" className={detail}>Preparing preview…</Text>}
       {loadScanImage && onRead ? (
@@ -113,13 +114,11 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
         </View>
       ) : null}
       <View className="flex-row flex-wrap gap-2">
-        {openDocument ? <ReceiptEntryControl first={!showRead}>
-          <Button label="Open PDF in new tab" disabled={busy} onPress={openDocument} />
-        </ReceiptEntryControl> : null}
-        <ReceiptEntryControl first={!showRead && !openDocument}>
+        <ReceiptEntryControl first={!showRead}>
           <Button label={Platform.OS === 'web' ? 'Download' : 'Open or share'} variant="secondary" loading={sharing} disabled={busy} onPress={onShare} />
         </ReceiptEntryControl>
       </View>
+      {Platform.OS === 'web' ? <Text className={detail}>Downloaded copies stay on this device after you sign out.</Text> : null}
       <Button label="Back to receipts" variant="ghost" disabled={busy} onPress={onBack} />
     </View>
   );
@@ -152,6 +151,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const [scanning, setScanning] = useState(false);
   const [scanReview, setScanReview] = useState<(ScanSession & ReceiptScanResult) | null>(null);
   const [panel, setPanel] = useState<DetailPanel | null>(null);
+  const previousPanel = useRef(panel?.kind);
   const [fileError, setFileError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [discard, setDiscard] = useState<DiscardIntent | null>(null);
@@ -217,16 +217,22 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     }
   }, [discard, scanReview, reviewIsCurrent, transactionId, targetKey]);
   useEffect(() => {
-    const shouldFocus = Boolean(discard) || wasConfirmingDiscard.current;
+    // Replacing a panel removes its opener. Do not leave keyboard users on
+    // the document body or refocus on every description keystroke.
+    const changedPanel = previousPanel.current !== panel?.kind;
+    previousPanel.current = panel?.kind;
+    const shouldFocus = Boolean(discard) || wasConfirmingDiscard.current || (changedPanel && Platform.OS === 'web');
     wasConfirmingDiscard.current = Boolean(discard);
     if (!shouldFocus) return;
     const frame = requestAnimationFrame(() => {
       if (!heading.current) return;
-      if (Platform.OS === 'web') heading.current.focus();
+      if (Platform.OS === 'web') {
+        if (!changedPanel || typeof document === 'undefined' || document.activeElement === document.body) heading.current.focus();
+      }
       else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [discard]);
+  }, [discard, panel?.kind]);
 
   const canUpload = canAttach && !offline && receipts.isSuccess && !receipts.isFetching;
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };

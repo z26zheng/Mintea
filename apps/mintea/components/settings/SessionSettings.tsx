@@ -7,7 +7,7 @@ import { useAuth } from '../../lib/auth';
 import type { SignInStatus } from '../../lib/authFlow';
 import { palette, useTheme } from '../../lib/theme';
 import { Button, DecorativeIcon, ErrorNotice } from '../ui';
-import { sessionExitBlockingMutations } from './settingsMutations';
+import { sessionExitBlockingMutations, settingsSessionExitKey } from './settingsMutations';
 
 type SessionProps = {
   hasDrafts: boolean;
@@ -38,7 +38,7 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
   const previous = useRef<SignInStatus | null>(null);
   const submitting = useRef(false);
   const leave = useMutation({
-    mutationKey: ['settings'],
+    mutationKey: settingsSessionExitKey,
     // Never queue an exit to run when another user comes online.
     networkMode: 'always',
     retry: false,
@@ -54,7 +54,7 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
   useImperativeHandle(targetRef, () => (action ? confirmation.current : switchButton.current)! as View, [action]);
 
   function start(status: SignInStatus) {
-    if (busy || submitting.current) return;
+    if (submitting.current || invitationSwitch?.enabled === false || queries.isMutating(sessionExitBlockingMutations)) return;
     onStart?.();
     setAction(status);
   }
@@ -169,7 +169,7 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
     <Button label={switching ? 'Switch account' : 'Sign out'} className={`!px-3 android:border-transparent ${androidFocusBorder}`}
       loading={leave.isPending} disabled={disabled && !leave.isPending}
       onPress={() => {
-        if (disabled || submitting.current) return;
+        if (disabled || submitting.current || queries.isMutating(sessionExitBlockingMutations)) return;
         submitting.current = true;
         leave.mutate(action);
       }} />
@@ -196,7 +196,8 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
               </View>
             </View>
           ) : (
-            <View className={initialRow}>
+            <View nativeID={profile && Platform.OS === 'web' ? 'profile-session-actions' : undefined}
+              className={`${initialRow} web:scroll-my-2`}>
               {sessionButton('switch-account')}
               {!invitationSwitch ? sessionButton('signed-out') : null}
             </View>

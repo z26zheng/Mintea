@@ -66,26 +66,10 @@ export async function saveReceiptFile(filename: string, file: Blob, contentType:
 }
 
 export async function prepareReceiptView(file: Blob, contentType: ReceiptContentType) {
-  const url = URL.createObjectURL(await checkedDownload(file, contentType));
-  let opened = false;
-  return {
-    imageUri: contentType === 'application/pdf' ? undefined : url,
-    openDocument: contentType === 'application/pdf' ? () => {
-      const link = document.createElement('a');
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      document.body.appendChild(link);
-      try {
-        link.click();
-        opened = true;
-      } finally {
-        link.remove();
-      }
-    } : undefined,
-    dispose: () => {
-      if (opened) window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      else URL.revokeObjectURL(url);
-    },
-  };
+  const download = await checkedDownload(file, contentType);
+  // A PDF opened in a new browser tab outlives sign-out. Pass the verified
+  // bytes only to the in-app viewer and leave Download as an explicit action.
+  if (contentType === 'application/pdf') return { pdfFile: download };
+  const imageUri = URL.createObjectURL(download);
+  return { imageUri, dispose: () => URL.revokeObjectURL(imageUri) };
 }

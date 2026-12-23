@@ -329,15 +329,11 @@ export async function setFamilyTransactionReviewAssignment(
 export async function fetchTransaction(
   client: MinteaClient,
   id: string,
+  signal?: RequestSignal,
 ): Promise<TransactionRow> {
-  return unwrap(
-    await client
-      .from('transactions')
-      .select('*')
-      .eq('id', id)
-      .is('deleted_at', null)
-      .single(),
-  );
+  let request = client.from('transactions').select('*').eq('id', id).is('deleted_at', null);
+  if (signal) request = request.abortSignal(signal);
+  return unwrap(await request.single());
 }
 
 export async function fetchTransferCandidates(

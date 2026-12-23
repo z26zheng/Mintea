@@ -122,6 +122,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     '../lib/receiptScan': { canReadReceiptImage: () => true, receiptTextReader: { available: Boolean(read), read } },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
+    './PdfReceiptPreview': { PdfReceiptPreview: 'PdfReceiptPreview' },
     './ReceiptDialogContent': { ReceiptDialogContent: 'ReceiptDialogContent', ReceiptEntryControl: 'ReceiptEntryControl' },
     './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },
@@ -282,6 +283,35 @@ test('a saved image reuses its preview bytes for explicit on-device reading and 
     assert.deepEqual(applied, [edits]);
     assert.deepEqual(view.calls, [['download', savedReceipt.id]]);
   }
+});
+
+test('a web PDF stays inside the signed-in receipt view and never opens or saves a second copy automatically', async () => {
+  const receipt = { ...savedReceipt, content_type: 'application/pdf' };
+  const pdfFile = new Blob(['%PDF-1.4']);
+  const view = gallery({ platform: 'web', items: [receipt], prepare: async () => ({ pdfFile }) });
+  const screen = await openSavedPreview(view, undefined, receipt);
+  assert.equal(screen('PdfReceiptPreview').file, pdfFile);
+  assert.equal(screen('PdfReceiptPreview').label, 'Parking');
+  assert.equal(screen('Button', 'Open PDF in new tab'), undefined);
+  assert.equal(screen.entryControl(), 'Download');
+  assert.deepEqual(view.calls, [['download', receipt.id]]);
+  view.changeAccess({ status: 'checking' });
+  assert.equal(view.render()('PdfReceiptPreview'), undefined);
+  view.suspend();
+  view.changeAccess({ status: 'ready', revision: 1 });
+  assert.equal(view.render()('PdfReceiptPreview'), undefined);
+  assert.deepEqual(view.calls, [['download', receipt.id]]);
+});
+
+test('a preview URL prepared after a session ends is immediately released', async () => {
+  const prepared = Promise.withResolvers();
+  let disposed = 0;
+  const view = gallery({ platform: 'web', items: [savedReceipt], prepare: () => prepared.promise });
+  await openSavedPreview(view, undefined, savedReceipt);
+  view.suspend();
+  prepared.resolve({ imageUri: 'blob:receipt', dispose: () => { disposed++; } });
+  await flush();
+  assert.equal(disposed, 1);
 });
 
 test('saved previews only offer reading for a usable image, an available reader and an eligible transaction', async () => {

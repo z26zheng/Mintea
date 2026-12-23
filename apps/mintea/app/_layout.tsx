@@ -104,11 +104,12 @@ export default function RootLayout() {
         // Authenticator enrollment owns its route lifetime outside the device lock cover.
         if (route.name === "security/mfa") return <SavedSignInBoundary>{scene}</SavedSignInBoundary>;
 
-        const content = (guide || ["index", "(auth)", "security/delete-account", "family/accept"].includes(route.name)
-          || (Platform.OS !== "web" && route.name === "preview"))
+        // Sample data is independent of household access, even with a saved
+        // sign-in. The Open app destination still performs its own check.
+        const content = (guide || ["index", "preview", "(auth)", "security/delete-account", "family/accept"].includes(route.name))
           ? scene
           : <AccountAccessScene keepTabs={Platform.OS === "web" && route.name === "(tabs)"}>
-              {route.name === "(tabs)" || route.name === "preview"
+              {route.name === "(tabs)"
                 ? scene : <ReportingTimeZoneBoundary modal>{scene}</ReportingTimeZoneBoundary>}
             </AccountAccessScene>;
 

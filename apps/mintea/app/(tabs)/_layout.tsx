@@ -20,7 +20,7 @@ function CheckedTab({ children, route }: { children: ReactElement; route: string
   const label = destinations.find((destination) => destination.route === route)?.label ?? 'Workspace';
   const scene = (
     <TabContent>
-      <TabScene label={label}>
+      <TabScene label={label} route={route}>
         {route === 'settings' ? children : <ReportingTimeZoneBoundary>{children}</ReportingTimeZoneBoundary>}
       </TabScene>
     </TabContent>

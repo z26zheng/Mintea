@@ -150,10 +150,16 @@ test('web receipt downloads verify the saved format before creating a browser UR
   assert.equal(createUrl.mock.callCount(), 0);
 
   const preview = await webReceipt.prepareReceiptView(file, 'application/pdf');
-  assert.equal(typeof preview.openDocument, 'function');
-  assert.equal(urls[0].type, 'application/pdf');
-  assert.equal(await urls[0].text(), '%PDF-1.7');
-  preview.dispose();
+  assert.equal(preview.pdfFile.type, 'application/pdf');
+  assert.equal(await preview.pdfFile.text(), '%PDF-1.7');
+  assert.equal(preview.openDocument, undefined);
+  assert.equal(preview.imageUri, undefined);
+  assert.equal(createUrl.mock.callCount(), 0);
+  const image = new Blob([Uint8Array.of(0xff, 0xd8, 0xff, 0x01)]);
+  const picture = await webReceipt.prepareReceiptView(image, 'image/jpeg');
+  assert.equal(picture.imageUri, 'blob:receipt');
+  assert.equal(urls[0].type, 'image/jpeg');
+  picture.dispose();
   assert.deepEqual(revokeUrl.mock.calls[0].arguments, ['blob:receipt']);
 });
 

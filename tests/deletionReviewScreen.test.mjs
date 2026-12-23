@@ -5,6 +5,7 @@ import { AuthSessionMissingError, isAuthSessionMissingError } from '@supabase/su
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
 import * as reviewHelpers from '../apps/mintea/lib/deletionReview.ts';
+import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
 
 function compile(path) {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -103,6 +104,7 @@ function deletionScreen({ resume, initial = preview } = {}) {
     '@mintea/core': { ...core, queryKeys: { profile: ['profile'] } },
     '@supabase/supabase-js': { isAuthSessionMissingError },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../../components/settings/settingsMutations': mutations,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'Field', 'ModalHeader', 'Screen'].map((type) => [type, type])),
     '../../lib/auth': { useAuth: () => ({ client, session, sessionScope, signOut: async () => { finishes.push('sign-out'); } }) },
     '../../lib/deletionReview': reviewHelpers,
@@ -134,7 +136,7 @@ function deletionScreen({ resume, initial = preview } = {}) {
       (typeof match === 'function' ? match(item.props) : !match || item.props.label === match))?.props;
   }
   return {
-    requests, finishes, replies, render, setPreview(next) { currentPreview = next; },
+    cache, requests, finishes, replies, render, setPreview(next) { currentPreview = next; },
     setDeleteReply(next) { deleteReply = next; },
     read: () => read,
     refresh: () => refresh(),
@@ -237,9 +239,11 @@ test('replacing the same account login during preflight retires the old confirma
   screen.replies.push(() => { started.resolve(); return reply.promise; });
   screen.render()('Button', 'Delete permanently').onPress();
   await started.promise;
+  assert.equal(screen.cache.isMutating(mutations.sessionExitBlockingMutations), 1);
   screen.replaceStorage();
   reply.resolve(preview);
   await screen.mutation();
+  assert.equal(screen.cache.isMutating(mutations.sessionExitBlockingMutations), 0);
   assert.deepEqual(screen.writes, []);
   screen.publishReplacement();
   await screen.read();

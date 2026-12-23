@@ -127,12 +127,12 @@ function visible(node: HTMLElement) {
     node.getClientRects().length > 0 && node.ownerDocument.defaultView?.getComputedStyle(node).visibility === 'visible';
 }
 
-export function focusReturnedControl({ opener, fallback }: FocusTargets, doc: Document = document) {
+export function focusReturnedControl({ opener, fallback, replaceFocus }: FocusTargets & { replaceFocus?: HTMLElement | null }, doc: Document = document) {
   if (doc.visibilityState !== 'visible') return 'skip';
   const Element = doc.defaultView?.HTMLElement;
   if (!Element) return 'skip';
   const active = doc.activeElement;
-  if (active && active !== doc.body && active !== doc.documentElement &&
+  if (active && active !== replaceFocus && active !== doc.body && active !== doc.documentElement &&
       (!(active instanceof Element) || visible(active))) return 'skip';
   const usable = (node: unknown): node is HTMLElement => node instanceof Element && node.ownerDocument === doc &&
     node !== doc.body && node !== doc.documentElement && visible(node) && !node.closest(':disabled,[aria-disabled="true"]');

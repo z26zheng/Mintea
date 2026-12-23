@@ -21,6 +21,7 @@ import { RefreshFeedback, useAccountRefresh } from '../AccountRefresh';
 import { SettingsDisclosure, SettingsHeading, type SettingsPanelProps } from './SettingsLinks';
 import { settingsTopics } from './settingsCatalog';
 import { sameSettingsConnection, type BankPhoneDraft, type SettingsDrafts } from './settingsDrafts';
+import { settingsBankDisconnectKey } from './settingsMutations';
 
 const offlineDisconnect = new Error('Connect to the internet before disconnecting your bank.');
 
@@ -34,7 +35,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   timeZone?: string;
   onDisconnected: (message: string) => void;
   phoneDraft?: BankPhoneDraft;
-  onPhoneDraft: (draft?: BankPhoneDraft) => void;
+  onPhoneDraft: (draft?: BankPhoneDraft, expected?: BankPhoneDraft) => void;
   targetRef?: Ref<View>;
 }) {
   const { client, session } = useAuth();
@@ -57,23 +58,23 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
     networkMode: 'always',
     retry: false,
     gcTime: 0,
-    mutationFn: async ({ reviewed, value }: { reviewed: BankPhoneDraft['item']; value: string | null }) => {
+    mutationFn: async ({ reviewed, value }: { reviewed: BankPhoneDraft; value: string | null }) => {
       if (!onlineManager.isOnline()) throw new Error('Connect to save this phone label.');
-      return updatePlaidItemPhone(client, reviewed, value);
+      return updatePlaidItemPhone(client, reviewed.item, value);
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, { reviewed }) => {
       if (!saved) {
         void refreshSavedPhone();
         return;
       }
       setAction(null);
-      onPhoneDraft();
+      onPhoneDraft(undefined, reviewed);
       await refreshSavedPhone();
     },
     onError: () => { void refreshSavedPhone(); },
   });
   const mutation = useMutation({
-    mutationKey: ['settings'],
+    mutationKey: settingsBankDisconnectKey,
     networkMode: 'always',
     retry: false,
     mutationFn: async (type: PlaidDisconnectMode) => {
@@ -152,7 +153,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
                 onPress={() => { onPhoneDraft(); close(); }} />
               <Button label={number.trim() ? 'Save phone' : 'Remove phone'} loading={phoneEdit.isPending}
                 disabled={invalid || stale || (phone || null) === (item.plaid_phone_number || null)}
-                onPress={() => phoneEdit.mutate({ reviewed: draft?.item ?? snapshot, value: phone || null })} />
+                onPress={() => phoneEdit.mutate({ reviewed: draft ?? { item: snapshot, value: number }, value: phone || null })} />
             </View>
           </View>
         ) : action === 'disconnect' ? (
@@ -184,7 +185,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
 
 export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDraft }: SettingsPanelProps & {
   phoneDrafts: SettingsDrafts['bankPhones'];
-  onPhoneDraft: (id: string, draft?: BankPhoneDraft) => void;
+  onPhoneDraft: (id: string, draft?: BankPhoneDraft, expected?: BankPhoneDraft) => void;
 }) {
   const { client, session } = useAuth();
   const focused = useIsFocused();
@@ -279,7 +280,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                 <Bank item={item} label={connectionLabels.get(item.id) ?? 'Bank connection'}
                   pendingMode={pendingModes.get(item.id)} expanded={displayedBank === item.id && topic !== 'connect'} busy={busy}
                   targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
-                  phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft) => onPhoneDraft(item.id, draft)}
+                  phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft, expected) => onPhoneDraft(item.id, draft, expected)}
                   onToggle={() => {
                     onTopic(null);
                     setExpandedBank(expandedBank === item.id && topic !== 'connect' ? null : item.id);

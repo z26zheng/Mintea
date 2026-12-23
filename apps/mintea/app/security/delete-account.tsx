@@ -6,6 +6,7 @@ import { isAuthSessionMissingError } from '@supabase/supabase-js';
 import { deleteAccount, previewAccountDeletion, queryKeys, type DeleteAccountPreview, type ProfileRow } from '@mintea/core';
 
 import { RequireAuth } from '../../components/RequireAuth';
+import { settingsAccountDeletionKey } from '../../components/settings/settingsMutations';
 import { Button, Card, ErrorNotice, Field, ModalHeader, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { canConfirmDeletion, deletionBlocked, deletionScopeMatches } from '../../lib/deletionReview';
@@ -131,6 +132,7 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
   }
 
   const remove = useMutation({
+    mutationKey: settingsAccountDeletionKey,
     networkMode: 'always',
     retry: false,
     mutationFn: async ({ review: reviewed, text }: NonNullable<typeof confirmation>) => {

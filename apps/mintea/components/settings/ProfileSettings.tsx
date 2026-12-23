@@ -35,7 +35,7 @@ function Identity({ name, email, inline }: { name: string; email: string; inline
 function DisplayNameForm({ profile, draft, onDraft, close, onSaved }: {
   profile: ProfileRow;
   draft?: NameDraft;
-  onDraft: (draft?: NameDraft) => void;
+  onDraft: (draft?: NameDraft, expected?: NameDraft) => void;
   close: () => void;
   onSaved: (removed: boolean) => void;
 }) {
@@ -63,9 +63,7 @@ function DisplayNameForm({ profile, draft, onDraft, close, onSaved }: {
         return;
       }
       await Promise.all([queryKeys.profile, queryKeys.family].map((queryKey) => queries.invalidateQueries({ queryKey })));
-      onDraft();
-      onSaved(!submission.value.trim());
-      close();
+      onDraft(undefined, submission);
     },
     onError: () => { void refresh(); },
   });
@@ -99,7 +97,15 @@ function DisplayNameForm({ profile, draft, onDraft, close, onSaved }: {
       <View className="flex-row flex-wrap justify-end gap-2">
         <Button label={draft ? 'Discard draft' : 'Cancel'} variant="ghost" disabled={edit.isPending} onPress={() => { onDraft(); close(); }} />
         <Button label={changed && !value.trim() ? 'Remove name' : 'Save name'} loading={edit.isPending} disabled={!changed || stale}
-          onPress={() => edit.mutate({ value, profile: draft?.profile ?? snapshot })} />
+          onPress={() => edit.mutate(draft ?? { value, profile: snapshot }, {
+            // A late save can settle after the reader opened the exit panel.
+            // Only a still-mounted form can close the disclosure or move focus.
+            onSuccess: (saved) => {
+              if (!saved) return;
+              onSaved(!value.trim());
+              close();
+            },
+          })} />
       </View>
     </>
   );
@@ -108,7 +114,7 @@ function DisplayNameForm({ profile, draft, onDraft, close, onSaved }: {
 function ReportingZoneForm({ profile, draft, onDraft, close, onSaved }: {
   profile: ProfileRow;
   draft?: TimeZoneDraft;
-  onDraft: (draft?: TimeZoneDraft) => void;
+  onDraft: (draft?: TimeZoneDraft, expected?: TimeZoneDraft) => void;
   close: () => void;
   onSaved: () => void;
 }) {
@@ -141,19 +147,17 @@ function ReportingZoneForm({ profile, draft, onDraft, close, onSaved }: {
     mutationKey: ['settings'],
     networkMode: 'always',
     retry: false,
-    mutationFn: async (submission: TimeZoneDraft) => {
+    mutationFn: async ({ reviewed, value }: { reviewed: TimeZoneDraft; value: string }) => {
       if (!onlineManager.isOnline()) throw new Error('Connect to save your time zone.');
-      return setReportingTimezone(client, submission.profile, submission.value);
+      return setReportingTimezone(client, reviewed.profile, value);
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, { reviewed }) => {
       if (!saved) {
         void refresh();
         return;
       }
       await queries.invalidateQueries();
-      onDraft();
-      onSaved();
-      close();
+      onDraft(undefined, reviewed);
     },
     onError: () => { void refresh(); },
   });
@@ -198,7 +202,13 @@ function ReportingZoneForm({ profile, draft, onDraft, close, onSaved }: {
       <View className="flex-row flex-wrap justify-end gap-2">
         <Button label={draft ? 'Discard draft' : 'Cancel'} variant="ghost" disabled={update.isPending} onPress={() => { onDraft(); close(); }} />
         <Button label="Save time zone" loading={update.isPending} disabled={!valid || selected === zone || stale}
-          onPress={() => update.mutate({ value: selected, profile: draft?.profile ?? snapshot })} />
+          onPress={() => update.mutate({ reviewed: draft ?? { value: input, profile: snapshot }, value: selected }, {
+            onSuccess: (saved) => {
+              if (!saved) return;
+              onSaved();
+              close();
+            },
+          })} />
       </View>
     </>
   );
@@ -241,8 +251,8 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, hasD
   hasDrafts: boolean;
   nameDraft?: NameDraft;
   timeZoneDraft?: TimeZoneDraft;
-  onNameDraft: (draft?: NameDraft) => void;
-  onTimeZoneDraft: (draft?: TimeZoneDraft) => void;
+  onNameDraft: (draft?: NameDraft, expected?: NameDraft) => void;
+  onTimeZoneDraft: (draft?: TimeZoneDraft, expected?: TimeZoneDraft) => void;
 }) {
   const { session, client } = useAuth();
   const profile = useQuery(profileQuery(client));

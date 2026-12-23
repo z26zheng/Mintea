@@ -181,15 +181,16 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'session', group: 'Sign-in and access', title: 'How do I sign out or switch accounts?',
-    aliases: 'logout log off signout logoff switch user users change account profile session',
+    aliases: 'logout log off signout logoff switch user users change account profile session this device phone',
     paragraphs: [
       'Open Profile in the sidebar or More → Profile on a phone. In Settings → Profile, choose Sign out or Switch account next to your name and confirm. Both actions are also in Settings → Access.',
+      'On a shared computer, sign out of this browser before you leave. This signs you out in every Mintea tab in this browser. If you no longer have access to that computer, use Sign out other devices from a device you trust.',
       'Switch account signs you out here and opens sign-in. Enter the other account’s email and password, or use a sign-in provider shown on that screen. Other devices stay signed in and your bank connections stay in place.',
     ], command: 'session',
   },
   {
     id: 'other-sessions', group: 'Sign-in and access', title: 'Can I sign out other devices?',
-    aliases: 'remote signout logout everywhere shared computer stolen phone',
+    aliases: 'remote signout logout everywhere shared computer stolen phone forgot left',
     paragraphs: [
       'From a device you trust, open Settings → Access → Sign out other devices. Review your email and choose Confirm sign-out. This browser or app and tabs sharing this login stay signed in.',
       'Other sessions cannot renew. They may still work until their current access expires. This does not erase files saved on another device or sign you out of Google or Apple.',

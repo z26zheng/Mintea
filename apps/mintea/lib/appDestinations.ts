@@ -24,6 +24,7 @@ const credit = { route: 'credit', label: 'Credit center', short: 'Credit', modal
   selectedIcon: 'shield-checkmark', detail: 'Private score history and official report links' } as const;
 export const inbox = { route: 'notifications', label: 'Notifications', short: 'Alerts', icon: 'notifications-outline', selectedIcon: 'notifications' } as const;
 export const settings = { route: 'settings', label: 'Settings', icon: 'settings-outline', selectedIcon: 'settings', detail: 'Banks, categories and security' } as const;
+export const help = { route: 'help', label: 'Help', icon: 'help-circle-outline', selectedIcon: 'help-circle', modal: '/help', detail: 'Guides and support' } as const;
 export const profileIdentityHref = { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } } as const satisfies Href;
 export const more = { route: 'more', label: 'More', icon: 'ellipsis-horizontal', selectedIcon: 'ellipsis-horizontal-circle' } as const;
 
@@ -37,7 +38,7 @@ const family = { route: 'family', label: 'Family', modal: '/family', icon: 'peop
 export const workspacePages = { holdings: investments, family } as const;
 export const daily: readonly Destination[] = [home, accounts, activity];
 export const planning: readonly Destination[] = [budget, bills, plan, reports, credit, investments];
-export const tools: readonly Destination[] = [family, inbox, settings];
+export const tools: readonly Destination[] = [family, inbox, settings, help];
 export const phone: readonly Destination[] = [...daily, budget, more];
 export const secondary = [bills, plan, reports, inbox, settings];
 export const destinations: readonly Destination[] = [...daily, budget, ...secondary, more];

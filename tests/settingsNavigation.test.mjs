@@ -32,7 +32,8 @@ test('everyday account phrases go to visible controls without signing out', () =
   for (const phrase of ['logout', 'log out', 'log off', 'signout', 'sign out', 'switch user', 'switch users',
     'switch accounts', 'change account', 'change accounts', 'change user', 'different account', 'end session',
     'sign out here', 'sign out on this device', 'log out of this device', 'sign out of this browser',
-    'sign out of Mintea', 'switch to another account']) {
+    'sign out of Mintea', 'switch to another account', 'shared computer', 'sign out shared computer', 'sign out on this computer',
+    'sign out of this computer', 'sign out on this phone', 'sign out on this browser']) {
     assert.equal(searchWorkspaceCommands(phrase)[0]?.id, 'session', phrase);
     for (const native of [false, true]) assert.equal(searchSettings(phrase, native)[0]?.topic, 'session', phrase);
   }
@@ -41,7 +42,7 @@ test('everyday account phrases go to visible controls without signing out', () =
   assert.equal(resolveSettingsTask('access', 'identity', true), null);
   assert.equal(searchSettings('my profile', false)[0]?.topic, 'identity');
   assert.equal(searchWorkspaceCommands('my profile')[0]?.id, 'identity');
-  for (const phrase of ['sign out other devices', 'lost phone', 'shared computer', 'logout everywhere']) {
+  for (const phrase of ['sign out other devices', 'lost phone', 'lost computer', 'left shared computer', 'logout everywhere']) {
     assert.equal(searchWorkspaceCommands(phrase)[0]?.id, 'other-sessions', phrase);
     assert.equal(searchSettings(phrase, false)[0]?.topic, 'other-sessions', phrase);
   }

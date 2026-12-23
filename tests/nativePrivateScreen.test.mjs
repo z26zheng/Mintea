@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { createAuthTask } from '../apps/mintea/lib/authFlow.ts';
 import { createDeviceLock, deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
 
 const file = new URL('../apps/mintea/lib/deviceLock.native.tsx', import.meta.url);
@@ -115,12 +116,16 @@ test('modern Android and ordinary older Android routes do not acquire private-fo
 });
 
 function lockedScreen(platform, { readPreference = async () => true, supported = async () => true, authenticate, signOut }) {
-  const session = { user: { id: 'reader' } };
+  const reader = { id: 'reader', email: 'reader@example.test' };
+  let session = { user: reader };
+  const authTask = createAuthTask();
+  authTask.setUser(reader.id);
+  const destinations = [];
   const lock = createDeviceLock({
     appState: 'active', readPreference, writePreference: async () => {},
     supported, authenticate, privacy: async () => {},
   });
-  const preference = lock.setUser(session.user.id);
+  const preference = lock.setUser(reader.id);
   const state = [];
   let slot = 0;
   const jsx = (type, props) => ({ type, props });
@@ -140,85 +145,166 @@ function lockedScreen(platform, { readPreference = async () => true, supported =
       Modal: 'Modal', Text: 'Text', View: 'View', ScrollView: 'ScrollView' },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', SafeAreaProvider: 'SafeAreaProvider' },
     'react-native-screens': { FullWindowOverlay: 'FullWindowOverlay' },
-    'expo-router': { usePathname: () => '/settings', useRouter: () => ({ replace() {} }) },
+    'expo-router': { usePathname: () => '/settings', useRouter: () => ({ replace: (href) => { destinations.push(href); } }) },
     expo: { requireOptionalNativeModule: () => null },
     'expo-secure-store': {},
     '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', IconBadge: 'IconBadge' },
     './deviceLockState': { createDeviceLock: () => lock, deviceLockCoversSession },
-    './auth': { useAuth: () => ({ session, signOut }) },
+    './auth': { useAuth: () => ({
+      session, authTask, signOut: async () => {
+        await signOut();
+        session = null;
+        authTask.setUser(null);
+      },
+    }) },
   };
   const exports = {};
   new Function('require', 'exports', outputText)((id) => modules[id] ?? {}, exports);
   return {
-    preference,
-    covered: () => deviceLockCoversSession(lock.getSnapshot(), session.user.id),
+    preference, destinations,
+    status: authTask.signInStatus,
+    covered: () => deviceLockCoversSession(lock.getSnapshot(), reader.id),
     render() {
       slot = 0;
       const buttons = new Map();
+      const nodes = [];
+      const text = [];
       function visit(element) {
         if (Array.isArray(element)) { element.forEach(visit); return; }
+        if (typeof element === 'string') { text.push(element); return; }
         if (!element?.props) return;
         if (typeof element.type === 'function') { visit(element.type(element.props)); return; }
+        nodes.push(element);
         if (element.type === 'Button') buttons.set(element.props.label, element.props);
         visit(element.props.children);
       }
       visit(exports.DeviceLockProvider({}));
-      return buttons;
+      return { buttons, text: text.join(' '), node: (type) => nodes.find((node) => node.type === type)?.props };
     },
   };
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-test('signing out from the device lock keeps the old workspace covered during a pending unlock', async () => {
+test('reviewing and confirming either device lock exit keeps the workspace covered during a pending unlock', async () => {
   for (const platform of ['ios', 'android']) {
-    for (const timing of ['before prompt', 'during prompt']) {
-      const capability = Promise.withResolvers();
-      const proof = Promise.withResolvers();
-      const leaving = Promise.withResolvers();
-      let checks = 0;
-      let prompts = 0;
-      let exits = 0;
-      const screen = lockedScreen(platform, {
-        supported: () => ++checks === 2 && timing === 'before prompt' ? capability.promise : Promise.resolve(true),
-        authenticate: () => { prompts++; return proof.promise; },
-        signOut: () => { exits++; return leaving.promise; },
-      });
-      await screen.preference;
-      const initial = screen.render();
-      initial.get('Unlock Mintea').onPress();
-      await tick();
-      const signOutControl = screen.render().get('Sign out').onPress;
-      signOutControl();
-      signOutControl();
-      capability.resolve(true);
-      proof.resolve({ success: true });
-      await tick();
-      assert.equal(screen.covered(), true, `${platform}, ${timing}`);
-      assert.equal(exits, 1, platform);
-      initial.get('Unlock Mintea').onPress();
-      await tick();
-      assert.equal(prompts, timing === 'before prompt' ? 0 : 1, `${platform}, ${timing}`);
-      if (timing === 'before prompt') {
-        leaving.resolve();
-        await tick();
+    for (const [label, status] of [['Switch account', 'switch-account'], ['Sign out', 'signed-out']]) {
+      for (const timing of ['before prompt', 'during prompt']) {
+        const capability = Promise.withResolvers();
+        const proof = Promise.withResolvers();
+        const leaving = Promise.withResolvers();
+        let checks = 0;
+        let prompts = 0;
+        let exits = 0;
+        const screen = lockedScreen(platform, {
+          supported: () => ++checks === 2 && timing === 'before prompt' ? capability.promise : Promise.resolve(true),
+          authenticate: () => { prompts++; return proof.promise; },
+          signOut: () => { exits++; return leaving.promise; },
+        });
+        await screen.preference;
+        const initial = screen.render().buttons;
         initial.get('Unlock Mintea').onPress();
         await tick();
-        assert.equal(screen.covered(), true, platform);
-        assert.equal(prompts, 0, platform);
-      } else {
-        leaving.reject(new Error('fictional sign-out failure'));
+        const open = screen.render().buttons.get(label).onPress;
+        open();
+        open();
+        assert.equal(exits, 0, platform);
+        const review = screen.render();
+        assert.equal(review.buttons.has('Unlock Mintea'), false);
+        assert.doesNotMatch(review.text, /reader@example\.test/);
+        assert.match(review.text, /ends your Mintea session on this device and closes unsaved changes/);
+        assert.ok(review.node('ScrollView'), platform);
+        if (timing === 'before prompt') {
+          capability.resolve(true);
+          await tick();
+          assert.equal(screen.covered(), true, platform);
+        }
+        const confirm = review.buttons.get(label).onPress;
+        confirm();
+        confirm();
+        proof.resolve({ success: true });
         await tick();
-        assert.equal(screen.covered(), true, platform);
-        screen.render().get('Unlock Mintea').onPress();
+        assert.equal(screen.covered(), true, `${platform}, ${timing}`);
+        assert.equal(exits, 1, platform);
+        const pending = screen.render();
+        assert.equal(pending.buttons.get(label).loading, true);
+        assert.equal(pending.buttons.get('Cancel').disabled, true);
+        review.buttons.get('Cancel').onPress();
+        initial.get('Unlock Mintea').onPress();
         await tick();
-        assert.equal(screen.covered(), false, platform);
+        assert.equal(prompts, timing === 'before prompt' ? 0 : 1, `${platform}, ${timing}`);
+        assert.deepEqual(screen.destinations, []);
+        leaving.resolve();
+        await tick();
+        assert.equal(screen.status(), status);
+        assert.deepEqual(screen.destinations, [{ pathname: '/(auth)/sign-in', params: { status } }]);
       }
     }
   }
 });
 
-test('a cached session offers sign-out once the device lock check resolves, even when it cannot read the setting', async () => {
+test('the locked switch can be cancelled by the platform gesture or retried after failure', async () => {
+  for (const platform of ['ios', 'android']) {
+    let exits = 0;
+    const oldProof = Promise.withResolvers();
+    const screen = lockedScreen(platform, {
+      authenticate: () => oldProof.promise,
+      signOut: async () => { if (++exits === 1) throw new Error('reader@example.test'); },
+    });
+    await screen.preference;
+    screen.render().buttons.get('Unlock Mintea').onPress();
+    await tick();
+    screen.render().buttons.get('Switch account').onPress();
+    const review = screen.render();
+    assert.match(review.text, /Switch accounts\?/);
+    if (platform === 'ios') {
+      const cover = review.node('SafeAreaView');
+      assert.equal(cover.accessibilityViewIsModal, true);
+      cover.onAccessibilityEscape();
+    } else {
+      review.node('Modal').onRequestClose();
+    }
+    // A confirm handler left over from a cancelled screen cannot sign out.
+    review.buttons.get('Switch account').onPress();
+    oldProof.resolve({ success: true });
+    await tick();
+    assert.equal(exits, 0);
+    assert.equal(screen.covered(), true);
+    screen.render().buttons.get('Switch account').onPress();
+    screen.render().buttons.get('Switch account').onPress();
+    await tick();
+    const failed = screen.render();
+    assert.equal(failed.node('ErrorNotice').message, 'Could not sign out. Try again.');
+    assert.equal(failed.buttons.get('Cancel').disabled, false);
+    assert.equal(screen.covered(), true);
+    assert.deepEqual(screen.destinations, []);
+    failed.buttons.get('Switch account').onPress();
+    await tick();
+    assert.equal(exits, 2);
+    assert.equal(screen.status(), 'switch-account');
+  }
+});
+
+test('a failed switch can be dismissed and the reader can unlock again', async () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = lockedScreen(platform, {
+      authenticate: async () => ({ success: true }),
+      signOut: async () => { throw new Error('fictional sign-out failure'); },
+    });
+    await screen.preference;
+    screen.render().buttons.get('Switch account').onPress();
+    screen.render().buttons.get('Switch account').onPress();
+    await tick();
+    screen.render().buttons.get('Cancel').onPress();
+    assert.equal(screen.covered(), true);
+    screen.render().buttons.get('Unlock Mintea').onPress();
+    await tick();
+    assert.equal(screen.covered(), false);
+    assert.deepEqual(screen.destinations, []);
+  }
+});
+
+test('a cached session offers both exits once the device lock check resolves, even when it cannot read the setting', async () => {
   for (const platform of ['ios', 'android']) {
     const storedPreference = Promise.withResolvers();
     let exits = 0;
@@ -226,16 +312,20 @@ test('a cached session offers sign-out once the device lock check resolves, even
       readPreference: () => storedPreference.promise,
       signOut: async () => { exits++; },
     });
-    const checking = screen.render().get('Sign out');
-    assert.equal(checking.disabled, true, platform);
-    checking.onPress();
+    const checking = screen.render().buttons;
+    for (const label of ['Switch account', 'Sign out']) {
+      assert.equal(checking.get(label).disabled, true, platform);
+      checking.get(label).onPress();
+    }
     assert.equal(exits, 0, platform);
     storedPreference.reject(new Error('fictional keystore failure'));
     await screen.preference;
     assert.equal(screen.covered(), true, platform);
-    const unavailable = screen.render().get('Sign out');
-    assert.equal(unavailable.disabled, false, platform);
-    unavailable.onPress();
+    const unavailable = screen.render().buttons;
+    assert.equal(unavailable.get('Sign out').disabled, false, platform);
+    assert.equal(unavailable.get('Switch account').disabled, false, platform);
+    unavailable.get('Switch account').onPress();
+    screen.render().buttons.get('Switch account').onPress();
     assert.equal(exits, 1, platform);
     await tick();
   }

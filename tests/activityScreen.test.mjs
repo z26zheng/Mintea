@@ -83,6 +83,8 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     refetch: async () => { reads.push('accounts'); } };
   const merchantCatalog = { isSuccess: true, data: [] };
   const details = new Map();
+  const receiptReads = new Map();
+  let fetchReceipt = async () => { throw new Error('Unexpected receipt read'); };
   const page = { isSuccess: true, hasNextPage: false, refetch: async () => { reads.push('page'); },
     fetchNextPage: async () => { reads.push('next page'); },
     data: { pages: [{ transactions: [transaction], merchants: [], tagIdsByTransaction: {} }] } };
@@ -140,9 +142,15 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
-      useQuery: ({ queryKey }) => ['recorded-activity-outcome', 'edited-activity-outcome'].includes(queryKey[0]) ? { data: cache.getQueryData(queryKey) } : ({
-        accounts: accountCatalog, profile, merchants: merchantCatalog,
-      })[queryKey[0]] ?? (queryKey[0] === 'activity-confirmation' ? details.get(queryKey[1]) : null) ?? { isSuccess: true, data: [] },
+      useQuery: (options) => {
+        const { queryKey } = options;
+        if (['recorded-activity-outcome', 'edited-activity-outcome'].includes(queryKey[0])) return { data: cache.getQueryData(queryKey) };
+        if (queryKey[1] === 'activity-confirmation') {
+          receiptReads.set(queryKey[2], options);
+          return details.get(queryKey[2]) ?? {};
+        }
+        return ({ accounts: accountCatalog, profile, merchants: merchantCatalog })[queryKey[0]] ?? { isSuccess: true, data: [] };
+      },
       useInfiniteQuery: (options) => { queryKey = options.queryKey; queryEnabled = options.enabled !== false; return page; },
       useQueryClient: () => cache,
       useMutation: (callbacks) => ({ mutate: (variables) => {
@@ -150,7 +158,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
         Object.assign(request, { variables, callbacks });
       } }),
     },
-    '@mintea/core': { ...core, hydrateTransactions: (rows) => rows },
+    '@mintea/core': { ...core, hydrateTransactions: (rows) => rows, fetchTransaction: (_client, id, signal) => fetchReceipt(id, signal) },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: viewer.id } }, sessionScope }) },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, ...access, monitor }) },
@@ -210,11 +218,13 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     setViewer(id, household_id) { profile.data = viewer = { ...viewer, id, household_id }; },
     changeSession() { sessionScope = {}; },
     setFocused(value) { focused = value; },
-    setDetail(entry, dataUpdatedAt = Date.now()) {
+    setDetail(entry, dataUpdatedAt = Date.now(), id = entry?.id) {
       const detail = { data: entry, isSuccess: true, isFetchedAfterMount: true, dataUpdatedAt };
-      details.set(entry.id, detail);
+      details.set(id, detail);
       return detail;
     },
+    setFetchReceipt(fetch) { fetchReceipt = fetch; },
+    receiptReads,
     deliverRecording(token, id, destinationAccountId) {
       return recordingOutcome.deliverRecordedActivity(cache, token,
         { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope },
@@ -773,7 +783,9 @@ test('Activity displays a saved entry outside the review search without resettin
   assert.equal(banner.props.accessibilityLiveRegion, 'polite');
   const opener = {};
   screen.action('View transaction').props.onPress({ currentTarget: opener });
-  assert.deepEqual(screen.opened[1], { pathname: '/transaction/[id]', params: { id: 'saved-transaction' } });
+  assert.equal(screen.opened[1].pathname, '/transaction/[id]');
+  assert.equal(screen.opened[1].params.id, 'saved-transaction');
+  assert.ok(screen.opened[1].params.activityEdit);
   assert.equal(screen.openDetails[1].opener, opener);
   screen.render();
   assert.deepEqual(screen.filters(), filters);
@@ -944,8 +956,6 @@ test('a corrected CAD purchase can be reopened after leaving the exact-amount se
     [screen.page, { dataUpdatedAt: 1 }, { dataUpdatedAt: screen.page.dataUpdatedAt }],
     [detail, { isFetchedAfterMount: false }, { isFetchedAfterMount: true }],
     [detail, { isSuccess: false, isError: true }, { isSuccess: true, isError: false }],
-    [detail, { data: { ...correction, deleted_at: day } }, { data: correction }],
-    [detail, { data: { ...correction, household_id: 'other' } }, { data: correction }],
   ]) {
     Object.assign(target, unavailable);
     screen.render();
@@ -1074,7 +1084,9 @@ test('canceling a new draft keeps the last recording confirmation and a later sa
   };
   const assertView = (id) => {
     screen.action('View transaction').props.onPress({ currentTarget: {} });
-    assert.deepEqual(screen.opened.at(-1), { pathname: '/transaction/[id]', params: { id } });
+    assert.equal(screen.opened.at(-1).pathname, '/transaction/[id]');
+    assert.equal(screen.opened.at(-1).params.id, id);
+    assert.ok(screen.opened.at(-1).params.activityEdit);
   };
 
   const first = open();
@@ -1093,6 +1105,89 @@ test('canceling a new draft keeps the last recording confirmation and a later sa
   screen.action('Dismiss confirmation').props.onPress();
   screen.render();
   assert.equal(screen.action('View transaction'), undefined);
+});
+
+test('Activity checks receipt rows independently of pagination and restores the links after Undo', async () => {
+  const screen = activityScreen({ width: 320 });
+  const purchase = { ...transaction, id: 'latest', account_id: accountId, household_id: 'household', is_hidden: false };
+  screen.page.hasNextPage = true;
+  screen.render();
+  screen.action('Add transaction').props.onPress({ currentTarget: {} });
+  screen.deliverRecording(screen.opened[0].params.activityReturn, purchase.id);
+  screen.render();
+  const open = screen.action('View transaction');
+  assert.ok(open);
+  const read = screen.receiptReads.get(purchase.id);
+  assert.equal(read.enabled, true);
+  assert.equal(read.queryKey[0], 'transactions');
+  open.props.onPress({ currentTarget: {} });
+  screen.deliverEdit(screen.opened.at(-1).params.activityEdit, purchase, 'undone');
+  screen.render();
+  const openEdited = screen.action('View updated transaction');
+  assert.ok(openEdited);
+
+  const signal = new AbortController().signal;
+  screen.setFetchReceipt(async (requested, requestSignal) => {
+    assert.equal(requested, purchase.id);
+    assert.equal(requestSignal, signal);
+    throw new Error('Disconnected');
+  });
+  await assert.rejects(read.queryFn({ signal }), /Disconnected/);
+  const detail = screen.setDetail(undefined, Date.now(), purchase.id);
+  Object.assign(detail, { isSuccess: false, isError: true });
+  screen.render();
+  assert.ok(screen.action('View transaction'));
+  assert.ok(screen.action('View updated transaction'));
+
+  screen.setFetchReceipt(async () => { throw Object.assign(new Error('Zero rows'), { code: 'PGRST116' }); });
+  screen.setDetail(await read.queryFn({ signal }), Date.now(), purchase.id);
+  screen.render();
+  assert.equal(screen.action('View transaction'), undefined);
+  assert.equal(screen.action('View updated transaction'), undefined);
+  open.props.onPress({ currentTarget: {} });
+  openEdited.props.onPress({ currentTarget: {} });
+  assert.equal(screen.opened.length, 2);
+
+  screen.setFetchReceipt(async () => purchase);
+  screen.setDetail(await read.queryFn({ signal }));
+  screen.render();
+  assert.ok(screen.action('View transaction'));
+  assert.ok(screen.action('View updated transaction'));
+});
+
+test('moving a newly recorded purchase offers the corrected balance and a direct link from its old filter', () => {
+  const screen = activityScreen({ params: { accountId }, width: 320, effects: true });
+  const source = Object.assign(screen.accountCatalog.data[0], {
+    owner_user_id: 'reader', visibility: 'private', is_manual: true, type: 'depository', current_balance_cents: 2500,
+  });
+  const wallet = { ...source, id: 'wallet', name: 'Wallet' };
+  screen.accountCatalog.data.push(wallet);
+  screen.render();
+  const filters = screen.filters();
+  screen.action('Add transaction').props.onPress({ currentTarget: {} });
+  screen.deliverRecording(screen.opened[0].params.activityReturn, 'latest');
+  screen.render();
+  const oldBalance = screen.action('Review balance for Checking');
+  const oldView = screen.action('View transaction');
+  oldView.props.onPress({ currentTarget: {} });
+  const { activityEdit } = screen.opened.at(-1).params;
+  const moved = { ...transaction, id: 'latest', account_id: wallet.id, household_id: 'household', is_hidden: false };
+  screen.deliverEdit(activityEdit, moved, 'moved', accountId);
+  screen.render();
+  assert.equal(screen.action('Review balance for Checking'), undefined);
+  oldBalance.props.onPress({ currentTarget: {} });
+  oldView.props.onPress({ currentTarget: {} });
+  assert.equal(screen.opened.length, 2);
+  screen.action('Review balance for Wallet').props.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id: wallet.id } });
+  screen.action('View moved transaction').props.onPress({ currentTarget: {} });
+  assert.equal(screen.opened.at(-1).params.id, moved.id);
+  assert.deepEqual(screen.filters(), filters);
+  screen.render();
+  screen.action('Dismiss update confirmation').props.onPress();
+  screen.render();
+  assert.equal(screen.action('Review balance for Checking'), undefined);
+  assert.ok(screen.action('Review balance for Wallet'));
 });
 
 test('Activity measures the scene, keys results by committed search and keeps text and scope when removing filters', () => {
@@ -1266,6 +1361,18 @@ test('a newly opened account and review link withholds the old wider ledger unti
   screen.flushEffects();
   screen.render();
   assert.equal(screen.queryEnabled(), true);
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true });
+
+  const field = screen.action('Search transactions');
+  field.props.onSubmitEditing({ nativeEvent: { text: 'previous import' } });
+  screen.render();
+  assert.equal(screen.filters().search, 'previous import');
+
+  // A second import into the same account has identical account/review params.
+  params.resetFilters = '1';
+  screen.render();
+  screen.render();
+  assert.equal(screen.action('Search transactions').props.value, '');
   assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true });
 });
 
@@ -1993,4 +2100,33 @@ test('a split original cannot queue a reviewer reassignment after going offline'
   assert.equal(observed.reads, 2);
   assert.deepEqual(observed.mutations, [{ reviewed, reviewerId: 'partner' }]);
   assert.equal(observed.mutationMode, 'always');
+});
+
+test('Find a transaction resets retained filters and focuses its field only on the active screen', () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const params = {};
+    const screen = activityScreen({ params, effects: true, wide: false, platform });
+    screen.render();
+    let focuses = 0;
+    screen.action('Search transactions').props.ref.current = { focus() { focuses++; } };
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'old query' } });
+    screen.render();
+    assert.equal(screen.filters().search, 'old query');
+    screen.setFocused(false);
+    Object.assign(params, { resetFilters: '1', focusSearch: '1' });
+    screen.render();
+    screen.render();
+    assert.equal(focuses, 0);
+    screen.setFocused(true);
+    screen.render();
+    assert.deepEqual(screen.filters(), { includeRowReferences: true });
+    assert.equal(screen.action('Search transactions').props.value, '');
+    assert.equal(focuses, 1);
+    assert.equal(params.focusSearch, undefined);
+    screen.setFocused(false);
+    screen.render();
+    screen.setFocused(true);
+    screen.render();
+    assert.equal(focuses, 1);
+  }
 });

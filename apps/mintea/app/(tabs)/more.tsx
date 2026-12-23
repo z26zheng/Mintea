@@ -4,7 +4,7 @@ import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { AppearancePicker, ProfileShortcut, useUnreadCount } from '../../components/AppNavigation';
 import { Card, DecorativeIcon, Divider, PageHeader, Screen } from '../../components/ui';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
-import { destinationHref, inbox, moreGroups, settings, type Destination } from '../../lib/appDestinations';
+import { destinationHref, help, inbox, moreGroups, settings, type Destination } from '../../lib/appDestinations';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 
@@ -20,6 +20,8 @@ export default function More() {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const columns = width / fontScale >= 840;
+  const inlineUtilities = width / Math.max(1, fontScale) >= 320;
+  const utilityDivider = inlineUtilities ? <View aria-hidden className="w-px bg-ink-100 dark:bg-ink-800" /> : <Divider />;
   const count = useUnreadCount();
   const heading = useRef<Text>(null);
   const remember = useRememberRouteModal();
@@ -27,18 +29,20 @@ export default function More() {
     remember(href, event.currentTarget, () => heading.current);
   };
 
-  function destinationRow(row: Destination & { detail: string }) {
+  function destinationRow(row: Destination & { detail: string }, utility = false) {
     const href = destinationHref(row);
+    const layout = utility ? `min-h-14 gap-2 px-3.5 py-2 ${inlineUtilities ? 'flex-1' : ''}` : 'min-h-16 gap-3.5 px-4 py-3';
     return (
       <Link href={href} asChild>
-        <Pressable onPress={row.modal ? track(href) : undefined} accessibilityRole="link" accessibilityLabel={`${row.label}. ${row.detail}`}
-          className={`min-h-16 flex-row items-center gap-3.5 px-4 py-3 ${hover} ${focus}`}>
-          <DecorativeIcon name={row.icon} size={21} color={colors.accent} />
+        <Pressable onPress={row.modal ? track(href) : undefined} accessibilityRole="link"
+          accessibilityLabel={utility ? row.label : `${row.label}. ${row.detail}`} accessibilityHint={utility ? row.detail : undefined}
+          className={`min-w-0 flex-row items-center ${layout} ${hover} ${focus}`}>
+          <DecorativeIcon name={row.icon} size={utility ? 19 : 21} color={colors.accent} />
           <View className="min-w-0 flex-1 gap-0.5">
             <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">{row.label}</Text>
-            <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{row.detail}</Text>
+            {!utility ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{row.detail}</Text> : null}
           </View>
-          <DecorativeIcon name="chevron-forward" size={16} color={colors.textMuted} />
+          {!utility ? <DecorativeIcon name="chevron-forward" size={16} color={colors.textMuted} /> : null}
         </Pressable>
       </Link>
     );
@@ -58,7 +62,11 @@ export default function More() {
       } />
       <ProfileShortcut placement="more" current="more" />
       <WorkspaceSearchButton placement="more" />
-      <Card className="mx-4 mb-3 overflow-hidden">{destinationRow(settings)}</Card>
+      <Card className={`mx-4 mb-3 overflow-hidden ${inlineUtilities ? 'flex-row' : ''}`}>
+        {destinationRow(settings, true)}
+        {utilityDivider}
+        {destinationRow(help, true)}
+      </Card>
       <Link href="/review" asChild>
         <Pressable onPress={track('/review')} accessibilityRole="link" accessibilityLabel="Weekly review. Check spending changes and upcoming bills."
           className={`mx-4 min-h-16 flex-row items-center gap-3 rounded-[22px] border border-mint-200 bg-mint-50 px-4 py-3 hover:bg-mint-100 active:bg-mint-100 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900 ${focus}`}>

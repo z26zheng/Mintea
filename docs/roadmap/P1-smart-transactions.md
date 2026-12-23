@@ -714,6 +714,18 @@ transaction** to open the original's private gallery. Close it to return to
 the allocation with its draft intact. If the original is temporarily
 unavailable, retry from the receipt route.
 
+In a browser, preview a PDF one page at a time in the signed-in dialog.
+Use **Previous page**, **Next page**, **Zoom in** and **Fit width**. Use
+**Show text** when the page contains readable text. Scans may have none.
+If the file cannot be rendered, **Download** remains available. Switching
+users discards the preview. It cannot remove a file already downloaded.
+
+The [web build step](../../scripts/prepare-receipt-viewer.mjs) copies the
+reader, matching worker, fonts and supporting files from the installed
+PDF.js package. Serve those files on the same origin as Mintea. Confirm
+the worker URL serves JavaScript and the application fallback page never
+replaces a missing reader. Test this after changing the hosting rules.
+
 On mobile, choose a document, a photo or a new camera image. Photo and
 camera selections produce a JPEG of the selected pixels. Android versions
 before API 29 offer the photo and document pickers. The [mobile

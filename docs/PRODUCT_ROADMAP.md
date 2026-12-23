@@ -13,12 +13,14 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 Before expanding a service, verify this sequence on a phone and a laptop.
 Use two unrelated fictional households and start one of them empty.
 The [shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23)
-cover two browser tabs, delayed links and a short screen. Repeat them after
+cover three browser tabs, delayed links, a private receipt and a short screen. Repeat them after
 changes to sign-in, navigation or saved drafts.
 
 | Task | Development build | Release check |
 |---|---|---|
 | Leave or switch accounts | Open **Profile** from the sidebar or **More**. Choose **Switch account** or **Sign out** and check the email before confirming. Search and **Settings → Access** offer the same choices. | Cancel with a draft open. Try an offline bank action, then sign out. After switching, try Back, a second tab, a cold start and an outdated page. No earlier household data should appear. |
+| Leave a locked phone | On the native lock screen, choose **Switch account** or **Sign out** without revealing the account. | Start a biometric prompt, cancel the exit, then switch. A delayed unlock must leave the previous workspace covered. |
+| Check a private PDF | Open **Receipts** in the browser. Change pages, zoom or choose **Show text** when a text layer is available. **Download** saves a separate copy. | Change accounts from another tab during loading. Check Back, malformed files and a scanned receipt without text. |
 | Return on a new phone | **Used Google on the web?** lets an existing reader set a Mintea password in an email-only build. **Resend confirmation** is available from sign-in. | Use the same verified email and check the household ID after sign-in. Open an older link, then the latest one. |
 | Review the first week | **Weekly review** is available from an empty Overview. A named bill in Cash flow opens the matching due date. **Open Family** helps when nobody can share a goal yet. | Change a due date from a second session. Check the message and return path. Leave a goal draft open when a reader leaves. |
 | Reconcile a card | Compare the amount owed with posted activity. Confirm an unchanged manual balance for today. | Check a payment, refund and credit. A comparison must never change the saved balance. |

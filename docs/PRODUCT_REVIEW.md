@@ -32,6 +32,11 @@ development environment. Hosted release checks remain separate.
 | Recover from an old email | All six tests for repeated or superseded links failed before the fix. They cover each pairing of signup and reset requests, plus two tabs opening one link. With local GoTrue, an older reset left the newer one usable. Two tabs made one exchange request and recovery kept financial data hidden. |
 | Find Settings on a small phone | At 320 × 480 in WebKit, **Profile** and **Settings** were both on the first screen of **More**. The Settings row moved from 980 to 239 pixels below the top. Arrow keys kept focus in Search. A shorter simulated keyboard viewport kept the selected result visible. The test ended at the signed-out notice. |
 | Leave a form | Component checks cover a late sign-in, confirmation or reset response after an account switch. The previous email, password and link errors stay cleared. On native, leaving a pending exchange also releases the loading screen. |
+| Switch while a receipt is open | A third tab opened Profile at 320 × 400. Both 44-pixel controls cleared the bottom navigation. Cancel returned focus to Sign out. After switching, the previous PDF, text and balance disappeared in every tab. Back did not restore them. Signing out gave the same result. |
+| Finish a slow change | A profile update took 34 seconds. The user could still leave. After signing in as someone else, the late result did not expose the former account. |
+| Inspect a PDF | The browser showed a two-page receipt, a separate text view and a working zoom control. At 320 pixels the page controls fit on one row. A damaged file showed an error and offered Download. |
+| Find an everyday action | Searching for “Activity”, “Bills” and “Record activity” opened Transactions, Bills and the entry form. “Find a transaction” cleared an old hidden-only filter and put focus in the search field. |
+| Correct a saved purchase | A $3.19 manual purchase moved from a card to a wallet. Its balance shortcut followed the move. Removing it cleared both shortcuts. Restoring it returned a single entry with the correct account. |
 
 The browser used two fictional households and a local provider. The separate
 [authentication checks](../scripts/test-local-auth.mjs) used the Supabase SDK,

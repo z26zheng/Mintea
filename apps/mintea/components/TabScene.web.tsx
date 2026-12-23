@@ -16,11 +16,11 @@ function inheritLoadingFocus(main: HTMLElement | null) {
 // Bottom tabs retain visited screens behind the active one on web. A negative
 // z-index still lets keyboard and screen reader users enter the old screen.
 // Keep its view state and scroll position while hiding its entire focus tree.
-export function TabScene({ children, label }: { children: ReactElement; label: string }) {
+export function TabScene({ children, label, route }: { children: ReactElement; label: string; route?: string }) {
   const focused = useIsFocused();
   return (
     <main ref={focused ? inheritLoadingFocus : undefined}
-      inert={!focused} aria-hidden={!focused} aria-label={label} id={focused ? 'mintea-content' : undefined}
+      inert={!focused} aria-hidden={!focused} aria-label={label} id={focused ? 'mintea-content' : undefined} data-workspace-route={route}
       tabIndex={-1} style={{
       display: 'flex', flex: 1, minWidth: 0, minHeight: 0, flexDirection: 'column',
       visibility: focused ? 'visible' : 'hidden', outlineOffset: -3,

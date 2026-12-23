@@ -15,9 +15,13 @@ export type WorkspaceCommand = {
 
 // This catalog contains only app destinations. A command never runs a mutation.
 export const workspaceCommands: readonly WorkspaceCommand[] = [
-  { id: 'add-transaction', label: 'Add transaction', detail: 'Open a new transaction form', icon: 'add-circle-outline', href: '/transaction/new', keywords: 'record enter manual purchase income expense refund transfer', quick: true },
-  { id: 'overview', label: 'Overview', detail: 'Balances and recent activity', icon: 'grid-outline', href: '/(tabs)/dashboard', keywords: 'home dashboard net worth balance chart', quick: true },
-  { id: 'transactions', label: 'Transactions', detail: 'Find and review posted activity', icon: 'swap-horizontal-outline', href: '/(tabs)/transactions', keywords: 'activity ledger purchases transaction expenses history saved searches receipts split filters undo bulk edit', quick: true },
+  { id: 'add-transaction', label: 'Add transaction', detail: 'Open a new transaction form', icon: 'add-circle-outline', href: '/transaction/new', keywords: 'record enter manual purchase income expense refund transfer', exactAliases: ['record activity', 'add activity', 'record transaction'], quick: true },
+  { id: 'overview', label: 'Overview', detail: 'Balances and recent activity', icon: 'grid-outline', href: '/(tabs)/dashboard', keywords: 'home dashboard net worth balance chart', exactAliases: ['home'], quick: true },
+  { id: 'transactions', label: 'Transactions', detail: 'Find and review posted activity', icon: 'swap-horizontal-outline', href: '/(tabs)/transactions', keywords: 'activity ledger purchases transaction expenses history saved searches receipts split filters undo bulk edit', exactAliases: ['activity'], quick: true },
+  { id: 'find-transaction', label: 'Find a transaction', detail: 'Start a new search across visible activity', icon: 'search-outline',
+    href: { pathname: '/(tabs)/transactions', params: { resetFilters: '1', focusSearch: '1' } },
+    keywords: 'search transactions activity purchases merchant description amount',
+    exactAliases: ['search transactions', 'search activity', 'find activity', 'find transactions', 'find purchase'] },
   { id: 'accounts', label: 'Accounts', detail: 'Balances, cards and loans', icon: 'wallet-outline', href: '/(tabs)/accounts', keywords: 'bank account savings checking loan credit', quick: true },
   { id: 'credit', label: 'Credit center', detail: 'Private score history and official report links', icon: 'shield-checkmark-outline', href: '/credit',
     keywords: 'credit journal report reports score scores bureau freeze equifax experian transunion',
@@ -25,7 +29,9 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'all-currencies', label: 'All currencies', detail: 'Accounts → Combined net worth', icon: 'globe-outline', href: { pathname: '/(tabs)/accounts', params: { currency: 'combined' } }, keywords: 'converted combined exchange rates currency conversion foreign fx ecb balance net worth' },
   { id: 'budget', label: 'Budget', detail: 'Spending limits and weekly pace', icon: 'pie-chart-outline', href: '/(tabs)/budget', keywords: 'plan cap categories weekly target rollover spending irregular fund set aside tag plans carry forward', quick: true },
   { id: 'settings', label: 'Settings', detail: 'Profile, banks, tools and access', icon: 'settings-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } }, keywords: 'preferences options configuration', quick: true },
-  { id: 'bills', label: 'Bill calendar', detail: 'Upcoming bills and subscriptions', icon: 'calendar-outline', href: { pathname: '/(tabs)/bills', params: { fromOverview: 'calendar' } }, keywords: 'bills recurring calendar due dates subscriptions payments renewals agenda' },
+  { id: 'more', label: 'More', detail: 'Additional pages and shortcuts', icon: 'ellipsis-horizontal', href: '/(tabs)/more', keywords: 'menu' },
+  { id: 'bills', label: 'Bills', detail: 'Upcoming payments and subscriptions', icon: 'calendar-outline', href: '/(tabs)/bills', keywords: 'bill payments' },
+  { id: 'bill-calendar', label: 'Bill calendar', detail: 'Upcoming bills and subscriptions', icon: 'calendar-outline', href: { pathname: '/(tabs)/bills', params: { fromOverview: 'calendar' } }, keywords: 'bills recurring calendar due dates subscriptions payments renewals agenda' },
   { id: 'bill-cancellation', label: 'Cancel a subscription', detail: 'Bills → Subscriptions', icon: 'close-circle-outline',
     href: { pathname: '/(tabs)/bills', params: { fromOverview: 'cancel' } }, keywords: 'cancellation unsubscribe end recurring renewal options' },
   { id: 'bill-negotiation', label: 'Compare or negotiate bills', detail: 'Bills → Tracked bills', icon: 'pricetags-outline',
@@ -51,7 +57,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
     keywords: 'automatic savings set up stop pause resume revoke restart transfer schedule' },
   { id: 'cash-outlook', label: 'Cash outlook', detail: 'Plan → Cash outlook', icon: 'trending-up-outline', href: { pathname: '/(tabs)/plan', params: { section: 'cashflow' } }, keywords: 'cash flow forecast scenarios projection' },
   { id: 'debt-payoff', label: 'Debt payoff', detail: 'Plan → Debt', icon: 'calculator-outline', href: { pathname: '/(tabs)/plan', params: { section: 'debt' } }, keywords: 'loan credit card interest snowball avalanche payoff calculator' },
-  { id: 'identity', label: 'Your account', detail: 'Settings → Profile', icon: 'person-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } }, keywords: 'my profile user email identity signed in' },
+  { id: 'identity', label: 'Your account', detail: 'Settings → Profile', icon: 'person-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } }, keywords: 'my profile user email identity signed in', exactAliases: ['profile', 'my profile'] },
 
   { id: 'profile-settings', label: 'Display name', detail: 'Settings → Profile', icon: 'person-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'name' } }, keywords: 'edit change profile name identity' },
 
@@ -62,12 +68,13 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'connect-bank', label: 'Connect a bank', detail: 'Settings → Banks', icon: 'add-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } }, keywords: 'link bank institution plaid add account' },
 
   { id: 'session', label: 'Sign out or switch account', detail: 'Settings → Access', icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } },
-    keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea',
+    keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea shared computer browser this device here',
     exactAliases: ['sign out here', 'log out here', 'sign out on this device', 'log out on this device',
+      'sign out on this computer', 'log out on this computer', 'sign out on this browser', 'log out on this browser',
       'sign out this device', 'log out this device', 'sign out this browser', 'log out this browser',
       'sign out on this phone', 'log out on this phone', 'logout on this phone',
       'sign out this phone', 'log out this phone'], quick: true },
-  { id: 'other-sessions', label: 'Sign out other devices', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'other-sessions' } }, keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote' },
+  { id: 'other-sessions', label: 'Sign out other devices', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'other-sessions' } }, keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left' },
   { id: 'bank-settings', label: 'Bank connections', detail: 'Settings → Banks', icon: 'business-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, keywords: 'manage bank plaid connections sync refresh institution edit change phone number disconnect reconnect' },
   { id: 'tool-settings', label: 'Organization and data tools', detail: 'Settings → Tools', icon: 'options-outline', href: { pathname: '/(tabs)/settings', params: { section: 'tools', task: 'section' } }, keywords: 'organize settings tool files categories rules import export' },
   { id: 'access-settings', label: 'Security and device access', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'section' } }, keywords: 'device lock account security access privacy' },
@@ -83,7 +90,8 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'import', label: 'Import transactions', detail: 'Review a CSV statement', icon: 'cloud-upload-outline', href: '/import', keywords: 'import csv upload statement file spreadsheet transactions switch from monarch money rocket rocketmoney mint apple card' },
   { id: 'export', label: 'Export data', detail: 'Open account and transaction exports', icon: 'download-outline', href: '/export', keywords: 'export csv download statement spreadsheet accounts transactions' },
   { id: 'archive', label: 'Download a JSON archive', detail: 'Review a portable data archive', icon: 'archive-outline', href: '/export/archive', keywords: 'archive data export json download backup portability' },
-  { id: 'help', label: 'Help', detail: 'Answers about accounts, totals and sign-in', icon: 'help-circle-outline', href: '/help', keywords: 'support guide troubleshooting faq questions' },
+  { id: 'help', label: 'Help', detail: 'Answers about accounts, totals and sign-in', icon: 'help-circle-outline', href: '/help',
+    keywords: 'contact support guide troubleshooting faq questions', exactAliases: ['getting started', 'report problem', 'report issue'] },
   { id: 'privacy', label: 'Privacy and data', detail: 'What’s stored and who can see it', icon: 'lock-closed-outline', href: '/privacy', keywords: 'permissions family sharing retention control privacy' },
 ];
 

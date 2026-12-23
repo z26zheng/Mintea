@@ -66,7 +66,7 @@ import { categoryImpactContext } from '../../lib/categoryImpact';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useRouteModal } from '../../lib/routeModal';
-import { recordedActivityBalanceNote, recordedActivityKey, sameActivityScope, type RecordedActivityOutcome } from '../../lib/recordedActivityOutcome';
+import { recordedActivityBalanceNote, recordedActivityKey, sameActivityScope, type ActivityScope, type RecordedActivityOutcome } from '../../lib/recordedActivityOutcome';
 import { editedActivityKey, isManualActivityEditTarget, type EditedActivityOutcome } from '../../lib/editedActivityOutcome';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { inlineEscape } from '../../lib/useInlineFocus';
@@ -117,6 +117,7 @@ type LinkedFilters = {
   mine?: string;
   fromOverview?: string;
   resetFilters?: string;
+  focusSearch?: string;
 };
 type FilterState = {
   scope: Scope;
@@ -239,23 +240,44 @@ function exactAmountFromSearch(value: string) {
   return { cents, direction, marked };
 }
 
-function useEntryOutsideFilters(client: MinteaClient, entry: ConfirmedEntry | null, results: SettledResults | null) {
+function useActivityReceiptEntry(client: MinteaClient, scope: ActivityScope | null, entry: ConfirmedEntry | null,
+  enabled: boolean, results: SettledResults | null) {
   const id = entry?.id ?? '';
   const completedAt = entry?.completedAt;
   const absent = Boolean(entry && completedAt !== undefined && results && results.updatedAt >= completedAt &&
     !results.rows.some((row) => row.id === id));
-  // Verify the entry after each settled list refresh. The editor also writes to
-  // its own detail cache, so those values cannot establish current access.
+  // Page membership cannot distinguish an excluded entry from a removal or a
+  // move. Read the row independently, including when the ledger is unfiltered.
   const detail = useQuery({
-    queryKey: ['activity-confirmation', id, completedAt, results?.updatedAt],
-    queryFn: () => fetchTransaction(client, id),
-    enabled: absent, gcTime: 0, retry: false,
+    queryKey: ['transactions', 'activity-confirmation', id, scope?.viewerId, scope?.householdId, scope?.revision, completedAt],
+    queryFn: async ({ signal }) => {
+      try {
+        return await fetchTransaction(client, id, signal);
+      } catch (error) {
+        // The primary key can match at most one row. A zero-row response is
+        // different from a request that failed before it could check the row.
+        if ((error as { code?: string })?.code === 'PGRST116') return null;
+        throw error;
+      }
+    },
+    // Keep this read active while a detail editor is open so a confirmed
+    // edit, removal or Undo can refresh it before returning to the ledger.
+    enabled: Boolean(entry && enabled && scope), staleTime: 0, retry: false, refetchOnWindowFocus: 'always',
   });
-  const row = detail.data;
-  return Boolean(absent && entry && results && detail.isSuccess && detail.isFetchedAfterMount &&
+  const updatedAt = results?.updatedAt ?? 0;
+  const older = detail.dataUpdatedAt < updatedAt;
+  const refetch = detail.refetch;
+  useEffect(() => {
+    if (enabled && absent && older) void refetch({ cancelRefetch: false });
+    // Recheck once per settled result, even if the recheck fails.
+  }, [enabled, absent, older, updatedAt, refetch]);
+  const data = detail.isPlaceholderData ? undefined : detail.data;
+  const row = data && data.id === id && data.household_id === scope?.householdId && !data.deleted_at ? data : undefined;
+  const missing = data === null || Boolean(data?.id === id && !row);
+  const outsideFilters = Boolean(absent && results && row && detail.isSuccess && detail.isFetchedAfterMount &&
     !detail.isFetching && !detail.isPaused && !detail.isPlaceholderData && detail.dataUpdatedAt >= results.updatedAt &&
-    row?.id === entry.id && row.account_id === entry.accountId && row.household_id === results.householdId &&
-    !row.deleted_at && !row.parent_id && !row.has_splits);
+    row.household_id === results.householdId && !row.parent_id && !row.has_splits);
+  return { row, missing, outsideFilters };
 }
 
 export default function TransactionsRoute() {
@@ -401,6 +423,14 @@ function Transactions() {
     setNotice(null);
   }, [invalidLink, linked, linkedKey, lastLink, resetFilters, navigation]);
 
+  useEffect(() => {
+    // A plain Activity visit preserves the ledger. Find a transaction
+    // requests a clean search and hands the keyboard to the field once.
+    if (rawParams.focusSearch !== '1' || !focused || linkPending) return;
+    navigation.setParams({ focusSearch: undefined });
+    if (activityAccessIsCurrent()) searchField.current?.focus();
+  }, [rawParams.focusSearch, focused, linkPending, navigation]);
+
   function forgetLinkedFilters(...keys: (keyof LinkedFilters)[]) {
     const next = { ...linked };
     for (const key of keys) delete next[key];
@@ -466,17 +496,11 @@ function Transactions() {
   });
   // An open composer leaves the last confirmation in place until it saves.
   const recordingOutcome = pendingRecording?.entry ? pendingRecording : previousConfirmation;
+  const recordingReceiptToken = pendingRecording?.entry ? pendingRecordingToken : confirmationToken;
   const activityScope = session && householdId
     ? { viewerId: session.user.id, householdId, revision: access?.revision ?? 0, sessionScope } : null;
   const scopedRecording = recordingOutcome && activityScope && sameActivityScope(recordingOutcome, activityScope)
     ? recordingOutcome.entry : undefined;
-  const recordedAccount = entryAccounts?.eligible.find(({ id }) => id === scopedRecording?.accountId);
-  const recordedEntry = recordedAccount ? scopedRecording : undefined;
-  const recordedTransfer = Boolean(recordedEntry?.destinationAccountId);
-  const recordedDestination = entryAccounts?.eligible.find(({ id }) => id === recordedEntry?.destinationAccountId);
-  const reviewableBalances = [recordedAccount, recordedDestination].filter((account) => canReviewManualActivityBalance(account, session?.user.id));
-  const latestBalanceAccounts = useRef<string[]>([]);
-  latestBalanceAccounts.current = focused ? reviewableBalances.map(({ id }) => id) : [];
   const [editToken, setEditToken] = useState<string | null>(null);
   // Details can retire either receipt while Activity is covered.
   const [previousEditToken, setPreviousEditToken] = useState<string | null>(null);
@@ -533,8 +557,7 @@ function Transactions() {
   const viewerId = session?.user.id;
   const activityAccounts = useMemo(() => accountRows && viewerId && householdId
     ? activityAccountCatalog(accountRows, { viewerId, householdId }) : null, [accountRows, viewerId, householdId]);
-  const editedEntry = focused && editOutcome?.result && editOutcome.removedBy === undefined && activityScope && sameActivityScope(editOutcome, activityScope) &&
-    activityAccounts?.accounts.some(({ id }) => id === editOutcome.accountId) ? editOutcome : null;
+  const scopedEdit = editOutcome?.result && editOutcome.removedBy === undefined && activityScope && sameActivityScope(editOutcome, activityScope) ? editOutcome : null;
 
   const activeUndo = undo?.workspace === workspace ? undo : null;
   useEffect(() => {
@@ -1031,9 +1054,40 @@ function Transactions() {
     page.isSuccess && !resultsIncomplete && !page.isPlaceholderData && !unverifiedCache && !overlappingSplits &&
     !notice?.refresh && !staleFilters.length
     ? { householdId, updatedAt: page.dataUpdatedAt, rows: transactions } : null;
-  const recordedOutsideFilters = useEntryOutsideFilters(client,
-    recordedEntry ? { ...recordedEntry, completedAt: recordingOutcome?.completedAt } : null, settledResults);
-  const editedOutsideFilters = useEntryOutsideFilters(client, editedEntry, settledResults);
+  const verifyReceipts = online && (!access?.managed || access.status === 'ready');
+  const recordingCorrection = scopedEdit?.id === scopedRecording?.id ? scopedEdit : null;
+  useEffect(() => {
+    if (!recordingReceiptToken || !activityScope || !scopedRecording || !recordingCorrection ||
+        scopedRecording.accountId === recordingCorrection.accountId) return;
+    // Remember the verified destination even after the separate edit notice
+    // is dismissed or replaced by an edit to a different entry.
+    queryClient.setQueryData<RecordedActivityOutcome>(recordedActivityKey(recordingReceiptToken), (current) => {
+      if (current?.entry?.id !== recordingCorrection.id || !sameActivityScope(current, activityScope) ||
+          (current.completedAt ?? 0) > (recordingCorrection.completedAt ?? 0)) return current;
+      return { ...current, entry: { ...current.entry, accountId: recordingCorrection.accountId }, completedAt: recordingCorrection.completedAt };
+    });
+  }, [activityScope, queryClient, recordingCorrection, recordingReceiptToken, scopedRecording]);
+  const recordedReceipt = useActivityReceiptEntry(client, activityScope,
+    recordingCorrection ?? (scopedRecording ? { ...scopedRecording, completedAt: recordingOutcome?.completedAt } : null),
+    verifyReceipts, settledResults);
+  const editedReceipt = useActivityReceiptEntry(client, activityScope, scopedEdit, verifyReceipts, settledResults);
+  const recordedAccount = !recordedReceipt.missing ? entryAccounts?.eligible.find(({ id }) =>
+    id === (recordedReceipt.row?.account_id ?? recordingCorrection?.accountId ?? scopedRecording?.accountId)) : undefined;
+  const recordedEntry = recordedAccount ? scopedRecording : undefined;
+  const recordedTransfer = Boolean(recordedEntry?.destinationAccountId &&
+    (!recordedReceipt.row || recordedReceipt.row.transfer_pair_id));
+  const recordedDestination = recordedTransfer ? entryAccounts?.eligible.find(({ id }) => id === recordedEntry?.destinationAccountId) : undefined;
+  const reviewableBalances = [recordedAccount, recordedDestination].filter((account) => canReviewManualActivityBalance(account, session?.user.id));
+  const latestBalanceAccounts = useRef<string[]>([]);
+  latestBalanceAccounts.current = focused ? reviewableBalances.map(({ id }) => id) : [];
+  const editedAccountId = editedReceipt.row?.account_id ?? scopedEdit?.accountId;
+  const editedEntry = focused && scopedEdit?.result && editedAccountId && !editedReceipt.missing &&
+    activityAccounts?.accounts.some(({ id }) => id === editedAccountId) ? { ...scopedEdit, result: scopedEdit.result, accountId: editedAccountId } : null;
+  const latestReceiptEntries = useRef<{ recorded?: ConfirmedEntry; edited?: ConfirmedEntry }>({});
+  latestReceiptEntries.current = focused ? {
+    recorded: recordedEntry && recordedAccount ? { id: recordedEntry.id, accountId: recordedAccount.id } : undefined,
+    edited: editedEntry ?? undefined,
+  } : {};
   const excludedByFilters = '. Your current Activity filters don’t show it.';
 
   function beginActivityEdit(id: string, accountId: string) {
@@ -1053,7 +1107,7 @@ function Transactions() {
     // Text changes can arrive before the ledger renders its pending state.
     if (latestSearchInput.current.trim() !== search || !activityAccessIsCurrent()) return;
     const id = inReviewQueue || (scopeHidden && !item.is_hidden) ? item.parent_id ?? item.id : item.id;
-    const activityEdit = hasResultContext && id === item.id && item.household_id === activityScope?.householdId &&
+    const activityEdit = (hasResultContext || recordedEntry?.id === id) && id === item.id && item.household_id === activityScope?.householdId &&
       activityAccounts?.accounts.some((account) => account.id === item.account_id) && isManualActivityEditTarget(item)
       ? beginActivityEdit(id, item.account_id) : undefined;
     openModal({ pathname: '/transaction/[id]', params: { id, ...(activityEdit ? { activityEdit } : {}) } }, opener,
@@ -1185,15 +1239,19 @@ function Transactions() {
           <View className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-2 rounded-lg border border-mint-200 bg-mint-50 px-3 py-1.5 dark:border-mint-900 dark:bg-mint-950/50">
             <View className="min-w-0 flex-1 basis-[140px]">
               <Text role="status" accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-950 dark:text-mint-100">
-                {(recordedTransfer ? 'Transfer recorded' : 'Transaction recorded') + (recordedOutsideFilters ? excludedByFilters : '')}
+                {(recordedTransfer ? 'Transfer recorded' : 'Transaction recorded') + (recordedReceipt.outsideFilters ? excludedByFilters : '')}
               </Text>
               <Text className="text-xs leading-4 text-mint-950 dark:text-mint-100">
                 {recordedActivityBalanceNote(recordedAccount, recordedTransfer)}
               </Text>
             </View>
             <BulkButton label={recordedTransfer ? 'View transfer' : 'View transaction'} disabled={false} onPress={(event) => {
-              if (!entryAccessIsCurrent()) return;
-              openModal({ pathname: '/transaction/[id]', params: { id: recordedEntry.id } }, event.currentTarget, () => heading.current);
+              const current = latestReceiptEntries.current.recorded;
+              if (!entryAccessIsCurrent() || current?.id !== recordedEntry.id || current.accountId !== recordedAccount.id) return;
+              const activityEdit = !recordedTransfer && (!recordedReceipt.row || isManualActivityEditTarget(recordedReceipt.row))
+                ? beginActivityEdit(recordedEntry.id, recordedAccount.id) : undefined;
+              openModal({ pathname: '/transaction/[id]', params: { id: recordedEntry.id, ...(activityEdit ? { activityEdit } : {}) } },
+                event.currentTarget, () => heading.current);
             }} />
             {reviewableBalances.map((account) => (
               <BulkButton key={account.id} disabled={!focused}
@@ -1222,10 +1280,12 @@ function Transactions() {
           <View className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-2 rounded-lg border border-mint-200 bg-mint-50 px-3 py-1.5 dark:border-mint-900 dark:bg-mint-950/50">
             <Text role="status" accessibilityLiveRegion="polite"
               className="min-w-0 flex-1 basis-[140px] text-sm font-medium text-mint-950 dark:text-mint-100">
-              {EDIT_CONFIRMATIONS[editedEntry.result] + (editedOutsideFilters ? excludedByFilters : '')}
+              {EDIT_CONFIRMATIONS[editedEntry.result] + (editedReceipt.outsideFilters ? excludedByFilters : '')}
             </Text>
             <BulkButton label={editedEntry.result === 'moved' ? 'View moved transaction' : 'View updated transaction'} disabled={!online} onPress={(event) => {
-              if (!entryAccessIsCurrent() || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== editedEntry) return;
+              const current = latestReceiptEntries.current.edited;
+              if (!entryAccessIsCurrent() || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== scopedEdit ||
+                  current?.id !== editedEntry.id || current.accountId !== editedEntry.accountId) return;
               const activityEdit = beginActivityEdit(editedEntry.id, editedEntry.accountId);
               openModal({ pathname: '/transaction/[id]', params: { id: editedEntry.id, ...(activityEdit ? { activityEdit } : {}) } }, event.currentTarget,
                 () => (search ? searchField.current : null) ?? heading.current);

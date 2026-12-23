@@ -4,7 +4,8 @@ import test from 'node:test';
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
 import { bankReviewStatus } from '../apps/mintea/components/settings/bankReviewState.ts';
-import { sessionExitBlockingMutations } from '../apps/mintea/components/settings/settingsMutations.ts';
+import { sameSettingsConnection } from '../apps/mintea/components/settings/settingsDrafts.ts';
+import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
 
 function bankAction(file, component) {
   const source = readFileSync(new URL(`../apps/mintea/components/settings/${file}.tsx`, import.meta.url), 'utf8');
@@ -14,6 +15,7 @@ function bankAction(file, component) {
   const queryClient = new QueryClient({ defaultOptions: { mutations: { networkMode: 'online', retry: false } } });
   const requests = [];
   let operation;
+  let reply;
   let action = null;
   const node = (type, props) => ({ type, props });
   const modules = {
@@ -23,7 +25,7 @@ function bankAction(file, component) {
       useState: () => [action, (next) => { action = next; }],
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
     'expo-router': {},
     '@expo/vector-icons/Ionicons': {},
     '@tanstack/react-query': {
@@ -37,10 +39,12 @@ function bankAction(file, component) {
       }),
     },
     '@mintea/core': {
+      queryKeys: { plaidItems: ['plaid-items'] },
       assessConnection: () => ({ label: 'Connected' }),
-      normalizePlaidPhoneNumber: () => '',
-      disconnectPlaidItem: (_client, id, mode) => { requests.push([id, mode]); },
-      approvePlaidActivityReview: (_client, { id }, approved) => { requests.push([id, approved]); },
+      normalizePlaidPhoneNumber: (phone) => phone,
+      disconnectPlaidItem: (_client, id, mode) => { requests.push([id, mode]); return reply?.(); },
+      approvePlaidActivityReview: (_client, { id }, approved) => { requests.push([id, approved]); return reply?.(); },
+      updatePlaidItemPhone: (_client, { id }, phone) => { requests.push([id, phone]); return reply?.(); },
     },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/routeModal': { useRouteModal: () => {} },
@@ -48,6 +52,8 @@ function bankAction(file, component) {
     '../ui': { Button: 'Button' },
     './bankReviewState': { bankReviewStatus },
     './DisconnectBank': { DisconnectBank: 'DisconnectBank' },
+    './settingsDrafts': { sameSettingsConnection },
+    './settingsMutations': mutations,
   };
   const loaded = {};
   new Function('exports', 'require', outputText)(loaded, (name) => modules[name] ?? {});
@@ -58,8 +64,34 @@ function bankAction(file, component) {
       if (found) return found;
     }
   }
-  return { queryClient, requests, operation: () => operation, find: (props, ...args) => find(loaded[component](props), ...args) };
+  return { queryClient, requests, operation: () => operation, setReply: (next) => { reply = next; },
+    find: (props, ...args) => find(loaded[component](props), ...args) };
 }
+
+test('a pending bank phone save allows local exit and can only clear its submitted draft', async () => {
+  const bank = bankAction('BankSettings', 'Bank');
+  const submitted = { item, value: '4155550110' };
+  const next = { item, value: '4155550120' };
+  const drafts = { current: submitted };
+  const props = { item, phoneDraft: submitted, onPhoneDraft: (value, expected) => {
+    assert.equal(expected, submitted);
+    if (drafts.current === expected) drafts.current = value;
+  } };
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  bank.setReply(() => { started.resolve(); return reply.promise; });
+  bank.find(props, 'Button', 'Resume phone draft').onPress();
+  bank.find(props, 'Button', 'Save phone').onPress();
+  await started.promise;
+  assert.deepEqual(bank.requests, [[item.id, submitted.value]]);
+  assert.equal(bank.queryClient.isMutating({ mutationKey: ['settings'] }), 1);
+  assert.equal(bank.queryClient.isMutating(mutations.sessionExitBlockingMutations), 0);
+  drafts.current = next;
+  reply.resolve(true);
+  assert.equal(await bank.operation() instanceof Error, false);
+  assert.equal(drafts.current, next);
+  bank.queryClient.clear();
+});
 
 const item = { id: 'bank-item', owner_user_id: 'reader' };
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };
@@ -78,20 +110,27 @@ for (const [title, start] of [
   }],
 ]) {
   test(`going offline before ${title} leaves sign-out available and needs a new confirmation`, async () => {
-    const { queryClient, requests, confirm, operation, expected } = start();
+    const { queryClient, requests, confirm, operation, setReply, expected } = start();
     const wasOnline = onlineManager.isOnline();
     try {
       onlineManager.setOnline(false);
       confirm();
       const result = await Promise.race([operation(), new Promise((resolve) => setImmediate(resolve))]);
-      assert.equal(queryClient.isMutating(sessionExitBlockingMutations), 0, 'offline bank work must not block sign-out');
+      assert.equal(queryClient.isMutating(mutations.sessionExitBlockingMutations), 0, 'offline bank work must not block sign-out');
       assert.match(result?.message ?? '', /connect to the internet/i, 'the offline action must settle with connection guidance');
 
       onlineManager.setOnline(true);
       await queryClient.resumePausedMutations();
       assert.deepEqual(requests, [], 'reconnecting must not replay the offline confirmation');
+      const started = Promise.withResolvers();
+      const reply = Promise.withResolvers();
+      setReply(() => { started.resolve(); return reply.promise; });
       confirm();
+      await started.promise;
+      assert.equal(queryClient.isMutating(mutations.sessionExitBlockingMutations), 1);
+      reply.resolve();
       assert.equal(await operation() instanceof Error, false);
+      assert.equal(queryClient.isMutating(mutations.sessionExitBlockingMutations), 0);
       assert.deepEqual(requests, expected);
     } finally {
       onlineManager.setOnline(wasOnline);

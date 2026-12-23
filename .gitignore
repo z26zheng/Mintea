@@ -2,6 +2,7 @@ node_modules/
 .expo/
 dist/
 web-build/
+apps/mintea/public/static/pdfjs/
 *.tsbuildinfo
 
 # Native build output

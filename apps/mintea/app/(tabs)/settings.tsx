@@ -15,6 +15,7 @@ import { BankSettings } from '../../components/settings/BankSettings';
 import { OrganizeSettings, SettingsRow } from '../../components/settings/SettingsLinks';
 import { AccessSettings } from '../../components/settings/AccessSettings';
 import { settingsDraftCount, updateBankPhoneDraft, type SettingsDrafts } from '../../components/settings/settingsDrafts';
+import { sessionExitBlockingMutations } from '../../components/settings/settingsMutations';
 import {
   draftDestinations, resolveSettingsSection, resolveSettingsTask, searchSettings, settingsSections, settingsTopics,
   type SettingsResult, type SettingsSection, type SettingsTopic,
@@ -76,6 +77,7 @@ function SettingsWorkspace() {
   const scrollHeader = layoutHeight < headerThreshold;
   const current = resolveSettingsSection(section);
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
+  const exitBusy = useIsMutating(sessionExitBlockingMutations) > 0;
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const { sessionScope, canChangeSignInEmail, retainingSession } = useAuth();
@@ -112,6 +114,13 @@ function SettingsWorkspace() {
     if (value) setRequestedFocus(null);
   }
 
+  const canNavigate = useCallback((key: SettingsSection, next: SettingsTopic | null = null) =>
+    !exitBusy && (!busy || next === 'session' || next === 'identity' || (next === null && (key === 'profile' || key === 'access'))),
+  [busy, exitBusy]);
+
+  const canChoose = (result: SettingsResult) =>
+    'topic' in result ? canNavigate(result.section, result.topic) : !busy;
+
   useEffect(() => {
     if (!isWeb || !dirty) return;
     return guardWebBeforeUnload(window);
@@ -120,12 +129,14 @@ function SettingsWorkspace() {
   // A command can arrive while the same tab already has an unrelated search.
   // Consume the one-time task so it can be chosen again after closing the row.
   useEffect(() => {
-    if (!focused || !task || busy) return;
+    if (!focused || !task) return;
+    const next = resolveSettingsTask(current.key, task, !isWeb);
+    if (!canNavigate(current.key, next)) return;
     updateQuery('');
-    setTopic(resolveSettingsTask(current.key, task, !isWeb));
+    setTopic(next);
     setRequestedFocus(current.key);
     router.setParams({ task: undefined });
-  }, [busy, current.key, focused, isWeb, router, task]);
+  }, [canNavigate, current.key, focused, isWeb, router, task]);
 
   useEffect(() => {
     if (!focused || requestedFocus !== current.key || searching) return;
@@ -147,14 +158,15 @@ function SettingsWorkspace() {
       ?? node.querySelector<HTMLElement>('[aria-expanded="true"]');
     const visibleControl = control ?? node;
     visibleControl.focus({ preventScroll: true });
-    // The session trigger can be in view while the choices beneath it are
-    // obscured by the phone tab bar. Reveal the whole card on a search hit.
-    const reveal = currentTopic === 'session' ? node : visibleControl;
+    // On a short phone the bottom bar can cover Sign out even when Switch
+    // account has focus. Reveal both choices without a second focus stop.
+    const reveal = currentTopic === 'session' ? node : currentTopic === 'identity'
+      ? node.closest<HTMLElement>('#profile-session-actions') ?? visibleControl : visibleControl;
     reveal.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current.key, currentTopic, focused, isWeb, mountedTarget, requestedFocus, searching]);
 
   function navigate(key: SettingsSection, next: SettingsTopic | null = null) {
-    if (busy) return;
+    if (!canNavigate(key, next)) return;
     if (key !== section) router.setParams({ section: key });
     if ((key === current.key || scrollHeader) && !searching) panel.current?.scrollTo({ y: 0, animated: false });
     setRequestedFocus(null);
@@ -164,7 +176,7 @@ function SettingsWorkspace() {
   }
 
   function choose(result: SettingsResult) {
-    if (busy) return;
+    if (!canChoose(result)) return;
     if ('path' in result) {
       if (!isWeb) Keyboard.dismiss();
       if (typeof result.path === 'string' && result.path.startsWith('/(tabs)/')) router.navigate(result.path);
@@ -233,7 +245,7 @@ function SettingsWorkspace() {
     <View className={`min-h-11 flex-row items-center gap-2 rounded-2xl border border-ink-200 bg-white pl-3 dark:border-ink-700 dark:bg-ink-900 web:focus-within:border-mint-500 dark:web:focus-within:border-mint-400 ${colorMotion}`}>
       <Ionicons aria-hidden name="search-outline" size={17} color={colors.textMuted} accessible={false} />
       <TextInput ref={input} nativeID="settings-search-input" inputMode="search" accessibilityLabel="Search settings" placeholder="Search settings"
-        placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} editable={!busy}
+        placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} editable={!exitBusy}
         autoCorrect={false} autoComplete="off" autoCapitalize="none" returnKeyType="search" maxLength={100}
         submitBehavior="submit" blurOnSubmit={false} onSubmitEditing={({ nativeEvent }) => {
           const result = submittedSearchResult(nativeEvent.text, query, active, results, findSettings);
@@ -257,7 +269,7 @@ function SettingsWorkspace() {
         }}
         className={`min-h-11 min-w-0 flex-1 rounded-lg pr-1 text-base text-ink-900 dark:text-ink-50 ${focus}`} />
       {query.length ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Clear settings search" disabled={busy}
+        <Pressable accessibilityRole="button" accessibilityLabel="Clear settings search" disabled={exitBusy}
           onPress={() => { updateQuery(''); input.current?.focus(); }}
           className={`h-11 w-11 items-center justify-center rounded-xl hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${focus} ${colorMotion}`}>
           <Ionicons name="close" size={18} color={colors.textMuted} accessible={false} />
@@ -271,9 +283,10 @@ function SettingsWorkspace() {
       role="group" accessibilityLabel="Settings sections">
       {settingsSections.map(({ key, title, description, icon }) => {
         const selected = !searching && key === current.key;
+        const disabled = !canNavigate(key);
         return (
           <Pressable key={key} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={description}
-            accessibilityState={{ selected, disabled: busy }} aria-pressed={selected} disabled={busy}
+            accessibilityState={{ selected, disabled }} aria-pressed={selected} disabled={disabled}
             testID={`settings-section-${key}`} onPress={() => navigate(key)}
             className={`min-h-11 items-center rounded-xl ${focus} ${colorMotion} ${wide
               ? 'flex-row gap-2.5 px-2 py-2.5'
@@ -334,7 +347,7 @@ function SettingsWorkspace() {
             {results.map((result, index) => (
               <Fragment key={result.id}>
                 {index ? <Divider /> : null}
-                <SettingsRow label={result.label} icon={result.icon} disabled={busy}
+                <SettingsRow label={result.label} icon={result.icon} disabled={!canChoose(result)}
                   nativeID={`${resultsId}-${result.id}`} highlighted={isWeb ? active === index : undefined}
                   detail={`${settingsSections.find(({ key }) => key === result.section)!.title} · ${result.detail}`}
                   onPress={() => choose(result)} />
@@ -359,10 +372,13 @@ function SettingsWorkspace() {
         className={wide ? 'text-2xl font-semibold tracking-tight text-ink-900 dark:text-ink-50'
           : isWeb ? 'sr-only' : 'text-sm font-semibold text-ink-700 dark:text-ink-300'}>{current.title}</Text>
       {current.key === 'profile' ? <ProfileSettings {...panelProps} hasDrafts={dirty} nameDraft={drafts.name} timeZoneDraft={drafts.timezone}
-        onNameDraft={(name) => setDrafts((previous) => ({ ...previous, name }))}
-        onTimeZoneDraft={(timezone) => setDrafts((previous) => ({ ...previous, timezone }))} />
+        onNameDraft={(name, expected) => setDrafts((previous) => expected && previous.name !== expected
+          ? previous : { ...previous, name })}
+        onTimeZoneDraft={(timezone, expected) => setDrafts((previous) => expected && previous.timezone !== expected
+          ? previous : { ...previous, timezone })} />
         : current.key === 'banks' ? <BankSettings {...panelProps} phoneDrafts={drafts.bankPhones}
-          onPhoneDraft={(id, draft) => setDrafts((previous) => updateBankPhoneDraft(previous, id, draft))} />
+          onPhoneDraft={(id, draft, expected) => setDrafts((previous) => expected && previous.bankPhones[id] !== expected
+            ? previous : updateBankPhoneDraft(previous, id, draft))} />
         : current.key === 'tools' ? <OrganizeSettings /> : <AccessSettings {...panelProps} hasDrafts={dirty} emailDraft={drafts.email}
           onEmailDraft={(email, expected) => setDrafts((previous) => expected && previous.email !== expected
             ? previous : { ...previous, email })} />}

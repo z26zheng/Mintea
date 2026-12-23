@@ -218,6 +218,16 @@ Only the tab that chose **Switch account** asks for a different account.
 Finishing an old account chooser after signing in and out elsewhere must
 leave both tabs signed out. Verify this with the [shared-device checks](../PRODUCT_REVIEW.md#shared-device-checks-december-23).
 
+On the native lock screen, both exits work without unlocking the household.
+The review omits the email and name. Cancel returns to the locked screen
+and a late biometric result cannot uncover it. On a shared browser, the
+same exits close private receipt previews in every tab sharing the login.
+Anyone who downloaded a file must remove that copy separately.
+
+On small screens, reveal both controls together after the access check.
+Search for “shared computer” to open this session or “left shared computer”
+to review remote sign-out. Neither search ends a session by itself.
+
 If a phone is offline, a failed bank confirmation leaves the exit
 available. When connectivity returns, notification cleanup may retry.
 A failed bank request needs a new decision.

@@ -34,6 +34,18 @@ bill status. Include searches in everyday language, a list emptied by
 filters and a local plan opened offline after verifying the calendar. Test the negative cases with two browser tabs, two
 logins for one fictional owner and a separate household. [Everyday tasks](PRODUCT_ROADMAP.md#everyday-tasks-come-first)
 
+Search must distinguish an exit on this device from revoking other devices.
+Keep both Profile controls above the phone navigation, including after a
+short access check. A normal settings save may finish after a switch. Drop
+the old result before a different reader can see it. On a locked native
+screen, cancel pending biometric results before showing the exit review.
+
+Keep a browser PDF inside the signed-in receipt dialog. Load the reader
+and matching worker from the same versioned path on the app origin.
+Cancel rendering and release the canvas when leaving. Test account changes
+both during a load and while a second page is visible.
+[Private receipts](roadmap/P1-smart-transactions.md#private-receipts)
+
 For an unchanged manual cash balance, record the household date only after
 checking the owner, session, account revision, amount, currency and any
 same-day balance. Retry a matching observation safely. For a sign-in return,
