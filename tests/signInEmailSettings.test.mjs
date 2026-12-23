@@ -13,28 +13,42 @@ const source = new URL('../apps/mintea/components/settings/SignInEmailSettings.t
 const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
+const focusSource = new URL('../apps/mintea/lib/useInlineFocus.ts', import.meta.url);
+const { outputText: focusCode } = ts.transpileModule(readFileSync(focusSource, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+});
 const pass = ({ children }) => children;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 class AuthActionError extends Error {}
 
-function setup() {
+function setup(platform = 'web') {
   const scope = {};
   const current = { email: 'current@example.test', pendingEmail: null };
   const checks = [];
   const requests = [];
   const buttons = new Map();
+  const buttonNodes = new Map();
+  const focusMoves = [];
+  const body = { label: 'body' };
+  const document = { body, activeElement: body, visibilityState: 'visible' };
   const slots = [];
   const effects = [];
   let position;
   let field;
   let settlement;
   const view = {
-    scope, current, checks, requests, buttons, draft: undefined, eligible: true,
+    scope, current, checks, requests, buttons, focusMoves, draft: undefined, eligible: true, disabled: false,
     check: async () => current,
     send: async (address) => ({ ...current, pendingEmail: address }),
     field: () => field,
     settled: () => settlement,
-    press: (label) => buttons.get(label).onPress(),
+    press(label) {
+      const button = buttons.get(label);
+      if (!button.disabled && !button.loading) document.activeElement = buttonNodes.get(label);
+      return button.onPress();
+    },
+    moveFocus: (label) => { document.activeElement = { label }; },
+    focused: () => document.activeElement.label,
   };
   function useState(initial) {
     const index = position++;
@@ -52,12 +66,18 @@ function setup() {
       useEffect: (effect, deps) => {
         const index = position++;
         const previous = slots[index];
-        if (previous && deps.every((dep, i) => Object.is(dep, previous.deps[i]))) return;
+        if (previous && deps?.every((dep, i) => Object.is(dep, previous.deps[i]))) return;
         effects.push(() => { previous?.cleanup?.(); slots[index] = { deps, cleanup: effect() }; });
       },
     },
     'react/jsx-runtime': jsxRuntime,
-    'react-native': { Text: pass, View: pass },
+    'react-native': {
+      Text: pass, View: pass, Platform: { OS: platform },
+      AccessibilityInfo: { sendAccessibilityEvent: (node, event) => {
+        assert.equal(event, 'focus');
+        focusMoves.push(node.label);
+      } },
+    },
     '@tanstack/react-query': {
       useMutation: (options) => {
         const [state, setState] = useState({});
@@ -79,11 +99,26 @@ function setup() {
     '../../lib/authFlow': { validateAuthEmail },
     './settingsMutations': mutations,
     '../ui': {
-      Button: (props) => { buttons.set(props.label, props); return props.label; },
+      Button: (props) => {
+        const { label } = props;
+        buttons.set(label, props);
+        if (!buttonNodes.has(label)) {
+          buttonNodes.set(label, { label, focus() {
+            if (buttons.get(label)?.disabled) return;
+            document.activeElement = this;
+            focusMoves.push(label);
+          } });
+        }
+        props.ref?.(buttonNodes.get(label));
+        return label;
+      },
       Field: (props) => { field = props; return null; },
       ErrorNotice: ({ message }) => message,
     },
   };
+  const focusModule = {};
+  new Function('require', 'exports', 'document', focusCode)((name) => modules[name], focusModule, document);
+  modules['../../lib/useInlineFocus'] = focusModule;
   const exports = {};
   new Function('require', 'exports', outputText)((name) => modules[name], exports);
   return Object.assign(view, {
@@ -92,9 +127,11 @@ function setup() {
       buttons.clear();
       field = undefined;
       const markup = renderToStaticMarkup(createElement(exports.SignInEmailSettings, {
-        disabled: false, draft: view.draft,
+        disabled: view.disabled, draft: view.draft,
         onDraft: (draft, expected) => { if (!expected || expected === view.draft) view.draft = draft; },
       }));
+      const active = document.activeElement;
+      if (buttonNodes.get(active.label) === active && !buttons.has(active.label)) document.activeElement = body;
       effects.splice(0).forEach((effect) => effect());
       return markup;
     },
@@ -174,6 +211,7 @@ test('Sign-in email hides a different session’s draft and keeps the active dra
     assert.match(failed, message);
     assert.doesNotMatch(failed, /Private provider details/);
     assert.equal(ui.field().value, 'active@example.test');
+    assert.deepEqual(ui.focusMoves, []);
   }
   ui.press('Discard address');
   assert.doesNotMatch(ui.render(), /Couldn’t send confirmation emails|Connect to the internet/);
@@ -195,4 +233,58 @@ test('Sign-in email resumes an unsent draft only when the session can change its
   assert.equal(ui.field(), undefined);
   assert.equal(ui.buttons.has('Send confirmation emails'), false);
   assert.deepEqual(ui.requests, []);
+});
+
+test('Cancel and Discard address return focus to the email editor’s entry button', async () => {
+  for (const platform of ['web', 'ios']) {
+    const ui = setup(platform);
+    ui.render();
+    await tick();
+    ui.render();
+    ui.press('Change sign-in email');
+    ui.render();
+    ui.press('Cancel');
+    ui.render();
+    assert.deepEqual(ui.focusMoves, ['Change sign-in email']);
+
+    ui.press('Change sign-in email');
+    ui.render();
+    ui.field().onChangeText('unsent@example.test');
+    ui.render();
+    ui.press('Discard address');
+    ui.render();
+    assert.deepEqual(ui.focusMoves, ['Change sign-in email', 'Change sign-in email']);
+    assert.equal(ui.draft, undefined);
+    assert.deepEqual(ui.requests, []);
+  }
+});
+
+test('successful submission restores focus when the entry button is ready and respects focus moved elsewhere', async () => {
+  for (const movedFocus of [false, true]) {
+    const ui = setup();
+    const response = Promise.withResolvers();
+    ui.send = () => response.promise;
+    ui.render();
+    await tick();
+    ui.render();
+    ui.press('Change sign-in email');
+    ui.render();
+    ui.field().onChangeText('pending@example.test');
+    ui.render();
+    ui.press('Send confirmation emails');
+    ui.disabled = true;
+    ui.render();
+    if (movedFocus) ui.moveFocus('Another settings control');
+
+    response.resolve({ ...ui.current, pendingEmail: 'pending@example.test' });
+    await ui.settled();
+    assert.match(ui.render(), /Awaiting confirmation for pending@example\.test/);
+    assert.equal(ui.buttons.get('Request another change').disabled, true);
+    assert.deepEqual(ui.focusMoves, []);
+
+    ui.disabled = false;
+    ui.render();
+    assert.equal(ui.focused(), movedFocus ? 'Another settings control' : 'Request another change');
+    assert.deepEqual(ui.focusMoves, movedFocus ? [] : ['Request another change']);
+  }
 });

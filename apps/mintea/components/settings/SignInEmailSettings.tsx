@@ -5,6 +5,7 @@ import { useMutation } from '@tanstack/react-query';
 import { AuthActionError, useAuth } from '../../lib/auth';
 import { validateAuthEmail } from '../../lib/authFlow';
 import type { SignInEmailStatus } from '../../lib/signInEmailChange';
+import { useInlineFocus } from '../../lib/useInlineFocus';
 import { Button, ErrorNotice, Field } from '../ui';
 import type { SetSignInEmailDraft, SignInEmailDraft } from './settingsDrafts';
 import { settingsAuthMailKey } from './settingsMutations';
@@ -44,7 +45,8 @@ function ChangeEmail({ disabled, draft, onDraft }: Props) {
   const [checkError, setCheckError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState(() => Boolean(draft && draft.sessionScope === sessionScope));
-  const submitted = useRef<{ draft: SignInEmailDraft; reviewed: SignInEmailStatus } | null>(null);
+  const focus = useInlineFocus<'change-email'>();
+  const submitted = useRef<{ draft: SignInEmailDraft; reviewed: SignInEmailStatus; origin: Element | null } | null>(null);
   const scopedDraft = draft?.sessionScope === sessionScope ? draft : undefined;
   const email = scopedDraft?.value ?? '';
   const validation = email.trim() ? validateAuthEmail(email) : undefined;
@@ -76,16 +78,18 @@ function ChangeEmail({ disabled, draft, onDraft }: Props) {
       const attempt = submitted.current;
       if (!attempt) return;
       const next = await requestSignInEmailChange(attempt.draft.value, attempt.reviewed);
+      focus.request('change-email', attempt.origin);
       setStatus(next);
       setEditing(false);
       onDraft(undefined, attempt.draft);
     },
     onSettled: () => { submitted.current = null; },
   });
+  const changeUnavailable = disabled || checking || !status || request.isPending;
 
   function send() {
     if (disabled || checking || submitted.current || !status || !scopedDraft || validateAuthEmail(email)) return;
-    submitted.current = { draft: scopedDraft, reviewed: status };
+    submitted.current = { draft: scopedDraft, reviewed: status, origin: focus.captureOrigin() };
     request.mutate();
   }
 
@@ -119,6 +123,7 @@ function ChangeEmail({ disabled, draft, onDraft }: Props) {
         {editing ? <>
           <Button label={email ? 'Discard address' : 'Cancel'} variant="ghost" disabled={disabled || request.isPending} onPress={() => {
             if (submitted.current) return;
+            focus.request('change-email');
             setEditing(false);
             if (scopedDraft) onDraft(undefined, scopedDraft);
             request.reset();
@@ -126,8 +131,9 @@ function ChangeEmail({ disabled, draft, onDraft }: Props) {
           <Button label="Send confirmation emails" loading={request.isPending}
             disabled={disabled || checking || !status || !email.trim() || Boolean(validation)} onPress={send} />
         </> : (
-          <Button label={status?.pendingEmail ? 'Request another change' : 'Change sign-in email'} variant="secondary"
-            disabled={disabled || checking || !status} onPress={() => { request.reset(); setEditing(true); }} />
+          <Button ref={changeUnavailable ? undefined : focus.target('change-email')}
+            label={status?.pendingEmail ? 'Request another change' : 'Change sign-in email'} variant="secondary"
+            disabled={changeUnavailable} onPress={() => { request.reset(); setEditing(true); }} />
         )}
         <Button label="Check email status" variant="ghost" loading={checking} disabled={disabled || checking || request.isPending}
           onPress={() => { request.reset(); setRevision((current) => current + 1); }} />
