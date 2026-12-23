@@ -1,6 +1,6 @@
 export type HomeShortcut = 'add-transaction' | 'activity' | 'bills';
 type Workspace = object;
-type ShortcutIntent = { action: HomeShortcut; userId: string | null; workspace: Workspace | null; expiresAt: number };
+type ShortcutIntent = { id: number; action: HomeShortcut; userId: string | null; workspace: Workspace | null; expiresAt: number };
 
 const shortcutUrl = /^mintea:\/\/\/?quick-action\/(add-transaction|activity|bills)(?:\?event=([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}))?$/i;
 const lifetime = 5 * 60_000;
@@ -19,12 +19,14 @@ export function isCachedLauncherAction(url: string): boolean {
 /** Only action IDs enter the app. No route parameters or financial data are accepted. */
 export function createHomeShortcutInbox(now = Date.now) {
   let userId: string | null = null;
+  let sessionScope: object | null = null;
   let workspace: Workspace | null = null;
   let intent: ShortcutIntent | null = null;
   const listeners = new Set<() => void>();
   const seenEvents = new Set<string>();
   let receivedAction = false;
   let signingOut = 0;
+  let lastIntentId = 0;
 
   function update(next: ShortcutIntent | null) {
     if (intent === next) return;
@@ -48,28 +50,32 @@ export function createHomeShortcutInbox(now = Date.now) {
       // Remember a delivered nonce even during sign-out so the native cache
       // cannot replay that tap into the next session.
       if (signingOut > 0) return;
-      update({ action: match[1].toLowerCase() as HomeShortcut, userId, workspace, expiresAt: now() + lifetime });
+      update({ id: ++lastIntentId, action: match[1].toLowerCase() as HomeShortcut, userId, workspace, expiresAt: now() + lifetime });
     },
     async duringSignOut(endSession: () => Promise<void>) {
       const departingUser = userId;
+      const departingScope = sessionScope;
       signingOut++;
       update(null);
       try {
         await endSession();
-        if (userId === departingUser) {
+        if (userId === departingUser && sessionScope === departingScope) {
           userId = null;
+          sessionScope = null;
           workspace = null;
         }
       } finally {
         signingOut--;
       }
     },
-    setAccess(nextUser: string | null, verifiedWorkspace: Workspace | null) {
-      if (userId !== nextUser) workspace = null;
+    setAccess(nextUser: string | null, verifiedWorkspace: Workspace | null, nextScope: object | null = null) {
+      const sessionChanged = userId !== nextUser || sessionScope !== nextScope;
+      if (sessionChanged) workspace = null;
       userId = nextUser;
+      sessionScope = nextScope;
       if (nextUser && verifiedWorkspace) workspace = verifiedWorkspace;
       if (!intent) return;
-      if (intent.expiresAt <= now() || (intent.userId && intent.userId !== userId) ||
+      if (intent.expiresAt <= now() || (intent.userId && sessionChanged) ||
           (intent.workspace && workspace && intent.workspace !== workspace)) {
         update(null);
       } else if (userId && (intent.userId !== userId || intent.workspace !== workspace)) {
@@ -85,6 +91,9 @@ export function createHomeShortcutInbox(now = Date.now) {
     expire(current: ShortcutIntent) {
       if (current === intent && current.expiresAt <= now()) update(null);
     },
+    abandon(id: number) {
+      if (intent?.id === id) update(null);
+    },
     getSnapshot: () => intent,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -94,6 +103,12 @@ export function createHomeShortcutInbox(now = Date.now) {
 }
 
 export const homeShortcutInbox = createHomeShortcutInbox();
+
+export const homeShortcutSignInTitle: Record<HomeShortcut, string> = {
+  'add-transaction': 'Sign in to add a transaction',
+  activity: 'Sign in to open Activity',
+  bills: 'Sign in to open Bills',
+};
 
 export function homeShortcutDestination(action: HomeShortcut) {
   switch (action) {

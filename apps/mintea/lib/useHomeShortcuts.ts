@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState, BackHandler, Keyboard, Platform } from 'react-native';
 import { useNavigationContainerRef, usePathname, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { getLinkingURL } from 'expo-linking';
 
@@ -12,8 +12,17 @@ import { nativeTabHandoff } from './nativeTabIntent';
 
 const store = homeShortcutInbox;
 
+function appStack(root: ReturnType<typeof useRootNavigationState> | undefined) {
+  const route = root?.routes[root.index];
+  return route?.name === '__root' ? route.state : root;
+}
+
+function focusedScreen(stack: ReturnType<typeof appStack>) {
+  return stack?.routes[stack.index ?? stack.routes.length - 1];
+}
+
 export function useHomeShortcuts() {
-  const { session, isLoading, isRecoveringPassword, mfaStatus, retainingSession, queryViewer } = useAuth();
+  const { session, sessionScope, isLoading, isRecoveringPassword, mfaStatus, retainingSession, queryViewer } = useAuth();
   const router = useRouter();
   const navigation = useRootNavigationState();
   const navigationRef = useNavigationContainerRef();
@@ -24,7 +33,8 @@ export function useHomeShortcuts() {
   const intent = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const handoff = useSyncExternalStore(nativeTabHandoff.subscribe, nativeTabHandoff.getSnapshot);
   const [appState, setAppState] = useState(AppState.currentState);
-  const prompted = useRef<typeof intent>(null);
+  const prompted = useRef<number>(null);
+  const shortcutAuth = useRef<{ routeKey: string; intentId: number }>(null);
   const userId = session?.user.id ?? null;
   const monitor = access?.monitor;
   const revision = access?.revision;
@@ -34,6 +44,8 @@ export function useHomeShortcuts() {
   const verifiedWorkspace = userId && queryViewer === userId && access?.managed && access.status === 'ready' ? workspace : null;
   const accountFlow = segments[0] === '(auth)' || isRecoveringPassword ||
     pathname === '/family/accept' || pathname.startsWith('/security/');
+  const stack = appStack(navigation);
+  const focusedRoute = focusedScreen(stack);
 
   useEffect(() => {
     function activate(state: typeof AppState.currentState) {
@@ -52,8 +64,41 @@ export function useHomeShortcuts() {
 
   useLayoutEffect(() => {
     // While the initial session is unknown, a pending action remains unbound.
-    if (!isLoading || userId) store.setAccess(userId, verifiedWorkspace);
-  }, [isLoading, userId, verifiedWorkspace]);
+    if (!isLoading || userId) store.setAccess(userId, verifiedWorkspace, userId ? sessionScope : null);
+  }, [isLoading, userId, sessionScope, verifiedWorkspace]);
+
+  useLayoutEffect(() => {
+    if (Platform.OS === 'web' || !stack?.key) return;
+    if (!intent || intent.userId || userId) {
+      shortcutAuth.current = null;
+      return;
+    }
+    if (focusedRoute?.name === '(auth)' && focusedRoute.key) {
+      shortcutAuth.current = { routeKey: focusedRoute.key, intentId: intent.id };
+      prompted.current = intent.id;
+      return;
+    }
+    const previous = shortcutAuth.current;
+    // Auth subroutes and resource screens pushed above auth leave its stack
+    // in place. An unsigned exit removes that stack from the root navigator.
+    if (!previous || accountFlow || stack.routes.some(({ key }) => key === previous.routeKey)) return;
+    shortcutAuth.current = null;
+    store.abandon(previous.intentId);
+  }, [accountFlow, focusedRoute, intent, stack, userId]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || focusedRoute?.name !== '(auth)' || !focusedRoute.key || !intent || intent.userId || userId) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      // With no screen to go back to, Android can leave the app without
+      // updating the navigator. Let Android handle that Back as usual.
+      if (navigationRef.isReady() && !navigationRef.canGoBack() && !Keyboard.isVisible()) {
+        const active = focusedScreen(appStack(navigationRef.getRootState()));
+        if (active?.key === focusedRoute.key) store.abandon(intent.id);
+      }
+      return false;
+    });
+    return () => back.remove();
+  }, [focusedRoute, intent, navigationRef, userId]);
 
   useEffect(() => {
     if (!intent) return;
@@ -77,8 +122,8 @@ export function useHomeShortcuts() {
       mayOpen: Boolean(userId && queryViewer === userId && mfaStatus === 'ready' &&
         currentLock && !deviceLockCoversSession(currentLock, userId) && pathname !== '/'),
     });
-    if (step === 'sign-in' && prompted.current !== intent && Date.now() < intent.expiresAt) {
-      prompted.current = intent;
+    if (step === 'sign-in' && prompted.current !== intent.id && Date.now() < intent.expiresAt) {
+      prompted.current = intent.id;
       router.navigate('/(auth)/sign-in');
     } else if (step === 'open' && userId && currentWorkspace) {
       const action = store.take(intent, userId, currentWorkspace);

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { Platform, Pressable, Text, TextInput, View } from 'react-native';
-import { isAuthenticatorCode, listAuthenticators, verifyAuthenticator } from '@mintea/core';
+import type { Session } from '@supabase/supabase-js';
+import { isAuthenticatorCode } from '@mintea/core';
 
 import { AuthButton, AuthFrame, AuthNotice, AuthResourceLink, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
 import { FinishSignIn } from '../../components/auth/FinishSignIn';
@@ -10,8 +11,8 @@ import { Field, Loading } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { FAMILY_SWITCH_RESUME, authenticatorCodeInput, familyInviteDestination, familyInviteFromFragment, familySwitchDestination, normalizeInviteToken } from '../../lib/authFlow';
 
-type Authenticator = Awaited<ReturnType<typeof listAuthenticators>>[number];
-type VerificationAction = RefObject<'verify' | 'cancel' | null>;
+type Authenticator = NonNullable<Session['user']['factors']>[number];
+type VerificationAction = RefObject<AbortController | 'cancel' | null>;
 type Cancellation = { action: VerificationAction; cancelling: boolean; onCancelChange: (busy: boolean) => void };
 
 export default function VerifyMfaRoute() {
@@ -40,7 +41,7 @@ function VerificationSession() {
         <Loading />
         <AuthenticatorHelp disabled={cancelling} />
         {!isLoading && session ? (
-          <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} disabled={false} {...cancellation} />
+          <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} {...cancellation} />
         ) : null}
       </AuthFrame>
     );
@@ -57,7 +58,7 @@ function VerificationSession() {
         description="Mintea could not confirm whether this session needs a second step.">
         <AuthButton label="Try again" disabled={cancelling} onPress={() => { if (!action.current) recheckMfa(); }} />
         <AuthenticatorHelp disabled={cancelling} />
-        <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} disabled={false} {...cancellation} />
+        <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} {...cancellation} />
       </AuthFrame>
     );
   }
@@ -78,10 +79,9 @@ function AuthenticatorHelp({ disabled }: { disabled?: boolean }) {
   );
 }
 
-function CancelVerification({ invite, reviewFamily, disabled, action, cancelling, onCancelChange }: Cancellation & {
+function CancelVerification({ invite, reviewFamily, action, cancelling, onCancelChange }: Cancellation & {
   invite: string | null;
   reviewFamily: boolean;
-  disabled: boolean;
 }) {
   const { signOut, resumeInvite, familySwitch, switchFamilyAccount } = useAuth();
   const focused = useIsFocused();
@@ -95,8 +95,10 @@ function CancelVerification({ invite, reviewFamily, disabled, action, cancelling
   const [error, setError] = useState<string | null>(null);
 
   async function cancel() {
-    if (!focused || disabled || action.current) return;
+    if (!focused || action.current === 'cancel') return;
+    const pendingCheck = action.current;
     action.current = 'cancel';
+    pendingCheck?.abort();
     onCancelChange(true);
     setError(null);
     try {
@@ -122,13 +124,13 @@ function CancelVerification({ invite, reviewFamily, disabled, action, cancelling
     <View className="gap-2">
       {error ? <AuthNotice error>{error}</AuthNotice> : null}
       <AuthTextButton label={cancelling ? 'Signing out…' : 'Cancel and sign out'}
-        disabled={disabled || cancelling} onPress={() => { void cancel(); }} />
+        disabled={cancelling} onPress={() => { void cancel(); }} />
     </View>
   );
 }
 
 function AuthenticatorChallenge({ invite, reviewFamily, ...cancellation }: Cancellation & { invite: string | null; reviewFamily: boolean }) {
-  const { client, recheckMfa } = useAuth();
+  const { listSignInAuthenticators, verifySignInAuthenticator, recheckMfa } = useAuth();
   const focused = useIsFocused();
   const [factors, setFactors] = useState<Authenticator[] | null>(null);
   const [selection, setSelection] = useState<string | null>(null);
@@ -140,20 +142,28 @@ function AuthenticatorChallenge({ invite, reviewFamily, ...cancellation }: Cance
   const { action, cancelling } = cancellation;
   const input = useRef<TextInput>(null);
   const disabled = busy || cancelling;
-  useClearOnLeave(() => { setCode(''); setError(null); });
+  useClearOnLeave(() => {
+    if (action.current && action.current !== 'cancel') {
+      action.current.abort();
+      action.current = null;
+    }
+    setBusy(false);
+    setCode('');
+    setError(null);
+  });
 
   useEffect(() => {
-    if (!focused) return;
-    let active = true;
+    if (!focused || cancelling) return;
+    const request = new AbortController();
     setLoadError(false);
     setFactors(null);
-    void listAuthenticators(client).then((items) => {
-      if (active) setFactors(items.filter((factor) => factor.status === 'verified'));
+    void listSignInAuthenticators(request.signal).then((items) => {
+      if (!request.signal.aborted) setFactors(items);
     }).catch(() => {
-      if (active) setLoadError(true);
+      if (!request.signal.aborted) setLoadError(true);
     });
-    return () => { active = false; };
-  }, [attempt, client, focused]);
+    return () => request.abort();
+  }, [attempt, cancelling, focused, listSignInAuthenticators]);
 
   const chosen = factors?.find((factor) => factor.id === selection) ?? factors?.[0];
 
@@ -170,18 +180,23 @@ function AuthenticatorChallenge({ invite, reviewFamily, ...cancellation }: Cance
       input.current?.focus();
       return;
     }
-    action.current = 'verify';
+    const request = new AbortController();
+    action.current = request;
     setBusy(true);
     setError(null);
     dismissNativeAuthKeyboard();
     try {
-      await verifyAuthenticator(client, chosen.id, code);
+      await verifySignInAuthenticator(chosen.id, code, request.signal);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not verify the code. Try again.');
+      if (action.current === request) {
+        setError(caught instanceof Error ? caught.message : 'Could not verify the code. Try again.');
+      }
     } finally {
-      setCode('');
-      action.current = null;
-      setBusy(false);
+      if (action.current === request) {
+        setCode('');
+        action.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -229,7 +244,15 @@ function AuthenticatorChallenge({ invite, reviewFamily, ...cancellation }: Cance
         </>
       )}
       <AuthenticatorHelp disabled={disabled} />
-      <CancelVerification invite={invite} reviewFamily={reviewFamily} disabled={busy} {...cancellation} />
+      <CancelVerification invite={invite} reviewFamily={reviewFamily} {...cancellation}
+        onCancelChange={(leaving) => {
+          if (leaving) {
+            setCode('');
+            setBusy(false);
+            setError(null);
+          }
+          cancellation.onCancelChange(leaving);
+        }} />
     </AuthFrame>
   );
 }

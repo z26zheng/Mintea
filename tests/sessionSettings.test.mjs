@@ -103,11 +103,21 @@ function setup(platform = 'web') {
         } };
       },
     },
-    '../../lib/useInlineFocus': { useInlineFocus: () => ({
-      request: (key) => { screen.requestedFocus = key; },
-      target: (key) => () => { if (screen.requestedFocus === key) screen.resultFocus = key; },
-      cancel: () => { screen.requestedFocus = null; },
-    }) },
+    '../../lib/useInlineFocus': { useInlineFocus: () => {
+      const [intent] = useState({ key: null });
+      return {
+        request: (key) => { intent.key = screen.requestedFocus = key; },
+        target: (key) => (node) => {
+          if (!node || intent.key !== key) return;
+          screen.resultFocus = key;
+          intent.key = screen.requestedFocus = null;
+        },
+        cancel: () => {
+          if (intent.key === screen.requestedFocus) screen.requestedFocus = null;
+          intent.key = null;
+        },
+      };
+    } },
     '../../lib/authFlow': { validateAuthEmail },
     '../../lib/deviceLock': { useDeviceLock: () => platform === 'web' ? null : screen.deviceLock ?? null },
     '../../lib/deviceLockState': { canLockDeviceNow },
@@ -117,6 +127,7 @@ function setup(platform = 'web') {
       if (screen.failReset) throw new Error('Private provider response');
     }, signOut: async () => {
       events.push('exit');
+      await screen.signOutWait;
       if (screen.offline) throw new Error('private details');
       authTask.setUser(null);
     }, signOutOtherSessions: async () => {
@@ -698,12 +709,15 @@ test('Profile and Access share the same single-submit exit with safe retry and t
       assert.deepEqual(ui.events, ['exit']);
       ui.render({ access });
       assert.equal(ui.buttons.get('Cancel').disabled, true);
+      assert.equal(ui.buttons.get(name).ref, undefined);
       await ui.settled();
       const failed = ui.render({ access });
       assert.match(failed, /Couldn’t sign out/);
       assert.doesNotMatch(failed, /private details/);
       assert.equal(ui.authTask.signInStatus(), null);
       assert.deepEqual(ui.events, ['exit']);
+      ui.buttons.get(name).ref({});
+      assert.equal(ui.screen.resultFocus, 'retry');
       ui.screen.offline = false;
       ui.press(name);
       await ui.settled();
@@ -711,6 +725,27 @@ test('Profile and Access share the same single-submit exit with safe retry and t
       assert.equal(ui.authTask.signInStatus(), status);
     }
   }
+});
+
+test('a late current-session sign-out error cannot take focus on a different screen', async () => {
+  const ui = setup();
+  const deferred = Promise.withResolvers();
+  ui.screen.signOutWait = deferred.promise;
+  ui.screen.offline = true;
+  ui.render();
+  ui.press('Sign out');
+  ui.render();
+  ui.press('Sign out');
+  assert.equal(ui.screen.requestedFocus, 'retry');
+
+  ui.screen.focused = false;
+  ui.render();
+  assert.equal(ui.screen.requestedFocus, null);
+  deferred.resolve();
+  await ui.settled();
+  ui.render();
+  assert.equal(ui.buttons.get('Sign out').ref, undefined);
+  assert.equal(ui.screen.resultFocus, undefined);
 });
 
 

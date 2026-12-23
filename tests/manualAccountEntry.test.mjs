@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { setImmediate as flushReceiptReads } from 'node:timers/promises';
 import ts from 'typescript';
 import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountContribution, manualActivityAccounts, parseManualAccountAmount, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit } from '../packages/core/src/domain/manualAccounts.ts';
 
 import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
+import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import { verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
 
@@ -77,17 +79,17 @@ test('manual balances reject ambiguous grouping and preserve decimal-keyboard ce
   });
 });
 
-function load(file, modules) {
+function load(file, modules, environment = {}) {
   const source = readFileSync(new URL(`../apps/mintea/${file}`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     fileName: file, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', outputText)((id) => modules[id], exports);
+  new Function('require', 'exports', ...Object.keys(environment), outputText)((id) => modules[id], exports, ...Object.values(environment));
   return exports;
 }
 
-function accountEntry(platform, { transferSetup, recordActivity, invalidateQueries, destinationCurrency } = {}) {
+function accountEntry(platform, { transferSetup, recordActivity, invalidateQueries, destinationCurrency, width = 1280 } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -106,7 +108,24 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
   const options = [];
   const slots = [];
   const effects = [];
+  const effectSlots = new Map();
   const focus = [];
+  const frames = new Map();
+  const controls = new Map();
+  let frameId = 0;
+  class Control {
+    constructor(name) { this.name = name; }
+    ownerDocument = doc;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus() { doc.activeElement = this; focus.push(this.name); }
+    scrollIntoView() {}
+  }
+  const doc = { body: {}, visibilityState: 'visible', querySelectorAll: () => [],
+    defaultView: { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) } };
+  doc.activeElement = doc.body;
+  const followUp = {};
   let draftExit;
   let mutation;
   let pending = false;
@@ -119,6 +138,15 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
   const transferConfirmations = [];
   const noop = () => {};
   const hosts = new Proxy({}, { get: (_, name) => name });
+  function useEffect(effect, deps) {
+    const index = slot++;
+    const previous = effectSlots.get(index);
+    if (deps && previous?.deps?.length === deps.length && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
+    effects.push(() => {
+      previous?.cleanup?.();
+      effectSlots.set(index, { deps, cleanup: effect() });
+    });
+  }
   const client = { from(table) {
     const read = { table, filters: [] };
     receiptReads.push(read);
@@ -138,15 +166,15 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
         return [slots[index], (next) => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }];
       },
       useRef(initial) { return slots[slot++] ??= { current: initial }; },
-      useEffect: (effect) => effects.push(effect),
+      useEffect, useLayoutEffect: useEffect, useSyncExternalStore: (_, read) => read(),
     },
     'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
     'react-native': {
       AccessibilityInfo: { sendAccessibilityEvent: (target) => focus.push(target.name) }, Keyboard: { dismiss: noop }, Platform: { OS: platform },
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
-      useWindowDimensions: () => ({ fontScale: 1 }),
+      useWindowDimensions: () => ({ width, fontScale: 1 }),
     },
-    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup, recordActivity }) },
+    'expo-router': { Link: 'Link', useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup, recordActivity }) },
     '../../lib/routeModal': {
       useReplaceRouteModal: () => (route) => routes.push(route),
       useRememberCreatedAccountFocus: () => (receipt) => creations.push(receipt),
@@ -158,7 +186,12 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
       useQuery: (query) => {
         const key = query.queryKey[0];
         options.push(query);
-        return { ...(key === 'profile' ? profile : key === 'accounts' ? accounts : defaultCurrency), refetch: () => retries.push(key) };
+        const result = key === 'profile' ? profile : key === 'accounts' ? accounts : defaultCurrency;
+        return { ...result, async refetch() {
+          retries.push(key);
+          await followUp[key]?.();
+          return { ...result };
+        } };
       },
       useMutation: (callbacks) => {
         mutation = callbacks;
@@ -186,6 +219,7 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
     } }),
     },
     '../../lib/accountAccess': { verifiedOutcomeAccount },
+    '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'viewer' } }, sessionScope }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/choiceKeyboard': {},
@@ -193,7 +227,8 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
     '../../lib/manualAccountEntry': { accountTypeColumns, normalizeOpeningBalance },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useDismiss': { useDismiss: () => () => { dismissed++; } },
-  });
+  }, { document: doc, requestAnimationFrame: (callback) => { frames.set(++frameId, callback); return frameId; },
+    cancelAnimationFrame: (id) => frames.delete(id) });
   function render() {
     slot = 0;
     options.length = 0;
@@ -203,6 +238,12 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
       if (!node?.props) return;
       if (typeof node.type === 'function') return visit(node.type(node.props));
       if (node.props.selectedRef) node.props.selectedRef.current = { name: 'visibility', focus: () => focus.push('visibility') };
+      const target = node.props.titleRef ? node.props.title : node.props.ref && ['Record activity', 'Retry account verification'].includes(node.props.label)
+        ? node.props.label : undefined;
+      if (target) {
+        if (!controls.has(target)) controls.set(target, new Control(target));
+        (node.props.titleRef ?? node.props.ref).current = controls.get(target);
+      }
       nodes.push(node);
       visit(node.props.children);
     }
@@ -213,6 +254,8 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
   }
   return {
     access, accounts, routes, creations, defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads, transferConfirmations,
+    followUp, controls, doc,
+    paint() { for (const [id, callback] of [...frames]) { frames.delete(id); callback(); } },
     changeSession() { sessionScope = {}; },
     disconnect() { online = false; },
     receipt(result) { receipt = result; },
@@ -304,6 +347,123 @@ test('a profile refresh keeps the receipt and actions in place while withholding
   assert.equal(restored('SaveSummary').title, 'Checking');
   assert.equal(restored('SaveSummary').amount, '$0.00');
   assert.equal(restored('Record activity').disabled, false);
+});
+
+test('a delayed post-save read failure offers a read-only retry and focuses Record activity after verification', async () => {
+  for (const [platform, width, failedRead] of [['web', 390, 'accounts'], ['android', 360, 'profile'], ['ios', 1280, 'accounts']]) {
+    const entry = accountEntry(platform, { recordActivity: '1', width });
+    completeAccountSetup(entry);
+    entry.accounts.data = [createdAccount];
+    entry.accounts.isFetching = true;
+    assert.equal(entry.render()('Record activity').disabled, true);
+    assert.equal(entry.render()('SaveSummary').amount, undefined);
+
+    entry.accounts.isFetching = false;
+    Object.assign(entry[failedRead], { isSuccess: false, isError: true });
+    const failure = entry.render();
+    assert.equal(failure('ModalHeader').title, 'Account added');
+    assert.equal(failure('SaveSummary'), undefined);
+    assert.equal(failure('Record activity'), undefined);
+    assert.ok(failure('We couldn’t verify the saved account for recording activity.'));
+    assert.equal(failure('Link').href, '/(tabs)/transactions');
+    const open = failure(width < 1060 ? 'Open Activity' : 'Open Transactions');
+    assert.equal(open.accessibilityRole, 'link');
+    assert.match(open.className, /min-h-11.*focus-visible:ring/);
+    assert.equal(failure('Done').disabled, false);
+
+    const freshProfile = Promise.withResolvers();
+    const freshAccounts = Promise.withResolvers();
+    entry.followUp.profile = () => freshProfile.promise;
+    entry.followUp.accounts = () => freshAccounts.promise;
+    entry.doc.activeElement = entry.controls.get('Retry account verification');
+    failure('Retry account verification').onPress();
+    failure('Retry account verification').onPress();
+    assert.deepEqual(entry.retries, ['profile']);
+    assert.equal(entry.render()('Retry account verification').loading, true);
+
+    Object.assign(entry.profile, { isError: false, isSuccess: true });
+    freshProfile.resolve();
+    await flushReceiptReads();
+    assert.deepEqual(entry.retries, ['profile', 'accounts']);
+    assert.equal(entry.render()('SaveSummary').title, 'Checking account…');
+    assert.equal(entry.render()('SaveSummary').amount, undefined);
+    Object.assign(entry.accounts, { isError: false, isSuccess: true });
+    freshAccounts.resolve();
+    await flushReceiptReads();
+    const confirmed = entry.render();
+    entry.paint();
+    assert.equal(confirmed('SaveSummary').title, 'Checking');
+    assert.equal(confirmed('Record activity').disabled, false);
+    assert.equal(confirmed('Retry account verification'), undefined);
+    assert.equal(entry.focus.at(-1), 'Record activity');
+    assert.equal(entry.writes.length, 1);
+    assert.deepEqual(entry.receiptReads, []);
+    confirmed('Record activity').onPress();
+    assert.deepEqual(entry.routes, [{ pathname: '/transaction/new', params: { accountId: 'created' } }]);
+  }
+});
+
+test('the fallback Activity link consumes this receipt and carries no account identity', () => {
+  const entry = accountEntry('web', { recordActivity: '1', width: 900 });
+  completeAccountSetup(entry);
+  Object.assign(entry.profile, { data: undefined, isSuccess: false, isError: true });
+  const screen = entry.render();
+  const link = screen('Link');
+  assert.ok(screen('Open Activity'));
+  assert.equal(link.href, '/(tabs)/transactions');
+  assert.equal(link.dismissTo, true);
+  let prevented = 0;
+  const event = { preventDefault: () => { prevented++; } };
+  link.onPress(event);
+  assert.equal(prevented, 0);
+  link.onPress(event);
+  assert.equal(prevented, 1);
+  screen('Done').onPress();
+  assert.equal(entry.dismissed, 0);
+});
+
+test('a delayed verification cannot continue after losing online access, household identity or account scope', async () => {
+  for (const change of [
+    (entry) => entry.disconnect(),
+    (entry) => entry.changeSession(),
+    (entry) => { entry.profile.data = { id: 'viewer', household_id: 'other-home' }; },
+    (entry) => { entry.access.status = 'unavailable'; },
+  ]) {
+    const entry = accountEntry('web', { recordActivity: '1' });
+    completeAccountSetup(entry);
+    Object.assign(entry.accounts, { data: [createdAccount], isSuccess: false, isError: true });
+    const failed = entry.render();
+    const profile = Promise.withResolvers();
+    entry.followUp.profile = () => profile.promise;
+    failed('Retry account verification').onPress();
+    change(entry);
+    entry.render();
+    profile.resolve();
+    await flushReceiptReads();
+    assert.deepEqual(entry.retries, ['profile']);
+    const current = entry.render();
+    assert.equal(current('SaveSummary'), undefined);
+    assert.equal(current('Record activity'), undefined);
+    assert.equal(current('Link'), undefined);
+    let prevented = false;
+    failed('Link').onPress({ preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(entry.writes.length, 1);
+  }
+});
+
+test('a verified account receipt hides its balance and blocks a stale recording action as soon as the device is offline', () => {
+  const entry = accountEntry('web', { recordActivity: '1', width: 390 });
+  completeAccountSetup(entry);
+  entry.accounts.data = [createdAccount];
+  const record = entry.render()('Record activity');
+  entry.disconnect();
+  record.onPress();
+  const offline = entry.render();
+  assert.deepEqual(entry.routes, []);
+  assert.equal(offline('SaveSummary'), undefined);
+  assert.equal(offline('Retry account verification'), undefined);
+  assert.ok(offline('Reconnect to verify this account and record activity.'));
 });
 
 test('an opening balance confirmation uses the verified signed debt and audience', () => {

@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { createElement, useId } from 'react';
+import { cloneElement, createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
+import * as homeShortcuts from '../apps/mintea/lib/homeShortcuts.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
@@ -25,7 +26,8 @@ const empty = () => null;
 class AuthActionError extends Error {}
 
 function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
-  fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty } = {}) {
+  fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty,
+  shortcutInbox = homeShortcuts.createHomeShortcutInbox() } = {}) {
   const actions = new Map();
   const fields = new Map();
   const calls = [];
@@ -79,13 +81,14 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       },
       useCallback: (callback) => callback, useMemo: (callback) => callback(),
       useEffect: trackEffect, useLayoutEffect: trackEffect, useId,
+      useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     },
     'expo-router': {
       useFocusEffect: (effect) => { onRouteFocus.push(effect); }, useLocalSearchParams: () => params,
       useRoute: () => ({ params }),
-      Link: ({ href, dismissTo, asChild, children }) => {
+      Link: ({ href, dismissTo, asChild, children, onPress }) => {
         links.push({ href, dismissTo, asChild });
-        return children;
+        return onPress ? cloneElement(children, { onPress }) : children;
       },
       Redirect: ({ href }) => { calls.push(['redirect', href]); return null; },
       useRouter: () => ({ canGoBack: () => canGoBack, back: () => calls.push(['back']), push: (href) => calls.push(['push', href]),
@@ -147,6 +150,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       providers: platform === 'web' ? ['google'] : [], authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth,
     }) },
     '../../lib/authFlow': authFlow,
+    '../../lib/homeShortcuts': { ...homeShortcuts, homeShortcutInbox: shortcutInbox },
     '../../lib/webSignInRecovery': webRecovery,
     '../../components/auth/AuthFrame': {
       AuthFrame: pass, AuthButton: button, AuthTextButton: button, AuthDivider: empty, AuthNotice: pass,
@@ -201,6 +205,14 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       'components/auth/FinishSignIn', 'components/auth/RequestConfirmationLink', 'components/auth/useEmailCooldown']) {
       module[`../../../${name}`] = module[`../../${name}`];
     }
+  }
+  if (path === 'app/index.tsx') {
+    for (const name of ['lib/auth', 'components/ui', 'components/auth/FinishSignIn']) {
+      module[`../${name}`] = module[`../../${name}`];
+    }
+    module['../lib/supabase'] = { isSupabaseConfigured: configured };
+    module['../components/SetupScreen'] = { SetupScreen: empty };
+    module['../components/landing/LandingPage'] = { LandingPage: () => 'Welcome to Mintea' };
   }
   if (path === 'components/landing/LandingPage.tsx' || path === 'components/sample/NativeSampleHousehold.tsx') {
     const card = load('components/sample/SampleBalanceCard.tsx', { ...module, '../landing/sampleGraph': graph });
@@ -494,6 +506,25 @@ test('native sign-in and signup offer an accessible link back to welcome', () =>
   }
 });
 
+test('native Home returns to welcome after sign-in opened for a protected link', () => {
+  for (const platform of ['ios', 'android']) {
+    const authTask = authFlow.createAuthTask();
+    authTask.receiveNative('mintea://bills', true);
+    const options = { platform, auth: { authTask } };
+    const welcome = view('app/index.tsx', options);
+    welcome.render();
+    assert.deepEqual(welcome.calls, [['redirect', { pathname: '/(auth)/sign-in' }]]);
+    const signIn = view('app/(auth)/sign-in.tsx', options);
+    signIn.render();
+    assert.equal(authTask.peek(), '/bills');
+    assert.ok(signIn.links.some(({ href, dismissTo }) => href === '/' && dismissTo));
+    signIn.actions.get('Home').onPress?.();
+    assert.match(welcome.render(), /Welcome to Mintea/);
+    assert.deepEqual(welcome.calls, [['redirect', { pathname: '/(auth)/sign-in' }]]);
+    assert.equal(authTask.peek(), null);
+  }
+});
+
 test('iOS reads the account-switch and local logout notice with the sign-in heading only', () => {
   const notice = 'You’re signed out of Mintea on this device.';
   for (const status of ['switch-account', 'signed-out']) {
@@ -735,6 +766,37 @@ test('native Home is disabled while submitting signup and returns on email confi
   assert.match(screen.render(), /Home.*Check your inbox/);
   assert.equal(screen.actions.get('Home').accessibilityState.disabled, false);
   assertAuthResources(screen);
+});
+
+test('native shortcut sign-in names the action and Home cancels exactly that tap', () => {
+  for (const [platform, action, title] of [
+    ['ios', 'add-transaction', 'Sign in to add a transaction'],
+    ['android', 'activity', 'Sign in to open Activity'],
+    ['ios', 'bills', 'Sign in to open Bills'],
+  ]) {
+    const shortcutInbox = homeShortcuts.createHomeShortcutInbox();
+    shortcutInbox.receive(`mintea://quick-action/${action}`);
+    const screen = view('app/(auth)/sign-in.tsx', { platform, shortcutInbox });
+    screen.render();
+    assert.equal(screen.headingLabels[0], title);
+    assert.ok(screen.links.some(({ href, dismissTo }) => href === '/' && dismissTo));
+    screen.focusCurrentRoute();
+    screen.blurCurrentRoute();
+    assert.equal(shortcutInbox.getSnapshot().action, action);
+    const earlierHome = screen.actions.get('Home').onPress;
+
+    shortcutInbox.receive('mintea://quick-action/activity');
+    earlierHome();
+    assert.equal(shortcutInbox.getSnapshot().action, 'activity');
+    screen.render();
+    screen.actions.get('Resend confirmation').onPress();
+    screen.render();
+    screen.actions.get('Home').onPress();
+    assert.equal(shortcutInbox.getSnapshot(), null);
+    screen.actions.get('Back to sign in').onPress();
+    screen.render();
+    assert.equal(screen.headingLabels[0], 'Sign in to Mintea');
+  }
 });
 
 test('fresh signed-out readers can resend a missing confirmation on web, Android and iOS', async () => {

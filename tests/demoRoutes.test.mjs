@@ -673,7 +673,7 @@ test('native authenticator enrollment owns its device lock inside saved sign-in 
   }
 });
 
-test('saved sign-in recovery covers private routes and supports forgetting during a network retry', async () => {
+test('saved sign-in recovery covers private routes but keeps public Help available', () => {
   const { layout, SavedSignInBoundary: RouteBoundary } = loadRoot('web', {});
   const screen = createElement('p', null, 'Private balance');
   for (const name of ['index', '(auth)', '(tabs)', 'family/accept', 'security/mfa', 'security/delete-account']) {
@@ -682,34 +682,197 @@ test('saved sign-in recovery covers private routes and supports forgetting durin
   for (const name of ['help', 'privacy', 'preview', 'delete-account']) {
     assert.equal(findElement(layout({ children: screen, route: { name } }), RouteBoundary), undefined, name);
   }
-  const pending = Promise.withResolvers();
-  const calls = [];
+});
+
+function savedSignInScreen(platform, initial) {
   const buttons = new Map();
-  let restore = {
-    canForget: true,
-    retry: () => { calls.push('retry'); return pending.promise; },
-    forget: async () => { calls.push('forget'); },
+  const slots = [];
+  const effects = new Map();
+  let cursor, nextEffects, help;
+  let restore = initial;
+  let focused = true;
+  let keydown, hardwareBack;
+  function useState(initialState) {
+    const slot = cursor++;
+    if (!(slot in slots)) slots[slot] = initialState;
+    return [slots[slot], (value) => { slots[slot] = value; }];
+  }
+  function useCallback(callback, deps) {
+    const slot = cursor++;
+    const prior = slots[slot];
+    if (prior && deps.every((value, index) => Object.is(value, prior.deps[index]))) return prior.callback;
+    slots[slot] = { callback, deps };
+    return callback;
+  }
+  const native = {
+    Platform: { OS: platform }, Keyboard: { dismiss: empty }, Text: pass,
+    Pressable: ({ accessibilityRole, accessibilityLabel, children }) => createElement(accessibilityRole === 'link' ? 'a' : 'button',
+      { 'aria-label': accessibilityLabel }, children),
+    BackHandler: { addEventListener: (_event, callback) => {
+      hardwareBack = callback;
+      return { remove: () => { hardwareBack = undefined; } };
+    } },
   };
+  const router = {
+    Link: (props) => { help = props; return props.children; },
+    useFocusEffect: (effect) => { if (focused) nextEffects.set(cursor, effect); cursor++; },
+  };
+  const { AuthResourceLink } = loadRoute('components/auth/AuthFrame.tsx', {
+    'expo-router': router, 'react-native': native, 'react-native-safe-area-context': {}, 'react-native-svg': {},
+    '@expo/vector-icons/Ionicons': {}, '../BrandMark': {}, '../ui': {}, '../../lib/theme': {},
+    '../../lib/formKeyboard': formKeyboard, '../../lib/authFlow': authFlow,
+  });
   const { SavedSignInBoundary } = loadRoute('components/SavedSignInBoundary.tsx', {
-    'react-native': { Text: pass }, '../lib/auth': { useAuth: () => ({ signInRestore: restore }) },
+    react: { useState, useRef: (current) => useState({ current })[0], useCallback },
+    'expo-router': router, 'react-native': native, '../lib/auth': { useAuth: () => ({ signInRestore: restore }) },
     './auth/AuthFrame': {
-      AuthFrame: ({ title, children }) => createElement('main', null, createElement('h1', null, title), children),
+      AuthFrame: ({ title, description, children }) => createElement('main', null,
+        createElement('h1', null, title), createElement('p', null, description), children),
       AuthButton: (props) => { buttons.set(props.label, props); return props.label; },
       AuthNotice: pass,
+      AuthResourceLink,
+    },
+  }, { window: {
+    addEventListener: (_event, callback) => { keydown = callback; },
+    removeEventListener: () => { keydown = undefined; },
+  } });
+  return {
+    buttons,
+    help: () => help,
+    replaceRestore: (next) => { restore = next; },
+    setFocused: (next) => { focused = next; },
+    cancelWithBack: () => {
+      if (platform !== 'web') return hardwareBack?.() === true;
+      let canceled = false;
+      keydown?.({ key: 'Escape', preventDefault: () => { canceled = true; } });
+      return canceled;
+    },
+    render() {
+      cursor = 0;
+      help = undefined;
+      buttons.clear();
+      nextEffects = new Map();
+      const html = renderToStaticMarkup(createElement(SavedSignInBoundary, null, createElement('p', null, 'Private balance')));
+      for (const [slot, { effect, cleanup }] of effects) {
+        if (nextEffects.get(slot) === effect) continue;
+        cleanup?.();
+        effects.delete(slot);
+      }
+      for (const [slot, effect] of nextEffects) if (!effects.has(slot)) effects.set(slot, { effect, cleanup: effect() });
+      return html;
+    },
+  };
+}
+
+test('forgetting requires current confirmation, works during Retry, and keeps late failures out of the review', async () => {
+  for (const platform of ['web', 'android']) {
+    const pendingRetry = Promise.withResolvers();
+    const pendingForget = Promise.withResolvers();
+    const calls = [];
+    const screen = savedSignInScreen(platform, {
+      canForget: true,
+      retry: () => { calls.push('retry'); return pendingRetry.promise; },
+      forget: () => { calls.push('forget'); return pendingForget.promise; },
+    });
+    assert.match(screen.render(), /Couldn’t restore your sign-in/);
+    assert.doesNotMatch(screen.render(), /Private balance/);
+    screen.buttons.get('Try again').onPress();
+    screen.buttons.get('Forget this sign-in').onPress();
+    const confirmation = screen.render();
+    assert.match(confirmation, /Forget saved sign-in\?/);
+    assert.match(confirmation, /need to sign in again.*Mintea account and data stay intact/);
+    assert.deepEqual(calls, ['retry']);
+    const canceled = screen.buttons.get('Forget saved sign-in');
+    assert.equal(screen.cancelWithBack(), true);
+    screen.render();
+    screen.buttons.get('Forget this sign-in').onPress();
+    screen.render();
+    canceled.onPress();
+    assert.deepEqual(calls, ['retry']);
+    screen.buttons.get('Cancel').onPress();
+    screen.render();
+    screen.buttons.get('Forget this sign-in').onPress();
+    screen.render();
+    const confirmationButton = screen.buttons.get('Forget saved sign-in');
+    confirmationButton.onPress();
+    confirmationButton.onPress();
+    assert.deepEqual(calls, ['retry', 'forget']);
+    screen.render();
+    assert.equal(screen.buttons.get('Cancel').disabled, true);
+    pendingRetry.reject(new Error('late private retry detail'));
+    pendingForget.reject(new Error('private storage detail'));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(screen.render(), /Couldn’t forget this sign-in/);
+    assert.doesNotMatch(screen.render(), /private retry detail|private storage detail|Check your connection|Private balance/);
+    screen.buttons.get('Cancel').onPress();
+    assert.match(screen.render(), /Help with sign-in/);
+    assert.equal(screen.buttons.get('Try again').loading, false);
+  }
+});
+
+test('storage failure keeps Retry, local troubleshooting, and token-free Help available', () => {
+  for (const platform of ['web', 'ios']) {
+    const retryable = { canForget: false, retry: async () => {}, forget: unexpected };
+    const screen = savedSignInScreen(platform, retryable);
+    const unavailable = screen.render();
+    assert.match(unavailable, /Sign-in storage is unavailable/);
+    assert.match(unavailable, platform === 'web' ? /browser site data/ : /Unlock your device/);
+    assert.match(unavailable, /Help with sign-in/);
+    assert.doesNotMatch(unavailable, /Private balance|Forget this sign-in/);
+    assert.equal(screen.buttons.get('Try again').disabled, false);
+    assert.equal(screen.help().push, true);
+    assert.deepEqual(screen.help().href, { pathname: '/help', params: { topic: 'restore-sign-in' } });
+
+    screen.replaceRestore({ ...retryable, canForget: true });
+    screen.render();
+    screen.buttons.get('Forget this sign-in').onPress();
+    screen.render();
+    const staleConfirmation = screen.buttons.get('Forget saved sign-in');
+    screen.setFocused(false);
+    screen.render();
+    staleConfirmation.onPress();
+    screen.setFocused(true);
+    assert.match(screen.render(), /Couldn’t restore your sign-in/);
+    assert.ok(screen.buttons.get('Forget this sign-in'));
+    screen.replaceRestore(null);
+    assert.match(screen.render(), /Private balance/);
+    staleConfirmation.onPress();
+  }
+});
+
+test('sign-in restoration Help renders at 320px while signed out and returns through the existing route', () => {
+  const actions = [];
+  let hasBack = true;
+  let close;
+  const router = {
+    canGoBack: () => hasBack, back: () => actions.push('back'), replace: (href) => actions.push(href),
+  };
+  const expo = {
+    useRouter: () => router, useFocusEffect: empty, useLocalSearchParams: () => ({ topic: 'restore-sign-in' }),
+    Link: pass,
+  };
+  const { Guide } = loadRoute('components/Guide.tsx', {
+    'expo-router': expo, 'react-native': {
+      Platform: { OS: 'web' }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty, Text: pass,
+      Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 2 }),
+    }, 'react-native-safe-area-context': { SafeAreaView: pass },
+    '../lib/auth': { useAuth: () => ({ session: null, isLoading: true, mfaStatus: 'checking' }) },
+    '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
+    '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/theme': theme,
+    '../lib/useDismiss': loadRoute('lib/useDismiss.ts', { 'expo-router': expo }),
+    '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty },
+    './PublicResources': {
+      ...recoveryResources, PublicResourceHeader: ({ onClose }) => { close = onClose; return null; }, PublicSupportContact: empty,
     },
   });
-  const render = () => renderToStaticMarkup(createElement(SavedSignInBoundary, null, screen));
-  assert.match(render(), /Couldn’t restore your sign-in/);
-  assert.doesNotMatch(render(), /Private balance/);
-  buttons.get('Try again').onPress();
-  buttons.get('Forget this sign-in').onPress();
-  assert.deepEqual(calls, ['retry', 'forget']);
-  pending.resolve();
-  restore = { ...restore, canForget: false };
-  assert.match(render(), /Sign-in storage is unavailable/);
-  assert.equal(buttons.get('Forget this sign-in').disabled, true);
-  restore = null;
-  assert.match(render(), /Private balance/);
+  const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+  assert.match(html, /browser allows Mintea to use site data/);
+  assert.match(html, /even while offline/);
+  assert.doesNotMatch(html, /Reset your password|Private balance/);
+  close();
+  hasBack = false;
+  close();
+  assert.deepEqual(actions, ['back', '/']);
 });
 
 test('the fictional preview remains available without an account check and private destinations stay gated', () => {

@@ -123,6 +123,56 @@ export async function withSignInEmailClient<T>(session: Session, isCurrent: () =
   }
 }
 
+/**
+ * An MFA challenge and its verification must belong to the same sign-in.
+ * The SDK normally rereads and updates its shared session between requests.
+ * Give it a short-lived private store instead. Only AuthProvider may publish.
+ */
+export async function withSignInMfaClient<T>(session: Session, factorId: string | null, signal: AbortSignal,
+  isCurrent: () => Promise<boolean>, run: (auth: Pick<MinteaClient['auth'], 'getUser' | 'mfa'>) => Promise<T>): Promise<T> {
+  if (signal.aborted || (factorId !== null && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(factorId))) {
+    throw new Error('This verification is unavailable.');
+  }
+  const authUrl = new URL('auth/v1', `${url.replace(/\/$/, '')}/`).href;
+  const storageKey = `${authSessionKey}-mfa-${Crypto.randomUUID()}`;
+  // The SDK requires the refresh_token field to load a session. Leave
+  // it empty so this client can never renew the original credential.
+  const values = new Map([[storageKey, JSON.stringify({
+    access_token: session.access_token, expires_at: session.expires_at, refresh_token: '', user: { id: session.user.id },
+  })]]);
+  const endpoints = factorId === null ? [`${authUrl}/user`]
+    : [`${authUrl}/factors/${factorId}/challenge`, `${authUrl}/factors/${factorId}/verify`];
+  const auth = new AuthClient({
+    url: authUrl,
+    headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}`, 'X-Client-Info': 'mintea/ledger-v2' },
+    detectSessionInUrl: false,
+    autoRefreshToken: false,
+    skipAutoInitialize: true,
+    persistSession: true,
+    storageKey,
+    storage: {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => { if (!signal.aborted) values.set(key, value); },
+      removeItem: (key) => { values.delete(key); },
+    },
+    fetch: async (input, init) => {
+      const target = new URL(input.toString());
+      // The SDK may attempt a refresh near expiry. Only the primary client
+      // can rotate a live refresh token, even for a still-current sign-in.
+      if (signal.aborted || target.href !== endpoints.shift() || init?.method !== (factorId === null ? 'GET' : 'POST') ||
+          new Headers(init.headers).get('Authorization') !== `Bearer ${session.access_token}` ||
+          !await isCurrent() || signal.aborted) throw new Error('Your session changed. Try again.');
+      return globalThis.fetch(input, { ...init, signal, credentials: 'omit', redirect: 'error' });
+    },
+  });
+  try {
+    return await run(auth);
+  } finally {
+    values.clear();
+    await auth.dispose();
+  }
+}
+
 /** Data requests retain their reader. Authentication uses the single storage-owning client. */
 export function sessionDataClient(client: MinteaClient, accessToken: () => Promise<string | null>): MinteaClient {
   let constructing = true;

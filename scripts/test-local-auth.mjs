@@ -4,10 +4,11 @@
  * Set MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1 to test signup confirmation instead.
  * This mode requires email autoconfirm off, an empty SMTP capture queue, and
  * the fixture's minimum SMTP frequency set to 1 second or less.
+ * Set MINTEA_LOCAL_AUTH_MFA=1 for a confirmed fixture with TOTP enrollment and verification enabled.
  * Set MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1 to check secure email changes. That mode
  * also needs double confirmation and recipient addresses in SMTP capture.
  */
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { AuthClient, AuthRetryableFetchError, createClient } from '@supabase/supabase-js';
@@ -19,7 +20,7 @@ import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 import * as assurance from '../apps/mintea/lib/assuranceState.ts';
 import * as nativeAuth from '../apps/mintea/lib/nativeAuth.ts';
 import * as signInEmail from '../apps/mintea/lib/signInEmailChange.ts';
-import { readMfaStatus } from '../packages/core/src/domain/mfa.ts';
+import { authenticatorErrorMessage, isAuthenticatorCode, readMfaStatus } from '../packages/core/src/domain/mfa.ts';
 
 class CheckFailure extends Error {}
 function check(condition, description) {
@@ -101,7 +102,7 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
       effects.push(() => { prior?.cleanup?.(); slots[slot] = { deps, cleanup: effect() }; });
     },
   };
-  const core = { getDeviceTimeZone: () => 'UTC', readMfaStatus, createMinteaClient: () => client };
+  const core = { authenticatorErrorMessage, isAuthenticatorCode, getDeviceTimeZone: () => 'UTC', readMfaStatus, createMinteaClient: () => client };
   const reactNative = { Platform: { OS: 'web' } };
   const sessionStorage = { sessionStorage: storage, sdkSessionStorage, authSessionKey: storageKey };
   const supabase = loadModule(compileLib('supabase.ts'), {
@@ -459,6 +460,105 @@ async function run() {
       otherView?.dispose();
       callbackView?.dispose();
     }
+  }
+
+  if (process.env.MINTEA_LOCAL_AUTH_MFA === '1') {
+    const user = fixtureUser();
+    const enrollment = createDevice();
+    const signup = await enrollment.client.auth.signUp({ ...user, options: { emailRedirectTo: base + '/auth/callback' } });
+    check(!signup.error && !signup.data.session, 'Use a local fixture that requires signup confirmation.');
+    const confirmation = await verifyEmail(await captureEmail(user.email));
+    const initial = await enrollment.client.auth.exchangeCodeForSession(confirmation.searchParams.get('code'));
+    check(!initial.error && initial.data.session, 'The local MFA account should be confirmed.');
+    const enrolled = await enrollment.client.auth.mfa.enroll({ factorType: 'totp', issuer: 'Mintea fixture' });
+    check(!enrolled.error && enrolled.data?.totp?.secret, 'The isolated fixture must enable TOTP enrollment.');
+
+    // Use only the secret issued to this new, disposable fixture account. Keep
+    // enrollment data and one-time codes in process memory and out of logs.
+    function fixtureCode() {
+      const bits = Array.from(enrolled.data.totp.secret.toUpperCase().replace(/=+$/, ''), (symbol) => {
+        const value = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(symbol);
+        check(value !== -1, 'The local enrollment must return a valid Base32 secret.');
+        return value.toString(2).padStart(5, '0');
+      }).join('');
+      const secret = Buffer.from(bits.match(/.{8}/g).map((byte) => parseInt(byte, 2)));
+      const counter = Buffer.alloc(8);
+      counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+      const digest = createHmac('sha1', secret).update(counter).digest();
+      return String((digest.readUInt32BE(digest.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+    }
+    const factorId = enrolled.data.id;
+    const confirmed = await enrollment.client.auth.mfa.challengeAndVerify({ factorId, code: fixtureCode() });
+    check(!confirmed.error, 'The isolated fixture must enable TOTP verification.');
+
+    const runtime = createDevice();
+    const login = await runtime.client.auth.signInWithPassword(user);
+    check(!login.error && login.data.session, 'Password sign-in should start a fresh verification session.');
+    const original = login.data.session;
+    const screen = mountProvider({ ...runtime, storageKey, href: base + '/verify-mfa', makeSdk, env });
+    try {
+      const required = await untilState(screen, (state) => state.mfaStatus === 'required', 'The new sign-in must require verification.');
+      check(!required.queryViewer, 'Before verification the user must have no data access.');
+      const signal = new AbortController().signal;
+      const factors = await required.listSignInAuthenticators(signal).catch(() => null);
+      check(factors?.length === 1 && factors[0].id === factorId, 'The disposable sign-in should list its verified authenticator.');
+      // Wait for a fresh time step rather than reusing the enrollment code.
+      await sleep(30_200 - Date.now() % 30_000);
+      const verified = await required.verifySignInAuthenticator(factorId, fixtureCode(), signal).then(() => true, () => false);
+      check(verified, 'A new authenticator code should verify the original credential.');
+      const ready = await untilState(screen, (state) => state.mfaStatus === 'ready', 'The updated credential should pass the assurance check.');
+      check(ready.queryViewer === original.user.id && ready.sessionScope === required.sessionScope &&
+        authSession.localSessionId(ready.session) === authSession.localSessionId(original) &&
+        ready.session.access_token !== original.access_token, 'Verification should upgrade only the original reader and sign-in.');
+      const refresh = await runtime.client.auth.refreshSession();
+      check(!refresh.error && refresh.data.session?.user.id === original.user.id,
+        'The primary client must read and refresh the verified session.');
+      const fresh = await untilState(screen, (state) => state.mfaStatus === 'ready' &&
+        state.session.access_token === refresh.data.session.access_token, 'The refreshed sign-in should retain full assurance.');
+      await fresh.signOut();
+      check(!runtime.shared.has(storageKey), 'Signing out after MFA should remove the credential.');
+    } finally {
+      screen.dispose();
+    }
+
+    const stalled = createDevice();
+    const again = await stalled.client.auth.signInWithPassword(user);
+    check(!again.error && again.data.session, 'The fixture can start a second independent sign-in.');
+    const received = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let sentVerify = false;
+    const delayed = mountProvider({ ...stalled, storageKey, href: base + '/verify-mfa', makeSdk, env,
+      authFetch: async (input, init) => {
+        const url = loopback(input);
+        if (url.pathname.endsWith('/verify')) sentVerify = true;
+        const response = await localFetch(input, init);
+        if (url.pathname.endsWith('/challenge')) {
+          // Simulate a late transport that ignores cancellation after receipt.
+          const buffered = await response.arrayBuffer();
+          received.resolve();
+          await release.promise;
+          return new Response(buffered, { status: response.status, headers: response.headers });
+        }
+        return response;
+      } });
+    try {
+      const required = await untilState(delayed, (state) => state.mfaStatus === 'required', 'The second sign-in must require verification.');
+      const operation = new AbortController();
+      const result = required.verifySignInAuthenticator(factorId, fixtureCode(), operation.signal).then(() => true, () => false);
+      await Promise.race([received.promise, result.then(() => { throw new CheckFailure('The local challenge should reach GoTrue.'); })]);
+      operation.abort();
+      await required.signOut();
+      check(!await result && !stalled.shared.has(storageKey), 'Sign-out should finish before a delayed challenge returns.');
+      release.resolve();
+      await sleep(100);
+      check(!sentVerify && !stalled.shared.has(storageKey) && !delayed.render().queryViewer,
+        'The retired challenge must never verify a code or reopen the reader.');
+    } finally {
+      release.resolve();
+      delayed.dispose();
+    }
+    process.stdout.write('Passed local GoTrue TOTP enrollment, verified sign-in, session renewal, and sign-out during a delayed challenge.\n');
+    return;
   }
 
   if (process.env.MINTEA_LOCAL_AUTH_EMAIL_CHANGE === '1') {

@@ -11,6 +11,15 @@ const backup = { id: 'backup', status: 'verified', friendly_name: 'Backup phone'
 function screen(platform) {
   const auth = {
     client: {}, session: { user: { id: 'reader' } }, sessionScope: {}, mfaStatus: 'required', recheckMfa() {},
+    async listSignInAuthenticators(signal) {
+      if (fixture.loadError) throw new Error('Unavailable');
+      await fixture.load?.(signal);
+      return fixture.factors;
+    },
+    async verifySignInAuthenticator(id, code, signal) {
+      fixture.attempts.push([id, code]);
+      await fixture.verify?.(signal);
+    },
     signOut() { assert.fail('Opening Help must keep the verification session'); },
     resumeInvite() { assert.fail('Opening Help must keep the pending invitation in place'); },
   };
@@ -50,14 +59,6 @@ function screen(platform) {
     '../../lib/auth': { useAuth: () => auth },
     '@mintea/core': {
       isAuthenticatorCode: (code) => /^\d{6}$/.test(code),
-      async listAuthenticators() {
-        if (fixture.loadError) throw new Error('Unavailable');
-        return fixture.factors;
-      },
-      async verifyAuthenticator(_client, id, code) {
-        fixture.attempts.push([id, code]);
-        await fixture.verify?.();
-      },
     },
     '../../components/ui': { Field: 'Field', Loading: 'Loading' },
     '../../components/auth/FinishSignIn': { FinishSignIn: 'FinishSignIn' },
@@ -269,4 +270,105 @@ test('a backup factor remains usable and leaving for Help clears the code while 
 
   view.auth.mfaStatus = 'ready';
   assert.equal(view.render().find(({ type }) => type === 'Redirect').props.href, '/(auth)/reset-password');
+});
+
+test('a stalled code never disables sign-out or erases a newer attempt after an exit failure', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const view = screen(platform);
+    const first = Promise.withResolvers();
+    const next = Promise.withResolvers();
+    const exit = Promise.withResolvers();
+    const checks = [];
+    let signOuts = 0;
+    view.fixture.factors = [backup];
+    view.fixture.verify = (signal) => {
+      checks.push(signal);
+      return checks.length === 1 ? first.promise : next.promise;
+    };
+    view.auth.signOut = () => { signOuts++; return exit.promise; };
+    const button = (label) => view.render().find(({ props }) => props.label === label)?.props;
+    const field = () => view.render().find(({ type }) => type === 'Field')?.props;
+    view.render();
+    await tick();
+    field().onChangeText('123456');
+    const submit = button('Verify sign-in');
+    submit.onPress();
+    submit.onPress();
+    assert.equal(checks.length, 1);
+    const cancel = button('Cancel and sign out');
+    assert.equal(cancel.disabled, false);
+    cancel.onPress();
+    cancel.onPress();
+    assert.equal(signOuts, 1);
+    assert.equal(checks[0].aborted, true);
+    assert.equal(button('Signing out…').disabled, true);
+    assert.equal(field().value, '');
+    exit.reject(new Error('private transport detail'));
+    await tick();
+    assert.ok(view.render().some(({ props }) => props.children === 'Could not sign out. Try again.'));
+    await tick();
+    field().onChangeText('654321');
+    button('Verify sign-in').onPress();
+    assert.equal(checks.length, 2);
+    first.reject(new Error('late private detail'));
+    await tick();
+    assert.ok(button('Verifying…'));
+    assert.equal(field().value, '654321');
+    assert.equal(field().error, undefined);
+    next.reject(new Error('That code expired.'));
+    await tick();
+    assert.equal(field().value, '');
+    assert.equal(field().error, 'That code expired.');
+    assert.deepEqual(view.fixture.replaced, []);
+  }
+});
+
+test('cancelling factor loading retires its result and preserves the invite on return to sign-in', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const view = screen(platform);
+    const pending = Promise.withResolvers();
+    const leaving = Promise.withResolvers();
+    let signal;
+    let resumed;
+    view.fixture.load = (request) => { signal = request; return pending.promise; };
+    view.fixture.factors = [backup];
+    view.auth.signOut = () => leaving.promise;
+    view.auth.resumeInvite = (value) => { resumed = value; };
+    view.render().find(({ props }) => props.label === 'Cancel and sign out').props.onPress();
+    view.render();
+    assert.equal(signal.aborted, true);
+    pending.resolve();
+    await tick();
+    assert.equal(view.render().some(({ type }) => type === 'Field'), false);
+    leaving.resolve();
+    await tick();
+    assert.equal(resumed, invite);
+    assert.deepEqual(view.fixture.replaced, [{ pathname: '/(auth)/sign-in', params: { resume: 'family' } }]);
+  }
+});
+
+test('changing the verification session or leaving the route aborts its code and ignores delayed completion', async () => {
+  for (const exit of ['blur', 'switch']) {
+    const view = screen('web');
+    const pending = Promise.withResolvers();
+    let signal;
+    view.fixture.factors = [backup];
+    view.fixture.verify = (request) => { signal = request; return pending.promise; };
+    view.render();
+    await tick();
+    view.render().find(({ type }) => type === 'Field').props.onChangeText('123456');
+    view.render().find(({ props }) => props.label === 'Verify sign-in').props.onPress();
+    if (exit === 'blur') view.setFocused(false);
+    else view.auth.sessionScope = {};
+    view.render();
+    assert.equal(signal.aborted, true);
+    view.setFocused(true);
+    view.render();
+    pending.resolve();
+    await tick();
+    const field = view.render().find(({ type }) => type === 'Field').props;
+    assert.equal(field.value, '');
+    assert.equal(field.error, undefined);
+    assert.equal(field.editable, true);
+  }
 });

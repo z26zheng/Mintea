@@ -12,7 +12,7 @@ import * as native from '../apps/mintea/lib/nativeAuth.ts';
 import * as signInEmail from '../apps/mintea/lib/signInEmailChange.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
-import { readMfaStatus } from '../packages/core/src/domain/mfa.ts';
+import { authenticatorErrorMessage, isAuthenticatorCode, readMfaStatus } from '../packages/core/src/domain/mfa.ts';
 
 const nativeStorageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
 const chunksUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
@@ -35,7 +35,7 @@ function authProvider(path, first, callback, {
   signupSession = null, afterConfirmationRequest,
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult, afterPasswordSignIn,
-  beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, locks, emailChange, resetRequest, beforeResetVerifier,
+  beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult, readAssurance,
 } = {}) {
   const key = 'sb-project-auth-token';
@@ -183,7 +183,7 @@ function authProvider(path, first, callback, {
       browserOpen.options = args[2];
       return browserOpen.promise;
     } },
-    '@mintea/core': { parseAuthLink, readMfaStatus: readAssurance ? readMfaStatus : async () => mfaStatus, getDeviceTimeZone: () => 'UTC' },
+    '@mintea/core': { authenticatorErrorMessage, isAuthenticatorCode, parseAuthLink, readMfaStatus: readAssurance ? readMfaStatus : async () => mfaStatus, getDeviceTimeZone: () => 'UTC' },
     './authFlow': flow, './authSession': boundaries, './assuranceState': assurance, './signInEmailChange': signInEmail,
     './nativeAuth': native,
     './webSignInRecovery': webRecovery,
@@ -201,6 +201,7 @@ function authProvider(path, first, callback, {
     './supabase': {
       authSessionKey: key,
       withSignInEmailClient: emailChange?.client,
+      withSignInMfaClient: mfaClient,
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
       withWebOAuthClient: (verifier, run, publishVerifier) => run({
         signUp: ({ email, options }) => sendConfirmation(email, options, publishVerifier, signupSession),
@@ -3058,3 +3059,157 @@ for (const firstFlow of ['signup', 'recovery']) {
     assert.equal(first.render().authReturn.invite, invite);
   });
 }
+
+const verifiedFactor = '50b66cd4-ab2c-45e1-91ce-32dc55c78b20';
+const elevated = (name, sessionId) => ({
+  ...knownSession(name, 1, sessionId), token_type: 'bearer', refresh_token: 'updated-fixture', expires_in: 3600,
+});
+
+async function startChallenge(options = {}) {
+  const first = knownSession('reader');
+  const view = authProvider('/verify-mfa', first, null, {
+    readAssurance: async (token) => token === first.access_token ? needsSecondFactor
+      : { data: { currentLevel: 'aal2', nextLevel: 'aal2' }, error: null },
+    ...options,
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const state = view.render();
+  assert.equal(state.mfaStatus, 'required');
+  assert.equal(state.queryViewer, null);
+  return { view, state, first };
+}
+
+test('verification lists only this reader’s confirmed authenticators and checks assurance before access', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const factor = { factor_type: 'totp', status: 'verified', id: verifiedFactor };
+    const requests = [];
+    const { view, state, first } = await startChallenge({ platform,
+      mfaClient: async (original, selected, signal, current, run) => {
+        requests.push(selected);
+        assert.equal(original.access_token, first.access_token);
+        assert.equal(await current(), true);
+        assert.equal(signal.aborted, false);
+        return run({
+          getUser: async (token) => {
+            assert.equal(token, first.access_token);
+            return { data: { user: { ...first.user, factors: [factor, { ...factor, status: 'unverified' },
+              { ...factor, factor_type: 'phone' }] } } };
+          },
+          mfa: { challengeAndVerify: async (details) => {
+            assert.deepEqual(details, { factorId: verifiedFactor, code: '123456' });
+            return { data: elevated('reader') };
+          } },
+        });
+      },
+    });
+    const signal = new AbortController().signal;
+    assert.deepEqual(await state.listSignInAuthenticators(signal), [factor]);
+    await assert.rejects(state.verifySignInAuthenticator(verifiedFactor, '123', signal), /six-digit/);
+    await state.verifySignInAuthenticator(verifiedFactor, '123456', signal);
+    assert.deepEqual(requests, [null, verifiedFactor]);
+    const pending = view.render();
+    assert.equal(pending.sessionScope, state.sessionScope);
+    assert.equal(pending.queryViewer, null);
+    assert.equal(pending.mfaStatus, 'checking');
+    assert.equal(pending.session.access_token, elevated('reader').access_token);
+    assert.deepEqual(JSON.parse(view.items.get(view.key)), pending.session);
+    assert.ok(pending.session.expires_at > Date.now() / 1000);
+    await tick();
+    assert.equal(view.render().queryViewer, 'reader');
+    await assert.rejects(state.verifySignInAuthenticator(verifiedFactor, '123456', signal), /sign-in changed/);
+  }
+});
+
+test('a cancelled MFA verification cannot publish after sign-out, including re-entry by the same reader', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const next of [null, knownSession('reader', 2, 'new-session'), knownSession('another')]) {
+      const response = Promise.withResolvers();
+      const started = Promise.withResolvers();
+      const { view, state } = await startChallenge({ platform, mfaClient: async (_, _factor, signal, current, run) => {
+        started.resolve({ signal, current });
+        return run({ mfa: { challengeAndVerify: () => response.promise } });
+      } });
+      const controller = new AbortController();
+      const verify = state.verifySignInAuthenticator(verifiedFactor, '123456', controller.signal);
+      const { signal, current } = await started.promise;
+      assert.equal(await current(), true);
+      controller.abort();
+      await assert.rejects(verify, /sign-in changed/);
+      assert.equal(signal.aborted, true);
+      await state.signOut();
+      if (next) view.signIn(next);
+      assert.equal(await current(), false);
+      response.resolve({ data: elevated('reader') });
+      await tick();
+      assert.equal(view.render().session?.access_token, next?.access_token);
+      assert.equal(view.items.get(view.key), next ? JSON.stringify(next) : undefined);
+    }
+  }
+});
+
+test('a hung authenticator request times out even when transport ignores abort, and a fresh code can be tried', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const loading of [true, false]) {
+    const pending = Promise.withResolvers();
+    const checks = [];
+    const { view, state, first } = await startChallenge({ mfaClient: async (_, _factor, signal, current) => {
+      checks.push({ signal, current });
+      return checks.length === 1 ? pending.promise : elevated('reader');
+    } });
+    const signal = new AbortController().signal;
+    const action = loading ? state.listSignInAuthenticators(signal) : state.verifySignInAuthenticator(verifiedFactor, '123456', signal);
+    await tick();
+    t.mock.timers.tick(15_000);
+    await assert.rejects(action, /timed out/);
+    assert.equal(checks[0].signal.aborted, true);
+    assert.equal(await checks[0].current(), false);
+    assert.equal(view.render().session.access_token, first.access_token);
+    assert.equal(view.render().queryViewer, null);
+    await state.verifySignInAuthenticator(verifiedFactor, '654321', signal);
+    pending.resolve(elevated('reader', 'expired-attempt'));
+    await tick();
+    assert.equal(view.render().session.access_token, elevated('reader').access_token);
+  }
+});
+
+test('verification rejects mismatched sessions, other tabs’ writes, and cancellation while waiting to publish', async () => {
+  for (const scenario of ['changed tab', 'wrong session', 'different person', 'cancel at commit', 'invalid response', 'service error']) {
+    let writing = false;
+    const controller = new AbortController();
+    const replacement = knownSession('replacement');
+    const { view, state, first } = await startChallenge({
+      beforeStorageWrite: () => { if (writing && scenario === 'cancel at commit') controller.abort(); },
+      mfaClient: async (_, _factor, _signal, _current, run) => run({ mfa: { challengeAndVerify: async () => {
+        writing = true;
+        if (scenario === 'changed tab') view.store(replacement);
+        if (scenario === 'service error') return { error: { code: 'mfa_verification_failed', message: 'private service details' } };
+        return { data: scenario === 'wrong session' ? elevated('reader', 'unexpected') :
+          scenario === 'different person' ? elevated('another') : scenario === 'invalid response' ? first : elevated('reader') };
+      } } }),
+    });
+    await assert.rejects(state.verifySignInAuthenticator(verifiedFactor, '123456', controller.signal),
+      scenario === 'service error' ? /Enter a fresh code/ : /sign-in changed|Could not confirm/);
+    assert.equal(view.items.get(view.key), JSON.stringify(scenario === 'changed tab' ? replacement : first));
+    assert.equal(view.render().queryViewer, null);
+  }
+});
+
+test('verification keeps a password recovery session isolated until password reset completes', async () => {
+  const marker = JSON.stringify({ userId: 'reader', sessionId: 'reader-session', expiresAt: Date.now() + 60_000 });
+  const { view, state } = await startChallenge({ stored: [['mintea.auth-recovery', marker]],
+    mfaClient: async () => elevated('reader') });
+  assert.equal(state.isRecoveringPassword, true);
+  await state.verifySignInAuthenticator(verifiedFactor, '123456', new AbortController().signal);
+  view.render();
+  await tick();
+  const ready = view.render();
+  assert.equal(ready.mfaStatus, 'ready');
+  assert.equal(ready.isRecoveringPassword, true);
+  assert.equal(ready.queryViewer, null);
+  assert.equal(ready.sessionScope, state.sessionScope);
+  assert.equal(view.items.get('mintea.auth-recovery'), marker);
+  await assert.rejects(ready.client.accessToken(), /session changed/);
+});

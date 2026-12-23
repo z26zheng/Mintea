@@ -289,17 +289,23 @@ test('resume keeps a shortcut for the same household but retires it on an access
   assert.equal(inbox.take(inbox.getSnapshot(), 'reader', otherHome), 'bills');
 });
 
-test('a shortcut respects the latest lock and passes tab changes through any focused editor guard', async () => {
+async function loadShortcutHook(modules) {
   const file = new URL('../apps/mintea/lib/useHomeShortcuts.ts', import.meta.url);
   const source = await readFile(file, 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const exports = {};
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)((id) => modules[id], exports, () => 0, () => {});
+  return exports.useHomeShortcuts;
+}
+
+test('a shortcut respects the latest lock and passes tab changes through any focused editor guard', async () => {
   const inbox = createHomeShortcutInbox();
   inbox.setAccess('reader', home);
   inbox.receive(link('bills'));
 
   const routes = [];
   let segments = ['(tabs)', 'dashboard'];
-  const navigator = () => ({ key: 'root', routes: [{ key: 'screen', name: segments[0] === '(tabs)' ? '(tabs)' : segments.join('/') }] });
+  const navigator = () => ({ key: 'root', index: 0, routes: [{ key: 'screen', name: segments[0] === '(tabs)' ? '(tabs)' : segments.join('/') }] });
   const router = { navigate: (route) => routes.push(route), dismissTo: () => assert.fail('unexpected dismissal') };
   const handoff = nativeTabIntent.createNativeTabHandoff();
   const monitor = { getSnapshot: () => ({ status: 'ready', revision: 0 }) };
@@ -336,10 +342,9 @@ test('a shortcut respects the latest lock and passes tab changes through any foc
     './nativeTabIntent': { nativeTabHandoff: handoff },
     './homeShortcuts': { homeShortcutInbox: inbox, homeShortcutDestination, homeShortcutStep },
   };
-  const exports = {};
-  new Function('require', 'exports', 'setTimeout', 'clearTimeout', outputText)((id) => modules[id], exports, () => 0, () => {});
+  const useHomeShortcuts = await loadShortcutHook(modules);
 
-  exports.useHomeShortcuts();
+  useHomeShortcuts();
   const tap = inbox.getSnapshot();
   // The app has returned from a new background transition before React runs
   // the routing effect from the prior, unlocked render.
@@ -350,7 +355,7 @@ test('a shortcut respects the latest lock and passes tab changes through any foc
 
   currentLock = unlocked;
   effects.length = 0;
-  exports.useHomeShortcuts();
+  useHomeShortcuts();
   effects.splice(0).forEach((effect) => effect());
   assert.deepEqual(routes, [homeShortcutDestination('bills')]);
   assert.equal(inbox.getSnapshot(), null);
@@ -358,7 +363,7 @@ test('a shortcut respects the latest lock and passes tab changes through any foc
   const launch = (action) => {
     effects.length = 0;
     inbox.receive(link(action));
-    exports.useHomeShortcuts();
+    useHomeShortcuts();
     effects.splice(0).forEach((effect) => effect());
     assert.equal(inbox.getSnapshot(), null);
   };
@@ -378,4 +383,166 @@ test('a shortcut respects the latest lock and passes tab changes through any foc
   launch('add-transaction');
   assert.deepEqual(routes.at(-1), '/transaction/new');
   assert.equal(handoff.getSnapshot(), null);
+});
+
+async function shortcutSignIn({ platform = 'ios' } = {}) {
+  const inbox = createHomeShortcutInbox();
+  const handoff = nativeTabIntent.createNativeTabHandoff();
+  const opened = [];
+  const refs = [];
+  const effects = [];
+  let cleanups = [];
+  let cursor;
+  let segments = [];
+  let navigation;
+  let canGoBack;
+  let hardwareBack;
+  let keyboardVisible = false;
+  const auth = { session: null, sessionScope: {}, queryViewer: null, mfaStatus: 'ready' };
+  const monitor = { getSnapshot: () => ({ status: 'ready', revision: 0 }) };
+  const modules = {
+    react: {
+      useEffect: (effect) => effects.push(effect),
+      useLayoutEffect: (effect) => effect(),
+      useMemo: () => home,
+      useRef: (current) => refs[cursor++] ??= { current },
+      useState: (initial) => [initial, () => {}],
+      useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+    },
+    'react-native': {
+      AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+      BackHandler: { addEventListener: (_, listener) => {
+        hardwareBack = listener;
+        return { remove() { hardwareBack = undefined; } };
+      } },
+      Keyboard: { isVisible: () => keyboardVisible },
+      Platform: { OS: platform },
+    },
+    'expo-router': {
+      usePathname: () => '/' + segments.filter((segment) => !segment.startsWith('(')).join('/'),
+      useSegments: () => segments,
+      useRootNavigationState: () => navigation,
+      useNavigationContainerRef: () => ({
+        isReady: () => true, getRootState: () => navigation, canGoBack: () => canGoBack,
+      }),
+      useRouter: () => ({ navigate: (target) => opened.push(target) }),
+    },
+    'expo-linking': { getLinkingURL: () => null },
+    './auth': { useAuth: () => auth },
+    './accountAccessBoundary': { useAccountAccess: () => ({ monitor, status: 'ready', revision: 0, managed: true }) },
+    './deviceLock': { useDeviceLock: () => ({ getSnapshot: () => ({
+      userId: auth.queryViewer, preference: 'on', locked: false, privacyReady: true, appState: 'active',
+    }) }) },
+    './deviceLockState': deviceLockState,
+    './nativeTabIntent': { nativeTabHandoff: handoff },
+    './homeShortcuts': { homeShortcutInbox: inbox, homeShortcutDestination, homeShortcutStep, isCachedLauncherAction },
+  };
+  const useHomeShortcuts = await loadShortcutHook(modules);
+
+  return {
+    inbox, opened, auth,
+    backAtAppBoundary(visible = false) {
+      keyboardVisible = visible;
+      assert.equal(hardwareBack(), false);
+    },
+    render(path, rootRoutes) {
+      segments = path;
+      canGoBack = rootRoutes.length > 1;
+      const stack = {
+        key: 'app', index: rootRoutes.length - 1,
+        routes: rootRoutes.map((name) => ({ key: name, name })),
+      };
+      navigation = {
+        key: 'root', index: 0,
+        routes: [{ key: 'app-root', name: '__root', state: stack }],
+      };
+      let before;
+      do {
+        before = inbox.getSnapshot();
+        cursor = 0;
+        cleanups.forEach((cleanup) => cleanup?.());
+        useHomeShortcuts();
+        cleanups = effects.splice(0).map((effect) => effect());
+      } while (before !== inbox.getSnapshot());
+    },
+  };
+}
+
+test('Back out of shortcut sign-in retires the tap before a later sign-in', async () => {
+  const view = await shortcutSignIn();
+  view.inbox.receive(link('add-transaction', nonce));
+  view.render([], ['index']);
+  view.render(['(auth)', 'sign-in'], ['index', '(auth)']);
+  assert.deepEqual(view.opened, ['/(auth)/sign-in']);
+
+  view.render([], ['index']);
+  assert.equal(view.inbox.getSnapshot(), null);
+  view.inbox.receive(link('add-transaction', nonce));
+  assert.equal(view.inbox.getSnapshot(), null);
+
+  view.render(['(auth)', 'sign-in'], ['index', '(auth)']);
+  Object.assign(view.auth, { session: { user: { id: 'another-reader' } }, sessionScope: {}, queryViewer: 'another-reader' });
+  view.render(['(tabs)', 'dashboard'], ['index', '(tabs)']);
+  assert.deepEqual(view.opened, ['/(auth)/sign-in']);
+});
+
+test('auth continuation and Help keep the tap until the active sign-in completes', async () => {
+  const view = await shortcutSignIn();
+  view.inbox.receive(link('add-transaction'));
+  const pending = view.inbox.getSnapshot();
+  const authRoutes = ['index', '(auth)'];
+  view.render(['(auth)', 'sign-in'], authRoutes);
+  view.render(['help'], [...authRoutes, 'help']);
+  assert.equal(view.inbox.getSnapshot(), pending);
+  assert.deepEqual(view.opened, []);
+  for (const route of [['forgot-password'], ['auth', 'callback'], ['reset-password'], ['sign-in']]) {
+    view.render(['(auth)', ...route], authRoutes);
+    assert.equal(view.inbox.getSnapshot(), pending);
+  }
+
+  Object.assign(view.auth, { session: { user: { id: 'reader' } }, sessionScope: {}, queryViewer: 'reader', mfaStatus: 'required' });
+  view.render(['(auth)', 'verify-mfa'], authRoutes);
+  assert.equal(view.inbox.getSnapshot().id, pending.id);
+  assert.deepEqual(view.opened, []);
+  view.auth.mfaStatus = 'ready';
+  view.render(['(tabs)', 'dashboard'], ['index', '(tabs)']);
+  assert.deepEqual(view.opened, ['/transaction/new']);
+  assert.equal(view.inbox.getSnapshot(), null);
+});
+
+test('an auth stack exit cannot cancel a newer launcher tap', async () => {
+  const view = await shortcutSignIn();
+  view.inbox.receive(link('activity'));
+  view.render(['(auth)', 'sign-in'], ['index', '(auth)']);
+  view.inbox.receive(link('bills'));
+  view.render([], ['index']);
+  assert.equal(view.inbox.getSnapshot().action, 'bills');
+  assert.deepEqual(view.opened, ['/(auth)/sign-in']);
+});
+
+test('Android Back at the root retires the tap only when leaving the app', async () => {
+  const view = await shortcutSignIn({ platform: 'android' });
+  view.inbox.receive(link('activity'));
+  const pending = view.inbox.getSnapshot();
+  view.render(['(auth)', 'sign-in'], ['index', '(auth)']);
+  view.backAtAppBoundary();
+  assert.equal(view.inbox.getSnapshot(), pending);
+  view.render(['(auth)', 'sign-in'], ['(auth)']);
+  view.backAtAppBoundary(true);
+  assert.equal(view.inbox.getSnapshot(), pending);
+  view.backAtAppBoundary();
+  assert.equal(view.inbox.getSnapshot(), null);
+});
+
+test('a replacement sign-in for the same reader cannot inherit a bound shortcut', () => {
+  const inbox = createHomeShortcutInbox();
+  const originalScope = {};
+  const replacementScope = {};
+  inbox.receive(link('activity'));
+  const pending = inbox.getSnapshot();
+  inbox.setAccess('reader', null, originalScope);
+  assert.equal(inbox.getSnapshot().id, pending.id);
+  inbox.setAccess('reader', null, replacementScope);
+  inbox.setAccess('reader', home, replacementScope);
+  assert.equal(inbox.getSnapshot(), null);
 });

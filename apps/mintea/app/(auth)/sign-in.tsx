@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Text, TextInput, View } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { AuthActionError, useAuth } from '../../lib/auth';
 import type { SocialProvider } from '../../lib/nativeAuth';
+import { homeShortcutInbox, homeShortcutSignInTitle } from '../../lib/homeShortcuts';
 import { clearWebSignInRecovery } from '../../lib/webSignInRecovery';
 import {
   MIN_PASSWORD_LENGTH,
@@ -52,6 +53,8 @@ export default function SignIn() {
     (params.resume === 'family' ? resumedInvite ?? authReturn?.invite : null) ??
     (authReturn?.flow === 'oauth' && authReturn.outcome === 'success' ? authReturn.invite : null);
   const mode = normalizeAuthMode(params.mode);
+  const pendingShortcut = useSyncExternalStore(homeShortcutInbox.subscribe, homeShortcutInbox.getSnapshot, () => null);
+  const shortcut = Platform.OS !== 'web' && pendingShortcut && !pendingShortcut.userId && !invite && !reviewFamily ? pendingShortcut : null;
   const isSignUp = mode === 'sign-up';
   const statusKey = normalizeSignInStatus(params.status) ?? (reviewFamily ? 'switch-account' : null);
   const pastedWebInvite = Platform.OS === 'web' && reviewFamily && (familySwitch?.pasted ?? !invite);
@@ -153,7 +156,14 @@ export default function SignIn() {
 
   const emailError = emailTouched ? validateAuthEmail(email) : undefined;
   const passwordError = passwordTouched ? validateAuthPassword(password, isSignUp) : undefined;
-  const nativeHome = !invite && !reviewFamily && !linkError ? { disabled: Boolean(busy) } : undefined;
+  const nativeHome = !invite && !reviewFamily && (!linkError || shortcut) ? {
+    disabled: Boolean(busy),
+    onPress: () => {
+      // Otherwise the welcome route sees the old destination and reopens sign-in.
+      authTask.abandon();
+      if (shortcut) homeShortcutInbox.abandon(shortcut.id);
+    },
+  } : undefined;
 
   function start(kind: Action) {
     if (activeAction.current) return null;
@@ -290,7 +300,7 @@ export default function SignIn() {
   }
 
   if (requestingConfirmation) return (
-    <RequestConfirmationLink initialEmail={email} nativeHome={Boolean(nativeHome)} familyPaste={pastedWebInvite}
+    <RequestConfirmationLink initialEmail={email} nativeHome={nativeHome} familyPaste={pastedWebInvite}
       cooldown={cooldown} onSend={(address) => resendConfirmation(address, externalInvite)}
       backLabel="Back to sign in" goToSignIn={() => setRequestingConfirmation(false)} />
   );
@@ -345,7 +355,7 @@ export default function SignIn() {
   return (
     <AuthFrame
       key={iosStatus ?? undefined}
-      title={isSignUp ? 'Create your account' : 'Sign in to Mintea'}
+      title={isSignUp ? 'Create your account' : shortcut ? homeShortcutSignInTitle[shortcut.action] : 'Sign in to Mintea'}
       headingNotice={headingNotice}
       nativeHome={nativeHome}
       description={invite || reviewFamily ? 'Use the email address your family invitation was sent to.'

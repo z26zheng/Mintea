@@ -162,6 +162,14 @@ const help: readonly GuideTopic[] = [
     ],
   },
   {
+    id: 'restore-sign-in', group: 'Sign-in and access', title: 'Why can’t Mintea restore my sign-in?',
+    aliases: 'saved sign-in sign-in storage unavailable offline restore forget session browser device unlock site data',
+    paragraphs: [
+      'On a phone or tablet, unlock the device. On the web, check that your browser allows Mintea to use site data. Return to Mintea and choose Try again. Restoring a sign-in may need an internet connection.',
+      'When Forget this sign-in is available, you can remove the saved sign-in from this device even while offline. You’ll need to sign in again when you’re online. Your Mintea account and data stay intact.',
+    ],
+  },
+  {
     id: 'sign-in-email', group: 'Sign-in and access', title: 'How do I change my sign-in email?',
     aliases: 'update email address new login pending verification old inbox',
     paragraphs: [

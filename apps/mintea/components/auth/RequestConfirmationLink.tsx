@@ -4,14 +4,14 @@ import { Platform, Text, TextInput, View } from 'react-native';
 import { AuthActionError } from '../../lib/auth';
 import { validateAuthEmail } from '../../lib/authFlow';
 import { Field } from '../ui';
-import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from './AuthFrame';
+import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard, type NativeAuthHome } from './AuthFrame';
 import type { useEmailCooldown } from './useEmailCooldown';
 
 export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHome, familyPaste, cooldown,
   onSend, goToSignIn, backLabel = 'Go to sign in' }: {
   linkError?: string | null;
   initialEmail?: string;
-  nativeHome?: boolean;
+  nativeHome?: NativeAuthHome | undefined;
   familyPaste?: boolean;
   cooldown: ReturnType<typeof useEmailCooldown>;
   backLabel?: string;
@@ -65,7 +65,7 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
 
   return (
     <AuthFrame title={sent ? 'Check your inbox' : linkError ? 'Confirmation link unavailable' : 'Send a new confirmation email'}
-      glyph="mail-outline" headingNotice={headingNotice} nativeHome={nativeHome ? { disabled: busy } : undefined}
+      glyph="mail-outline" headingNotice={headingNotice} nativeHome={nativeHome ? { ...nativeHome, disabled: nativeHome.disabled || busy } : undefined}
       description="Enter the email address you used to create your account.">
       {noticeError ? <AuthNotice error>{noticeError}</AuthNotice> : null}
       <Field

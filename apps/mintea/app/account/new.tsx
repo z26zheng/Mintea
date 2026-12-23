@@ -1,7 +1,7 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
-import { useEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { useIsFocused, useLocalSearchParams } from 'expo-router';
+import { Link, useIsFocused, useLocalSearchParams } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -19,10 +19,11 @@ import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDraftExit } from '../../components/useDraftExit';
-import { verifiedOutcomeAccount } from '../../lib/accountAccess';
+import { verifiedOutcomeAccount, type AccountRecordingReceipt } from '../../lib/accountAccess';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useAccountFormReceipt, useTransferAccountSetup } from '../../lib/accountAccessBoundary';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useRememberCreatedAccountFocus, useReplaceRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { accountTypeColumns, normalizeOpeningBalance } from '../../lib/manualAccountEntry';
@@ -53,6 +54,8 @@ type AccountAttempt = {
 };
 const emptyBalance: BalanceDraft = { amount: '', touched: false, direction: 'usual' };
 const rejectedBeforeSave = new Set(['22023', '42501', '40001']);
+const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
+const readOnline = () => onlineManager.isOnline();
 
 function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<object> }) {
   const { client, session, sessionScope } = useAuth();
@@ -65,7 +68,10 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const dismiss = useDismiss('/(tabs)/accounts');
   const queryClient = useQueryClient();
   const { isLarge } = useBreakpoint();
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
+  const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
+  // Match the Activity label on the bottom bar and rail, and Transactions on the full sidebar.
+  const activityLabel = width < 1060 ? 'Open Activity' : 'Open Transactions';
   const [typeWidth, setTypeWidth] = useState(0);
   const columns = accountTypeColumns(typeWidth, fontScale);
   const profile = useQuery(profileQuery(client));
@@ -97,12 +103,25 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const { completed, finish, recording: savedRecording, take } = useAccountFormReceipt('new');
   const recording = savedRecording && savedRecording.viewer === session?.user.id &&
     savedRecording.sessionScope === sessionScope ? savedRecording : null;
+  function receiptAccessIsCurrent(receipt: AccountRecordingReceipt) {
+    const current = monitor.getSnapshot();
+    return currentSessionScope.current === receipt.sessionScope && current.status === 'ready' &&
+      current.revision === revision && revision >= receipt.revision && revision <= receipt.revision + 1 && Boolean(monitor.verifiedScope());
+  }
+  const mayVerifyReceipt = recording && focused && receiptAccessIsCurrent(recording);
+  const profileMatchesReceipt = !profile.data || (profile.data.id === recording?.viewer && profile.data.household_id === recording?.householdId);
   const recordingHousehold = Boolean(recording && householdId === recording.householdId);
-  const accounts = useQuery({ ...accountsQuery(client), enabled: recordingHousehold });
-  const checkingSavedAccount = profile.isPending || profile.isFetching ||
-    (recordingHousehold && (accounts.isPending || accounts.isFetching));
-  const canVerifyAccount = recordingHousehold && profile.isSuccess && !profile.isFetching && !profile.isPaused &&
-    !profile.isPlaceholderData && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData && !accounts.isPaused;
+  const verifiedProfile = recordingHousehold && profile.isSuccess && !profile.isFetching && !profile.isPaused && !profile.isPlaceholderData;
+  const accounts = useQuery({ ...accountsQuery(client), enabled: Boolean(mayVerifyReceipt && online && verifiedProfile) });
+  const [retryingReceipt, setRetryingReceipt] = useState(false);
+  const [receiptReadFailed, setReceiptReadFailed] = useState(false);
+  const retryInFlight = useRef(false);
+  const retryFocus = useRef<{ receipt: AccountRecordingReceipt; opener: HTMLElement | null } | null>(null);
+  const receiptPaused = !online || profile.isPaused || (verifiedProfile && accounts.isPaused);
+  const checkingSavedAccount = mayVerifyReceipt && profileMatchesReceipt && !receiptPaused && (retryingReceipt ||
+    profile.isPending || profile.isFetching || (verifiedProfile && (accounts.isPending || accounts.isFetching)));
+  const canVerifyAccount = mayVerifyReceipt && verifiedProfile && !receiptPaused && !retryingReceipt && !receiptReadFailed &&
+    accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData;
   const verifiedAccount = canVerifyAccount ? verifiedOutcomeAccount(recording, accounts.data, session?.user.id, revision) : undefined;
   const accountQualifiers = useAccountDisambiguation(canVerifyAccount ? accounts.data : undefined, session?.user.id, householdId);
   const savedAccount = verifiedAccount?.is_manual && manualActivityAccounts([verifiedAccount], verifiedAccount.household_id, verifiedAccount.owner_user_id)
@@ -110,7 +129,14 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const recordAccountId = savedAccount?.id;
   const latestRecordAccount = useRef(recordAccountId);
   latestRecordAccount.current = recordAccountId;
+  const latestReceipt = useRef<AccountRecordingReceipt | null>(null);
+  useLayoutEffect(() => {
+    latestReceipt.current = profileMatchesReceipt && mayVerifyReceipt ? recording : null;
+    return () => { latestReceipt.current = null; };
+  }, [mayVerifyReceipt, profileMatchesReceipt, recording]);
   const successHeading = useRef<Text>(null);
+  const recordButton = useRef<View>(null);
+  const retryButton = useRef<View>(null);
   const nameInput = useRef<TextInput>(null);
   const balanceInput = useRef<TextInput>(null);
   const visibilityChoice = useRef<View>(null);
@@ -183,16 +209,65 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     if (Platform.OS === 'web') successHeading.current.focus();
     else AccessibilityInfo.sendAccessibilityEvent(successHeading.current, 'focus');
   }, [focused, recording]);
+  useEffect(() => {
+    const intent = retryFocus.current;
+    if (!intent || retryingReceipt || checkingSavedAccount) return;
+    retryFocus.current = null;
+    if (latestReceipt.current !== intent.receipt || !receiptAccessIsCurrent(intent.receipt)) return;
+    const frame = requestAnimationFrame(() => {
+      if (latestReceipt.current !== intent.receipt || !receiptAccessIsCurrent(intent.receipt)) return;
+      const target = latestRecordAccount.current ? recordButton.current : retryButton.current;
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        focusReturnedControl({ opener: target, fallback: () => successHeading.current, replaceFocus: intent.opener }, document);
+      } else if (Platform.OS !== 'web') {
+        const control = target ?? successHeading.current;
+        if (control) AccessibilityInfo.sendAccessibilityEvent(control, 'focus');
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [checkingSavedAccount, retryingReceipt, recording, revision]);
 
   function closeSaved() {
-    if (focused && !create.isPending && take()) dismiss();
+    if (focused && !create.isPending && take()) {
+      latestReceipt.current = null;
+      dismiss();
+    }
   }
 
   function openRecording() {
-    if (!recordAccountId || latestRecordAccount.current !== recordAccountId || !focused || create.isPending ||
-        currentSessionScope.current !== sessionScope ||
-        !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision || !take()) return;
+    if (!recording || latestReceipt.current !== recording || !recordAccountId || latestRecordAccount.current !== recordAccountId ||
+        !focused || create.isPending || !readOnline() || !receiptAccessIsCurrent(recording) || !take()) return;
+    latestReceipt.current = null;
     replaceModal({ pathname: '/transaction/new', params: { accountId: recordAccountId } });
+  }
+
+  async function retryReceiptVerification() {
+    if (!recording || latestReceipt.current !== recording || !readOnline() || retryInFlight.current ||
+        !receiptAccessIsCurrent(recording)) return;
+    const doc = Platform.OS === 'web' && typeof document !== 'undefined' ? document : null;
+    const active = doc?.activeElement;
+    const Element = doc?.defaultView?.HTMLElement;
+    retryFocus.current = { receipt: recording, opener: Element && active instanceof Element ? active : null };
+    retryInFlight.current = true;
+    setRetryingReceipt(true);
+    setReceiptReadFailed(false);
+    const stillCurrent = () => latestReceipt.current === recording && receiptAccessIsCurrent(recording) && readOnline();
+    try {
+      const latestProfile = await profile.refetch({ cancelRefetch: false });
+      if (!stillCurrent()) return;
+      if (!latestProfile.isSuccess || latestProfile.isPaused || latestProfile.isPlaceholderData) {
+        setReceiptReadFailed(true);
+        return;
+      }
+      if (latestProfile.data?.id !== recording.viewer || latestProfile.data.household_id !== recording.householdId) return;
+      const latestAccounts = await accounts.refetch({ cancelRefetch: false });
+      if (stillCurrent() && (!latestAccounts.isSuccess || latestAccounts.isPaused || latestAccounts.isPlaceholderData)) setReceiptReadFailed(true);
+    } catch {
+      if (stillCurrent()) setReceiptReadFailed(true);
+    } finally {
+      retryInFlight.current = false;
+      setRetryingReceipt(false);
+    }
   }
 
   function updateBalance(change: Partial<BalanceDraft>) {
@@ -299,6 +374,12 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
 
   const usualLabel = kind.isAsset ? 'Balance held' : 'Amount owed';
   const reverseLabel = kind.isAsset ? 'Overdrawn balance' : 'Credit balance';
+  const canOpenActivity = Boolean(mayVerifyReceipt && profileMatchesReceipt && online);
+  const canRetryReceipt = canOpenActivity && !receiptPaused && !checkingSavedAccount && !savedAccount && !verifiedAccount;
+  const verificationMessage = receiptPaused ? 'Reconnect to verify this account and record activity.'
+    : !profileMatchesReceipt || !mayVerifyReceipt ? 'Verify access to the household where you added this account.'
+      : verifiedAccount ? 'Activity recording is unavailable for this account.'
+        : 'We couldn’t verify the saved account for recording activity.';
 
   if (recording) return (
     <Screen maxWidth="5xl">
@@ -315,12 +396,32 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
             ]} />
         ) : null}
         {recordAccountId || checkingSavedAccount ? (
-          <Button label="Record activity" onPress={openRecording} disabled={!recordAccountId || create.isPending} />
+          <Button ref={recordButton} label="Record activity" onPress={openRecording} disabled={!recordAccountId || create.isPending} />
         ) : (
-          <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
-            Open Transactions to choose an account for your activity.
+          <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
+            {verificationMessage}
           </Text>
         )}
+        {canRetryReceipt || retryingReceipt ? (
+          <Button ref={retryButton} label="Retry account verification" onPress={() => void retryReceiptVerification()}
+            loading={retryingReceipt} disabled={create.isPending} />
+        ) : null}
+        {canOpenActivity && !recordAccountId && !checkingSavedAccount ? (
+          <Link href="/(tabs)/transactions" dismissTo asChild onPress={(event) => {
+            if (!focused || latestReceipt.current !== recording || create.isPending || !readOnline() || !receiptAccessIsCurrent(recording)) {
+              event.preventDefault();
+              return;
+            }
+            if ('metaKey' in event && (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0)) return;
+            if (take()) latestReceipt.current = null;
+            else event.preventDefault();
+          }}>
+            <Pressable accessibilityRole="link" accessibilityLabel={activityLabel}
+              className="min-h-11 items-center justify-center rounded-xl px-4 py-2 hover:bg-ink-100 dark:hover:bg-ink-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
+              <Text className="text-center text-sm font-semibold text-mint-800 dark:text-mint-300">{activityLabel}</Text>
+            </Pressable>
+          </Link>
+        ) : null}
         <Button label="Done" variant="secondary" onPress={closeSaved} disabled={create.isPending} />
       </ScrollView>
     </Screen>

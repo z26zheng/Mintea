@@ -15,6 +15,7 @@ import { useTheme } from '../../lib/theme';
 import { authKeyboardSubmission } from '../../lib/authFlow';
 
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
+export type NativeAuthHome = { disabled: boolean; onPress?: (() => void) | undefined };
 
 export const authKeyboardSubmit = authKeyboardSubmission(Platform.OS);
 
@@ -27,7 +28,7 @@ export function AuthFrame({ title, headingNotice, description, glyph, nativeHome
   headingNotice?: string | null;
   description?: string | undefined;
   glyph?: Icon;
-  nativeHome?: { disabled: boolean } | undefined;
+  nativeHome?: NativeAuthHome | undefined;
   children?: ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
@@ -68,7 +69,7 @@ export function AuthFrame({ title, headingNotice, description, glyph, nativeHome
               <View className="flex-row flex-wrap items-center justify-between gap-3">
                 <MinteaLockup compact />
                 {!isNative || nativeHome ? (
-                  <Link href="/" dismissTo={isNative} asChild>
+                  <Link href="/" dismissTo={isNative} asChild onPress={isNative ? nativeHome?.onPress : undefined}>
                     <Pressable
                       accessibilityRole="link"
                       accessibilityLabel="Home"
@@ -266,7 +267,7 @@ export function AuthResourceLinks({ disabled = false }: { disabled?: boolean }) 
   );
 }
 
-type AuthResourceHref = '/help' | '/privacy' | { pathname: '/help'; params: { topic: 'authenticator' } };
+type AuthResourceHref = '/help' | '/privacy' | { pathname: '/help'; params: { topic: 'authenticator' | 'restore-sign-in' } };
 
 export function AuthResourceLink({ href, label, disabled = false }: { href: AuthResourceHref; label: string; disabled?: boolean }) {
   const control = (

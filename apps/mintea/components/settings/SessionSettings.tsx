@@ -6,6 +6,7 @@ import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-quer
 import { useAuth } from '../../lib/auth';
 import type { SignInStatus } from '../../lib/authFlow';
 import { palette, useTheme } from '../../lib/theme';
+import { useInlineFocus } from '../../lib/useInlineFocus';
 import { Button, DecorativeIcon, ErrorNotice } from '../ui';
 import { LockMinteaButton } from './LockMinteaButton';
 import { sessionExitBlockingMutations, settingsSessionExitKey } from './settingsMutations';
@@ -38,6 +39,7 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
   const decision = useRef<View>(null);
   const previous = useRef<SignInStatus | null>(null);
   const submitting = useRef(false);
+  const retryFocus = useInlineFocus<'retry'>();
   const leave = useMutation({
     mutationKey: settingsSessionExitKey,
     // Never queue an exit to run when another user comes online.
@@ -62,12 +64,14 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
 
   function cancel() {
     if (submitting.current) return;
+    retryFocus.cancel();
     leave.reset();
     setAction(null);
   }
 
   useEffect(() => {
     if (!focused) {
+      retryFocus.cancel();
       previous.current = null;
       if (action && !submitting.current) cancel();
       return;
@@ -167,11 +171,13 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
     </>
   ) : null;
   const confirm = action ? (
-    <Button label={switching ? 'Switch account' : 'Sign out'} className={`!px-3 android:border-transparent ${androidFocusBorder}`}
+    <Button ref={leave.isError && focused && !disabled ? retryFocus.target('retry') : undefined}
+      label={switching ? 'Switch account' : 'Sign out'} className={`!px-3 android:border-transparent ${androidFocusBorder}`}
       loading={leave.isPending} disabled={disabled && !leave.isPending}
       onPress={() => {
         if (disabled || submitting.current || queries.isMutating(sessionExitBlockingMutations)) return;
         submitting.current = true;
+        retryFocus.request('retry');
         leave.mutate(action);
       }} />
   ) : null;
