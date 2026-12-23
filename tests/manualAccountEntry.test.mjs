@@ -592,7 +592,7 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
 
 function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
   let account = {
-    id: 'card', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
+    id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
     is_hidden: false, include_in_net_worth: true, ...initial,
   };
@@ -600,6 +600,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
   const effects = [];
   const writes = [];
   const switchWrites = [];
+  const opened = [];
   let settleSwitch;
   let switchDone;
   let position = 0;
@@ -650,7 +651,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
     },
     '@mintea/core': {
       accountsWithInstitutionsQuery: noop, canReconcileManualAccount: () => false, canConfirmManualAccountBalance,
-      formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit,
+      formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, manualActivityAccounts, reviewAccountEdits, reviewManualCardLimit,
       saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
       saveManualAccount: (_, basis, patch) => writes.push({ legacy: true, basis, patch }),
       updateAccount: (_, id, patch, expectedUpdatedAt) => {
@@ -672,7 +673,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed: false }) },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'viewer' } } }), useClient: () => ({}) },
     '../../lib/useDismiss': { useDismiss: () => noop },
-    '../../lib/routeModal': { useRouteModal: () => noop },
+    '../../lib/routeModal': { useRouteModal: () => (href) => opened.push(href) },
     '../../lib/manualAccountEntry': { normalizeOpeningBalance },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
   });
@@ -693,7 +694,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
   }
   render();
   return {
-    render, writes, switchWrites, get exit() { return exit; },
+    render, writes, switchWrites, opened, get exit() { return exit; },
     refreshAccount(patch) { account = { ...account, ...patch }; },
     finishSwitch(revision, latest) {
       const updated = { ...account, ...switchWrites.at(-1).patch, updated_at: revision };
@@ -707,6 +708,28 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios') {
     },
   };
 }
+
+test('account details open activity recording for the exact eligible account and protect account edits', () => {
+  const editor = manualCardEditor('other-owner', { is_manual: false, plaid_item_id: 'bank' });
+  const action = 'Record activity';
+  const find = editor.render();
+  assert.equal(find(action).disabled, false);
+  find(action).onPress();
+  assert.deepEqual(editor.opened, [{ pathname: '/transaction/new', params: { accountId: 'card' } }]);
+
+  find('Name').onChangeText('Unsaved name');
+  const dirtyAction = editor.render()(action);
+  assert.equal(dirtyAction.disabled, true);
+  dirtyAction.onPress();
+  assert.equal(editor.opened.length, 1);
+
+  for (const unavailable of [
+    { is_hidden: true }, { type: 'real_estate' }, { currency: 'JPY' },
+    { deleted_at: 'removed' }, { merged_into_account_id: 'surviving-account' }, { visibility: 'private' },
+  ]) {
+    assert.equal(manualCardEditor('other-owner', unavailable).render()(action), undefined);
+  }
+});
 
 test('the owner’s credit-limit field saves together with a balance and other viewers retain the legacy editor', () => {
   const own = manualCardEditor();

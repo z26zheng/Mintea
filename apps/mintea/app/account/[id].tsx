@@ -15,6 +15,7 @@ import {
   type ManualAccountRemovalReview,
   isManualAccountCurrency,
   manualAccountAmountInput,
+  manualActivityAccounts,
   reviewAccountEdits,
   reviewManualCardLimit,
   disconnectPlaidItem,
@@ -104,6 +105,7 @@ function AccountDetail({ id }: { id: string }) {
 
   const accounts = useQuery(accountsWithInstitutionsQuery(client));
   const account = accounts.data?.find((candidate) => candidate.id === id);
+  const recordActivityButton = useRef<View>(null);
   const statementsButton = useRef<View>(null);
   const historyButton = useRef<View>(null);
   const reconcileButton = useRef<View>(null);
@@ -384,6 +386,7 @@ function AccountDetail({ id }: { id: string }) {
     account.institution?.status === 'error' ||
     account.institution?.status === 'revoked';
   const shortcutsLocked = settingsBusy || editing;
+  const canRecordActivity = session && manualActivityAccounts([account], account.household_id, session.user.id).eligible.length > 0;
   const switchFailed = Boolean(switchChange && toggle.isError);
   // Disabling a focused HTML checkbox blurs it. Keep both web switches in the
   // tab order during their own write and conflict recovery. changeSwitch still
@@ -423,6 +426,13 @@ function AccountDetail({ id }: { id: string }) {
         <AccountSummary account={account}>
           <AccountShortcut label="Activity" title="View transactions" icon="swap-horizontal-outline" disabled={shortcutsLocked} onPress={() =>
             router.dismissTo({ pathname: '/(tabs)/transactions', params: { accountId: account.id, resetFilters: '1' } })} />
+          {canRecordActivity ? (
+            <AccountShortcut ref={recordActivityButton} label="Record activity" title="Record activity" icon="add-circle-outline"
+              disabled={shortcutsLocked} onPress={() => {
+                if (!focused || shortcutsLocked || saving.current || toggling.current || removing.current) return;
+                openModal({ pathname: '/transaction/new', params: { accountId: account.id } }, recordActivityButton.current, () => heading.current);
+              }} />
+          ) : null}
           <AccountShortcut ref={historyButton} label="History" title="Balance history" icon="stats-chart-outline" disabled={shortcutsLocked} onPress={() =>
             openModal({ pathname: '/account/history', params: { id } }, historyButton.current, () => heading.current)} />
           {session && canReconcileManualAccount(account, session.user.id) ? (
