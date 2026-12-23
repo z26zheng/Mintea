@@ -203,10 +203,13 @@ async function run() {
     ...options, global: { ...options.global, fetch: localFetch },
   });
 
-  function createDevice(shared = new Map()) {
+  function createDevice(shared = new Map(), onSessionWrite) {
     const browserStorage = createWebAuthStorage(() => ({
       getItem: (name) => shared.get(name) ?? null,
-      setItem: (name, value) => { shared.set(name, value); },
+      setItem: (name, value) => {
+        shared.set(name, value);
+        if (name === storageKey) onSessionWrite?.(shared);
+      },
       removeItem: (name) => { shared.delete(name); },
     }), async (operation) => operation());
     const storage = authSession.guardSessionWrites(browserStorage, storageKey,
@@ -418,7 +421,11 @@ async function run() {
 
   const first = fixtureUser();
   const second = fixtureUser();
-  const primary = createDevice();
+  let watchRecovery = false;
+  let firstVisible;
+  const primary = createDevice(new Map(), (shared) => {
+    if (watchRecovery) firstVisible ??= new Map(shared);
+  });
   const independent = createDevice();
   const firstId = await seed(primary, first);
   const secondId = await seed(independent, second);
@@ -468,11 +475,27 @@ async function run() {
       'The real GoTrue return should preserve the provider’s signed-in reset attempt.');
     browser.dispose();
 
+    watchRecovery = true;
     recovered = mountProvider({ ...primary, storageKey, href: callback.href, makeSdk, env });
     const reset = await untilState(recovered, (state) => state.isRecoveringPassword && state.mfaStatus === 'ready',
       'The provider should enter recovery after exchanging the real code.');
     check(codeExchanges === exchangesBefore + 1, 'The isolated code exchange must use the guarded fixture transport.');
     check(!recovered.location.searchParams.has('code') && !reset.queryViewer, 'Recovery should scrub the code and keep financial data hidden.');
+    watchRecovery = false;
+    // An opening tab can read the new credential before the initiating tab
+    // has finished rendering. Use the first synchronous storage snapshot.
+    check(firstVisible && authSession.storedAccessToken(firstVisible.get(storageKey)) === reset.session?.access_token,
+      'The second browser must see the original recovery credential.');
+    const peer = mountProvider({ ...createDevice(firstVisible), storageKey, href: `${base}/dashboard`, makeSdk, env });
+    try {
+      const gated = await untilState(peer, (state) => !state.isLoading, 'The second browser should finish loading.');
+      check(gated.isRecoveringPassword && !gated.queryViewer, 'The first visible credential should already require password recovery.');
+      const reads = readerRequests;
+      const hidden = await gated.client.from('local_auth_reader').select('id');
+      check(hidden.error && readerRequests === reads, 'The second browser must block financial requests before they reach the network.');
+    } finally {
+      peer.dispose();
+    }
     const blocked = await reset.client.from('local_auth_reader').select('id');
     check(blocked.error, 'Financial requests should be blocked until recovery completes.');
     const replacementPassword = password();
@@ -498,7 +521,7 @@ async function run() {
     const otherSession = await independent.client.auth.refreshSession();
     check(!otherSession.error && otherSession.data.session?.user.id === secondId, 'The independent device should still refresh.');
     await verifyRecoverySwitch(independent, second, secondId, { email: first.email, password: replacementPassword }, firstId);
-    process.stdout.write('Passed local GoTrue password sign-in, session isolation, signed-in PKCE recovery, a concurrent account switch, other-device sign-out, current session renewal, online revocation and offline sign-out.\n');
+    process.stdout.write('Passed local GoTrue password sign-in, session isolation, signed-in PKCE recovery with a second browser at first write, a concurrent account switch, other-device sign-out, current session renewal, online revocation and offline sign-out.\n');
   } finally {
     browser.dispose();
     recovered?.dispose();
