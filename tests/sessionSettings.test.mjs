@@ -39,7 +39,10 @@ function setup() {
   const useState = (initial) => {
     const slot = position++;
     if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
-    return [state[slot], (value) => { state[slot] = value; }];
+    return [state[slot], (value) => {
+      if (!Object.is(state[slot], value)) screen.changed = true;
+      state[slot] = value;
+    }];
   };
   const modules = {
     react: {
@@ -102,7 +105,7 @@ function setup() {
     './PushNotificationSettings': { PushNotificationSettings: empty },
   };
   modules['../auth/useEmailCooldown'] = { useEmailCooldown: load('useEmailCooldown', {
-    react: { ...modules.react, useEffect: empty },
+    react: { ...modules.react, useEffect: (effect) => { if (screen.runCooldown) effect(); } },
     '../../lib/authFlow': { CONFIRMATION_RESEND_DELAY_MS },
   }, '../apps/mintea/components/auth/useEmailCooldown.ts') };
   modules['./PasswordSettings'] = { PasswordSettings: load('PasswordSettings', modules) };
@@ -163,6 +166,26 @@ test('a password shortcut sends only on request and reopening Access honors the 
   assert.match(render(), /Couldn’t send a reset link/);
   ui.remount();
   assert.doesNotMatch(render(), /Reset link requested/);
+});
+
+test('a reset countdown reopened in its last second enables Resend without another action', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1_000 });
+  const ui = setup();
+  const render = () => ui.render({ access: true, topic: 'password' });
+  render();
+  ui.press('Email me a reset link');
+  await ui.settled();
+  t.mock.timers.tick(CONFIRMATION_RESEND_DELAY_MS - 250);
+  ui.remount();
+  ui.screen.runCooldown = true;
+  render();
+  assert.equal(ui.buttons.get('Resend in 1s').disabled, true);
+  ui.screen.changed = false;
+  t.mock.timers.tick(1_000);
+  // React skips a render if the state setter receives the same value.
+  if (ui.screen.changed) render();
+  assert.equal(ui.buttons.get('Resend reset link')?.disabled, false);
+  assert.deepEqual(ui.events, ['taylor@example.test']);
 });
 
 test('reset is unavailable for Google-only accounts and never queues stale requests or shows provider errors', async () => {
