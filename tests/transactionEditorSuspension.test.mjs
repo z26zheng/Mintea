@@ -15,7 +15,8 @@ import { formatMoney } from '../packages/core/src/domain/money.ts';
 
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
-  moveTarget = false, moveError, moveRead = {}, categoryGroups = [], treeStatus = {} } = {}) {
+  moveTarget = false, moveError, moveRead = {}, categoryGroups = [], treeStatus = {}, platform = 'ios',
+  insets = { top: 0, right: 0, bottom: 0, left: 0 } } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -81,7 +82,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const modules = {
     react: { useState, useEffect, useLayoutEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: 'ios' }, Keyboard: { dismiss() {} }, Text: 'Text', View: 'View', ScrollView: 'ScrollView' },
+    'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() {} }, Text: 'Text', View: 'View', ScrollView: 'ScrollView',
+      BackHandler: { addEventListener: () => ({ remove() {} }) } },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
     'expo-router': { useRouter: () => ({}), useNavigation: () => navigation, usePathname: () => '/transaction/transaction',
       useIsFocused: () => true, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
     'expo-crypto': { randomUUID: () => 'fixed-removal-id' },
@@ -243,6 +246,47 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   };
 }
 
+test('Android reserves the navigation inset outside the editor viewport and keeps focus and end scrolling available', () => {
+  const insets = { left: 20, right: 10, top: 24, bottom: 42 };
+  const screen = transactionScreen({ platform: 'android', insets });
+  screen.render();
+  let get = screen.render();
+  const scroll = get('ScrollView');
+  const editor = get('Screen').children[0];
+  assert.equal(editor.props.className, 'flex-1');
+  assert.deepEqual(editor.props.style, { paddingLeft: 20, paddingRight: 10, paddingBottom: 42 });
+  assert.equal(editor.props.children.props.children[1].props, scroll);
+  assert.equal(scroll.contentContainerStyle, undefined);
+  assert.match(scroll.contentContainerClassName, /\bpb-16\b/);
+  assert.notEqual(scroll.scrollsChildToFocus, false);
+  assert.equal(scroll.keyboardShouldPersistTaps, 'handled');
+  assert.equal(scroll.keyboardDismissMode, 'on-drag');
+  assert.equal(scroll.automaticallyAdjustKeyboardInsets, false);
+
+  insets.bottom = 0;
+  get = screen.render();
+  assert.equal(get('Screen').children[0].props.style.paddingBottom, 0);
+});
+
+test('iOS keeps automatic keyboard insets and web keeps its existing scroll spacing', () => {
+  for (const [platform, bottom, outerPadding, contentPadding, keyboardDismissMode] of [
+    ['ios', 34, { paddingLeft: 20, paddingRight: 10 }, { paddingBottom: 64 }, 'interactive'],
+    ['ios', 56, { paddingLeft: 20, paddingRight: 10 }, { paddingBottom: 80 }, 'interactive'],
+    ['web', 56, undefined, undefined, 'none'],
+  ]) {
+    const screen = transactionScreen({ platform, insets: { left: 20, right: 10, top: 24, bottom } });
+    screen.render();
+    const get = screen.render();
+    assert.deepEqual(get('Screen').children[0].props.style, outerPadding);
+    const scroll = get('ScrollView');
+    assert.deepEqual(scroll.contentContainerStyle, contentPadding);
+    assert.match(scroll.contentContainerClassName, /\bpb-16\b/);
+    assert.equal(scroll.keyboardShouldPersistTaps, 'handled');
+    assert.equal(scroll.keyboardDismissMode, keyboardDismissMode);
+    assert.equal(scroll.automaticallyAdjustKeyboardInsets, platform === 'ios');
+  }
+});
+
 test('an invalid edit from Actions reveals the Details errors at the top', () => {
   const screen = transactionScreen();
   screen.render();
@@ -394,30 +438,33 @@ test('the ordinary editor explains an expense credit without changing the existi
   assert.equal(screen.saves[0].patch.amount_cents, undefined);
 });
 
-test('scanned receipt items reveal the measured split panel with the latest preference', () => {
-  const screen = transactionScreen({ focus: 'receipt', receiptScan: true });
-  screen.setMotionAllowed(true);
-  screen.render();
-  screen.render();
-  let get = screen.render();
-  const scrolls = [];
-  const content = {};
-  get('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
-  get('ScrollView').innerViewRef.current = content;
-  get('TransactionReceipt').scanTarget.onApply([]);
-  get = screen.render();
-  const split = get('View', (props) => props.children?.type === 'TransactionSplitEditor');
-  let measured;
-  split.ref.current = { measureLayout: (relativeTo, callback) => {
-    assert.equal(relativeTo, content);
-    measured = callback;
-  } };
-  split.onLayout();
-  assert.deepEqual(scrolls, []);
-  screen.setMotionAllowed(false);
-  screen.render();
-  measured(0, 412);
-  assert.deepEqual(scrolls, [{ y: 412, animated: false }]);
+test('scanned items reveal the measured split panel on iOS and Android with the latest motion preference', () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = transactionScreen({ platform, focus: 'receipt', receiptScan: true,
+      insets: { left: 0, right: 0, top: 24, bottom: 48 } });
+    screen.setMotionAllowed(true);
+    screen.render();
+    screen.render();
+    let get = screen.render();
+    const scrolls = [];
+    const content = {};
+    get('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+    get('ScrollView').innerViewRef.current = content;
+    get('TransactionReceipt').scanTarget.onApply([]);
+    get = screen.render();
+    const split = get('View', (props) => props.children?.type === 'TransactionSplitEditor');
+    let measured;
+    split.ref.current = { measureLayout: (relativeTo, callback) => {
+      assert.equal(relativeTo, content);
+      measured = callback;
+    } };
+    split.onLayout();
+    assert.deepEqual(scrolls, []);
+    screen.setMotionAllowed(false);
+    screen.render();
+    measured(0, 412);
+    assert.deepEqual(scrolls, [{ y: 412, animated: false }]);
+  }
 });
 
 test('an interrupted iOS dismissal keeps transaction edits and requires a fresh discard confirmation', () => {

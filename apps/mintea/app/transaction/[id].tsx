@@ -6,6 +6,7 @@ import { randomUUID } from 'expo-crypto';
 import { usePreventRemove, type NavigationAction, type NavigationProp } from 'expo-router/react-navigation';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountsQuery, applyReviewedTransactionAction, BUDGET_CURRENCY, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
   fetchManualTransactionMoveTargets, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
@@ -181,6 +182,9 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const queryClient = useQueryClient();
   const { colors } = useTheme();
   const { isLarge } = useBreakpoint();
+  const insets = useSafeAreaInsets();
+  const native = Platform.OS !== 'web';
+  const android = Platform.OS === 'android';
   const scroll = useRef<ScrollView>(null);
   const motionAllowed = useMotionAllowed();
   const latestMotionAllowed = useRef(motionAllowed);
@@ -929,6 +933,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
       <ScrollView ref={scroll} innerViewRef={scrollContent as RefObject<View>} keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
+        contentContainerStyle={Platform.OS === 'ios' ? { paddingBottom: Math.max(64, insets.bottom + 24) } : undefined}
         contentContainerClassName="gap-4 px-4 py-5 pb-16 sm:px-6">
         {attempted && !valid ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">
           {patch.rule?.action === 'enable' && !hasAutomationAction ? 'Choose a merchant or category to enable automation.' : 'Review the highlighted fields before saving.'}
@@ -1342,9 +1347,15 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     </>
   );
 
+  // Android scrolls keyboard focus into the viewport. Reserve the navigation inset outside it.
   return (
     <Screen maxWidth="5xl">
-      {loadError ? unableToOpen : editor}
+      <View className="flex-1" style={native ? {
+        paddingLeft: insets.left, paddingRight: insets.right,
+        ...(android ? { paddingBottom: insets.bottom } : {}),
+      } : undefined}>
+        {loadError ? unableToOpen : editor}
+      </View>
       {confirmation}
     </Screen>
   );
