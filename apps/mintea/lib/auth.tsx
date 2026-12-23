@@ -211,11 +211,8 @@ function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
   return operation;
 }
 
-async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>,
-  { resetSessionId, webOAuthAttempt, storeReset }: {
-    resetSessionId?: string; webOAuthAttempt?: string;
-    storeReset?: (record: string | null, inviteRecord: string | null) => Promise<void>;
-  } = {}): Promise<string> {
+function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>,
+  { resetSessionId, webOAuthAttempt }: { resetSessionId?: string; webOAuthAttempt?: string } = {}) {
   const token = normalizeInviteToken(invite);
   const pending = token ? null : task.peekForExternalFlow();
   const destination = flow === 'recovery' && typeof pending !== 'string' ? null : pending;
@@ -233,18 +230,22 @@ async function redirectFor(flow: AuthFlow, invite: string | null, task: ReturnTy
   const inviteRecord = intent && JSON.stringify(intent);
   const resetRecord = resetSessionId
     ? JSON.stringify({ attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }) : null;
-  await Promise.all([
-    webOAuthAttempt || storeReset ? undefined : writeFlowStorage(INTENT_KEY, inviteRecord),
-    writeAuthTaskIntent(taskIntent),
-    flow === 'recovery' ? storeReset ? storeReset(resetRecord, inviteRecord) : writeFlowStorage(SIGNED_IN_RESET_KEY, resetRecord) : undefined,
-  ]);
-
   const path = flow === 'recovery' && !attempt ? '/reset-password' : authReturnPath(flow, attempt);
-  if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    return new URL(path, `${window.location.origin}/`).toString();
-  }
   const [route = '', search] = path.split('?');
-  return Linking.createURL(route, { queryParams: Object.fromEntries(new URLSearchParams(search)) });
+  const redirectTo = Platform.OS === 'web' && typeof window !== 'undefined'
+    ? new URL(path, `${window.location.origin}/`).toString()
+    : Linking.createURL(route, { queryParams: Object.fromEntries(new URLSearchParams(search)) });
+  return { redirectTo, inviteRecord, resetRecord, taskIntent };
+}
+
+async function redirectFor(flow: 'signup' | 'oauth', invite: string | null, task: ReturnType<typeof createAuthTask>,
+  { webOAuthAttempt }: { webOAuthAttempt?: string } = {}): Promise<string> {
+  const { redirectTo, inviteRecord, taskIntent } = prepareAuthRedirect(flow, invite, task, { webOAuthAttempt });
+  await Promise.all([
+    webOAuthAttempt ? undefined : writeFlowStorage(INTENT_KEY, inviteRecord),
+    writeAuthTaskIntent(taskIntent),
+  ]);
+  return redirectTo;
 }
 
 async function getReturnIntent(info: ReturnType<typeof readAuthReturn>): Promise<string | null> {
@@ -973,21 +974,19 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
     signOut: () => leaveSession(),
 
-    requestPasswordReset: (email, invite) => runAuthCommand(async () => {
-      if (Platform.OS === 'web') {
-        clearWebOAuthAttempt();
-        authTask.discardPublicTask();
-      }
+    requestPasswordReset: async (email, invite) => {
+      const changed = () => new AuthActionError('Your session changed. Open password reset again.');
       const address = normalizeEmail(email);
-      const expected = session?.access_token ?? null;
+      const expectedCallback = callbackEpoch.current;
+      const matches = (raw: string | null) => callbackEpoch.current === expectedCallback &&
+        boundary.snapshot().scope === dataScope && matchesStoredSession(raw, session);
       async function verifyReader() {
-        const stored = authSessionKey ? storedAccessToken(await sessionStorage.getItem(authSessionKey)) : expected;
-        const current = boundary.snapshot();
-        if (current.scope !== dataScope || (current.session?.access_token ?? null) !== expected || stored !== expected) {
-          throw new AuthActionError('Your session changed. Open password reset again.');
-        }
+        if (!authSessionKey || !matches(await sessionStorage.getItem(authSessionKey))) throw changed();
       }
       await verifyReader();
+      const keys = [NATIVE_VERIFIER_KEY, SIGNED_IN_RESET_KEY, INTENT_KEY];
+      if (Platform.OS !== 'web') keys.push(NATIVE_OAUTH_KEY);
+      const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
       let resetSessionId: string | undefined;
       if (session) {
         if (mfaStatus !== 'ready' || isRecoveringPassword || !session.user.email || normalizeEmail(session.user.email) !== address) {
@@ -996,25 +995,25 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         resetSessionId = await authSessionId(client, session) ?? undefined;
         if (!resetSessionId) throw new AuthActionError('Could not verify your session. Try again.');
       }
-      await clearNativeOAuth();
-      const isCurrent = () => boundary.snapshot().scope === dataScope && boundary.snapshot().session?.access_token === session?.access_token;
-      const matches = (raw: string | null) => isCurrent() && storedAccessToken(raw) === expected;
-      const redirectTo = await redirectFor('recovery', session ? null : invite ?? null, authTask, { resetSessionId,
-        storeReset: async (record, inviteRecord) => {
-          if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[SIGNED_IN_RESET_KEY, record], [INTENT_KEY, inviteRecord]])) {
-            throw new AuthActionError('Your session changed. Open password reset again.');
-          }
-        } });
-      await verifyReader();
-      const previousVerifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
+      const { redirectTo, resetRecord, inviteRecord, taskIntent } = prepareAuthRedirect(
+        'recovery', session ? null : invite ?? null, authTask, { resetSessionId });
       let published: string | null = null;
       try {
+        // The isolated client awaits the local verifier write before sending
+        // the email. Only the local preparation needs the auth command lock.
         const { error } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
-          async (verifier) => {
-            if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, verifier]],
-              [[NATIVE_VERIFIER_KEY, previousVerifier]])) throw new AuthActionError('Your session changed. Open password reset again.');
+          (verifier) => runAuthCommand(async () => {
+            const updates = [[SIGNED_IN_RESET_KEY, resetRecord], [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]] as const;
+            const entries = Platform.OS === 'web' ? updates : [[NATIVE_OAUTH_KEY, null] as const, ...updates];
+            if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, entries, expected)) throw changed();
             published = verifier;
-          });
+            await verifyReader();
+            if (Platform.OS === 'web') {
+              clearWebOAuthAttempt();
+              authTask.discardPublicTask();
+            }
+            await writeAuthTaskIntent(taskIntent);
+          }));
         if (error) throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
       } catch (error) {
         if (published) await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null]],
@@ -1022,7 +1021,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         throw error;
       }
       await verifyReader();
-    }),
+    },
 
     updatePassword: (password) => runAuthCommand(async () => {
       if (!session || !isRecoveringPassword) throw new AuthActionError('Request a new password reset link.');

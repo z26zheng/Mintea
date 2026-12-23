@@ -20,9 +20,9 @@ const hook = registerHooks({ resolve(specifier, context, nextResolve) {
 const { createNativeSessionStorage } = await import(nativeStorageUrl);
 hook.deregister();
 
-const knownSession = (id, issuedAt = 0) => ({
+const knownSession = (id, issuedAt = 0, sessionId = `${id}-session`) => ({
   user: { id, email: `${id}@example.test` },
-  access_token: `header.${Buffer.from(JSON.stringify({ sub: id, session_id: `${id}-session`, iat: issuedAt })).toString('base64url')}.signature`,
+  access_token: `header.${Buffer.from(JSON.stringify({ sub: id, session_id: sessionId, iat: issuedAt })).toString('base64url')}.signature`,
 });
 const source = new URL('../apps/mintea/lib/auth.tsx', import.meta.url);
 const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
@@ -32,10 +32,11 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordRequest, passwordResult,
-  beforeOAuthExchange, afterSessionRead, nativeStorage, locks, resetRequest,
+  beforeOAuthExchange, afterSessionRead, nativeStorage, locks, resetRequest, beforeResetVerifier,
+  resetVerifier = 'recovery-verifier', sharedItems,
 } = {}) {
   const key = 'sb-project-auth-token';
-  const items = new Map(stored);
+  const items = sharedItems ?? new Map(stored);
   const tabItems = new Map(tabStored);
   if (first) items.set(key, JSON.stringify(first));
   const listeners = new Map();
@@ -191,9 +192,10 @@ function authProvider(path, first, callback, {
             : { data: { session: null }, error: { message: 'Expired' } };
         },
         resetPasswordForEmail: async (email, options) => {
-          calls.push([email, options.redirectTo]);
-          verifier = 'recovery-verifier';
+          await beforeResetVerifier?.();
+          verifier = resetVerifier;
           await publishVerifier?.(verifier);
+          calls.push([email, options.redirectTo]);
           return resetRequest ? resetRequest() : { error: null };
         },
       }, () => verifier),
@@ -790,7 +792,7 @@ test('a sign-out queued before a new login cannot clear the replacement session 
   assert.equal(view.items.get(`${view.key}-code-verifier`), 'new-verifier');
 });
 
-test('local sign-out bypasses a password reset holding the auth command lock and protects replacement PKCE', async () => {
+test('local sign-out and the next password sign-in can finish while a reset request is stalled', async () => {
   for (const response of [{ error: null }, { error: { message: 'Request failed' } }]) {
     const started = Promise.withResolvers();
     const reset = Promise.withResolvers();
@@ -811,20 +813,91 @@ test('local sign-out bypasses a password reset holding the auth command lock and
     const old = view.render();
     const requesting = assert.rejects(old.requestPasswordReset(first.user.email), /session changed|reset link/i);
     await started.promise;
-    assert.equal(lockBusy, true);
+    assert.equal(lockBusy, false);
     const exit = old.signOut();
     await tick();
     assert.equal(view.render().session, null);
     await exit;
     assert.equal(view.items.has(view.key), false);
     const replacement = knownSession('replacement');
-    view.signIn(replacement);
+    view.setPasswordSession(replacement);
+    const signIn = view.render().signIn(replacement.user.email, 'fixture-password');
+    await tick();
+    assert.equal(view.render().session?.user.id, 'replacement');
+    await signIn;
     view.items.set(`${view.key}-code-verifier`, 'replacement-verifier');
     reset.resolve(response);
     await requesting;
     assert.equal(view.render().session.user.id, 'replacement');
     assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-verifier');
     assert.deepEqual(view.revocations, [[first.access_token, 'local']]);
+  }
+});
+
+test('a password reset accepts refreshes of the same login before its verifier is saved and after sending', async () => {
+  const preparing = Promise.withResolvers();
+  const publish = Promise.withResolvers();
+  const sending = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const first = knownSession('first');
+  const view = authProvider('/settings', first, null, {
+    beforeResetVerifier() { preparing.resolve(); return publish.promise; },
+    resetRequest() { sending.resolve(); return reply.promise; },
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const old = view.render();
+  view.store(knownSession('first', 1));
+  const request = old.requestPasswordReset(first.user.email);
+  await preparing.promise;
+  view.receive('TOKEN_REFRESHED', knownSession('first', 2));
+  publish.resolve();
+  await sending.promise;
+  view.receive('TOKEN_REFRESHED', knownSession('first', 3));
+  reply.resolve({ error: null });
+  await request;
+  const [[, url]] = view.calls;
+  const { searchParams } = new URL(url);
+  assert.ok(flow.matchesSignedInReset(view.items.get('mintea.auth-signed-in-reset'), searchParams.get('attempt'), 'first-session', Date.now()));
+  assert.equal(view.items.get(`${view.key}-code-verifier`), 'recovery-verifier');
+
+  // A new login can have the same user ID and email before its notification arrives.
+  view.store(knownSession('first', 4, 'replacement-session'));
+  await assert.rejects(old.requestPasswordReset(first.user.email), /session changed/);
+  assert.equal(view.calls.length, 1);
+});
+
+test('a pending reset across tabs cannot replace a newer reset or clear its verifier on error', async () => {
+  for (const waitingFor of ['verifier', 'response']) {
+    const first = knownSession('first');
+    const oldStarted = Promise.withResolvers();
+    const releaseOld = Promise.withResolvers();
+    const sharedItems = new Map();
+    const oldView = authProvider('/settings', first, null, {
+      sharedItems, resetVerifier: 'older-verifier',
+      beforeResetVerifier: waitingFor === 'verifier' ? () => { oldStarted.resolve(); return releaseOld.promise; } : undefined,
+      resetRequest: waitingFor === 'response' ? () => { oldStarted.resolve(); return releaseOld.promise; } : undefined,
+    });
+    const newView = authProvider('/settings', first, null, { sharedItems, resetVerifier: 'newer-verifier' });
+    oldView.render();
+    newView.render();
+    await tick();
+    oldView.render();
+    newView.render();
+    await tick();
+    const old = assert.rejects(oldView.render().requestPasswordReset(first.user.email), /session changed|reset link/i);
+    await oldStarted.promise;
+    await newView.render().requestPasswordReset(first.user.email);
+    const newerReset = sharedItems.get('mintea.auth-signed-in-reset');
+    assert.ok(newerReset);
+    assert.equal(sharedItems.get(`${newView.key}-code-verifier`), 'newer-verifier');
+    releaseOld.resolve({ error: { message: 'Request failed' } });
+    await old;
+    assert.equal(sharedItems.get('mintea.auth-signed-in-reset'), newerReset);
+    assert.equal(sharedItems.get(`${newView.key}-code-verifier`), 'newer-verifier');
+    assert.equal(oldView.calls.length, waitingFor === 'verifier' ? 0 : 1);
   }
 });
 
