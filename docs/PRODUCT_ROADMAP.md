@@ -16,7 +16,8 @@ cancel once and switch to a second account. Check both tabs, Back and reload.
 Repeat with browser messaging unavailable and with a failed storage removal.
 The earlier account’s balances, forms and transactions must stay out of the
 new session. If sign-out fails, show the warning and let the user retry.
-Repeat on iPhone and Android, including a restart after sign-out.
+Repeat on iPhone and Android, including a restart after sign-out. Check that
+the Settings label and tap target clear the device’s navigation controls.
 
 These checks take priority over the broader feature sequence below.
 They require no bank connection or changes to the hosted database.

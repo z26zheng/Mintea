@@ -97,9 +97,11 @@ export default function TabsLayout() {
           // a proportion of the window (25%), which silently beats `width`.
           ...(isCompact
             ? {
-                minHeight: 68,
+                // Custom padding replaces the navigator's safe-area padding.
+                // Keep the entire row above Android buttons and the home indicator.
+                height: 68 + insets.bottom,
                 paddingTop: 6,
-                paddingBottom: 6,
+                paddingBottom: 6 + insets.bottom,
               }
             : {
                 width: 240,
