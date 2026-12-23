@@ -30,6 +30,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 }).outputText;
 
 function authProvider(path, first, callback, {
+  signupSession = null, afterConfirmationRequest,
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, afterSessionRead, afterStorageRead, nativeStorage, locks, resetRequest, beforeResetVerifier,
@@ -79,6 +80,12 @@ function authProvider(path, first, callback, {
       code_challenge: 'a'.repeat(43),
     });
     return { data: { url: `https://example.test/auth/v1/authorize?${params}` }, error: null };
+  }
+  async function sendConfirmation(email, options, publishVerifier, session = null) {
+    await publishVerifier('confirmation-verifier');
+    calls.push([email, options.emailRedirectTo]);
+    await afterConfirmationRequest?.();
+    return { error: null, data: { session } };
   }
   const client = { auth: {
     onAuthStateChange(listener) { authEvent = listener; return { data: { subscription: { unsubscribe() {} } } }; },
@@ -176,12 +183,8 @@ function authProvider(path, first, callback, {
       authSessionKey: key,
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
       withWebOAuthClient: (verifier, run, publishVerifier) => run({
-        signUp: async ({ email, options }) => {
-          verifier = 'confirmation-verifier';
-          await publishVerifier(verifier);
-          calls.push([email, options.emailRedirectTo]);
-          return { error: null, data: { session: null } };
-        },
+        signUp: ({ email, options }) => sendConfirmation(email, options, publishVerifier, signupSession),
+        resend: ({ email, options }) => sendConfirmation(email, options, publishVerifier),
         signInWithOAuth: async (credentials) => {
           verifier = randomUUID();
           return authorize(credentials);
@@ -1927,6 +1930,129 @@ function mailReturn(view, code) {
   const url = new URL(view.calls.at(-1)[1]);
   url.searchParams.set('code', code);
   return url.pathname + url.search;
+}
+
+for (const action of ['signup', 'resend']) {
+  for (const stage of ['chooser', 'exchange']) {
+    test(`${action} in a second tab retires an older Google ${stage}`, async () => {
+      const sharedItems = new Map();
+      const launch = authProvider('/sign-in', null, null, { sharedItems });
+      launch.render();
+      await tick();
+      await launch.render().signInWithProvider('google');
+      const exchange = Promise.withResolvers();
+      const incoming = authProvider(webOAuthReturn(launch), null, knownSession('old-google'), {
+        sharedItems, tabStored: launch.tabItems, deferExchange: exchange.promise,
+      });
+      if (stage === 'exchange') {
+        incoming.render();
+        await tick();
+        assert.equal(incoming.oauthExchanges.length, 1);
+      }
+
+      const request = authProvider('/sign-in', null, null, { sharedItems });
+      request.render();
+      await tick();
+      const invite = 'd'.repeat(64);
+      if (action === 'signup') {
+        assert.deepEqual(await request.render().signUp('mail@example.test', 'Fictional password', invite),
+          { status: 'confirmation-required' });
+      } else {
+        await request.render().resendConfirmation('mail@example.test', invite);
+      }
+
+      if (stage === 'chooser') incoming.render();
+      exchange.resolve();
+      await tick();
+      assert.equal(incoming.oauthExchanges.length, stage === 'exchange' ? 1 : 0);
+      assert.equal(incoming.render().authReturn?.outcome, 'failed');
+      assert.equal(sharedItems.has(launch.key), false);
+      const confirmed = authProvider(mailReturn(request, 'new-mail'), null, knownSession('mail'), { sharedItems });
+      confirmed.render();
+      await tick();
+      assert.deepEqual(confirmed.storedCodeExchanges, [['new-mail', 'confirmation-verifier']]);
+      assert.equal(confirmed.render().session?.user.id, 'mail');
+      assert.equal(confirmed.render().authReturn?.invite, invite);
+    });
+  }
+}
+
+for (const newer of ['Google chooser', 'password reset']) {
+  test(`signup cannot retire a ${newer} published while its verifier write waits`, async () => {
+    const sharedItems = new Map();
+    const ready = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const request = authProvider('/sign-in', null, null, {
+      sharedItems, beforeStorageWrite() { ready.resolve(); return release.promise; },
+    });
+    const other = authProvider('/sign-in', null, null, { sharedItems });
+    request.render();
+    other.render();
+    await tick();
+    const signup = assert.rejects(request.render().signUp('mail@example.test', 'Fictional password'), /session changed/i);
+    await ready.promise;
+    if (newer === 'Google chooser') await other.render().signInWithProvider('google');
+    else await other.render().requestPasswordReset('mail@example.test');
+    const receipt = new Map(sharedItems);
+    release.resolve();
+    await signup;
+    assert.deepEqual(request.calls, []);
+    assert.deepEqual(sharedItems, receipt);
+
+    const callback = newer === 'Google chooser' ? webOAuthReturn(other) : mailReturn(other, 'new-reset');
+    const current = authProvider(callback, null, knownSession('current'), { sharedItems, tabStored: other.tabItems });
+    current.render();
+    await tick();
+    assert.equal(current.render().session?.user.id, 'current');
+    assert.equal(current.render().isRecoveringPassword, newer === 'password reset');
+  });
+}
+
+for (const replacement of [null, 'Google chooser', 'password login for the same account']) {
+  test(`immediate signup respects ${replacement ?? 'its own browser state'}`, async () => {
+    const sharedItems = new Map();
+    const ready = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const signedUp = knownSession('reader', 0, 'signup-session');
+    const request = authProvider('/sign-in', null, null, {
+      sharedItems, signupSession: signedUp, afterConfirmationRequest() { ready.resolve(); return release.promise; },
+    });
+    const other = authProvider('/sign-in', null, null, { sharedItems });
+    request.render();
+    other.render();
+    await tick();
+    await other.render().signInWithProvider('google');
+    const signup = request.render().signUp('reader@example.test', 'Fictional password');
+    const result = replacement ? assert.rejects(signup, /session changed/i) : signup;
+    await ready.promise;
+    assert.equal(sharedItems.has(boundaries.webExchangeKey(request.key)), false);
+
+    const passwordSession = knownSession('reader', 1, 'password-session');
+    if (replacement === 'Google chooser') await other.render().signInWithProvider('google');
+    else if (replacement) {
+      other.setPasswordSession(passwordSession);
+      await other.render().signIn('reader@example.test', 'Fictional password');
+    }
+    release.resolve();
+    if (!replacement) {
+      assert.deepEqual(await result, { status: 'signed-in' });
+      assert.deepEqual(request.render().session, signedUp);
+      assert.equal(sharedItems.has(request.key + '-code-verifier'), false);
+    } else {
+      await result;
+      assert.equal(request.render().session, null);
+      if (replacement === 'Google chooser') {
+        const current = authProvider(webOAuthReturn(other, 1), null, knownSession('new-google'), {
+          sharedItems, tabStored: other.tabItems,
+        });
+        current.render();
+        await tick();
+        assert.equal(current.render().session?.user.id, 'new-google');
+      } else {
+        assert.deepEqual(JSON.parse(sharedItems.get(request.key)), passwordSession);
+      }
+    }
+  });
 }
 
 for (const firstFlow of ['signup', 'recovery']) {

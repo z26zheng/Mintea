@@ -247,12 +247,17 @@ async function requestConfirmation(email: string, password: string | null, invit
   task: ReturnType<typeof createAuthTask>, signedIn: (next: Session) => void) {
   const { redirectTo, emailRecord, inviteRecord, taskIntent } = prepareAuthRedirect('signup', invite, task);
   const changed = () => new AuthActionError('Your session changed. Try again.');
-  const expected = await Promise.all([EMAIL_LINK_KEY, NATIVE_VERIFIER_KEY].map(async (key) =>
-    [key, await sessionStorage.getItem(key)] as const));
+  const keys = [EMAIL_LINK_KEY, NATIVE_VERIFIER_KEY];
+  if (Platform.OS === 'web') keys.push(WEB_EXCHANGE_KEY);
+  const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
+  const retiredBrowserReturn: AuthStorageEntry[] = Platform.OS === 'web' ? [[WEB_EXCHANGE_KEY, null]] : [];
   let published: string | undefined;
   const publish = async (verifier: string) => {
+    // A pending Google chooser or exchange must give way to this email link.
+    // Compare its reservation so a newer browser flow can keep its own return.
     if (!await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null,
-      [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord], [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]],
+      [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord], [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier],
+        ...retiredBrowserReturn],
       expected)) throw changed();
     published = verifier;
     await writeAuthTaskIntent(taskIntent);
@@ -273,7 +278,7 @@ async function requestConfirmation(email: string, password: string | null, invit
           const next = data.session;
           if (!published || !await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null,
             [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null], [INTENT_KEY, null], [authSessionKey, JSON.stringify(next)]],
-            matches(), () => signedIn(next))) throw changed();
+            [...matches(), ...retiredBrowserReturn], () => signedIn(next))) throw changed();
           return { status: 'signed-in' };
         }
       }
