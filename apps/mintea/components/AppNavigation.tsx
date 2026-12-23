@@ -154,7 +154,9 @@ export function AppNavigation({ current }: { current?: string }) {
   // Let the whole sidebar scroll when the header and footer would crowd out the links.
   const scrollAll = Platform.OS === 'web' && usableHeight / Math.max(1, fontScale) < 480;
   const fixedSidebar = Platform.OS === 'web' && !rail && !scrollAll;
-  const short = usableHeight < 852;
+  // Rail labels sit below their icons. Use compact spacing early enough
+  // to keep the last Help link clear of the pinned Profile shortcut.
+  const short = usableHeight < (rail ? 936 : 852);
   const rowGap = short ? 'gap-0' : compactHeight ? 'gap-0.5' : 'gap-1';
   const sideItem = rail
     ? `justify-center ${short ? 'min-h-11 gap-0.5 py-1' : compactHeight ? 'min-h-12 gap-1 py-1' : 'min-h-12 gap-1 py-2'}`

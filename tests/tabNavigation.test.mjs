@@ -108,9 +108,9 @@ test('signed-in sidebars place Profile outside the destinations at ordinary lapt
   }
 });
 
-test('the short desktop sidebar keeps its header and Appearance visible around the scrolling destinations', () => {
-  for (const width of [900, 1280]) {
-    const side = keyboardNavigation('web', false, { width, height: 720, session: { user: { id: 'reader' } } });
+test('compact tablet and desktop navigation keeps Help and Profile reachable', () => {
+  for (const [width, height] of [[900, 720], [900, 890], [1280, 720]]) {
+    const side = keyboardNavigation('web', false, { width, height, session: { user: { id: 'reader' } } });
     const children = side.render().props.children.filter(Boolean);
     assert.equal(children.length, width === 900 ? 2 : 3);
     const scroll = children.find(({ type }) => type === 'ScrollView');
