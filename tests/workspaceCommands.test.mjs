@@ -41,6 +41,8 @@ test('everyday sign-out and switching phrases open the session settings', () => 
     'switch to another account', 'sign in as a different user', 'sign in with another account',
   ]) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, session, phrase);
 
+  assert.deepEqual(searchWorkspaceCommands('change my email address')[0]?.href,
+    { pathname: '/(tabs)/settings', params: { section: 'access', task: 'email' } });
   assert.equal(searchWorkspaceCommands('reset my password')[0]?.id, 'password');
   assert.equal(searchWorkspaceCommands('two factor authentication')[0]?.id, 'mfa');
   assert.equal(searchWorkspaceCommands('download my transactions')[0]?.id, 'export');

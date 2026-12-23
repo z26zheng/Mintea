@@ -13,6 +13,7 @@ const titles = new Map<string, string>([
   ['(auth)/reset-password', 'Choose a new password'],
   ['(auth)/verify-mfa', 'Verify your sign-in'],
   ['(auth)/auth/callback', 'Finish sign-in'],
+  ['(auth)/auth/email-change', 'Check your sign-in email'],
   ['preview', 'Product preview'],
   ...Object.entries(publicResources).map(([route, { title }]): [string, string] => [route, title]),
   ['account/[id]', 'Account details'],

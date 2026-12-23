@@ -20,6 +20,7 @@ export const settingsTopics = {
   session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline', keywords: 'logout log off signout logoff change accounts user users different profile session end' },
   connect: { label: 'Connect a bank', detail: 'Link through Plaid.', section: 'banks', icon: 'add-circle-outline', keywords: 'add link plaid institution account different phone' },
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
+  email: { label: 'Sign-in email', detail: 'Review the email you use for Mintea.', section: 'access', icon: 'mail-outline', keywords: 'email address change update new login mail confirmation verify' },
   password: { label: 'Password and sign-in', detail: 'Find your sign-in method or change your Mintea password by email.', section: 'access', icon: 'lock-open-outline', keywords: 'change forgot reset recover recovery email google apple login password update credentials resend link' },
   device: { label: 'Device app lock', detail: 'Use your device biometrics or passcode.', section: 'access', icon: 'lock-closed-outline', keywords: 'screen privacy face id touch fingerprint biometrics', nativeOnly: true },
 } as const satisfies Record<string, {
@@ -101,11 +102,12 @@ const normalize = (text: string) => text.toLowerCase().normalize('NFKD')
 export function draftDestinations(drafts: SettingsDrafts) {
   const results: SettingsResult[] = [];
   const phones = Object.keys(drafts.bankPhones).length;
-  function add(topic: 'name' | 'timezone' | 'connections', detail: string) {
+  function add(topic: 'name' | 'timezone' | 'connections' | 'email', detail: string) {
     results.push({ ...settingsTopics[topic], id: topic, topic, detail });
   }
   if (drafts.name) add('name', 'Review your unsaved name.');
   if (drafts.timezone) add('timezone', 'Review the unsaved time zone.');
+  if (drafts.email) add('email', 'Review your unsaved address.');
   if (phones) add('connections', phones === 1 ? 'Review one phone draft.' : `Review ${phones} phone drafts.`);
   return results;
 }

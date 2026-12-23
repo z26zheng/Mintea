@@ -46,7 +46,12 @@ function SettingsWorkspace() {
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const { sessionScope, canChangeSignInEmail } = useAuth();
   const [drafts, setDrafts] = useState<SettingsDrafts>({ bankPhones: {} });
+  // A replacement credential for the same user must also drop the proposed address.
+  if (drafts.email && (drafts.email.sessionScope !== sessionScope || !canChangeSignInEmail)) {
+    setDrafts({ ...drafts, email: undefined });
+  }
   const count = settingsDraftCount(drafts);
   const draftLinks = draftDestinations(drafts);
   const dirty = count > 0;
@@ -329,7 +334,9 @@ function SettingsWorkspace() {
               onTimeZoneDraft={(timezone) => setDrafts((previous) => ({ ...previous, timezone }))} />
               : current.key === 'banks' ? <BankSettings {...panelProps} phoneDrafts={drafts.bankPhones}
                 onPhoneDraft={(id, draft) => setDrafts((previous) => updateBankPhoneDraft(previous, id, draft))} />
-              : current.key === 'tools' ? <OrganizeSettings /> : <AccessSettings {...panelProps} hasDrafts={dirty} />}
+              : current.key === 'tools' ? <OrganizeSettings /> : <AccessSettings {...panelProps} hasDrafts={dirty} emailDraft={drafts.email}
+                onEmailDraft={(email, expected) => setDrafts((previous) => expected && previous.email !== expected
+                  ? previous : { ...previous, email })} />}
           </View>
         </ScrollView>
       </View>

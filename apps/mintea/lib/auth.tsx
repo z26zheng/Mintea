@@ -12,7 +12,8 @@ import {
 } from '@mintea/core';
 
 import { sessionStorage } from './sessionStorage';
-import { authSessionKey, sessionDataClient, withWebOAuthClient } from './supabase';
+import { authSessionKey, sessionDataClient, withSignInEmailClient, withWebOAuthClient } from './supabase';
+import { SIGN_IN_EMAIL_CHANGE_PATH, emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
 import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, storedAccessToken } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
@@ -39,6 +40,7 @@ import {
   readNativeOAuthAttempt,
   readRecoveryRecord,
   revokeCurrentDeviceSession,
+  validateAuthEmail,
   webAuthTask,
   webAuthCode,
   type AccountPath,
@@ -97,6 +99,9 @@ type AuthState = {
   providers: readonly SocialProvider[];
   signInWithProvider: (provider: SocialProvider, invite: string | null, switching: boolean, reviewFamily?: boolean) => Promise<void>;
   signOut: () => Promise<void>;
+  canChangeSignInEmail: boolean;
+  checkSignInEmail: () => Promise<SignInEmailStatus>;
+  requestSignInEmailChange: (email: string, reviewed: SignInEmailStatus) => Promise<SignInEmailStatus>;
   requestPasswordReset: (email: string, invite?: string | null) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
   passwordResetDraft: string;
@@ -379,6 +384,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const isRecoveringPassword = Boolean(userId && recoveryScope === dataScope);
   const authReturn = linkReturn?.userId && linkReturn.userId !== userId ? null : linkReturn;
   const { mfaStatus, retainingSession, queryViewer } = sessionAccess(session, assurance, isRecoveringPassword);
+  const emailChangeRedirect = Platform.OS === 'web' && typeof window === 'undefined' ? null : signInEmailChangeRedirect({
+    authUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? '',
+    webOrigin: Platform.OS === 'web' ? window.location.origin : undefined,
+    hostedVerified: process.env.EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE === 'true',
+    localTest: process.env.EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE === 'true',
+  });
+  const canChangeSignInEmail = Boolean(emailChangeRedirect && mfaStatus === 'ready' && !isRecoveringPassword && emailChangeEligible(session?.user));
 
   useEffect(() => {
     if (!token || !userId) {
@@ -598,11 +610,33 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // check also covers browsers where BroadcastChannel isn't available.
       reconcileTimer = setTimeout(async () => {
         try {
-          const token = storedAccessToken(await sessionStorage.getItem(authSessionKey));
-          if (!active || revision !== reconcileRevision || token === (boundary.snapshot().session?.access_token ?? null)) return;
+          const raw = await sessionStorage.getItem(authSessionKey);
+          const token = storedAccessToken(raw);
+          if (!active || revision !== reconcileRevision) return;
+          const current = boundary.snapshot().session;
+          if (token === (current?.access_token ?? null)) {
+            // A verified email change updates user metadata without replacing the token.
+            if (current && raw) {
+              const { user } = JSON.parse(raw) as Session;
+              if (user?.id === current.user.id && user.email_confirmed_at && user.email && user.email !== current.user.email) {
+                onSession('USER_UPDATED', { ...current, user: { ...current.user, email: user.email, email_confirmed_at: user.email_confirmed_at } });
+              }
+            }
+            return;
+          }
           if (!token) {
             onSession('SIGNED_OUT', null);
             return;
+          }
+          if (current && raw) {
+            const candidate = JSON.parse(raw) as Session;
+            const id = localSessionId(candidate);
+            if (!id || id !== localSessionId(current) || candidate.user?.id !== current.user.id) {
+              // Storage already replaced this account. A refresh or recovery
+              // read for the newcomer must not keep the old workspace visible.
+              boundary.retire(current);
+              onSession('SIGNED_OUT', null);
+            }
           }
           const { data, error } = await client.auth.getSession();
           const next = data.session;
@@ -661,6 +695,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
       }
       const callback = webReturn.current;
+      if (Platform.OS === 'web' && window.location.pathname.replace(/\/$/, '') === SIGN_IN_EMAIL_CHANGE_PATH &&
+          (window.location.search || window.location.hash)) {
+        window.history.replaceState(window.history.state, '', SIGN_IN_EMAIL_CHANGE_PATH);
+      }
       if (callback && window.location.href === callback.href) {
         window.history.replaceState(window.history.state, '', cleanAuthReturn(callback.href));
       }
@@ -797,6 +835,61 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     };
     return Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
   }, [authTask, boundary, client, dataScope]);
+
+  const readOrChangeEmail = useCallback(async (nextEmail?: string, reviewed?: SignInEmailStatus): Promise<SignInEmailStatus> => {
+    const changed = () => new AuthActionError('Your session changed. Try again.');
+    if (!canChangeSignInEmail || !emailChangeRedirect || !session || !authSessionKey) {
+      throw new AuthActionError('Verify your sign-in before changing your email.');
+    }
+    if (!onlineManager.isOnline()) throw new AuthActionError('Connect to the internet to check or change your sign-in email.');
+    const address = nextEmail === undefined ? undefined : normalizeEmail(nextEmail);
+    if (address !== undefined && validateAuthEmail(address)) throw new AuthActionError('Enter a valid new email address.');
+    const isCurrent = () => {
+      const current = boundary.snapshot();
+      return current.scope === dataScope && !current.recovering && current.session?.access_token === session.access_token;
+    };
+    const readCurrentStorage = async () => {
+      if (!isCurrent()) return null;
+      const raw = await sessionStorage.getItem(authSessionKey);
+      return isCurrent() && storedAccessToken(raw) === session.access_token ? raw : null;
+    };
+    if (!await readCurrentStorage()) throw changed();
+
+    const status = await withSignInEmailClient(session, async () => Boolean(await readCurrentStorage()), async (auth) => {
+      const { data, error } = await auth.getUser(session.access_token);
+      if (error || !data.user || data.user.id !== session.user.id || !data.user.email) {
+        throw new AuthActionError('Could not check your sign-in email. Try again.');
+      }
+      if (!emailChangeEligible(data.user)) throw new AuthActionError('This sign-in method does not support changing your email in Mintea.');
+      if (address === undefined) return data.user;
+      if (!reviewed || data.user.email !== reviewed.email || (data.user.new_email || null) !== reviewed.pendingEmail) {
+        throw new AuthActionError('Your sign-in email details changed. Check email status before trying again.');
+      }
+      if (address === normalizeEmail(data.user.email)) throw new AuthActionError('Enter an email different from your current sign-in email.');
+      const updated = await auth.updateUser({ email: address }, { emailRedirectTo: emailChangeRedirect });
+      if (updated.error?.code === 'insufficient_aal') {
+        if (isCurrent()) recheckMfa();
+        throw new AuthActionError('Verify your authenticator before changing your sign-in email.');
+      }
+      if (updated.error || !updated.data.user || updated.data.user.id !== session.user.id) {
+        throw new AuthActionError('Could not request an email change. Check both inboxes before trying again.');
+      }
+      return updated.data.user;
+    });
+
+    // Update only server-confirmed identity metadata on the exact credential
+    // being displayed. The pending address stays out of shared storage.
+    const raw = await readCurrentStorage();
+    if (!raw || !status.email || !status.email_confirmed_at) throw changed();
+    const stored = JSON.parse(raw) as Session;
+    if (stored.user.email !== status.email) {
+      const next = { ...stored, user: { ...stored.user, email: status.email, email_confirmed_at: status.email_confirmed_at } };
+      if (!await sessionStorage.setIfCurrent(authSessionKey, JSON.stringify(next), (candidate) => candidate === raw && isCurrent()) ||
+          !isCurrent()) throw changed();
+      receiveSession.current?.('USER_UPDATED', next);
+    }
+    return { email: status.email, pendingEmail: status.new_email || null };
+  }, [boundary, canChangeSignInEmail, dataScope, emailChangeRedirect, recheckMfa, session]);
 
   const value = useMemo<AuthState>(() => ({
     client: dataClient,
@@ -973,6 +1066,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     },
 
     signOut: () => leaveSession(),
+    canChangeSignInEmail,
+    checkSignInEmail: () => readOrChangeEmail(),
+    requestSignInEmailChange: readOrChangeEmail,
 
     requestPasswordReset: async (email, invite) => {
       const changed = () => new AuthActionError('Your session changed. Open password reset again.');
@@ -1051,7 +1147,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setRecoveryScope((current) => current === dataScope ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
     }),
-  }), [authReturn, authTask, boundary, client, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session]);
+  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

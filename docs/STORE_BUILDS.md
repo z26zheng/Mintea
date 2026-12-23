@@ -21,6 +21,14 @@ store Android project rejects a fallback debug keystore. A generated store
 iOS project requires a device Release build with a distribution identity.
 The artifact check confirms the signing and embedded configuration.
 
+## Sign-in email
+
+The change action is off by default. Before enabling it, complete the
+[verified email checks](RELEASE.md#verified-email-changes) using the
+intended mobile build. Verify the native return after each inbox confirms.
+Check that an active two-factor session remains verified and that a
+signed-out reader still needs to sign in.
+
 ## Native provider sign-in
 
 Store and preview builds offer email and password by default. Set

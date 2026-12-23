@@ -8,6 +8,7 @@ import ts from 'typescript';
 
 import { CONFIRMATION_RESEND_DELAY_MS, createAuthTask, validateAuthEmail } from '../apps/mintea/lib/authFlow.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
+import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
 
 const require = createRequire(import.meta.url);
 const pass = ({ children }) => children;
@@ -27,7 +28,7 @@ function load(component, modules, path = '../apps/mintea/components/settings/' +
 function setup(platform = 'web') {
   const authTask = createAuthTask();
   authTask.setUser('reader');
-  const screen = { focused: true, busy: false, width: 390, fontScale: 1,
+  const screen = { focused: true, busy: false, pendingKeys: [], disclosureControls: new Map(), width: 390, fontScale: 1,
     profile: { id: 'reader', display_name: 'Taylor', timezone: 'UTC' } };
   const session = { user: { id: 'reader', email: 'taylor@example.test', app_metadata: { provider: 'email' } } };
   const scope = {};
@@ -73,7 +74,10 @@ function setup(platform = 'web') {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => !screen.offline },
-      useIsMutating: () => Number(screen.busy),
+      useIsMutating: (filters) => [
+        ...(screen.busy ? [['settings']] : []), ...screen.pendingKeys,
+      ].filter((mutationKey) => filters.mutationKey.every((value, i) => mutationKey[i] === value) &&
+        (!filters.predicate || filters.predicate({ options: { mutationKey } }))).length,
       useQuery: () => ({ data: screen.profile, isPending: !screen.profile, isError: screen.error, isPlaceholderData: screen.placeholder }),
       useQueryClient: () => ({ clear: () => events.push('clear') }),
       useMutation: (options) => {
@@ -83,19 +87,24 @@ function setup(platform = 'web') {
           assert.equal(options.retry, false);
           assert.equal(options.meta.shareChanges, false);
           setStatus({ isPending: true });
+          screen.pendingKeys.push(options.mutationKey);
           pending = options.mutationFn(value).then(() => {
             options.onSuccess?.();
             setStatus({ isSuccess: true });
           }, (error) => {
             options.onError?.(error);
             setStatus({ isError: true, error });
-          }).finally(() => options.onSettled?.());
+          }).finally(() => {
+            screen.pendingKeys.splice(screen.pendingKeys.indexOf(options.mutationKey), 1);
+            options.onSettled?.();
+          });
         } };
       },
     },
     '../../lib/authFlow': { validateAuthEmail },
     '../../lib/auth': { AuthActionError, useAuth: () => ({ session, sessionScope, authTask, client: {}, requestPasswordReset: async (email) => {
       events.push(email);
+      await screen.resetWait;
       if (screen.failReset) throw new Error('Private provider response');
     }, signOut: async () => {
       events.push('exit');
@@ -108,11 +117,14 @@ function setup(platform = 'web') {
       Button: (props) => { buttons.set(props.label, props); return props.label; },
       ErrorNotice: ({ message }) => message, Card: pass, DecorativeIcon: empty, Divider: empty, Skeleton: empty,
     },
-    './SettingsLinks': { SettingsDisclosure: ({ label, expanded, children }) => {
+    './SettingsLinks': { SettingsDisclosure: ({ label, expanded, children, ...props }) => {
       screen.disclosures.push(label);
+      screen.disclosureControls.set(label, props);
       return !expanded ? null : typeof children === 'function' ? children(empty) : children;
     }, SettingsLinks: empty, SettingsHeading: pass },
-    './settingsCatalog': catalog, './settingsDrafts': {}, './DeviceLockSettings': { DeviceLockSettings: empty },
+    './settingsCatalog': catalog, './settingsDrafts': {}, './settingsMutations': mutations,
+    './DeviceLockSettings': { DeviceLockSettings: empty },
+    './SignInEmailSettings': { SignInEmailSettings: empty },
     './PushNotificationSettings': { PushNotificationSettings: empty },
   };
   modules['../auth/useEmailCooldown'] = { useEmailCooldown: load('useEmailCooldown', {
@@ -142,6 +154,7 @@ function setup(platform = 'web') {
       position = 0;
       buttons.clear();
       screen.disclosures = [];
+      screen.disclosureControls.clear();
       screen.key = undefined;
       screen.accessibilityEscape = undefined;
       screen.layout = undefined;
@@ -288,6 +301,56 @@ test('Access puts the sign-out and account switch disclosure first, including fr
   }
 });
 
+test('Access can sign out during a pending password reset without sending another email', async () => {
+  const ui = setup();
+  const reply = Promise.withResolvers();
+  ui.screen.resetWait = reply.promise;
+  ui.render({ access: true, topic: 'password' });
+  ui.press('Email me a reset link');
+  const reset = ui.settled();
+  ui.render({ access: true, topic: 'password' });
+  assert.deepEqual(ui.screen.pendingKeys, [['settings', 'auth-mail']]);
+  assert.equal(ui.buttons.get('Email me a reset link').loading, true);
+  ui.press('Email me a reset link');
+  const session = ui.screen.disclosureControls.get('Sign out or switch account');
+  assert.equal(session.disabled, false);
+  assert.equal(ui.screen.disclosureControls.get('Sign-in email').disabled, true);
+  session.onToggle();
+  assert.equal(ui.screen.topic, 'session');
+
+  ui.remount();
+  ui.screen.width = 320;
+  ui.render({ access: true, topic: 'session' });
+  assert.equal(ui.buttons.get('Sign out').disabled, false);
+  ui.press('Sign out');
+  assert.match(ui.render({ access: true, topic: 'session' }), /unsaved drafts and scenarios in all tabs of this browser/);
+  ui.press('Sign out');
+  await ui.settled();
+  assert.deepEqual(ui.events, ['taylor@example.test', 'exit', 'clear']);
+  assert.deepEqual(ui.screen.pendingKeys, [['settings', 'auth-mail']]);
+  reply.resolve();
+  await reset;
+});
+
+test('an auth email request leaves exit available, while every other settings write still blocks it', () => {
+  const ui = setup();
+  ui.screen.pendingKeys.push(mutations.settingsAuthMailKey);
+  ui.render({ access: true });
+  assert.equal(ui.buttons.get('Switch account').disabled, false);
+  ui.press('Switch account');
+  assert.match(ui.render({ access: true }), /Switch accounts\?/);
+  assert.equal(ui.buttons.get('Switch account').disabled, false);
+  for (const key of [['settings'], ['settings', 'banks'], ['settings', 'auth-mail', 'unrelated']]) {
+    ui.screen.pendingKeys.push(key);
+    ui.render({ access: true });
+    assert.equal(ui.screen.disclosureControls.get('Sign out or switch account').disabled, true);
+    assert.equal(ui.buttons.get('Switch account').disabled, true);
+    ui.press('Switch account');
+    assert.deepEqual(ui.events, []);
+    ui.screen.pendingKeys.pop();
+  }
+});
+
 test('Profile always offers both actions once, including pending, failed and stale profile reads', () => {
   const ui = setup();
   for (const result of [
@@ -366,7 +429,7 @@ test('switching accounts requires confirmation and cancels with Escape or loss o
   ui.render();
   ui.press('Switch account');
   assert.equal(ui.screen.topic, null);
-  assert.match(ui.render({ hasDrafts: true }), /Switch accounts\?.*unsaved settings drafts/);
+  assert.match(ui.render({ hasDrafts: true }), /Switch accounts\?.*unsaved drafts/);
   assert.deepEqual(ui.events, []);
   ui.screen.key({ key: 'Escape', isComposing: true });
   assert.match(ui.render(), /Switch accounts\?/);

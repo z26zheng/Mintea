@@ -9,6 +9,7 @@ import * as boundaries from '../apps/mintea/lib/authSession.ts';
 import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 import * as assurance from '../apps/mintea/lib/assuranceState.ts';
 import * as native from '../apps/mintea/lib/nativeAuth.ts';
+import * as signInEmail from '../apps/mintea/lib/signInEmailChange.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
 
@@ -32,7 +33,7 @@ const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
 function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordRequest, passwordResult,
-  beforeOAuthExchange, afterSessionRead, nativeStorage, locks, resetRequest, beforeResetVerifier,
+  beforeOAuthExchange, afterSessionRead, nativeStorage, locks, emailChange, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', sharedItems,
 } = {}) {
   const key = 'sb-project-auth-token';
@@ -50,7 +51,8 @@ function authProvider(path, first, callback, {
   const browserOpen = Promise.withResolvers();
   let linkingListener;
   let cachedUrl = initialUrl;
-  const location = new URL(`https://example.test${path}`);
+  const origin = emailChange ? 'http://127.0.0.1:54624' : 'https://example.test';
+  const location = new URL(`${origin}${path}`);
   location.assign = (url) => redirects.push(url);
   const browser = {
     location,
@@ -61,7 +63,7 @@ function authProvider(path, first, callback, {
       setItem: (item, value) => { tabItems.set(item, value); },
       removeItem: (item) => { tabItems.delete(item); },
     },
-    history: { replaceState(_state, _title, url) { browser.location.href = `https://example.test${url}`; } },
+    history: { replaceState(_state, _title, url) { browser.location.href = `${origin}${url}`; } },
     addEventListener(name, listener) { listeners.set(name, listener); },
     removeEventListener(name) { listeners.delete(name); },
   };
@@ -84,7 +86,8 @@ function authProvider(path, first, callback, {
     initialize: async () => ({}),
     getSession: async () => {
       const session = JSON.parse((nativeStorage ? await nativeStorage.getItem(key) : items.get(key)) ?? 'null');
-      afterSessionRead?.();
+      const read = afterSessionRead?.();
+      if (read) await read;
       return { data: { session } };
     },
     exchangeCodeForSession: async (code) => {
@@ -162,7 +165,7 @@ function authProvider(path, first, callback, {
       return browserOpen.promise;
     } },
     '@mintea/core': { parseAuthLink, readMfaStatus: async () => mfaStatus, getDeviceTimeZone: () => 'UTC' },
-    './authFlow': flow, './authSession': boundaries, './assuranceState': assurance,
+    './authFlow': flow, './authSession': boundaries, './assuranceState': assurance, './signInEmailChange': signInEmail,
     './nativeAuth': native,
     './webSignInRecovery': webRecovery,
     './homeShortcuts': { homeShortcutInbox: { receive() {}, duringSignOut: (endSession) => endSession() } },
@@ -174,6 +177,7 @@ function authProvider(path, first, callback, {
     }), async (write) => { await beforeStorageWrite?.(); return write(); }) },
     './supabase': {
       authSessionKey: key,
+      withSignInEmailClient: emailChange?.client,
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
       withWebOAuthClient: (verifier, run, publishVerifier) => run({
         signInWithOAuth: async (credentials) => {
@@ -206,7 +210,8 @@ function authProvider(path, first, callback, {
     assert.ok(Object.hasOwn(modules, specifier), specifier);
     return modules[specifier];
   }, exports, browser, { env: {
-    EXPO_PUBLIC_SUPABASE_URL: 'https://example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture-public-key',
+    EXPO_PUBLIC_SUPABASE_URL: emailChange ? 'http://127.0.0.1:54624' : 'https://example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture-public-key',
+    EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE: emailChange ? 'true' : undefined,
   } }, {
     crypto: { randomUUID }, navigator: { locks },
     fetch: async (url, options) => {
@@ -228,7 +233,7 @@ function authProvider(path, first, callback, {
   return {
     calls, items, tabItems, key, store, authorizations, oauthExchanges, redirects, browserOpen, passwordUpdates, browser, revocations,
     visit(path) {
-      browser.location = new URL(`https://example.test${path}`);
+      browser.location = new URL(`${origin}${path}`);
       browser.location.assign = location.assign;
     },
     setPasswordSession(next) { passwordSession = next; },
@@ -250,6 +255,95 @@ function authProvider(path, first, callback, {
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a browser storage event retires a replaced account before the replacement session read returns', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = knownSession('first');
+  const cases = [
+    { next: knownSession('another-reader'), replacement: true },
+    { next: knownSession('first', 1, 'another-session'), replacement: true },
+    { next: knownSession('first', 1), replacement: false },
+  ];
+  for (const { next, replacement } of cases) {
+    const reading = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    let wait = false;
+    const view = authProvider('/dashboard', first, null, {
+      afterSessionRead() {
+        if (!wait) return;
+        reading.resolve();
+        return resume.promise;
+      },
+    });
+    view.render();
+    await tick();
+    view.render();
+    await tick();
+    const old = view.render();
+    assert.equal(old.queryViewer, first.user.id);
+
+    wait = true;
+    view.store(next);
+    view.storageChanged();
+    t.mock.timers.tick(150);
+    await reading.promise;
+    const whileReading = view.render();
+    assert.equal(whileReading.session?.access_token, replacement ? undefined : first.access_token);
+    assert.equal(whileReading.queryViewer, replacement ? null : first.user.id);
+    if (replacement) await assert.rejects(old.client.accessToken(), /session changed/);
+
+    // A stale notification from the departing session cannot open it again.
+    if (replacement) {
+      view.notify('TOKEN_REFRESHED', knownSession('first', 2));
+      assert.equal(view.render().session, null);
+    }
+    resume.resolve();
+    await tick();
+    assert.equal(view.render().session?.access_token, next.access_token);
+  }
+});
+
+test('a stale email change cannot update a replacement session or remove its callback verifier', async () => {
+  const first = knownSession('first');
+  Object.assign(first.user, { email_confirmed_at: '2026-12-23T00:00:00Z', app_metadata: { providers: ['email'] } });
+  const replacement = knownSession('next');
+  const requestStarted = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const view = authProvider('/settings', first, null, {
+    emailChange: { client: async (session, stillCurrent, run) => {
+      assert.equal(session.access_token, first.access_token);
+      assert.equal(await stillCurrent(), true);
+      return run({
+        getUser: async () => ({ data: { user: first.user } }),
+        updateUser: async ({ email }, options) => {
+          assert.equal(email, 'new@example.test');
+          assert.equal(options.emailRedirectTo, 'http://127.0.0.1:54624/auth/email-change');
+          assert.equal(await stillCurrent(), true);
+          requestStarted.resolve();
+          return response.promise;
+        },
+      });
+    } },
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  assert.equal(view.render().canChangeSignInEmail, true);
+  await assert.rejects(view.render().requestSignInEmailChange('new@example.test', {
+    email: first.user.email, pendingEmail: 'older@example.test',
+  }), /details changed/);
+  const result = assert.rejects(view.render().requestSignInEmailChange('new@example.test', {
+    email: first.user.email, pendingEmail: null,
+  }), /session changed/);
+  await requestStarted.promise;
+  view.signIn(replacement);
+  view.items.set(`${view.key}-code-verifier`, 'replacement verifier');
+  response.resolve({ data: { user: { ...first.user, new_email: 'new@example.test' } } });
+  await result;
+  assert.equal(view.render().session.user.id, 'next');
+  assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement verifier');
+});
 
 test('only a confirmed web sign-out arms recovery, including when only shared storage changes', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

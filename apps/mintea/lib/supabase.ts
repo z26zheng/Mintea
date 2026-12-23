@@ -2,7 +2,7 @@ import 'react-native-url-polyfill/auto';
 
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
-import { AuthClient, createClient } from '@supabase/supabase-js';
+import { AuthClient, createClient, type Session } from '@supabase/supabase-js';
 import { createMinteaClient, type Database, type MinteaClient } from '@mintea/core';
 
 import { authSessionKey, sessionStorage } from './sessionStorage';
@@ -68,6 +68,56 @@ export async function withWebOAuthClient<T>(verifier: string | null,
   try {
     return await run(auth, () => verifier);
   } finally {
+    await auth.dispose();
+  }
+}
+
+/** Run the email request and status read without writing primary auth storage. */
+export async function withSignInEmailClient<T>(session: Session, isCurrent: () => Promise<boolean>,
+  run: (auth: Pick<MinteaClient['auth'], 'getUser' | 'updateUser'>) => Promise<T>): Promise<T> {
+  const storageKey = `${authSessionKey}-email-change-${Crypto.randomUUID()}`;
+  const values = new Map([[storageKey, JSON.stringify(session)]]);
+  const authUrl = new URL('auth/v1', `${url.replace(/\/$/, '')}/`).href;
+  const controller = new AbortController();
+  const auth = new AuthClient({
+    url: authUrl,
+    headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}`, 'X-Client-Info': 'mintea/ledger-v2' },
+    flowType: 'pkce',
+    detectSessionInUrl: false,
+    autoRefreshToken: false,
+    skipAutoInitialize: true,
+    persistSession: true,
+    storageKey,
+    storage: {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => { values.set(key, value); },
+      removeItem: (key) => { values.delete(key); },
+    },
+    fetch: async (input, init) => {
+      const target = new URL(input.toString());
+      const endpoint = new URL(`${authUrl}/user`);
+      const authorization = new Headers(init?.headers).get('Authorization');
+      // This client cannot rotate the live refresh token or act on a different session.
+      if (target.origin !== endpoint.origin || target.pathname !== endpoint.pathname ||
+          (init?.method !== 'GET' && init?.method !== 'PUT') ||
+          authorization !== `Bearer ${session.access_token}` || !await isCurrent()) throw new Error('Your session changed. Try again.');
+      if (init.method === 'PUT') {
+        const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
+        if (body?.code_challenge_method !== 's256' || !/^[A-Za-z0-9_-]{43}$/.test(body.code_challenge)) {
+          throw new Error('This device cannot start a secure email change.');
+        }
+      }
+      return globalThis.fetch(input, { ...init, redirect: 'error', signal: controller.signal });
+    },
+  });
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+  try {
+    // GoTrue applies the change after both mail confirmations. The unused code
+    // grant must never replace the active session or lower its assurance.
+    return await run(auth);
+  } finally {
+    clearTimeout(timeout);
+    values.clear();
     await auth.dispose();
   }
 }

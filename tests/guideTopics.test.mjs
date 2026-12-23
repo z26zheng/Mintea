@@ -11,6 +11,7 @@ test('help finds common tasks, including privacy questions, using only published
     ['refund pending', 'totals'], ['savings rate', 'totals'], ['uncategorized inflows', 'totals'], ['Hidden ACCOUNT', 'restore'], ['cash shortfall', 'forecast'],
     ['CANCEL sub', 'subscriptions'], ['how do I track NET WÓRTH', 'worth'], ['csv upload', 'import'],
     ['log out', 'session'], ['switch user', 'session'], ['sign out', 'session'],
+    ['change sign-in email', 'sign-in-email'], ['update email address', 'sign-in-email'],
     ['lost authenticator', 'authenticator'], ['lost phone', 'authenticator'], ['leave family', 'leave-family'],
     ['find exact amount', 'find-amount'], ['record activity', 'manual'],
     ['wrong charge', 'wrong-charge'], ['duplicate charge', 'wrong-charge'], ['dispute', 'wrong-charge'],
@@ -39,6 +40,8 @@ test('access and correction guides describe the limits of a local change', () =>
   assert.match(help('manual'), /Add manual account.*Record activity.*manual balance is a separate reading/);
   assert.match(help('find-amount'), /Find exact amount.*money out.*money in.*other filters stay in place/);
   assert.match(help('wrong-charge'), /contact the issuer.*cannot reverse a charge or open a dispute/);
+  assert.match(help('sign-in-email'), /Settings → Access → Sign-in email.*both inboxes.*Family.*invitations/);
+  assert.match(guideTopic('privacy', 'storage').paragraphs.join(' '), /current inbox and your proposed address/);
   assert.match(help('authenticator'), /Keep that session open.*Two-factor sign-in.*password reset cannot replace/);
   assert.equal(guideTopic('help', 'authenticator').command, undefined);
   assert.match(help('invitation'), /Switch account.*paste the link again.*never joins.*sign-in email/);

@@ -209,7 +209,7 @@ test('the phone compare-and-set request posts both labels in the body and saniti
 });
 
 test('Settings scopes the workspace to a verified reader and resumes unsaved tasks without echoing values', () => {
-  const auth = { queryViewer: 'alex' };
+  const auth = { queryViewer: 'alex', sessionScope: {}, canChangeSignInEmail: true };
   const params = { section: 'profile' };
   const fields = new Map();
   const buttons = new Map();
@@ -305,6 +305,27 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   Object.assign(dimensions, { fontScale: 2 });
   assert.match(render(), /2 drafts/);
   assert.equal(fields.get('Search settings').value, '');
+
+  buttons.get('Access').onPress();
+  render();
+  const firstEmailDraft = { value: 'first-draft@example.test', sessionScope: auth.sessionScope };
+  const firstDraftSetter = panels.access.onEmailDraft;
+  firstDraftSetter(firstEmailDraft);
+  assert.doesNotMatch(render(), /first-draft@example\.test/);
+  assert.equal(panels.access.emailDraft, firstEmailDraft);
+  auth.sessionScope = {};
+  render();
+  render();
+  assert.equal(panels.access.emailDraft, undefined);
+  const nextEmailDraft = { value: firstEmailDraft.value, sessionScope: auth.sessionScope };
+  panels.access.onEmailDraft(nextEmailDraft);
+  firstDraftSetter(undefined, firstEmailDraft);
+  assert.doesNotMatch(render(), /first-draft@example\.test/);
+  assert.equal(panels.access.emailDraft, nextEmailDraft);
+  panels.access.onEmailDraft(undefined, nextEmailDraft);
+  render();
+  assert.equal(panels.access.emailDraft, undefined);
+
   assert.equal(Settings().key, workspace.key);
   auth.queryViewer = 'jules';
   assert.notEqual(Settings().key, workspace.key);

@@ -58,6 +58,7 @@ test('search opens the matching setting rather than another form in its section'
     ['connect a bank', 'banks', 'connect'],
     ['disconnect bank', 'banks', 'connections'],
     ['switch account', 'access', 'session'],
+    ['change email', 'access', 'email'], ['update email address', 'access', 'email'],
     ['change password', 'access', 'password'], ['reset password', 'access', 'password'], ['resend reset link', 'access', 'password'],
   ];
   for (const [query, section, topic] of settings) {
@@ -67,6 +68,14 @@ test('search opens the matching setting rather than another form in its section'
   }
   assert.deepEqual(searchSettings('   ', false), []);
   assert.deepEqual(searchSettings('chipmunk riding a bike', false), []);
+});
+
+test('reviewing an unsent sign-in address exposes its destination without echoing the address', () => {
+  const drafts = { email: { value: 'draft@example.test', sessionScope: {} }, bankPhones: {} };
+  assert.equal(settingsDraftCount(drafts), 1);
+  const result = searchSettings('unsaved drafts', false, drafts);
+  assert.deepEqual(result.map(({ section, topic }) => [section, topic]), [['access', 'email']]);
+  assert.equal(JSON.stringify(result).includes(drafts.email.value), false);
 });
 
 test('security and data searches keep valid routes and return a deletion review', () => {

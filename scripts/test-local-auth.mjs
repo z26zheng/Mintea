@@ -4,6 +4,8 @@
  * Set MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1 to test signup confirmation instead.
  * This mode requires email autoconfirm off, an empty SMTP capture queue, and
  * the fixture's minimum SMTP frequency set to 1 second or less.
+ * Set MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1 to check secure email changes. That mode
+ * also needs double confirmation and recipient addresses in SMTP capture.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -16,6 +18,7 @@ import * as authSession from '../apps/mintea/lib/authSession.ts';
 import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 import * as assurance from '../apps/mintea/lib/assuranceState.ts';
 import * as nativeAuth from '../apps/mintea/lib/nativeAuth.ts';
+import * as signInEmail from '../apps/mintea/lib/signInEmailChange.ts';
 import { readMfaStatus } from '../packages/core/src/domain/mfa.ts';
 
 class CheckFailure extends Error {}
@@ -125,6 +128,7 @@ function mountProvider({ client, storage, storageKey, href, makeSdk, env, authFe
     './supabase': supabase,
     './authSession': authSession,
     './authFlow': authFlow,
+    './signInEmailChange': signInEmail,
     './webSignInRecovery': loadModule(compileLib('webSignInRecovery.ts'), {}, browser, env),
     './assuranceState': assurance,
     './nativeAuth': nativeAuth,
@@ -231,15 +235,23 @@ async function run() {
     return data.session.user.id;
   }
 
-  async function captureEmail() {
+  const deferredMail = new Map();
+  async function captureEmail(recipient) {
+    const cached = recipient && deferredMail.get(recipient);
+    if (cached) {
+      deferredMail.delete(recipient);
+      return cached;
+    }
     for (let index = 0; index < 25; index++) {
       const response = await localFetch(mail);
       if (response.ok) {
-        const { link } = await response.json();
+        const { link, to } = await response.json();
         const verification = loopback(link);
         check(verification.origin === base && ['/verify', '/auth/v1/verify'].includes(verification.pathname),
           'The captured email must contain a verification URL on the isolated GoTrue origin.');
-        return verification;
+        if (!recipient || to === recipient) return verification;
+        check(typeof to === 'string', 'The email-change fixture must return captured recipient addresses.');
+        deferredMail.set(to, verification);
       }
       await sleep(100);
     }
@@ -333,6 +345,70 @@ async function run() {
       replacementView.dispose();
       callbackView?.dispose();
     }
+  }
+
+  async function verifyEmailChange(oldFirst) {
+    const user = fixtureUser();
+    const next = fixtureUser().email;
+    const device = createDevice();
+    const verifier = `${storageKey}-code-verifier`;
+    const mount = (device, href) => mountProvider({ ...device, storageKey, href, makeSdk,
+      env: { ...env, EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE: 'true' } });
+    const signup = await device.client.auth.signUp({ ...user, options: { emailRedirectTo: `${base}/auth/callback` } });
+    check(!signup.error && !signup.data.session, 'The email-change fixture must require signup confirmation.');
+    const confirmation = await verifyEmail(await captureEmail(user.email));
+    const initial = await device.client.auth.exchangeCodeForSession(confirmation.searchParams.get('code'));
+    check(!initial.error && initial.data.session, 'The email-change fixture user should sign in.');
+    const initialSession = initial.data.session;
+    const settings = mount(device, `${base}/settings`);
+    let callbackView;
+    let otherView;
+    try {
+      const eligible = await untilState(settings, (state) => state.canChangeSignInEmail, 'The confirmed email user should be eligible.');
+      device.shared.set(verifier, 'unrelated-fixture-verifier');
+      await sleep(1100);
+      const reviewed = await eligible.checkSignInEmail();
+      const pending = await eligible.requestSignInEmailChange(next, reviewed);
+      check(pending.email === user.email && pending.pendingEmail === next, 'An email request should keep the old address current.');
+      check(device.shared.get(verifier) === 'unrelated-fixture-verifier', 'The request should preserve the primary verifier.');
+
+      const first = await verifyEmail(await captureEmail(oldFirst ? user.email : next));
+      check(first.pathname === signInEmail.SIGN_IN_EMAIL_CHANGE_PATH && !first.searchParams.has('code'),
+        'One confirmation must return without a sign-in code.');
+      const afterFirst = await eligible.checkSignInEmail();
+      check(afterFirst.email === user.email, 'Either confirmation alone must leave the old email current.');
+      const second = await verifyEmail(await captureEmail(oldFirst ? next : user.email));
+      check(second.pathname === signInEmail.SIGN_IN_EMAIL_CHANGE_PATH && second.searchParams.has('code'),
+        'The final confirmation should return to the status screen with a PKCE code.');
+
+      otherView = mount(createDevice(), second.href);
+      const other = await untilState(otherView, (state) => !state.isLoading, 'The callback should finish on a fresh device.');
+      check(!other.session && !otherView.location.searchParams.has('code'), 'The callback must not sign in a fresh device.');
+      settings.dispose();
+      callbackView = mount(device, second.href);
+      const returning = await untilState(callbackView, (state) => state.canChangeSignInEmail, 'The initiating session should still be ready.');
+      const confirmed = await returning.checkSignInEmail();
+      check(confirmed.email === next && !confirmed.pendingEmail, 'Both confirmations must commit without exchanging the returned code.');
+      check(callbackView.render().session.access_token === initialSession.access_token && device.shared.get(verifier) === 'unrelated-fixture-verifier' &&
+        !callbackView.location.searchParams.has('code'), 'The callback should keep the active session and the primary verifier.');
+      const currentLogin = await createDevice().client.auth.signInWithPassword({ email: next, password: user.password });
+      const oldLogin = await createDevice().client.auth.signInWithPassword(user);
+      check(currentLogin.data.user?.id === initialSession.user.id && oldLogin.error, 'Only the new address should sign in to the same account.');
+      const refreshed = await device.client.auth.refreshSession();
+      check(refreshed.data.user?.id === initialSession.user.id && refreshed.data.user.email === next,
+        'The original session should refresh with the new email.');
+    } finally {
+      settings.dispose();
+      otherView?.dispose();
+      callbackView?.dispose();
+    }
+  }
+
+  if (process.env.MINTEA_LOCAL_AUTH_EMAIL_CHANGE === '1') {
+    await verifyEmailChange(true);
+    await verifyEmailChange(false);
+    process.stdout.write('Passed local GoTrue secure email change in both confirmation orders and same-account sign-in and session continuity.\n');
+    return;
   }
 
   if (process.env.MINTEA_LOCAL_AUTH_CONFIRM_RESEND === '1') {

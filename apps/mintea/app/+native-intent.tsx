@@ -3,6 +3,7 @@ import type { NativeIntent } from 'expo-router';
 import { Platform } from 'react-native';
 import { homeShortcutInbox, isHomeShortcutUrl } from '../lib/homeShortcuts';
 import { isNativeOAuthPath } from '../lib/nativeAuth';
+import { SIGN_IN_EMAIL_CHANGE_PATH, isNativeEmailChangePath } from '../lib/signInEmailChange';
 
 export const redirectSystemPath: NonNullable<NativeIntent['redirectSystemPath']> = ({ path, initial }) => {
   // Expo Router can fall back to the root when React Native's Android read
@@ -13,6 +14,7 @@ export const redirectSystemPath: NonNullable<NativeIntent['redirectSystemPath']>
   // AuthProvider receives the raw OS URL directly. Keep provider credentials
   // out of the router and leave the current screen in place on warm returns.
   if (isNativeOAuthPath(path)) return null;
+  if (isNativeEmailChangePath(path)) return SIGN_IN_EMAIL_CHANGE_PATH;
   // Keep the old bills URL working for sessions already signed in.
   if (/^(?:mintea:\/\/\/?|\/)billing\/?(?:[?#].*)?$/i.test(path)) return '/bills';
   if (!isHomeShortcutUrl(path)) return path;

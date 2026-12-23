@@ -151,6 +151,15 @@ const help: readonly GuideTopic[] = [
     ],
   },
   {
+    id: 'sign-in-email', group: 'Sign-in and access', title: 'How do I change my sign-in email?',
+    aliases: 'update email address new login pending verification old inbox',
+    paragraphs: [
+      'Open Settings → Access → Sign-in email. If Change sign-in email is available, enter the new address and choose Send confirmation emails. Confirm the request in both inboxes. Until both are confirmed, continue signing in with the current address.',
+      'Choose Check email status to see whether a change is pending. Sending another request replaces the previous one. If you use Google or Apple, manage your sign-in address with that provider.',
+      'Your Family can see your confirmed email in People. Ask for outstanding invitations to be resent to the new address. If you only want to use a different Mintea account, choose Switch account in Profile.',
+    ], command: 'email',
+  },
+  {
     id: 'authenticator', group: 'Sign-in and access', title: 'What if I lost my authenticator?',
     aliases: 'lost phone new device second backup verification code authenticator app two factor broken missing cannot verify',
     paragraphs: [
@@ -218,6 +227,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in',
     paragraphs: [
       'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',
+      'For an email change, Supabase sends a confirmation to your current inbox and your proposed address. Both must confirm before the new address becomes your sign-in email.',
       'Your browser stores your sign-in session locally. The mobile apps keep the session in device secure storage. You can sign out under Settings → Profile or Settings → Access.',
     ], command: 'session',
   },

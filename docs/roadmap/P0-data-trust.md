@@ -241,6 +241,28 @@ focus to the field. Confirm a successful reset only in the matching session.
 Check interrupted Google return, recovery and sign-out against configured
 providers on staging.
 
+### Sign-in email
+
+Open **Settings → Access → Sign-in email** or search for “change email”.
+A confirmed account that signs in only by email can request a change in
+a build with [verified email changes](../RELEASE.md#verified-email-changes).
+Google and Apple users manage their addresses with their providers.
+Password reset stays in its own row.
+
+Both inboxes must confirm. The old address remains the sign-in address
+until then. Checking status sends no email. The request checks the
+current account, proposed address, previously reviewed pending address
+and session before sending. A draft belongs only to the initiating
+session and stays out of search results, routes and persistent storage.
+When a browser sees another account replace its credential, it retires
+the earlier workspace before waiting for a network refresh.
+
+Family members can see the confirmed email. Invitations to the previous
+address need to be sent again. Changing the address keeps the same user,
+household, two-factor enrollment and records. The confirmation page
+does not exchange a link for a new login. A working verified session
+keeps its existing assurance level.
+
 ## Native session recovery
 
 The [mobile verification matrix](../IOS_ANDROID_PLAN.md) covers startup,

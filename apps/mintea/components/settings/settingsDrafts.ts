@@ -22,7 +22,11 @@ export function sameSettingsConnection(reviewed: BankPhoneDraft['item'], current
     && reviewed.owner_user_id === current.owner_user_id;
 }
 
+export type SignInEmailDraft = { value: string; sessionScope: object };
+export type SetSignInEmailDraft = (draft?: SignInEmailDraft, expected?: SignInEmailDraft) => void;
+
 export type SettingsDrafts = {
+  email?: SignInEmailDraft;
   name?: NameDraft;
   timezone?: TimeZoneDraft;
   bankPhones: Partial<Record<string, BankPhoneDraft>>;
@@ -35,6 +39,6 @@ export function updateBankPhoneDraft(drafts: SettingsDrafts, id: string, draft: 
   return { ...drafts, bankPhones };
 }
 
-export function settingsDraftCount({ name, timezone, bankPhones }: SettingsDrafts): number {
-  return Number(!!name) + Number(!!timezone) + Object.keys(bankPhones).length;
+export function settingsDraftCount({ name, timezone, bankPhones, email }: SettingsDrafts): number {
+  return Number(!!name) + Number(!!timezone) + Number(!!email) + Object.keys(bankPhones).length;
 }

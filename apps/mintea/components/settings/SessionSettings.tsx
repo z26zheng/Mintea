@@ -7,6 +7,7 @@ import { useAuth } from '../../lib/auth';
 import type { SignInStatus } from '../../lib/authFlow';
 import { palette, useTheme } from '../../lib/theme';
 import { Button, DecorativeIcon, ErrorNotice } from '../ui';
+import { sessionExitBlockingMutations } from './settingsMutations';
 
 type SessionProps = {
   hasDrafts: boolean;
@@ -28,7 +29,7 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
   const android = Platform.OS === 'android';
   const focused = useIsFocused();
   const queries = useQueryClient();
-  const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
+  const busy = useIsMutating(sessionExitBlockingMutations) > 0;
   const [action, setAction] = useState<SignInStatus | null>(null);
   const signOutButton = useRef<View>(null);
   const switchButton = useRef<View>(null);
@@ -150,8 +151,9 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
         {switching ? 'Sign out here to use another account. ' : ''}
         {invitationSwitch ? 'Mintea will keep this invitation so you can review it after signing in. ' : ''}
         {invitationSwitch?.mayNeedRepaste ? 'If you use Google or follow an email link, paste it again after signing in. ' : ''}
-        Other devices stay signed in. Your banks stay connected.
-        {hasDrafts ? ' You’ll lose unsaved settings drafts and scenarios on this device.' : ' Unsaved scenarios on this device will close.'}
+        Other devices stay signed in. Banks stay connected.
+        {Platform.OS === 'web' ? ' You’ll lose unsaved drafts and scenarios in all tabs of this browser.'
+          : hasDrafts ? ' You’ll lose unsaved settings drafts and scenarios on this device.' : ' Unsaved scenarios on this device will close.'}
       </Text>
       {leave.isError ? <ErrorNotice message={Platform.OS === 'web'
         ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'

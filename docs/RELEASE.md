@@ -253,6 +253,40 @@ establish that a provider, service credential or scheduled operation works.
   [store build verification](STORE_BUILDS.md) and the
   [submission checklist](STORE_SUBMISSION.md).
 
+## Verified email changes
+
+Leave `EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE` unset or false until
+the target project passes the checks below. Production web builds read
+the public switch from the Vercel environment. Set it separately for a
+verified native release in the EAS environment. Disabling it in a new
+build hides new requests. Previously sent links can still be active,
+so keep both confirmations required on the server.
+
+1. In Supabase Auth, require confirmed email and Secure Email Change.
+   Local configuration sets `double_confirm_changes = true`. Verify the
+   hosted setting separately. Confirm the change template is present,
+   that both inboxes receive a message, and that only the intended
+   origin can receive the result.
+2. Add the exact web return `https://mintea-seven.vercel.app/auth/email-change`
+   and, for an enabled mobile build, `mintea://auth/email-change`.
+   Check a cold launch and a warm return. No callback should replace a
+   verified login, consume another password reset or join a Family.
+3. With two disposable inboxes, test both confirmation orders. After
+   one link the old address must still work. After both, the new address
+   must sign in to the same account and the old one must no longer work.
+   Check the original session can refresh and an enrolled account still
+   requires its authenticator. Check status, a replacement request,
+   a used link, and a change of reader while the form is open.
+4. Verify search, Help and the provider-only fallback on web and both
+   native builds. Keep the feature off when the project or a return
+   route cannot be verified. Never put verification links in logs or PRs.
+
+For an isolated loopback test with local SMTP capture, follow
+[the auth integration procedure](../CONTRIBUTING.md#optional-local-authentication-integration-check).
+Use `MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1` in the test process. A local UI
+build uses `EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE=true` only when the Auth
+service and the browser are both on loopback. Keep it out of releases.
+
 ## Delivery settings
 
 Keep notification email paused during the upgrade. After verifying the

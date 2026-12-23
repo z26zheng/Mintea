@@ -47,6 +47,7 @@ verify_enabled = true
 
 [auth.email]
 enable_signup = true
+double_confirm_changes = true
 # Hosted requires confirmation, so local must too — otherwise the signup flow
 # is tested against behaviour the release build never sees.
 enable_confirmations = true
@@ -67,7 +68,7 @@ subject = "Reset your Mintea password"
 content_path = "./supabase/templates/recovery.html"
 
 [auth.email.template.email_change]
-subject = "Confirm your new Mintea email"
+subject = "Confirm your Mintea email change"
 content_path = "./supabase/templates/email_change.html"
 
 [auth.email.template.invite]

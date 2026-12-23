@@ -173,6 +173,14 @@ clears the device. It creates fictional accounts in the
 disposable database and prints status messages. Credential files and captured
 messages belong outside version control.
 
+For an email address change, use a disposable local instance with signup
+confirmation enabled, email autoconfirm off, Secure Email Change on and
+an empty SMTP capture queue. Allow the return path `/auth/email-change`.
+The fixture must return both `link` and `to` for each captured message.
+Add `MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1` to the command above. The test
+checks both link orders, continued access after a refresh and the original
+account ID. Never print captured links or use a hosted mail service.
+
 To verify a signup confirmation from a different device, switch off email
 autoconfirm **only in the disposable fixture**. Allow `/auth/callback` on
 the loopback origin, empty the local mail queue and set the fixture’s SMTP

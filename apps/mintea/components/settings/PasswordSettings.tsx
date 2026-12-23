@@ -8,6 +8,7 @@ import { useEmailCooldown } from '../auth/useEmailCooldown';
 import { Button, Card, ErrorNotice } from '../ui';
 import { SettingsDisclosure, type SettingsPanelProps } from './SettingsLinks';
 import { settingsTopics } from './settingsCatalog';
+import { settingsAuthMailKey } from './settingsMutations';
 
 // The Access panel unmounts when leaving its section. Keep the resend window
 // in memory for that sign-in session so reopening the panel can't bypass it.
@@ -42,7 +43,7 @@ function PasswordSettingsPanel({ topic, onTopic, targetRef }: SettingsPanelProps
   const password = methods.has('email');
   const canReset = (password || methods.size === 0) && !validateAuthEmail(email);
   const reset = useMutation({
-    mutationKey: ['settings'],
+    mutationKey: settingsAuthMailKey,
     networkMode: 'always',
     retry: false,
     gcTime: 0,

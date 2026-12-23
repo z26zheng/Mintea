@@ -8,7 +8,7 @@ const TEMPLATES = join(ROOT, 'supabase', 'templates');
 const definitions = [
   ['confirmation', 'Confirm your Mintea email', 'confirmation.html'],
   ['recovery', 'Reset your Mintea password', 'recovery.html'],
-  ['email_change', 'Confirm your new Mintea email', 'email_change.html'],
+  ['email_change', 'Confirm your Mintea email change', 'email_change.html'],
   ['invite', 'You’re invited to Mintea', 'invite.html'],
   [
     'password_changed_notification',
