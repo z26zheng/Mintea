@@ -1591,6 +1591,59 @@ test('an invitation switch publishes only an in-memory handoff after local sign-
   }
 });
 
+test('a duplicate SDK exit cannot retire a confirmed invitation or interrupt the next sign-in', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const invite = { token: 'a'.repeat(64), pasted: true, from: null };
+    const view = authProvider('/family/accept', knownSession('first'), null, { platform });
+    view.render();
+    await tick();
+    await view.render().switchFamilyAccount(invite, () => true);
+    const exited = view.render();
+    view.notify('SIGNED_OUT', null);
+    await tick();
+    assert.equal(view.render().sessionScope, exited.sessionScope, platform);
+    assert.deepEqual(view.render().familySwitch, invite);
+    assert.equal(view.render().authTask.signInStatus(), 'switch-account');
+    view.setPasswordSession(knownSession('following'));
+    await view.render().signIn('following@example.test', 'fixture-password', true);
+    assert.deepEqual(view.render().familySwitch, invite);
+    view.receive('SIGNED_OUT', null);
+    await tick();
+    assert.equal(view.render().session, null);
+    assert.equal(view.render().familySwitch, null);
+  }
+});
+
+test('a confirmed native invitation survives loss of focus after the final removal write', async () => {
+  for (const platform of ['ios', 'android']) {
+    const key = 'sb-project-auth-token';
+    const invite = { token: 'a'.repeat(64), pasted: true, from: null };
+    let focused = true;
+    const memory = (afterSet = () => {}) => {
+      const values = new Map();
+      return {
+        getItem: async (name) => values.get(name) ?? null,
+        setItem: async (name, value) => { values.set(name, value); afterSet(name, value); },
+        removeItem: async (name) => { values.delete(name); },
+      };
+    };
+    const secure = memory((name, value) => {
+      if (name === key && value.startsWith('session-v2:removed:')) focused = false;
+    });
+    const nativeStorage = createNativeSessionStorage(secure, memory());
+    await nativeStorage.setItem(key, JSON.stringify(knownSession('first')));
+    const view = authProvider('/family/accept', null, null, { platform, nativeStorage });
+    view.render();
+    await tick();
+    await view.render().switchFamilyAccount(invite, () => focused);
+    assert.equal(focused, false);
+    assert.equal(await nativeStorage.getItem(key), null);
+    assert.equal(view.render().session, null);
+    assert.deepEqual(view.render().familySwitch, invite, platform);
+    assert.equal(view.render().authTask.signInStatus(), 'switch-account');
+  }
+});
+
 test('a failed or superseded invitation switch keeps the current login and leaves no handoff', async () => {
   for (const platform of ['web', 'ios']) {
     const checked = Promise.withResolvers();

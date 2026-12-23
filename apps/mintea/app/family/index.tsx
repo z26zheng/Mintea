@@ -1,6 +1,6 @@
-import { Activity, useEffect, useRef, useState } from 'react';
-import { Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { useRouter } from 'expo-router';
+import { Activity, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { AccessibilityInfo, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useNavigation, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { commitFamilyExit, fetchProfile } from '@mintea/core';
 
@@ -30,6 +30,7 @@ const PANELS: { value: FamilyPanel; label: string }[] = [
 
 function FamilyScreen({ readerId }: { readerId: string }) {
   const router = useRouter();
+  const navigation = useNavigation();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
   const client = useClient();
@@ -50,7 +51,19 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   const [visitedAccess, setVisitedAccess] = useState(false);
   const [expandedReviewFor, setExpandedReviewFor] = useState<string | null>(null);
   const scroll = useRef<ScrollView>(null);
-  useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [panel]);
+  const scrollContent = useRef<View>(null);
+  const separationTrigger = useRef<View>(null);
+  const separationJump = useRef<{ householdId: string } | null>(null);
+  const isWeb = Platform.OS === 'web';
+  useEffect(() => {
+    if (panel !== 'people' || !separationJump.current) scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [panel]);
+  useEffect(() => {
+    if (isWeb) return;
+    const cancel = () => { separationJump.current = null; };
+    const unsubscribe = navigation.addListener('blur', cancel);
+    return () => { cancel(); unsubscribe(); };
+  }, [isWeb, navigation]);
   const focus = useInlineFocus<FamilyPanel | 'separation'>();
   const verified = accountAccess.verified && !accountAccess.isError ? accountAccess.data : undefined;
   const [previousAccess, setPreviousAccess] = useState<typeof verified>(undefined);
@@ -65,9 +78,39 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   const householdId = access?.workspace.household.id;
   const taskSpace = (taskWidth || width - 32) / Math.max(1, fontScale);
   const columns = taskSpace >= 500 ? undefined : taskSpace >= 250 ? 2 : 1;
+  useEffect(() => {
+    const pending = separationJump.current;
+    if (pending && verified && (pending.householdId !== householdId || solo)) separationJump.current = null;
+  }, [householdId, solo, verified]);
+
+  const jump = !checking && !solo && panel === 'people' && expandedReviewFor === householdId &&
+    separationJump.current?.householdId === householdId ? separationJump.current : null;
+
+  const revealSeparation = useCallback(() => {
+    const viewport = scroll.current;
+    const content = scrollContent.current;
+    const trigger = separationTrigger.current;
+    if (!jump || !viewport || !content || !trigger || separationJump.current !== jump || !navigation.isFocused()) return;
+    trigger.measureLayout(content, (_x, y, _width, height) => {
+      if (height <= 0 || separationJump.current !== jump || !navigation.isFocused() ||
+          viewport !== scroll.current || content !== scrollContent.current || trigger !== separationTrigger.current) return;
+      separationJump.current = null;
+      viewport.scrollTo({ y: Math.max(0, y - 8), animated: false });
+      AccessibilityInfo.sendAccessibilityEvent(trigger, 'focus');
+    }, () => { /* The trigger's layout event can retry the measurement. */ });
+  }, [jump, navigation]);
+
+  // An already mounted trigger may keep the same dimensions when reopened.
+  // Its layout event also handles a trigger mounted after this frame.
+  useEffect(() => {
+    if (!jump) return;
+    const frame = requestAnimationFrame(revealSeparation);
+    return () => cancelAnimationFrame(frame);
+  }, [jump, revealSeparation]);
 
   function selectPanel(next: FamilyPanel, target?: FamilyPanel | 'separation') {
-    if (target) focus.request(target);
+    if (target !== 'separation') separationJump.current = null;
+    if (target && (target !== 'separation' || isWeb)) focus.request(target);
     else focus.cancel();
     if (next === panel) return;
     if (next !== 'money') setVisitedAccess(true);
@@ -101,20 +144,21 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   }
 
   function openSeparationReview() {
-    if (!householdId || solo || checking) return;
+    if (!householdId || solo || checking || (!isWeb && !navigation.isFocused())) return;
+    if (!isWeb) separationJump.current = { householdId };
     setExpandedReviewFor(householdId);
     selectPanel('people', 'separation');
   }
 
   return (
     <Screen maxWidth={sidebar ? 'workspace' : '5xl'}>
-      {!sidebar ? <ModalHeader title="Family" headingLevel={1} onClose={dismiss} /> : null}
+      {!sidebar ? <ModalHeader title="Family" headingLevel={1} onClose={() => { separationJump.current = null; dismiss(); }} /> : null}
       {accountAccess.isPaused ? <ErrorNotice message="Connect to verify your family access." />
         : accountAccess.isError ? <ErrorNotice message="Could not verify your family access." onRetry={() => { void accountAccess.refetch(); }} />
           : !verified ? <Loading label="Checking family access…" /> : null}
       {access ? (
         <Activity key={access.workspace.household.id} mode={verified ? 'visible' : 'hidden'}>
-          <ScrollView ref={scroll} className="flex-1" contentContainerClassName={sidebar
+          <ScrollView ref={scroll} innerViewRef={isWeb ? undefined : scrollContent as RefObject<View>} className="flex-1" contentContainerClassName={sidebar
             ? 'gap-5 px-7 pb-16 pt-9 lg:px-9' : 'gap-3 px-4 pt-4 pb-16 sm:gap-4 sm:px-6 sm:pt-6'}
             keyboardShouldPersistTaps="handled">
             <View className="flex-row flex-wrap items-center justify-between gap-3">
@@ -178,8 +222,12 @@ function FamilyScreen({ readerId }: { readerId: string }) {
                     afterMembers={solo ? null : (
                       <FamilySeparationReview client={client} readerId={readerId} householdId={access.workspace.household.id}
                         checking={checking || panel !== 'people'} expanded={expandedReviewFor === householdId}
-                        onExpandedChange={(expanded) => setExpandedReviewFor(expanded ? access.workspace.household.id : null)}
-                        triggerRef={checking || panel !== 'people' ? undefined : focus.target<View>('separation')}
+                        onExpandedChange={(expanded) => {
+                          if (!expanded) separationJump.current = null;
+                          setExpandedReviewFor(expanded ? access.workspace.household.id : null);
+                        }}
+                        triggerRef={checking || panel !== 'people' ? undefined : isWeb ? focus.target<View>('separation') : separationTrigger}
+                        onTriggerLayout={jump ? revealSeparation : undefined}
                         onSharing={openAccountSharing} onLeave={(revision) => finishFamilyExit(access.workspace.household.id, revision)} />
                     )} />
                 </Activity>

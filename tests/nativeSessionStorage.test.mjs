@@ -497,7 +497,7 @@ test('restart keeps the original session and verifier if a canceled removal cann
   assert.equal(result, false);
 });
 
-test('a fallback pointer deletion can be canceled before it commits without retiring related records', async () => {
+test('a canceled sign-out can reject an uncommitted marker without retiring related records', async () => {
   const { secure, storage, open } = fixture();
   const verifier = `${key}-code-verifier`;
   await storage.setItem(key, oldValue);
@@ -525,32 +525,56 @@ test('a fallback pointer deletion can be canceled before it commits without reti
   assert.equal(await open().getItem(verifier), 'verifier');
 });
 
+test('a checked sign-out never deletes an unidentifiable pointer after the marker fails', async () => {
+  const { secure, storage, open } = fixture();
+  const previous = session('reader', 'original');
+  const verifier = key + '-code-verifier';
+  await storage.setItem(key, JSON.stringify(previous));
+  await storage.setItem(verifier, 'original verifier');
+  const pointer = secure.data.get(key);
+  let unreadable = false;
+  secure.before = async (action, name) => {
+    if (name !== key) return;
+    if (action === 'set') throw new Error('cannot write marker');
+    if (action === 'get' && unreadable) throw new Error('keystore locked');
+  };
+  secure.after = async (action, name) => {
+    if (action !== 'remove' || name !== key) return;
+    unreadable = true;
+    throw new Error('lost deletion acknowledgment');
+  };
+  await assert.rejects(forgetLocalSession(storage, key, previous), /cannot write marker/);
+  assert.equal(secure.operations.some(([action, name]) => action === 'remove' && name === key), false);
+  assert.equal(secure.data.get(key), pointer);
+  assert.equal(await storage.getItem(key), null);
+  assert.equal(await open().getItem(verifier), 'original verifier');
+  secure.before = async () => {};
+  assert.deepEqual(await forgetLocalSession(storage, key, previous), { accessToken: previous.access_token });
+  assert.equal(await open().getItem(key), null);
+  assert.equal(await open().getItem(verifier), null);
+});
+
 test('a lost final removal acknowledgment still reports the committed removal', async () => {
-  for (const fallback of [false, true]) {
-    const { secure, storage, open } = fixture();
-    const verifier = `${key}-code-verifier`;
-    await storage.setItem(key, oldValue);
-    await storage.setItem(verifier, 'verifier');
-    const entered = deferred();
-    const resume = deferred();
-    let current = true;
-    secure.before = async (action, name) => {
-      if (fallback && name === key && action === 'set') throw new Error('tombstone unavailable');
-    };
-    secure.after = async (action, name) => {
-      if (name !== key || action !== (fallback ? 'remove' : 'set')) return;
-      entered.resolve();
-      await resume.promise;
-      throw new Error('lost final acknowledgment');
-    };
-    const result = storage.removeIfCurrent(key, (raw) => current && raw === oldValue, [verifier]);
-    await entered.promise;
-    current = false;
-    resume.resolve();
-    assert.equal(await result, true);
-    assert.equal(await open().getItem(key), null);
-    assert.equal(await open().getItem(verifier), null);
-  }
+  const { secure, storage, open } = fixture();
+  const verifier = key + '-code-verifier';
+  await storage.setItem(key, oldValue);
+  await storage.setItem(verifier, 'verifier');
+  const entered = deferred();
+  const resume = deferred();
+  let current = true;
+  secure.after = async (action, name) => {
+    if (name !== key || action !== 'set') return;
+    entered.resolve();
+    await resume.promise;
+    throw new Error('lost final acknowledgment');
+  };
+  const result = storage.removeIfCurrent(key, (raw) => current && raw === oldValue, [verifier]);
+  await entered.promise;
+  current = false;
+  resume.resolve();
+  assert.equal(await result, true);
+  assert.equal(await open().getItem(key), null);
+  assert.equal(await open().getItem(verifier), null);
 });
 
 function session(reader, id, generation = 1) {
