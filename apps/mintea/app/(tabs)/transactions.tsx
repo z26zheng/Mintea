@@ -61,6 +61,7 @@ import { useAuth } from '../../lib/auth';
 import { activityAccountCatalog } from '../../lib/accountDisambiguation';
 import { categoryImpactContext } from '../../lib/categoryImpact';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
+import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useRouteModal } from '../../lib/routeModal';
 import { recordedActivityKey, sameActivityScope, type RecordedActivityOutcome } from '../../lib/recordedActivityOutcome';
 import { useBreakpoint } from '../../lib/breakpoints';
@@ -213,7 +214,28 @@ function savedFilterState(settings: ActivitySearchSettings): FilterState {
   };
 }
 
-export default function Transactions() {
+function exactAmountFromSearch(value: string) {
+  const match = /^([+\-−]?)\$?([\d.,]*\d)$/.exec(value.trim());
+  if (!match) return null;
+  const [, sign, amount] = match;
+  const normalized = decimalFormAmount(amount!);
+  const cents = normalized === null ? null : parseManualAccountAmount(normalized);
+  if (cents === null || (cents === 0 && sign)) return null;
+  const direction: Direction | undefined = sign === '+' ? 'income' : sign ? 'expense' : undefined;
+  return { cents, direction };
+}
+
+export default function TransactionsRoute() {
+  const { sessionScope } = useAuth();
+  const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  if (scene.scope !== sessionScope) {
+    setScene({ scope: sessionScope, revision: scene.revision + 1 });
+    return null;
+  }
+  return <Transactions key={scene.revision} />;
+}
+
+function Transactions() {
   const { client, session, sessionScope } = useAuth();
   const access = useAccountAccess();
   const navigation = useNavigation<{ setParams(next: Partial<LinkedFilters>): void }>();
@@ -408,12 +430,26 @@ export default function Transactions() {
     ? { viewerId: session.user.id, householdId, revision: access?.revision ?? 0, sessionScope } : null;
   const recordedEntry = recordingOutcome?.entry && recordingScope && sameActivityScope(recordingOutcome, recordingScope) &&
     entryAccounts?.eligible.some(({ id }) => id === recordingOutcome.entry?.accountId) ? recordingOutcome.entry : null;
+  const exactAmount = exactAmountFromSearch(searchInput);
 
-  function entryAccessIsCurrent() {
-    if (!readOnline() || currentWorkspace.current !== workspace || currentSessionScope.current !== sessionScope) return false;
+  function activityAccessIsCurrent() {
+    if (currentWorkspace.current !== workspace || currentSessionScope.current !== sessionScope) return false;
     if (!access?.managed) return true;
     const latest = access.monitor.getSnapshot();
     return latest.status === 'ready' && latest.revision === access.revision;
+  }
+
+  function entryAccessIsCurrent() {
+    return readOnline() && activityAccessIsCurrent();
+  }
+
+  function applyExactAmount() {
+    if (!exactAmount || latestSearchInput.current !== searchInput || !activityAccessIsCurrent()) return;
+    const amount = formatLedgerBound(exactAmount.cents, false);
+    setState((current) => ({ ...current, amount: { min: amount, max: amount }, direction: exactAmount.direction ?? current.direction }));
+    changeSearch('', true);
+    if (Platform.OS === 'web') searchField.current?.focus();
+    else searchField.current?.blur();
   }
 
   function openEntry(action: 'add' | 'import', opener: unknown) {
@@ -821,7 +857,8 @@ export default function Transactions() {
       settings.startDate && settings.endDate ? `${settings.startDate} – ${settings.endDate}`
         : settings.period !== 'all' ? LEDGER_PERIODS.find(({ value }) => value === settings.period)?.label : null,
       settings.direction === 'all' ? null : DIRECTIONS.find(({ value }) => value === settings.direction)?.label,
-      settings.minCents !== null && settings.maxCents !== null ? `${formatLedgerBound(settings.minCents)}–${formatLedgerBound(settings.maxCents)}`
+      settings.minCents !== null && settings.minCents === settings.maxCents ? `Exactly ${formatLedgerBound(settings.minCents)}`
+        : settings.minCents !== null && settings.maxCents !== null ? `${formatLedgerBound(settings.minCents)}–${formatLedgerBound(settings.maxCents)}`
         : settings.minCents !== null ? `At least ${formatLedgerBound(settings.minCents)}`
           : settings.maxCents !== null ? `At most ${formatLedgerBound(settings.maxCents)}` : null,
       settings.attributedToMe ? 'Attributed to me' : null,
@@ -882,7 +919,8 @@ export default function Transactions() {
     : LEDGER_PERIODS.find(({ value }) => value === state.period)!.label;
   const directionLabel = DIRECTIONS.find(({ value }) => value === state.direction)!.label;
   const amountActive = Boolean(state.amount.min || state.amount.max);
-  const amountLabel = minCents !== null && maxCents !== null ? `${formatLedgerBound(minCents)}–${formatLedgerBound(maxCents)}`
+  const amountLabel = minCents !== null && minCents === maxCents ? `Exactly ${formatLedgerBound(minCents)}`
+    : minCents !== null && maxCents !== null ? `${formatLedgerBound(minCents)}–${formatLedgerBound(maxCents)}`
     : minCents !== null ? `${formatLedgerBound(minCents)}+`
       : maxCents !== null ? `≤ ${formatLedgerBound(maxCents)}` : 'Amount';
   const referenceErrors = [categoryTree, merchants, tags].filter((query) => query.isError);
@@ -1175,6 +1213,14 @@ export default function Transactions() {
             </View>
           </View>
         </View>
+
+        {exactAmount && workspace && (!access?.managed || access.status === 'ready') && !invalidLink && !linkPending && !selectionMode ? (
+          <View className="mx-4 mb-1 self-start">
+            <BulkButton label={exactAmount.direction === 'income' ? 'Find exact amount · Money in'
+              : exactAmount.direction === 'expense' ? 'Find exact amount · Money out' : 'Find exact amount'}
+              disabled={false} onPress={applyExactAmount} />
+          </View>
+        ) : null}
 
         {state.scope === 'review' && !selectionMode && !invalidLink ? (
           <Pressable accessibilityRole="link" onPress={(event) => openModal('/review', event.currentTarget, () => heading.current)}

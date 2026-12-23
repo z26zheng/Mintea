@@ -12,6 +12,7 @@ import * as bulkPicker from '../apps/mintea/lib/bulkPicker.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
+import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 
 const coreRoot = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -26,7 +27,7 @@ hooks.deregister();
 
 const fileName = 'transactions.tsx';
 const source = readFileSync(new URL(`../apps/mintea/app/(tabs)/${fileName}`, import.meta.url), 'utf8');
-const { outputText } = ts.transpileModule(source, {
+const { outputText } = ts.transpileModule(`${source}\nexport { Transactions };`, {
   fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
 const require = createRequire(import.meta.url);
@@ -155,6 +156,7 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '../../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide }) },
     '../../lib/useInlineFocus': { inlineEscape: (close) => ({ onKeyUp: ({ key }) => { if (key === 'Escape') close(); } }) },
     '../../lib/modalRouteFocus': modalRouteFocus,
+    '../../lib/formKeyboard': formKeyboard,
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/bulkPicker': bulkPicker,
     '../../lib/categoryImpact': categoryImpact,
@@ -176,10 +178,11 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     render({ flushEffects = true } = {}) {
       index = 0;
       queuedEffects = [];
-      tree = exports.default();
+      tree = exports.Transactions();
       if (flushEffects) this.flushEffects();
     },
     flushEffects() { queuedEffects.splice(0).forEach((effect) => effect()); },
+    renderRoute() { index = 0; return exports.default(); },
     dismissal,
     suspend() {
       dismissal.suspend();
@@ -409,6 +412,74 @@ test('reapplying canonical amount bounds preserves the opened saved search and e
   assert.deepEqual(screen.filters(), openedFilters);
   assert.deepEqual(savedSearches().draft, settings);
   assert.equal(savedSearches().activeId, 'saved-amount-search');
+});
+
+test('an exact amount keeps the identified account, review scope, and dates while honoring an explicit sign', () => {
+  const params = { accountId, review: '1', startDate: '2026-12-01', endDate: '2026-12-21' };
+  const screen = activityScreen({ params, platform: 'android', width: 320, wide: false });
+  const [account] = screen.accountCatalog.data;
+  screen.accountCatalog.data = [{ ...account, mask: '1010' }, { ...account, id: 'same-name', mask: '2020' }];
+  screen.render();
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: '−$24.83' } });
+  screen.render();
+  assert.equal(screen.filters().search, '−$24.83');
+  screen.action('Find exact amount · Money out').props.onPress();
+  screen.render();
+  assert.deepEqual(screen.filters(), {
+    includeRowReferences: true, needsReview: true, accountIds: [accountId], direction: 'expense',
+    startDate: '2026-12-01', endDate: '2026-12-21', minCents: 2483, maxCents: 2483,
+  });
+  assert.equal(screen.action('Search transactions').props.value, '');
+  assert.ok(screen.action('Edit amount filter: Exactly 24.83'));
+  assert.deepEqual(params, { accountId, review: '1', startDate: '2026-12-01', endDate: '2026-12-21' });
+});
+
+test('exact amount fills standard saved-search filters and unsigned values retain direction', () => {
+  const screen = activityScreen();
+  screen.render();
+  function searchAsAmount(text, label) {
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text } });
+    screen.render();
+    screen.action(label).props.onPress();
+    screen.render();
+  }
+  searchAsAmount('+12,34', 'Find exact amount · Money in');
+  assert.equal(screen.filters().direction, 'income');
+  assert.equal(screen.filters().minCents, 1234);
+  assert.equal(screen.filters().maxCents, 1234);
+  searchAsAmount('28.50', 'Find exact amount');
+  const panel = screen.find(({ type }) => type === 'ActivitySavedSearches').props;
+  assert.equal(panel.draft.query, '');
+  assert.equal(panel.draft.direction, 'income');
+  assert.equal(panel.draft.minCents, 2850);
+  assert.equal(panel.draft.maxCents, 2850);
+  const saved = { id: 'exact', name: 'Incoming 28.50', revision: day };
+  panel.onOpen(saved, panel.draft);
+  screen.render();
+  assert.equal(screen.filters().savedActivitySearch.id, saved.id);
+  assert.equal(screen.filters().minCents, 2850);
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: '7-Eleven' } });
+  screen.render();
+  assert.equal(screen.action('Find exact amount'), undefined);
+  assert.equal(screen.filters().search, '7-Eleven');
+});
+
+test('a stale exact-amount shortcut cannot replace a new query or cross a session replacement', () => {
+  const screen = activityScreen();
+  screen.render();
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: '9.50' } });
+  screen.render();
+  const apply = screen.action('Find exact amount').props.onPress;
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'Coffee' } });
+  apply();
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, search: 'Coffee' });
+
+  const route = activityScreen();
+  assert.equal(route.renderRoute().key, '0');
+  route.changeSession();
+  assert.equal(route.renderRoute(), null);
+  assert.equal(route.renderRoute().key, '1');
 });
 
 test('Activity offers account setup only for a verified household without a transaction destination', () => {
