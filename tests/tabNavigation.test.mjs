@@ -28,7 +28,7 @@ function load(file, modules, document, globals = {}) {
   return exports;
 }
 
-function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, height = 850, session } = {}) {
+function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, height = 850, fontScale = 1, session } = {}) {
   const events = new EventEmitter();
   let keyboardVisible = false;
   let editing = false;
@@ -41,7 +41,7 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
   };
   const appState = { currentState: 'active', addEventListener: subscribe };
   const node = (type, props) => ({ type, props });
-  const { AppNavigation, ProfileShortcut } = load('AppNavigation.tsx', {
+  const { AppNavigation, AppearancePicker, ProfileShortcut } = load('AppNavigation.tsx', {
     react: {
       useState: () => [editing, (value) => { editing = value; }],
       useEffect: (effect) => { commit = effect; },
@@ -53,7 +53,7 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { AppState: appState, Keyboard: { isVisible: () => keyboardVisible, addListener: subscribe },
       Platform: { OS: os }, View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView',
-      useWindowDimensions: () => ({ height }) },
+      useWindowDimensions: () => ({ height, fontScale }) },
     'expo-router': { Link: 'Link' },
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
     '@tanstack/react-query': { useQuery: () => ({ data: [] }) },
@@ -64,13 +64,14 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
     '../lib/routeModal': { useRememberRouteModal: () => () => {} },
     '../lib/auth': { useAuth: () => ({ session }) },
     '../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: compact }) },
-    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/theme': { useTheme: () => ({ colors: {}, preference: 'dark' }) },
     './BrandMark': { MinteaLockup: 'Brand', MinteaMark: 'Brand' },
     './navigation/usePageIntent': { usePageIntent: () => () => ({}) },
     './navigation/WorkspaceSearch': { WorkspaceSearchButton: 'Search' },
   });
   return {
-    profile(placement = 'more') { return ProfileShortcut({ placement }); },
+    appearance() { return AppearancePicker({}); },
+    profile(placement = 'more', compact = false) { return ProfileShortcut({ placement, compact }); },
     render(route = 'dashboard') {
       const tree = AppNavigation({ current: route });
       disconnect ??= commit?.();
@@ -88,37 +89,56 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
   };
 }
 
-test('signed-in sidebars pin Profile below the scrolling destinations in narrow rails and short windows', () => {
+test('signed-in sidebars place Profile outside the destinations at ordinary laptop heights', () => {
   const session = { user: { id: 'private-session', email: 'private-account@example.test' } };
   for (const [width, expectedPlacement] of [[900, 'rail'], [1280, 'sidebar']]) {
     const navigation = keyboardNavigation('web', false, { width, height: 480, session });
-    const [scroll, footer] = navigation.render().props.children;
+    const children = navigation.render().props.children.filter(Boolean);
+    assert.equal(children.length, width === 900 ? 2 : 3);
+    const scroll = children.find(({ type }) => type === 'ScrollView');
+    const footer = children.at(-1);
     assert.equal(scroll.type, 'ScrollView');
     assert.match(scroll.props.className, /min-h-0 flex-1/);
     assert.notEqual(scroll.props.showsVerticalScrollIndicator, false);
-    assert.equal(footer.props.placement, expectedPlacement);
+    const profile = width === 900 ? footer : footer.props.children.at(-1);
+    assert.equal(profile.props.placement, expectedPlacement);
     const shortcut = navigation.profile(expectedPlacement);
     assert.match(shortcut.props.className, /shrink-0/);
     assert.doesNotMatch(JSON.stringify(shortcut), /private-session|private-account/);
   }
 });
 
-test('short sidebars and rails conserve height while keeping Search and every main link reachable', () => {
+test('the short desktop sidebar keeps its header and Appearance visible around the scrolling destinations', () => {
   for (const width of [900, 1280]) {
     const side = keyboardNavigation('web', false, { width, height: 720, session: { user: { id: 'reader' } } });
-    const [scroll, footer] = side.render().props.children;
-    assert.equal(footer.props.placement, width === 900 ? 'rail' : 'sidebar');
-    const [top] = scroll.props.children;
+    const children = side.render().props.children.filter(Boolean);
+    assert.equal(children.length, width === 900 ? 2 : 3);
+    const scroll = children.find(({ type }) => type === 'ScrollView');
+    const footer = children.at(-1);
+    const [top] = width === 900 ? scroll.props.children.filter(Boolean) : [children[0].props.children];
     const [brand, search] = top.props.children;
     assert.match(brand.props.children.props.className, /min-h-11/);
     assert.equal(search.type, 'Search');
     assert.equal(search.props.short, true);
     if (width === 1280) {
+      assert.notEqual(children[0], scroll);
+      assert.match(children[0].props.className, /shrink-0/);
       assert.match(top.props.className, /flex-row/);
       assert.doesNotMatch(top.props.className, /flex-wrap/);
       assert.match(brand.props.children.props.className, /w-11/);
       assert.equal(brand.props.children.props.children.props.size, 34);
       assert.equal(brand.props.children.props.accessibilityLabel, 'Mintea overview');
+      const [appearance, profile] = footer.props.children;
+      assert.equal(appearance.props.children.type.name, 'AppearancePicker');
+      assert.equal(profile.props.placement, 'sidebar');
+      assert.equal(profile.props.compact, true);
+      const compactProfile = side.profile('sidebar', true).props.children.props.children.props;
+      assert.match(compactProfile.className, /min-h-12/);
+      assert.match(JSON.stringify(compactProfile.children), /Switch or sign out/);
+      const options = side.appearance().props.children[0];
+      assert.equal(options.props.accessibilityLabel, 'Appearance');
+      assert.deepEqual(options.props.children.map(({ props }) => props.tabIndex), [-1, -1, 0]);
+      assert.ok(options.props.children.every(({ props }) => props.className.includes('min-h-11')));
     }
     const items = [];
     function visit(node) {
@@ -133,6 +153,21 @@ test('short sidebars and rails conserve height while keeping Search and every ma
     assert.equal(credit?.props.children.props.accessibilityLabel, width === 900 ? 'Credit' : 'Credit center');
     assert.equal(items.at(-1).props.href, '/(tabs)/settings');
     assert.ok(items.every(({ props }) => props.children.props.className.includes('min-h-11')));
+  }
+});
+
+test('very short windows and large text can scroll through every part of the web sidebar', () => {
+  const session = { user: { id: 'reader' } };
+  for (const viewport of [{ width: 1280, height: 360 }, { width: 1280, height: 720, fontScale: 2 }, { width: 900, height: 360 }]) {
+    const nav = keyboardNavigation('web', false, { session, ...viewport });
+    const children = nav.render().props.children.filter(Boolean);
+    assert.equal(children.length, 1);
+    const [scroll] = children;
+    assert.equal(scroll.type, 'ScrollView');
+    const content = scroll.props.children.filter(Boolean);
+    assert.equal(content[0].props.children[1].type, 'Search');
+    if (viewport.width === 1280) assert.equal(content.at(-2).props.children.type.name, 'AppearancePicker');
+    assert.equal(content.at(-1).props.placement, viewport.width === 1280 ? 'sidebar' : 'rail');
   }
 });
 

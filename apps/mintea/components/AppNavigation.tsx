@@ -83,7 +83,9 @@ export function useUnreadCount() {
   return countUnreadNotifications(notifications.isError ? [] : notifications.data ?? []);
 }
 
-export function ProfileShortcut({ placement, current }: { placement: 'sidebar' | 'rail' | 'more'; current?: string }) {
+export function ProfileShortcut({ placement, current, compact = false }: {
+  placement: 'sidebar' | 'rail' | 'more'; current?: string; compact?: boolean;
+}) {
   const { session } = useAuth();
   const { colors } = useTheme();
   const preparePage = usePageIntent(current);
@@ -91,19 +93,20 @@ export function ProfileShortcut({ placement, current }: { placement: 'sidebar' |
 
   const rail = placement === 'rail';
   const more = placement === 'more';
+  const compactSidebar = compact && placement === 'sidebar';
   return (
-    <View className={more ? 'mx-4 mb-3' : `shrink-0 border-t border-ink-200/70 py-2 dark:border-ink-800/70 ${rail ? 'px-1.5' : 'px-4'}`}>
+    <View className={more ? 'mx-4 mb-3' : `shrink-0 border-t border-ink-200/70 dark:border-ink-800/70 ${compactSidebar ? 'px-4 py-1' : rail ? 'px-1.5 py-2' : 'px-4 py-2'}`}>
       <Link href={profileIdentityHref} asChild>
         <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel="Profile. Switch account or sign out."
           className={`min-h-12 rounded-2xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus} ${rail
-            ? 'items-center gap-1 px-1.5 py-2' : 'flex-row items-center gap-2.5 px-3 py-2.5'}`}>
-          <View className={`shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900 ${rail ? 'h-7 w-7' : 'h-9 w-9'}`}>
-            <Ionicons name="person-outline" size={rail ? 15 : 18} color={colors.accent} accessible={false} aria-hidden />
+            ? 'items-center gap-1 px-1.5 py-2' : compactSidebar ? 'flex-row items-center gap-2 px-2.5 py-1' : 'flex-row items-center gap-2.5 px-3 py-2.5'}`}>
+          <View className={`shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900 ${rail || compactSidebar ? 'h-7 w-7' : 'h-9 w-9'}`}>
+            <Ionicons name="person-outline" size={rail || compactSidebar ? 15 : 18} color={colors.accent} accessible={false} aria-hidden />
           </View>
           <View className={`min-w-0 gap-0.5 ${rail ? 'w-full items-center' : 'flex-1'}`}>
-            <Text className={`font-semibold text-ink-900 dark:text-ink-50 ${rail ? 'text-center text-xs' : 'text-base'}`}>Profile</Text>
+            <Text className={`font-semibold text-ink-900 dark:text-ink-50 ${rail ? 'text-center text-xs' : compactSidebar ? 'text-sm' : 'text-base'}`}>Profile</Text>
             <Text className={`text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere] ${rail ? 'text-center text-[11px] leading-4' : more ? 'text-sm leading-5' : 'text-xs leading-4'}`}>
-              Switch account or sign out
+              {compactSidebar ? 'Switch or sign out' : 'Switch account or sign out'}
             </Text>
           </View>
           {!rail ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
@@ -116,7 +119,7 @@ export function ProfileShortcut({ placement, current }: { placement: 'sidebar' |
 export function AppNavigation({ current }: { current?: string }) {
   const { colors, isDark } = useTheme();
   const { width, isCompact } = useBreakpoint();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const remember = useRememberRouteModal();
   const count = useUnreadCount();
@@ -133,7 +136,9 @@ export function AppNavigation({ current }: { current?: string }) {
   const rail = width < 1060;
   const usableHeight = height - insets.top - insets.bottom;
   const compactHeight = usableHeight < 964;
-  // Pack the scrollable links on short screens while keeping Profile pinned.
+  // Let the whole sidebar scroll when the header and footer would crowd out the links.
+  const scrollAll = Platform.OS === 'web' && usableHeight / Math.max(1, fontScale) < 480;
+  const fixedSidebar = Platform.OS === 'web' && !rail && !scrollAll;
   const short = usableHeight < 852;
   const rowGap = short ? 'gap-0' : compactHeight ? 'gap-0.5' : 'gap-1';
   const sideItem = rail
@@ -207,23 +212,31 @@ export function AppNavigation({ current }: { current?: string }) {
     </Link>
   );
   const search = <WorkspaceSearchButton placement={rail ? 'rail' : 'sidebar'} short={short} />;
+  const header = short && !rail ? <View className="mb-1 flex-row items-center gap-2">{brand}{search}</View> : <>{brand}{search}</>;
+  const appearance = !rail ? (
+    <View className={fixedSidebar ? 'px-6 pb-1' : short ? 'mt-1 px-2' : 'mt-4 px-2'}><AppearancePicker /></View>
+  ) : null;
+  const profile = <ProfileShortcut placement={rail ? 'rail' : 'sidebar'} current={current} compact={fixedSidebar && short} />;
 
   return (
     <View role="navigation" accessibilityLabel="Main"
       className="border-r border-ink-200/70 bg-white dark:border-ink-800/70 dark:bg-ink-900"
       style={{ width: (rail ? 100 : 236) + insets.left, paddingLeft: insets.left, paddingTop: insets.top, paddingBottom: insets.bottom }}>
+      {fixedSidebar ? <View className={`shrink-0 px-4 ${short ? 'pt-1' : ''}`}>{header}</View> : null}
       <ScrollView className="min-h-0 flex-1" contentContainerStyle={{ flexGrow: 1 }}
-        contentContainerClassName={rail ? (short ? 'px-1.5 py-2' : 'px-1.5 py-4') : short ? 'px-4 pb-2 pt-1' : 'px-4 pb-5'}>
-        {short && !rail ? <View className="mb-1 flex-row items-center gap-2">{brand}{search}</View> : <>{brand}{search}</>}
+        contentContainerClassName={rail ? (short ? 'px-1.5 py-2' : 'px-1.5 py-4')
+          : short ? `px-4 pb-2 ${fixedSidebar ? '' : 'pt-1'}` : 'px-4 pb-5'}>
+        {fixedSidebar ? null : header}
         <View className={rowGap}>{daily.map(item)}</View>
         <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'my-1' : compactHeight ? 'my-2' : 'my-5'}`} />
         <View className={rowGap}>{planning.map(item)}</View>
         <View className={short ? 'min-h-1 flex-1' : 'min-h-4 flex-1'} />
         <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'mb-1' : 'mb-2'}`} />
         <View className={rowGap}>{tools.map(item)}</View>
-        {!rail ? <View className={short ? 'mt-1 px-2' : 'mt-4 px-2'}><AppearancePicker /></View> : null}
+        {!fixedSidebar ? appearance : null}
+        {scrollAll ? profile : null}
       </ScrollView>
-      <ProfileShortcut placement={rail ? 'rail' : 'sidebar'} current={current} />
+      {fixedSidebar ? <View className="shrink-0">{appearance}{profile}</View> : scrollAll ? null : profile}
     </View>
   );
 }
