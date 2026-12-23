@@ -82,6 +82,8 @@ type TransferDraft = {
   destinationId: string | null;
   transactionAccount: { id: string | null; suggestedId: string | null };
   sourceCurrency?: string;
+  // A previous source can become unavailable while the amount belongs to an expense.
+  amountCurrency?: string;
   sourceChosen: boolean;
   amount: string;
   description: string;

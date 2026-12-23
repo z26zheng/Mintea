@@ -17,7 +17,6 @@ type Search = { open: (launcher?: LauncherRef) => boolean; visible: boolean; foc
   consumeActivitySearch: (id: string) => string | undefined };
 const SearchContext = createContext<Search | null>(null);
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
-const ACTIVITY_SEARCH_HANDOFF_MS = 5000;
 const launcherIds = {
   sidebar: 'workspace-search-launcher',
   rail: 'workspace-search-launcher',
@@ -54,13 +53,12 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   const checking = useRef(false);
   const activeRevision = useRef(revision);
   const activeSession = useRef(sessionScope);
+  // Activity waits for the profile and a fresh access check. Keep just the
+  // latest query in memory until it is consumed, superseded or loses scope.
   const activitySearch = useRef<ActivitySearch | undefined>(undefined);
-  const activityExpiry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nextActivitySearch = useRef(0);
 
   const clearActivitySearch = useCallback(() => {
-    if (activityExpiry.current !== null) clearTimeout(activityExpiry.current);
-    activityExpiry.current = null;
     activitySearch.current = undefined;
   }, []);
   const consumeActivitySearch = useCallback((id: string) => {
@@ -165,7 +163,6 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
           if (findEntry && closing.activityQuery) {
             const id = `workspace-${Date.now()}-${++nextActivitySearch.current}`;
             activitySearch.current = { id, text: closing.activityQuery, sessionScope: activeSession.current, revision: activeRevision.current };
-            activityExpiry.current = setTimeout(clearActivitySearch, ACTIVITY_SEARCH_HANDOFF_MS);
             router.navigate({ pathname: '/(tabs)/transactions', params: { focusSearch: id } });
           } else router.navigate(command.href);
         } else {
@@ -181,7 +178,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
         AccessibilityInfo.sendAccessibilityEvent(launcher.current, 'focus');
       }
     });
-  }, [clearActivitySearch, focusDestinationTab, remember, reset, router]);
+  }, [focusDestinationTab, remember, reset, router]);
 
   useLayoutEffect(() => {
     if (!focused || activeSession.current !== sessionScope || activeRevision.current !== revision) clearActivitySearch();
