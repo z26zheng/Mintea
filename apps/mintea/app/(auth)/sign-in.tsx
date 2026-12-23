@@ -182,7 +182,7 @@ export default function SignIn() {
 
   function start(kind: Action) {
     if (activeAction.current) return null;
-    const action = { kind, cancellation: Platform.OS === 'web' && kind === 'password' && !isSignUp
+    const action = { kind, cancellation: kind === 'password' && !isSignUp
       ? new AbortController() : undefined };
     activeAction.current = action;
     setBusy(kind);
@@ -258,7 +258,7 @@ export default function SignIn() {
         if (result.status === 'confirmation-required') showConfirmation(true);
         else clearPassword();
       } else {
-        await signIn(email, password, reviewFamily, action.cancellation ? webPasswordForm.current : undefined,
+        await signIn(email, password, reviewFamily, Platform.OS === 'web' ? webPasswordForm.current : undefined,
           action.cancellation?.signal);
         if (activeAction.current === action) clearPassword();
       }

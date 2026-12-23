@@ -1206,6 +1206,93 @@ test('a delayed password response cannot sign in after leaving the web form', as
   }
 });
 
+test('an abandoned native password request cannot sign in and leaves the next login free to verify MFA', async () => {
+  for (const platform of ['ios', 'android']) {
+    const started = Promise.withResolvers();
+    const late = Promise.withResolvers();
+    const departing = knownSession('departing');
+    const next = knownSession('next');
+    let requests = 0;
+    const view = authProvider('/settings', departing, null, {
+      platform,
+      beforePasswordSignIn() {
+        if (++requests === 1) { started.resolve(); return late.promise; }
+      },
+      readAssurance: async (token) => token === next.access_token ? needsSecondFactor : noSecondFactor,
+    });
+    view.render();
+    await tick();
+    const current = view.render();
+    await current.authTask.endSession('switch-account', current.signOut);
+
+    const canceled = new AbortController();
+    view.setPasswordSession(knownSession('abandoned'));
+    const signingIn = view.render().signIn('abandoned@example.test', 'Fictional password', false, undefined, canceled.signal);
+    const rejected = assert.rejects(signingIn, /sign-in changed/i);
+    await started.promise;
+    canceled.abort();
+    try {
+      await rejected;
+      assert.equal(view.render().session, null, platform);
+      assert.equal(view.items.has(view.key), false, platform);
+      assert.equal(view.render().authTask.signInStatus(), 'switch-account', platform);
+
+      view.setPasswordSession(next);
+      await view.render().signIn(next.user.email, 'Fictional password');
+      view.render();
+      await tick();
+      assert.equal(view.render().mfaStatus, 'required', platform);
+      assert.equal(view.render().queryViewer, null, platform);
+    } finally {
+      late.resolve();
+    }
+    await tick();
+    assert.deepEqual(view.render().session, next, platform);
+    assert.deepEqual(JSON.parse(view.items.get(view.key)), next, platform);
+  }
+});
+
+test('backing out during a native password write leaves secure storage signed out', async () => {
+  for (const phase of ['staging', 'commit']) {
+    const key = 'sb-project-auth-token';
+    const writing = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    function memory(beforeSet = async () => {}) {
+      const values = new Map();
+      return {
+        getItem: async (name) => values.get(name) ?? null,
+        async setItem(name, value) {
+          await beforeSet(name, value);
+          values.set(name, value);
+        },
+        removeItem: async (name) => { values.delete(name); },
+      };
+    }
+    const secure = memory(async (name, value) => {
+      const paused = phase === 'staging' ? name === `${key}.session-v2.staged`
+        : name === key && value.startsWith('session-v2:a:');
+      if (!paused) return;
+      writing.resolve();
+      await resume.promise;
+    });
+    const legacy = memory();
+    const nativeStorage = createNativeSessionStorage(secure, legacy);
+    const view = authProvider('/sign-in', null, null, { platform: 'ios', nativeStorage });
+    view.render();
+    await tick();
+    const canceled = new AbortController();
+    view.setPasswordSession(knownSession('abandoned'));
+    const signingIn = view.render().signIn('abandoned@example.test', 'Fictional password', false, undefined, canceled.signal);
+    const rejected = assert.rejects(signingIn, /sign-in changed/i);
+    await writing.promise;
+    canceled.abort();
+    resume.resolve();
+    await rejected;
+    assert.equal(view.render().session, null, phase);
+    assert.equal(await createNativeSessionStorage(secure, legacy).getItem(key), null, phase);
+  }
+});
+
 test('a password response cannot publish after a newer sign-in changed shared storage without a broadcast', async () => {
   for (const signedOutAgain of [false, true]) {
     const sharedItems = new Map();

@@ -898,12 +898,16 @@ test('web sign-in cancels Google on blur and ignores a late result after refocus
   assert.equal(screen.actions.get('Sign in').disabled, false);
 });
 
-test('leaving web password sign-in clears the password and aborts the pending action', async () => {
-  for (const exit of ['blur', 'pagehide']) {
+test('leaving password sign-in clears the password and aborts the pending action', async () => {
+  for (const [platform, exit] of [['web', 'blur'], ['web', 'pagehide'], ['ios', 'blur'], ['android', 'blur']]) {
     const response = Promise.withResolvers();
     let signal;
-    const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', auth: {
-      signIn: (_email, _password, _review, _form, currentSignal) => { signal = currentSignal; return response.promise; },
+    const screen = view('app/(auth)/sign-in.tsx', { platform, auth: {
+      signIn: (_email, _password, _review, form, currentSignal) => {
+        assert.equal(Boolean(form), platform === 'web');
+        signal = currentSignal;
+        return response.promise;
+      },
     } });
     screen.render();
     screen.focusCurrentRoute();

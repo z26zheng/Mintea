@@ -325,6 +325,34 @@ async function requestWebPasswordSignIn(credentials: { email: string; password: 
   }
 }
 
+async function requestNativePasswordSignIn(credentials: { email: string; password: string }, isCurrent: () => boolean,
+  publish: (next: Session) => void, signal?: AbortSignal) {
+  const changed = () => new AuthActionError('Your sign-in changed. Try again.');
+  if (!authSessionKey || !isCurrent()) throw changed();
+  const result = await waitForPrivateAuth(() => withWebOAuthClient(null,
+    (auth) => auth.signInWithPassword(credentials), undefined, signal), signal);
+  if (!isCurrent()) throw changed();
+  if (!result) throw new AuthActionError('Sign-in timed out. Check your connection and try again.');
+  const next = result.data.session;
+  if (result.error || !next) return result;
+
+  const credential = JSON.stringify(next);
+  let published = false;
+  const committed = await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null && isCurrent(),
+    [[authSessionKey, credential]], [], () => {
+      if (!isCurrent()) return;
+      published = true;
+      publish(next);
+    });
+  if (!published) {
+    // A native write can already be issued when Back cancels the form.
+    // Remove only that credential before another sign-in can publish.
+    if (committed) await sessionStorage.removeIfCurrent(authSessionKey, (raw) => raw === credential, []);
+    throw changed();
+  }
+  return result;
+}
+
 // Keep signup and resend writes private until we can publish the new request
 // and its verifier together. An SDK error must not clear another tab's link.
 async function requestConfirmation(email: string, password: string | null, invite: string | null,
@@ -391,9 +419,9 @@ async function authSessionId(client: MinteaClient, session: Session): Promise<st
 
 type ReturnSession = { session: Session | null; emailRecord: string | null };
 
-// The isolated SDK client has no access to live session storage. A late
-// answer after the deadline cannot commit a login or consume a newer link.
-async function exchangePrivateCode(verifier: string | null, code: string, signal?: AbortSignal) {
+// Network cancellation may arrive before the isolated SDK request settles.
+// Waiting for that request must not block the next sign-in.
+async function waitForPrivateAuth<T>(request: () => Promise<T>, signal?: AbortSignal) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retire: (() => void) | undefined;
   if (signal?.aborted) return null;
@@ -403,11 +431,15 @@ async function exchangePrivateCode(verifier: string | null, code: string, signal
       signal?.addEventListener('abort', retire, { once: true });
       timer = setTimeout(retire, 20_000);
     });
-    return await Promise.race([withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code)), unavailable]);
+    return await Promise.race([request(), unavailable]);
   } finally {
     clearTimeout(timer);
     if (retire) signal?.removeEventListener('abort', retire);
   }
+}
+
+function exchangePrivateCode(verifier: string | null, code: string, signal?: AbortSignal) {
+  return waitForPrivateAuth(() => withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code)), signal);
 }
 
 async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof readAuthReturn>): Promise<ReturnSession | false> {
@@ -1494,16 +1526,19 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     signIn: (email, password, reviewFamily, webPasswordForm, signal) => {
       const location = Platform.OS === 'web' ? window.location.href : null;
       const epoch = callbackEpoch.current;
+      const isCurrent = () => !signal?.aborted && receiveSession.current !== null &&
+        epoch === callbackEpoch.current && boundary.snapshot().scope === dataScope;
       const attempt: WebPasswordAttempt | undefined = location === null ? undefined : {
         form: webPasswordForm, outcome: 'discard',
-        isCurrent: () => !signal?.aborted && location === window.location.href && receiveSession.current !== null &&
-          epoch === callbackEpoch.current && boundary.snapshot().scope === dataScope,
+        isCurrent: () => isCurrent() && location === window.location.href,
       };
       return runSignInCommand(async (canClaimPasswordTask) => {
+        if (!isCurrent()) throw new AuthActionError('Your sign-in changed. Try again.');
         await clearNativeOAuth();
         const credentials = { email: normalizeEmail(email), password };
-        const { data, error } = attempt ? await requestWebPasswordSignIn(credentials, attempt.isCurrent,
-          (next) => receiveSession.current?.('SIGNED_IN', next), signal) : await client.auth.signInWithPassword(credentials);
+        const publish = (next: Session) => receiveSession.current?.('SIGNED_IN', next);
+        const { data, error } = attempt ? await requestWebPasswordSignIn(credentials, attempt.isCurrent, publish, signal)
+          : await requestNativePasswordSignIn(credentials, isCurrent, publish, signal);
         if (error) {
           if (attempt && invalidCredentials(error)) attempt.outcome = 'retry';
           throw friendlyAuthError(error, 'Could not sign in. Try again.');
