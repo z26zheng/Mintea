@@ -1253,11 +1253,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (!onlineManager.isOnline()) throw new AuthActionError('Connect to the internet to verify your sign-in.');
     const epoch = callbackEpoch.current;
     const controller = new AbortController();
-    const isCurrent = () => {
+    const isSameSignIn = () => {
       const current = boundary.snapshot();
-      return !signal.aborted && !controller.signal.aborted && current.scope === dataScope && epoch === callbackEpoch.current &&
+      return current.scope === dataScope && epoch === callbackEpoch.current &&
         current.session?.access_token === session.access_token && current.recovering === isRecoveringPassword;
     };
+    const isCurrent = () => !signal.aborted && !controller.signal.aborted && isSameSignIn();
     // A native transport can ignore abort after receiving headers. Stop waiting
     // independently. The losing request only has access to its private store.
     const cancel = () => controller.abort();
@@ -1276,7 +1277,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const result = await withSignInMfaClient(session, factorId, controller.signal,
           async () => matches(await sessionStorage.getItem(authSessionKey)), (auth) => run(auth, session));
         if (!matches(await sessionStorage.getItem(authSessionKey))) throw changed();
-        return { result, matches, isCurrent, sessionId };
+        return { result, matches, isSameSignIn, sessionId };
       };
       return await Promise.race([read(), stopped]);
     } catch (error) {
@@ -1299,7 +1300,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
   const verifySignInAuthenticator = useCallback(async (factorId: string, code: string, signal: AbortSignal) => {
     if (!isAuthenticatorCode(code)) throw new AuthActionError('Enter the six-digit code from your authenticator app.');
-    const { result, matches, isCurrent, sessionId } = await requestSignInMfa(factorId, signal, async (auth, original) => {
+    const { result, matches, isSameSignIn, sessionId } = await requestSignInMfa(factorId, signal, async (auth, original) => {
       const { data, error } = await auth.mfa.challengeAndVerify({ factorId, code });
       if (error) throw new AuthActionError(authenticatorErrorMessage(error.code));
       if (!data?.access_token || !data.refresh_token || data.token_type !== 'bearer' || !Number.isFinite(data.expires_in) ||
@@ -1311,9 +1312,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (localSessionId(result) !== sessionId) throw new AuthActionError('Your sign-in changed. Check your sign-in again.');
     const published = await sessionStorage.updateIfCurrent(authSessionKey, matches,
       [[authSessionKey, JSON.stringify(result)]], [], () => {
-        // SecureStore may finish an issued write while an exit is queued.
-        // That exit will remove this same session ID. Keep the screen covered.
-        if (isCurrent()) receiveSession.current?.('MFA_CHALLENGE_VERIFIED', result);
+        // SecureStore can finish the commit after the verification screen closes.
+        // Reconcile the saved credentials if the original sign-in is still active.
+        if (isSameSignIn()) receiveSession.current?.('MFA_CHALLENGE_VERIFIED', result);
       }).catch(() => { throw new AuthActionError('Could not save the verified sign-in on this device. Try again.'); });
     if (!published) throw new AuthActionError('Your sign-in changed. Check your sign-in again.');
   }, [requestSignInMfa]);
