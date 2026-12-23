@@ -247,6 +247,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     waitForStage(promise) { stage = promise; },
     dispatchCapture() { return mutationOptions.mutationFn(result.variables); },
     retireSetup() { handoff.clear(scene); },
+    resetMutation() { Object.assign(result, { status: 'idle', error: undefined, variables: undefined, data: undefined }); },
     rotateAccess() {
       for (const prior of slots) prior?.cleanup?.();
       slots.length = 0;
@@ -583,6 +584,79 @@ test('a changed transfer audience refreshes the notice and keeps the draft ready
     assert.notEqual(updated.requestId, original.requestId);
     assert.equal(updated.destinationVisibility, 'family');
     assert.equal(updated.accountVisibility, 'private');
+  }
+});
+
+test('rejected activity survives its own sharing refresh, with no automatic retry after the form remounts', async () => {
+  for (const kind of ['transfer', 'expense', 'income', 'refund']) {
+    const category = { id: 'refund-cat', name: 'Supplies', group_id: 'expense', system_key: null };
+    const screen = draftScreen('web', { link: 'checking', categoryGroups: [{ id: 'expense', type: 'expense', categories: [category] }] });
+    const transfer = kind === 'transfer';
+    const label = transfer ? 'Description (optional)' : 'Description';
+    screen.render()('SegmentedControl').onChange(kind);
+    if (transfer) {
+      screen.render()('PickerField', 'To account').onPress();
+      const picker = screen.render()('AccountPicker');
+      picker.onSelect(screen.catalog.data[1]);
+      picker.onClose();
+    }
+    if (kind === 'refund') {
+      screen.render()('PickerField', 'Original expense category (required)').onPress();
+      const picker = screen.render()('CategoryPicker');
+      picker.onSelect(category);
+      picker.onClose();
+    }
+    screen.render()('Field', 'Amount (USD)').onChangeText('31.71');
+    screen.render()('Field', label).onChangeText('Personal description');
+    screen.render()('Pressable', 'Add tags or memo').onPress();
+    screen.render()('Field', 'Memo (optional)').onChangeText('Keep the note');
+    screen.render()('Header').onSave();
+    assert.equal(screen.requests.length, 1, kind);
+    screen.failed(Object.assign(new Error('Account sharing changed.'), { code: 'MT409' }));
+    const index = transfer ? 1 : 0;
+    screen.catalog.data[index] = { ...screen.catalog.data[index], visibility: 'family' };
+    screen.rotateAccess();
+    // An access change replaces the query client and all mutation state too.
+    screen.resetMutation();
+    screen.render();
+    await new Promise((resolve) => setImmediate(resolve));
+    const get = screen.render();
+    assert.equal(get('SegmentedControl').value, kind);
+    assert.equal(get('Field', label).value, 'Personal description');
+    assert.equal(get('Field', 'Memo (optional)').value, 'Keep the note');
+    assert.equal(get('Field', 'Amount (USD)').value, '31.71');
+    assert.match(get('ErrorNotice').message, /Nothing was recorded.*Family members with access/);
+    assert.equal(screen.requests.length, 1);
+    get('Header').onSave();
+    assert.equal(screen.requests.length, 2);
+    assert.notEqual(screen.requests[1].input.requestId, screen.requests[0].input.requestId);
+    assert.equal(screen.requests[1].input[transfer ? 'destinationVisibility' : 'accountVisibility'], 'family');
+    if (kind === 'refund') assert.equal(screen.requests[1].input.categoryId, category.id);
+  }
+});
+
+test('a rejected draft cannot follow a replacement login, different account access or later cache change', () => {
+  for (const change of ['session', 'unrelated', 'removed', 'owner', 'link', 'currency', 'later']) {
+    const screen = draftScreen('android', { link: 'checking' });
+    screen.render()('Field', 'Amount (USD)').onChangeText('12.50');
+    screen.render()('Field', 'Description').onChangeText('Do not restore');
+    screen.render()('Header').onSave();
+    screen.failed(Object.assign(new Error('Account sharing changed.'), { code: 'MT409' }));
+    const [source, other] = screen.catalog.data;
+    screen.catalog.data[0] = { ...source, visibility: 'family' };
+    if (change === 'session') screen.changeSession();
+    if (change === 'unrelated') screen.catalog.data[1] = { ...other, visibility: 'family' };
+    if (change === 'removed') screen.catalog.data.pop();
+    if (change === 'owner') screen.catalog.data[0].owner_user_id = 'partner';
+    if (change === 'link') screen.catalog.data[0].plaid_item_id = 'new-link';
+    if (change === 'currency') screen.catalog.data[0].currency = 'CAD';
+    if (change === 'later') screen.rotateAccess();
+    screen.rotateAccess();
+    screen.resetMutation();
+    screen.render();
+    const get = screen.render();
+    assert.notEqual(get('Field', 'Description')?.value, 'Do not restore', change);
+    assert.equal(screen.requests.length, 1);
   }
 });
 

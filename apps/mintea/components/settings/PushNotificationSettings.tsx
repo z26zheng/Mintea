@@ -25,7 +25,8 @@ export function PushNotificationSettings({ disabled }: { disabled: boolean }) {
         {push.message ? <ErrorNotice message={push.message} /> : null}
         {blocked ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
           {removing ? 'Allow Mintea notifications in device settings. Finish removing the previous registration before turning them on again.'
-            : 'Allow Mintea notifications in device settings, then return and choose Turn on for this device.'}
+            : on ? 'This device is registered, but notifications are blocked. Allow Mintea notifications in device settings or turn off reminders here.'
+              : 'Allow Mintea notifications in device settings, then return and choose Turn on for this device.'}
         </Text> : null}
         {unavailable ? (
           <ErrorNotice message="Could not check notification access." onRetry={disabled || push.busy ? undefined : push.retryPermission} />
@@ -34,7 +35,7 @@ export function PushNotificationSettings({ disabled }: { disabled: boolean }) {
           <Button label="Open device settings" variant="secondary" className="self-start"
             disabled={disabled} onPress={push.openDeviceSettings} />
         ) : null}
-        {(!blocked || removing) && !unavailable && push.status !== 'checking' && !unsupported ? (
+        {(!blocked || removing || on) && !unavailable && push.status !== 'checking' && !unsupported ? (
           <Button
             label={removing ? 'Retry removal' : on ? 'Turn off on this device' : 'Turn on for this device'}
             variant={on || removing ? 'secondary' : 'primary'}
