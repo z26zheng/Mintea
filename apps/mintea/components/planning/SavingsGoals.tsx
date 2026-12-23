@@ -3,6 +3,7 @@ import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-nati
 import { useRouter } from 'expo-router';
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  canConfirmManualAccountBalance,
   estimateSavingsGoal,
   formatBudgetAmount,
   formatFullDate,
@@ -33,6 +34,7 @@ import { SavingsContributionPlan } from './SavingsContributionPlan';
 import { SavingsGoalAction } from './SavingsGoalAction';
 import { SavingsTransferEvidence } from './SavingsTransferEvidence';
 import { SAVINGS_DEADLINE_LABELS, SavingsDeadlineDialog } from './SavingsDeadlineDialog';
+import { usePlanAccounts } from './usePlanAccounts';
 
 type Draft = {
   id: string;
@@ -59,7 +61,7 @@ function newDraft(): Draft {
 }
 
 function GoalCard({
-  goal, today, active, visible, disabled, spacious, contributionScope, onEdit, onSaveEstimate, onContribution, onManageFunding,
+  goal, today, active, visible, disabled, spacious, contributionScope, fundingAccess, onEdit, onSaveEstimate, onContribution, onManageFunding,
 }: {
   goal: EditableSavingsGoal;
   today: string;
@@ -68,6 +70,7 @@ function GoalCard({
   disabled: boolean;
   spacious: boolean;
   contributionScope?: string;
+  fundingAccess: Pick<ReturnType<typeof usePlanAccounts>, 'accounts' | 'userId' | 'checking' | 'error' | 'retry'>;
   onEdit: (trigger: RefObject<View | null>) => void;
   onSaveEstimate: (goal: EditableSavingsGoal, change: SavingsEstimateChange) => Promise<unknown>;
   onContribution: (cents: number, request: string) => Promise<void>;
@@ -95,6 +98,25 @@ function GoalCard({
   const actionFocus = useInlineFocus<'record' | 'pace'>();
   const editTrigger = useRef<View>(null);
   const funding = goal.funding;
+  const balancePaused = funding?.status === 'balance-unavailable';
+  const balanceAccount = balancePaused && funding.accountId
+    ? fundingAccess.accounts?.find((account) => account.id === funding.accountId && !account.is_hidden) : undefined;
+  const accountUnavailable = funding?.status === 'account-unavailable' ||
+    (balancePaused && (!funding.accountId || (fundingAccess.accounts && !balanceAccount)));
+  const accountCheckFailed = balancePaused && !accountUnavailable && Boolean(fundingAccess.error);
+  let balanceAction: { label: string; detail: string } | undefined;
+  if (balanceAccount && fundingAccess.userId) {
+    if (canConfirmManualAccountBalance(balanceAccount, fundingAccess.userId)) {
+      balanceAction = { label: 'Update balance', detail: 'Edit the balance or choose Confirm today’s balance in the account.' };
+    } else if (balanceAccount.plaid_item_id) {
+      balanceAction = { label: 'Check bank balance', detail: balanceAccount.owner_user_id === fundingAccess.userId
+        ? 'Bank balances update through the bank connection. Refresh Accounts for a current balance.'
+        : 'Ask the connection owner to refresh the bank balance.' };
+    } else {
+      balanceAction = { label: 'Open account', detail: balanceAccount.owner_user_id === fundingAccess.userId
+        ? 'Open the account to check its balance.' : 'Ask the account owner to confirm the balance.' };
+    }
+  }
   const editingContribution = Boolean(contributionRequest && (!funding || pendingContribution));
   const projected = savingsGoalForProjection(goal, funding);
   const estimate = projected ? estimateSavingsGoal(projected, today) : null;
@@ -211,15 +233,16 @@ function GoalCard({
             setContributionRequest(pendingContribution?.request ?? requestId('contribution'));
           }} />
         ) : null}
-        {funding && onManageFunding ? <SavingsGoalAction goalName={goal.name}
-          label={funding.status === 'available' ? 'Manage account link' : 'Review account link'}
-          prominent={!pendingContribution} disabled={disabled} onPress={onManageFunding} /> : null}
-        {setupPlan}
-        {funding?.status === 'balance-unavailable' && funding.accountId ? (
-          <SavingsGoalAction goalName={goal.name} label="Review account" onPress={() => {
-            if (funding.accountId) router.push({ pathname: '/account/[id]', params: { id: funding.accountId } });
-          }} />
+        {accountCheckFailed ? (
+          <SavingsGoalAction goalName={goal.name} label="Retry account check" prominent={!pendingContribution} disabled={disabled}
+            onPress={() => { void fundingAccess.retry(); }} />
+        ) : balanceAccount && balanceAction ? (
+          <SavingsGoalAction goalName={goal.name} label={balanceAction.label} prominent={!pendingContribution} disabled={disabled}
+            onPress={() => router.push({ pathname: '/account/[id]', params: { id: balanceAccount.id } })} />
         ) : null}
+        {funding && onManageFunding ? <SavingsGoalAction goalName={goal.name} label="Manage account link"
+          prominent={!pendingContribution && !balanceAction && !accountCheckFailed} disabled={disabled} onPress={onManageFunding} /> : null}
+        {setupPlan}
       </View>
     )
   );
@@ -233,9 +256,15 @@ function GoalCard({
             {funding.accountName} · {funding.basis === 'recorded' ? 'Recorded account balance' : 'Linked cash balance'}{funding.observedOn ? ` as of ${formatFullDate(funding.observedOn)}` : ''}
           </Text>
         ) : funding ? (
-          <Text accessibilityLiveRegion="polite" className={GOAL_DETAIL}>
-            {funding.status === 'account-unavailable' ? 'Tracking paused · Linked account unavailable' : 'Tracking paused · Balance needs an update'}
-          </Text>
+          <>
+            <Text accessibilityLiveRegion="polite" className={GOAL_DETAIL}>
+              {accountUnavailable ? 'Tracking paused · Linked account unavailable' : 'Tracking paused · Balance needs an update'}
+            </Text>
+            {accountCheckFailed ? <Text className={GOAL_DETAIL}>Couldn’t check the linked account.</Text>
+              : balanceAction ? <Text className={GOAL_DETAIL}>{balanceAction.detail}</Text>
+              : balancePaused && !accountUnavailable && fundingAccess.checking
+                ? <Text className={GOAL_DETAIL}>Checking the linked account…</Text> : null}
+          </>
         ) : <Text className={GOAL_DETAIL}>Manual tracking</Text>}
       </View>
       <View className={spacious ? 'min-w-0 flex-row items-stretch gap-4' : 'min-w-0 gap-2.5'}>
@@ -366,6 +395,8 @@ export function SavingsGoals({
   const editTrigger = useRef<RefObject<View | null>>(null);
   const { width, fontScale } = useWindowDimensions();
   const spacious = Platform.OS === 'web' && goals.length === 1 && width / Math.max(1, fontScale) >= 1024;
+  const fundingAccess = usePlanAccounts(synced && active && visible && goals.some(({ funding }) =>
+    funding?.status === 'balance-unavailable' && Boolean(funding.accountId)));
 
   const latest = draft?.editing ? goals.find((goal) => goal.id === draft.id) : undefined;
   const conflict = Boolean(synced && draft?.editing && latest?.revision !== draft.revision);
@@ -523,6 +554,7 @@ export function SavingsGoals({
               disabled={saving}
               spacious={spacious}
               contributionScope={synced ? contributionScope : undefined}
+              fundingAccess={fundingAccess}
               onEdit={(trigger) => begin(goal, trigger)}
               onSaveEstimate={onSaveEstimate}
               onContribution={async (cents, request) => { await onContribution(goal.id, cents, request); }}

@@ -14,7 +14,7 @@ import { countUnreadNotifications, isBudgetReminderKind } from '../packages/core
 import { formatMoney, parseMoney } from '../packages/core/src/domain/money.ts';
 import { addBillMonths, canRecordBillCancellation, isCalendarBillCadence, previewBillSchedule, SUBSCRIPTION_REVIEW_DAYS, subscriptionPriceChange } from '../packages/core/src/domain/recurring.ts';
 import { cardStatementFundingAccounts, isCardStatementPlan } from '../packages/core/src/domain/cardStatements.ts';
-import { isManualAccountCurrency, manualAccountAmountInput } from '../packages/core/src/domain/manualAccounts.ts';
+import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountAmountInput } from '../packages/core/src/domain/manualAccounts.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFunding.ts';
 import { decimalFormAmount } from '../apps/mintea/lib/formKeyboard.ts';
@@ -164,6 +164,8 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
   let view;
   const views = [];
   const charts = [];
+  const routes = [];
+  const fundingAccess = { userId: 'owner', accounts: undefined, checking: false };
   view = budgetView('SavingsGoals', {
     'react-native': {
       Text: semanticText, Platform: { OS: platform }, useWindowDimensions: () => ({ width, fontScale }),
@@ -176,13 +178,13 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
         return children;
       },
     },
-    '@mintea/core': { ...planning, formatMoney, formatFullDate, formatMonthLabel, formatBudgetAmount: budget.formatBudgetAmount, savingsGoalForProjection },
+    '@mintea/core': { ...planning, canConfirmManualAccountBalance, formatMoney, formatFullDate, formatMonthLabel, formatBudgetAmount: budget.formatBudgetAmount, savingsGoalForProjection },
     '@tanstack/react-query': {
       skipToken: Symbol(),
       useQuery: ({ queryKey }) => ({ data: queryClient.getQueryData(queryKey) }),
       useQueryClient: () => queryClient,
     },
-    'expo-router': { useRouter: () => ({ push() {} }) },
+    'expo-router': { useRouter: () => ({ push: (route) => routes.push(route) }) },
     '../budget/BudgetDialog': { BudgetDialog: pass },
     '../DateInput': { DateInput: empty },
     '../FinancialChart': { FinancialChart: (props) => { charts.push(props); return props.label; } },
@@ -200,8 +202,9 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
     './SavingsContributionPlan': { SavingsContributionPlan: ({ renderActions }) => renderActions(false) },
     './SavingsDeadlineDialog': { SavingsDeadlineDialog: empty, SAVINGS_DEADLINE_LABELS: {} },
     './SavingsTransferEvidence': { SavingsTransferEvidence: empty },
+    './usePlanAccounts': { usePlanAccounts: (active) => active ? fundingAccess : {} },
   }, 'SavingsGoals', planningComponents);
-  return { ...view, views, charts, render(props) { views.length = 0; charts.length = 0; return view.render(props); } };
+  return { ...view, views, charts, routes, fundingAccess, render(props) { views.length = 0; charts.length = 0; return view.render(props); } };
 }
 
 const privateGoal = {
@@ -442,6 +445,61 @@ test('private goal cards show the remaining amount, deadline pace, and the sourc
   }] });
   assert.match(paused, /Tracking paused · Linked account unavailable/);
   assert.doesNotMatch(paused, /\$500\.00|Household savings|still needed/);
+});
+
+test('a paused goal separates balance recovery from changing the account link', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const view = privateSavingsView(new QueryClient(), { platform: 'ios', width: 320, fontScale: 1.5 });
+  const account = { id: 'cash', owner_user_id: 'owner', name: 'Private savings account', type: 'depository',
+    is_asset: true, is_manual: true, plaid_item_id: null, currency: 'USD', current_balance_cents: 314_159 };
+  const goal = { ...privateGoal, funding: { accountId: account.id, status: 'balance-unavailable',
+    accountName: account.name, allocatedCents: account.current_balance_cents, basis: null } };
+  const managed = [];
+  const render = () => view.render({ ...privateSavingsProps, goals: [goal], onManageFunding: (entry) => managed.push(entry.id) });
+  const balanceRoute = { pathname: '/account/[id]', params: { id: 'cash' } };
+
+  view.fundingAccess.checking = true;
+  assert.match(render(), /Checking the linked account/);
+  assert.equal(view.buttons.has('Update balance for Emergency savings'), false);
+  view.fundingAccess.checking = false;
+  view.fundingAccess.error = new Error('Account check failed');
+  let retries = 0;
+  view.fundingAccess.retry = () => { retries++; };
+  assert.match(render(), /Couldn’t check the linked account.*Retry account check/);
+  view.buttons.get('Retry account check for Emergency savings').onPress();
+  assert.equal(retries, 1);
+
+  view.fundingAccess.error = null;
+  view.fundingAccess.accounts = [account];
+  const manual = render();
+  assert.match(manual, /Tracking paused · Balance needs an update.*Confirm today’s balance.*Update balance.*Manage account link/);
+  assert.doesNotMatch(manual, /Private savings account|\$3,141\.59/);
+  view.buttons.get('Update balance for Emergency savings').onPress();
+  assert.deepEqual(view.routes.splice(0), [balanceRoute]);
+  assert.deepEqual(managed, []);
+  view.buttons.get('Manage account link for Emergency savings').onPress();
+  assert.deepEqual(managed, [goal.id]);
+  assert.deepEqual(view.routes, []);
+
+  view.fundingAccess.accounts = [{ ...account, is_manual: false, plaid_item_id: 'linked-bank' }];
+  const bank = render();
+  assert.match(bank, /Tracking paused.*Bank balances update through the bank connection.*Check bank balance.*Manage account link/);
+  assert.doesNotMatch(bank, /Confirm today’s balance|Update balance/);
+  view.buttons.get('Check bank balance for Emergency savings').onPress();
+  assert.deepEqual(view.routes.splice(0), [balanceRoute]);
+
+  view.fundingAccess.accounts = [{ ...account, owner_user_id: 'other', visibility: 'family', is_manual: false, plaid_item_id: 'linked-bank' }];
+  assert.match(render(), /Ask the connection owner to refresh the bank balance.*Check bank balance/);
+
+  view.fundingAccess.accounts = [{ ...account, owner_user_id: 'other', visibility: 'family' }];
+  assert.match(render(), /Ask the account owner to confirm the balance.*Open account.*Manage account link/);
+  assert.equal(view.buttons.has('Update balance for Emergency savings'), false);
+
+  view.fundingAccess.accounts = [{ ...account, is_hidden: true }];
+  const unavailable = render();
+  assert.match(unavailable, /Tracking paused · Linked account unavailable.*Manage account link/);
+  assert.doesNotMatch(unavailable, /Private savings account|\$3,141\.59|Update balance|Check bank balance|Open account/);
+  assert.deepEqual(view.routes, []);
 });
 
 test('a single desktop goal exposes its completion estimate and one directly controlled projection', () => {
