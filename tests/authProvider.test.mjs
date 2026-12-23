@@ -149,7 +149,9 @@ function authProvider(path, first, callback, {
     if (!slots[slot] || !deps.every((value, i) => Object.is(value, slots[slot].deps[i]))) slots[slot] = { deps, value: create() };
     return slots[slot].value;
   }
+  let exitCommits = 0;
   const modules = {
+    './commitSessionExit': { commitSessionExit(commit) { exitCommits++; commit(); } },
     react: {
       createContext: () => ({ Provider: 'Provider' }), useMemo: memo, useCallback: (fn, deps) => memo(() => fn, deps),
       useRef: (current) => slots[index++] ??= { current },
@@ -281,6 +283,7 @@ function authProvider(path, first, callback, {
     disconnect() { offline = true; },
     reconnect() { offline = false; networkListeners.forEach((listener) => listener(true)); },
     storageChanged(event = {}) { listeners.get('storage')?.({ key, newValue: items.get(key) ?? null, ...event }); },
+    get exitCommits() { return exitCommits; },
     resumeBrowser() { listeners.get('pageshow')?.({ persisted: true }); },
     render() {
       index = 0;
@@ -493,6 +496,7 @@ test('browser storage changes and restored tabs immediately retire an account re
     // An earlier removal can arrive after the next credential was written.
     if (event === 'pageshow') view.resumeBrowser();
     else view.storageChanged(event === 'delayed-removal' ? { newValue: null } : {});
+    assert.equal(view.exitCommits, replacement ? 1 : 0, event);
     const beforeTimer = view.render();
     assert.equal(beforeTimer.session?.access_token, replacement ? undefined : first.access_token, event);
     assert.equal(beforeTimer.queryViewer, replacement ? null : first.user.id, event);
