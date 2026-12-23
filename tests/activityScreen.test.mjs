@@ -696,6 +696,63 @@ test('clearing literal search keeps other filters and returns focus to its input
   assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true });
 });
 
+test('a purchase opens from the committed search and returns to the same filtered Activity', () => {
+  for (const [platform, width] of [['ios', 320], ['android', 390], ['web', 1100]]) {
+    const params = { accountId, review: '1', startDate: '2026-10-01', endDate: '2026-10-31' };
+    const screen = activityScreen({ params, platform, width, wide: platform === 'web', effects: true });
+    const oldRow = { ...transaction, id: 'coffee', date: '2026-10-11', description: 'Coffee' };
+    const purchase = { ...transaction, id: 'groceries', date: '2026-10-02', description: 'Groceries' };
+    screen.page.data.pages[0].transactions = [oldRow];
+    screen.render();
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'coffee' } });
+    screen.render();
+    const currentRow = () => {
+      const { sections, renderItem } = screen.list().props;
+      return renderItem({ item: sections[0].data[0] }).props.children.props;
+    };
+    const staleRow = currentRow();
+    const field = screen.action('Search transactions').props;
+    field.onChangeText('groceries');
+    staleRow.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened, []);
+    screen.render();
+    assert.deepEqual(screen.list().props.sections, []);
+
+    screen.flushTimers();
+    screen.page.data = { pages: [{ transactions: [purchase], merchants: [], tagIdsByTransaction: {} }] };
+    screen.render();
+    const key = screen.list().key;
+    const opener = {};
+    const searchInput = {};
+    const heading = {};
+    screen.action('Search transactions').props.ref.current = searchInput;
+    screen.find(({ props }) => props['aria-level'] === 1).props.ref.current = heading;
+    currentRow().onPress({ currentTarget: opener });
+    assert.deepEqual(screen.opened, [{ pathname: '/transaction/[id]', params: { id: purchase.id } }]);
+    assert.equal(screen.openDetails[0].opener, opener);
+    assert.equal(screen.openDetails[0].fallback(), searchInput);
+    screen.action('Search transactions').props.ref.current = null;
+    assert.equal(screen.openDetails[0].fallback(), heading);
+
+    // Dismissing the detail leaves the query and the mounted list in place.
+    screen.render();
+    assert.equal(screen.list().key, key);
+    assert.equal(screen.action('Search transactions').props.value, 'groceries');
+    assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true,
+      startDate: '2026-10-01', endDate: '2026-10-31', search: 'groceries' });
+
+    screen.action('Clear filters').props.onPress();
+    screen.render();
+    screen.render();
+    assert.deepEqual(screen.filters(), { includeRowReferences: true, needsReview: true, search: 'groceries' });
+    assert.equal(screen.action('Search transactions').props.value, 'groceries');
+    assert.equal(params.accountId, undefined);
+    assert.equal(params.startDate, undefined);
+    assert.equal(params.endDate, undefined);
+    assert.equal(params.review, '1');
+  }
+});
+
 test('a newly opened account and review link withholds the old wider ledger until the new filters apply', () => {
   const params = {};
   const screen = activityScreen({ params, effects: true });
@@ -1191,15 +1248,22 @@ test('editing a search keeps the ledger frame and withholds the previous total w
   const screen = activityScreen({ params: { accountId }, effects: true });
   screen.page.hasNextPage = true;
   screen.render();
+  const previousList = screen.list().props;
   screen.summary().props.onLayout({ nativeEvent: { layout: { height: 58 } } });
   screen.action('Search transactions').props.onChangeText('coffee');
+  previousList.onEndReached();
+  assert.deepEqual(screen.reads, []);
   screen.render();
 
   const pending = () => screen.find(({ props }) => props.testID === 'transaction-summary-pending');
   const ledger = () => screen.find(({ props }) => props.testID === 'transaction-ledger');
   assert.equal(screen.summary(), undefined);
   assert.equal(pending().props.style.minHeight, 58);
+  assert.equal(renderedText(pending()), 'Searching transactions…');
   assert.equal(ledger().props['aria-busy'], true);
+  assert.deepEqual(screen.list().props.sections, []);
+  assert.equal(screen.list().props.ListEmptyComponent, null);
+  assert.equal(screen.list().props.ListFooterComponent, null);
   screen.list().props.onEndReached();
   assert.deepEqual(screen.reads, []);
 

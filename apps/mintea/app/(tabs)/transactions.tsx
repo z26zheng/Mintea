@@ -904,7 +904,7 @@ export default function Transactions() {
   const loadingLedger = (linkPending || waitsForCalendar || page.isPending) && !calendarFailed && !offline && !invalidLink;
   const updatingLedger = !offline && !invalidLink && (loadingLedger || searchPending ||
     (page.isFetching && !page.isFetchingNextPage));
-  const keepSummarySpace = updatingLedger && (searchPending || hasResultContext);
+  const keepSummarySpace = updatingLedger && (searchPending || hasResultContext) && summaryHeight > 0;
 
   function removeRefinement(clear: () => void) {
     // The pressed chip is about to leave the tab order.
@@ -913,7 +913,7 @@ export default function Transactions() {
   }
 
   function loadMoreTransactions() {
-    if (!offline && !searchPending && !overlappingSplits && page.hasNextPage && !page.isFetching) {
+    if (!offline && latestSearchInput.current.trim() === search && !overlappingSplits && page.hasNextPage && !page.isFetching) {
       void page.fetchNextPage({ cancelRefetch: false });
     }
   }
@@ -1294,10 +1294,10 @@ export default function Transactions() {
               </Pressable>
             ) : null}
           </View>
-        ) : keepSummarySpace && summaryHeight > 0 ? (
+        ) : keepSummarySpace ? (
           <View testID="transaction-summary-pending" style={{ minHeight: summaryHeight }} className="mx-4 mb-2 justify-center px-2.5">
             <Text accessibilityLiveRegion="polite" className="text-xs font-medium text-ink-600 dark:text-ink-300">
-              Updating transactions…
+              {searchPending ? 'Searching transactions…' : 'Updating transactions…'}
             </Text>
           </View>
         ) : null}
@@ -1330,7 +1330,7 @@ export default function Transactions() {
           ) : queryResult ? (
             <SectionList
               key={JSON.stringify([workspace, query.queryKey])}
-              sections={sections}
+              sections={searchPending ? [] : sections}
               extraData={activeSelection}
               keyExtractor={(transaction) => transaction.id}
               keyboardShouldPersistTaps="handled"
@@ -1371,9 +1371,13 @@ export default function Transactions() {
                     selectionMode={selectionMode}
                     selected={activeSelection?.ids.has(item.id)}
                     onToggleSelect={() => toggleRow(item.id)}
-                    onPress={(event) => openModal({ pathname: '/transaction/[id]', params: {
-                      id: inReviewQueue || (scopeHidden && !item.is_hidden) ? item.parent_id ?? item.id : item.id,
-                    } }, event.currentTarget, () => heading.current)}
+                    onPress={(event) => {
+                      // Text changes can arrive before the ledger renders its pending state.
+                      if (latestSearchInput.current.trim() !== search) return;
+                      openModal({ pathname: '/transaction/[id]', params: {
+                        id: inReviewQueue || (scopeHidden && !item.is_hidden) ? item.parent_id ?? item.id : item.id,
+                      } }, event.currentTarget, () => (search ? searchField.current : null) ?? heading.current);
+                    }}
                     ledgerColumns={ledgerColumns}
                     compactLedger={layout.compactRows || (scopeHidden && !layout.showAddLabel)}
                     restoring={busy}
@@ -1383,11 +1387,11 @@ export default function Transactions() {
                   />
                 </View>
               )}
-              ListEmptyComponent={!offline && !page.isError ? searchPending || page.isFetching ? (
+              ListEmptyComponent={!offline && !page.isError ? searchPending || page.isFetching ? (keepSummarySpace ? null : (
                 <Text accessibilityLiveRegion="polite" className="p-6 text-center text-sm text-ink-600 dark:text-ink-300">
                   Searching transactions…
                 </Text>
-              ) : (
+              )) : (
                 <View className="items-center gap-2 p-6 pt-12">
                   <View className="h-11 w-11 items-center justify-center rounded-xl bg-mint-100 dark:bg-mint-950">
                     <Ionicons aria-hidden accessible={false} name={state.scope === 'assigned' ? 'person-circle-outline'
@@ -1419,7 +1423,7 @@ export default function Transactions() {
                   ) : null}
                 </View>
               ) : null}
-              ListFooterComponent={offline || overlappingSplits ? null : page.isFetchNextPageError ? (
+              ListFooterComponent={offline || overlappingSplits || searchPending ? null : page.isFetchNextPageError ? (
                 <ErrorNotice message="Could not load more transactions." onRetry={loadMoreTransactions} />
               ) : page.isFetchingNextPage ? (
                 <View className="py-5"><ActivityIndicator color={colors.accent} /></View>
