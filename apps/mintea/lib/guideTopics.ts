@@ -78,11 +78,12 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'wrong-charge', group: 'Accounts and activity', title: 'What if a charge is wrong or I don’t recognize it?',
-    aliases: 'unrecognized charge unknown suspicious fraud unauthorized dispute duplicate card purchase transaction incorrect amount date merchant bank',
+    aliases: 'unrecognized charge unknown suspicious fraud unauthorized dispute duplicate card purchase transaction incorrect amount date merchant bank restore bank amount review bank date resume sync',
     paragraphs: [
       'Check the charge in your bank or card issuer’s app. If it looks unauthorized, contact the issuer promptly through its official app or the number on your card. Editing or hiding a transaction in Mintea cannot reverse a charge or open a dispute.',
       'If the bank record is right, compare the account, posted date, amount and merchant with Details in Mintea. A pending authorization can change before posting. Check for a manual or imported copy before treating two entries as separate charges.',
-      'Corrections to an imported amount or date can stay in Mintea after a bank refresh. Use the statement to check the original values before editing. Keep account numbers, statements and receipts out of public bug reports.',
+      'Your edits can stay in Mintea after a refresh. On an eligible posted purchase in your own private account, choose Review bank amount or Review bank date under Bank import. Save or reset any draft first.',
+      'Compare the values and restore one field at a time. That field will follow future bank updates. Other edits stay in place. If there’s no verified bank value, check your statement. Keep account numbers, statements and receipts out of public bug reports.',
     ], command: 'transactions',
   },
   {
@@ -246,6 +247,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'plaid rentcast estimate address valuation credentials disconnect consent bank connection',
     paragraphs: [
       'Bank linking is optional. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
+      'For posted transactions, Mintea keeps the latest date, amount and currency it receives from the bank separately from your edits. This lets you compare an eligible purchase with your saved version before restoring a value.',
       'Use Settings → Banks to review a disconnection and what happens to saved history. For a property, you can enter a value manually. Requesting a RentCast estimate sends the property address to RentCast.',
     ], command: 'bank-settings',
   },

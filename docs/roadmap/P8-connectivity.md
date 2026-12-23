@@ -8,6 +8,22 @@ A pending charge that posts retains applicable user edits. Local fixtures
 exercise interrupted pages, retries and concurrent refreshes. Validate provider
 behavior and Link return paths against Sandbox separately.
 
+## Posted purchase evidence
+
+A committed bank sync can keep one latest observation for each posting,
+linked to its item, account and original bank identifiers. Mintea stores
+this evidence separately from the editable ledger. Existing transactions
+receive no guessed observations during the upgrade. A replayed add cannot
+replace a confirmed value. Ambiguous evidence blocks comparison.
+
+A private owner can [review and restore one field](P1-smart-transactions.md#reviewing-bank-values).
+The server checks the saved revision and observation revision again after
+locking the relevant records. A different posting or a competing restore
+invalidates the review. Verify both fields separately, then run a later
+bank update to check that restored fields follow the bank again.
+
+## Pending and posted activity
+
 When an older pending charge has a revision later than its creation time, the
 upgrade preserves its saved category and review state when the charge posts.
 Both a bank refresh and a person could have advanced that revision. If the

@@ -126,6 +126,16 @@ integration can start a production build before GitHub Actions finishes.
    The [confirmation release check](../supabase/migrations/20261222146000_manual_balance_confirmation_release.sql)
    verifies authenticated execution and rejects anonymous and service-role
    grants. It requires the recording contract and clears the prior revision.
+   The [bank observation writer](../supabase/migrations/20261222147000_preserve_plaid_transaction_observations.sql)
+   keeps newly supplied posted values separately. It leaves existing
+   purchases without a bank observation until another applicable sync.
+   The [date](../supabase/migrations/20261222148000_restore_plaid_posted_date.sql)
+   and [amount](../supabase/migrations/20261222149000_restore_plaid_amount.sql)
+   reviews precede the [bank restore check](../supabase/migrations/20261222150000_plaid_restore_release.sql).
+   Verify all four authenticated review and restore functions, the two
+   service-only sync functions, the private helpers, and the observation
+   table’s RLS and grants. The check advances the contract to
+   `20261222150000` and clears the previous worker revision.
    Apply the complete sequence before deploying the workers.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled.
@@ -139,7 +149,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261222146000@<full commit SHA>` for the exact build.
+   result must equal `20261222150000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

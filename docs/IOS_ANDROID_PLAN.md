@@ -497,10 +497,11 @@ when changing SDK dependencies.
 | Auth | Confirm sign-in, resend, recovery, invitation, authenticator enrollment and removal, device lock, cold return and expired-link handling. |
 | Bank | Exercise Sandbox Link exit, success, retry, update mode and OAuth return. Verify balances, posted changes, privacy and revocation with two members. |
 | Recovery | Retry interrupted import, export, connection removal and deletion on a disposable test identity. Check that incomplete requests have a clear safe next step. |
+| Bank corrections | On a private posted purchase, restore the amount and date separately. Verify that Cancel keeps both edits and restoring preserves the note. A concurrent bank update must require a fresh review. |
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261222146000` and
+1. **Staging.** Rehearse a populated upgrade through `20261222150000` and
    verify row access, authentication assurance, private storage and the
    deployed Edge revision. Verify email delivery and suppression in staging
    before enabling hosted delivery. [Release procedure](RELEASE.md)

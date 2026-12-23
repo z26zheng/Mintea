@@ -74,7 +74,11 @@ Changing a manual limit in Mintea has no effect at the card issuer.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261222146000`. Verify the [bill evidence guard](../../supabase/migrations/20261222142500_lock_bill_account_before_evidence.sql)
+`20261222150000`. Existing bank purchases must stay unchanged until sync
+supplies new evidence. Compare a saved date and amount separately. Reject
+a stale review without touching either edit. [Bank import](P1-smart-transactions.md#reviewing-bank-values)
+
+Verify the [bill evidence guard](../../supabase/migrations/20261222142500_lock_bill_account_before_evidence.sql)
 and matching Edge revision before publishing the
 client. Test write guards during the earlier compatibility cutover and
 the budget and transfer migrations through `20261221057000`. [Release procedure](../RELEASE.md)

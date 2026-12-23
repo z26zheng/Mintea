@@ -23,6 +23,30 @@ development environment. Hosted release checks remain separate.
 | Receipt scanning | Four offline Android instrumentation tests passed on API 36. They cover PNG, EXIF-rotated JPEG, interrupted model setup and retry after invalid input. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
+### Restoring a bank purchase, December 22
+
+A clean PostgreSQL 17 installation applied all 208 migrations through
+`20261222150000`. Upgrading an independent populated database from 204
+preserved 17 accounts, 320 transactions and 7 memberships. No observation
+was invented for an old purchase. Two concurrent restores waited on the
+same account lock. One succeeded, the other required a fresh review. A
+different household could not restore the purchase. A later simulated
+bank update followed both restored fields.
+
+In the browser, an open comparison showed $19.25 saved and $18.43 from
+the bank. The bank changed to $17.98 during review. Confirmation rejected
+the old comparison, and reload retained the saved amount. The new review
+showed $1.27 less money out. Restoring the amount kept December 22.
+Restoring the date next changed it to December 20. Reopening showed $17.98,
+December 20 and the original note. At 320 × 530 both dialogs showed the
+two values, Restore and Cancel. Cancel returned focus to the right button.
+
+The wider API rerun passed 59 of 61 scenarios on the reused fixture.
+Historical balances and the peer export expected the original three-entry
+household, which had gained simulator and browser activity. The same
+assertions passed on the clean fixture, including 75 currency comparisons
+and a 1,204-row CAD round trip. Hosted sync and release remain unverified.
+
 ### Everyday access and recovery, December 22
 
 The first pass followed visible controls from the profile card, then repeated

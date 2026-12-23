@@ -462,6 +462,30 @@ balances and snapshot history separately from Accounts.
 Each save records the entries, transfer link, and tags together. Retrying the
 same save after an interrupted response returns the existing activity.
 
+### Reviewing bank values
+
+Open an edited purchase in **Transactions → Details → Bank import**.
+Save or reset the draft first. Choose **Review bank amount** or
+**Review bank date**. Compare the saved value with the latest verified
+posting on that account. A $19.25 purchase restored to $17.98 records
+$1.27 less money out. Changing a posting date can shift spending into
+another month. Cancel keeps both edits.
+
+Confirming restores only the chosen field and resumes bank updates for
+it. The same transaction keeps its note, category, tags and other edits.
+This action has no one-tap Undo. It does not move money, contact the bank
+or dispute a payment. If you do not recognize a charge, contact your issuer.
+
+Only the owner of a private connected account can restore an eligible
+posted purchase. Pending or hidden entries, splits, transfers, a change
+of currency, unresolved bank reviews and entries used as bill evidence
+do not qualify. Older imports may lack a [verified bank value](P8-connectivity.md#posted-purchase-evidence).
+Check the statement if no comparison is available.
+
+If the purchase or the bank value changed, reload the purchase. Check the
+result after an interrupted update before deciding whether a new review
+is needed. Never repeat an uncertain restore automatically.
+
 ### Editing saved activity
 
 Saving an edit updates the transaction, its merchant, tags and any selected

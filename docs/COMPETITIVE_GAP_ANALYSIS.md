@@ -44,7 +44,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Bank aggregation | Implemented — Plaid with owner review for split corrections and removed transfer entries | Core — Plaid, Finicity and MX | Free |
+| Bank aggregation | Implemented — Plaid with owner review for split corrections, removed transfer entries and [restoring an edited date or amount](roadmap/P1-smart-transactions.md#reviewing-bank-values) | Core — Plaid, Finicity and MX | Free |
 | User-selectable data provider | **Absent** | Core — recommended default, alternates behind a `…` | Absent |
 | Plain-language connection errors | Shipped | Core | Free |
 | In-place reconnect (Link update mode) | Shipped | Core | Free |

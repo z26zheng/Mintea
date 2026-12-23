@@ -38,8 +38,12 @@ checking the owner, session, account revision, amount, currency and any
 same-day balance. Retry a matching observation safely. For a sign-in return,
 check that another tab has not established a newer session before persisting it.
 
-The release gate requires schema contract `20261222146000` and the matching
-published Edge revision. The populated isolated run reached 204 migrations. Hosted
+For a corrected bank purchase, show the saved and verified bank values
+together. A restore needs both revisions and resumes sync for a single field.
+[Bank import](roadmap/P1-smart-transactions.md#reviewing-bank-values)
+
+The release gate requires schema contract `20261222150000` and the matching
+published Edge revision. The populated isolated run reached 208 migrations. Hosted
 verification, provider connections and signed store review remain pending.
 [Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 
