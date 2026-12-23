@@ -44,7 +44,6 @@ import {
   canOpenBillSavings,
   type BillActions,
   type BillCancellationFocus,
-  type BillPaymentFocus,
 } from '../../components/RecurringBills';
 import { BillDateInput } from '../../components/BillDateInput';
 import { BillDialog, BillEditor } from '../../components/BillEditor';
@@ -85,7 +84,6 @@ type CalendarStatusFocus = {
   billId: string;
   nominalDate: string;
   status: 'expected' | 'paid' | 'skipped';
-  row: BillPaymentFocus['row'];
   cancel: () => void;
 };
 type Dialog =
@@ -172,6 +170,7 @@ export default function Bills() {
     target: PaymentTarget; previousMonth: string | null; previousDay: string | null;
   } | null>(null);
   const calendarStatusFocus = useRef<CalendarStatusFocus | null>(null);
+  const calendarStatusRow = useRef<View>(null);
   const [savedCalendarStatus, setSavedCalendarStatus] = useState<CalendarStatusFocus | null>(null);
   const [requestedSubscription, setRequestedSubscription] = useState<SubscriptionTarget>();
   const [returnSubscription, setReturnSubscription] = useState<SubscriptionTarget | null>(null);
@@ -353,6 +352,8 @@ export default function Bills() {
   const showCalendar = mode === 'calendar' || (sideBySide && mode === 'upcoming');
   const savedCalendarEvent = savedCalendarStatus && selectedEvents.find((event) =>
     event.bill.plan?.id === savedCalendarStatus.billId && event.nominalDate === savedCalendarStatus.nominalDate);
+  const calendarFocusTarget = savedCalendarEvent && calendarStatusFocus.current === savedCalendarStatus
+    ? { event: savedCalendarEvent, ref: calendarStatusRow } : undefined;
   // A scope change (including a covering route) retires an in-flight focus handoff.
   useLayoutEffect(() => () => calendarStatusFocus.current?.cancel(),
     [activeDay, dialog, focused, mode, month, recurring.isError, reviewScope, selectedPayment]);
@@ -364,7 +365,7 @@ export default function Bills() {
     if (savedCalendarEvent.status !== target.status && !(target.status === 'expected' && savedCalendarEvent.status === 'posted')) return;
     const frame = requestAnimationFrame(() => {
       if (calendarStatusFocus.current !== target) return;
-      const row = target.row.current;
+      const row = calendarStatusRow.current;
       target.cancel();
       if (!row) return;
       if (Platform.OS === 'web') focusReturnedControl({ opener: row, fallback: () => null }, document);
@@ -579,7 +580,7 @@ export default function Bills() {
     } : message);
   }
 
-  function changeCalendarPaymentStatus(event: BillEvent, status: CalendarStatusFocus['status'], { opener, row }: BillPaymentFocus) {
+  function changeCalendarPaymentStatus(event: BillEvent, status: CalendarStatusFocus['status'], opener: unknown) {
     if (!event.bill.plan || !focused || mode !== 'calendar' || dialog || changing.current || recurring.isSaving) return;
     calendarStatusFocus.current?.cancel();
     const doc = Platform.OS === 'web' ? document : null;
@@ -593,7 +594,7 @@ export default function Bills() {
     function focusMoved(event: FocusEvent) {
       if (event.target !== action && event.target !== doc?.body && event.target !== doc?.documentElement) cancel();
     }
-    const target = { billId: event.bill.plan.id, nominalDate: event.nominalDate, status, row, cancel };
+    const target = { billId: event.bill.plan.id, nominalDate: event.nominalDate, status, cancel };
     calendarStatusFocus.current = target;
     doc?.addEventListener('focusin', focusMoved, true);
     for (const type of interruptEvents) doc?.addEventListener(type, cancel, true);
@@ -1170,6 +1171,7 @@ export default function Bills() {
                                   event.bill.plan?.id === selectedPayment.billId && event.nominalDate === selectedPayment.nominalDate) : undefined}
                                 events={selectedEvents} today={data.today} completeHistory={completeHistory}
                                 hideDateHeading={Boolean(activeDay)} {...actions}
+                                focusTarget={calendarFocusTarget}
                                 onCalendarStatus={mode === 'calendar' ? changeCalendarPaymentStatus : undefined} /> : completeHistory || (mode === 'calendar' && activeDay) ? (
                                 <View className="items-start gap-2 px-4 pb-4 sm:px-5">
                                   {completeHistory ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">

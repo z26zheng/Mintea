@@ -18,7 +18,8 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
-import { deliverEditedActivity } from '../../lib/editedActivityOutcome';
+import { deliverEditedActivity, updateEditedActivityRemoval } from '../../lib/editedActivityOutcome';
+import type { ActivityScope } from '../../lib/recordedActivityOutcome';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { receiptTextReader } from '../../lib/receiptScan';
 import { useBreakpoint } from '../../lib/breakpoints';
@@ -75,10 +76,11 @@ type BankRequest = {
 type EditorForm = { baseline: Baseline; draft: Draft };
 type SaveRequest = { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
 type RemovalRequest = { accountRevision: string; revision: string; requestId: string; startedAt: number };
-type EditorAction = ReviewedTransactionAction & { removal?: RemovalRequest };
+type EditorAction = ReviewedTransactionAction & { removal?: RemovalRequest; activityScope?: ActivityScope };
 type MoveDecision = { request: ReviewedManualTransactionMove; source: string; destination: string };
+type RecoverableRemoval = { status: 'removed'; requestId: string; deadline: number; activityScope?: ActivityScope | undefined };
 type RemovalOutcome =
-  | { status: 'removed'; requestId: string; deadline: number }
+  | RecoverableRemoval
   | { status: 'checking'; action: EditorAction; deadline: number }
   | { status: 'restored' | 'expired' | 'unconfirmed' };
 const REMOVAL_UNDO_MS = 10 * 60 * 1000;
@@ -458,12 +460,17 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       ? removeManualTransactionWithUndo(client, { id, ...input.removal })
       : applyReviewedTransactionAction(client, id, input),
     onSuccess: async (result, input) => {
+      if (input.kind === 'remove' && input.activityScope) {
+        const requestId = input.removal?.requestId;
+        updateEditedActivityRemoval(queryClient, input.activityScope, id, requestId && result?.status === 'restored'
+          ? { kind: 'restored', requestId } : { kind: 'removed', requestId: requestId ?? null });
+      }
       if (input.removal && result) {
         setUndoError(null);
         const deadline = Math.min(Date.parse(result.expires_at), input.removal.startedAt + REMOVAL_UNDO_MS);
         setRemovalOutcome(result.status === 'restored' ? { status: 'restored' }
           : Number.isFinite(deadline) && deadline > Date.now()
-            ? { status: 'removed', requestId: input.removal.requestId, deadline }
+            ? { status: 'removed', requestId: input.removal.requestId, deadline, activityScope: input.activityScope }
             : { status: 'expired' });
         setForm(null);
         setNewTags([]);
@@ -506,11 +513,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const undoRemoval = useMutation({
     networkMode: 'always',
     gcTime: 0,
-    mutationFn: () => {
-      if (removalOutcome?.status !== 'removed') throw new Error('Undo is unavailable.');
-      return undoManualTransactionRemoval(client, id, removalOutcome.requestId);
-    },
-    onSuccess: async () => {
+    mutationFn: ({ requestId }: RecoverableRemoval) => undoManualTransactionRemoval(client, id, requestId),
+    onSuccess: async (_, { activityScope, requestId }) => {
+      if (activityScope) updateEditedActivityRemoval(queryClient, activityScope, id, { kind: 'restored', requestId });
       setUndoError(null);
       setRemovalOutcome({ status: 'restored' });
       await queryClient.invalidateQueries();
@@ -539,7 +544,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     }
     pendingOperation.current = true;
     setUndoError(null);
-    undoRemoval.mutate();
+    undoRemoval.mutate(removalOutcome);
   }
 
   function checkRemoval() {
@@ -1518,7 +1523,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
             disabled={busy || dirty || !reviewedRemoval} onPress={() => {
               if (busy || dirty || !reviewedRemoval) return;
               const { rows, undoAccountRevision } = reviewedRemoval;
-              mutateAction({ kind: 'remove', rows, ...(undoAccountRevision ? { removal: {
+              const activityScope = session ? { viewerId: session.user.id, householdId: current.household_id,
+                revision: access?.revision ?? 0, sessionScope } : null;
+              mutateAction({ kind: 'remove', rows, ...(activityScope ? { activityScope } : {}), ...(undoAccountRevision ? { removal: {
                 accountRevision: undoAccountRevision, revision: current.updated_at, requestId: randomUUID(), startedAt: Date.now(),
               } } : {}) });
             }} />

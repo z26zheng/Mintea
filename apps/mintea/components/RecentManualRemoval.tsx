@@ -6,7 +6,9 @@ import { formatFullDate, formatMoney, undoManualTransactionRemoval, type Account
 
 import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../lib/accountDisambiguation';
+import { updateEditedActivityRemoval } from '../lib/editedActivityOutcome';
 import { fetchRecentManualRemoval } from '../lib/recentManualRemoval';
+import type { ActivityScope } from '../lib/recordedActivityOutcome';
 import { useAccountDisambiguation } from '../lib/useAccountDisambiguation';
 import { DialogFocusReturn } from './DialogFocusReturn';
 import { LedgerActionDialog } from './LedgerActionDialog';
@@ -15,9 +17,10 @@ import { Button } from './ui';
 type Props = {
   client: MinteaClient; viewerId: string; householdId: string; online: boolean; heading: RefObject<Text | null>;
   accounts: readonly AccountRow[] | undefined;
+  activityScope: ActivityScope | null;
 };
 type Monitor = NonNullable<ReturnType<typeof useAccountAccess>>['monitor'];
-type RestoreRequest = { id: string; requestId: string; deadline: number };
+type RestoreRequest = { id: string; requestId: string; deadline: number; activityScope: ActivityScope | null };
 type Outcome = { kind: 'restored' | 'unavailable' | 'expired' } | { kind: 'unconfirmed'; request: RestoreRequest };
 const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]';
 const outcomeText: Record<Outcome['kind'], string> = {
@@ -34,7 +37,7 @@ export function RecentManualRemoval(props: Props) {
     ? <RemovalReview key={props.viewerId + ':' + props.householdId} monitor={access.monitor} {...props} /> : null;
 }
 
-function RemovalReview({ client, viewerId, householdId, online, heading, accounts, monitor }: Props & { monitor: Monitor }) {
+function RemovalReview({ client, viewerId, householdId, online, heading, accounts, activityScope, monitor }: Props & { monitor: Monitor }) {
   const navigation = useNavigation();
   const queries = useQueryClient();
   const key = useMemo(() => ['transactions', 'recent-manual-removal', viewerId, householdId] as const, [viewerId, householdId]);
@@ -92,6 +95,7 @@ function RemovalReview({ client, viewerId, householdId, online, heading, account
     mutationFn: ({ id, requestId }: RestoreRequest) => undoManualTransactionRemoval(client, id, requestId),
     onSuccess: async (_, request) => {
       setOutcome({ kind: 'restored' });
+      if (request.activityScope) updateEditedActivityRemoval(queries, request.activityScope, request.id, { kind: 'restored', requestId: request.requestId });
       await refreshAfterRestore(request);
     },
     onError: async (error, request) => {
@@ -120,7 +124,7 @@ function RemovalReview({ client, viewerId, householdId, online, heading, account
     if (!selected || selected.deadline <= performance.now() || saving.current || !onlineManager.isOnline()) return;
     saving.current = true;
     setOutcome(null);
-    restore.mutate({ id: selected.transaction_id, requestId: selected.request_id, deadline: selected.deadline });
+    restore.mutate({ id: selected.transaction_id, requestId: selected.request_id, deadline: selected.deadline, activityScope });
   }
 
   async function checkAgain() {

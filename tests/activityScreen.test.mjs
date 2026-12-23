@@ -218,6 +218,10 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
       editOutcome.deliverEditedActivity(cache, token,
         { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope }, entry, result);
     },
+    changeEditRemoval(id, kind, requestId) {
+      editOutcome.updateEditedActivityRemoval(cache,
+        { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope }, id, { kind, requestId });
+    },
     setReportingDay(value) { reportingDay = value; },
     setOnline(value) { online = value; },
     setAccess(next) { Object.assign(access, next); },
@@ -858,6 +862,47 @@ test('an Activity edit receipt disappears when its reader or account access chan
     assert.equal(screen.action('View updated transaction'), undefined);
     view.props.onPress({ currentTarget: {} });
     assert.equal(screen.opened.length, 1);
+  }
+});
+
+test('removing a corrected purchase retires its Activity receipt until that removal is undone', () => {
+  for (const reopen of [false, true]) {
+    const screen = activityScreen({ params: { accountId } });
+    const purchase = { ...transaction, account_id: accountId, household_id: 'household', is_hidden: false };
+    screen.page.data.pages[0].transactions = [purchase];
+    screen.render();
+    screen.list().props.renderItem({ item: purchase }).props.children.props.onPress({ currentTarget: {} });
+    const { activityEdit } = screen.opened.at(-1).params;
+    screen.deliverEdit(activityEdit, purchase);
+    screen.render();
+    const open = screen.action('View updated transaction');
+    assert.ok(open);
+    if (reopen) open.props.onPress({ currentTarget: {} });
+
+    screen.changeEditRemoval('another-purchase', 'removed', 'unrelated-request');
+    screen.render();
+    assert.ok(screen.action('View updated transaction'));
+    screen.changeEditRemoval(purchase.id, 'removed', 'removal-request');
+    const opened = screen.opened.length;
+    screen.page.data.pages[0].transactions = [];
+    screen.render();
+    assert.equal(screen.action('View updated transaction'), undefined);
+    assert.equal(screen.find(({ props }) => props.children === 'Transaction updated'), undefined);
+    open.props.onPress({ currentTarget: {} });
+    assert.equal(screen.opened.length, opened);
+
+    screen.deliverEdit(activityEdit, purchase);
+    screen.changeEditRemoval(purchase.id, 'restored', 'different-request');
+    screen.render();
+    assert.equal(screen.action('View updated transaction'), undefined);
+    screen.changeEditRemoval(purchase.id, 'restored', 'removal-request');
+    screen.render();
+    assert.ok(screen.action('View updated transaction'));
+
+    screen.changeEditRemoval(purchase.id, 'removed', null);
+    screen.changeEditRemoval(purchase.id, 'restored', 'removal-request');
+    screen.render();
+    assert.equal(screen.action('View updated transaction'), undefined);
   }
 });
 

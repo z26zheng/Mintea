@@ -31,6 +31,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const reader = {};
   const editAccess = { status: 'ready', revision: 3 };
   const editDeliveries = [];
+  const editRemovals = [];
   const saves = [];
   const dismissed = [];
   const mutations = [];
@@ -205,8 +206,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     },
     '../../lib/auth': { useAuth: () => ({ client: {}, sessionScope: bank.reader ?? reader, session: { user: { id: 'reader' } } }) },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, revision: 3, monitor: { getSnapshot: () => editAccess } }) },
-    '../../lib/editedActivityOutcome': { deliverEditedActivity: (_cache, token, scope, entry, result) =>
-      editDeliveries.push({ token, scope, entry, result }) },
+    '../../lib/editedActivityOutcome': {
+      deliverEditedActivity: (_cache, token, scope, entry, result) => editDeliveries.push({ token, scope, entry, result }),
+      updateEditedActivityRemoval: (_cache, scope, id, change) => editRemovals.push({ scope, id, change }),
+    },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/categoryImpact': categoryImpact,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => qualifiers },
@@ -244,6 +247,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     restores,
     cacheWrites,
     editDeliveries,
+    editRemovals,
     saves,
     dismissed,
     finishAction: () => pendingAction,
@@ -1151,8 +1155,16 @@ test('an incomplete removal preview never promises Undo or allows a stale review
 });
 
 test('a recoverable removal offers Undo and Done even after the editor record disappears', async () => {
-  const screen = transactionScreen({ canUndoRemoval: true });
+  const screen = transactionScreen({ canUndoRemoval: true, activityEdit: 'activity-origin', record: { household_id: 'home' } });
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('Corrected purchase');
+  screen.render()('TransactionFormHeader').onSave();
+  await screen.finishSave();
+  assert.equal(screen.editDeliveries[0].result, 'updated');
+  assert.deepEqual(screen.editRemovals, []);
   await confirmRemoval(screen);
+  assert.deepEqual(screen.editRemovals, [{ scope: screen.editDeliveries[0].scope, id: 'transaction',
+    change: { kind: 'removed', requestId: 'fixed-removal-id' } }]);
   let get = screen.render();
   assert.equal(get('ModalHeader').title, 'Transaction removed');
   assert.equal(get('Field', 'Description'), undefined);
@@ -1163,6 +1175,8 @@ test('a recoverable removal offers Undo and Done even after the editor record di
   assert.equal(get('ModalHeader').title, 'Transaction restored');
   assert.equal(get('Button', 'Undo removal'), undefined);
   assert.deepEqual(screen.undos, [{ id: 'transaction', requestId: 'fixed-removal-id' }]);
+  assert.deepEqual(screen.editRemovals[1], { scope: screen.editDeliveries[0].scope, id: 'transaction',
+    change: { kind: 'restored', requestId: 'fixed-removal-id' } });
   get('Button', 'Done').onPress();
   assert.deepEqual(screen.dismissed, [true]);
 });

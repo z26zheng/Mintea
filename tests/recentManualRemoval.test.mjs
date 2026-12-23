@@ -35,6 +35,8 @@ const twin = { ...card, id: 'other-card', currency: 'USD' };
 
 function screen() {
   const calls = [];
+  const receiptChanges = [];
+  const sessionScope = {};
   const timers = new Set();
   let slots = [];
   let slot;
@@ -103,6 +105,7 @@ function screen() {
     } },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ status, monitor }) },
     '../lib/accountDisambiguation': accountDisambiguation,
+    '../lib/editedActivityOutcome': { updateEditedActivityRemoval: (_cache, scope, id, change) => receiptChanges.push({ scope, id, change }) },
     '../lib/useAccountDisambiguation': {
       useAccountDisambiguation: (rows, viewerId, householdId) =>
         accountDisambiguation.distinguishAccounts(rows ?? [], new Map(), { viewerId, householdId }),
@@ -117,7 +120,8 @@ function screen() {
   });
   function render() {
     slot = 0;
-    const result = RecentManualRemoval({ viewerId, householdId: 'home', online, accounts, heading: { current: null } });
+    const result = RecentManualRemoval({ viewerId, householdId: 'home', online, accounts, heading: { current: null },
+      activityScope: { viewerId, householdId: 'home', revision, sessionScope } });
     if (result?.key !== mountKey) {
       unmount?.();
       unmount = undefined;
@@ -129,7 +133,7 @@ function screen() {
   return {
     button: (label) => render()?.find((node) => node.type === 'Button' && node.props.label === label)?.props,
     text: () => (render() ?? []).filter((node) => typeof node === 'string').join(' '),
-    render, calls, query: () => query, refetches: () => refetches, invalidations: () => invalidations,
+    render, calls, receiptChanges, query: () => query, refetches: () => refetches, invalidations: () => invalidations,
     setAccounts: (value) => { accounts = value; },
     setPreview: (value) => { preview = value; }, setError: (value) => { error = value; }, saved: () => mutation,
     accessChecks: () => accessChecks, beforeRetry: (check) => { verify = check; },
@@ -154,6 +158,12 @@ test('Activity offers a scoped removal review from a fresh mount and restores on
   ui.button('Restore transaction').onPress();
   await ui.saved();
   assert.deepEqual(ui.calls, [['first', 'first-request']]);
+  const [receipt] = ui.receiptChanges;
+  assert.equal(ui.receiptChanges.length, 1);
+  assert.deepEqual(receipt.change, { kind: 'restored', requestId: 'first-request' });
+  assert.equal(receipt.id, 'first');
+  assert.equal(receipt.scope.viewerId, 'owner');
+  assert.equal(receipt.scope.householdId, 'home');
   assert.equal(ui.invalidations(), 1);
   assert.match(ui.text(), /Transaction restored/);
   assert.doesNotMatch(ui.text(), /Grocery fixture/);

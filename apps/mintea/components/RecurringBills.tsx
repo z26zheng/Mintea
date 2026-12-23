@@ -22,9 +22,8 @@ import { billScheduleStatus, type BillHistoryStatus } from './billCalendarView';
 import { Button, Money } from './ui';
 
 export type BillCancellationFocus = { action: RefObject<View | null>; row: RefObject<View | null> };
-export type BillPaymentFocus = { opener: unknown; row: RefObject<View | null> };
 type BillPaymentStatus = 'expected' | 'paid' | 'skipped';
-type CalendarStatusChange = (event: BillEvent, status: BillPaymentStatus, target: BillPaymentFocus) => void;
+type CalendarStatusChange = (event: BillEvent, status: BillPaymentStatus, opener: unknown) => void;
 
 export type BillActions = {
   isSaving: boolean;
@@ -196,7 +195,7 @@ function BillDetails({
   ];
   function changePayment(status: BillPaymentStatus, press: GestureResponderEvent) {
     if (!event) return;
-    if (onCalendarStatus) onCalendarStatus(event, status, { opener: press.currentTarget, row: rowTrigger });
+    if (onCalendarStatus) onCalendarStatus(event, status, press.currentTarget);
     else onStatus(event, status);
   }
 
@@ -347,6 +346,7 @@ function BillRow({
   completeHistory = true,
   onDismiss,
   onCalendarStatus,
+  focusRef,
   ...actions
 }: {
   bill: VisibleBill;
@@ -359,6 +359,7 @@ function BillRow({
   completeHistory?: boolean;
   onDismiss?: (event: BillEvent) => void;
   onCalendarStatus?: CalendarStatusChange | undefined;
+  focusRef?: RefObject<View | null> | undefined;
 } & BillActions) {
   const { colors } = useTheme();
   const rowTrigger = useRef<View>(null);
@@ -394,7 +395,7 @@ function BillRow({
   return (
     <View>
       <Pressable
-        ref={rowTrigger}
+        ref={focusRef ? (row) => { rowTrigger.current = focusRef.current = row; } : rowTrigger}
         onPress={onExpand}
         accessibilityRole="button"
         aria-expanded={expanded}
@@ -444,16 +445,17 @@ function BillRow({
 }
 
 function billEventKey(event: BillEvent, calendar: boolean) {
-  // A tracked Calendar occurrence keeps its row if Undo finds a posted match.
+  // Keep the same occurrence expanded even if Undo moves it to a different date group.
   if (calendar && event.bill.plan) return `${event.bill.plan.id}-${event.nominalDate}`;
   return `${event.bill.id}-${event.nominalDate}-${event.paymentId ?? ''}`;
 }
 
-export function BillEvents({ events, today, agenda = false, hideDateHeading = false, completeHistory = true, onDismiss, initialExpanded, onCalendarStatus, ...actions }: {
+export function BillEvents({ events, today, agenda = false, hideDateHeading = false, completeHistory = true, onDismiss, initialExpanded, onCalendarStatus, focusTarget, ...actions }: {
   events: BillEvent[]; today: IsoDate; agenda?: boolean; hideDateHeading?: boolean; completeHistory?: boolean;
   onDismiss?: (event: BillEvent) => void;
   initialExpanded?: BillEvent | undefined;
   onCalendarStatus?: CalendarStatusChange | undefined;
+  focusTarget?: { event: BillEvent; ref: RefObject<View | null> } | undefined;
 } & BillActions) {
   const compact = useCompactBillRows();
   const [expanded, setExpanded] = useState<string | null>(initialExpanded ? billEventKey(initialExpanded, Boolean(onCalendarStatus)) : null);
@@ -488,6 +490,7 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
                   onExpand={() => setExpanded(expanded === key ? null : key)}
                   onDismiss={onDismiss}
                   onCalendarStatus={onCalendarStatus}
+                  focusRef={focusTarget?.event === event ? focusTarget.ref : undefined}
                   {...actions}
                 />
               </View>

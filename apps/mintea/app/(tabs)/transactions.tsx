@@ -442,9 +442,12 @@ function Transactions() {
   const recordedEntry = recordingOutcome?.entry && activityScope && sameActivityScope(recordingOutcome, activityScope) &&
     entryAccounts?.eligible.some(({ id }) => id === recordingOutcome.entry?.accountId) ? recordingOutcome.entry : null;
   const [editToken, setEditToken] = useState<string | null>(null);
-  const [previousEdit, setPreviousEdit] = useState<EditedActivityOutcome | null>(null);
+  // Details can retire either receipt while Activity is covered.
+  const [previousEditToken, setPreviousEditToken] = useState<string | null>(null);
   const { data: pendingEdit } = useQuery<EditedActivityOutcome>({ queryKey: editedActivityKey(editToken), queryFn: skipToken });
-  const editOutcome = pendingEdit?.result ? pendingEdit : previousEdit;
+  const { data: previousEdit } = useQuery<EditedActivityOutcome>({ queryKey: editedActivityKey(previousEditToken), queryFn: skipToken });
+  const editOutcome = pendingEdit?.result && pendingEdit.removedBy === undefined ? pendingEdit : previousEdit;
+  const editedEntryToken = editOutcome === pendingEdit ? editToken : previousEditToken;
   const exactAmount = exactAmountFromSearch(searchInput);
 
   function activityAccessIsCurrent() {
@@ -494,7 +497,7 @@ function Transactions() {
   const viewerId = session?.user.id;
   const activityAccounts = useMemo(() => accountRows && viewerId && householdId
     ? activityAccountCatalog(accountRows, { viewerId, householdId }) : null, [accountRows, viewerId, householdId]);
-  const editedEntry = focused && editOutcome && activityScope && sameActivityScope(editOutcome, activityScope) &&
+  const editedEntry = focused && editOutcome?.result && editOutcome.removedBy === undefined && activityScope && sameActivityScope(editOutcome, activityScope) &&
     activityAccounts?.accounts.some(({ id }) => id === editOutcome.accountId) ? editOutcome : null;
 
   const activeUndo = undo?.workspace === workspace ? undo : null;
@@ -991,9 +994,11 @@ function Transactions() {
 
   function beginActivityEdit(id: string, accountId: string) {
     if (!activityScope) return;
-    const previous = queryClient.getQueryData<EditedActivityOutcome>(editedActivityKey(editToken));
-    if (previous?.result && sameActivityScope(previous, activityScope)) setPreviousEdit(previous);
-    if (editToken) queryClient.removeQueries({ queryKey: editedActivityKey(editToken), exact: true });
+    const completed = queryClient.getQueryData<EditedActivityOutcome>(editedActivityKey(editToken));
+    if (completed?.result && sameActivityScope(completed, activityScope) && (completed.removedBy === undefined || !editedEntry)) {
+      if (previousEditToken) queryClient.removeQueries({ queryKey: editedActivityKey(previousEditToken), exact: true });
+      setPreviousEditToken(editToken);
+    } else if (editToken) queryClient.removeQueries({ queryKey: editedActivityKey(editToken), exact: true });
     const token = globalThis.crypto?.randomUUID?.() ?? `edit-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     queryClient.setQueryData<EditedActivityOutcome>(editedActivityKey(token), { ...activityScope, id, accountId });
     setEditToken(token);
@@ -1163,15 +1168,16 @@ function Transactions() {
               {editedEntry.result === 'undone' ? 'Last transaction edit undone' : 'Transaction updated'}
             </Text>
             <BulkButton label="View updated transaction" disabled={!online} onPress={(event) => {
-              if (!entryAccessIsCurrent()) return;
+              if (!entryAccessIsCurrent() || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== editedEntry) return;
               const activityEdit = beginActivityEdit(editedEntry.id, editedEntry.accountId);
               openModal({ pathname: '/transaction/[id]', params: { id: editedEntry.id, ...(activityEdit ? { activityEdit } : {}) } }, event.currentTarget,
                 () => (search ? searchField.current : null) ?? heading.current);
             }} />
             <BulkButton label="Dismiss update confirmation" disabled={false} onPress={() => {
               if (editToken) queryClient.removeQueries({ queryKey: editedActivityKey(editToken), exact: true });
+              if (previousEditToken) queryClient.removeQueries({ queryKey: editedActivityKey(previousEditToken), exact: true });
               setEditToken(null);
-              setPreviousEdit(null);
+              setPreviousEditToken(null);
               const target = (search ? searchField.current : null) ?? heading.current;
               if (!target) return;
               if (Platform.OS === 'web') target.focus();
@@ -1195,7 +1201,7 @@ function Transactions() {
         {session && householdId && profile.isSuccess && !profile.isPaused ? (
           <>
             {!profile.isPlaceholderData ? <ManualRecordingCheck householdId={householdId} className="mx-4 mb-2" /> : null}
-            <RecentManualRemoval client={client} viewerId={session.user.id} householdId={householdId} online={online} heading={heading}
+            <RecentManualRemoval client={client} viewerId={session.user.id} householdId={householdId} online={online} heading={heading} activityScope={activityScope}
               accounts={accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData ? accounts.data : undefined} />
           </>
         ) : null}

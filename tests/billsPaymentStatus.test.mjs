@@ -544,7 +544,7 @@ test('Calendar returns focus to the exact surviving row after mark, skip and und
       const opener = ui.control();
       ui.setActive(opener);
       const rows = ui.render().find('BillEvents');
-      (rows.onCalendarStatus ?? rows.onStatus)(selected, nextStatus, { row, opener: ui.document });
+      rows.onCalendarStatus(selected, nextStatus, opener);
       ui.render();
       assert.deepEqual(ui.focusEvents, nextStatus === 'expected' ? [[row.current, 'focus']] : []);
       opener.isConnected = false;
@@ -555,11 +555,44 @@ test('Calendar returns focus to the exact surviving row after mark, skip and und
       ui.data.events = [other, selected];
       pending.resolve();
       await new Promise(setImmediate);
-      assert.equal(ui.render().find('Button', 'Review payment'), undefined);
+      const updated = ui.render();
+      assert.equal(updated.find('Button', 'Review payment'), undefined);
+      const target = updated.find('BillEvents').focusTarget;
+      assert.equal(target.event, selected);
+      target.ref.current = row.current;
       ui.flushFrames();
       assert.equal(ui.focusEvents.length, nextStatus === 'expected' ? 2 : 1);
       assert.deepEqual(ui.focusEvents.at(-1), [row.current, 'focus']);
     }
+  }
+});
+
+test('Calendar Undo focuses the replacement row when a posted payment is in another date group', async () => {
+  const nominalDate = plan.anchor_date;
+  const paid = { bill, date: nominalDate, nominalDate, status: 'paid', amountCents: 3200 };
+  const posted = { ...paid, date: '2026-12-22', status: 'posted', paymentId: 'posted-match' };
+  const sibling = { ...posted, nominalDate: '2026-12-24', paymentId: 'other-match' };
+  for (const platform of ['web', 'ios']) {
+    const ui = workspace({ platform, historyStatus: 'ready', bills: [bill], events: [paid, sibling] });
+    ui.render().find('Pressable', 'Calendar').onPress();
+    const month = ui.render();
+    assert.equal(month.find('BillCalendar').selected, null);
+    const replacement = ui.control();
+    const undo = ui.control();
+    ui.setActive(undo);
+    const pending = Promise.withResolvers();
+    ui.result.change = () => pending.promise;
+    month.find('BillEvents').onCalendarStatus(paid, 'expected', undo);
+    undo.isConnected = false;
+    ui.setActive(ui.document.body);
+    ui.data.events = [sibling, posted];
+    pending.resolve();
+    await new Promise(setImmediate);
+    const { focusTarget } = ui.render().find('BillEvents');
+    assert.equal(focusTarget.event, posted);
+    focusTarget.ref.current = replacement;
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [[replacement, 'focus']]);
   }
 });
 
@@ -575,11 +608,10 @@ test('Calendar never reclaims focus after another interaction, a dialog, or a di
     const pending = Promise.withResolvers();
     ui.result.change = () => pending.promise;
     const opener = ui.control();
-    const row = { current: ui.control() };
     ui.setActive(opener);
     const screen = ui.render();
     const rows = screen.find('BillEvents');
-    (rows.onCalendarStatus ?? rows.onStatus)(due, 'paid', { row, opener });
+    rows.onCalendarStatus(due, 'paid', opener);
     if (scenario === 'focus moved then removed') ui.setActive(ui.control());
     if (scenario === 'new pointer action') ui.browserEvent('pointerdown', ui.control());
     if (scenario === 'new keyboard action') ui.browserEvent('keydown', ui.document.body);
@@ -592,14 +624,14 @@ test('Calendar never reclaims focus after another interaction, a dialog, or a di
     }
     if (scenario === 'household') ui.result.reviewScope = 'reader.elsewhere';
     if (scenario === 'calendar date') ui.render().find('BillCalendar').onSelect('2026-12-24');
-    if (scenario === 'missing row') row.current = null;
     ui.render();
     opener.isConnected = false;
     ui.setActive(ui.document.body);
     ui.data.events = scenario === 'missing occurrence' ? [other] : [other, { ...due, status: 'paid' }];
     pending.resolve();
     await new Promise(setImmediate);
-    ui.render();
+    const target = ui.render().find('BillEvents')?.focusTarget;
+    if (target && scenario !== 'missing row') target.ref.current = ui.control();
     ui.flushFrames();
     assert.deepEqual(ui.focusEvents, [], scenario);
   }

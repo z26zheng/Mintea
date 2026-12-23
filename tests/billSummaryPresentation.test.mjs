@@ -215,14 +215,20 @@ test('Calendar gives Undo the exact row and keeps that row expanded when Undo re
   assert.deepEqual(rows.map(({ 'aria-expanded': expanded }) => expanded), [false, true]);
   const undo = action(presses, 'Undo skip');
   undo.onPress({ currentTarget: opener });
-  const [event, status, focus] = calendarStatusCalls[0];
+  const [event, status, pressed] = calendarStatusCalls[0];
   assert.equal(event, skipped);
   assert.equal(status, 'expected');
-  assert.equal(focus.opener, opener);
-  assert.equal(focus.row, rows[1].ref);
+  assert.equal(pressed, opener);
   assert.equal(statusCalls.length, 1);
 
-  const updated = controls(components.BillEvents({ ...calendar, events: [paid, posted] }));
+  const target = { current: null };
+  const updated = controls(components.BillEvents({ ...calendar, events: [paid, posted], focusTarget: { event: posted, ref: target } }));
+  const updatedRows = updated.filter((press) => press['aria-expanded'] !== undefined);
+  const row = {};
+  updatedRows[1].ref(row);
+  assert.equal(target.current, row);
+  updatedRows[1].ref(null);
+  assert.equal(target.current, null);
   assert.deepEqual(updated.filter((press) => press['aria-expanded'] !== undefined)
     .map((press) => press['aria-expanded']), [false, true]);
   assert.notEqual(action(updated, 'Not this payment').parent.key, undo.parent.key);
