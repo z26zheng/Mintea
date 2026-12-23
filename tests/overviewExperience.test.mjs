@@ -619,7 +619,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     useMemo: (calculate) => calculate(),
   };
   const native = {
-    Platform: { OS: 'web' }, View: pass, ScrollView: pass, RefreshControl: empty,
+    Platform: { OS: 'web' }, View: ({ className, children }) => className?.includes('gap-y-3 pt-4')
+      ? createElement('header', { 'data-overview-toolbar': true }, children) : children,
+    ScrollView: pass, RefreshControl: empty,
     Text: ({ children, ref }) => { attach(ref, children); return children; },
     Pressable: ({ children, onPress, accessibilityLabel }) => {
       if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
@@ -847,6 +849,21 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     reads.accounts.isFetching = false;
     render();
     assert.equal(historyPicker.visible, false);
+  });
+
+  await context.test('a desktop review count failure keeps Add and Weekly review mounted in the header', () => {
+    width = 1440;
+    reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
+    const toolbar = () => render().match(/<header data-overview-toolbar="true">(.*?)<\/header>/)?.[1];
+    assert.match(toolbar(), /Add transactionWeekly review.*1 transaction to review/);
+
+    let retries = 0;
+    reads.review = { isError: true, refetch: () => { retries += 1; } };
+    const failed = toolbar();
+    assert.match(failed, /Add transactionWeekly review.*Review count unavailable.*Check review queue/);
+    assert.doesNotMatch(failed, /1 transaction to review/);
+    actions.get('Check review queue')();
+    assert.equal(retries, 1);
   });
 });
 

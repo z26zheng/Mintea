@@ -298,7 +298,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const budgetQueries = [monthCap, plans, targets];
   const monthlyBudgetAmounts = monthly?.budget;
   const showActions = details && hasAccounts;
-  const inlineActions = !search && headerWidth >= 944 && !reviewFailed;
+  const inlineActions = !search && headerWidth >= 944;
   const controlTarget = search ? 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px]' : undefined;
   const controls = (
     <View className={`max-w-full flex-row flex-wrap items-center ${search ? 'justify-center gap-[4px]' : 'gap-1 sm:gap-2'}`}>
