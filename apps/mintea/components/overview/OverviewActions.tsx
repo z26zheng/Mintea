@@ -10,6 +10,11 @@ const action = 'min-w-0 max-w-full flex-row items-center justify-center rounded-
 const label = 'min-w-0 shrink text-center font-semibold web:[overflow-wrap:anywhere]';
 const compactGap = 8;
 
+export const weeklyReviewLabels = {
+  full: { label: 'Weekly review', accessibilityLabel: 'Weekly review' },
+  compact: { label: 'Week recap', accessibilityLabel: 'Week recap, weekly review' },
+};
+
 export function OverviewActions({ add, addRef, weekly, review, queue, issue, retry, width, fontScale, firstTransaction = false, needsAccount = false, controls }: {
   add: () => void;
   addRef?: Ref<View>;
@@ -59,6 +64,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
     : short ? Math.min(Math.ceil(74 * scale), weeklyWidth - (icon ? 32 : 10)) : undefined;
   const addLabel = needsAccount ? 'Add manual account' : firstTransaction ? 'Add your first transaction' : 'Add transaction';
   const brief = short || inlineControls;
+  const weeklyLabels = brief ? weeklyReviewLabels.compact : weeklyReviewLabels.full;
   const primaryActions = (
     <>
       <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={addLabel} onPress={add}
@@ -67,12 +73,12 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
         {!inlineControls || roomForPlus ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
         <Text className={`${label} text-sm text-white`}>{brief && needsAccount ? 'Add account' : brief && !firstTransaction ? 'Add' : addLabel}</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={brief ? 'Week recap, weekly review' : 'Weekly review'} onPress={weekly}
+      <Pressable accessibilityRole="button" accessibilityLabel={weeklyLabels.accessibilityLabel} onPress={weekly}
         style={inlineControls ? { width: toolbarWeeklyWidth } : short ? { width: weeklyWidth } : undefined}
         className={`${action} ${target} ${size} gap-1.5 border border-ink-200 bg-white hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${focus}`}>
         {icon ? <Ionicons name="calendar-outline" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
         <Text style={weeklyLabelWidth !== undefined ? { width: weeklyLabelWidth } : undefined}
-          className={`${label} ${brief ? 'text-xs' : 'text-sm'} text-ink-900 dark:text-ink-50`}>{brief ? 'Week recap' : 'Weekly review'}</Text>
+          className={`${label} ${brief ? 'text-xs' : 'text-sm'} text-ink-900 dark:text-ink-50`}>{weeklyLabels.label}</Text>
       </Pressable>
     </>
   );

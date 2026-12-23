@@ -41,6 +41,10 @@ function loadOverview(file, modules, globals = {}) {
   return exports;
 }
 
+const removalQueries = loadOverview('../../lib/recentManualAccountRemovals.ts', {
+  '@tanstack/react-query': { infiniteQueryOptions: (options) => options }, '@mintea/core': {},
+});
+
 test('balance cards and chart groups keep the same duplicate labels and exact history targets', () => {
   const viewerId = 'owner';
   const householdId = 'house';
@@ -674,6 +678,7 @@ test('empty Accounts shows private recovery ahead of creation only when removals
       useMutation: () => ({ reset: empty }),
     },
     '@mintea/core': {}, '../lib/accountAccessBoundary': { useAccountOutcome: () => ({ report: empty }) },
+    '../lib/recentManualAccountRemovals': removalQueries,
     '../lib/useInlineFocus': { useInlineFocus: () => ({ target: empty, request: empty, cancel: empty }) },
     './LedgerActionDialog': { LedgerActionDialog: ({ title, visible, children }) => visible ? createElement('dialog', null, title, children) : null },
     './PickerModal': { usePickerReturnFocus: empty }, './ui': ui,
@@ -720,6 +725,8 @@ test('empty Accounts shows private recovery ahead of creation only when removals
 
 test('the empty Overview shows the monthly budget, lets the reader skip and reopen setup, then guides first entry', async (context) => {
   const actions = new Map();
+  const buttons = new Map();
+  const controlRows = [];
   const routes = [];
   const calls = new Map();
   const slots = [];
@@ -748,9 +755,16 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     reports: successful({ transactions: [], categories: [], groups: [] }), categories: successful([]),
     activity: successful({ pages: [{ transactions: [], nextPage: null }] }),
     review: successful({ pages: [{ transactions: [], nextPage: null }] }),
+    'recent-manual-account-removals': successful({ pages: [{ removals: [] }] }),
   };
   const ui = {
-    Button: ({ label, onPress, ref }) => { actions.set(label, onPress); attach(ref, label); return label; },
+    Button: (props) => {
+      const { label, onPress, ref } = props;
+      buttons.set(label, props);
+      actions.set(label, onPress);
+      attach(ref, label);
+      return label;
+    },
     Card: pass, ErrorNotice: ({ message }) => message, IconButton: ({ label, className, ref, onPress }) => {
       actions.set(label, onPress);
       attach(ref, label);
@@ -774,6 +788,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const native = {
     Platform: { OS: 'web' }, Keyboard: { dismiss: empty },
     View: ({ className, onLayout, children }) => {
+      if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
       if (className?.includes('gap-y-3 pt-4')) return createElement('header', { 'data-overview-toolbar': true }, children);
       if (className === 'gap-3 sm:gap-5' && onLayout) measureContent = onLayout;
       if (className === 'gap-3 sm:gap-5 flex-row items-start') return createElement('section', { 'data-overview-row': 'side-by-side' }, children);
@@ -833,6 +848,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read },
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
     '../../lib/breakpoints': breakpoints,
+    '../../lib/recentManualAccountRemovals': removalQueries,
     '../../lib/overview': overview, '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
     '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery: (attempt, cancel) => {
       historyDismissal = attempt ? () => cancel(attempt) : null;
@@ -892,6 +908,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   function render() {
     slot = 0;
     actions.clear();
+    buttons.clear();
+    controlRows.length = 0;
     calls.clear();
     const html = renderToStaticMarkup(createElement(Dashboard));
     for (const effect of effects.splice(0)) effect();
@@ -908,16 +926,35 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   width = 390;
   reads.accounts = successful([]);
   const first = render();
-  assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Add an account/);
-  assert.match(first, /Add an account.*Add manual account.*Check for removed accounts.*Open Budget.*December budget.*Set your first limit/);
-  assert.doesNotMatch(first, /Balance chart|Recent activity|December cash flow/);
+  assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Add your first account/);
+  assert.match(first, /Add your first account.*Add manual account.*Open Budget.*December budget.*Set your first limit/);
+  assert.doesNotMatch(first, /Balance chart|Recent activity|December cash flow|Review removed accounts/);
   assert.equal(calls.get('chart'), false);
   assert.equal(calls.get('activity'), false);
   assert.equal(calls.get('review'), false);
+  assert.equal(calls.get('recent-manual-account-removals'), true);
   assert.equal(actions.has('Weekly review'), true);
+  for (const [phoneWidth, scale, label] of [[320, 1, 'Week recap'], [360, 1, 'Week recap'], [375, 1, 'Weekly review'],
+    [390, 1, 'Weekly review'], [320, 2, 'Week recap'], [390, 2, 'Week recap']]) {
+    width = phoneWidth;
+    fontScale = scale;
+    measureContent({ nativeEvent: { layout: { width: phoneWidth - 32 } } });
+    render();
+    assert.equal(controlRows.length, 1);
+    const [review, group] = controlRows[0];
+    assert.equal(review.props.label, label);
+    assert.equal(buttons.get(label).accessibilityLabel, label === 'Week recap' ? 'Week recap, weekly review' : 'Weekly review');
+    assert.match(review.props.className, /min-h-11/);
+    assert.match(group.props.className, /shrink-0 flex-row/);
+    const icons = group.props.children.props.children;
+    assert.deepEqual(icons.map(({ props }) => props.label), ['Hide overview details', 'Edit overview', 'Refresh overview']);
+    assert.ok(icons.every(({ props }) => props.className.includes('min-h-[44px] min-w-[44px]')));
+  }
+  fontScale = 1;
+  measureContent({ nativeEvent: { layout: { width: 0 } } });
   width = 1200;
   const desktopEmpty = render();
-  assert.match(desktopEmpty, /Overview.*Weekly review.*Add an account.*Check for removed accounts/);
+  assert.match(desktopEmpty, /Overview.*Weekly review.*Add your first account/);
   assert.doesNotMatch(desktopEmpty, /data-placement|Add transaction/);
   const reviewOpener = setFocus('Weekly review');
   actions.get('Weekly review')({ currentTarget: reviewOpener });
@@ -927,20 +964,34 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   reviewFocus.fallback().focus();
   assert.equal(focused.at(-1), 'Overview');
   width = 390;
-  render();
-  actions.get('Check for removed accounts')();
+  const emptyRemovals = reads['recent-manual-account-removals'];
+  const returning = successful({ pages: [{ removals: [{ name: 'Private recovered checking' }] }] });
+  reads['recent-manual-account-removals'] = returning;
+  const recovery = render();
+  assert.match(recovery, /Add an account.*Review removed accounts.*Add manual account.*Open Budget/);
+  assert.doesNotMatch(recovery, /Private recovered checking|Add your first account/);
+  actions.get('Review removed accounts')();
   assert.equal(routes.pop(), '/(tabs)/accounts');
+  for (const unconfirmed of [{ isPending: true }, { ...returning, isPaused: true }, { ...returning, isPlaceholderData: true }]) {
+    reads['recent-manual-account-removals'] = unconfirmed;
+    const pending = render();
+    assert.match(pending, /Add an account.*Add manual account/);
+    assert.doesNotMatch(pending, /Review removed accounts|Private recovered checking/);
+  }
+  reads['recent-manual-account-removals'] = emptyRemovals;
+  render();
   actions.get('Open Budget')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
   reads.cap = successful({ cap_cents: 15_000 });
   actions.get('Skip for now')();
   const skipped = render();
-  assert.doesNotMatch(skipped, /Add an account|Add manual account|Check for removed accounts|Set your first limit/);
+  assert.doesNotMatch(skipped, /Add your first account|Add manual account|Review removed accounts|Set your first limit/);
+  assert.equal(calls.get('recent-manual-account-removals'), false);
   assert.match(skipped, /Weekly review.*December budget.*\$150\.00.*Left under the cap.*Show account setup/);
   assert.equal(focused.at(-1), 'Show account setup');
   actions.get('Show account setup')();
-  assert.match(render(), /Add an account.*December budget.*\$150\.00/);
-  assert.equal(focused.at(-1), 'Add an account');
+  assert.match(render(), /Add your first account.*December budget.*\$150\.00/);
+  assert.equal(focused.at(-1), 'Add your first account');
   actions.get('Add manual account')();
   assert.deepEqual(routes.pop(), { pathname: '/account/new', params: { recordActivity: '1' } });
   hideDetails = true;
@@ -948,7 +999,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   hideDetails = false;
   reads.accounts = { ...successful([]), isPaused: true };
   const paused = render();
-  assert.doesNotMatch(paused, /Add an account|Check for removed accounts|December budget/);
+  assert.doesNotMatch(paused, /Add your first account|Review removed accounts|December budget/);
   assert.match(paused, /Search<\/button>.*Reconnect to load your overview/);
 
   reads.accounts = successful([account('cash', { household_id: 'home', owner_user_id: 'reader',
@@ -956,7 +1007,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const opened = render();
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
   assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity/);
-  assert.doesNotMatch(opened, /Add an account|Check for removed accounts|Show account setup/);
+  assert.doesNotMatch(opened, /Add your first account|Review removed accounts|Show account setup/);
+  assert.equal(calls.get('recent-manual-account-removals'), false);
   actions.get('View accounts in selected currency')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/accounts', params: { currency: 'USD', fromOverview: '1' } });
   actions.get('All currencies in Accounts')();

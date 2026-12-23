@@ -25,6 +25,7 @@ import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
 import { useRouteModal } from '../../lib/routeModal';
+import { recentManualAccountRemovalsQuery } from '../../lib/recentManualAccountRemovals';
 import {
   accountCurrencies, activeCurrency, overviewAccountsMatch, overviewPageMatches, overviewState, unavailableRead,
 } from '../../lib/overview';
@@ -40,7 +41,7 @@ import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyPro
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
 import { useInlineFocus } from '../../lib/useInlineFocus';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
-import { OverviewActions } from '../../components/overview/OverviewActions';
+import { OverviewActions, weeklyReviewLabels } from '../../components/overview/OverviewActions';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../../components/overview/overviewReadScope';
 import { BalanceChanges } from '../../components/overview/BalanceChanges';
 import { AccountBalances, TopSpending } from '../../components/overview/OverviewDetails';
@@ -153,11 +154,18 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const [skipSetup, setSkipSetup] = useState(false);
   const hasAccounts = accounts.length > 0;
   const details = privacy.ready && !privacy.hidden;
+  const client = useClient();
+  const checkRemovals = focused && verified && details && !hasAccounts && !skipSetup;
+  const removalList = useInfiniteQuery({
+    ...recentManualAccountRemovalsQuery(client, profile.id, profile.household_id), enabled: checkRemovals,
+  });
+  const removalPages = checkRemovals && removalList.isSuccess && !removalList.isPaused && !removalList.isPlaceholderData
+    ? removalList.data?.pages : undefined;
+  const canRecover = removalPages?.some((page) => page.removals.length > 0) ?? false;
   const reveal = () => {
     privacyFocus.request('privacy');
     void privacy.setHidden(false);
   };
-  const client = useClient();
   const sync = useAccountRefresh(accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id));
   const { refreshing, refresh } = sync;
   const [chosen, choose] = useState<string | null>(null);
@@ -415,12 +423,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const showActions = details && hasAccounts;
   const inlineActions = !shortcuts && headerWidth >= 944;
   const controlTarget = shortcuts ? 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px]' : undefined;
-  const controls = (
-    <View className={`max-w-full flex-row flex-wrap items-center ${shortcuts ? 'justify-center gap-[4px]' : 'gap-1 sm:gap-2'}`}>
-      {details && !hasAccounts ? (
-        <Button label="Weekly review" variant="secondary" className="min-h-11 px-3 py-2"
-          onPress={(event) => open('/review', event.currentTarget, () => overviewHeading.current)} />
-      ) : null}
+  const emptyReview = details && !hasAccounts;
+  const compactSetupToolbar = Boolean(shortcuts && emptyReview);
+  const setupReviewLabels = compactSetupToolbar && headerWidth < 340 ? weeklyReviewLabels.compact : weeklyReviewLabels.full;
+  const settingsControls = (
+    <>
       <IconButton ref={privacyFocus.target('privacy')} label={details ? 'Hide overview details' : 'Show overview details'}
         className={controlTarget} name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
         disabled={!privacy.ready} onPress={() => {
@@ -429,6 +436,16 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         }} />
       <IconButton ref={prefs.trigger} label="Edit overview" className={controlTarget} name="options-outline" disabled={!prefs.ready} onPress={prefs.edit} />
       <IconButton label={refreshing ? 'Refreshing' : 'Refresh overview'} className={controlTarget} name="refresh-outline" onPress={refresh} disabled={refreshing} />
+    </>
+  );
+  const controls = (
+    <View className={`max-w-full flex-row flex-wrap items-center ${compactSetupToolbar ? 'justify-between gap-[4px]'
+      : shortcuts ? 'justify-center gap-[4px]' : 'gap-1 sm:gap-2'}`}>
+      {emptyReview ? (
+        <Button {...setupReviewLabels} variant="secondary" className="min-h-11 px-3 py-2"
+          onPress={(event) => open('/review', event.currentTarget, () => overviewHeading.current)} />
+      ) : null}
+      {compactSetupToolbar ? <View className="shrink-0 flex-row items-center gap-[4px]">{settingsControls}</View> : settingsControls}
     </View>
   );
   const actions = (
@@ -600,10 +617,12 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           ) : null}
           <View className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}>
             {details && !hasAccounts && !skipSetup ? (
-              <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')} firstAccount={false}
-                secondaryAction={<>
-                  <Button label="Check for removed accounts" variant="ghost" className="px-2.5"
+              <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
+                firstAccount={!!removalPages && !canRecover} recoveryAction={canRecover ? (
+                  <Button label="Review removed accounts" variant="secondary" className="self-start"
                     onPress={() => router.navigate('/(tabs)/accounts')} />
+                ) : null}
+                secondaryAction={<>
                   <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
                   <Button label="Skip for now" variant="ghost" className="px-2.5"
                     onPress={() => { setupFocus.request('resume'); setSkipSetup(true); }} />

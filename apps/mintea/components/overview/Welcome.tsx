@@ -45,10 +45,11 @@ export function Welcome({ householdId, page, nextFocus, recovery, firstAccount =
   );
 }
 
-export function AccountSetupCard({ householdId, nextFocus, headingRef, secondaryAction, firstAccount = true }: {
+export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryAction, secondaryAction, firstAccount = true }: {
   householdId: string;
   nextFocus?: RefObject<unknown>;
   headingRef?: Ref<Text>;
+  recoveryAction?: ReactNode;
   secondaryAction?: ReactNode;
   firstAccount?: boolean;
 }) {
@@ -76,6 +77,7 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, secondary
               Enter a balance or bring your transaction history from a bank or another app.
             </Text>
           </View>
+          {recoveryAction}
           <View className={illustrated ? 'flex-row flex-wrap gap-2' : 'gap-2'}>
             <Button ref={manual} label="Add manual account" className={illustrated ? 'self-start' : undefined}
               onPress={() => open({ pathname: '/account/new', params: { recordActivity: '1' } }, manual.current, () => fallback(manual))} />

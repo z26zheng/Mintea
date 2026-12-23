@@ -2,11 +2,11 @@ import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, Text, View } from 'react-native';
 import { onlineManager, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  listRecentManualAccountRemovals, previewManualAccountRecovery, restoreReviewedManualAccount,
-  type ManualAccountRecoveryReview, type MinteaClient, type RecentManualAccountRemoval,
+  previewManualAccountRecovery, restoreReviewedManualAccount, type ManualAccountRecoveryReview, type MinteaClient,
 } from '@mintea/core';
 
 import { useAccountOutcome } from '../lib/accountAccessBoundary';
+import { recentManualAccountRemovalsQuery } from '../lib/recentManualAccountRemovals';
 import { useInlineFocus } from '../lib/useInlineFocus';
 import { LedgerActionDialog } from './LedgerActionDialog';
 import { usePickerReturnFocus } from './PickerModal';
@@ -32,16 +32,8 @@ export function RecentManualAccountRecovery({ client, readerId, householdId, ret
   const focus = useInlineFocus();
   const [offlineError, setOfflineError] = useState(false);
   const returnFocus = usePickerReturnFocus(opened, trigger, returnFocusRef);
-  const listKey = ['recent-manual-account-removals', readerId, householdId] as const;
-  const list = useInfiniteQuery({
-    queryKey: listKey,
-    initialPageParam: null as RecentManualAccountRemoval | null,
-    queryFn: ({ pageParam, signal }) => listRecentManualAccountRemovals(client, pageParam, signal),
-    getNextPageParam: (page) => page.next,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-  });
+  const listQuery = recentManualAccountRemovalsQuery(client, readerId, householdId);
+  const list = useInfiniteQuery(listQuery);
   const preview = useQuery({
     queryKey: ['manual-account-recovery', readerId, householdId, selected],
     queryFn: ({ signal }) => previewManualAccountRecovery(client, selected!, signal),
@@ -62,7 +54,7 @@ export function RecentManualAccountRecovery({ client, readerId, householdId, ret
       await cache.invalidateQueries();
     },
     onError: async () => {
-      await Promise.all([cache.invalidateQueries({ queryKey: listKey }),
+      await Promise.all([cache.invalidateQueries({ queryKey: listQuery.queryKey }),
         cache.invalidateQueries({ queryKey: ['accounts'] })]);
     },
     onSettled: () => { inFlight.current = false; },
