@@ -750,7 +750,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(posted, /Review uncategorized inflows/);
   const unclassified = { ...purchase, id: 'inflow', category: null, category_id: null, amount_cents: 1 };
   reads.reports = successful({ transactions: [purchase, unclassified], categories: [], groups: [] });
-  assert.match(render(), /Savings rate-127,400%.*\$0\.01 in uncategorized inflows counted toward net income.*\$0\.01 in net income.*Review uncategorized inflows/);
+  const incomeReviewOnly = render();
+  assert.match(incomeReviewOnly, /Posted entries2.*Your savings rate depends on \$0\.01 in uncategorized inflows.*Review inflows and savings rate/);
+  assert.doesNotMatch(incomeReviewOnly, /-127,400%/);
   assert.ok(actions.has('Add transaction'));
   assert.ok(!actions.has('Add your first transaction'));
   width = 320;
@@ -760,7 +762,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   actions.get('Hide overview details')();
   const privateOverview = render();
   assert.match(privateOverview, /Search<\/button>.*Show overview details.*Edit overview.*Refresh overview/);
-  assert.doesNotMatch(privateOverview, /AddThis week|\$0\.01|Review uncategorized inflows/);
+  assert.doesNotMatch(privateOverview, /AddThis week|\$0\.01|Review uncategorized inflows|Review inflows and savings rate/);
   assert.equal(focused.at(-1), 'Show overview details');
   actions.get('Show overview details')();
   render();

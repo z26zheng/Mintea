@@ -720,10 +720,14 @@ test('summary pairs each exact current and prior amount at phone width and prese
   };
   assert.match(render(props).text, /\+\$20\.00 credit/);
   assert.match(render(props).find('Pressable', 'Net cash flow').accessibilityLabel, /Savings rate 120%/);
+  const pendingIncome = render({ ...props, savingsInReview: true });
+  assert.doesNotMatch(pendingIncome.find('Pressable', 'Net cash flow').accessibilityLabel, /Savings rate/);
+  assert.doesNotMatch(pendingIncome.text, /Savings rate|120%/);
   assert.doesNotMatch(render(props).find('Pressable', 'Net spending').className, /flex-1/);
   render(props).find('View').onLayout({ nativeEvent: { layout: { width: 1024 } } });
   assert.match(render(props).find('Pressable', 'Net spending').className, /flex-1/);
   assert.match(render(props).text, /Savings rate 120%/);
+  assert.doesNotMatch(render({ ...props, savingsInReview: true }).text, /Savings rate|120%/);
   render(props).find('View').onLayout({ nativeEvent: { layout: { width: 358 } } });
   render(props).find('Pressable', 'Compare periods').onPress();
   const stacked = render(props);
@@ -752,18 +756,30 @@ test('income disclosure explains the exact denominator and opens only the scoped
   const props = { currency: 'USD', range, evidence,
     period: { netCents: -999, incomeCents: 1, spendingCents: 1000, savingsRate: -999, countedTransactions: 3 } };
   const closed = render(props);
-  assert.match(closed.text, /\$0\.01 in uncategorized inflows counted toward net income\. The savings rate divides net cash flow by \$0\.01 in net income/);
+  assert.match(closed.text, /Your savings rate depends on \$0\.01 in uncategorized inflows\. Check for refunds or transfers\./);
+  assert.doesNotMatch(closed.text, /-99,900%/);
   assert.equal(closed.find('SpendingTransactions'), undefined);
-  const review = closed.find('Pressable', 'Review uncategorized inflows');
+  const review = closed.find('Pressable', 'Review inflows and savings rate');
   assert.equal(review['aria-expanded'], false);
   review.onPress();
   const opened = render(props);
-  assert.equal(opened.find('Pressable', 'Hide uncategorized inflows')['aria-expanded'], true);
+  assert.equal(opened.find('Pressable', 'Hide inflows and savings rate')['aria-expanded'], true);
+  assert.match(opened.text, /Savings rate -99,900% -\$9\.99 net cash flow divided by \$0\.01 net income/);
+  assert.match(opened.text, /For a refund, choose the original expense category/);
   assert.match(opened.text, /1 posted entry · 2026-12-01 through 2026-12-20 · USD/);
   assert.deepEqual(opened.find('SpendingTransactions').transactions, evidence.entries);
   assert.equal(render({ ...props, evidence: { entries: [], amountCents: 0 } }).find('Pressable'), undefined);
   assert.doesNotMatch(render({ ...props, period: { ...props.period, incomeCents: 0, savingsRate: null } }).text, /The savings rate divides/);
   assert.match(render({ ...props, period: undefined }).text, /counted toward the recent income average/);
+  const mixed = render({ ...props, period: { ...props.period, netCents: -998, incomeCents: 2, savingsRate: -499 } });
+  assert.match(mixed.text, /\$0\.01 in uncategorized inflows counted toward net income\. The savings rate divides net cash flow by \$0\.02 in net income/);
+  assert.ok(mixed.find('Pressable', 'Hide uncategorized inflows'));
+  const reversal = render({ ...props, evidence: { ...evidence, amountCents: 100 } });
+  assert.match(reversal.text, /depends on \$1\.00 in uncategorized inflows.*divided by \$0\.01 net income/);
+  const balanced = render({ ...props, period: { ...props.period, netCents: 0, spendingCents: 1, savingsRate: 0 } });
+  assert.match(balanced.text, /Savings rate 0%/);
+  const overflow = render({ ...props, evidence: { ...evidence, amountCents: Number.NaN } });
+  assert.doesNotMatch(overflow.text, /depends on|NaN/);
 });
 
 test('trend chart, date steps and supporting entries share a selected bucket and metric', () => {

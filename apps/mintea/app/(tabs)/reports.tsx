@@ -59,7 +59,7 @@ import { ReportSummary, type ReportComparisonStatus } from '../../components/rep
 import { ReportTrends } from '../../components/reports/ReportTrends';
 import { ReportBreakdown } from '../../components/reports/ReportBreakdown';
 import { ReportImageAction } from '../../components/reports/ReportImageAction';
-import { UncategorizedIncomeReview } from '../../components/UncategorizedIncomeReview';
+import { savingsRateNeedsReview, UncategorizedIncomeReview } from '../../components/UncategorizedIncomeReview';
 import { SpendingEvidenceAccounts } from '../../components/SpendingTransactions';
 
 type ReportAnalysis = 'flow' | 'trend' | 'calendar' | 'business';
@@ -743,6 +743,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                   currency={currency}
                   comparisonStatus={comparisonStatus}
                   retryComparison={() => { void previous.refetch(); }}
+                  savingsInReview={savingsRateNeedsReview(report.summary, report.inflows)}
                   incomeReview={<UncategorizedIncomeReview evidence={report.inflows} currency={currency}
                     range={bounds.current} period={report.summary} className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-5" />}
                 />

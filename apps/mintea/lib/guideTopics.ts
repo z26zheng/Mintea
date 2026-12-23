@@ -60,10 +60,11 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'totals', group: 'Accounts and activity', title: 'Why do spending totals differ?',
-    aliases: 'reports budget net income credit refund pending split categories transfer balance',
+    aliases: 'reports budget net income credit refund pending split categories transfer balance savings rate uncategorized inflows',
     paragraphs: [
       'First match the dates, currency and accounts. Posted spending excludes pending charges and transfers. Splits count once, across their categories.',
       'A $50 purchase and a $10 refund in the same expense category leave $40 of spending. A view of money moving in and out shows $50 out and $10 in. Both leave you $40 lower.',
+      'Your savings rate is net cash flow divided by positive net income. If net income is positive only because of uncategorized credits, choose Review inflows and savings rate to see the calculation and check those entries.',
       'Open a total to see its entries. Check the Budget exclusions and the reporting time zone under Settings → Profile if a purchase still looks out of place.',
     ], command: 'reports',
   },

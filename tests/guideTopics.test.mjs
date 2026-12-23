@@ -8,7 +8,7 @@ import { searchWorkspaceCommands, workspaceCommands } from '../apps/mintea/lib/w
 test('help finds common tasks, including privacy questions, using only published text', () => {
   for (const [query, result] of [
     ['How can I delete my account?', 'delete'], ['forgot password', 'sign-in'],
-    ['refund pending', 'totals'], ['Hidden ACCOUNT', 'restore'], ['cash shortfall', 'forecast'],
+    ['refund pending', 'totals'], ['savings rate', 'totals'], ['uncategorized inflows', 'totals'], ['Hidden ACCOUNT', 'restore'], ['cash shortfall', 'forecast'],
     ['CANCEL sub', 'subscriptions'], ['how do I track NET WÓRTH', 'worth'], ['csv upload', 'import'],
     ['log out', 'session'], ['switch user', 'session'], ['sign out', 'session'],
     ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],

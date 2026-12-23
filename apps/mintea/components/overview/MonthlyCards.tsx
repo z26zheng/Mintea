@@ -89,8 +89,9 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
   );
 }
 
-export function CashSnapshot({ month, report, currency, onPress, variant = 'preview', incomeReview, navigationHint = 'Opens this month in Reports' }: {
+export function CashSnapshot({ month, report, currency, onPress, variant = 'preview', savingsInReview = false, incomeReview, navigationHint = 'Opens this month in Reports' }: {
   month: string; report: PeriodSummary; currency: string; onPress?: (event: GestureResponderEvent) => void; variant?: 'overview' | 'preview'; navigationHint?: string;
+  savingsInReview?: boolean;
   incomeReview?: ReactNode;
 }) {
   const { colors } = useTheme();
@@ -98,7 +99,7 @@ export function CashSnapshot({ month, report, currency, onPress, variant = 'prev
   const action = onPress ? { onPress, accessibilityRole: 'button' as const, accessibilityHint: navigationHint } : {};
   const overview = variant === 'overview';
   const validNet = Number.isSafeInteger(report.netCents);
-  const savings = validNet && Number.isSafeInteger(report.incomeCents) && report.incomeCents > 0 &&
+  const savings = !savingsInReview && validNet && Number.isSafeInteger(report.incomeCents) && report.incomeCents > 0 &&
     report.savingsRate !== null && Number.isFinite(report.savingsRate) ? savingsPercent.format(report.savingsRate) : null;
   const net = overview ? (
     <View className="gap-1">

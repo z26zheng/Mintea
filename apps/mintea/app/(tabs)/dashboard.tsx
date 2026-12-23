@@ -47,7 +47,7 @@ import { Activity, ComingUp } from '../../components/overview/Activity';
 import { RefreshFeedback, useAccountRefresh } from '../../components/AccountRefresh';
 import { PlaidConnectionFeedback } from '../../components/PlaidConnectOptions';
 import { AccountSetupCard } from '../../components/overview/Welcome';
-import { UncategorizedIncomeReview } from '../../components/UncategorizedIncomeReview';
+import { savingsRateNeedsReview, UncategorizedIncomeReview } from '../../components/UncategorizedIncomeReview';
 import { SpendingEvidenceAccounts } from '../../components/SpendingTransactions';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
@@ -327,6 +327,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       </Card>
     )),
     cash: periodFallback ?? (monthly && <CashSnapshot variant="overview" report={monthly.report} month={monthName} currency={currency} onPress={reports}
+      savingsInReview={details && savingsRateNeedsReview(monthly.report, monthly.inflows)}
       incomeReview={details ? (
         <UncategorizedIncomeReview key={JSON.stringify([monthlyAccountKey, currency, month, today])}
           evidence={monthly.inflows} currency={currency} range={{ start: month, end: today }} period={monthly.report}

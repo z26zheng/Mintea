@@ -48,7 +48,7 @@ const comparisonStatusText: Partial<Record<ReportComparisonStatus, string>> = {
   failed: 'Could not load the previous period.',
 };
 
-export function ReportSummary({ current, activity, previous, currentRange, previousRange, currency, comparisonStatus, retryComparison, incomeReview }: {
+export function ReportSummary({ current, activity, previous, currentRange, previousRange, currency, comparisonStatus, retryComparison, savingsInReview = false, incomeReview }: {
   current: PeriodSummary;
   activity: ReportActivity;
   previous: PeriodSummary | null;
@@ -57,6 +57,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
   currency: string;
   comparisonStatus: ReportComparisonStatus;
   retryComparison: () => void;
+  savingsInReview?: boolean;
   incomeReview?: ReactNode;
 }) {
   const [width, setWidth] = useState(0);
@@ -94,7 +95,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
       <View className={wide ? 'flex-row' : ''} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: selected === 'netCents' }}
           aria-expanded={selected === 'netCents'} aria-controls={selected === 'netCents' ? evidenceId : undefined}
-          accessibilityLabel={`Net cash flow ${netValue}, ${netMeaning}${wide ? '' : `, ${rateCaption}`}, view ${entryCount}`}
+          accessibilityLabel={`Net cash flow ${netValue}, ${netMeaning}${wide || savingsInReview ? '' : `, ${rateCaption}`}, view ${entryCount}`}
           onPress={() => toggle('netCents')}
           className={`min-w-0 justify-center gap-2 overflow-hidden px-4 py-4 sm:px-6 sm:py-5 ${netTone} ${focusRing} ${wide ? 'w-[36%]' : ''}`}>
           {netAvailable && current.netCents > 0 ? <LeafContours /> : null}
@@ -110,7 +111,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
           </Text>
           <View className="flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <Text className="text-xs font-medium text-white/90">{netMeaning}</Text>
-            {!wide ? <Text className="text-xs font-medium tabular-nums text-white/90">{rateCaption}</Text> : null}
+            {!wide && !savingsInReview ? <Text className="text-xs font-medium tabular-nums text-white/90">{rateCaption}</Text> : null}
           </View>
         </Pressable>
         {/* In a vertical scroll view a flexing column can collapse to the
@@ -136,7 +137,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
               </Pressable>
             );
           })}
-          {wide ? (
+          {wide && !savingsInReview ? (
             <View className="min-w-0 flex-1 justify-center gap-1 px-3 py-3 sm:px-4">
               <Text className={metricLabel}>Savings rate</Text>
               <Text className={metricValue}>{savings ?? '—'}</Text>
