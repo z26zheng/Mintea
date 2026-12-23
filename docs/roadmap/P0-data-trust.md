@@ -22,6 +22,14 @@ an overdraft. On a new account, Return checks the opening balance and
 moves focus to the selected sharing choice. The initial choice is **Only me**.
 Review the net worth contribution before choosing **Add account**.
 
+**Confirm today’s balance** records the displayed amount on the household
+day for a visible, owner-managed manual deposit account. First check the
+amount and currency. If today’s saved amount differs, review both amounts
+before replacing it. The [server check](../../supabase/migrations/20261222145000_confirm_manual_account_balance.sql)
+verifies ownership, session, household access, revision and the same-day
+observation. A conflicting edit requires a new review. This action leaves
+the account amount, ledger and prior dates intact.
+
 **Family** shows the current readers and asks about sharing with current
 and future members. This applies to a new manual account and to the address,
 valuation and history of a new property. A change in membership clears the
@@ -66,7 +74,7 @@ Changing a manual limit in Mintea has no effect at the card issuer.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261222144000`. Verify the [bill evidence guard](../../supabase/migrations/20261222142500_lock_bill_account_before_evidence.sql)
+`20261222146000`. Verify the [bill evidence guard](../../supabase/migrations/20261222142500_lock_bill_account_before_evidence.sql)
 and matching Edge revision before publishing the
 client. Test write guards during the earlier compatibility cutover and
 the budget and transfer migrations through `20261221057000`. [Release procedure](../RELEASE.md)

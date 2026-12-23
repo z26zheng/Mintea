@@ -1,6 +1,7 @@
 # Credit center
 
-Open **Accounts → Credit center**. Your score history and review dates are private to your Mintea identity, including in a shared household. You can use the journal and official links without linking a bank or enrolling with a provider.
+Open **Credit center** from the sidebar, **More** on a phone, **Accounts**,
+or Search. Try “credit score” or “credit bureau”. Your score history and review dates are private to your Mintea identity, including in a shared household. You can use the journal and official links without linking a bank or enrolling with a provider.
 
 ## Everyday use
 

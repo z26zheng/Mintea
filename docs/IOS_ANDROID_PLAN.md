@@ -15,6 +15,10 @@ action and never requests a bank login.
 - From Overview, open **Search**, find “switch account” and cancel. Open
   Profile in More, switch to a second fictional household and relaunch.
   Check the former user's drafts, session and cached data are absent.
+- From the lock screen, start an unlock and then sign out. Late results from
+  biometrics must leave private content covered. If sign-out fails, retry
+  without uncovering the workspace. On Android, check hardware Tab, Back
+  and Cancel from each Profile action.
 - With Device app lock on, leave Mintea for the authenticator during setup.
   After unlocking, finish that same setup. Cancel or change accounts and
   verify that the previous key no longer appears. Test an interrupted
@@ -25,6 +29,14 @@ action and never requests a bank login.
 - Scan a synthetic receipt, close the review by mistake, keep editing and
   verify the item total. Cancel and confirm the stored transaction did not
   change. Repeat at large text sizes.
+
+The iPhone 17e simulator restored Riley after a cold launch. Cancel kept
+Riley signed in. Confirming the switch showed blank fields. After Sam
+signed in and the app restarted, Activity showed one $4.75 purchase and
+the monthly budget showed $145.25 remaining. Sign out followed by another
+restart showed Welcome. On Android API 36, Back dismissed the switch
+confirmation, and switching from Taylor to Riley showed $2,476.59 and
+three entries to review. These checks used a local test service.
 
 ### Sample navigation
 
@@ -484,7 +496,7 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261222144000` and
+1. **Staging.** Rehearse a populated upgrade through `20261222146000` and
    verify row access, authentication assurance, private storage and the
    deployed Edge revision. Verify email delivery and suppression in staging
    before enabling hosted delivery. [Release procedure](RELEASE.md)

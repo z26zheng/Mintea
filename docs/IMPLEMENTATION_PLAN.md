@@ -33,8 +33,13 @@ entry without confirmation, finding indistinguishable account names, and
 undoing a bill status. Test the negative cases with two browser tabs, two
 logins for one fictional owner and a separate household. [Everyday tasks](PRODUCT_ROADMAP.md#everyday-tasks-come-first)
 
-The release gate requires schema contract `20261222144000` and the matching
-published Edge revision. The populated isolated run reached 202 migrations. Hosted
+For an unchanged manual cash balance, record the household date only after
+checking the owner, session, account revision, amount, currency and any
+same-day balance. Retry a matching observation safely. For a sign-in return,
+check that another tab has not established a newer session before persisting it.
+
+The release gate requires schema contract `20261222146000` and the matching
+published Edge revision. The populated isolated run reached 204 migrations. Hosted
 verification, provider connections and signed store review remain pending.
 [Verification log](PRODUCT_REVIEW.md) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 

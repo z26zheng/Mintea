@@ -6,6 +6,12 @@ The concierge works through the provider’s verified billing channel. In a prov
 
 Use **Bill requests** to check status, see what the concierge did, withdraw permission, or record what the provider confirmed. Outcomes update request history. After recording a confirmed cancellation or accepted offer, use the link from the request to review the tracked schedule. A cancellation effective date still goes through the schedule’s confirmation step. Review a negotiated price alongside the next bill before editing the recurring schedule.
 
+Search for **Bill requests**, **Cancel a subscription** or **Compare or
+negotiate bills**. When two requests have identical names, types, dates and
+status, the list and detail show the submission time in UTC. Ties in the
+same second include a request number. **Close without a provider outcome**
+ends permission and leaves the recurring bill as scheduled.
+
 ## Self-service provider directory
 
 Cancellation options, negotiation preparation, and the concierge fallback link to a searchable directory for common US billers. Start with the company or store on the receipt. Guide selection uses the biller you choose and is independent of concierge coverage. When a provider is missing, use the billing channel on the receipt.

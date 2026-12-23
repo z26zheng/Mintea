@@ -121,8 +121,12 @@ integration can start a production build before GitHub Actions finishes.
    binds new capture receipts to their original session. Old receipts
    retain their retry behavior. The [recording release check](../supabase/migrations/20261222144000_manual_recording_release.sql)
    requires authenticated execution, denies anonymous and service-role
-   execution and clears the previous worker revision. Apply the complete
-   sequence before deploying the workers.
+   execution and clears the previous worker revision. The [balance confirmation](../supabase/migrations/20261222145000_confirm_manual_account_balance.sql)
+   records a reviewed manual cash balance on the household reporting day.
+   The [confirmation release check](../supabase/migrations/20261222146000_manual_balance_confirmation_release.sql)
+   verifies authenticated execution and rejects anonymous and service-role
+   grants. It requires the recording contract and clears the prior revision.
+   Apply the complete sequence before deploying the workers.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled.
    It deploys the new Edge Functions and checks the version on the
@@ -135,7 +139,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261222144000@<full commit SHA>` for the exact build.
+   result must equal `20261222146000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -163,7 +167,7 @@ independent login for the same owner, an unrelated household, an unknown
 request and a receipt aged by 25 hours all returned no confirmation.
 Retrying the exact request kept one live transaction.
 
-For the final sequence an isolated PostgreSQL 17 database advanced from
+For the bill guard an isolated PostgreSQL 17 database advanced from
 199 to 200 migrations and then to 202. The bill guard preserved the two
 accounts and payment and cleared the earlier build revision. Two sessions
 competed for the same payment. A bill that finished first blocked the move.
@@ -171,6 +175,15 @@ A move that finished first prevented the bill from attaching the payment
 to the old account. Both operations finished without a deadlock. The second
 upgrade kept the moved payment intact. Applying the guard to the larger
 fixture also retained all 16 accounts, 310 transactions and seven memberships.
+
+The two balance migrations brought both isolated databases to 204. The
+larger fixture retained 16 accounts, 312 entries and seven memberships.
+The bill guard fixture retained two accounts and one payment. With PostgREST,
+two concurrent confirmations of $5,841.75 produced one observation. A second
+reader, an older revision and changes to the amount, currency or reporting
+day all failed. A competing $5,900 observation required fresh review.
+Re-confirming after review left the account revision, earlier dates and
+ledger intact.
 
 The initial compatibility rehearsal used PostgreSQL 17 and Supabase CLI 2.111.0. A
 two-person fixture with six accounts and 11 transactions moved from the

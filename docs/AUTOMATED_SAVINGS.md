@@ -2,7 +2,8 @@
 
 A private, synced goal can schedule transfers from the owner's verified USD
 checking account into the verified USD savings account linked to that goal.
-Mintea shows setup in **Plan → Goals → Automated savings** after the workspace,
+Open **Plan → Savings** or search for “automated savings”.
+Mintea shows setup in **Automated savings** after the workspace,
 both accounts and a worker are enrolled. The local simulator and Dwolla Sandbox
 adapters use synthetic test accounts. A production household or an ordinary
 Plaid connection cannot enable transfers. Goals without eligible accounts or
@@ -14,7 +15,8 @@ link an eligible savings account.
 The review names both accounts, the amount, checking reserve, first and last
 dates, cadence, household time zone and maximum total. It shows up to five
 scheduled dates and the maximum number and total of possible transfers. The
-first date must be one to 90 days away. The rule ends within 365 days of its
+first date must be one to 90 days away on the household calendar. A
+server or device on a different day does not change that window. The rule ends within 365 days of its
 first date or when the remaining cap is smaller than one transfer. Monthly
 schedules keep the original day of the month, using the last day of shorter
 months. The test program limits each transfer to $0.01–$1,000 and each

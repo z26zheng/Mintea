@@ -14,7 +14,8 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
 
 - **Everyday tasks come first.** In the development build a reader can
   switch from Profile, recover a failed email confirmation, start a budget
-  before connecting a bank, correct a refund and check an interrupted save. The
+  before connecting a bank, correct a refund, review uncategorized money in,
+  confirm a paused savings balance and check an interrupted save. The
   [everyday checks](PRODUCT_REVIEW.md#everyday-access-and-recovery-december-22)
   cover where to find the controls and what should survive a switch.
 - **The ledger is broad.** Manual and linked accounts, real estate, transfer
@@ -56,7 +57,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Manual accounts | Implemented — creation receipts for lost replies, balances, dated history, statement comparison and 30-day recovery for eligible removals | Core | Premium |
+| Manual accounts | Implemented — creation receipts for lost replies, dated balances, confirmation of an unchanged manual cash balance, statement comparison and 30-day recovery for eligible removals | Core | Premium |
 | Net worth tracking | Implemented — original balances plus an optional current estimate in 25 currencies using dated ECB rates | Core | Premium |
 | Balance and net-worth history | Implemented — recorded and carried dates, changes by account, two-date currency comparisons and links to source balances | Core | Premium |
 | Account grouping and visibility | Shipped | Core | Premium |
@@ -151,6 +152,13 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Full credit report | Official consumer report links and a one-time fictional report for enrolled testers. Live bureau access pending | Absent | Premium — FICO 2, Experian |
 
 ### J · Account security and portability
+
+The daily access review covers the whole switch. The current email, **Switch
+account** and **Sign out** are together on Profile. Cancel keeps the current
+login. A late provider return cannot replace a newer browser session. The
+[device checks](IOS_ANDROID_PLAN.md#daily-tasks-to-verify-on-both-platforms)
+use unrelated households and an app restart. Competitor session behavior
+was not independently verified.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|

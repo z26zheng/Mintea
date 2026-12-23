@@ -6,6 +6,16 @@ Reports use a common set of filters across cash flow, trends and the
 spending calendar. Save a personal view or publish a reviewed copy of
 its settings within a Family. Exports remain a separate decision.
 
+### Check money counted as income
+
+When a posted, visible credit has no category, it can increase reported
+income. Use **Review uncategorized inflows** in Overview, Reports or the
+recent-income estimate to check the exact entries for the displayed period
+and currency. Where the savings rate is available, the explanation shows
+the income used to calculate it. For a return, choose the original expense
+category to reduce spending. A transfer category excludes the entry from
+Reports and Budget. [Activity corrections](P1-smart-transactions.md)
+
 ### Coverage and comparisons
 
 **Report period** opens at the current selection. On the web use arrows

@@ -13,6 +13,16 @@ locked in the open form. **Retry recording** reuses the same request ID,
 amount, date, account and receipt choice after checking the reader. A
 definitive rejection of the first request allows corrections.
 
+While a search changes, Activity clears the previous matches and pauses
+pagination. Returning from a purchase on the web restores focus to its row
+or the search field if that row is gone. **Clear filters** keeps the text
+query and the selected review scope.
+
+New entries, single edits and bulk categorization explain how a credit
+offsets an expense, how a reversal reduces reported income, and when Budget
+excludes a category. Categorizing an entry as a transfer leaves the two
+accounts unlinked. Use a linked transfer to record both sides.
+
 ### Check an interrupted save
 
 Closing a submitted form cannot undo a transaction that already reached

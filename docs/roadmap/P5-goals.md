@@ -68,6 +68,13 @@ pending. [Automated savings](../AUTOMATED_SAVINGS.md)
   amount. Withdrawals lower progress on refresh. A connected account needs a
   matching recent balance. Losing access pauses tracking and hides the source
   details. The manual record stays separate and resumes when the user unlinks.
+- **Implemented** — when tracking pauses for an out-of-date manual cash
+  balance, the owner can choose **Update balance** and then **Confirm
+  today’s balance** if the amount is unchanged. Review the old and new
+  amounts before replacing a different same-day record. **Check bank
+  balance** opens a connected account. A shared reader can ask its owner
+  to refresh it. **Manage account link** changes the source. An inaccessible
+  account has no balance shortcut. [Balance review](P0-data-trust.md#reviewed-account-edits-and-removal)
 - **Implemented** — a per-goal savings trajectory uses the current progress and
   the user’s planned future contributions. Account links only track balances.
 - **Implemented locally** — Family goals have their own USD targets and
