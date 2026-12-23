@@ -308,6 +308,37 @@ test('receipt bytes stay binary, are checked against file type and need explicit
   assert.equal(device.storage.size, 0);
 });
 
+test('saved image preview supplies the original checked bytes through the native FileReader fallback', async (t) => {
+  const bytes = Uint8Array.of(0xff, 0xd8, 0xff, 1);
+  const file = new Blob([bytes], { type: 'image/jpeg' });
+  const readBytes = file.arrayBuffer.bind(file);
+  Object.defineProperty(file, 'arrayBuffer', { value: undefined });
+  const operations = [];
+  const original = globalThis.FileReader;
+  globalThis.FileReader = class {
+    readAsArrayBuffer(selected) {
+      assert.equal(selected, file);
+      operations.push('bytes');
+      void readBytes().then((buffer) => { this.result = buffer; this.onload(); });
+    }
+    readAsDataURL(selected) {
+      assert.equal(selected, file);
+      operations.push('preview');
+      this.result = 'data:image/jpeg;base64,/9j/AQ==';
+      this.onload();
+    }
+  };
+  t.after(() => { if (original === undefined) delete globalThis.FileReader; else globalThis.FileReader = original; });
+  const preview = await prepareReceiptView(file, 'image/jpeg');
+  assert.equal(preview.imageUri, 'data:image/jpeg;base64,/9j/AQ==');
+  assert.deepEqual(operations, ['bytes', 'preview']);
+  const image = await preview.loadScanImage();
+  assert.deepEqual(new Uint8Array(image.file), bytes);
+  assert.ok(canReadReceiptImage(image));
+  assert.deepEqual(operations, ['bytes', 'preview', 'bytes']);
+  assert.equal(device.storage.size, 0);
+});
+
 test('oversize and unexpected receipt photo selections release picker copies before decoding', async (t) => {
   t.after(() => { delete device.photoCalls; delete device.photoPicker; delete device.manipulate; });
   device.photoCalls = [];

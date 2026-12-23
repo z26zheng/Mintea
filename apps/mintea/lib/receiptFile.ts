@@ -5,6 +5,7 @@ import { ImageManipulator, SaveFormat, type ImageRef } from 'expo-image-manipula
 import { receiptFileSizeLimit, receiptFileTypes, type ReceiptContentType } from '@mintea/core';
 import { checkFileSize, receiptFormat } from './filePolicy';
 import { discardPickerCopy, readPickedDocument, sharePrivateFile } from './nativeFiles';
+import type { ReceiptScanImage } from './receiptScanData';
 
 export type ReceiptSource = 'file' | 'camera' | 'photos';
 export type PickedReceiptFile = {
@@ -155,5 +156,8 @@ export async function prepareReceiptView(file: Blob, contentType: ReceiptContent
     };
     reader.readAsDataURL(file);
   });
-  return { imageUri };
+  return { imageUri, loadScanImage: async (): Promise<ReceiptScanImage> => {
+    const bytes = await checkedReceiptBytes(file, contentType);
+    return { file: bytes.buffer, contentType };
+  } };
 }

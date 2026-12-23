@@ -99,7 +99,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
       },
     },
     '@mintea/core': {
-      receiptFileTypes: { 'image/jpeg': { label: 'JPEG' } },
+      receiptFileTypes: { 'image/jpeg': { label: 'JPEG' }, 'image/png': { label: 'PNG' }, 'application/pdf': { label: 'PDF' } },
       uploadGalleryReceipt: async (...args) => { calls.push(args.slice(1)); },
       downloadTransactionReceipt: (_client, id) => {
         calls.push(['download', id]);
@@ -180,6 +180,137 @@ test('preview failures leave an authenticated save action for the receipt the us
     await Promise.resolve();
     assert.deepEqual(view.calls, [['download', 'second'], ['download', 'second'], ['save', 'second.jpg', 'image/jpeg']]);
   }
+});
+
+const savedReceipt = { id: 'saved-image', description: 'Parking', content_type: 'image/jpeg', state: 'available', size_bytes: 5, created_at: '2026-12-21' };
+const purchase = { key: 'purchase-v1', currency: 'USD', postedCents: -800 };
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+async function openSavedPreview(view, target, receipt = savedReceipt) {
+  view.connect();
+  view.render(target);
+  await view.mutations[1].mutationFn(receipt);
+  view.render(target);
+  await flush();
+  return view.render(target);
+}
+
+test('a saved image reuses its preview bytes for explicit on-device reading and split review', async () => {
+  for (const platform of ['android', 'ios']) {
+    const file = new Blob(['image']);
+    const image = { file: await file.arrayBuffer(), contentType: 'image/jpeg' };
+    const reads = [];
+    const applied = [];
+    const target = { ...purchase, onApply: (rows) => applied.push(rows) };
+    const view = gallery({ platform, items: [savedReceipt], download: async () => file,
+      prepare: async (previewFile) => {
+        assert.equal(previewFile, file);
+        return { imageUri: 'data:image/jpeg;base64,fixture', loadScanImage: async () => image };
+      }, read: async (source) => { reads.push(source); return teaScan; } });
+    const unchecked = await openSavedPreview(view, undefined);
+    assert.equal(unchecked('Button', 'Read item prices on this device'), undefined);
+    const preview = view.render(target);
+    assert.deepEqual(reads, []);
+    assert.equal(preview('Button', 'Save receipt'), undefined);
+    preview('Button', 'Read item prices on this device').onPress();
+    await flush();
+    const review = view.render(target)('ReceiptPasteReview');
+    assert.equal(review.initialScannedText, teaScan.text);
+    assert.equal(review.sourcePicture, sourcePicture);
+    assert.deepEqual(reads, [image]);
+    assert.deepEqual(applied, []);
+    review.onCancel();
+    view.render(target)('Button', 'Discard review').onPress();
+    view.render(target);
+    await flush();
+    view.render(target)('Button', 'Read item prices on this device').onPress();
+    await flush();
+    const edits = [{ name: 'Edited item', price: '8.00' }];
+    view.render(target)('ReceiptPasteReview').onApply(edits);
+    assert.deepEqual(applied, [edits]);
+    assert.deepEqual(view.calls, [['download', savedReceipt.id]]);
+  }
+});
+
+test('saved previews only offer reading for a usable image, an available reader and an eligible transaction', async () => {
+  const target = { ...purchase, onApply: () => assert.fail('cannot apply') };
+  const loadScanImage = async () => assert.fail('cannot read');
+  for (const [platform, receipt, scanTarget, available, preview] of [
+    ['android', savedReceipt, target, false, { loadScanImage }],
+    ['android', savedReceipt, undefined, true, { loadScanImage }],
+    ['android', { ...savedReceipt, content_type: 'application/pdf' }, target, true, {}],
+    ['web', savedReceipt, target, true, { imageUri: 'blob:test' }],
+    ['ios', savedReceipt, target, true, null],
+  ]) {
+    const view = gallery({ platform, items: [receipt], read: available ? async () => assert.fail('cannot read') : undefined,
+      prepare: async () => { if (!preview) throw new Error('Cannot preview'); return preview; } });
+    const screen = await openSavedPreview(view, scanTarget, receipt);
+    assert.equal(screen('Button', 'Read item prices on this device'), undefined);
+    assert.ok(screen('Button', 'Back to receipts'));
+  }
+});
+
+test('cancel, lock, and account changes invalidate saved reads before recognition or applying items', async () => {
+  const target = { ...purchase, onApply: () => assert.fail('stale review applied') };
+  const image = { file: new Uint8Array([1, 2, 3]).buffer, contentType: 'image/jpeg' };
+  for (const invalidate of [
+    (view) => { view.render(target)('Button', 'Cancel reading').onPress(); view.render(target)('LedgerActionDialog').onClose(); },
+    (view) => { view.changeAccess({ status: 'checking' }); view.changeAccess({ status: 'ready', revision: 1 }); },
+    (view) => { view.render({ ...target, key: 'purchase-v2' }); },
+    (view) => { view.changeAppState('background'); view.suspend(); view.changeAppState('active'); view.render(target); },
+  ]) {
+    const bytes = Promise.withResolvers();
+    const view = gallery({ platform: 'android', items: [savedReceipt],
+      prepare: async () => ({ imageUri: 'data:image/jpeg;base64,fixture', loadScanImage: () => bytes.promise }),
+      read: async () => assert.fail('stale bytes reached the reader') });
+    (await openSavedPreview(view, target))('Button', 'Read item prices on this device').onPress();
+    invalidate(view);
+    bytes.resolve(image);
+    await flush();
+    assert.equal(view.render(target)('ReceiptPasteReview'), undefined);
+  }
+
+  const view = gallery({ items: [savedReceipt], prepare: async () => ({ loadScanImage: async () => image }), read: async () => teaScan });
+  (await openSavedPreview(view, target))('Button', 'Read item prices on this device').onPress();
+  await flush();
+  const review = view.render(target)('ReceiptPasteReview');
+  view.changeAccess({ revision: 1 });
+  review.onApply([{ name: 'Tea', price: '8.00' }]);
+  assert.equal(view.render(target)('ReceiptPasteReview'), undefined);
+  assert.deepEqual(view.calls, [['download', savedReceipt.id]]);
+});
+
+test('saved image recognition errors keep the preview available to retry', async () => {
+  const target = { ...purchase, onApply: () => assert.fail('cannot apply') };
+  const view = gallery({ platform: 'android', items: [savedReceipt],
+    prepare: async () => ({ loadScanImage: async () => ({ file: new ArrayBuffer(5), contentType: 'image/jpeg' }) }),
+    read: async () => { throw new Error('Could not read item prices.'); } });
+  (await openSavedPreview(view, target))('Button', 'Read item prices on this device').onPress();
+  await flush();
+  const screen = view.render(target);
+  assert.equal(screen('ErrorNotice').message, 'Could not read item prices.');
+  assert.equal(screen('Button', 'Read item prices on this device').disabled, false);
+  assert.ok(screen('Button', 'Back to receipts'));
+  assert.deepEqual(view.calls, [['download', savedReceipt.id]]);
+});
+
+test('a saved receipt removed during recognition cannot open item review', async () => {
+  const target = { ...purchase, onApply: () => assert.fail('removed receipt applied') };
+  const items = [savedReceipt];
+  const result = Promise.withResolvers();
+  const view = gallery({ items,
+    prepare: async () => ({ loadScanImage: async () => ({ file: new ArrayBuffer(5), contentType: 'image/jpeg' }) }),
+    read: () => result.promise });
+  (await openSavedPreview(view, target))('Button', 'Read item prices on this device').onPress();
+  await flush();
+  items.splice(0, 1);
+  view.render(target);
+  result.resolve(teaScan);
+  await flush();
+  const screen = view.render(target);
+  assert.equal(screen('ReceiptPasteReview'), undefined);
+  assert.equal(screen('ErrorNotice').message, 'This receipt is no longer available.');
+  assert.deepEqual(view.calls, [['download', savedReceipt.id]]);
 });
 
 test('a receipt request from before suspension cannot open a preview or share after resume', async () => {
