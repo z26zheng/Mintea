@@ -259,6 +259,83 @@ function authProvider(path, first, callback, {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+test('an initial SDK notification cannot replace the authoritative session read', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const current = knownSession('current');
+    const view = authProvider('/settings', current, null, { platform });
+    view.render();
+    view.notify('INITIAL_SESSION', null);
+    await tick();
+    assert.equal(view.render().session?.user.id, 'current', platform);
+    view.notify('INITIAL_SESSION', knownSession('previous'));
+    await tick();
+    assert.equal(view.render().session?.user.id, 'current', platform);
+  }
+});
+
+test('another tab can replace a session while this tab reads its recovery marker', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const next = knownSession('replacement');
+  const view = authProvider('/settings', knownSession('previous'), null, {
+    afterStorageRead(key) {
+      if (key === 'mintea.auth-recovery') view.store(next);
+    },
+  });
+  view.render();
+  await tick();
+  assert.notEqual(view.render().session?.user.id, 'previous');
+  t.mock.timers.tick(150);
+  await tick();
+  assert.equal(view.render().session?.user.id, 'replacement');
+});
+
+test('a rejected refresh during startup cannot hide the saved replacement login or its recovery guard', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const recovering of [false, true]) {
+      const next = knownSession('replacement');
+      const view = authProvider('/settings', next, null, { platform });
+      if (recovering) view.items.set('mintea.auth-recovery', JSON.stringify({
+        userId: 'replacement', sessionId: 'replacement-session', expiresAt: Date.now() + 30_000,
+      }));
+      assert.equal(view.render().isLoading, true);
+      // The SDK emits the old login's exit even when the storage adapter
+      // preserved the new credential. Its initial session resolves next.
+      view.notify('SIGNED_OUT', null);
+      view.notify('INITIAL_SESSION', next);
+      await tick();
+      const restored = view.render();
+      assert.equal(restored.isLoading, false);
+      assert.equal(restored.session?.user.id, 'replacement', platform);
+      assert.equal(restored.isRecoveringPassword, recovering, platform);
+      if (recovering) {
+        assert.equal(restored.queryViewer, null);
+        await assert.rejects(restored.client.accessToken(), /session changed/);
+      } else assert.equal(await restored.client.accessToken(), next.access_token);
+    }
+  }
+});
+
+test('a genuine sign-out during the initial SDK read wins over its stale result', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    let firstRead = true;
+    const view = authProvider('/settings', knownSession('previous'), null, {
+      platform,
+      afterSessionRead() {
+        if (!firstRead) return;
+        firstRead = false;
+        view.receive('SIGNED_OUT', null);
+      },
+    });
+    view.render();
+    await tick();
+    const restored = view.render();
+    assert.equal(restored.isLoading, false);
+    assert.equal(restored.session, null, platform);
+    assert.equal(restored.queryViewer, null);
+    assert.equal(await restored.client.accessToken(), null);
+  }
+});
+
 test('a stale SDK sign-out after failed refresh cannot evict the replacement reader', async () => {
   for (const platform of ['web', 'ios', 'android']) {
     const view = authProvider('/settings', knownSession('first'), null, { platform });
