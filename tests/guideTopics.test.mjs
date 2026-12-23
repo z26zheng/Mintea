@@ -15,7 +15,7 @@ test('help finds common tasks, including privacy questions, using only published
     ['change sign-in email', 'sign-in-email'], ['update email address', 'sign-in-email'],
     ['lost authenticator', 'authenticator'], ['lost phone', 'authenticator'], ['leave family', 'leave-family'],
     ['find exact amount', 'find-amount'], ['record activity', 'manual'],
-    ['restore bank amount', 'wrong-charge'], ['review bank date', 'wrong-charge'], ['wrong charge', 'wrong-charge'], ['duplicate charge', 'wrong-charge'], ['dispute', 'wrong-charge'],
+    ['restore bank amount', 'bank-restore'], ['review bank date', 'bank-restore'], ['wrong charge', 'wrong-charge'], ['duplicate charge', 'wrong-charge'], ['dispute', 'wrong-charge'],
     ['unrecognized charge', 'wrong-charge'], ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
   ]) assert.equal(guideResults('help', query)[0]?.id, result, query);
   for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch']) {
@@ -41,7 +41,7 @@ test('access and correction guides describe the limits of a local change', () =>
   assert.match(help('manual'), /Add manual account.*Record activity.*manual balance is a separate reading/);
   assert.match(help('find-amount'), /Find exact amount.*money out.*money in.*other filters stay in place/);
   assert.match(help('wrong-charge'), /contact the issuer.*cannot reverse a charge or open a dispute/);
-  assert.match(help('wrong-charge'), /Review bank amount.*Review bank date.*restore one field.*future bank updates/);
+  assert.match(help('bank-restore'), /Review bank amount.*Review bank date.*restore one field.*future bank updates/);
   assert.match(help('sign-in-email'), /Settings → Access → Sign-in email.*both inboxes.*Family.*invitations/);
   assert.match(guideTopic('privacy', 'storage').paragraphs.join(' '), /current inbox and your proposed address/);
   assert.match(guideTopic('privacy', 'providers').paragraphs.join(' '), /latest date, amount and currency.*separately from your edits/);

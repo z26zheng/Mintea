@@ -78,12 +78,20 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'wrong-charge', group: 'Accounts and activity', title: 'What if a charge is wrong or I don’t recognize it?',
-    aliases: 'unrecognized charge unknown suspicious fraud unauthorized dispute duplicate card purchase transaction incorrect amount date merchant bank restore bank amount review bank date resume sync',
+    aliases: 'unrecognized charge unknown suspicious fraud unauthorized dispute duplicate card purchase transaction incorrect amount date merchant bank',
     paragraphs: [
       'Check the charge in your bank or card issuer’s app. If it looks unauthorized, contact the issuer promptly through its official app or the number on your card. Editing or hiding a transaction in Mintea cannot reverse a charge or open a dispute.',
       'If the bank record is right, compare the account, posted date, amount and merchant with Details in Mintea. A pending authorization can change before posting. Check for a manual or imported copy before treating two entries as separate charges.',
-      'Your edits can stay in Mintea after a refresh. On an eligible posted purchase in your own private account, choose Review bank amount or Review bank date under Bank import. Save or reset any draft first.',
-      'Compare the values and restore one field at a time. That field will follow future bank updates. Other edits stay in place. If there’s no verified bank value, check your statement. Keep account numbers, statements and receipts out of public bug reports.',
+      'If you edited the amount or date, you may be able to restore a verified value under Bank import. Keep account numbers, statements and receipts out of public bug reports.',
+    ], command: 'transactions',
+  },
+  {
+    id: 'bank-restore', group: 'Accounts and activity', title: 'How do I restore a bank amount or date?',
+    aliases: 'review bank date amount posted purchase correction undo override resume sync',
+    paragraphs: [
+      'Your edits can stay in Mintea after a bank refresh. Open a posted purchase in your own private connected account. Save or reset any draft. Under Details → Bank import, choose Review bank amount or Review bank date.',
+      'Compare the values and restore one field at a time. That field will follow future bank updates. Other edits stay in place. Restoring a value changes only your records in Mintea.',
+      'Pending charges, transfers, splits and some purchases linked to bills are ineligible. Older purchases may have no verified bank value yet. Check your statement if there’s no comparison available.',
     ], command: 'transactions',
   },
   {
