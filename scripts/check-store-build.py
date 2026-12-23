@@ -24,6 +24,8 @@ APP = json.loads((ROOT / "apps/mintea/app.json").read_text())["expo"]
 BUILD_PROPERTIES = dict(plugin for plugin in APP["plugins"] if isinstance(plugin, list))["expo-build-properties"]
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 HERMES_MAGIC = bytes.fromhex("c61fbc03c103191f")
+MINIMUM_IOS_STORE_SDK = 26
+MINIMUM_XCODE_STORE_VERSION = 2600  # DTXcode encodes Xcode 26.0 as 2600.
 
 REQUIRED_PERMISSIONS = {
     "android.permission.ACCESS_NETWORK_STATE", "android.permission.CAMERA",
@@ -166,12 +168,23 @@ def check_android(bundle, bundletool, build_number, url, key):
     receipt_package["check_package"](bundle)
 
 
+def is_supported_ios_sdk(version):
+    release = re.fullmatch(r"([0-9]+)(?:\.[0-9]+){0,2}", version)
+    return release is not None and int(release[1]) >= MINIMUM_IOS_STORE_SDK
+
+
 def check_ios_info(info, identifier, build_number, widget):
     require(info.get("CFBundleIdentifier") == identifier, "Unexpected iOS bundle identifier.")
     require(info.get("CFBundleShortVersionString") == APP["version"], "Unexpected iOS marketing version.")
     require(info.get("CFBundleVersion") == build_number, "Unexpected iOS build number.")
     require(info.get("DTPlatformName") == "iphoneos" and info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"],
             "Expected a device iOS build.")
+    xcode = str(info.get("DTXcode", ""))
+    require(re.fullmatch(r"[0-9]{4,}", xcode) and int(xcode) >= MINIMUM_XCODE_STORE_VERSION,
+            "App Store uploads require Xcode 26 or later.")
+    sdk = info.get("DTSDKName", "")
+    require(isinstance(sdk, str) and sdk.startswith("iphoneos") and is_supported_ios_sdk(sdk.removeprefix("iphoneos")),
+            "App Store uploads require the iOS 26 device SDK or later.")
     require(info.get("MinimumOSVersion") == BUILD_PROPERTIES["ios"]["deploymentTarget"], "Unexpected minimum iOS version.")
     devices = [1, 2] if APP["ios"]["supportsTablet"] else [1]
     require(info.get("UIDeviceFamily") == devices, "Unexpected iOS device family.")
@@ -227,10 +240,27 @@ def check_profile(profile, team, identifier, push, signing_certificate):
                 "The Apple provisioning profile must allow production push.")
 
 
+def check_ios_executable(executable):
+    failure = "Could not inspect the SDK in the signed iOS executable."
+    architectures = run(["xcrun", "lipo", "-archs", str(executable)], failure).stdout.decode().split()
+    require(architectures, failure)
+    for arch in architectures:
+        metadata = run(["xcrun", "vtool", "-arch", arch, "-show-build", str(executable)], failure).stdout.decode()
+        platform = re.findall(r"^[ \t]*platform[ \t]+(\S+)[ \t]*$", metadata, re.M)
+        sdk = re.findall(r"^[ \t]*sdk[ \t]+(\S+)[ \t]*$", metadata, re.M)
+        require(platform == ["IOS"] and len(sdk) == 1 and is_supported_ios_sdk(sdk[0]),
+                f"The {executable.name} {arch} executable must use the iOS 26 device SDK or later.")
+
+
 def check_ios_product(product, identifier, build_number, team, widget=False):
-    check_ios_info(plistlib.loads((product / "Info.plist").read_bytes()), identifier, build_number, widget)
+    info = plistlib.loads((product / "Info.plist").read_bytes())
+    check_ios_info(info, identifier, build_number, widget)
     run(["codesign", "--verify", "--deep", "--strict", "-R", "anchor apple generic", str(product)],
         "The iOS signature must verify with Apple signing authority.")
+    executable = info.get("CFBundleExecutable", "")
+    require(isinstance(executable, str) and executable not in {"", ".", ".."} and "/" not in executable,
+            "Could not identify the signed iOS executable.")
+    check_ios_executable(product / executable)
     with TemporaryDirectory(prefix="mintea-cert-") as directory:
         prefix = Path(directory) / "signer"
         signature = run(["codesign", "--display", "--verbose=4", "--entitlements", "-",

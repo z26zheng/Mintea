@@ -2,7 +2,9 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import runpy
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
@@ -32,6 +34,7 @@ def ios_info(identifier=IPHONE):
     return {
         "CFBundleIdentifier": identifier, "CFBundleShortVersionString": APP["version"], "CFBundleVersion": BUILD,
         "DTPlatformName": "iphoneos", "CFBundleSupportedPlatforms": ["iPhoneOS"],
+        "DTXcode": "2600", "DTSDKName": "iphoneos26.0",
         "MinimumOSVersion": SDK["ios"]["deploymentTarget"], "UIDeviceFamily": [1, 2],
         "NSCameraUsageDescription": "Receipt camera", "NSPhotoLibraryUsageDescription": "Receipt selection",
         "NSFaceIDUsageDescription": "Device lock", "CFBundleURLTypes": [{"CFBundleURLSchemes": [APP["scheme"]]}],
@@ -141,6 +144,47 @@ class TestStoreBuild(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
                 check({**entitlements, **changes}, TEAM, IPHONE, False)
+
+    def test_ios_info_requires_supported_xcode_and_device_sdk_for_app_and_widget(self):
+        check = script["check_ios_info"]
+        for widget in (False, True):
+            bundle_info = ios_info(f"{IPHONE}.widgets" if widget else IPHONE)
+            if widget:
+                for field in list(bundle_info):
+                    if field.endswith("UsageDescription"):
+                        del bundle_info[field]
+                bundle_info["NSExtension"] = {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}
+            for xcode, sdk in (("2600", "iphoneos26.0"), ("2700", "iphoneos27.0.1")):
+                check({**bundle_info, "DTXcode": xcode, "DTSDKName": sdk},
+                      bundle_info["CFBundleIdentifier"], BUILD, widget)
+            for changes, message in (
+                ({"DTXcode": "1640"}, "Xcode 26"),
+                ({"DTXcode": ""}, "Xcode 26"),
+                ({"DTSDKName": "iphoneos18.5"}, "iOS 26 device SDK"),
+                ({"DTSDKName": "iphonesimulator26.0"}, "iOS 26 device SDK"),
+                ({"DTSDKName": ""}, "iOS 26 device SDK"),
+            ):
+                with self.subTest(widget=widget, changes=changes), self.assertRaisesRegex(SystemExit, message):
+                    check({**bundle_info, **changes}, bundle_info["CFBundleIdentifier"], BUILD, widget)
+
+    def test_ios_linker_sdk_is_checked_for_every_executable_slice(self):
+        check = script["check_ios_executable"]
+        executable = Path("Mintea")
+        build = b"Load command 9\n      cmd LC_BUILD_VERSION\n platform IOS\n    minos 16.0\n      sdk 26.0\n"
+        for second_slice in (
+            build.replace(b"26.0", b"18.5"),
+            build.replace(b"platform IOS", b"platform IOSSIMULATOR"),
+            b"",
+        ):
+            outputs = iter([b"arm64 arm64e\n", build, second_slice])
+            with self.subTest(second_slice=second_slice), patch.dict(check.__globals__, {
+                "run": lambda *_: SimpleNamespace(stdout=next(outputs)),
+            }):
+                with self.assertRaisesRegex(SystemExit, "arm64e executable must use the iOS 26 device SDK"):
+                    check(executable)
+        outputs = iter([b"arm64 arm64e\n", build, build.replace(b"26.0", b"27.1")])
+        with patch.dict(check.__globals__, {"run": lambda *_: SimpleNamespace(stdout=next(outputs))}):
+            check(executable)
 
     def test_ios_profile_rejects_adhoc_development_wrong_bundle_and_expiry(self):
         check = script["check_profile"]
