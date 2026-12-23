@@ -122,30 +122,88 @@ export async function forgetLocalSession(
 /** Give the SDK its own view of shared storage, separate from app reads and sign-out. */
 export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKey: string,
   staleWrite: () => Error, send: typeof fetch = globalThis.fetch) {
+  type RefreshSnapshot = { raw: string | null; verifier: string | null };
+  type RefreshAttempt = { body: string; snapshot: RefreshSnapshot; retryUntil: number };
   const observed = new Set<string>();
   const verifierKey = sessionKey + '-code-verifier';
   const userKey = sessionKey + '-user';
   let lastRead: string | null = null;
   let verifier: string | null = null;
-  let failedRefresh: { raw: string | null; verifier: string | null } | null = null;
+  let failedRefresh: RefreshSnapshot | null = null;
+  let retry: RefreshAttempt | null = null;
+  let retryExpiry: ReturnType<typeof setTimeout> | undefined;
+
+  function clearRetry() {
+    clearTimeout(retryExpiry);
+    retryExpiry = undefined;
+    retry = null;
+  }
+
+  function allowRetry(attempt: RefreshAttempt) {
+    const remaining = attempt.retryUntil - Date.now();
+    if (remaining <= 0) return;
+    retry = attempt;
+    retryExpiry = setTimeout(clearRetry, remaining);
+  }
+
+  async function captureRefresh(body: string): Promise<RefreshAttempt> {
+    // AuthClient's automatic backoff is bounded to one 30-second tick.
+    const retryUntil = Date.now() + 30_000;
+    const raw = await storage.getItem(sessionKey);
+    const priorVerifier = await storage.getItem(verifierKey);
+    let matches = false;
+    try {
+      const token = JSON.parse(body)?.refresh_token;
+      matches = Boolean(raw && typeof token === 'string' && token && JSON.parse(raw)?.refresh_token === token);
+    } catch { /* No authority to delete a credential we cannot identify. */ }
+    return { body, snapshot: { raw: matches ? raw : null, verifier: priorVerifier }, retryUntil };
+  }
+
+  async function sendOtherRequest(input: RequestInfo | URL, init?: RequestInit) {
+    const pendingFailure = failedRefresh;
+    const raw = lastRead;
+    const token = storedAccessToken(raw);
+    if (!pendingFailure || !token || init?.method !== 'GET' || !/\/auth\/v1\/user(?:\?|$)/.test(String(input)) ||
+        new Headers(init.headers).get('Authorization') !== `Bearer ${token}`) return send(input, init);
+
+    const priorVerifier = await storage.getItem(verifierKey);
+    const response = await send(input, init);
+    if (!response.ok && failedRefresh === pendingFailure) {
+      try {
+        const error = await response.clone().json();
+        // An earlier proactive refresh can leave the old snapshot armed. A
+        // new /user revocation identifies its own credential by Authorization.
+        if ((error?.code ?? error?.error_code) === 'session_not_found' && failedRefresh === pendingFailure) {
+          failedRefresh = { raw, verifier: priorVerifier };
+        }
+      } catch { /* Let AuthClient handle the original response. */ }
+    }
+    return response;
+  }
 
   // Supabase coalesces refreshes per client. Its final read after a rejection
   // can already see a *different* expired login. Bind cleanup to the submitted
   // refresh token before the network call, not whichever record it reads last.
   const guardedFetch: typeof fetch = async (input, init) => {
     if (init?.method !== 'POST' || typeof init.body !== 'string' ||
-        !/[?&]grant_type=refresh_token(?:&|$)/.test(String(input))) return send(input, init);
+        !/[?&]grant_type=refresh_token(?:&|$)/.test(String(input))) return sendOtherRequest(input, init);
+    const original = retry?.body === init.body && Date.now() < retry.retryUntil ? retry : null;
+    clearRetry();
     failedRefresh = null;
-    const raw = await storage.getItem(sessionKey);
-    const priorVerifier = await storage.getItem(verifierKey);
-    let matches = false;
+    const attempt = original ?? await captureRefresh(init.body);
     try {
-      const token = JSON.parse(init.body)?.refresh_token;
-      matches = Boolean(raw && typeof token === 'string' && token && JSON.parse(raw)?.refresh_token === token);
-    } catch { /* No authority to delete a credential we cannot identify. */ }
-    const response = await send(input, init);
-    if (!response.ok) failedRefresh = { raw: matches ? raw : null, verifier: priorVerifier };
-    return response;
+      const response = await send(input, init);
+      // The installed SDK retries transport exceptions and infrastructure statuses.
+      if ((response.status >= 500 && response.status <= 504) || (response.status >= 520 && response.status <= 530)) {
+        allowRetry(attempt);
+      } else if (!response.ok) {
+        failedRefresh = attempt.snapshot;
+      }
+      return response;
+    } catch (error) {
+      allowRetry(attempt);
+      throw error;
+    }
   };
   function sessionId(raw: string | null): string | null {
     try {
@@ -190,6 +248,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       const attempt = failedRefresh;
       const expected = attempt ? attempt.raw : lastRead;
       failedRefresh = null;
+      clearRetry();
       lastRead = null;
       verifier = null;
       if (expected === null) return;
