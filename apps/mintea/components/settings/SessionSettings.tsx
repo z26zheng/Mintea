@@ -142,7 +142,7 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
       </Text>
       {leave.isError ? <ErrorNotice message={Platform.OS === 'web'
         ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
-        : 'Couldn’t sign out. Check your connection and try again.'} /> : null}
+        : 'Couldn’t sign out on this device. Unlock your device and try again.'} /> : null}
     </>
   ) : null;
   const confirm = action ? (

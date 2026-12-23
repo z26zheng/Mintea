@@ -166,7 +166,7 @@ export function FamilyPeople({ workspace, readerId, checking, section }: {
           <Card className="overflow-hidden">
             <View className="gap-1 px-4 py-3.5 sm:px-5">
               <Text ref={sectionHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>Family members</Text>
-              <Text className={detail}>Owners manage membership. Members can edit Family-visible data.</Text>
+              <Text className={detail}>Members can see each other’s names, email addresses and roles. Members can edit shared data. Owners manage membership.</Text>
             </View>
             {workspace.members.map((member) => {
               const self = member.user_id === readerId;
@@ -216,7 +216,7 @@ export function FamilyPeople({ workspace, readerId, checking, section }: {
         <>
           <Card className="gap-2 p-4 sm:p-5">
             <Text ref={sectionHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>Invite a family member</Text>
-            <Text className={detail}>{isOwner ? 'Send a link to someone with a new or empty Mintea account. It works only for their email and expires after 7 days.'
+            <Text className={detail}>{isOwner ? 'Send a link to someone with a new or empty Mintea account. It works only for their email and expires after 7 days. Members can see each other’s email addresses and display names.'
               : 'An owner can invite someone with a new or empty Mintea account.'}</Text>
             {isOwner ? (
               <View className="gap-3 pt-1">

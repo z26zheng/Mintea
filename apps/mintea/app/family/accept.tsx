@@ -207,7 +207,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
                       </View>
                     ) : (
                       <Text className={detail}>
-                        You’ll join as a {review.invitation_role}. The inviting family replaces your signup household.
+                        You’ll join as a {review.invitation_role}. The inviting family replaces your signup household. Members can see your sign-in email and any display name.
                       </Text>
                     )}
 

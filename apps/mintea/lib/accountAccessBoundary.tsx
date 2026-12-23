@@ -274,7 +274,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
         </Text>
         {decision?.phase === 'failed' ? <ErrorNotice message={Platform.OS === 'web'
           ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
-          : 'Couldn’t sign out. Check your connection and try again.'} /> : null}
+          : 'Couldn’t sign out on this device. Unlock your device and try again.'} /> : null}
         {!action ? <Button label="Try again" onPress={() => { void access.monitor.verify({ block: true }); }} /> : null}
         <View className="gap-2">
           {/* The opener stays mounted as Cancel, retaining Android keyboard focus. */}

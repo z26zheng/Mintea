@@ -137,7 +137,7 @@ test('clearing a display name requires confirming removal and keeps the reviewed
   const props = { topic: 'name', onNameDraft: (next) => { props.nameDraft = next; } };
   view.render(props);
   assert.equal(view.buttons.get('Save name').disabled, true);
-  assert.match(view.fields.get('Display name').description, /Clear the field to remove your name.*show your email address/);
+  assert.match(view.fields.get('Display name').description, /Clear the field to remove your name.*still see your sign-in email/);
   view.fields.get('Display name').onChangeText('  ');
   assert.deepEqual(view.calls, []);
   view.render(props);
@@ -148,6 +148,7 @@ test('clearing a display name requires confirming removal and keeps the reviewed
   assert.equal(props.nameDraft, undefined);
   view.current.profile = { ...profile, display_name: null };
   assert.match(view.render(props), /Display name removed/);
+  assert.match(view.fields.get('Display name').description, /Family members can see this name and your sign-in email/);
   assert.equal(view.buttons.get('Save name').disabled, true);
 });
 

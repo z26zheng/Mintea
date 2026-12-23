@@ -11,7 +11,9 @@ test('help finds common tasks, including privacy questions, using only published
     ['refund pending', 'totals'], ['savings rate', 'totals'], ['uncategorized inflows', 'totals'], ['Hidden ACCOUNT', 'restore'], ['cash shortfall', 'forecast'],
     ['CANCEL sub', 'subscriptions'], ['how do I track NET WÓRTH', 'worth'], ['csv upload', 'import'],
     ['log out', 'session'], ['switch user', 'session'], ['sign out', 'session'],
-    ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
+    ['lost authenticator', 'authenticator'], ['lost phone', 'authenticator'], ['leave family', 'leave-family'],
+    ['wrong charge', 'wrong-charge'], ['duplicate charge', 'wrong-charge'], ['dispute', 'wrong-charge'],
+    ['unrecognized charge', 'wrong-charge'], ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
   ]) assert.equal(guideResults('help', query)[0]?.id, result, query);
   for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch']) {
     assert.equal(guideResults('help', query)[0]?.id, 'import', query);
@@ -29,6 +31,16 @@ test('saved receipts can be scanned again without confusing a split with an uplo
   assert.match(help, /open a saved JPEG or PNG.*Read item prices on this device/);
   assert.match(help, /Review allocation.*one category.*Details.*Save split.*Save receipt/);
   assert.match(guideTopic('privacy', 'receipt-storage').paragraphs.join(' '), /downloads a copy after an access check.*does not upload another copy/);
+});
+
+test('access and correction guides describe the limits of a local change', () => {
+  const help = (id) => guideTopic('help', id).paragraphs.join(' ');
+  assert.match(help('wrong-charge'), /contact the issuer.*cannot reverse a charge or open a dispute/);
+  assert.match(help('authenticator'), /Keep that session open.*Two-factor sign-in.*password reset cannot replace/);
+  assert.equal(guideTopic('help', 'authenticator').command, undefined);
+  assert.match(help('invitation'), /Switch account.*paste the link again.*never joins.*sign-in email/);
+  assert.match(help('leave-family'), /Signing out keeps your Family membership.*Separation review.*lose access/);
+  assert.match(guideTopic('privacy', 'family').paragraphs.join(' '), /People shows your sign-in email.*does not hide your email/);
 });
 
 test('public disclosures describe private scores, device-only receipt scans, and sandbox services', () => {

@@ -14,7 +14,7 @@ export type SettingsSection = typeof settingsSections[number]['key'];
 
 export const settingsTopics = {
   identity: { label: 'Your account', detail: 'Review your signed-in profile.', section: 'profile', icon: 'person-circle-outline', keywords: 'my profile user email identity signed in' },
-  name: { label: 'Display name', detail: 'Change or remove the name your family sees.', section: 'profile', icon: 'person-outline', keywords: 'edit profile identity change remove clear' },
+  name: { label: 'Display name', detail: 'Your Family can see your name and sign-in email.', section: 'profile', icon: 'person-outline', keywords: 'edit profile identity change remove clear' },
   timezone: { label: 'Reporting time zone', detail: 'Set the reporting day for your household.', section: 'profile', icon: 'time-outline', keywords: 'timezone calendar day city location' },
   appearance: { label: 'Appearance', detail: 'Choose a theme for this device.', section: 'profile', icon: 'contrast-outline', keywords: 'theme dark light mode system display' },
   session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline', keywords: 'logout log off signout logoff change accounts user users different profile session end' },
@@ -42,7 +42,7 @@ export type SettingsDestination = {
 };
 
 export const familyLinks = [
-  { id: 'family', label: 'Family sharing', detail: 'Invite members and choose which accounts to share.', path: '/family', icon: 'people-outline', keywords: 'household partner invite account visibility permissions' },
+  { id: 'family', label: 'Family sharing', detail: 'Invite members and choose which accounts to share.', path: '/family', icon: 'people-outline', keywords: 'household partner invite account visibility permissions separation leave family stop sharing' },
   { id: 'notifications', label: 'Notifications', detail: 'Review alerts and choose how you hear from Mintea.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'alerts emails reminders inbox' },
 ] as const satisfies readonly SettingsDestination[];
 export const organizeLinks = [

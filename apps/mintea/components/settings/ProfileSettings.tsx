@@ -81,8 +81,8 @@ function DisplayNameForm({ profile, draft, onDraft, close, onSaved }: {
         ? undefined : { value: next, profile: draft?.profile ?? snapshot })}
         autoFocus={Platform.OS === 'web'}
         maxLength={60} editable={!edit.isPending} autoCapitalize="words" autoComplete="name"
-        description={previous ? 'Clear the field to remove your name. Some family views will show your email address.'
-          : 'Your family members can see this name.'} />
+        description={previous ? 'Clear the field to remove your name. Family members can still see your sign-in email.'
+          : 'Family members can see this name and your sign-in email.'} />
       {stale ? <>
         <ErrorNotice message={profile.display_name === reviewed.display_name
           ? 'Your profile changed while you were editing.'

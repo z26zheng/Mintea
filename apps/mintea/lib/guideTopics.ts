@@ -69,6 +69,15 @@ const help: readonly GuideTopic[] = [
     ], command: 'reports',
   },
   {
+    id: 'wrong-charge', group: 'Accounts and activity', title: 'What if a charge is wrong or I don’t recognize it?',
+    aliases: 'unrecognized charge unknown suspicious fraud unauthorized dispute duplicate card purchase transaction incorrect amount date merchant bank',
+    paragraphs: [
+      'Check the charge in your bank or card issuer’s app. If it looks unauthorized, contact the issuer promptly through its official app or the number on your card. Editing or hiding a transaction in Mintea cannot reverse a charge or open a dispute.',
+      'If the bank record is right, compare the account, posted date, amount and merchant with Details in Mintea. A pending authorization can change before posting. Check for a manual or imported copy before treating two entries as separate charges.',
+      'Corrections to an imported amount or date can stay in Mintea after a bank refresh. Use the statement to check the original values before editing. Keep account numbers, statements and receipts out of public bug reports.',
+    ], command: 'transactions',
+  },
+  {
     id: 'receipt-prices', group: 'Accounts and activity', title: 'How do I split a purchase using a receipt?',
     aliases: 'ocr scan item prices photo camera image jpeg png attachment category split saved receipt',
     paragraphs: [
@@ -134,6 +143,15 @@ const help: readonly GuideTopic[] = [
     ],
   },
   {
+    id: 'authenticator', group: 'Sign-in and access', title: 'What if I lost my authenticator?',
+    aliases: 'lost phone new device second backup verification code authenticator app two factor broken missing cannot verify',
+    paragraphs: [
+      'If you added another authenticator, choose it on the verification screen and use its current code. Check that the device clock is set automatically if a fresh code fails.',
+      'Still signed in on a verified device? Keep that session open. Choose Settings → Access → Two-factor sign-in → Add authenticator. Verify the new one before removing a lost device. Keep a second authenticator on a separate device for backup.',
+      'A password reset cannot replace this second step. If you have no enrolled device or verified session, check your authenticator provider’s recovery options. If an Account support address appears here, use it for private guidance. Never share passwords, setup keys, QR codes or verification codes.',
+    ],
+  },
+  {
     id: 'session', group: 'Sign-in and access', title: 'How do I sign out or switch accounts?',
     aliases: 'logout log off signout logoff switch user users change account profile session',
     paragraphs: [
@@ -145,8 +163,18 @@ const help: readonly GuideTopic[] = [
     id: 'invitation', group: 'Sign-in and access', title: 'Why can’t I join a Family?',
     aliases: 'invite partner household member invitation shared link merge',
     paragraphs: [
-      'Open the newest invitation and sign in with the address it was sent to. Choose Check invitation to see the Family name, your role and anything that would prevent you from joining.',
+      'Open the newest invitation. If you see a different email, choose Switch account and confirm. Sign in with the address that received the invitation. If asked, paste the link again after signing in.',
+      'Choose Check invitation to see the Family name, your role and anything that would prevent you from joining. Switching accounts never joins a Family automatically. If you join, other members can see your sign-in email and any display name.',
       'An existing household with bank connections or account history cannot move automatically. Keep your records. Removing an account can still leave history that blocks a move.',
+    ], command: 'family',
+  },
+  {
+    id: 'leave-family', group: 'Sign-in and access', title: 'How do I leave a Family and keep my account?',
+    aliases: 'partner move separate household separation exit stop sharing split divorce',
+    paragraphs: [
+      'If you only want to switch users on this device, use Switch account in Profile. Signing out keeps your Family membership.',
+      'To review leaving a Family with other members, choose Family → People & access → Account sharing → Separation review. Review any records or ownership that need attention. You can change which accounts you share without leaving.',
+      'When eligible, choose Review leaving Family. You keep your sign-in and start a personal workspace. The Family keeps its shared records and you lose access to them. People may still have copies they saved. Stay in Family cancels the change.',
     ], command: 'family',
   },
 ];
@@ -156,6 +184,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'family', group: 'What others can see', title: 'Who can see my balances and purchases?',
     aliases: 'privacy visibility private partner spouse shared family members hide',
     paragraphs: [
+      'Family → People & access → People shows your sign-in email, your role and any display name to other members. Setting or removing a display name does not hide your email.',
       'Private accounts and their transactions are visible only to their owner in the household. Members with Family access can see the shared account’s balance and its past and future transactions. People who join later can see them too.',
       'New manual accounts and properties start private. Sharing a property includes its address, value and history. Open Family → People & access to review your choices. Hiding an account from a list does not change who can see it.',
     ], command: 'family',
@@ -180,7 +209,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
     aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in',
     paragraphs: [
-      'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. A profile name can be visible to your Family.',
+      'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',
       'Your browser stores your sign-in session locally. The mobile apps keep the session in device secure storage. You can sign out under Settings → Profile or Settings → Access.',
     ], command: 'session',
   },
