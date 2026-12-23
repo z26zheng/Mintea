@@ -1645,18 +1645,38 @@ test('a stalled bootstrap can offer local forget even when the browser reports a
   assert.equal(view.render().session, null);
 });
 
-test('an explicit password recovery return keeps the existing link handling during an offline launch', async () => {
-  const view = authProvider('/reset-password?flow=recovery&code=fixture-code', knownSession('first'), null, {
-    startOffline: true, getSessionResult: () => ({ data: { session: null }, error: new Error('offline') }),
-  });
-  view.render();
-  await tick();
-  const auth = view.render();
-  assert.equal(auth.signInRestore, null);
-  assert.equal(auth.authReturn?.outcome, 'failed');
-  assert.equal(auth.queryViewer, null);
-  assert.equal(view.items.has(view.key), true);
-  assert.deepEqual(view.calls, []);
+test('a failed recovery link leaves local forget available before the next sign-in', async () => {
+  for (const platform of ['web', 'ios']) {
+    const path = '/reset-password?flow=recovery&code=fixture-code';
+    const expired = knownSession('first');
+    const view = authProvider(path, expired, null, {
+      platform, initialUrl: platform === 'ios' ? `mintea://${path.slice(1)}` : null,
+      startOffline: true, getSessionResult: () => ({ data: { session: null }, error: new Error('offline') }),
+    });
+    view.render();
+    await tick();
+    const auth = view.render();
+    assert.equal(auth.signInRestore?.afterAuthLink, true, platform);
+    assert.equal(auth.signInRestore.canForget, true, platform);
+    assert.equal(auth.authReturn?.outcome, 'failed', platform);
+    assert.equal(auth.queryViewer, null, platform);
+    assert.equal(JSON.parse(view.items.get(view.key)).access_token, expired.access_token, platform);
+    assert.deepEqual(view.calls, [], platform);
+
+    const invite = 'a'.repeat(64);
+    auth.resumeInvite(invite);
+    await auth.signInRestore.forget();
+    const signedOut = view.render();
+    assert.equal(signedOut.signInRestore, null, platform);
+    assert.equal(signedOut.authReturn, auth.authReturn, platform);
+    assert.equal(signedOut.linkError, auth.linkError, platform);
+    assert.equal(signedOut.resumedInvite, invite, platform);
+    assert.equal(view.items.has(view.key), false, platform);
+    const replacement = knownSession('next');
+    view.setPasswordSession(replacement);
+    await signedOut.signIn(replacement.user.email, 'fixture-password');
+    assert.equal(view.render().session?.access_token, replacement.access_token, platform);
+  }
 });
 
 test('offline restore keeps a saved password recovery session gated after reconnect', async () => {
@@ -1756,6 +1776,42 @@ test('forgetting an expired sign-in cannot erase a replacement login or its veri
   assert.equal(view.render().session.access_token, next.access_token);
   assert.equal(view.render().signInRestore, null);
   await assert.rejects(restore.forget(), /could not forget/i);
+});
+
+test('an unrestorable browser replacement requires a new local forget review', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const detect of ['stale-confirmation', 'retry', 'storage-event']) {
+    const first = knownSession('first');
+    const next = knownSession('replacement');
+    const view = authProvider('/settings', first, null, {
+      startOffline: true, getSessionResult: () => ({ data: { session: null }, error: new Error('offline') }),
+    });
+    view.render();
+    await tick();
+    const original = view.render().signInRestore;
+    assert.equal(original.canForget, true);
+    view.store(next);
+    view.items.set(`${view.key}-code-verifier`, 'replacement-verifier');
+
+    if (detect === 'stale-confirmation') await assert.rejects(original.forget(), /could not forget/i);
+    else if (detect === 'retry') await assert.rejects(original.retry(), /could not restore/i);
+    else {
+      view.storageChanged();
+      t.mock.timers.tick(150);
+      await tick();
+    }
+    const replacement = view.render().signInRestore;
+    assert.notEqual(replacement, original, detect);
+    assert.equal(replacement?.canForget, true, detect);
+    await assert.rejects(original.forget(), /could not forget/i);
+    assert.equal(JSON.parse(view.items.get(view.key)).access_token, next.access_token, detect);
+    assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-verifier', detect);
+
+    await replacement.forget();
+    assert.equal(view.items.has(view.key), false, detect);
+    assert.equal(view.items.has(`${view.key}-code-verifier`), false, detect);
+    assert.equal(view.render().signInRestore, null, detect);
+  }
 });
 
 test('a native keystore that cannot be read keeps private access closed until retry can inspect the stored sign-in', async () => {

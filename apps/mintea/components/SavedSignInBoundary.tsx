@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type PropsWithChildren } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, usePathname } from 'expo-router';
 import { BackHandler, Platform } from 'react-native';
 
 import { useAuth } from '../lib/auth';
@@ -7,7 +7,10 @@ import { AuthButton, AuthFrame, AuthNotice, AuthResourceLink } from './auth/Auth
 
 export function SavedSignInBoundary({ children }: PropsWithChildren) {
   const { signInRestore } = useAuth();
-  return signInRestore ? <SavedSignInPrompt restore={signInRestore} /> : children;
+  const path = usePathname();
+  const linkScreen = path === '/reset-password' || path === '/auth/callback' || path === '/forgot-password';
+  return signInRestore && !(signInRestore.afterAuthLink && linkScreen)
+    ? <SavedSignInPrompt restore={signInRestore} /> : children;
 }
 
 type Restore = NonNullable<ReturnType<typeof useAuth>['signInRestore']>;

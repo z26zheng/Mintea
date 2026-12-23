@@ -718,6 +718,7 @@ function savedSignInScreen(platform, initial) {
   const effects = new Map();
   let cursor, nextEffects, help;
   let restore = initial;
+  let path = '/sign-in';
   let focused = true;
   let keydown, hardwareBack;
   function useState(initialState) {
@@ -742,6 +743,7 @@ function savedSignInScreen(platform, initial) {
     } },
   };
   const router = {
+    usePathname: () => path,
     Link: (props) => { help = props; return props.children; },
     useFocusEffect: (effect) => { if (focused) nextEffects.set(cursor, effect); cursor++; },
   };
@@ -768,6 +770,7 @@ function savedSignInScreen(platform, initial) {
     buttons,
     help: () => help,
     replaceRestore: (next) => { restore = next; },
+    visit: (next) => { path = next; },
     setFocused: (next) => { focused = next; },
     cancelWithBack: () => {
       if (platform !== 'web') return hardwareBack?.() === true;
@@ -836,6 +839,19 @@ test('forgetting requires current confirmation, works during Retry, and keeps la
     assert.match(screen.render(), /Help with sign-in/);
     assert.equal(screen.buttons.get('Try again').loading, false);
   }
+});
+
+test('a failed auth link keeps its route visible before local sign-in recovery', () => {
+  const screen = savedSignInScreen('web', { afterAuthLink: true, canForget: true, retry: empty, forget: empty });
+  for (const path of ['/reset-password', '/auth/callback', '/forgot-password']) {
+    screen.visit(path);
+    assert.match(screen.render(), /Private balance/, path);
+    assert.equal(screen.buttons.has('Forget this sign-in'), false, path);
+  }
+  screen.visit('/sign-in');
+  assert.match(screen.render(), /Couldn’t restore your sign-in/);
+  assert.doesNotMatch(screen.render(), /Private balance/);
+  assert.equal(screen.buttons.has('Forget this sign-in'), true);
 });
 
 test('storage failure keeps Retry, local troubleshooting, and token-free Help available', () => {

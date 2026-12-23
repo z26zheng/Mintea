@@ -78,6 +78,7 @@ type WebPasswordAttempt = { form?: object | undefined; outcome: WebPasswordOutco
 type StoredSignIn = { raw: string; session: Session | null };
 type RestoreIssue = StoredSignIn | 'unavailable';
 type SignInRestore = {
+  afterAuthLink: boolean;
   canForget: boolean;
   retry: () => Promise<void>;
   forget: () => Promise<void>;
@@ -817,6 +818,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     let bootstrapRetired = false;
     let restoreTimer: ReturnType<typeof setTimeout> | undefined;
     let restoreIssue: RestoreIssue | null = null;
+    let restoreAfterAuthLink = false;
     let retrying: Promise<void> | null = null;
     let forgetting = false;
     let stopReconnect: (() => void) | undefined;
@@ -824,7 +826,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     let signedOut = false;
     let sessionEvent: Session | null | undefined;
     let pendingExit: Promise<void> | undefined;
-    const onSession = (event: AuthChangeEvent, next: Session | null) => {
+    const onSession = (event: AuthChangeEvent, next: Session | null, keepLinkResult = false) => {
       // initialize() performs its own session read. The SDK's parallel initial
       // notification can still carry the previous reader or a refresh error.
       if (event === 'INITIAL_SESSION') return;
@@ -880,10 +882,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!changedUser) authTask.suppress();
         void writeAuthTaskIntent(null);
         setRecoveryScope(null);
-        setAuthReturn(null);
-        setLinkError(null);
-        setResumedInvite(null);
-        setFamilySwitch(null);
+        if (!keepLinkResult) {
+          setAuthReturn(null);
+          setLinkError(null);
+          setResumedInvite(null);
+          setFamilySwitch(null);
+        }
         setPasswordResetDraft('');
         if (previous.session) void clearRecovery(client, previous.session);
       }
@@ -909,7 +913,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       stopReconnect?.();
       stopReconnect = undefined;
       setSignInRestore(null);
-      onSession(recovery ? 'PASSWORD_RECOVERY' : event, next);
+      // A failed incoming link and its invitation belong to the signed-out
+      // flow, even after the earlier saved sign-in is removed from this device.
+      onSession(recovery ? 'PASSWORD_RECOVERY' : event, next, restoreAfterAuthLink && event === 'SIGNED_OUT');
       if (recovery && next) {
         if (recovery.destination) authTask.restore(recovery.destination, next.user.id, authTask.getEpoch());
         setAuthReturn({ flow: 'recovery', outcome: 'success', invite: recovery.invite, userId: next.user.id });
@@ -943,11 +949,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!active || restoreIssue !== expected || forgetting) return;
         const stored = await readStoredSignIn();
         if (!active || restoreIssue !== expected || forgetting) return;
-        if (stored === null) finishRestore('SIGNED_OUT', null);
-        else {
-          if (expected === 'unavailable' && stored !== 'unavailable') showRestore(stored);
-          throw new AuthActionError('Could not restore your sign-in. Try again.');
-        }
+        updateRestoreStorage(expected, stored);
+        if (restoreIssue === expected) throw new AuthActionError('Could not restore your sign-in. Try again.');
       })().finally(() => { retrying = null; });
       return retrying;
     }
@@ -962,10 +965,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       nativeLinkSession.current++;
       androidAuthReturn.current?.cancel();
       const related = [EMAIL_LINK_KEY, Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY];
+      let removed = false;
       const remove = async () => {
-        const removed = await sessionStorage.removeIfCurrent(authSessionKey,
+        removed = await sessionStorage.removeIfCurrent(authSessionKey,
           (raw) => active && restoreIssue === saved && matchesStoredSignIn(raw, saved), [NATIVE_VERIFIER_KEY, ...related]);
-        if (!removed) throw changed();
+        if (!removed) return;
         if (saved.session) boundary.retire(saved.session);
         if (active && restoreIssue === saved) finishRestore('SIGNED_OUT', null);
         void revokeNativePushForSignOut().catch(() => {});
@@ -976,25 +980,41 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       } finally {
         forgetting = false;
       }
+      if (!removed) {
+        // A replacement credential needs its own review. The old confirmation
+        // can never authorize removal of the new one.
+        await reconcileRestoreStorage(saved);
+        throw changed();
+      }
     }
 
-    function showRestore(issue: RestoreIssue) {
+    function showRestore(issue: RestoreIssue, afterAuthLink = restoreAfterAuthLink) {
       restoreIssue = issue;
+      restoreAfterAuthLink = afterAuthLink;
       stopReconnect ??= onlineManager.subscribe((online) => {
         if (online) void retryRestore().catch(() => {});
       });
       setSignInRestore({
+        afterAuthLink,
         canForget: issue !== 'unavailable',
         retry: retryRestore,
         forget: () => issue === 'unavailable' ? Promise.reject(new AuthActionError('Sign-in storage is unavailable.')) : forgetRestore(issue),
       });
     }
 
-    async function reconcileRestoreStorage(expected: RestoreIssue) {
-      const stored = await readStoredSignIn();
+    function updateRestoreStorage(expected: RestoreIssue, stored: RestoreIssue | null) {
       if (!active || restoreIssue !== expected || forgetting) return;
-      if (stored === null) finishRestore('SIGNED_OUT', null);
-      else if (expected === 'unavailable' && stored !== 'unavailable') showRestore(stored);
+      if (stored === null) {
+        finishRestore('SIGNED_OUT', null);
+        return;
+      }
+      const sameSignIn = stored === 'unavailable' || expected === 'unavailable'
+        ? stored === expected : matchesStoredSignIn(stored.raw, expected);
+      if (!sameSignIn) showRestore(stored);
+    }
+
+    async function reconcileRestoreStorage(expected: RestoreIssue) {
+      updateRestoreStorage(expected, await readStoredSignIn());
     }
 
     const receive = (event: AuthChangeEvent, next: Session | null) => {
@@ -1236,6 +1256,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           if (snapshot?.session) reconcileBrowserSession();
         }
       }
+      if (!normalBootstrap && !current && !signedOut) {
+        // Give the incoming link its own outcome before offering local recovery.
+        // Even an expired credential can still block the next sign-in on disk.
+        const saved = await readStoredSignIn();
+        if (!active || bootstrapRetired) return;
+        current = boundary.snapshot().session;
+        if (saved && !current && !signedOut) showRestore(saved, true);
+      }
       authTask.setUser(current?.user.id ?? null);
       if (!signedOut && recovery && next && boundary.snapshot().scope === readScope && current?.user.id === next.user.id) {
         if (recovery.destination) authTask.restore(recovery.destination, next.user.id, taskEpoch);
@@ -1252,13 +1280,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     void initialize().catch(async () => {
       if (!active || bootstrapRetired) return;
       clearTimeout(restoreTimer);
-      if (normalBootstrap && !sessionEvent && !restoreIssue) {
+      if (!sessionEvent && !restoreIssue) {
         const saved = await readStoredSignIn();
         if (!active || bootstrapRetired) return;
-        if (saved && !sessionEvent && !restoreIssue) showRestore(saved);
+        if (saved && !sessionEvent && !restoreIssue && !signedOut) showRestore(saved, !normalBootstrap);
       }
       initialized = true;
-      if (!restoreIssue) setLinkError('Could not restore your session. Sign in to continue.');
+      if (!restoreIssue || restoreAfterAuthLink) setLinkError((current) =>
+        current ?? 'Could not restore your session. Sign in to continue.');
       setIsLoading(false);
     });
 
