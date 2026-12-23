@@ -39,6 +39,7 @@ const help: readonly GuideTopic[] = [
     aliases: 'track assets liabilities debt chart missing history carried forward currency exchange rate fx',
     paragraphs: [
       'Choose a period on the Overview chart, then open What changed? to compare each account’s starting and ending balance. View values shows the dates. A carried balance uses the most recent earlier reading.',
+      'Choose View accounts below the chart to see the current balances in that currency. If the chart covers fewer accounts, its last point can differ from the current totals.',
       'For accounts in different currencies, go to Accounts → Combined net worth. Check the exchange rate dates and any missing balances before comparing two totals.',
     ], command: 'overview',
   },
@@ -69,11 +70,29 @@ const help: readonly GuideTopic[] = [
     ], command: 'reports',
   },
   {
+    id: 'find-purchase', group: 'Accounts and activity', title: 'How do I find a purchase by merchant?',
+    aliases: 'global search transactions find activity description name keyboard shortcuts',
+    paragraphs: [
+      'Open Search on Overview or in the sidebar. On a phone, you can also open More → Find pages or transactions. Type a merchant, a description or an amount, then choose Search transactions.',
+      'If you already have a search open, choose Start new search to replace it and clear the filters. Choose Keep current search to leave it as it was.',
+    ], command: 'transactions',
+  },
+  {
     id: 'find-amount', group: 'Accounts and activity', title: 'How do I find a transaction by amount?',
     aliases: 'find exact amount search value price spent money in out',
     paragraphs: [
       'Type the amount in the Transactions search box. Choose Find exact amount to apply it as a filter. Until you choose it, the search still looks for text.',
-      'Try -$11.32 for money out or +$11.32 for money in. The other filters stay in place. If an entry is missing, check the date, account and currency.',
+      'Try -11.32 for money out or +11.32 for money in. The other filters stay in place. Include a currency code, such as CHF -12.34, to match only purchases in that currency.',
+      'A symbol such as $ can refer to several currencies. If you choose Across currencies, it clears the previous currency filter. Mintea matches the original amount without converting it.',
+    ], command: 'transactions',
+  },
+  {
+    id: 'category-update', group: 'Accounts and activity', title: 'How do I check or undo a category update?',
+    aliases: 'bulk edit purchases categorize batch change several categories at once interrupted retry',
+    paragraphs: [
+      'In Transactions, choose Select and pick up to 100 entries. Choose Actions → Categorize. Check which entries qualify before choosing a category. Split purchases and matched transfers are skipped.',
+      'If you lose the confirmation, choose Check update to see whether the change saved. This does not send the edit again. Keep the notice open until you have checked it.',
+      'Choose Undo to restore the previous categories together. A later edit or a change in access can make Undo unavailable. Refresh Transactions to check the current categories before trying again.',
     ], command: 'transactions',
   },
   {
@@ -99,6 +118,7 @@ const help: readonly GuideTopic[] = [
     aliases: 'ocr scan item prices photo camera image jpeg png attachment category split saved receipt',
     paragraphs: [
       'On Android or iPhone, open an eligible posted purchase in your own account before splitting it. In Receipts, open a saved JPEG or PNG, or choose a picture under Add a receipt. Select Read item prices on this device. Android reads English receipts.',
+      'To stop a scan, choose Cancel reading. If a scan is interrupted, return to the picture and choose Read item prices on this device again.',
       'Check each price against the picture. Edit or deselect items, add them to the draft and assign categories. Review allocation shows how tax or any difference is shared across the items. If everything belongs in one category, set it under Details instead.',
       'You can also enter prices or paste receipt text in the split calculator. Save split stores the category amounts. To attach a new image after scanning it, select it again and choose Save receipt.',
     ], command: 'transactions',
@@ -115,9 +135,9 @@ const help: readonly GuideTopic[] = [
     id: 'subscriptions', group: 'Bills and planning', title: 'Can Mintea cancel a subscription for me?',
     aliases: 'unsubscribe stop payment charge renewal recurring bill saving price',
     paragraphs: [
-      'Open an eligible bill and choose Cancellation options. Use its provider guide to find the right account or app store, then confirm the effective date with the provider and save their confirmation.',
+      'Choose Cancel a subscription in Search. Open the subscription under Active and choose Cancellation options. Use the guide to find the right account or app store, then confirm the effective date with the provider and save their confirmation.',
       'Where available, bill concierge requests provide a next step or quote. Complete cancellation or accept an offer yourself. Recording a result updates your Mintea schedule after you review it. A later charge can still need review.',
-    ], command: 'bills',
+    ], command: 'bill-cancellation',
   },
   {
     id: 'forecast', group: 'Bills and planning', title: 'Will a purchase leave enough cash?',
@@ -191,7 +211,8 @@ const help: readonly GuideTopic[] = [
     id: 'session', group: 'Sign-in and access', title: 'How do I sign out or switch accounts?',
     aliases: 'logout log off signout logoff switch user users change account profile session this device phone',
     paragraphs: [
-      'Open Profile in the sidebar or More → Profile on a phone. In Settings → Profile, choose Sign out or Switch account next to your name and confirm. Both actions are also in Settings → Access.',
+      'Open Profile in the sidebar or More → Profile on a phone. Choose Sign out or Switch account next to your name. Check the email and confirm. You can also find both actions in Settings → Access.',
+      'If Mintea is locked on your phone, choose Switch account or Sign out on the lock screen. You can leave without unlocking the previous account.',
       'On a shared computer, sign out of this browser before you leave. This signs you out in every Mintea tab in this browser. If you no longer have access to that computer, use Sign out other devices from a device you trust.',
       'Switch account signs you out here and opens sign-in. Enter the other account’s email and password, or use a sign-in provider shown on that screen. Other devices stay signed in and your bank connections stay in place.',
     ], command: 'session',

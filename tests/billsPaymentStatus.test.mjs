@@ -176,7 +176,7 @@ test('Bill Search tasks open contextual views and keep the choice of bill with t
   ui.render();
   let screen = ui.render();
   assert.equal(screen.find('Pressable', 'Subscriptions').accessibilityState.selected, true);
-  assert.match(screen.text, /Open a tracked subscription to check its cancellation options/);
+  assert.equal(screen.find('SubscriptionReview').browseActive, true);
   assert.equal(screen.find('BillCancellationDialog'), undefined);
 
   screen.find('Pressable', 'Manage').onPress();
@@ -199,6 +199,139 @@ test('Bill Search tasks open contextual views and keep the choice of bill with t
   history.browseBills();
   assert.equal(ui.render().find('AssistedBillHistory'), undefined);
   assert.equal(ui.render().find('Pressable', 'Manage').accessibilityState.selected, true);
+});
+
+test('each cancellation shortcut opens a fresh Active subscriptions list without starting a request or changing the ledger', () => {
+  const subscription = { ...bill, cadence: 'monthly', payments: [],
+    plan: { ...plan, classification: 'subscription', cadence: 'monthly', user_id: 'reader', household_id: 'home' } };
+  const ui = workspace({ historyStatus: 'ready', bills: [subscription] });
+  const writes = [];
+  ui.result.change = async (input) => { writes.push(input); };
+
+  ui.render().find('Pressable', 'Subscriptions').onPress();
+  const ordinary = ui.render();
+  assert.equal(Boolean(ordinary.find('SubscriptionReview').browseActive), false);
+  ui.searchParams.fromOverview = 'cancel';
+  ui.render();
+  const firstVisit = ui.render();
+  const active = firstVisit.find('SubscriptionReview');
+  assert.equal(active.browseActive, true);
+  assert.equal(active.initialExpanded, undefined);
+  assert.equal(firstVisit.find('BillCancellationDialog'), undefined);
+  assert.equal(firstVisit.find('AssistedBillIntake'), undefined);
+
+  active.onRecordCancellation(subscription);
+  const options = ui.render().find('BillCancellationDialog');
+  assert.equal(options.visible, true);
+  assert.equal(options.request.type, 'BillPrivateRequest');
+  assert.equal(options.confirmedDate, undefined);
+  options.onClose();
+  assert.deepEqual(writes, []);
+
+  ui.searchParams.fromOverview = 'cancel';
+  ui.render();
+  const secondVisit = ui.render();
+  assert.equal(secondVisit.find('SubscriptionReview').browseActive, true);
+  assert.notEqual(secondVisit.key('SubscriptionReview'), firstVisit.key('SubscriptionReview'));
+  assert.equal(ui.searchParams.fromOverview, undefined);
+});
+
+test('a cancellation shortcut lands at the list once, even from the existing Subscriptions tab', () => {
+  const ui = workspace({ platform: 'web', historyStatus: 'ready', width: 320 });
+  ui.render().find('Pressable', 'Subscriptions').onPress();
+  ui.render();
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents, []);
+  for (let count = 1; count <= 2; count++) {
+    ui.searchParams.fromOverview = 'cancel';
+    ui.render();
+    const screen = ui.render();
+    const heading = ui.control();
+    const scrolls = [];
+    heading.scrollIntoView = (options) => scrolls.push(options);
+    screen.find('SubscriptionReview').headingRef.current = heading;
+    ui.flushFrames();
+    assert.equal(ui.document.activeElement, heading);
+    assert.equal(scrolls.at(-1).block, 'start');
+    assert.equal(ui.focusEvents.length, count);
+    ui.focus(false);
+    ui.render();
+    ui.focus(true);
+    ui.render();
+    ui.flushFrames();
+    assert.equal(ui.focusEvents.length, count);
+  }
+});
+
+test('subscription entry focus respects a new interaction, an open dialog and a changed scope', () => {
+  for (const scenario of ['pointerdown', 'keydown', 'wheel', 'visibilitychange', 'focus', 'household', 'dialog', 'covered']) {
+    const ui = workspace({ platform: 'web', historyStatus: 'ready' });
+    ui.searchParams.fromOverview = 'cancel';
+    ui.render();
+    const screen = ui.render();
+    const heading = ui.control();
+    heading.scrollIntoView = () => assert.fail(scenario);
+    screen.find('SubscriptionReview').headingRef.current = heading;
+    if (scenario === 'household') ui.result.reviewScope = 'different.home';
+    else if (scenario === 'covered') ui.focus(false);
+    else if (scenario === 'focus') ui.setActive(ui.control());
+    else if (scenario === 'dialog') screen.find('Pressable', 'Add subscription').onPress();
+    else ui.browserEvent(scenario, ui.document.body);
+    ui.render();
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [], scenario);
+  }
+});
+
+test('native cancellation entry measures the heading in the scroll content and ignores a late measurement', () => {
+  for (const scenario of ['arrive', 'touch', 'household', 'replace heading', 'blur']) {
+    const ui = workspace({ platform: 'android', historyStatus: 'ready' });
+    ui.searchParams.fromOverview = 'cancel';
+    ui.render();
+    const screen = ui.render();
+    const scrolls = [];
+    const scroll = screen.find('ScrollView');
+    scroll.ref.current = { scrollTo: (options) => scrolls.push(options) };
+    const content = ui.control();
+    screen.all('View').find((view) => view.collapsable === false).ref.current = content;
+    const headingRef = screen.find('SubscriptionReview').headingRef;
+    let measured;
+    const heading = { measureLayout(parent, success) {
+      assert.equal(parent, content);
+      measured = success;
+    } };
+    headingRef.current = heading;
+    ui.flushFrames();
+    if (scenario === 'household') ui.result.reviewScope = 'different.home';
+    if (scenario === 'touch') scroll.onTouchStart();
+    if (scenario === 'replace heading') headingRef.current = ui.control();
+    if (scenario === 'blur') ui.focus(false);
+    ui.render();
+    measured(20, 324);
+    assert.deepEqual(scrolls, scenario === 'arrive' ? [{ y: 312, animated: false }] : [], scenario);
+    assert.deepEqual(ui.focusEvents, scenario === 'arrive' ? [[heading, 'focus']] : [], scenario);
+  }
+});
+
+test('the cancellation shortcut waits for a schedule editor and the entry layout stays scoped to its household', () => {
+  const ui = workspace({ historyStatus: 'ready', bills: [bill], width: 320 });
+  ui.render().find('Pressable', 'Manage').onPress();
+  ui.render().find('BillScheduleRows').onEdit(bill);
+  const original = ui.render().find('BillEditor');
+
+  ui.searchParams.fromOverview = 'cancel';
+  const waiting = ui.render();
+  assert.equal(waiting.find('BillEditor').initial, original.initial);
+  assert.equal(waiting.find('BillEditor').visible, true);
+  assert.equal(waiting.find('SubscriptionReview'), undefined);
+  assert.equal(ui.searchParams.fromOverview, 'cancel');
+
+  waiting.find('BillEditor').onClose();
+  ui.render();
+  assert.equal(ui.render().find('SubscriptionReview').browseActive, true);
+  assert.equal(ui.searchParams.fromOverview, undefined);
+  ui.result.reviewScope = 'another-reader.home';
+  assert.equal(ui.render().find('SubscriptionReview').browseActive, false);
 });
 
 test('the subscription shortcut waits for the open bill editor and only classifies its new draft', async () => {

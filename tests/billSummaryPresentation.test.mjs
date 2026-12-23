@@ -8,27 +8,39 @@ import { canRecordBillCancellation } from '../packages/core/src/domain/recurring
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { billScheduleStatus } from '../apps/mintea/components/billCalendarView.ts';
 
-const source = new URL('../apps/mintea/components/RecurringBills.tsx', import.meta.url);
-const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
-  fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
-});
 const node = (type, props, key) => ({ type, props, key });
 let dimensions;
 let expandedAt;
+let optionsOpen = false;
 const modules = {
   'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-  'react-native': { Text: 'Text', View: 'View', Pressable: 'Pressable', useWindowDimensions: () => dimensions },
+  'react-native': { Text: 'Text', View: 'View', Pressable: 'Pressable', Platform: { OS: 'web' }, useWindowDimensions: () => dimensions },
   '@mintea/core': { formatFullDate, formatShortDate, formatMoney, canRecordBillCancellation, isCardStatementPlan: () => false, canCompareBill: () => false },
   './overview/MonthlyCards': { LeafContours: 'LeafContours' },
-  react: { useState: (initial) => [expandedAt ?? initial, () => {}], useRef: (current) => ({ current }) },
+  react: {
+    Fragment: 'Fragment',
+    useState: (initial) => initial === false ? [optionsOpen, (update) => { optionsOpen = typeof update === 'function' ? update(optionsOpen) : update; }]
+      : [expandedAt ?? initial, () => {}],
+    useRef: (current) => ({ current }),
+    useId: () => 'bill-options',
+  },
   '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
   '../lib/theme': { useTheme: () => ({ colors: {} }) }, './billCalendarView': { billScheduleStatus }, './ui': { Button: 'Button', Money: 'Money' },
 };
-const components = {};
-new Function('require', 'exports', outputText)((name) => {
-  assert.ok(Object.hasOwn(modules, name), name);
-  return modules[name];
-}, components);
+function load(path) {
+  const source = new URL(`../apps/mintea/${path}`, import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
+    fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => {
+    assert.ok(Object.hasOwn(modules, name), name);
+    return modules[name];
+  }, exports);
+  return exports;
+}
+modules['../lib/useInlineFocus'] = load('lib/useInlineFocus.ts');
+const components = load('components/RecurringBills.tsx');
 
 function summary({ trackedCount = 1, count = 2, historyStatus, days = 14 }) {
   const selections = [];
@@ -148,7 +160,7 @@ test('expanded Upcoming, Calendar, and Manage rows expose one wrapping cancellat
       if (!value?.props) return;
       if (typeof value.type === 'function') return visit(value.type(value.props), parent);
       if (value.type === 'Pressable') result.push({ props: value.props, parent });
-      visit(value.props.children, value);
+      visit(value.props.children, value.type === 'Fragment' ? parent : value);
     }
     visit(view);
     return result;
@@ -190,12 +202,13 @@ test('Calendar gives Undo the exact row and keeps that row expanded when Undo re
   const posted = { ...skipped, status: 'posted', paymentId: 'posted-match' };
   function controls(view) {
     const presses = [];
-    function visit(value, parent) {
-      if (Array.isArray(value)) return value.forEach((child) => visit(child, parent));
+    function visit(value, group) {
+      if (Array.isArray(value)) return value.forEach((child) => visit(child, group));
       if (!value?.props) return;
-      if (typeof value.type === 'function') return visit(value.type(value.props), parent);
-      if (value.type === 'Pressable') presses.push({ ...value.props, parent });
-      visit(value.props.children, value);
+      if (typeof value.type === 'function') return visit(value.type(value.props), group);
+      const keyedGroup = value.key ?? group;
+      if (value.type === 'Pressable') presses.push({ ...value.props, keyedGroup });
+      visit(value.props.children, keyedGroup);
     }
     visit(view);
     return presses;
@@ -211,7 +224,7 @@ test('Calendar gives Undo the exact row and keeps that row expanded when Undo re
 
   const calendar = { ...props, onCalendarStatus: (...args) => calendarStatusCalls.push(args) };
   const presses = controls(components.BillEvents(calendar));
-  const rows = presses.filter(({ 'aria-expanded': expanded }) => expanded !== undefined);
+  const rows = presses.filter(({ accessibilityLabel }) => accessibilityLabel?.startsWith('Music,'));
   assert.deepEqual(rows.map(({ 'aria-expanded': expanded }) => expanded), [false, true]);
   const undo = action(presses, 'Undo skip');
   undo.onPress({ currentTarget: opener });
@@ -223,13 +236,123 @@ test('Calendar gives Undo the exact row and keeps that row expanded when Undo re
 
   const target = { current: null };
   const updated = controls(components.BillEvents({ ...calendar, events: [paid, posted], focusTarget: { event: posted, ref: target } }));
-  const updatedRows = updated.filter((press) => press['aria-expanded'] !== undefined);
+  const updatedRows = updated.filter(({ accessibilityLabel }) => accessibilityLabel?.startsWith('Music,'));
   const row = {};
   updatedRows[1].ref(row);
   assert.equal(target.current, row);
   updatedRows[1].ref(null);
   assert.equal(target.current, null);
-  assert.deepEqual(updated.filter((press) => press['aria-expanded'] !== undefined)
-    .map((press) => press['aria-expanded']), [false, true]);
-  assert.notEqual(action(updated, 'Not this payment').parent.key, undo.parent.key);
+  assert.deepEqual(updatedRows.map((press) => press['aria-expanded']), [false, true]);
+  assert.notEqual(action(updated, 'Not this payment').keyedGroup, undo.keyedGroup);
+  assert.equal(updated.find(({ accessibilityLabel }) => accessibilityLabel === 'Bill options').keyedGroup,
+    presses.find(({ accessibilityLabel }) => accessibilityLabel === 'Bill options').keyedGroup);
+});
+
+test('compact bill occurrences prioritize payments and disclose only secondary schedule actions', () => {
+  const date = '2026-12-21';
+  const bill = { id: 'recycling', name: 'November recycling', currency: 'USD', cadence: 'quarterly', payments: [],
+    estimatedAmountCents: 3725, plan: { id: 'recycling', classification: 'bill', state: 'tracked' } };
+  const due = { bill, date, nominalDate: date, amountCents: 3725, status: 'expected' };
+  const labels = (actions) => [...actions.keys()];
+  const calls = [];
+  const actions = {
+    priceReviewFor: () => undefined,
+    onEdit: (...args) => calls.push(['edit', ...args]),
+    onHide: (...args) => calls.push(['hide', ...args]),
+    onComparePrices: (...args) => calls.push(['compare', ...args]),
+    onMove: (...args) => calls.push(['move', ...args]),
+    onCalendarStatus: (...args) => calls.push(['status', ...args]),
+  };
+  function render(event, props = {}) {
+    const found = new Map();
+    function visit(value, parent) {
+      if (Array.isArray(value)) return value.forEach((child) => visit(child, parent));
+      if (!value?.props) return;
+      if (typeof value.type === 'function') return visit(value.type(value.props), parent);
+      const label = value.props.accessibilityLabel === 'Bill options' ? 'Bill options' : value.props.children?.props?.children;
+      if (value.type === 'Pressable' && typeof label === 'string') found.set(label, { ...value.props, parent });
+      visit(value.props.children, value.type === 'Fragment' ? parent : value);
+    }
+    visit(components.BillEvents({ events: [event], today: date, initialExpanded: event, ...actions, ...props }));
+    return found;
+  }
+
+  const compare = modules['@mintea/core'].canCompareBill;
+  modules['@mintea/core'].canCompareBill = (plan) => plan?.state === 'tracked' && !plan.cancellation_effective_date;
+  try {
+    for (const [width, fontScale] of [[320, 1], [640, 2]]) {
+      dimensions = { width, fontScale };
+      const compact = render(due);
+      assert.deepEqual(labels(compact), ['Mark paid', 'Move date', 'Skip this payment', 'Bill options']);
+      for (const control of compact.values()) assert.match(control.className, /min-h-11/);
+      assert.match(compact.get('Mark paid').className, /bg-mint-700/);
+      const options = compact.get('Bill options');
+      assert.equal(options.accessibilityRole, 'button');
+      assert.equal(options['aria-expanded'], false);
+      assert.equal(options.accessibilityState.expanded, false);
+      assert.match(options.parent.props.className, /flex-wrap/);
+      const opener = {};
+      compact.get('Mark paid').onPress({ currentTarget: opener });
+      compact.get('Move date').onPress();
+      compact.get('Skip this payment').onPress({ currentTarget: opener });
+      assert.deepEqual(calls.splice(0), [['status', due, 'paid', opener], ['move', due], ['status', due, 'skipped', opener]]);
+      options.onPress();
+      const open = render(due);
+      assert.deepEqual(labels(open), [...labels(compact), 'Edit schedule', 'Compare prices', 'Hide bill']);
+      assert.equal(open.get('Bill options')['aria-expanded'], true);
+      assert.equal(open.get('Bill options')['aria-controls'], open.get('Edit schedule').parent.props.nativeID);
+      open.get('Edit schedule').onPress();
+      open.get('Compare prices').onPress();
+      open.get('Hide bill').onPress();
+      assert.deepEqual(calls.splice(0), [['edit', bill], ['compare', bill], ['hide', bill]]);
+      let returnedFocus = 0;
+      open.get('Bill options').ref.current = { focus: () => { returnedFocus++; } };
+      const panel = open.get('Edit schedule').parent.props;
+      const escape = () => ({
+        key: 'Escape', defaultPrevented: false, stopped: false,
+        preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; },
+      });
+      const keyDown = escape();
+      panel.onKeyDown(keyDown);
+      assert.equal(keyDown.stopped, true);
+      assert.equal(returnedFocus, 0);
+      panel.onKeyUp(escape());
+      assert.equal(returnedFocus, 1);
+      const collapsed = render(due).get('Bill options');
+      assert.equal(collapsed.onKeyDown, undefined);
+      collapsed.onPress();
+      const trigger = render(due).get('Bill options');
+      trigger.ref.current = { focus: () => { returnedFocus++; } };
+      const triggerEscape = escape();
+      trigger.onKeyDown(triggerEscape);
+      assert.equal(triggerEscape.stopped, true);
+      trigger.onKeyUp(escape());
+      assert.equal(returnedFocus, 2);
+      assert.equal(render(due).has('Edit schedule'), false);
+      const paid = { ...due, status: 'paid' };
+      const review = render(paid);
+      assert.deepEqual(labels(review), ['Undo mark paid', 'Bill options']);
+      review.get('Undo mark paid').onPress({ currentTarget: opener });
+      assert.deepEqual(calls.splice(0), [['status', paid, 'expected', opener]]);
+      assert.equal(render(due, { isSaving: true }).get('Mark paid').disabled, true);
+      assert.deepEqual(labels(render({ ...due, status: 'skipped' })), ['Undo skip', 'Bill options']);
+      assert.deepEqual(labels(render({ ...due, status: 'posted', paymentId: 'matched' })), ['Not this payment', 'Bill options']);
+      assert.deepEqual(labels(render({ ...due, override: { ignored_payment_ids: ['ignored'] } })),
+        ['Mark paid', 'Move date', 'Skip this payment', 'Recheck matches', 'Bill options']);
+    }
+
+    dimensions = { width: 1024, fontScale: 1 };
+    assert.deepEqual(labels(render(due)), ['Mark paid', 'Move date', 'Skip this payment', 'Edit schedule', 'Compare prices', 'Hide bill']);
+
+    dimensions = { width: 320, fontScale: 1 };
+    const hidden = { ...due, bill: { ...bill, plan: { ...bill.plan, state: 'hidden' } } };
+    assert.deepEqual(labels(render(hidden)), ['Restore bill']);
+    const cancelled = { ...due, bill: { ...bill, plan: { ...bill.plan, cancellation_effective_date: date } } };
+    assert.equal(render(cancelled).has('View cancellation'), true);
+    assert.equal(render(cancelled).has('Bill options'), false);
+    assert.deepEqual(labels(render(due, { onDismiss() {} })), ['Mark paid', 'Move date', 'Skip this payment', 'Dismiss for now']);
+  } finally {
+    optionsOpen = false;
+    modules['@mintea/core'].canCompareBill = compare;
+  }
 });

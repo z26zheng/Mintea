@@ -32,7 +32,7 @@ function agenda(value, { complete, ended, overlap, annual, reviewed }) {
   };
 }
 
-function reviewer({ initialExpanded, compact = false } = {}) {
+function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
   const source = new URL('../apps/mintea/components/SubscriptionReview.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
     fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -58,7 +58,7 @@ function reviewer({ initialExpanded, compact = false } = {}) {
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, canRecordBillCancellation, formatCompactDate, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../lib/useInlineFocus': { useInlineFocus: () => ({ target() {}, request: (key) => focusRequests.push(key) }) },
+    '../lib/useInlineFocus': { useInlineFocus: () => ({ target: () => () => {}, request: (key) => focusRequests.push(key) }) },
     './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual', monthly: 'Monthly' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,
       useCompactBillRows: () => compact,
       BillScheduleRows: 'BillScheduleRows' },
@@ -95,7 +95,7 @@ function reviewer({ initialExpanded, compact = false } = {}) {
         agenda: current, today: TODAY, busy: false,
         queue: subscriptionReviewQueue(current, complete && savings.savingsFocused && savings.savingsReady ? savings.savingsScope : undefined, dismissed),
         onDismissDuplicate: (key) => dismissed.add(key), onRestoreDuplicates: () => dismissed.clear(),
-        completeHistory: complete, initialExpanded, canRestoreAnnual: false,
+        completeHistory: complete, initialExpanded, browseActive, canRestoreAnnual: false,
         onReviewAnnual: (item, event) => log.push(['annual', item.id, event.nominalDate]),
         onUseAmount: (item, amount) => log.push(['amount', item.plan.updated_at, amount]),
         onShowRenewalDate: (item, date) => log.push(['calendar', item.id, date]),
@@ -266,6 +266,55 @@ test('keeping an unchanged subscription amount removes only that charge review a
   ui.render(input).find('Button', 'Restore reviewed amount changes').onPress();
   assert.match(ui.render(input).text, /Check a possible price increase/);
   assert.deepEqual(ui.log.map(([action]) => action), ['keep', 'restore']);
+});
+
+test('cancellation browsing puts the Active schedules ahead of summaries even when other charges need review', () => {
+  const standard = reviewer().render();
+  assert.equal(standard.find('SegmentedControl').value, 'review');
+  assert.match(standard.text, /Next 12 months.*Review subscriptions.*Annual music/);
+  const ui = reviewer({ browseActive: true, initialExpanded: undefined });
+  const active = ui.render();
+  assert.equal(active.find('SegmentedControl').value, 'active');
+  assert.match(active.text, /Active subscriptions.*Open a subscription for cancellation options.*Annual music.*Next 12 months/);
+  active.find('Pressable').onPress();
+  const opened = ui.render();
+  assert.equal(opened.find('Button', 'Cancellation options').variant, 'secondary');
+  assert.match(opened.text, /Annual music.*Cancellation options.*Next scheduled payment/);
+  assert.equal(opened.text.match(/Cancellation options/g)?.length, 1);
+  active.find('SegmentedControl').onChange('review');
+  const review = ui.render();
+  assert.equal(review.find('SegmentedControl').value, 'review');
+  assert.doesNotMatch(review.text, /Open a subscription for cancellation options/);
+});
+
+test('the shortcut heading targets both the empty setup and the active list and clears when removed', () => {
+  for (const firstVisit of [false, true]) {
+    const headingRef = { current: null };
+    const ui = reviewer({ browseActive: true });
+    const page = ui.render({ firstVisit, savings: { headingRef, savingsFocused: true, savingsReady: true } });
+    const title = page.find('Text');
+    assert.equal(title.accessibilityRole, 'header');
+    assert.equal(title.tabIndex, -1);
+    assert.equal(title.children, firstVisit ? 'No subscriptions tracked' : 'Active subscriptions');
+    const heading = {};
+    title.ref(heading);
+    assert.equal(headingRef.current, heading);
+    title.ref(null);
+    assert.equal(headingRef.current, null);
+  }
+});
+
+test('the cancellation entry shows the empty state before estimated payments', () => {
+  const estimates = { bills: [{ id: 'source', name: 'Gym' }], actions: {}, onTrackSubscription() {} };
+  const cancellation = reviewer({ browseActive: true });
+  const empty = cancellation.render({ firstVisit: true, savings: { savingsFocused: true, savingsReady: true, estimates } });
+  assert.match(empty.text, /No subscriptions tracked.*Manage existing bills.*1 repeating payment/);
+  assert.doesNotMatch(empty.text, /Open a subscription for cancellation options/);
+  const ended = cancellation.render({ ended: true, value: bill({ ended: true }) });
+  assert.match(ended.text, /No active subscriptions.*Next 12 months/);
+  assert.equal(ended.find('SegmentedControl').value, 'active');
+  const ending = cancellation.render({ value: bill({ ended: true }) });
+  assert.doesNotMatch(ending.text, /Open a subscription for cancellation options/);
 });
 
 test('an ended subscription shows dated charge evidence and requires confirmation before clearing the record', () => {

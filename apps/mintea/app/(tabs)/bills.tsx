@@ -79,6 +79,7 @@ const GROUPS = [
 type BillGroup = (typeof GROUPS)[number]['value'];
 type BillMode = (typeof MODES)[number]['value'];
 type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; nominalDate: string } };
+type SubscriptionVisit = SubscriptionTarget | { scope: string; activeVisit: number };
 type PaymentTarget = { scope: string; billId: string; nominalDate: string };
 type PaymentFeedback = { message: string; target: PaymentTarget; status: 'paid' | 'skipped' };
 type CalendarPayment = {
@@ -165,6 +166,9 @@ export default function Bills() {
   const nativeCancellationReturn = useRef<{ scope: string; target: BillCancellationFocus } | null>(null);
   const savedNotice = useRef<Text>(null);
   const agendaHeading = useRef<Text>(null);
+  const subscriptionsHeading = useRef<Text>(null);
+  const lastCancellationEntry = useRef<SubscriptionVisit | null>(null);
+  const cancelEntryFocus = useRef<(() => void) | null>(null);
   const upcomingHeading = useRef<Text>(null);
   const overdueEstimatesHeading = useRef<Text>(null);
   const changing = useRef(false);
@@ -181,7 +185,7 @@ export default function Bills() {
   const calendarStatusFocus = useRef<CalendarStatusFocus | null>(null);
   const calendarStatusRow = useRef<View>(null);
   const [savedCalendarStatus, setSavedCalendarStatus] = useState<CalendarStatusFocus | null>(null);
-  const [requestedSubscription, setRequestedSubscription] = useState<SubscriptionTarget>();
+  const [requestedSubscription, setRequestedSubscription] = useState<SubscriptionVisit>();
   const [returnSubscription, setReturnSubscription] = useState<SubscriptionTarget | null>(null);
   const [annualReviews, setAnnualReviews] = useState<{ scope: string; keys: ReadonlySet<string> } | null>(null);
   const [priceReviews, setPriceReviews] = useState<{ scope: string; keys: ReadonlySet<string> } | null>(null);
@@ -249,7 +253,9 @@ export default function Bills() {
     },
   }), [cancellationFocus, rootDialog?.kind]);
   const savingsTarget = comparison?.scope === reviewScope ? comparison : undefined;
-  const selectedSubscription = requestedSubscription?.scope === reviewScope ? requestedSubscription : undefined;
+  const subscriptionVisit = requestedSubscription?.scope === reviewScope ? requestedSubscription : undefined;
+  const selectedSubscription = subscriptionVisit && 'id' in subscriptionVisit ? subscriptionVisit : undefined;
+  const activeSubscriptionVisit = subscriptionVisit && 'activeVisit' in subscriptionVisit ? subscriptionVisit.activeVisit : undefined;
   const historyChecked = recurring.historyStatus === 'ready' || recurring.historyStatus === 'partial';
   const completeHistory = recurring.historyStatus === 'ready';
   const review = completeHistory ? recurring.reviewData : undefined;
@@ -341,6 +347,46 @@ export default function Bills() {
     scroll.current?.scrollTo({ y: 0, animated: false });
     if (mode !== 'calendar') setCalendarPayment(null);
   }, [mode]);
+  // A shortcut is a single arrival. Returning from options, refreshing the
+  // list or coming back to this tab must preserve the reader's position.
+  useLayoutEffect(() => {
+    if (!subscriptionVisit || !('activeVisit' in subscriptionVisit) || lastCancellationEntry.current === subscriptionVisit) return;
+    lastCancellationEntry.current = subscriptionVisit;
+    if (!focused || dialog || recurring.isError || mode !== 'subscriptions') return;
+    const doc = Platform.OS === 'web' ? document : null;
+    const origin = doc?.activeElement;
+    const interrupts = ['keydown', 'pointerdown', 'wheel', 'visibilitychange'] as const;
+    let interrupted = false;
+    function cancel() {
+      interrupted = true;
+      for (const event of interrupts) doc?.removeEventListener(event, cancel, true);
+      if (cancelEntryFocus.current === cancel) cancelEntryFocus.current = null;
+    }
+    cancelEntryFocus.current = cancel;
+    for (const event of interrupts) doc?.addEventListener(event, cancel, true);
+    const frame = requestAnimationFrame(() => {
+      const heading = subscriptionsHeading.current;
+      if (interrupted || !heading) { cancel(); return; }
+      if (doc) {
+        cancel();
+        const node = heading as unknown as HTMLElement;
+        if (focusReturnedControl({ opener: node, fallback: () => null, replaceFocus: origin as HTMLElement | null }, doc) === 'focused') {
+          node.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+        }
+        return;
+      }
+      function arrive(y?: number) {
+        if (!interrupted && heading && heading === subscriptionsHeading.current) {
+          if (y !== undefined) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+          AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
+        }
+        cancel();
+      }
+      if (scrollContent.current) heading.measureLayout(scrollContent.current, (_x, y) => arrive(y), () => arrive());
+      else arrive();
+    });
+    return () => { cancelAnimationFrame(frame); cancel(); };
+  }, [subscriptionVisit, focused, dialog, recurring.isError, mode]);
   useEffect(() => {
     if (!focused || mode !== 'upcoming' || !paymentFeedback) return;
     const frame = requestAnimationFrame(() => {
@@ -428,16 +474,20 @@ export default function Bills() {
       setOpened(openBillDialog(null, reviewScope, { id: ++dialogId.current, dialog: { kind: 'assisted-history' } }, 'new'));
     } else if (intent === 'cancel' || intent === 'compare-prices') {
       if (calendarPhase === 'checking') cancelCalendar();
-      setRequestedSubscription(undefined);
       setReturnSubscription(null);
       setCalendarPayment(null);
-      if (intent === 'compare-prices') {
+      if (intent === 'cancel') {
+        setRequestedSubscription((previous) => ({
+          scope: reviewScope,
+          activeVisit: previous?.scope === reviewScope && 'activeVisit' in previous ? previous.activeVisit + 1 : 1,
+        }));
+      } else {
+        setRequestedSubscription(undefined);
         setGroup('tracked');
         setManageSearch(null);
       }
       setMode(intent === 'cancel' ? 'subscriptions' : 'manage');
-      setFeedback(intent === 'cancel' ? 'Open a tracked subscription to check its cancellation options.'
-        : 'Open a tracked bill to look for Compare prices.');
+      setFeedback(intent === 'compare-prices' ? 'Open a tracked bill to look for Compare prices.' : null);
       scroll.current?.scrollTo({ y: 0, animated: false });
     } else if ((intent === 'calendar' || intent === 'past-due' || intent === 'forecast-bill') && today) {
       const exact = billPlanId !== undefined || billNominalDate !== undefined ? { planId: billPlanId, nominalDate: billNominalDate } : undefined;
@@ -869,7 +919,10 @@ export default function Bills() {
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView
         ref={scroll}
-        onTouchStart={Platform.OS === 'web' ? undefined : () => calendarStatusFocus.current?.cancel()}
+        onTouchStart={Platform.OS === 'web' ? undefined : () => {
+          calendarStatusFocus.current?.cancel();
+          cancelEntryFocus.current?.();
+        }}
         className="flex-1 bg-ink-50 dark:bg-ink-950"
         contentContainerClassName="pb-16"
         refreshControl={
@@ -964,8 +1017,10 @@ export default function Bills() {
               ) : null}
 
               {mode === 'subscriptions' && subscriptionAgenda ? (
-                <SubscriptionReview key={`${reviewScope}:${selectedSubscription?.id ?? ''}`}
+                <SubscriptionReview key={`${reviewScope}:${selectedSubscription?.id ?? ''}:${activeSubscriptionVisit ?? ''}`}
                   agenda={subscriptionAgenda} today={data.today} busy={recurring.isSaving}
+                  browseActive={activeSubscriptionVisit !== undefined}
+                  headingRef={subscriptionsHeading}
                   accounts={data.accounts}
                   queue={queue} onRestoreDuplicates={() => setDuplicateReviews(null)}
                   onDismissDuplicate={(key) => {

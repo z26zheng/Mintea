@@ -68,6 +68,21 @@ That fixture had an earlier development version of the category check.
 The test replaced that function in place and retained its grants. The
 fresh installation tested the tracked migrations without that workaround.
 
+### Finding a purchase and leaving the app, December 23
+
+| Action | Observed result |
+|---|---|
+| Use the keyboard | Enter in Search opened the fictional Willow ceramics purchase at −$40.00. “Target” also matched Budget. Arrow Down and Enter opened the transaction search. Neither query appeared in the URL. |
+| Change a search | **Keep current search** retained the original merchant. **Start new search** cleared earlier filters. At 320 × 480, searching for `-$6.25` and choosing **Find exact amount** found one posted expense. |
+| Open a balance | With a search matching no accounts, the Overview balance shortcut cleared the old query and opened the requested currency. Switching between the ordinary tabs preserved a subsequent savings search. |
+| Leave | At 320 × 480, **More → Profile** showed both exit choices. **Sign out** returned to an empty sign-in form. **Exit demo** was visible and returned to the homepage. |
+| Retry an interrupted edit | A component test reproduced the missing **Check update** action after opening a saved search. The corrected view can recover Undo without resending the edit. A new login or access revision invalidates the old controls. |
+| Resize Android Settings | The component test used a 640 × 260 window on an 800-pixel display. The header scrolled with the account controls. A keyboard resize retained the previous layout until dismissal. Confirm the interaction in an Android split-screen window. |
+
+The browser checks used a local provider and fictional households. Export
+tests also rejected a changed balance, account label or selected transaction
+between preview and download. File destinations still need device checks.
+
 ### Category recovery and description replacement, December 23
 
 A loopback API used fictional households and a local sign-in substitute.

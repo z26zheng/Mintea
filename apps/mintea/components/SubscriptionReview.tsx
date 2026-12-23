@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import {
   ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatCompactDate, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths,
@@ -40,10 +40,12 @@ const subdued = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 
 export function SubscriptionReview({
-  agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
-  accounts, queue, onDismissDuplicate, onRestoreDuplicates, savingsScope, savingsReady = false, savingsFocused = false,
+  agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, browseActive, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
+  accounts, queue, onDismissDuplicate, onRestoreDuplicates, savingsScope, savingsReady = false, savingsFocused = false, headingRef,
   onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, ...actions
 }: { agenda: Agenda; today: string; busy: boolean; completeHistory: boolean; initialExpanded?: string;
+  browseActive?: boolean;
+  headingRef?: RefObject<Text | null>;
   estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void };
   initialCharge?: { date: string; nominalDate: string };
   canRestoreAnnual: boolean; onRestoreAnnual: () => void; onReviewAnnual: (bill: VisibleBill, event: BillEvent) => void;
@@ -60,7 +62,7 @@ export function SubscriptionReview({
   const [expanded, setExpanded] = useState<{ id: string } | null>(initialExpanded ? { id: initialExpanded } : null);
   const [filter, setFilter] = useState<SubscriptionFilter | null>(() => initialExpanded
     ? agenda.rows.find(({ bill }) => bill.id === initialExpanded)?.ended ? 'ended' : 'active'
-    : null);
+    : browseActive ? 'active' : null);
   const [confirmAmount, setConfirmAmount] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState<string | null>(null);
   const [planning, setPlanning] = useState(false);
@@ -93,6 +95,10 @@ export function SubscriptionReview({
     ? subscriptionSavingsOptions(agenda, { userId, householdId }, today) : [], [agenda, completeHistory, householdId, today, userId]);
   useEffect(() => { if (!savingsFocused || !userId || !householdId) setPlanning(false); }, [householdId, savingsFocused, userId]);
   const reviewFocus = useInlineFocus<'restore-prices' | 'restore-duplicates' | 'heading' | `schedule:${string}`>();
+  function attachHeading(node: Text | null) {
+    if (headingRef) headingRef.current = node;
+    reviewFocus.target('heading')(node);
+  }
   const savingsDialog = planning && savingsFocused && userId && householdId ? (
     <>
       <DialogFocusReturn fallback={savingsTrigger} />
@@ -112,6 +118,7 @@ export function SubscriptionReview({
   const selectedFilter = filter ?? (showReview ? 'review' : savedFilter);
   const visibleFilter = completeHistory || selectedFilter !== 'review' ? selectedFilter : savedFilter;
   const visible = visibleFilter === 'review' ? agenda.review : visibleFilter === 'ended' ? ended : active;
+  const choosingCancellation = browseActive && visibleFilter === 'active' && visible.some(({ bill }) => canRecordBillCancellation(bill));
   const filters: { value: SubscriptionFilter; label: string }[] = [
     { value: 'review', label: `Review · ${queue.count}` },
     { value: 'active', label: completeHistory ? `Active · ${active.length}` : 'Active' },
@@ -146,23 +153,29 @@ export function SubscriptionReview({
     </Card>
   ) : null;
 
-  if (firstVisit) return (<>
-    {repeats ?? (
+  if (firstVisit) {
+    const empty = (
       <Card className="items-start gap-3 p-4 sm:p-6">
         <IconBadge name="repeat-outline" size={42} />
-        <Text ref={reviewFocus.target('heading')} tabIndex={-1} accessibilityRole="header" aria-level={2}
-          className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+        <Text ref={attachHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+          className="web:scroll-mt-3 text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
           {completeHistory && savingsReady ? 'No subscriptions tracked' : 'Subscriptions'}
         </Text>
         {completeHistory && savingsReady ? <Text className={subdued}>Add a subscription to review renewal dates and scheduled charges.</Text> : null}
         <Button label="Manage existing bills" variant="secondary" onPress={onExplore} />
       </Card>
-    )}
-    {savingsDialog}
-  </>);
+    );
+    return (
+      <>
+        {browseActive ? empty : repeats ?? empty}
+        {browseActive ? repeats : null}
+        {savingsDialog}
+      </>
+    );
+  }
 
-  return (
-    <View className="gap-4">
+  const overview = (
+    <>
       {completeHistory ? (
         <View className="flex-row flex-wrap items-start gap-x-10 gap-y-5 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 sm:p-6">
           <View className="min-w-0 max-w-full grow basis-[274px] gap-1">
@@ -194,10 +207,18 @@ export function SubscriptionReview({
       ) : null}
 
       {repeats}
+    </>
+  );
+
+  return (
+    <View className="gap-4">
+      {browseActive ? null : overview}
       <Card className="overflow-hidden">
         <View className="gap-2 px-4 pb-3 pt-4 sm:px-5">
-          <Text ref={reviewFocus.target('heading')} tabIndex={-1} accessibilityRole="header" aria-level={2}
-            className="text-lg font-semibold text-ink-900 dark:text-ink-50">{completeHistory ? 'Review subscriptions' : 'Saved subscriptions'}</Text>
+          <Text ref={attachHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+            className="web:scroll-mt-3 text-lg font-semibold text-ink-900 dark:text-ink-50">
+            {choosingCancellation ? 'Active subscriptions' : completeHistory ? 'Review subscriptions' : 'Saved subscriptions'}
+          </Text>
           <SegmentedControl options={completeHistory ? filters : filters.filter(({ value }) => value !== 'review')} value={visibleFilter} onChange={(next) => {
             setFilter(next);
             setExpanded(null);
@@ -206,6 +227,9 @@ export function SubscriptionReview({
           }} />
           {visibleFilter === 'review' && visible.length ? (
             <Text className={subdued}>Check changed charges, flagged dates, and annual renewals in the next {ANNUAL_RENEWAL_REVIEW_DAYS} days.</Text>
+          ) : null}
+          {choosingCancellation ? (
+            <Text className={subdued}>Open a subscription for cancellation options.</Text>
           ) : null}
         </View>
         {visibleFilter === 'review' && queue.hidden ? (
@@ -292,6 +316,10 @@ export function SubscriptionReview({
             ? scheduledDate : undefined;
           const due = reasons.includes('flagged');
           const open = expanded?.id === bill.id;
+          const cancellation = open && canRecordBillCancellation(bill) ? (
+            <Button label="Cancellation options" variant={choosingCancellation ? 'secondary' : 'ghost'}
+              disabled={busy} onPress={() => actions.onRecordCancellation(bill)} />
+          ) : null;
           const laterCharges = completeHistory ? bill.possibleChargesAfterCancellation : undefined;
           const latestPayment = completeHistory ? bill.payments[0] : undefined;
           const proposed = priceChange?.payment;
@@ -340,6 +368,7 @@ export function SubscriptionReview({
               </Pressable>
               {open ? (
                 <View className="gap-3 bg-ink-50 px-4 py-4 dark:bg-ink-950 sm:px-5">
+                  {choosingCancellation ? cancellation : null}
                   {next ? <Text className={subdued}>
                     Next scheduled payment {formatFullDate(next.date)}
                     {next.nominalDate !== next.date ? ` · moved from ${formatShortDate(next.nominalDate)}` : ''}
@@ -428,9 +457,7 @@ export function SubscriptionReview({
                           disabled={busy} onPress={() => onShowRenewalDate(bill, next.date)} /> : null}
                         {canOpenBillSavings(bill) ? <Button label="Compare prices" variant="secondary" disabled={busy} onPress={() => actions.onComparePrices(bill)} /> : null}
                         {!effectiveDate ? <Button label="Edit schedule" variant="ghost" disabled={busy} onPress={() => actions.onEdit(bill)} /> : null}
-                        {canRecordBillCancellation(bill) ? (
-                          <Button label="Cancellation options" variant="ghost" disabled={busy} onPress={() => actions.onRecordCancellation(bill)} />
-                        ) : null}
+                        {choosingCancellation ? null : cancellation}
                       </View>
                     </>
                   ) : null}
@@ -453,6 +480,7 @@ export function SubscriptionReview({
           );
         })}
       </Card>
+      {browseActive ? overview : null}
       {savingsDialog}
     </View>
   );

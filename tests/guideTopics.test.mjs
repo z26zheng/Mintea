@@ -29,6 +29,23 @@ test('help finds common tasks, including privacy questions, using only published
   assert.equal(guideResults('privacy', '  '), guides.privacy);
 });
 
+test('everyday help follows current search, account and recovery controls', () => {
+  const help = (query, id) => {
+    const result = guideResults('help', query)[0];
+    assert.equal(result?.id, id, query);
+    return result.paragraphs.join(' ');
+  };
+  assert.match(help('merchant search', 'find-purchase'), /Search transactions.*Start new search.*Keep current search/);
+  assert.match(help('find amount currency', 'find-amount'), /CHF -12.34.*Across currencies.*clears the previous currency filter/);
+  assert.match(help('check update', 'category-update'), /Actions → Categorize.*Check update.*does not send the edit again.*Undo/);
+  assert.match(help('switch account locked', 'session'), /Switch account or Sign out on the lock screen/);
+  assert.match(help('cancel reading receipt', 'receipt-prices'), /Cancel reading.*interrupted.*Read item prices on this device again/);
+  assert.match(help('view accounts chart', 'worth'), /View accounts below the chart/);
+  const subscription = guideTopic('help', 'subscriptions');
+  assert.equal(subscription.command, 'bill-cancellation');
+  assert.match(subscription.paragraphs.join(' '), /under Active.*Cancellation options.*confirm the effective date/);
+});
+
 test('saved receipts can be scanned again without confusing a split with an upload', () => {
   assert.equal(guideResults('help', 'scan saved receipt')[0]?.id, 'receipt-prices');
   const help = guideTopic('help', 'receipt-prices').paragraphs.join(' ');
