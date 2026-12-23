@@ -406,13 +406,16 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
     add: () => clicks.push('add'), weekly: () => clicks.push('week'), review: null,
     queue: () => clicks.push('queue'), issue: null, retry() {}, ...options,
   }));
-  for (const width of [288, 328, 358]) {
+  for (const width of [288, 328, 358, 384]) {
     const html = render(width);
     assert.match(html, /justify-between gap-\[8px\].*>Add<\/button>.*>This week<\/button><\/div><div data-tools="true"/);
     const add = buttons.get('Add transaction');
     const weekly = buttons.get('This week, weekly review');
     assert.ok([add, weekly].every(({ className }) => className.includes('min-h-[44px]')));
     assert.ok(weekly.style.width >= 84, 'reserve 74 points for the label plus padding and border');
+    const text = weekly.children[1].props;
+    assert.equal(text.children, 'This week');
+    assert.equal(text.style?.width, weekly.style.width - 10, 'the text fills the space inside the border and padding');
     assert.ok(add.style.width >= 44);
     assert.equal(Boolean(add.children[0]), width >= 306);
     assert.ok(add.style.width + weekly.style.width + 3 * 44 + 2 * 4 + 4 + 8 <= width);
@@ -424,6 +427,14 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
   buttons.get('2 transactions to review').onPress();
   assert.deepEqual(clicks, ['add', 'week', 'queue']);
 
+  // After switching accounts on Android the review queue may arrive late.
+  // Neither state should leave the label to the native intrinsic measurement.
+  for (const badge of [null, { count: 3, more: false }, null]) {
+    render(384, { review: badge, fontScale: 1.25 });
+    const weekly = buttons.get('This week, weekly review');
+    assert.equal(weekly.style.width, 110);
+    assert.equal(weekly.children[1].props.style?.width, 100);
+  }
   const large = render(328, { fontScale: 1.8 });
   assert.doesNotMatch(large, /justify-between/);
   assert.match(large, />Add transaction<\/button>.*>Weekly review<\/button><\/div><div data-tools="true"/);

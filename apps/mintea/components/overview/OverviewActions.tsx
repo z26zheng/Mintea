@@ -53,7 +53,10 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   // On Android an intrinsic text width rounded down during the transition
   // from two actions to three can wrap "week" below a one-line measurement.
   // Give the label its own space without pushing the icon to the edge.
-  const weeklyLabelWidth = short ? Math.min(Math.ceil(74 * scale), weeklyWidth - (icon ? 32 : 10)) : undefined;
+  // The inline toolbar always has 4px horizontal padding and a 1px border
+  // on both sides. Keep that text width stable while the review count loads.
+  const weeklyLabelWidth = inlineControls ? toolbarWeeklyWidth - 10
+    : short ? Math.min(Math.ceil(74 * scale), weeklyWidth - (icon ? 32 : 10)) : undefined;
   const addLabel = needsAccount ? 'Add manual account' : firstTransaction ? 'Add your first transaction' : 'Add transaction';
   const brief = short || inlineControls;
   const primaryActions = (
@@ -68,7 +71,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
         style={inlineControls ? { width: toolbarWeeklyWidth } : short ? { width: weeklyWidth } : undefined}
         className={`${action} ${target} ${size} gap-1.5 border border-ink-200 bg-white hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${focus}`}>
         {icon ? <Ionicons name="calendar-outline" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
-        <Text style={short && !inlineControls ? { width: weeklyLabelWidth } : undefined}
+        <Text style={weeklyLabelWidth !== undefined ? { width: weeklyLabelWidth } : undefined}
           className={`${label} text-ink-900 dark:text-ink-50`}>{brief ? 'This week' : 'Weekly review'}</Text>
       </Pressable>
     </>
