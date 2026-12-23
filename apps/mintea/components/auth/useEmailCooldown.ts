@@ -8,7 +8,8 @@ function remainingSeconds(deadline: number) {
 
 export function useEmailCooldown(resumeUntil = 0) {
   const deadline = useRef(0);
-  const [localSeconds, setSeconds] = useState(0);
+  // The final tick must change state even when the panel reopens with <1s left.
+  const [localSeconds, setSeconds] = useState(() => remainingSeconds(resumeUntil));
   const seconds = Math.max(localSeconds, remainingSeconds(resumeUntil));
   const running = seconds > 0;
 
