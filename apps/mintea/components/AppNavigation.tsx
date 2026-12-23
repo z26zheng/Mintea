@@ -118,9 +118,11 @@ export function ProfileShortcut({ placement, current, compact = false }: {
           </View>
           <View className={`min-w-0 gap-0.5 ${rail ? 'w-full items-center' : 'flex-1'}`}>
             <Text className={`font-semibold text-ink-900 dark:text-ink-50 ${rail ? 'text-center text-xs' : compactSidebar ? 'text-sm' : 'text-base'}`}>Profile</Text>
-            <Text className={`text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere] ${rail ? 'text-center text-[11px] leading-4' : more ? 'text-sm leading-5' : 'text-xs leading-4'}`}>
-              {compactSidebar ? 'Switch or sign out' : 'Switch account or sign out'}
-            </Text>
+            {!rail ? (
+              <Text className={`text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere] ${more ? 'text-sm leading-5' : 'text-xs leading-4'}`}>
+                {compactSidebar ? 'Switch or sign out' : 'Switch account or sign out'}
+              </Text>
+            ) : null}
           </View>
           {!rail ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
         </Pressable>

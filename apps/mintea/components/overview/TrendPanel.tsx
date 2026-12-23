@@ -295,7 +295,8 @@ export function TrendPanel({
         <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice}</Text>
       ) : null}
       {balanceAction ? (
-        <Pressable ref={balanceAction.trigger} accessibilityRole="button" onPress={balanceAction.open}
+        <Pressable key={balanceAction === todayBalance ? 'today' : 'earlier'} ref={balanceAction.trigger}
+          accessibilityRole="button" onPress={balanceAction.open}
           className={`mx-4 min-h-11 flex-row items-center gap-2 self-start rounded-lg ${compactBalance
             ? 'mb-2 bg-mint-50 px-3 py-2 hover:bg-mint-100 dark:bg-mint-950 dark:hover:bg-mint-900' : 'px-1'} ${focus}`}>
           <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">{balanceAction.label}</Text>

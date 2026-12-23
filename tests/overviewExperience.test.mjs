@@ -740,6 +740,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const breakpoints = loadOverview('../../lib/breakpoints.ts', shared);
   let evidenceAccounts;
   let noBalanceHistory;
+  let mountedBalanceTrigger;
   let hideDetails = false;
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read },
@@ -778,6 +779,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       actions.set('View accounts in selected currency', openAccounts);
       actions.set('All currencies in Accounts', openCombined);
       const balanceAction = emptyHistory ? todayBalance ?? earlierBalances : earlierBalances;
+      if (mountedBalanceTrigger && mountedBalanceTrigger !== balanceAction?.trigger) mountedBalanceTrigger.current = null;
+      mountedBalanceTrigger = balanceAction?.trigger;
       if (balanceAction) {
         attach(balanceAction.trigger, balanceAction.label);
         actions.set(balanceAction.label, balanceAction.open);
@@ -928,7 +931,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   width = 390;
 
   const checking = { ...reads.accounts.data[0], name: 'Willow Checking' };
-  await context.test('a verified blank closing day opens the manual account balance editor', () => {
+  await context.test('the balance editor returns to Overview when adding earlier balances replaces its opener', () => {
     const originalChart = reads.chart;
     const closingDay = { date: '2026-12-21', balanceCoverage: null };
     reads.accounts = successful([checking]);
@@ -937,8 +940,19 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.equal(noBalanceHistory, true);
     actions.get('Update today’s balance')();
     assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'cash', focus: 'balance' } });
-    assert.equal(routeFocus.at(-1).opener, historyPicker.returnFocusRef.current);
+    const returnFocus = routeFocus.at(-1);
+    assert.ok(returnFocus.opener);
+    assert.equal(returnFocus.fallback(), returnFocus.opener);
+    assert.notEqual(returnFocus.opener, historyPicker.returnFocusRef.current);
     assert.equal(historyPicker.visible, false);
+
+    reads.chart = successful([{ ...closingDay, balanceCoverage: { netWorth: { coveredAccounts: 1, recordedAccounts: 1 } } }]);
+    render();
+    assert.ok(actions.has('Add earlier balances to Willow Checking'));
+    returnFocus.fallback().focus();
+    assert.equal(focused.at(-1), 'Overview');
+    historyPicker.returnFocusRef.current?.focus();
+    assert.equal(focused.at(-1), 'Add earlier balances to Willow Checking');
 
     for (const chart of [successful([]), successful([{ ...closingDay, date: '2026-12-20' }]),
       successful([{ ...closingDay, balanceCoverage: undefined }]),
@@ -1307,7 +1321,15 @@ test('no included balances is unavailable while zero is still a recorded amount'
 
 test('Overview shows one amount before and after the first balance date, with ranges to find earlier observations', () => {
   const actions = new Map();
+  const todayTrigger = { current: null };
+  const earlierTrigger = { current: null };
+  const actionKeys = new Map();
+  const jsxRuntime = createRequire(import.meta.url)('react/jsx-runtime');
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    'react/jsx-runtime': { ...jsxRuntime, jsxs(type, props, key) {
+      if (props.ref === todayTrigger || props.ref === earlierTrigger) actionKeys.set(props.ref, key);
+      return jsxRuntime.jsxs(type, props, key);
+    } },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
       Pressable: ({ accessibilityLabel, children, onPress }) => {
         if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
@@ -1330,8 +1352,8 @@ test('Overview shows one amount before and after the first balance date, with ra
     data: [{ date: '2026-12-21', netCents: null, cashFlowCents: -1000, balanceCoverage: null }],
     preset: '6M', currency: 'USD', currencies: ['USD'], openAccounts() {}, onPreset: (range) => { selectedRange = range; },
     summary: { netCents: 432198, assetsCents: 432198, liabilitiesCents: 0 },
-    todayBalance: { label: 'Update today’s balance', trigger: null, open: () => { opens++; } },
-    earlierBalances: { label: 'Add earlier balances', trigger: null, open: () => { earlier++; } },
+    todayBalance: { label: 'Update today’s balance', trigger: todayTrigger, open: () => { opens++; } },
+    earlierBalances: { label: 'Add earlier balances', trigger: earlierTrigger, open: () => { earlier++; } },
   };
   const render = (overrides = {}) => renderToStaticMarkup(createElement(TrendPanel, { ...props, noBalanceHistory: true, ...overrides }));
   const firstBalance = render();
@@ -1354,6 +1376,9 @@ test('Overview shows one amount before and after the first balance date, with ra
   assert.match(withHistory, /Up to five years of history.*Recorded December 21, 2026.*\$4,321\.98.*A second balance date starts the trend.*Add earlier balances.*View accounts/);
   assert.equal(withHistory.match(/\$4,321\.98/g).length, 1);
   assert.doesNotMatch(withHistory, /Update today’s balance|Current total|Latest assets|data-chart/);
+  assert.ok(actionKeys.get(todayTrigger));
+  assert.ok(actionKeys.get(earlierTrigger));
+  assert.notEqual(actionKeys.get(todayTrigger), actionKeys.get(earlierTrigger));
   actions.get('Up to five years of history')();
   actions.get('Add earlier balances')();
   assert.equal(selectedRange, 'ALL');

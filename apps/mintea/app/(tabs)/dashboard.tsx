@@ -126,6 +126,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const focused = useIsFocused();
   const open = useRouteModal();
   const importTrigger = useRef<View>(null);
+  const todayBalanceTrigger = useRef<View>(null);
   const historyTrigger = useRef<View>(null);
   const overviewHeading = useRef<Text>(null);
   const activityHeading = useRef<Text>(null);
@@ -315,9 +316,9 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const onlyHistoryAccount = historyAccounts.length === 1 ? historyAccounts[0] : undefined;
   const todayBalance = noBalanceHistory && focused && onlyHistoryAccount && canConfirmManualAccountBalance(onlyHistoryAccount, profile.id) ? {
     label: 'Update today’s balance',
-    trigger: historyTrigger,
+    trigger: todayBalanceTrigger,
     open: () => open({ pathname: '/account/[id]', params: { id: onlyHistoryAccount.id, focus: 'balance' } },
-      historyTrigger.current, () => historyTrigger.current ?? overviewHeading.current),
+      todayBalanceTrigger.current, () => todayBalanceTrigger.current ?? overviewHeading.current),
   } : undefined;
   const earlierBalances = historyAccounts.length ? {
     label: onlyHistoryAccount ? `Add earlier balances to ${accountChoiceLabel(onlyHistoryAccount, historyQualifiers)}` : 'Add earlier balances',

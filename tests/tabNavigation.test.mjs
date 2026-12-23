@@ -188,7 +188,11 @@ test('Profile links to the signed-in identity panel and names both actions in th
     assert.equal(button.accessibilityRole, 'link');
     assert.equal(button.accessibilityLabel, 'Profile. Switch account or sign out.');
     assert.equal(button.onPress, undefined);
-    assert.match(JSON.stringify(button.children), /"children":"Profile".*"children":"Switch account or sign out"/);
+    const [icon, copy] = button.children;
+    assert.equal(icon.props.children.props.name, 'person-outline');
+    assert.equal(copy.props.children[0].props.children, 'Profile');
+    if (placement === 'rail') assert.equal(copy.props.children[1], null);
+    else assert.equal(copy.props.children[1].props.children, 'Switch account or sign out');
     assert.equal(keyboardNavigation(os).profile(placement), null);
   }
   assert.equal(keyboardNavigation('ios', true, { session }).render().props.children.length, appDestinations.phone.length);
