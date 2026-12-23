@@ -1,5 +1,6 @@
 import { unwrap, type MinteaClient } from './client';
 import type { IsoDate } from '../domain/dates';
+import type { AccountVisibility } from '../types/database';
 
 export type ManualCaptureKind = 'expense' | 'income' | 'transfer';
 
@@ -8,7 +9,9 @@ export type ManualCaptureInput = {
   requestId: string;
   kind: ManualCaptureKind;
   accountId: string;
+  accountVisibility: AccountVisibility;
   destinationAccountId?: string;
+  destinationVisibility?: AccountVisibility;
   currency: string;
   date: IsoDate;
   amountCents: number;
@@ -25,6 +28,7 @@ export async function captureManualTransaction(client: MinteaClient, input: Manu
     p_request_id: input.requestId,
     p_kind: input.kind,
     p_account_id: input.accountId,
+    p_expected_account_visibility: input.accountVisibility,
     p_currency: input.currency,
     p_date: input.date,
     p_amount_cents: input.amountCents,
@@ -33,6 +37,7 @@ export async function captureManualTransaction(client: MinteaClient, input: Manu
     p_category_id: input.categoryId,
     p_tag_ids: input.tagIds,
     p_transfer_account_id: input.destinationAccountId,
+    p_expected_transfer_visibility: input.destinationVisibility,
   }).single());
 }
 

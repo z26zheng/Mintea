@@ -443,7 +443,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   function changeColumns(mapping: ColumnMapping) {
     const roles = Object.keys({ ...columns, ...mapping }) as Array<keyof ColumnMapping>;
-    if (activeRequest.current || roles.every((role) => columns[role] === mapping[role])) return;
+    const changed = roles.filter((role) => columns[role] !== mapping[role]);
+    if (activeRequest.current || !changed.length) return;
     if (mapping.sourceAccount !== columns.sourceAccount) {
       setSourceValue(undefined);
       setConfirmedSingleAccount(false);
@@ -453,7 +454,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       setMappings((current) => new Map([...current].map(([key, { destination }]) => [key, { destination }])));
     }
     setColumns(mapping);
-    setFormats(new Map());
+    if (changed.some((role) => role !== 'description' && role !== 'originalDescription')) setFormats(new Map());
     resetPreview();
   }
 

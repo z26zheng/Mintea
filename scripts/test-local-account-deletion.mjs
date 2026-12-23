@@ -98,6 +98,7 @@ async function runDeletion({ service, client, readers }, signal) {
   assert.deepEqual(await visibleAccounts(client(readers.outsider)), []);
   const insertPurchase = (who, accountId, description) => who.rpc('capture_manual_transaction', {
     p_household_id: home, p_request_id: randomUUID(), p_kind: 'expense', p_account_id: accountId,
+    p_expected_account_visibility: 'family',
     p_currency: 'USD', p_description: description, p_date: '2026-01-03', p_amount_cents: 1200,
   }).single().then(data);
   const { transaction_id: retainedPurchase } = await insertPurchase(owner, kept.id, 'Survivor purchase');

@@ -67,6 +67,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
   let focused = true;
   let closed = 0;
   let sessionScope = {};
+  let transactionId = 'fixture';
   let index;
   let effects;
   const listeners = new Set();
@@ -154,12 +155,14 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },
   };
-  const TransactionReceipt = loadComponent('TransactionReceipt', modules);
+  const renderReceipt = loadComponent('TransactionReceipt', modules);
+  const TransactionReceipt = (props) => renderReceipt({ ...props, transactionId });
 
   return {
     mutations, calls, requests, refreshes, chosen, access,
     get closed() { return closed; },
     replaceSession() { sessionScope = {}; },
+    replaceTransaction() { transactionId = 'other-transaction'; },
     changeAccess(patch) { Object.assign(access, patch); accessListeners.forEach((listener) => listener()); },
     connect() { online = true; Object.assign(query, { isPending: false, isPaused: false, isSuccess: true, data: items }); },
     disconnect() { online = false; },
@@ -259,6 +262,34 @@ test('camera settings are explicit, available only after permanent denial, and n
   view.render();
   settings.onPress();
   assert.equal(events.filter((event) => event === 'settings').length, 1);
+});
+
+test('a camera request waits while the same receipt scene is covered and cancels after a session or transaction change', async () => {
+  for (const replace of ['replaceSession', 'replaceTransaction']) {
+    const result = Promise.withResolvers();
+    let cameraState;
+    const view = gallery({ initiallyAdding: true, chooseFile: (_source, state) => {
+      cameraState = state;
+      return result.promise;
+    } });
+    view.connect();
+    view.render()('Button', 'Take a photo').onPress();
+    assert.equal(cameraState(), 'ready');
+    view.changeAccess({ status: 'checking' });
+    view.suspend();
+    assert.equal(cameraState(), 'waiting');
+    view.changeAccess({ status: 'ready' });
+    assert.equal(cameraState(), 'waiting');
+    view.render();
+    assert.equal(cameraState(), 'ready');
+
+    view[replace]();
+    view.render();
+    assert.equal(cameraState(), 'canceled');
+    result.resolve(view.chosen);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(view.render()('Button', 'Save receipt'), undefined);
+  }
 });
 
 test('receipt actions identify each item even with two identical descriptions and unfinished removal', () => {

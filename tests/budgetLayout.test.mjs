@@ -21,6 +21,7 @@ import { decimalFormAmount, formKeyboardDismissMode } from '../apps/mintea/lib/f
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
+import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import { budgetFundingLabel } from '../apps/mintea/components/budget/budgetFundingLabel.ts';
 import * as budgetCopyReview from '../apps/mintea/components/budget/budgetCopyReview.ts';
 import { compareCompletedPayoffs } from '../apps/mintea/components/planning/debtComparison.ts';
@@ -1095,6 +1096,50 @@ test('Budget history replays the requested browser Back only after discard and r
   assert.equal(closed, 1);
   assert.equal(attempt, undefined);
   assert.equal(browser.listeners.size, 0);
+});
+
+test('Budget history blocks Back and Forward during saves and removals without opening discard', () => {
+  for (const dirty of [true, false]) {
+    const reload = draftReloadBrowser();
+    const history = new EventTarget();
+    const browser = {
+      ...reload, location: { pathname: '/budget' }, history: { go: () => assert.fail('pending navigation replay') },
+      navigation: Object.assign(new EventTarget(), { currentEntry: { index: 4 } }),
+      addEventListener(name, callback) {
+        if (name === 'popstate') history.addEventListener(name, callback);
+        else reload.addEventListener(name, callback);
+      },
+      removeEventListener(name, callback) {
+        if (name === 'popstate') history.removeEventListener(name, callback);
+        else reload.removeEventListener(name, callback);
+      },
+    };
+    const traverse = (index) => browser.navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
+      navigationType: 'traverse', destination: { index, sameDocument: true },
+    }));
+    const sessionScope = {};
+    const authTask = { isUser: (reader) => reader === 'owner', getEpoch: () => 0 };
+    const view = budgetView('BudgetLimitDialog', {
+      './auth': { useAuth: () => ({ authTask, queryViewer: 'owner', sessionScope, mfaStatus: 'ready' }) },
+      '../../lib/transactionEditorExit': { ...exitHistory, editorBrowserEntry: () => exitHistory.editorBrowserEntry(browser) },
+    }, undefined, budgetComponents, browser);
+    const props = { title: 'Budget limit', dirty, close: () => assert.fail('dialog closed'), children: () => 'Budget editor' };
+    view.render(props);
+    const saving = { ...props, busy: true };
+    view.render(saving);
+    assert.equal(traverse(3), false);
+    assert.equal(traverse(5), false);
+    assert.equal(browser.warnsOnReload(), true);
+    assert.equal(view.render(saving), 'Budget editor');
+    assert.equal(view.getDialog().title, 'Budget limit');
+
+    const failed = { ...props, children: () => 'Could not update the budget limit' };
+    assert.match(view.render(failed), /Could not update the budget limit/);
+    assert.equal(traverse(3), !dirty);
+    if (dirty) assert.match(view.render(failed), /Keep editing/);
+    view.unmount();
+    assert.equal(traverse(5), true);
+  }
 });
 
 test('monthly cap recovery preserves the draft when reloading fails and uses a newly read revision when it succeeds', async () => {
