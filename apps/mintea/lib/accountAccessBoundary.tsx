@@ -29,7 +29,7 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
   children: ReactNode;
   makeQueryClient: () => QueryClient;
 }) {
-  const { client, queryViewer, mfaStatus } = useAuth();
+  const { client, queryViewer, mfaStatus, sessionScope } = useAuth();
   const managed = Boolean(queryViewer && mfaStatus === 'ready');
   const monitor = useMemo(() => createAccountAccessMonitor({
     initialCache: makeQueryClient(),
@@ -118,7 +118,7 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
   return (
     <AccountAccessContext.Provider value={access}>
       <QueryClientProvider client={state.cache}>
-        <RouteFocusProvider scope={monitor} revision={state.revision} ready={managed && state.status === 'ready'}>
+        <RouteFocusProvider scope={monitor} sessionScope={sessionScope} revision={state.revision} ready={managed && state.status === 'ready'}>
           {children}
         </RouteFocusProvider>
       </QueryClientProvider>
