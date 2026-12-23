@@ -626,6 +626,19 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // and still deliver its notification after the local session is retired.
       if (next && boundary.wasRetired(next)) return;
       const previous = boundary.snapshot();
+      if (next && event !== 'PASSWORD_RECOVERY' && Platform.OS === 'web') {
+        // A running tab can receive SIGNED_IN for another tab's reset
+        // before the storage listener runs. Guard it before publication.
+        const stored = 'readSessionSnapshot' in sessionStorage
+          ? sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY) : null;
+        if (!stored || storedAccessToken(stored.session) !== next.access_token) return;
+        const id = localSessionId(next);
+        if (readRecoveryRecord(stored.recovery, next.user.id, id, Date.now())) {
+          const sameReset = previous.recovering && previous.session?.user.id === next.user.id &&
+            localSessionId(previous.session) === id;
+          event = sameReset ? 'TOKEN_REFRESHED' : 'PASSWORD_RECOVERY';
+        }
+      }
       if (previous.session) {
         const previousId = localSessionId(previous.session);
         const nextId = next && localSessionId(next);
@@ -961,7 +974,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             receiveSession.current?.('SIGNED_IN', linked);
             return result;
           });
-          webExchange.current = isOAuth ? exchange.catch(() => null) : exchange;
+          // A failed verifier or recovery-marker write invalidates the link.
+          // Keep bootstrapping the session that was already on this device.
+          webExchange.current = exchange.catch(() => null);
         }
         const exchanged = await webExchange.current;
         if (!active) return;
