@@ -37,11 +37,18 @@ function notificationSettingsButtons(push) {
   return renderNotificationSettings(push).filter((child) => child?.type === 'Button').map(({ props }) => props);
 }
 
+const enrollmentSource = new URL('../apps/mintea/lib/pushEnrollment.native.ts', import.meta.url);
+const enrollmentCode = ts.transpileModule(readFileSync(enrollmentSource, 'utf8'), {
+  fileName: enrollmentSource.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText;
+
+function loadEnrollmentAdapter(modules) {
+  const exports = {};
+  new Function('require', 'exports', 'process', enrollmentCode)((id) => modules[id], exports, { env: {} });
+  return exports;
+}
+
 test('native notification preflight recognizes Android app and channel settings without prompting', async () => {
-  const file = new URL('../apps/mintea/lib/pushEnrollment.native.ts', import.meta.url);
-  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
-    fileName: file.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
-  });
   const platform = { OS: 'android' };
   let permission = { status: 'denied', granted: true, canAskAgain: true };
   let channel = null;
@@ -60,8 +67,7 @@ test('native notification preflight recognizes Android app and channel settings 
     },
     './nativePushState': nativePushState,
   };
-  const adapter = {};
-  new Function('require', 'exports', 'process', outputText)((id) => modules[id], adapter, { env: {} });
+  const adapter = loadEnrollmentAdapter(modules);
   assert.equal(await adapter.nativePushPermissionStatus(), 'blocked');
   permission = { status: 'denied', granted: false, canAskAgain: true };
   assert.equal(await adapter.nativePushPermissionStatus(), 'requestable');
@@ -74,6 +80,57 @@ test('native notification preflight recognizes Android app and channel settings 
   assert.equal(await adapter.nativePushPermissionStatus(), 'blocked');
   permission = { status: 'granted', ios: { status: 2 }, granted: true, canAskAgain: true };
   assert.equal(await adapter.nativePushPermissionStatus(), 'allowed');
+});
+
+test('confirmed native sign-out dismisses delivered alerts before slow remote removal', async () => {
+  for (const OS of ['ios', 'android']) {
+    const removal = Promise.withResolvers();
+    const dismissed = Promise.withResolvers();
+    const calls = [];
+    let delivered = ['previous alert'];
+    let response = 'previous response';
+    const adapter = loadEnrollmentAdapter({
+      'expo-constants': { default: {}, ExecutionEnvironment: { StoreClient: 'store' } },
+      'expo-crypto': {}, 'expo-secure-store': {}, 'react-native': { Platform: { OS } },
+      'expo-notifications': {
+        clearLastNotificationResponse() { calls.push('clear response'); response = null; },
+        dismissAllNotificationsAsync() { calls.push('dismiss'); delivered = []; return dismissed.promise; },
+      },
+      './nativePushState': { createPushEnrollment: () => ({
+        revoke() { calls.push('revoke'); return removal.promise; },
+      }) },
+    });
+    const signingOut = adapter.revokeNativePushForSignOut();
+    assert.deepEqual(calls, ['clear response', 'dismiss', 'revoke']);
+    assert.deepEqual(delivered, []);
+    assert.equal(response, null);
+
+    delivered.push('new alert');
+    response = 'new response';
+    removal.resolve(true);
+    await signingOut;
+    dismissed.resolve();
+    assert.deepEqual(delivered, ['new alert']);
+    assert.equal(response, 'new response');
+    assert.deepEqual(calls, ['clear response', 'dismiss', 'revoke']);
+  }
+});
+
+test('native sign-out still attempts remote removal after local notification failures', async () => {
+  const calls = [];
+  const adapter = loadEnrollmentAdapter({
+    'expo-constants': { default: {}, ExecutionEnvironment: { StoreClient: 'store' } },
+    'expo-crypto': {}, 'expo-secure-store': {}, 'react-native': { Platform: { OS: 'ios' } },
+    'expo-notifications': {
+      clearLastNotificationResponse() { calls.push('clear response'); throw new Error('Unavailable'); },
+      async dismissAllNotificationsAsync() { calls.push('dismiss'); throw new Error('Unavailable'); },
+    },
+    './nativePushState': { createPushEnrollment: () => ({
+      async revoke() { calls.push('revoke'); return false; },
+    }) },
+  });
+  await adapter.revokeNativePushForSignOut();
+  assert.deepEqual(calls, ['clear response', 'dismiss', 'revoke']);
 });
 
 function loadProvider(t, { connection = { online: true }, signedOut = false, pushEnrollment, enrolled = true,

@@ -129,8 +129,11 @@ export const pushEnrollment = createPushEnrollment({
 });
 
 export async function revokeNativePushForSignOut() {
+  // Clear this device at local exit. A delayed revocation must not clear
+  // notifications that arrive after another account signs in.
+  try { Notifications.clearLastNotificationResponse(); } catch { /* Native module unavailable. */ }
+  try {
+    void Notifications.dismissAllNotificationsAsync().catch(() => {});
+  } catch { /* Native module unavailable. */ }
   await pushEnrollment.revoke();
-  if (pushProjectId) {
-    try { Notifications.clearLastNotificationResponse(); } catch { /* Native module unavailable. */ }
-  }
 }
