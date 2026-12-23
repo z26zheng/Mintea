@@ -101,6 +101,11 @@ function setup(platform = 'web') {
         } };
       },
     },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({
+      request: (key) => { screen.requestedFocus = key; },
+      target: (key) => () => { if (screen.requestedFocus === key) screen.resultFocus = key; },
+      cancel: () => { screen.requestedFocus = null; },
+    }) },
     '../../lib/authFlow': { validateAuthEmail },
     '../../lib/auth': { AuthActionError, useAuth: () => ({ session, sessionScope, authTask, client: {}, mfaStatus: 'ready', requestPasswordReset: async (email) => {
       events.push(email);
@@ -323,18 +328,24 @@ test('signing out other devices takes an explicit confirmation and explains the 
   ui.press('Confirm sign-out');
   review();
   assert.equal(ui.buttons.get('Confirm sign-out').loading, true);
+  assert.equal(ui.buttons.get('Confirm sign-out').ref, undefined);
   assert.equal(ui.buttons.get('Cancel').disabled, true);
   assert.deepEqual(ui.events, ['other sessions']);
   deferred.resolve();
   await ui.settled();
   assert.match(review(), /Couldn’t confirm that other devices signed out/);
   assert.doesNotMatch(review(), /Private provider response/);
+  ui.buttons.get('Confirm sign-out').ref({});
+  assert.equal(ui.screen.resultFocus, 'result');
+  ui.screen.resultFocus = null;
 
   ui.screen.failOtherSessions = false;
   ui.press('Confirm sign-out');
   await ui.settled();
   assert.match(review(), /Other devices will need to sign in again/);
   assert.equal(ui.buttons.has('Confirm sign-out'), false);
+  ui.buttons.get('Done').ref({});
+  assert.equal(ui.screen.resultFocus, 'result');
   assert.deepEqual(ui.events, ['other sessions', 'other sessions']);
   assert.equal(ui.authTask.isUser('reader'), true);
 
@@ -344,6 +355,24 @@ test('signing out other devices takes an explicit confirmation and explains the 
   assert.doesNotMatch(review(), /Other devices will need to sign in again/);
   assert.equal(ui.buttons.has('Confirm sign-out'), true);
   assert.deepEqual(ui.events, ['other sessions', 'other sessions']);
+});
+
+test('a late other-device sign-out result cannot take focus on a different screen', async () => {
+  const ui = setup();
+  const deferred = Promise.withResolvers();
+  ui.screen.otherSessionsWait = deferred.promise;
+  const review = () => ui.render({ access: true, topic: 'other-sessions' });
+  review();
+  ui.press('Confirm sign-out');
+  assert.equal(ui.screen.requestedFocus, 'result');
+  ui.screen.focused = false;
+  review();
+  assert.equal(ui.screen.requestedFocus, null);
+  deferred.resolve();
+  await ui.settled();
+  ui.screen.focused = true;
+  assert.doesNotMatch(review(), /Other devices will need to sign in again/);
+  assert.equal(ui.buttons.has('Confirm sign-out'), true);
 });
 
 test('Access can sign out during a pending password reset without sending another email', async () => {

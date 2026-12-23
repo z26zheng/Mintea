@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useMutation } from '@tanstack/react-query';
+import { useIsFocused } from 'expo-router';
 
 import { AuthActionError, useAuth } from '../../lib/auth';
+import { useInlineFocus } from '../../lib/useInlineFocus';
 import { Button, Card, ErrorNotice } from '../ui';
 import { SettingsDisclosure, type SettingsPanelProps } from './SettingsLinks';
 import { settingsTopics } from './settingsCatalog';
@@ -14,6 +16,8 @@ const body = 'text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wra
 export function OtherSessionsSettings({ topic, onTopic, targetRef, disabled }: SettingsPanelProps & { disabled: boolean }) {
   const { session, sessionScope, mfaStatus, signOutOtherSessions } = useAuth();
   const [reviewedScope, setReviewedScope] = useState<object | null>(null);
+  const focused = useIsFocused();
+  const focus = useInlineFocus<'result'>();
   const submitting = useRef(false);
   const exit = useMutation({
     mutationKey: ['auth', topicKey],
@@ -26,15 +30,19 @@ export function OtherSessionsSettings({ topic, onTopic, targetRef, disabled }: S
   // The disclosure can close through its heading or when another topic opens.
   // A past confirmation says nothing about sessions created since then.
   useEffect(() => {
-    if (!expanded) setReviewedScope(null);
-  }, [expanded]);
+    if (!expanded || !focused || reviewedScope !== sessionScope) {
+      focus.cancel();
+      setReviewedScope(null);
+    }
+  }, [expanded, focused, reviewedScope, sessionScope]);
   const complete = reviewedScope === sessionScope && exit.isSuccess;
   const error = reviewedScope === sessionScope && exit.isError ? exit.error : null;
   const unavailable = disabled || !session || mfaStatus !== 'ready';
 
   function confirm() {
-    if (unavailable || !expanded || submitting.current || complete) return;
+    if (unavailable || !focused || !expanded || submitting.current || complete) return;
     submitting.current = true;
+    focus.request('result');
     setReviewedScope(sessionScope);
     exit.mutate();
   }
@@ -51,13 +59,15 @@ export function OtherSessionsSettings({ topic, onTopic, targetRef, disabled }: S
               : 'Couldn’t confirm that other devices signed out. Try again.'} /> : null}
             {complete ? <Text className={body} accessibilityLiveRegion="polite" aria-live="polite">Other devices will need to sign in again.</Text> : null}
             <View className="flex-row flex-wrap justify-end gap-2">
-              <Button label={complete ? 'Done' : 'Cancel'} variant="ghost" disabled={exit.isPending} onPress={() => {
+              <Button ref={complete && focused ? focus.target('result') : undefined}
+                label={complete ? 'Done' : 'Cancel'} variant="ghost" disabled={exit.isPending} onPress={() => {
                 if (submitting.current) return;
                 exit.reset();
                 setReviewedScope(null);
                 close();
               }} />
-              {!complete ? <Button label="Confirm sign-out" accessibilityLabel="Confirm sign-out on other devices"
+              {!complete ? <Button ref={error && focused ? focus.target('result') : undefined}
+                label="Confirm sign-out" accessibilityLabel="Confirm sign-out on other devices"
                 disabled={unavailable} loading={exit.isPending} onPress={confirm} /> : null}
             </View>
           </>
