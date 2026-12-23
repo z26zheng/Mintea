@@ -31,7 +31,7 @@ function load(name, modules, browser, extra = '', timers = { setTimeout, clearTi
   return exports;
 }
 
-function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, categoryGroups = [] } = {}) {
+function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, categoryGroups = [], bottomInset = 42 } = {}) {
   const slots = [];
   const commands = [];
   const hardware = new Set();
@@ -151,7 +151,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   }, browser, '', timers);
   const { default: NewTransactionRoute, NewTransaction } = load('app/transaction/new.tsx', {
     ...common,
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ left: 20, right: 10, bottom: 42 }) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ left: 20, right: 10, bottom: bottomInset }) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
@@ -917,6 +917,24 @@ function fillRecording(screen) {
   get('Field', 'Description').onChangeText('Coffee');
   return screen.render();
 }
+
+test('Android focus scrolling uses a viewport above system navigation for the inputs and receipt action', () => {
+  for (const bottomInset of [48, 24, 0]) {
+    const screen = draftScreen('android', { link: 'checking', width: 320, fontScale: 1.5, bottomInset });
+    const get = fillRecording(screen);
+    assert.deepEqual(get('View').style, { paddingLeft: 20, paddingRight: 10, paddingBottom: bottomInset });
+    const scroll = get('ScrollView');
+    assert.equal(scroll.contentContainerStyle, undefined);
+    assert.equal(scroll.keyboardShouldPersistTaps, 'handled');
+    assert.notEqual(scroll.scrollsChildToFocus, false);
+    assert.equal(get('Field', 'Amount (USD)').editable, true);
+    assert.equal(get('Field', 'Description').editable, true);
+    assert.equal(get('Header').disabled, false);
+    const receipt = get('Button', 'Record and add receipt');
+    assert.equal(receipt.disabled, false);
+    assert.match(receipt.className, /focus-visible:ring-inset/);
+  }
+});
 
 test('ordinary entry explains exceptional reporting effects and records the selected category unchanged', () => {
   for (const [kind, type, message] of [

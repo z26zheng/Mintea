@@ -133,6 +133,7 @@ function NewTransaction() {
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const native = Platform.OS !== 'web';
+  const android = Platform.OS === 'android';
   const readableWidth = (width - insets.left - insets.right) / Math.max(1, fontScale);
   const wideForm = readableWidth >= BREAKPOINTS.lg;
   const modeColumns = readableWidth < 230 ? 1 : readableWidth < 380 ? 2 : undefined;
@@ -507,7 +508,7 @@ function NewTransaction() {
       {exit.confirmation}
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
-        contentContainerStyle={native ? { paddingBottom: Math.max(56, insets.bottom + 24) } : undefined}
+        contentContainerStyle={native && !android ? { paddingBottom: Math.max(56, insets.bottom + 24) } : undefined}
         contentContainerClassName="gap-4 px-4 py-5 pb-14 sm:px-6">
         {errorNotice}
         {!busy && !pendingRequest.current ? earlierRecordingNotice : null}
@@ -662,6 +663,7 @@ function NewTransaction() {
           <View className={wideForm ? 'min-w-0 flex-1 gap-3' : 'gap-3'}>
             {!isRefund || wideForm ? preview : null}
             {receiptEligible ? <Button label="Record and add receipt" variant="secondary"
+              className={android ? 'focus-visible:ring-inset' : undefined}
               onPress={() => submit(true)} disabled={recordDisabled || busy} /> : null}
           </View>
         </View>
@@ -700,9 +702,13 @@ function NewTransaction() {
     </>
   );
 
+  // Android reveals focused controls within the viewport. Reserve the navigation inset outside it.
   return (
     <Screen maxWidth="5xl">
-      <View className="flex-1" style={native ? { paddingLeft: insets.left, paddingRight: insets.right } : undefined}>
+      <View className="flex-1" style={native ? {
+        paddingLeft: insets.left, paddingRight: insets.right,
+        ...(android ? { paddingBottom: insets.bottom } : {}),
+      } : undefined}>
         {form}
       </View>
     </Screen>
