@@ -56,6 +56,28 @@ test('successful saves send only a constant, with no inputs, keys, or results', 
   assert.deepEqual(sent, ['refresh', 'refresh']);
 });
 
+test('an unconfirmed opted-in write nudges another tab to read again without sending error or purchase details', async (t) => {
+  const sender = await setup(t);
+  const receiver = await setup(t);
+  const ledger = ['transactions'];
+  receiver.cache.setQueryData(ledger, ['before']);
+  sender.channel.postMessage = (hint) => {
+    sender.sent.push(hint);
+    receiver.receive(hint);
+  };
+  const write = (meta) => sender.cache.getMutationCache().build(sender.cache, {
+    meta, mutationKey: ['bank', 'private'], mutationFn: async () => { throw new Error('Private purchase'); },
+  }).execute({ cents: -1925 });
+  await assert.rejects(write({ refreshOnError: true, shareChanges: false }));
+  await assert.rejects(write({}));
+  assert.deepEqual(sender.sent, []);
+  await assert.rejects(write({ refreshOnError: true }));
+  assert.deepEqual(sender.sent, ['refresh']);
+  await wait(15);
+  assert.equal(receiver.cache.getQueryState(ledger).isInvalidated, true);
+  assert.deepEqual(receiver.sent, []);
+});
+
 test('a confirmed first account reaches another tab before the saving tab replaces its cache', async (t) => {
   const sender = await setup(t);
   const receiver = await setup(t);

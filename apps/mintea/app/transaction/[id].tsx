@@ -9,11 +9,11 @@ import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountsQuery, applyReviewedTransactionAction, BUDGET_CURRENCY, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
-  fetchManualTransactionMoveTargets, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
+  fetchManualTransactionMoveTargets, fetchPlaidRestorePreview, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
   inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
-  moveManualTransaction, parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, sameTransactionEditorSnapshot, sameTransactionTags,
+  moveManualTransaction, parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, restorePlaidField, sameTransactionEditorSnapshot, sameTransactionTags,
   saveTransactionEdit, tagsQuery, transactionQuery, transferCandidatesQuery, undoManualTransactionRemoval,
-  type ReviewedManualTransactionMove, type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
+  type PlaidRestoreField, type PlaidRestorePreview, type ReviewedManualTransactionMove, type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -22,6 +22,7 @@ import { receiptTextReader } from '../../lib/receiptScan';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
 import { Button, Card, Divider, ErrorNotice, Field, Loading, ModalHeader, Screen, SegmentedControl, SettingRow } from '../../components/ui';
+import { BankRestoreSummary } from '../../components/BankRestoreSummary';
 import { BillDateInput } from '../../components/BillDateInput';
 import { RequireAuth } from '../../components/RequireAuth';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
@@ -56,7 +57,7 @@ type EditorSection = 'details' | 'actions';
 const SECTIONS: { value: EditorSection; label: string }[] = [
   { value: 'details', label: 'Details' }, { value: 'actions', label: 'Actions' },
 ];
-type EditorDialog = 'receipt' | 'discard' | 'reload' | 'remove' | 'move' | 'unlink' | 'unlink-match';
+type EditorDialog = 'bank' | 'receipt' | 'discard' | 'reload' | 'remove' | 'move' | 'unlink' | 'unlink-match';
 const DIRECTIONS: { value: Direction; label: string }[] = [
   { value: 'out', label: 'Money out' }, { value: 'in', label: 'Money in / refund' },
 ];
@@ -65,6 +66,9 @@ type Draft = {
   description: string; date: string; amount: string; direction: Direction; notes: string;
   categoryId: string | null; categorySuggestionCount: number | null; refund: boolean; merchantId: string | null; merchantName: string;
   tags: string[]; hidden: boolean; needsReview: boolean; automation: boolean; updateRule: boolean;
+};
+type BankRequest = {
+  field: PlaidRestoreField; baseline: Baseline; accountRevision: string; reader: object; attempt: string;
 };
 type EditorForm = { baseline: Baseline; draft: Draft };
 type SaveRequest = { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
@@ -171,7 +175,7 @@ function EditorChoice({ label, value, onPress, disabled, buttonRef, children }: 
 }
 
 function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
-  const { client, session } = useAuth();
+  const { client, session, sessionScope } = useAuth();
   const dismiss = useDismiss('/(tabs)/transactions');
   const router = useRouter();
   const openModal = useRouteModal();
@@ -195,6 +199,9 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const categoryTrigger = useRef<View>(null);
   const refundTrigger = useRef<View>(null);
   const originalReceiptsTrigger = useRef<View>(null);
+  const bankReturnTarget = useRef<Text>(null);
+  const bankAmountTrigger = useRef<View>(null);
+  const bankDateTrigger = useRef<View>(null);
   const wrongChargeHelpTrigger = useRef<View>(null);
   const pendingOperation = useRef(false);
   const reloadingRef = useRef(false);
@@ -245,6 +252,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     (section === 'details' && (picker === 'category' || Boolean(form?.draft.categoryId))),
     ...(reviewingRefund ? { staleTime: 0 } : {}) });
   const [dialog, setDialog] = useState<EditorDialog | null>(null);
+  const [bankRequest, setBankRequest] = useState<BankRequest | null>(null);
+  const [bankIssue, setBankIssue] = useState<string | null>(null);
   const [moveDecision, setMoveDecision] = useState<MoveDecision | null>(null);
   const [addReceiptOnOpen, setAddReceiptOnOpen] = useState(false);
   const [receiptSeed, setReceiptSeed] = useState<ReceiptSplitSeed>();
@@ -252,7 +261,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   const [removalAttempt, setRemovalAttempt] = useState(0);
   const [removalOutcome, setRemovalOutcome] = useState<RemovalOutcome | null>(null);
   const [undoError, setUndoError] = useState<string | null>(null);
-  const removalHeading = useRef<Text>(null);
+  const outcomeHeading = useRef<Text>(null);
   const [unlinkReview, setUnlinkReview] = useState<ReviewedTransactionAction | null>(null);
   const openedReceipt = useRef(false);
   const [invalidAttempts, setInvalidAttempts] = useState(0);
@@ -295,6 +304,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     setNewTags([]);
     setInvalidAttempts(0);
     setDialog(null);
+    setBankRequest(null);
     setMoveDecision(null);
     setReloadError(false);
   }
@@ -363,6 +373,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
         return;
       }
       initialize(record.data);
+      setBankIssue(null);
       setStatus(null);
       setUpdateBlocked(null);
       setUndo(null);
@@ -376,16 +387,20 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     }
   }
 
+  async function publishSnapshot(result: Baseline) {
+    const recordKey = transactionQuery(client, id).queryKey;
+    await Promise.all([queryClient.cancelQueries({ queryKey: editorKey, exact: true }),
+      queryClient.cancelQueries({ queryKey: recordKey, exact: true })]);
+    queryClient.setQueryData(recordKey, result.transaction);
+    queryClient.setQueryData(editorKey, result);
+    initialize(result);
+  }
+
   const save = useMutation({
     networkMode: 'always',
     mutationFn: (input: SaveRequest) => saveTransactionEdit(client, input.baseline.transaction, input.baseline.context, input.patch, input.allowUnlink),
     onSuccess: async (result, request) => {
-      const recordKey = transactionQuery(client, id).queryKey;
-      await Promise.all([queryClient.cancelQueries({ queryKey: editorKey, exact: true }),
-        queryClient.cancelQueries({ queryKey: recordKey, exact: true })]);
-      queryClient.setQueryData(recordKey, result.transaction);
-      queryClient.setQueryData(editorKey, result);
-      initialize(result);
+      await publishSnapshot(result);
       setStatus(request.reverse ? 'Previous transaction values restored.' : 'Transaction saved.');
       const exactUndo = canUndoTransactionDateEdit(request.baseline.transaction, request.baseline.context, request.patch, paired.data);
       setUndo(request.reverse || request.patch.rule || request.allowUnlink || !exactUndo ? null : {
@@ -395,6 +410,34 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
       });
       scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
       await queryClient.invalidateQueries();
+    },
+    onSettled: () => { pendingOperation.current = false; },
+  });
+
+  const restore = useMutation({
+    networkMode: 'always',
+    gcTime: 0,
+    retry: false,
+    meta: { refreshOnError: true },
+    mutationFn: (preview: PlaidRestorePreview) => restorePlaidField(client, preview),
+    onSuccess: async (result, preview) => {
+      await publishSnapshot(result);
+      save.reset();
+      setStatus(`Bank ${preview.field} restored. Future bank updates will apply to this ${preview.field}.`);
+      scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
+      await queryClient.invalidateQueries();
+    },
+    onError: (error) => {
+      // A transport failure can follow a committed write. Never submit the
+      // reviewed revision again or edit this copy before reading it back.
+      setDialog(null);
+      setBankRequest(null);
+      const stale = error && typeof error === 'object' && 'code' in error && error.code === '40001';
+      setBankIssue(stale ? 'The purchase or bank details changed. Reload and review them again.'
+        : 'We couldn’t confirm the update. Reload to check the saved purchase before making changes.');
+      // Closing this screen must not leave the old purchase in the ledger,
+      // monthly totals, or an inactive editor. Keep the explicit reload gate.
+      void queryClient.invalidateQueries();
     },
     onSettled: () => { pendingOperation.current = false; },
   });
@@ -556,9 +599,56 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     gcTime: 0,
     refetchOnMount: 'always',
   });
-  const pending = save.isPending || action.isPending || undoRemoval.isPending || move.isPending || reloading;
+  const pending = save.isPending || action.isPending || undoRemoval.isPending || move.isPending || restore.isPending || reloading;
   const loadError = transaction.isError;
   const busy = pending || (splitOpen && !loadError);
+  const restoreAccount = accounts.data?.find((entry) => entry.id === baseline?.account_id);
+  const restoreGroup = baseline?.category_id && categoryTree.data?.find((group) =>
+    group.categories.some(({ id }) => id === baseline.category_id));
+  const eligiblePurchase = Boolean(session && baseline && baseline.plaid_transaction_id && !baseline.is_pending &&
+    !baseline.is_hidden && !baseline.deleted_at && !baseline.has_splits && !baseline.parent_id &&
+    !baseline.transfer_pair_id && !baseline.plaid_split_adjustment && !isProviderTransfer(baseline) &&
+    Number.isSafeInteger(baseline.amount_cents) && baseline.amount_cents < 0 &&
+    (baseline.amount_overridden || baseline.date_overridden) &&
+    accounts.isSuccess && !accounts.isPaused && !accounts.isPlaceholderData &&
+    restoreAccount?.owner_user_id === session.user.id && restoreAccount.household_id === baseline.household_id &&
+    restoreAccount.visibility === 'private' && !restoreAccount.is_manual && !restoreAccount.is_hidden &&
+    !restoreAccount.deleted_at && !restoreAccount.merged_into_account_id && !restoreAccount.merged_at &&
+    restoreAccount.plaid_item_id && restoreAccount.plaid_account_id &&
+    (!baseline.category_id || (categoryTree.isSuccess && !categoryTree.isPaused && !categoryTree.isPlaceholderData &&
+      restoreGroup && restoreGroup.type !== 'transfer')));
+  const checkRestoreCategory = Boolean(baseline?.category_id);
+  const bankReadsPaused = transaction.isPaused || accounts.isPaused || (checkRestoreCategory && categoryTree.isPaused);
+  const bankReadsFailed = accounts.isError || (checkRestoreCategory && categoryTree.isError);
+  const restoreReady = !bankReadsPaused && !bankReadsFailed && eligiblePurchase && focused && !staleSnapshot && transaction.isSuccess && !transaction.isPaused &&
+    !transaction.isFetching && !accounts.isFetching && (!baseline?.category_id || !categoryTree.isFetching) &&
+    !review?.dirty && !splitOpen && !picker && !bankIssue;
+  const reviewingBank = dialog === 'bank' && bankRequest?.reader === sessionScope && bankRequest &&
+    restoreReady && bankRequest.baseline === form?.baseline && bankRequest.accountRevision === restoreAccount?.updated_at;
+  const bankPreview = useQuery({
+    queryKey: ['bank-restore-preview', session?.user.id, id, bankRequest?.field, bankRequest?.attempt],
+    queryFn: ({ signal }) => fetchPlaidRestorePreview(client, bankRequest!.field, bankRequest!.baseline, signal),
+    enabled: Boolean(reviewingBank && !pending),
+    // Freeze one review. The write checks both revisions. Reopening starts
+    // a new read, never an automatic replacement of a visible bank value.
+    staleTime: 'static',
+    gcTime: 0,
+    retry: false,
+  });
+  const reviewedBank = reviewingBank && !pending && bankPreview.isSuccess && !bankPreview.isFetching &&
+    !bankPreview.isPaused && !bankPreview.isPlaceholderData && bankPreview.data?.field === bankRequest?.field
+    ? bankPreview.data : null;
+  const latestBankReview = useRef<PlaidRestorePreview | null>(null);
+  useLayoutEffect(() => {
+    latestBankReview.current = reviewedBank;
+    return () => { latestBankReview.current = null; };
+  }, [reviewedBank]);
+  useEffect(() => {
+    if (dialog === 'bank' && !pendingOperation.current && (!focused || bankRequest?.reader !== sessionScope || loadError)) {
+      setBankRequest(null);
+      setDialog(null);
+    }
+  }, [bankRequest, dialog, focused, loadError, sessionScope]);
   const receiptCategory = categories.data?.find(({ id }) => id === candidate?.category_id);
   const receiptCategoryGroup = categoryTree.data?.find((group) => group.id === receiptCategory?.group_id);
   const receiptScanScope = receiptTextReader.available && receiptEligible && suggestionAccount && session && candidate &&
@@ -606,14 +696,14 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
   }, [removalOutcome]);
   const removalStatus = removalOutcome?.status;
   useEffect(() => {
-    if (!focused || !removalStatus) return;
+    if (!focused || (!removalStatus && !bankIssue)) return;
     const frame = requestAnimationFrame(() => {
-      if (!removalHeading.current) return;
-      if (Platform.OS === 'web') removalHeading.current.focus();
-      else AccessibilityInfo.sendAccessibilityEvent(removalHeading.current, 'focus');
+      if (!outcomeHeading.current) return;
+      if (Platform.OS === 'web') outcomeHeading.current.focus();
+      else AccessibilityInfo.sendAccessibilityEvent(outcomeHeading.current, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [focused, removalStatus]);
+  }, [bankIssue, focused, removalStatus]);
   const confirmationOpen = dialog === 'discard' || dialog === 'reload';
   const activeDialog = confirmationOpen || (!loadError && (dialog !== 'receipt' || canManageReceipts)) ? dialog : null;
   const blocksExit = busy || leaving || Boolean(!loadError && picker) || Boolean(activeDialog && activeDialog !== 'discard');
@@ -776,7 +866,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     }[removalOutcome.status];
     return (
       <Screen maxWidth="5xl">
-        <ModalHeader title={title} titleRef={removalHeading}
+        <ModalHeader title={title} titleRef={outcomeHeading}
           closeDisabled={busy} onClose={dismiss} />
         <View className="gap-3 p-4 sm:p-6">
           <Text className="text-base text-ink-700 dark:text-ink-200" accessibilityLiveRegion="polite">
@@ -792,6 +882,16 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
       </Screen>
     );
   }
+  if (bankIssue) return (
+    <Screen maxWidth="5xl">
+      <ModalHeader title="Check this purchase" titleRef={outcomeHeading} onClose={dismiss} closeDisabled={reloading} />
+      <View className="gap-3 p-4 sm:p-6">
+        <ErrorNotice message={bankIssue} />
+        {reloadError ? <ErrorNotice message="Could not reload the purchase. Check your connection and try again." /> : null}
+        <Button label="Reload transaction" loading={reloading} onPress={requestReload} />
+      </View>
+    </Screen>
+  );
   if (!form || !review || removeSucceeded) {
     if (loadError && !removeSucceeded) return <Screen maxWidth="5xl">{unableToOpen}</Screen>;
     if (!removeSucceeded && transaction.isPaused) return (
@@ -873,6 +973,27 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
 
   const account = accounts.data?.find((entry) => entry.id === record.account_id);
   const accountName = account ? accountChoiceLabel(account, accountQualifiers) : undefined;
+  function compareWithBank(field: PlaidRestoreField) {
+    if (bankHelpDisabled || !restoreReady || !form || !restoreAccount || !canCommit(form.baseline)) return;
+    if (!(field === 'amount' ? current.amount_overridden : current.date_overridden)) return;
+    Keyboard.dismiss();
+    setBankRequest({ field, baseline: form.baseline, accountRevision: restoreAccount.updated_at, reader: sessionScope, attempt: randomUUID() });
+    setDialog('bank');
+  }
+  function cancelBankReview() {
+    if (pendingOperation.current) return;
+    latestBankReview.current = null;
+    setBankRequest(null);
+    setDialog(null);
+  }
+  function confirmBankReview() {
+    if (!reviewedBank || latestBankReview.current !== reviewedBank || !form || !canCommit(form.baseline)) return;
+    latestBankReview.current = null;
+    pendingOperation.current = true;
+    setUndo(null);
+    setStatus(null);
+    restore.mutate(reviewedBank);
+  }
   const mayMove = account?.is_manual && account.visibility === 'private' && account.owner_user_id === session?.user.id
     && !account.is_hidden && account.type !== 'real_estate' && account.type !== 'investment'
     && !current.is_pending && !current.is_hidden && !current.plaid_transaction_id
@@ -986,7 +1107,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
           : receiptRequested && accounts.isError ? (
             <ErrorNotice message="Could not check receipt access." onRetry={() => { void accounts.refetch(); }} />
           ) : null}
-        {status ? <Text accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-800 dark:text-mint-300">{status}</Text> : null}
+        {status ? <Text ref={bankReturnTarget} tabIndex={-1} accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-800 dark:text-mint-300">{status}</Text> : null}
         {staleSnapshot ? <ErrorNotice message="The transaction or its related records changed. Review the latest details to continue."
           onRetry={busy ? undefined : requestReload} /> : null}
         {updateBlocked && !staleSnapshot ? <ErrorNotice message={updateBlocked} /> : null}
@@ -1035,7 +1156,7 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
                 editable={!busy} maxLength={500} error={attempted && !draft.description.trim() ? 'Enter a description.' : undefined} />
               {bankImport ? (
                 <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
-                  <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-100">Bank import</Text>
+                  <Text ref={status ? undefined : bankReturnTarget} tabIndex={-1} accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-100">Bank import</Text>
                   {savedBankOverrides.length ? (
                     <Text className="text-sm text-ink-700 dark:text-ink-300">
                       Saved values kept during bank sync · {savedBankOverrides.join(', ')}
@@ -1043,6 +1164,17 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
                   ) : null}
                   {bankDescription ? (
                     <Text className="text-sm text-ink-700 dark:text-ink-300 web:[overflow-wrap:anywhere]">Bank description · {bankDescription}</Text>
+                  ) : null}
+                  {eligiblePurchase ? (
+                    <>
+                      {dirty ? <Text className="text-sm text-ink-600 dark:text-ink-300">Save or reset your edits to compare bank values.</Text> : null}
+                      <View className="flex-row flex-wrap gap-2">
+                        {current.amount_overridden ? <Button ref={bankAmountTrigger} label="Review bank amount" variant="secondary"
+                          disabled={bankHelpDisabled || !restoreReady} onPress={() => compareWithBank('amount')} /> : null}
+                        {current.date_overridden ? <Button ref={bankDateTrigger} label="Review bank date" variant="secondary"
+                          disabled={bankHelpDisabled || !restoreReady} onPress={() => compareWithBank('date')} /> : null}
+                      </View>
+                    </>
                   ) : null}
                   <View className="flex-row flex-wrap gap-1">
                     {bankDescription ? (
@@ -1235,6 +1367,39 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
             },
           } : undefined}
           onClose={() => { setAddReceiptOnOpen(false); setDialog(null); }} />
+      ) : null}
+      {dialog === 'bank' && bankRequest && focused && bankRequest.reader === sessionScope ? (
+        <LedgerActionDialog form title={bankRequest.field === 'date' ? 'Review bank date' : 'Review bank amount'}
+          onClose={cancelBankReview} dismissOnBackdrop={!pending}>
+          <DialogFocusReturn fallback={bankRequest.field === 'amount' ? bankAmountTrigger : bankDateTrigger} section={bankReturnTarget} />
+          <ScrollView className="min-h-0 shrink" keyboardShouldPersistTaps="handled" contentContainerClassName="gap-2 p-4">
+            {restore.isPending ? <Loading label="Restoring bank details…" />
+              : bankReadsPaused || bankPreview.isPaused ? <ErrorNotice message="Reconnect to review bank details." />
+              : bankReadsFailed ? <ErrorNotice message="Could not check this account or category." onRetry={() => {
+                if (accounts.isError) void accounts.refetch();
+                if (checkRestoreCategory && categoryTree.isError) void categoryTree.refetch();
+              }} />
+              : staleSnapshot || !eligiblePurchase || dirty || bankRequest.accountRevision !== restoreAccount?.updated_at
+                ? <ErrorNotice message="The transaction or account changed. Close this review and check the latest details." />
+                : bankPreview.isError ? <ErrorNotice message="Could not verify the latest bank details."
+                    onRetry={reviewingBank ? () => void bankPreview.refetch() : undefined} />
+                : !reviewingBank || bankPreview.isFetching || bankPreview.isPending
+                  ? <Loading label="Checking the latest bank details…" />
+                  : reviewedBank && accountName ? (
+                    <>
+                      <BankRestoreSummary preview={reviewedBank} accountName={accountName} />
+                      {updateBlocked ? <ErrorNotice message={updateBlocked} /> : null}
+                      <Button label={reviewedBank.field === 'date' ? 'Restore bank date' : 'Restore bank amount'}
+                        onPress={confirmBankReview} />
+                    </>
+                  ) : (
+                    <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-300">
+                      No verified bank {bankRequest.field} is available for this purchase. Your saved value is unchanged.
+                    </Text>
+                  )}
+            <Button label="Cancel" variant="secondary" disabled={pending} onPress={cancelBankReview} />
+          </ScrollView>
+        </LedgerActionDialog>
       ) : null}
       {dialog === 'unlink' ? (
         <LedgerActionDialog title="Unlink the matching transfer?" onClose={() => setDialog(null)}>

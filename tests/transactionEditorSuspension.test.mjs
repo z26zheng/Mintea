@@ -15,7 +15,7 @@ import { formatMoney } from '../packages/core/src/domain/money.ts';
 
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
-  moveTarget = false, moveError, moveRead = {}, categoryGroups = [], treeStatus = {}, platform = 'ios',
+  moveTarget = false, moveError, moveRead = {}, bank = {}, categoryGroups = [], treeStatus = {}, platform = 'ios',
   insets = { top: 0, right: 0, bottom: 0, left: 0 } } = {}) {
   const slots = [];
   const effects = new Map();
@@ -26,6 +26,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const removals = [];
   const undos = [];
   const moves = [];
+  const restores = [];
+  const cacheWrites = [];
+  const reader = {};
   const saves = [];
   const dismissed = [];
   const mutations = [];
@@ -65,7 +68,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const node = (type, props) => ({ type, props });
   const query = () => ({ queryKey: [] });
   const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner, visibility,
-    type: 'depository', is_manual: moveTarget, updated_at: 'source-revision' }];
+    type: 'depository', is_manual: moveTarget, updated_at: 'source-revision', ...bank.account }];
   if (moveTarget) accountRows.push({ id: 'wallet', name: 'Wallet', owner_user_id: accountOwner, visibility: 'private',
     type: 'depository', is_manual: true, updated_at: 'destination-revision' });
   const targets = moveTarget ? [{ source_id: 'checking', source_revision: 'source-revision',
@@ -75,6 +78,17 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     isSuccess: !unavailable, isError: unavailable, isFetchedAfterMount: true,
     data: unavailable ? undefined : latest, refetch: async () => editorResult(),
   });
+  const bankRead = (options) => {
+    bank.query = options;
+    const [, , , field] = options.queryKey;
+    const data = !options.enabled || bank.unavailable ? null : {
+      field, transactionId: latest.transaction.id, transactionRevision: latest.transaction.updated_at,
+      observationRevision: 'bank-revision', baseline: latest,
+      ...(field === 'date' ? { savedDate: latest.transaction.date, bankDate: '2026-11-30' } :
+        { savedAmountCents: latest.transaction.amount_cents, bankAmountCents: -1123, currency: 'USD' }),
+    };
+    return { data, isSuccess: true, refetch: () => { bank.retried = true; }, ...bank.read };
+  };
   const navigation = {
     isFocused: () => focused,
     dispatch: (action) => dispatched.push(action),
@@ -94,8 +108,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       return () => { removeGuard = undefined; };
     }, [guarded, callback]) },
     '@tanstack/react-query': {
-      onlineManager: { isOnline: () => true },
-      useQuery: ({ queryKey }) => queryKey[1] === 'editor' ? editorResult()
+      onlineManager: { isOnline: () => !bank.offline },
+      useQuery: (options) => { const { queryKey } = options;
+        return queryKey[0] === 'bank-restore-preview' ? bankRead(options) : queryKey[1] === 'editor' ? editorResult()
         : ({ isSuccess: true, ...(queryKey[0] === 'category-tree' ? treeStatus : {}),
           ...(queryKey[0] === 'transaction-removal-preview' ? previewStatus : {}),
           ...(['accounts', 'transaction-move-preview'].includes(queryKey[0]) ? {
@@ -109,12 +124,14 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
           : queryKey[0] === 'transaction-removal-preview' ? {
             rows: [{ id: initial.transaction.id, updated_at: initial.transaction.updated_at }],
             undoAccountRevision: canUndoRemoval ? 'account-revision' : null, ...preview,
-          } : [] }),
+          } : [] });
+      },
       useQueryClient: () => ({
-        getQueryData: () => latest, cancelQueries: async () => {}, setQueryData() {}, invalidateQueries: async () => {},
+        getQueryData: () => latest, cancelQueries: async () => {}, setQueryData(key, value) { cacheWrites.push({ key, value }); }, invalidateQueries: async () => { bank.invalidations = (bank.invalidations ?? 0) + 1; },
       }),
       useMutation: (options) => {
         const index = mutationIndex++;
+        if (options.meta?.refreshOnError) bank.refreshOnError = true;
         if (index === 0) return {
           reset() {},
           mutate(request) {
@@ -151,6 +168,16 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       accountsQuery: () => ({ queryKey: ['accounts'] }), categoriesQuery: () => ({ queryKey: ['categories'] }),
       categoryTreeQuery: () => ({ queryKey: ['category-tree'] }), profileQuery: query,
       tagsQuery: query, transactionQuery: query, transferCandidatesQuery: query,
+      fetchPlaidRestorePreview: async (_client, field, baseline, signal) => ({ field, baseline, signal }),
+      restorePlaidField: async (_client, input) => {
+        restores.push(input);
+        if (bank.fail) throw bank.fail;
+        latest = { ...latest, transaction: { ...latest.transaction, updated_at: 'restored-' + restores.length,
+          ...(input.field === 'amount' ? { amount_cents: input.bankAmountCents, amount_overridden: false }
+            : { date: input.bankDate, date_overridden: false }) } };
+        if (bank.lostResponse) throw new Error('Raw storage error');
+        return latest;
+      },
       applyReviewedTransactionAction: async (_client, id) => { removals.push({ id }); unavailable = true; },
       removeManualTransactionWithUndo: async (_client, request) => {
         removals.push(request);
@@ -171,7 +198,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         return request.id;
       },
     },
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '../../lib/auth': { useAuth: () => ({ client: {}, sessionScope: bank.reader ?? reader, session: { user: { id: 'reader' } } }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/categoryImpact': categoryImpact,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => new Map() },
@@ -206,6 +233,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     removals,
     undos,
     moves,
+    restores,
+    cacheWrites,
     saves,
     dismissed,
     finishAction: () => pendingAction,
@@ -513,6 +542,191 @@ test('iOS transaction detail ignores dismissal from a suspended window before th
   const restored = screen.render();
   assert.equal(restored('LedgerActionDialog')?.visible, true);
   assert.equal(restored('Field', 'Description').value, 'Retained edit');
+});
+
+function purchaseReview(options = {}) {
+  const bank = { account: { household_id: 'household', plaid_item_id: 'connection', plaid_account_id: 'bank-account',
+    ...options.bank?.account }, ...options.bank };
+  const screen = transactionScreen({ ...options, bank, record: {
+    household_id: 'household', plaid_transaction_id: 'purchase', amount_overridden: true, date_overridden: true,
+    notes: 'Keep this note', ...options.record,
+  } });
+  screen.render();
+  const editor = screen.render();
+  return { bank, screen, editor };
+}
+
+test('bank details load only after an explicit review and never become a regular save or a second mutation', async () => {
+  const { screen, bank, editor } = purchaseReview();
+  assert.equal(bank.query.enabled, false);
+  assert.equal(editor('Button', 'Review bank amount').disabled, false);
+  editor('Button', 'Review bank amount').onPress();
+  const panel = screen.render();
+  assert.equal(bank.query.enabled, true);
+  assert.equal(bank.query.retry, false);
+  assert.equal(bank.query.gcTime, 0);
+  assert.equal(bank.query.staleTime, 'static');
+  const signal = new AbortController().signal;
+  const read = await bank.query.queryFn({ signal });
+  assert.equal(read.field, 'amount');
+  assert.equal(read.signal, signal);
+  assert.equal(read.baseline.transaction.updated_at, 'reviewed-revision');
+  assert.equal(panel('DialogFocusReturn').fallback, editor('Button', 'Review bank amount').ref);
+  assert.equal(panel('DialogFocusReturn').section, editor('Text', ({ children }) => children === 'Bank import').ref);
+  assert.equal(panel('BankRestoreSummary').accountName, 'Checking');
+  assert.equal(panel('BankRestoreSummary').preview.bankAmountCents, -1123);
+  assert.equal(panel('Button', 'Restore bank date'), undefined);
+  const confirm = panel('Button', 'Restore bank amount').onPress;
+  confirm();
+  confirm();
+  const waiting = screen.render();
+  assert.equal(waiting('Button', 'Cancel').disabled, true);
+  assert.equal(waiting('Button', 'Restore bank amount'), undefined);
+  await screen.finishAction();
+  const changed = screen.render();
+  assert.equal(screen.restores.length, 1);
+  assert.equal(screen.restores[0].observationRevision, 'bank-revision');
+  assert.equal(screen.cacheWrites.length, 2);
+  assert.equal(screen.cacheWrites[0].value.amount_cents, -1123);
+  assert.equal(screen.cacheWrites[1].value.transaction.date_overridden, true);
+  assert.equal(screen.cacheWrites[1].value.transaction.notes, 'Keep this note');
+  assert.equal(changed('Button', 'Review bank amount'), undefined);
+  assert.equal(changed('Field', 'Amount (USD)').value, '11.23');
+  assert.equal(changed('Button', 'Undo last save'), undefined);
+  const confirmation = changed('Text', ({ children }) => String(children).includes('Bank amount restored'));
+  assert.equal(confirmation.ref, panel('DialogFocusReturn').section);
+  assert.equal(confirmation.tabIndex, -1);
+  changed('Button', 'Review bank date').onPress();
+  screen.render()('Button', 'Restore bank date').onPress();
+  await screen.finishAction();
+  const done = screen.render();
+  assert.equal(screen.restores[1].transactionRevision, 'restored-1');
+  assert.equal(screen.cacheWrites[3].value.transaction.date, '2026-11-30');
+  assert.equal(done('Button', 'Review bank date'), undefined);
+  assert.equal(done('Field', 'Amount (USD)').value, '11.23');
+  assert.equal(screen.saves.length, 0);
+});
+
+test('comparison stays private to an owner’s eligible connected purchase', () => {
+  for (const options of [
+    { visibility: 'family' }, { accountOwner: 'someone-else' }, { moveTarget: true },
+    { bank: { account: { plaid_item_id: null } } }, { record: { household_id: 'another-household' } },
+    { record: { plaid_transaction_id: null } }, { record: { amount_cents: 540 } }, { record: { amount_cents: 0 } },
+    { record: { is_pending: true } }, { record: { is_hidden: true } }, { record: { deleted_at: 'removed' } },
+    { record: { parent_id: 'parent' } }, { record: { has_splits: true } }, { record: { transfer_pair_id: 'pair' } },
+    { record: { plaid_category: { primary: 'TRANSFER_OUT' } } },
+    { record: { category_id: 'transfer' }, categoryGroups: [{ type: 'transfer', categories: [{ id: 'transfer' }] }] },
+    { moveRead: { accounts: { isPaused: true } } }, { moveRead: { accounts: { isPlaceholderData: true } } },
+  ]) {
+    const { editor, bank } = purchaseReview(options);
+    assert.equal(editor('Button', 'Review bank amount'), undefined, JSON.stringify(options));
+    assert.equal(editor('Button', 'Review bank date'), undefined);
+    assert.equal(bank.query.enabled, false);
+  }
+});
+
+test('cancel, changed reader, lost focus, edits and stale values retire bank confirmation handlers', () => {
+  for (const change of ['cancel', 'dismiss', 'reader', 'blur', 'edit', 'revision', 'fetching', 'paused', 'offline']) {
+    const { bank, editor, screen } = purchaseReview();
+    editor('Button', 'Review bank date').onPress();
+    const review = screen.render();
+    assert.equal(review('DialogFocusReturn').fallback, editor('Button', 'Review bank date').ref);
+    const confirm = review('Button', 'Restore bank date').onPress;
+    if (change === 'cancel') review('Button', 'Cancel').onPress();
+    if (change === 'dismiss') review('LedgerActionDialog').onClose();
+    if (change === 'reader') bank.reader = {};
+    if (change === 'blur') screen.setFocused(false);
+    if (change === 'edit') review('Field', 'Description').onChangeText('Unsaved');
+    if (change === 'revision') screen.receiveRevision({ updated_at: 'later' });
+    if (change === 'fetching') bank.read = { isFetching: true };
+    if (change === 'paused') bank.read = { isPaused: true };
+    if (change === 'offline') bank.offline = true;
+    if (change !== 'offline') {
+      const after = screen.render();
+      assert.equal(after('BankRestoreSummary'), undefined, change);
+      assert.equal(after('Button', 'Restore bank date'), undefined, change);
+    }
+    confirm();
+    assert.equal(screen.restores.length, 0, change);
+  }
+  const { screen, editor } = purchaseReview();
+  editor('Field', 'Description').onChangeText('Unsaved');
+  const draft = screen.render();
+  assert.equal(draft('Button', 'Review bank date').disabled, true);
+  draft('Button', 'Review bank date').onPress();
+  assert.equal(screen.render()('LedgerActionDialog'), undefined);
+});
+
+test('paused accounts and failed category checks do not accuse an unchanged purchase of being stale', () => {
+  const accounts = {};
+  const category = {};
+  const moveRead = { accounts };
+  const treeStatus = { refetch: () => { category.retried = true; } };
+  const { screen, editor } = purchaseReview({ moveRead, treeStatus, record: { category_id: 'food' },
+    categoryGroups: [{ type: 'expense', categories: [{ id: 'food' }] }] });
+  editor('Button', 'Review bank amount').onPress();
+  const confirm = screen.render()('Button', 'Restore bank amount').onPress;
+  accounts.isPaused = true;
+  let panel = screen.render();
+  assert.equal(panel('ErrorNotice').message, 'Reconnect to review bank details.');
+  assert.equal(panel('BankRestoreSummary'), undefined);
+  confirm();
+  assert.equal(screen.restores.length, 0);
+  accounts.isPaused = false;
+  Object.assign(treeStatus, { isSuccess: false, isError: true });
+  panel = screen.render();
+  assert.equal(panel('ErrorNotice').message, 'Could not check this account or category.');
+  panel('ErrorNotice').onRetry();
+  assert.equal(category.retried, true);
+  Object.assign(treeStatus, { isSuccess: true, isError: false });
+  assert.ok(screen.render()('Button', 'Restore bank amount'));
+});
+
+test('no bank observation and failed reads offer an exit without displaying a saved value as bank data', () => {
+  for (const error of [false, true]) {
+    const { screen, editor, bank } = purchaseReview();
+    bank.unavailable = !error;
+    if (error) bank.read = { isError: true, isSuccess: false, error: new Error('Raw query') };
+    editor('Button', 'Review bank amount').onPress();
+    const panel = screen.render();
+    assert.equal(panel('Button', 'Restore bank amount'), undefined);
+    assert.equal(panel('BankRestoreSummary'), undefined);
+    if (error) {
+      const notice = panel('ErrorNotice');
+      assert.equal(notice.message, 'Could not verify the latest bank details.');
+      notice.onRetry();
+      assert.equal(bank.retried, true);
+    } else assert.ok(panel('Text', ({ children }) => children?.[0] === 'No verified bank '));
+    panel('Button', 'Cancel').onPress();
+    assert.equal(screen.render()('Field', 'Amount (USD)').value, '12.00');
+  }
+});
+
+test('a stale write and an unconfirmed success both require reading the purchase again before another decision', async () => {
+  for (const lost of [false, true]) {
+    const { screen, editor, bank } = purchaseReview();
+    if (lost) bank.lostResponse = true;
+    else bank.fail = Object.assign(new Error('Private details'), { code: '40001' });
+    editor('Button', 'Review bank amount').onPress();
+    const confirm = screen.render()('Button', 'Restore bank amount').onPress;
+    confirm();
+    await screen.finishAction();
+    const issue = screen.render();
+    assert.match(issue('ErrorNotice').message, lost ? /couldn’t confirm/ : /details changed/);
+    assert.equal(issue('Field', 'Description'), undefined);
+    assert.equal(issue('Button', 'Restore bank amount'), undefined);
+    confirm();
+    assert.equal(screen.restores.length, 1);
+    assert.equal(screen.cacheWrites.length, 0);
+    assert.equal(bank.invalidations, 1);
+    assert.equal(bank.refreshOnError, true);
+    issue('Button', 'Reload transaction').onPress();
+    await new Promise((resolve) => setImmediate(resolve));
+    const refreshed = screen.render();
+    assert.equal(refreshed('Field', 'Amount (USD)').value, lost ? '11.23' : '12.00');
+    assert.equal(Boolean(refreshed('Button', 'Review bank amount')), !lost);
+    assert.equal(screen.restores.length, 1);
+  }
 });
 
 test('the bank import panel lists saved overrides from the baseline even while a draft and a newer revision exist', () => {

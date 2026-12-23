@@ -14,22 +14,29 @@ const channelName = 'mintea:changes:v1';
 const mutationOwners = new WeakMap<MutationCache, Monitor>();
 const relays = new WeakMap<Monitor, { publish: () => void; queueRefresh: () => void }>();
 
+function announceChange(cache: MutationCache) {
+  const monitor = mutationOwners.get(cache);
+  if (!monitor) return;
+  const relay = relays.get(monitor);
+  if (!relay) return;
+  // Publish before the mutation's own handler can invalidate its cache.
+  relay.publish();
+  if (monitor.getSnapshot().cache.getMutationCache() !== cache) {
+    // Another write can replace the cache while this save is in flight.
+    // The retired cache's handler cannot invalidate the current one.
+    relay.queueRefresh();
+  }
+}
+
 export function createTabRefreshMutationCache() {
-  const cache = new MutationCache({
+  const cache: MutationCache = new MutationCache({
     onSuccess: (_result, _inputs, _context, mutation) => {
-      if (mutation.meta?.shareChanges === false) return;
-      const monitor = mutationOwners.get(cache);
-      if (!monitor) return;
-      const relay = relays.get(monitor);
-      if (!relay) return;
-      // Publish before the mutation's own success handler can invalidate its cache.
-      relay.publish();
-      if (monitor.getSnapshot().cache.getMutationCache() !== cache) {
-        // A different write can replace the cache while this save is in flight.
-        // Its old success handler invalidates the retired cache, so the current
-        // monitor must recheck access and refresh its own queries.
-        relay.queueRefresh();
-      }
+      if (mutation.meta?.shareChanges !== false) announceChange(cache);
+    },
+    onError: (_error, _inputs, _context, mutation) => {
+      // A disconnected response does not say whether the server committed.
+      // Opt in only for writes whose reader must check even after failure.
+      if (mutation.meta?.refreshOnError === true && mutation.meta.shareChanges !== false) announceChange(cache);
     },
   });
   return cache;
