@@ -18,6 +18,7 @@ export const settingsTopics = {
   timezone: { label: 'Reporting time zone', detail: 'Set the reporting day for your household.', section: 'profile', icon: 'time-outline', keywords: 'timezone calendar day city location' },
   appearance: { label: 'Appearance', detail: 'Choose a theme for this device.', section: 'profile', icon: 'contrast-outline', keywords: 'theme dark light mode system display' },
   session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline', keywords: 'logout log off signout logoff change accounts user users different profile session end' },
+  'other-sessions': { label: 'Sign out other devices', detail: 'Keep this sign-in and end your other Mintea sessions.', section: 'access', icon: 'shield-checkmark-outline', keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote' },
   connect: { label: 'Connect a bank', detail: 'Link through Plaid.', section: 'banks', icon: 'add-circle-outline', keywords: 'add link plaid institution account different phone' },
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
   email: { label: 'Sign-in email', detail: 'Review the email you use for Mintea.', section: 'access', icon: 'mail-outline', keywords: 'email address change update new login mail confirmation verify' },

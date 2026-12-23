@@ -102,7 +102,7 @@ function setup(platform = 'web') {
       },
     },
     '../../lib/authFlow': { validateAuthEmail },
-    '../../lib/auth': { AuthActionError, useAuth: () => ({ session, sessionScope, authTask, client: {}, requestPasswordReset: async (email) => {
+    '../../lib/auth': { AuthActionError, useAuth: () => ({ session, sessionScope, authTask, client: {}, mfaStatus: 'ready', requestPasswordReset: async (email) => {
       events.push(email);
       await screen.resetWait;
       if (screen.failReset) throw new Error('Private provider response');
@@ -110,6 +110,10 @@ function setup(platform = 'web') {
       events.push('exit');
       if (screen.offline) throw new Error('private details');
       authTask.setUser(null);
+    }, signOutOtherSessions: async () => {
+      events.push('other sessions');
+      await screen.otherSessionsWait;
+      if (screen.failOtherSessions) throw new Error('Private provider response');
     } }) },
     '../../lib/theme': { palette, useTheme: () => ({ colors: {}, isDark: screen.isDark }) },
     '../overview/MonthlyCards': { LeafContours: empty },
@@ -132,6 +136,7 @@ function setup(platform = 'web') {
     '../../lib/authFlow': { CONFIRMATION_RESEND_DELAY_MS },
   }, '../apps/mintea/components/auth/useEmailCooldown.ts') };
   modules['./PasswordSettings'] = { PasswordSettings: load('PasswordSettings', modules) };
+  modules['./OtherSessionsSettings'] = { OtherSessionsSettings: load('OtherSessionsSettings', modules) };
   const SessionSettings = load('SessionSettings', modules);
   modules['./SessionSettings'] = { SessionSettings };
   const Profile = load('ProfileSettings', modules);
@@ -294,11 +299,44 @@ test('Access puts the sign-out and account switch disclosure first, including fr
   for (const topic of ['session', 'password']) {
     ui.remount();
     ui.render({ access: true, topic });
-    assert.deepEqual(ui.screen.disclosures.slice(0, 2), ['Sign out or switch account', 'Password and sign-in']);
+    assert.deepEqual(ui.screen.disclosures.slice(0, 3), ['Sign out or switch account', 'Sign out other devices', 'Password and sign-in']);
     assert.equal(ui.buttons.has('Switch account'), topic === 'session');
     assert.equal(ui.buttons.has('Sign out'), topic === 'session');
     assert.deepEqual(ui.events, []);
   }
+});
+
+test('signing out other devices takes an explicit confirmation and explains the scope and expiry', async () => {
+  const ui = setup();
+  const deferred = Promise.withResolvers();
+  ui.screen.otherSessionsWait = deferred.promise;
+  const review = () => ui.render({ access: true, topic: 'other-sessions' });
+  assert.match(review(), /taylor@example\.test.*tabs that share it stay active.*current access expires/);
+  assert.deepEqual(ui.events, []);
+  assert.equal(ui.buttons.get('Confirm sign-out').accessibilityLabel, 'Confirm sign-out on other devices');
+  ui.press('Cancel');
+  assert.deepEqual(ui.events, []);
+
+  ui.screen.failOtherSessions = true;
+  review();
+  ui.press('Confirm sign-out');
+  ui.press('Confirm sign-out');
+  review();
+  assert.equal(ui.buttons.get('Confirm sign-out').loading, true);
+  assert.equal(ui.buttons.get('Cancel').disabled, true);
+  assert.deepEqual(ui.events, ['other sessions']);
+  deferred.resolve();
+  await ui.settled();
+  assert.match(review(), /Couldn’t confirm that other devices signed out/);
+  assert.doesNotMatch(review(), /Private provider response/);
+
+  ui.screen.failOtherSessions = false;
+  ui.press('Confirm sign-out');
+  await ui.settled();
+  assert.match(review(), /Other sign-ins can no longer renew/);
+  assert.equal(ui.buttons.has('Confirm sign-out'), false);
+  assert.deepEqual(ui.events, ['other sessions', 'other sessions']);
+  assert.equal(ui.authTask.isUser('reader'), true);
 });
 
 test('Access can sign out during a pending password reset without sending another email', async () => {

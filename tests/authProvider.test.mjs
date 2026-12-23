@@ -405,6 +405,74 @@ test('a delayed email update from a replaced login cannot restore the previous b
   assert.equal(await view.render().client.accessToken(), replacement.access_token);
 });
 
+test('remote sign-out revokes other sessions and leaves the verified current sign-in and PKCE state intact', async () => {
+  const current = knownSession('reader');
+  const view = authProvider('/settings', current);
+  view.items.set(`${view.key}-code-verifier`, 'leave-this-verifier');
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const auth = view.render();
+  await auth.signOutOtherSessions();
+  assert.deepEqual(view.revocations, [[current.access_token, 'others']]);
+  assert.equal(view.render().sessionScope, auth.sessionScope);
+  assert.equal(view.render().queryViewer, 'reader');
+  assert.equal(JSON.parse(view.items.get(view.key)).access_token, current.access_token);
+  assert.equal(view.items.get(`${view.key}-code-verifier`), 'leave-this-verifier');
+  assert.equal(auth.authTask.signInStatus(), null);
+
+  view.disconnect();
+  await assert.rejects(auth.signOutOtherSessions(), /connect to the internet/i);
+  assert.equal(view.revocations.length, 1);
+});
+
+test('remote sign-out requires a verified login and protects a replacement while the request is in flight', async () => {
+  const current = knownSession('reader');
+  const replacement = knownSession('new-reader');
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const view = authProvider('/settings', current, null, { revokeSession: () => { started.resolve(); return response.promise; } });
+  const checking = view.render();
+  await assert.rejects(checking.signOutOtherSessions(), /verify your sign-in/i);
+  await tick();
+  view.render();
+  await tick();
+  const verified = view.render();
+  view.store(replacement);
+  await assert.rejects(verified.signOutOtherSessions(), /sign-in changed/i);
+  assert.deepEqual(view.revocations, []);
+
+  view.store(current);
+  const pending = verified.signOutOtherSessions();
+  assert.equal(verified.signOutOtherSessions(), pending);
+  const failed = assert.rejects(pending, /sign-in changed/i);
+  await started.promise;
+  view.signIn(replacement);
+  view.items.set(`${view.key}-code-verifier`, 'replacement-verifier');
+  response.resolve({ error: null });
+  await failed;
+  assert.deepEqual(view.revocations, [[current.access_token, 'others']]);
+  assert.equal(view.render().session.user.id, 'new-reader');
+  assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-verifier');
+});
+
+test('remote sign-out surfaces a safe failure when the logout endpoint rejects its bearer', async () => {
+  const view = authProvider('/settings', knownSession('reader'), null, {
+    revokeSession: async () => ({ error: { status: 401, message: 'Private provider response' } }),
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  await assert.rejects(view.render().signOutOtherSessions(), (error) => {
+    assert.match(error.message, /couldn’t confirm/i);
+    assert.doesNotMatch(error.message, /private provider/i);
+    return true;
+  });
+  assert.equal(view.render().session.user.id, 'reader');
+});
+
 test('only a confirmed web sign-out arms recovery, including when only shared storage changes', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const signal of ['cold', 'sdk', 'storage', 'replacement', 'sign-in started']) {

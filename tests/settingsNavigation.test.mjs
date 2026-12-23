@@ -15,6 +15,7 @@ test('workspace results open only known settings without executing account actio
   for (const [phrase, task] of [
     ['change display name', 'name'], ['time zone', 'timezone'], ['dark mode', 'appearance'],
     ['sign out', 'session'], ['change password', 'password'], ['forgot password', 'password'], ['bank connections', 'connections'], ['connect bank', 'connect'],
+    ['sign out other devices', 'other-sessions'], ['lost phone', 'other-sessions'],
   ]) {
     assert.equal(searchWorkspaceCommands(phrase)[0]?.href.params.task, task, phrase);
   }
@@ -38,6 +39,10 @@ test('everyday account phrases go to visible controls without signing out', () =
   assert.equal(resolveSettingsTask('access', 'identity', true), null);
   assert.equal(searchSettings('my profile', false)[0]?.topic, 'identity');
   assert.equal(searchWorkspaceCommands('my profile')[0]?.id, 'identity');
+  for (const phrase of ['sign out other devices', 'lost phone', 'shared computer', 'logout everywhere']) {
+    assert.equal(searchWorkspaceCommands(phrase)[0]?.id, 'other-sessions', phrase);
+    assert.equal(searchSettings(phrase, false)[0]?.topic, 'other-sessions', phrase);
+  }
 });
 
 test('existing section links resolve and malformed sections fall back to Profile', () => {

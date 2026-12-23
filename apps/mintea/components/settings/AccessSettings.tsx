@@ -5,6 +5,7 @@ import { Card } from '../ui';
 import { SignInEmailSettings } from './SignInEmailSettings';
 import type { SetSignInEmailDraft, SignInEmailDraft } from './settingsDrafts';
 import { PasswordSettings } from './PasswordSettings';
+import { OtherSessionsSettings } from './OtherSessionsSettings';
 import { SessionSettings } from './SessionSettings';
 import { SettingsDisclosure, SettingsHeading, SettingsLinks, type SettingsPanelProps } from './SettingsLinks';
 import { DeviceLockSettings } from './DeviceLockSettings';
@@ -28,6 +29,7 @@ export function AccessSettings({ topic, onTopic, targetRef, revealSession, hasDr
           <SessionSettings hasDrafts={hasDrafts} revealSession={revealSession} />
         </SettingsDisclosure>
       </Card>
+      <OtherSessionsSettings topic={topic} onTopic={onTopic} targetRef={targetRef} disabled={busy} />
       <PasswordSettings topic={topic} onTopic={onTopic} targetRef={targetRef} />
       <Card className="overflow-hidden">
         <SettingsDisclosure targetRef={topic === 'email' ? targetRef : undefined} label={settingsTopics.email.label}

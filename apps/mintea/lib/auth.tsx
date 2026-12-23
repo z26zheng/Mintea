@@ -108,6 +108,7 @@ type AuthState = {
   providers: readonly SocialProvider[];
   signInWithProvider: (provider: SocialProvider, invite: string | null, switching: boolean, reviewFamily?: boolean) => Promise<void>;
   signOut: () => Promise<void>;
+  signOutOtherSessions: () => Promise<void>;
   canChangeSignInEmail: boolean;
   checkSignInEmail: () => Promise<SignInEmailStatus>;
   requestSignInEmailChange: (email: string, reviewed: SignInEmailStatus) => Promise<SignInEmailStatus>;
@@ -386,6 +387,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const [resumedInvite, setResumedInvite] = useState<string | null>(null);
   const [familySwitch, setFamilySwitch] = useState<FamilySwitch | null>(null);
   const signingInForFamily = useRef(false);
+  const signingOutOtherSessions = useRef<{ scope: object; request: Promise<void> } | null>(null);
   const [passwordResetDraft, setPasswordResetDraft] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
   const [queueLink] = useState(createNativeLinkQueue);
@@ -1052,6 +1054,44 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     return Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
   }, [authTask, boundary, client, dataScope]);
 
+  const signOutOtherSessions = useCallback(() => {
+    const changed = () => new AuthActionError('Your sign-in changed. Open this review again.');
+    if (boundary.snapshot().scope !== dataScope) return Promise.reject(changed());
+    const pending = signingOutOtherSessions.current;
+    if (pending?.scope === dataScope) return pending.request;
+
+    const request = (async () => {
+      if (!session || !authSessionKey || mfaStatus !== 'ready' || isRecoveringPassword) {
+        throw new AuthActionError('Verify your sign-in before signing out other devices.');
+      }
+      if (!onlineManager.isOnline()) throw new AuthActionError('Connect to the internet to sign out other devices.');
+
+      const expectedCallback = callbackEpoch.current;
+      const isCurrent = () => {
+        const current = boundary.snapshot();
+        return current.scope === dataScope && !current.recovering && callbackEpoch.current === expectedCallback;
+      };
+      const raw = await sessionStorage.getItem(authSessionKey);
+      if (!isCurrent() || boundary.snapshot().session?.access_token !== session.access_token ||
+          !matchesStoredSession(raw, session) || storedAccessToken(raw) !== session.access_token) throw changed();
+
+      // Use the reviewed bearer directly. The SDK's regular sign-out may read
+      // a different login from shared storage and swallow authorization errors.
+      const failed = () => new AuthActionError('Couldn’t confirm that other devices signed out. Try again.');
+      const { error } = await client.auth.admin.signOut(session.access_token, 'others').catch(() => { throw failed(); });
+      if (error) {
+        if (error.code === 'insufficient_aal' && isCurrent()) recheckMfa();
+        throw failed();
+      }
+      const latest = await sessionStorage.getItem(authSessionKey);
+      if (!isCurrent() || !matchesStoredSession(latest, session)) throw changed();
+    })().finally(() => {
+      if (signingOutOtherSessions.current?.request === request) signingOutOtherSessions.current = null;
+    });
+    signingOutOtherSessions.current = { scope: dataScope, request };
+    return request;
+  }, [boundary, client, dataScope, isRecoveringPassword, mfaStatus, recheckMfa, session]);
+
   const readOrChangeEmail = useCallback(async (nextEmail?: string, reviewed?: SignInEmailStatus): Promise<SignInEmailStatus> => {
     const changed = () => new AuthActionError('Your session changed. Try again.');
     if (!canChangeSignInEmail || !emailChangeRedirect || !session || !authSessionKey) {
@@ -1283,6 +1323,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     },
 
     signOut: () => leaveSession(),
+    signOutOtherSessions,
     canChangeSignInEmail,
     checkSignInEmail: () => readOrChangeEmail(),
     requestSignInEmailChange: readOrChangeEmail,
@@ -1364,7 +1405,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setRecoveryScope((current) => current === dataScope ? null : current);
       setAuthReturn((current) => current?.userId === session.user.id ? null : current);
     }),
-  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session, signInRestore]);
+  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, mfaStatus, passwordResetDraft, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session, signInRestore, signOutOtherSessions]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
