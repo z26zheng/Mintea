@@ -235,13 +235,15 @@ test('a confirmed pasted invitation uses a tokenless switch route and a new link
   assert.equal(Gate().props.href, `/(auth)/sign-in#token=${next}`);
 });
 
-function invitationScreen() {
-  const token = 'a'.repeat(64);
+function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => ({ id: 'reader', household_id: 'current' }),
+  preparePlanningForFamilyJoin = async () => empty } = {}) {
   const slots = [];
   const previews = [];
   const switches = [];
   const joins = [];
+  const dismissals = [];
   const queryClient = new QueryClient();
+  let focused = true;
   let index = 0;
   const auth = { session: { user: { id: 'reader', email: 'reader@example.test' } }, sessionScope: {}, mfaStatus: 'ready' };
   function useState(initial) {
@@ -253,9 +255,17 @@ function invitationScreen() {
   const Field = () => null;
   const ErrorNotice = () => null;
   const SessionSettings = () => null;
+  const ModalHeader = () => null;
   const { default: Route } = loadRoute('app/family/accept.tsx', {
     react: {
       useState, useRef: (current) => useState(() => ({ current }))[0],
+      useCallback: (callback, deps) => {
+        const slot = index++;
+        const previous = slots[slot];
+        if (previous && deps.every((value, i) => Object.is(value, previous.deps[i]))) return previous.callback;
+        slots[slot] = { callback, deps };
+        return callback;
+      },
       useLayoutEffect: (effect, deps) => {
         const slot = index++;
         const previous = slots[slot];
@@ -264,14 +274,14 @@ function invitationScreen() {
         slots[slot] = { deps, cleanup: effect() };
       },
     },
-    'expo-router': { useRouter: () => ({ replace: empty }), useLocalSearchParams: () => ({ token }), useIsFocused: () => true },
+    'expo-router': { useRouter: () => ({ replace: empty }), useLocalSearchParams: () => ({ token }), useIsFocused: () => focused },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, ScrollView: pass },
     '@tanstack/react-query': {
       onlineManager, useQueryClient: () => queryClient,
       useMutation: (options) => {
         const [observer] = useState(() => new MutationObserver(queryClient, options));
         observer.setOptions(options);
-        return { ...observer.getCurrentResult(), reset: () => observer.reset(),
+        return { ...observer.getCurrentResult(), reset: observer.reset,
           mutate: (variables) => { void observer.mutate(variables).catch(empty); } };
       },
     },
@@ -281,7 +291,7 @@ function invitationScreen() {
         previews.push({ ...request, token: requestedToken });
         return request.promise;
       },
-      fetchProfile: async () => ({ id: 'reader', household_id: 'current' }),
+      fetchProfile,
       acceptReviewedFamilyInvitation: (_client, requestedToken, revision) => {
         const request = Promise.withResolvers();
         joins.push({ ...request, token: requestedToken, revision });
@@ -293,21 +303,23 @@ function invitationScreen() {
       switches.push({ ...request, invitation, isActive });
       return request.promise;
     } }), useClient: empty },
-    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': { preparePlanningForFamilyJoin: async () => empty },
-    '../../lib/useDismiss': { useDismiss: () => empty }, '../../lib/supabase': { isSupabaseConfigured: true },
+    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': { preparePlanningForFamilyJoin },
+    '../../lib/useDismiss': { useDismiss: () => () => dismissals.push('closed') }, '../../lib/supabase': { isSupabaseConfigured: true },
     '../../components/settings/SessionSettings': { SessionSettings },
-    '../../components/ui': { Screen: pass, Card: pass, Button, Field, IconBadge: empty, ModalHeader: empty, ErrorNotice },
+    '../../components/ui': { Screen: pass, Card: pass, Button, Field, IconBadge: empty, ModalHeader, ErrorNotice },
   });
   const invitation = Route().type();
   slots.length = 0;
   return {
-    token, previews, switches, joins, auth,
+    token, previews, switches, joins, auth, dismissals,
+    setFocused(value) { focused = value; },
     render() {
       index = 0;
       const tree = invitation.type(invitation.props);
       return {
         button: (label) => findElement(tree, Button, ({ label: text }) => text === label)?.props,
         field: findElement(tree, Field)?.props,
+        header: findElement(tree, ModalHeader)?.props,
         switchAction: findElement(tree, SessionSettings)?.props.invitationSwitch,
         error: findElement(tree, ErrorNotice)?.props.message,
       };
@@ -317,6 +329,90 @@ function invitationScreen() {
 
 const settleInvitation = () => new Promise((resolve) => setImmediate(resolve));
 const joinableInvitation = { status: 'ready', revision: 'reviewed', source_household_id: 'current', target_name: 'New family' };
+
+test('Close immediately retires an invitation check and Back also discards its late result', async () => {
+  for (const exit of ['close-before-dispatch', 'close', 'back']) {
+    for (const outcome of ['resolve', 'reject']) {
+      const screen = invitationScreen();
+      screen.render().button('Check invitation').onPress();
+      if (exit !== 'close-before-dispatch') {
+        await settleInvitation();
+        assert.equal(screen.previews.length, 1);
+        assert.equal(screen.render().button('Checking invitation…').loading, true);
+      }
+      if (exit !== 'back') {
+        const header = screen.render().header;
+        assert.equal(header.closeDisabled, false);
+        header.onClose();
+        assert.deepEqual(screen.dismissals, ['closed']);
+      }
+      screen.setFocused(false);
+      screen.render();
+      await settleInvitation();
+      if (exit === 'close-before-dispatch') assert.equal(screen.previews.length, 0);
+      const retired = screen.previews[0];
+      screen.setFocused(true);
+      const ready = screen.render();
+      assert.equal(ready.button('Check invitation').disabled, false);
+      ready.button('Check invitation').onPress();
+      await settleInvitation();
+      retired?.[outcome](outcome === 'resolve' ? joinableInvitation : new Error('Old invitation failed'));
+      await settleInvitation();
+      assert.equal(screen.render().error, undefined);
+      assert.equal(screen.render().button('Join family'), undefined);
+      assert.equal(screen.render().button('Checking invitation…').loading, true);
+      screen.previews.at(-1).resolve(joinableInvitation);
+      await settleInvitation();
+      assert.ok(screen.render().button('Join family'));
+    }
+  }
+});
+
+test('a new invitation or account review retires a join waiting on its profile or device plans', async () => {
+  for (const phase of ['profile', 'plans']) {
+    const profile = Promise.withResolvers();
+    const plans = Promise.withResolvers();
+    const reader = { id: 'reader', household_id: 'current' };
+    const reads = [];
+    const screen = invitationScreen({
+      fetchProfile: async () => { reads.push('profile'); return phase === 'profile' ? profile.promise : reader; },
+      preparePlanningForFamilyJoin: async () => { reads.push('plans'); return plans.promise; },
+    });
+    screen.render().button('Check invitation').onPress();
+    await settleInvitation();
+    screen.previews[0].resolve(joinableInvitation);
+    await settleInvitation();
+    const oldReview = screen.render();
+    oldReview.button('Join family').onPress();
+    await settleInvitation();
+    assert.deepEqual(reads, phase === 'profile' ? ['profile'] : ['profile', 'plans']);
+    assert.equal(screen.render().header.closeDisabled, true);
+    await assert.rejects(oldReview.switchAction.confirm(), /Check your invitation/);
+
+    const next = invitationScreen({ token: 'b'.repeat(64) });
+    if (phase === 'profile') screen.auth.sessionScope = {};
+    else screen.setFocused(false);
+    screen.render();
+    next.render().button('Check invitation').onPress();
+    await settleInvitation();
+    const nextReview = { ...joinableInvitation, revision: 'next-reviewed' };
+    next.previews[0].resolve(nextReview);
+    await settleInvitation();
+    if (phase === 'profile') profile.resolve(reader);
+    plans.resolve(empty);
+    await settleInvitation();
+    assert.deepEqual(screen.joins, []);
+    assert.deepEqual(reads, phase === 'profile' ? ['profile'] : ['profile', 'plans']);
+
+    next.render().button('Join family').onPress();
+    await settleInvitation();
+    assert.equal(next.joins.length, 1);
+    assert.equal(next.joins[0].token, next.token);
+    assert.equal(next.joins[0].revision, nextReview.revision);
+    next.joins[0].resolve();
+    await settleInvitation();
+  }
+});
 
 test('confirming a switch retires a stalled preview, and a failed switch allows a fresh review', async () => {
   for (const outcome of ['resolve', 'reject']) {
