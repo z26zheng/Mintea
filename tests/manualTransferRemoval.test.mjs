@@ -8,7 +8,7 @@ const stale = { code: '40001' };
 const capture = async (db, request = 'transfer-to-remove', amount = 28345, destination = card) => (await asUser(db, owner, () => rows(db, `
   select transaction_id as outgoing, counterpart_id as incoming
     from capture_manual_transaction($1,$2,'transfer',$3,'CAD',
-      (now() at time zone 'Etc/GMT+12')::date - 1,$4,'Card payment',null,null,'{}',$5)
+      (now() at time zone 'Etc/GMT+12')::date - 1,$4,'Card payment',null,null,'{}',$5,'family','private')
 `, [home, request, cash, amount, destination])))[0];
 const preview = (db, id, viewer = owner) => asUser(db, viewer, () => rows(db, 'select * from preview_manual_transfer_removal($1)', [id]));
 const remove = (db, id, revision, request = requestId, viewer = owner) => asUser(db, viewer, () =>

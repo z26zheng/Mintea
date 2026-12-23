@@ -539,6 +539,53 @@ test('transfer audience describes the entries that Family can see without exposi
   }
 });
 
+test('a changed transfer audience refreshes the notice and keeps the draft ready for review', async () => {
+  for (const retry of [false, true]) {
+    const screen = draftScreen('web', { link: 'checking' });
+    screen.render()('SegmentedControl').onChange('transfer');
+    screen.render()('PickerField', 'To account').onPress();
+    const picker = screen.render()('AccountPicker');
+    picker.onSelect(screen.catalog.data[1]);
+    picker.onClose();
+    screen.render()('Field', 'Amount (USD)').onChangeText('10.00');
+    screen.render()('Field', 'Description (optional)').onChangeText('Personal note');
+    const scrolls = [];
+    const draft = screen.render();
+    draft('ScrollView').ref.current = { scrollTo: (position) => scrolls.push(position) };
+    draft('Header').onSave();
+    const original = screen.requests[0].input;
+    assert.equal(original.accountVisibility, 'private');
+    assert.equal(original.destinationVisibility, 'private');
+    await screen.dispatchCapture();
+    if (retry) {
+      screen.failed(new Error('Connection lost'));
+      screen.render()('Button', 'Retry recording').onPress();
+      assert.deepEqual(screen.requests[1].input, original);
+    }
+    screen.failed(Object.assign(new Error('Account sharing changed.'), { code: 'MT409' }));
+    assert.ok(screen.refreshed.some(([key]) => key === 'accounts'));
+    assert.deepEqual(screen.cleared, screen.persisted);
+    screen.catalog.isFetching = true;
+    let get = screen.render();
+    assert.equal(get('Header').disabled, true);
+    assert.equal(get('Button', 'Retry recording'), undefined);
+    assert.equal(get('Field', 'Description (optional)').description, undefined);
+    assert.equal(scrolls.at(-1)?.y, 0);
+    screen.catalog.data[1] = { ...screen.catalog.data[1], visibility: 'family' };
+    screen.catalog.isFetching = false;
+    get = screen.render();
+    assert.equal(get('Field', 'Description (optional)').value, 'Personal note');
+    assert.match(get('Field', 'Description (optional)').description, /incoming entry in savings is shared/);
+    assert.match(get('ErrorNotice').message, /Nothing was recorded.*incoming entry in savings is shared/);
+    assert.equal(screen.requests.length, retry ? 2 : 1);
+    get('Header').onSave();
+    const updated = screen.requests.at(-1).input;
+    assert.notEqual(updated.requestId, original.requestId);
+    assert.equal(updated.destinationVisibility, 'family');
+    assert.equal(updated.accountVisibility, 'private');
+  }
+});
+
 test('ordinary recordings name the Family audience only when recording into a Family account', () => {
   const screen = draftScreen('ios', { link: 'checking' });
   assert.equal(screen.render()('Field', 'Description').description, undefined);
@@ -1198,7 +1245,8 @@ test('a narrow Refund form previews the incoming credit and requires a verified 
   assert.equal(screen.requests.length, 1);
   const { householdId, requestId, ...input } = screen.requests[0].input;
   assert.deepEqual(input, {
-    kind: 'income', accountId: 'savings', destinationAccountId: undefined, currency: 'CAD', amountCents: 578,
+    kind: 'income', accountId: 'savings', accountVisibility: 'private', destinationAccountId: undefined,
+    destinationVisibility: undefined, currency: 'CAD', amountCents: 578,
     date: '2026-12-15', description: 'Returned lunch', categoryId: 'dining', tagIds: ['food'], notes: 'Refund received this week',
   });
 });
