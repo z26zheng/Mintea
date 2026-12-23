@@ -997,7 +997,17 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }, 150);
     }
     function onStorage(event: StorageEvent) {
-      if (event.key === null || event.key === authSessionKey) reconcileBrowserSession();
+      if (event.key === null || event.key === authSessionKey) {
+        // Close an open workspace immediately when shared storage confirms the
+        // credential is gone. The event itself may predate a replacement login.
+        if (event.newValue === null && initialized && !restoreIssue && boundary.snapshot().session &&
+            'readSessionSnapshot' in sessionStorage &&
+            sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY)?.session === null) {
+          clearTimeout(reconcileTimer);
+          reconcileRevision++;
+          onSession('SIGNED_OUT', null);
+        } else reconcileBrowserSession();
+      }
       if (event.key === RECOVERY_KEY && event.newValue === null && event.oldValue) {
         const prior = boundary.snapshot();
         if (!prior.recovering || !prior.session) return;

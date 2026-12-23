@@ -274,7 +274,7 @@ function authProvider(path, first, callback, {
     notify(event, next) { authEvent(event, next); },
     disconnect() { offline = true; },
     reconnect() { offline = false; networkListeners.forEach((listener) => listener(true)); },
-    storageChanged() { listeners.get('storage')?.({ key }); },
+    storageChanged(event = {}) { listeners.get('storage')?.({ key, newValue: items.get(key) ?? null, ...event }); },
     render() {
       index = 0;
       effects = [];
@@ -481,7 +481,9 @@ test('a browser storage event retires a replaced account before the replacement 
 
     wait = true;
     view.store(next);
-    view.storageChanged();
+    // An earlier removal can arrive after the next credential was written.
+    view.storageChanged({ newValue: null });
+    assert.equal(view.render().session?.access_token, first.access_token);
     t.mock.timers.tick(150);
     await reading.promise;
     const whileReading = view.render();
@@ -597,15 +599,23 @@ test('a delayed SDK sign-out cannot eject a replacement login in the same browse
   // broadcasts that same sign-out. The reader can sign in again meanwhile.
   view.store(null);
   view.storageChanged();
+  const signedOut = view.render();
+  assert.equal(signedOut.session, null);
+  assert.equal(signedOut.queryViewer, null);
+  view.storageChanged();
+  view.notify('SIGNED_OUT', null);
   t.mock.timers.tick(150);
   await tick();
-  assert.equal(view.render().session, null);
+  assert.equal(view.render().sessionScope, signedOut.sessionScope);
   view.setPasswordSession(replacement);
   await view.render().signIn(replacement.user.email, 'fixture-password');
   view.render();
   await tick();
   assert.equal(view.render().queryViewer, 'replacement');
 
+  view.storageChanged({ newValue: null });
+  assert.equal(view.render().queryViewer, 'replacement');
+  t.mock.timers.tick(150);
   view.notify('SIGNED_OUT', null);
   await tick();
   assert.equal(view.render().session?.access_token, replacement.access_token);
