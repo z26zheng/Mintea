@@ -72,6 +72,7 @@ export default function SignIn() {
   });
   const emailInput = useRef<TextInput>(null);
   const passwordInput = useRef<TextInput>(null);
+  const focusAfterPasswordCancel = useRef(false);
   const activeAction = useRef<{ kind: Action; cancellation?: AbortController | undefined } | null>(null);
   const previousScope = useRef(sessionScope);
   const webPasswordForm = useRef({});
@@ -95,13 +96,17 @@ export default function SignIn() {
     setPasswordTouched(false);
   }
 
-  useClearOnLeave(() => {
-    clearPassword();
+  function abortActiveAction() {
     const action = activeAction.current;
     if (!action?.cancellation) return;
-    activeAction.current = null;
+    finish(action);
     action.cancellation.abort();
-    setBusy(null);
+  }
+
+  useClearOnLeave(() => {
+    focusAfterPasswordCancel.current = false;
+    clearPassword();
+    abortActiveAction();
   });
 
   const cancelGoogle = useCallback(() => {
@@ -145,6 +150,12 @@ export default function SignIn() {
     setProviderError(null);
     setNotice(status?.notice ?? null);
   }, [clearCooldown, mode, sessionScope, signedIn, status?.notice, statusKey]);
+
+  useLayoutEffect(() => {
+    if (busy || !focusAfterPasswordCancel.current) return;
+    focusAfterPasswordCancel.current = false;
+    passwordInput.current?.focus();
+  }, [busy]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -217,6 +228,15 @@ export default function SignIn() {
     if (activeAction.current !== action) return;
     activeAction.current = null;
     setBusy(null);
+  }
+
+  function cancelPasswordSignIn() {
+    const action = activeAction.current;
+    if (action?.kind !== 'password' || !action.cancellation) return;
+    focusAfterPasswordCancel.current = Platform.OS === 'web';
+    abortActiveAction();
+    clearPassword();
+    setNotice('Sign-in canceled.');
   }
 
   function openPasswordHelp(setup = false) {
@@ -459,6 +479,7 @@ export default function SignIn() {
         loading={busy === 'password'}
         disabled={Boolean(busy && busy !== 'password')}
       />
+      {!isSignUp && busy === 'password' ? <AuthButton label="Cancel sign-in" secondary onPress={cancelPasswordSignIn} /> : null}
       {!isSignUp ? (
         <View className="flex-row flex-wrap justify-center gap-x-1">
           <AuthTextButton label="Forgot your password?" onPress={() => openPasswordHelp()} disabled={Boolean(busy)} />

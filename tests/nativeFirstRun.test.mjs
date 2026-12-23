@@ -997,6 +997,58 @@ test('leaving password sign-in clears the password and aborts the pending action
   }
 });
 
+test('canceling pending password sign-in keeps the form and invitation available for another attempt', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const pending = [Promise.withResolvers(), Promise.withResolvers()];
+    const requests = [];
+    const invite = 'a'.repeat(64);
+    const task = authFlow.createAuthTask();
+    task.rememberGuarded('/dashboard');
+    const screen = view('app/(auth)/sign-in.tsx', { platform, params: { resume: 'family-switch' }, auth: {
+      authTask: task, familySwitch: { token: invite, pasted: true },
+      signIn: (email, _password, reviewFamily, _form, signal) => {
+        requests.push({ email, reviewFamily, signal });
+        return pending[requests.length - 1].promise;
+      },
+    } });
+    screen.render();
+    assert.equal(screen.actions.has('Cancel sign-in'), false, platform);
+    screen.fields.get('Email address').onChangeText('reader@example.test');
+    screen.fields.get('Password').onChangeText('fixture-password');
+    screen.render();
+    const canceledLogin = screen.actions.get('Sign in').onPress();
+    screen.render();
+    assert.equal(requests[0].signal.aborted, false, platform);
+    screen.actions.get('Cancel sign-in').onPress();
+    assert.equal(requests[0].signal.aborted, true, platform);
+    assert.match(screen.render(), /family invitation.*Sign-in canceled\./s, platform);
+    assert.equal(screen.fields.get('Email address').value, 'reader@example.test', platform);
+    assert.equal(screen.fields.get('Password').value, '', platform);
+    assert.equal(screen.fields.get('Password').editable, true, platform);
+    assert.equal(screen.actions.has('Cancel sign-in'), false, platform);
+    assert.deepEqual(screen.calls, [], platform);
+    assert.equal(task.peek(), '/dashboard', platform);
+    if (platform === 'web') assert.equal(screen.focus.at(-1), 'Password');
+
+    screen.fields.get('Password').onChangeText('replacement-password');
+    screen.render();
+    const nextLogin = screen.actions.get('Sign in').onPress();
+    pending[0].reject(Object.assign(new AuthActionError('Confirm the canceled address'), { needsConfirmation: true }));
+    await canceledLogin;
+    assert.doesNotMatch(screen.render(), /Confirm your email|Confirm the canceled address/, platform);
+    assert.equal(screen.fields.get('Password').value, 'replacement-password', platform);
+    assert.equal(screen.fields.get('Password').editable, false, platform);
+    assert.deepEqual(requests.map(({ email, reviewFamily, signal }) => [email, reviewFamily, signal.aborted]),
+      [['reader@example.test', true, true], ['reader@example.test', true, false]], platform);
+
+    pending[1].resolve();
+    await nextLogin;
+    screen.render();
+    assert.equal(screen.fields.get('Password').editable, true, platform);
+    assert.equal(screen.fields.get('Password').value, '', platform);
+  }
+});
+
 test('an Apple sign-in retry uses account switch mode only when the route restores it', async () => {
   for (const status of ['switch-account', undefined]) {
     const starts = [];
