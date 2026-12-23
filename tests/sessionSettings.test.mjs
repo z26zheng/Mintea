@@ -58,7 +58,7 @@ function setup(platform = 'web') {
     },
     'react-native': {
       Platform: { OS: platform }, Text: pass,
-      useWindowDimensions: () => ({ width: screen.width, fontScale: screen.fontScale }),
+      useWindowDimensions: () => ({ width: screen.width, height: screen.height ?? 812, fontScale: screen.fontScale }),
       BackHandler: { addEventListener: (_event, handler) => {
         screen.back = handler;
         return { remove: () => { if (screen.back === handler) screen.back = undefined; } };
@@ -568,6 +568,29 @@ test('Profile and Access reveal the entire decision on layout, including when it
     ui.render({ access });
     assert.equal(ui.screen.layout, undefined);
     assert.deepEqual(ui.events, []);
+  }
+});
+
+test('Profile keeps the account identity through review when it fits and prioritizes confirmation on short screens', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const ui = setup(platform);
+    for (const action of ['Switch account', 'Sign out']) {
+      for (const [width, height, fontScale, showIdentity] of [[390, 812, 1, true], [1240, 860, 1, true],
+        [320, 510, 1, false], [720, 350, 1, false], [390, 820, 2, false]]) {
+        Object.assign(ui.screen, { width, height, fontScale });
+        ui.remount();
+        assert.match(ui.render(), /Taylor.*taylor@example\.test.*Switch account.*Sign out/);
+        ui.press(action);
+        ui.render();
+        const panel = renderToStaticMarkup(createElement(pass, null, ui.screen.layout.children));
+        assert.equal(panel.includes('Taylor'), showIdentity, platform + ' ' + width + ' ' + height);
+        assert.equal(panel.split('taylor@example.test').length, 2);
+        assert.ok(ui.buttons.has('Cancel') && ui.buttons.has(action));
+        ui.press('Cancel');
+        assert.match(ui.render(), /Taylor.*taylor@example\.test.*Switch account.*Sign out/);
+        assert.deepEqual(ui.events, []);
+      }
+    }
   }
 });
 

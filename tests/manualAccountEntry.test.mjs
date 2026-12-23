@@ -823,7 +823,7 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
 });
 
 function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility,
-  { focus, accountRead = {} } = {}) {
+  { focus, accountRead = {}, initialSnapshot = null } = {}) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
@@ -832,6 +832,8 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   const slots = [];
   const effects = [];
   const writes = [];
+  const confirmations = [];
+  const balanceFocus = [];
   const switchWrites = [];
   const opened = [];
   const nativeFocusEvents = [];
@@ -846,12 +848,15 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   let visibilityDone;
   let position = 0;
   let exit;
+  let balanceFailure;
   const virtual = (type, props) => ({ type, props });
   const noop = () => {};
   const hosts = new Proxy({}, { get: (_, name) => name });
   const viewer = { session: { user: { id: 'viewer' } }, queryViewer: 'viewer' };
-  const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isFetchedAfterMount: true };
+  const profile = { data: { id: 'viewer', household_id: 'home', timezone: 'UTC' }, isSuccess: true, isFetchedAfterMount: true };
   const roster = { isSuccess: true, isFetchedAfterMount: true, ...accountRead };
+  const today = '2026-12-23';
+  const balanceRead = { data: initialSnapshot, isSuccess: true, refetch: async () => {} };
   const accountLabels = load('lib/useAccountDisambiguation.ts', {
     react: { useMemo: (read) => read() },
     '@tanstack/react-query': { useQuery: () => ({}) },
@@ -896,12 +901,25 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     '@tanstack/react-query': {
       useQueryClient: () => ({ invalidateQueries: noop }),
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile
+        : queryKey[0] === 'today-balance' ? balanceRead
         : { ...roster, data: [account, ...siblings], refetch: async () => ({ data: [account, ...siblings] }) },
       useMutation(options) {
         const index = position++;
         return {
           ...slots[index],
           reset: () => { slots[index] = undefined; },
+          async mutateAsync(variables) {
+            slots[index] = { variables, isPending: true };
+            try {
+              const data = await options.mutationFn(variables);
+              await options.onSuccess?.(data, variables);
+              slots[index] = { variables, data, isSuccess: true };
+              return data;
+            } catch (error) {
+              slots[index] = { variables, error, isError: true };
+              throw error;
+            }
+          },
           mutate(variables) {
             const visibilityWrite = familyVisibility && (Array.isArray(variables) || variables?.accounts);
             if (!variables?.field && !visibilityWrite) return options.mutationFn(variables);
@@ -928,7 +946,14 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       canConfirmManualAccountBalance,
       formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, manualActivityAccounts, reviewAccountEdits, reviewManualCardLimit,
       saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
-      saveManualAccount: (_, basis, patch) => writes.push({ legacy: true, basis, patch }),
+      saveManualAccount: (_, basis, patch) => {
+        writes.push({ legacy: true, basis, patch });
+        if (focus !== 'balance') return;
+        if (balanceFailure) throw balanceFailure;
+        account = { ...account, updated_at: 'saved-revision', current_balance_cents: manualAccountContribution(patch.balanceCents, basis.is_asset) };
+        balanceRead.data = { balanceCents: account.current_balance_cents, currency: account.currency };
+        return account;
+      },
       updateAccount: (_, id, patch, expectedUpdatedAt) => {
         switchWrites.push({ id, patch, expectedUpdatedAt });
         return new Promise((resolve, reject) => { settleSwitch = { resolve, reject }; });
@@ -958,6 +983,28 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
   };
   modules['../../lib/useEvidenceFocus'] = load('lib/useEvidenceFocus.ts', modules);
+  if (focus === 'balance') {
+    modules['../../components/accounts/ConfirmManualBalance'] = load('components/accounts/ConfirmManualBalance.tsx', {
+      ...modules,
+      '../ui': hosts,
+      '../../lib/useReportingDate': { useReportingDate: () => today },
+      '../../lib/useInlineFocus': { useInlineFocus: () => ({
+        captureOrigin: () => null, request: (name) => balanceFocus.push(name), target: noop,
+      }) },
+      '@mintea/core': {
+        ...modules['@mintea/core'], formatExactMoney, formatFullDate: (date) => date,
+        accountBalanceHistoryKey: ['account-balance-history'], historicalCurrencyBalancesKey: ['historical-balances'],
+        cardUsageBalancesKey: ['accounts', 'card-usage'], syncedSavingsGoalsKey: () => ['accounts', 'synced-savings-goals'],
+        currentManualBalanceQuery: () => ({ queryKey: ['today-balance'] }),
+        async confirmManualAccountBalance(_, reviewed, date, snapshot) {
+          confirmations.push({ reviewed, date, snapshot });
+          if (balanceFailure) throw balanceFailure;
+          balanceRead.data = { balanceCents: reviewed.current_balance_cents, currency: reviewed.currency };
+          return { confirmed_on: today };
+        },
+      },
+    });
+  }
   if (familyVisibility) {
     const { AccountVisibilityReview } = load('components/family/FamilyVisibility.tsx', {
       ...modules,
@@ -988,13 +1035,12 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     effects.splice(0).forEach((effect) => effect());
     const matching = (label) => ({ type, props }) => [type, props.label, props.accessibilityLabel, props.children].includes(label);
     const find = (label) => nodes.find(matching(label))?.props;
-    find.order = (label) => nodes.findIndex(matching(label));
     find.count = (label) => nodes.filter(matching(label)).length;
     return find;
   }
   render();
   return {
-    render, writes, switchWrites, opened, roster, profile, viewer, nativeFocusEvents, heading,
+    render, writes, confirmations, balanceFocus, switchWrites, opened, roster, profile, viewer, nativeFocusEvents, heading,
     get dismissed() { return dismissed; }, get exit() { return exit; },
     paintEntry() {
       for (const [id, callback] of entryFrames) { entryFrames.delete(id); callback(); }
@@ -1006,6 +1052,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       return render();
     },
     refreshAccount(patch) { account = { ...account, ...patch }; },
+    failBalance(error) { balanceFailure = error; },
     finishSwitch(revision, latest) {
       const updated = { ...account, ...switchWrites.at(-1).patch, updated_at: revision };
       account = { ...updated, ...latest };
@@ -1184,45 +1231,123 @@ test('a clean manual cash or card account offers confirmation independently of a
   assert.equal(manualCardEditor('viewer', { ...card, currency: 'JPY' }).render()('ConfirmManualBalance'), undefined);
 });
 
-test('a manual balance shortcut waits for a fresh read and puts one reviewed balance action first', () => {
+test('the balance shortcut waits for a fresh read and records an unchanged balance once', async () => {
   const cash = { type: 'depository', is_asset: true, current_balance_cents: 271300 };
   const editor = manualCardEditor('viewer', cash, 'ios', [], undefined, {
     focus: 'balance', accountRead: { isFetchedAfterMount: false, isFetching: true },
   });
   const loading = editor.render();
   assert.equal(loading('Loading').label, 'Loading account details…');
-  assert.equal(loading('ConfirmManualBalance'), undefined);
+  assert.equal(loading('Record today’s balance'), undefined);
   assert.deepEqual(editor.writes, []);
 
   Object.assign(editor.roster, { isPaused: true, isFetching: false });
   const paused = editor.render();
   assert.match(paused('ErrorNotice').message, /Reconnect to review this balance/);
-  assert.equal(paused('ConfirmManualBalance').disabled, true);
+  assert.equal(paused('Record today’s balance').disabled, true);
   assert.equal(paused('Current balance (CAD)').editable, false);
 
   Object.assign(editor.roster, { isFetchedAfterMount: true, isFetching: false, isPaused: false });
   const ready = editor.render();
   assert.equal(ready('ModalHeader').title, 'Update balance');
-  assert.equal(ready.count('ConfirmManualBalance'), 1);
-  assert.ok(ready.order('ConfirmManualBalance') < ready.order('AccountSummary'));
-  assert.equal(ready('ConfirmManualBalance').disabled, false);
+  assert.equal(ready('ModalHeader').action, undefined);
+  assert.equal(ready('AccountSummary'), undefined);
+  assert.equal(ready('Name'), undefined);
+  assert.equal(ready.count('Record today’s balance'), 1);
+  assert.equal(ready('Save balance change'), undefined);
   editor.paintEntry();
   assert.deepEqual(editor.nativeFocusEvents.at(-1), [editor.heading, 'focus']);
-  ready('ConfirmManualBalance').onDone();
+  ready('Current balance (CAD)').onChangeText('2713.0');
+  const record = editor.render()('Record today’s balance');
+  assert.equal(record.disabled, false);
+  record.onPress();
+  record.onPress();
+  await flushReceiptReads();
+  record.onPress();
+  assert.equal(editor.confirmations.length, 1);
+  assert.equal(editor.confirmations[0].reviewed.updated_at, 'revision');
+  assert.equal(editor.confirmations[0].snapshot, null);
+  const saved = editor.render();
+  assert.ok(saved('Balance recorded for 2026-12-23.'));
+  assert.equal(saved('Record today’s balance'), undefined);
+  assert.equal(saved('Current balance (CAD)'), undefined);
+  assert.equal(saved('Done').disabled, false);
+  assert.equal(editor.exit.dirty, false);
+  assert.deepEqual(editor.balanceFocus, ['done']);
+  saved('Done').onPress();
   assert.equal(editor.dismissed, 1);
   assert.deepEqual(editor.writes, []);
+});
 
-  ready('Current balance (CAD)').onChangeText('17.50');
+test('the balance shortcut saves a changed amount once and waits for Done', async () => {
+  const editor = manualCardEditor('viewer', {}, 'ios', [], undefined, {
+    focus: 'balance', initialSnapshot: { balanceCents: -1100, currency: 'CAD' },
+  });
+  const clean = editor.render();
+  assert.ok(clean('Balance confirmed for 2026-12-23.'));
+  assert.equal(clean('Done').disabled, false);
+  const field = 'Amount owed or credit (CAD)';
+  clean(field).onChangeText('12.345');
+  const invalid = editor.render();
+  assert.equal(invalid('Save balance change').disabled, true);
+  assert.equal(invalid('Record today’s balance'), undefined);
+  invalid(field).onSubmitEditing();
+  assert.deepEqual(editor.writes, []);
+  assert.deepEqual(editor.confirmations, []);
+
+  invalid(field).onChangeText('0');
+  const edited = editor.render();
+  assert.equal(edited('Record today’s balance'), undefined);
+  assert.equal(edited('Credit limit (CAD)'), undefined);
+  assert.equal(edited.count('Save balance change'), 1);
+  assert.equal(edited('Save balance change').disabled, false);
+  assert.equal(editor.exit.dirty, true);
+  edited(field).onSubmitEditing();
+  edited('Save balance change').onPress();
+  await flushReceiptReads();
+  edited('Save balance change').onPress();
+  const saved = editor.render();
+  assert.ok(saved('Balance updated to CA$0.00.'));
+  assert.equal(saved('Save balance change'), undefined);
+  assert.equal(saved('Done').disabled, false);
+  assert.equal(editor.dismissed, 0);
+  assert.equal(editor.exit.dirty, false);
+  saved('Done').onPress();
+  assert.equal(editor.dismissed, 1);
+  assert.equal(editor.writes.length, 1);
+  assert.equal(editor.writes[0].basis.updated_at, 'revision');
+  assert.deepEqual(editor.writes[0].patch, { balanceCents: 0 });
+  assert.deepEqual(editor.confirmations, []);
+});
+
+test('the balance shortcut rejects invalid account access and stale revisions', async () => {
+  const cash = { type: 'depository', is_asset: true, current_balance_cents: 271300 };
+  const editor = manualCardEditor('viewer', cash, 'ios', [], undefined, { focus: 'balance' });
+  editor.render()('Current balance (CAD)').onChangeText('17.50');
   editor.refreshAccount({ updated_at: 'new-revision', current_balance_cents: 300000 });
   const stale = editor.render();
-  assert.equal(stale('ConfirmManualBalance').disabled, true);
-  assert.equal(stale('ModalHeader').action.disabled, true);
+  assert.equal(stale('Save balance change').disabled, true);
+  assert.equal(stale('ModalHeader').action, undefined);
   assert.match(stale('ErrorNotice').message, /changed while you were editing/);
+  stale('Save balance change').onPress();
+  assert.deepEqual(editor.writes, []);
 
+  const raced = manualCardEditor('viewer', cash, 'ios', [], undefined, { focus: 'balance' });
+  raced.render()('Current balance (CAD)').onChangeText('17.50');
+  raced.failBalance(Object.assign(new Error('The account changed. Review its latest balance.'), { code: '40001' }));
+  raced.render()('Save balance change').onPress();
+  await flushReceiptReads();
+  const rejected = raced.render();
+  assert.equal(rejected('Done'), undefined);
+  assert.equal(rejected('Save balance change'), undefined);
+  assert.match(rejected('ErrorNotice').message, /account changed/i);
+  assert.equal(raced.writes.length, 1);
+  assert.deepEqual(raced.confirmations, []);
+  assert.equal(raced.exit.dirty, true);
   for (const [owner, row] of [['other-owner', cash], ['viewer', { ...cash, is_hidden: true }],
     ['viewer', { ...cash, plaid_item_id: 'bank' }]]) {
     const denied = manualCardEditor(owner, row, 'ios', [], undefined, { focus: 'balance' }).render();
-    assert.equal(denied('ConfirmManualBalance'), undefined);
+    assert.equal(denied('Record today’s balance'), undefined);
     assert.equal(denied('Current balance (CAD)'), undefined);
     assert.match(denied('ErrorNotice').message, /confirmation is unavailable/);
   }
@@ -1260,7 +1385,7 @@ test('balance confirmation handles older backends, duplicate taps and a changed 
         async mutateAsync(variables) {
           try {
             const data = await options.mutationFn(variables);
-            await options.onSuccess();
+            await options.onSuccess(data, variables);
             result = { data, variables };
           } catch (error) {
             result = { error, variables };

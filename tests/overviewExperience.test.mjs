@@ -1305,11 +1305,12 @@ test('no included balances is unavailable while zero is still a recorded amount'
   assert.doesNotMatch(stale, /View accounts/);
 });
 
-test('Overview first balance state shows the current total and one action before historical charts', () => {
+test('Overview shows one amount before and after the first balance date, with ranges to find earlier observations', () => {
   const actions = new Map();
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
       Pressable: ({ accessibilityLabel, children, onPress }) => {
+        if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
         if (typeof children?.[0]?.props?.children === 'string') actions.set(children[0].props.children, onPress);
         return createElement('button', { 'aria-label': accessibilityLabel }, children);
       } },
@@ -1317,17 +1318,20 @@ test('Overview first balance state shows the current total and one action before
     '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '6M', 'ALL'] },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/choiceKeyboard': { moveInlineRadio: empty },
-    '../ui': { Card: pass, ErrorNotice: empty, Money: ({ cents }) => cents === null ? 'Out of range' : formatMoney(cents) },
-    '../FinancialChart': { FinancialChart: ({ headlineCents }) => formatMoney(headlineCents), balancePointStatus: () => null },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: ({ cents, currency }) => cents === null ? 'Out of range' : formatMoney(cents, { currency }) },
+    '../FinancialChart': { FinancialChart: ({ headlineCents }) => createElement('div', { 'data-chart': true }, formatMoney(headlineCents)),
+      balancePointStatus: () => null },
     './TrendControls': { TrendControls: empty },
   });
   let opens = 0;
+  let earlier = 0;
+  let selectedRange;
   const props = {
     data: [{ date: '2026-12-21', netCents: null, cashFlowCents: -1000, balanceCoverage: null }],
-    preset: '6M', currency: 'USD', currencies: ['USD'], openAccounts() {},
+    preset: '6M', currency: 'USD', currencies: ['USD'], openAccounts() {}, onPreset: (range) => { selectedRange = range; },
     summary: { netCents: 432198, assetsCents: 432198, liabilitiesCents: 0 },
     todayBalance: { label: 'Update today’s balance', trigger: null, open: () => { opens++; } },
-    earlierBalances: { label: 'Add earlier balances', trigger: null, open() {} },
+    earlierBalances: { label: 'Add earlier balances', trigger: null, open: () => { earlier++; } },
   };
   const render = (overrides = {}) => renderToStaticMarkup(createElement(TrendPanel, { ...props, noBalanceHistory: true, ...overrides }));
   const firstBalance = render();
@@ -1345,9 +1349,34 @@ test('Overview first balance state shows the current total and one action before
   const firstObservation = { ...props.data[0], netCents: 432198, balanceCoverage: {
     netWorth: { eligibleAccounts: 1, coveredAccounts: 1, recordedAccounts: 1, lastRecordedDate: '2026-12-21' },
   } };
-  const withHistory = render({ data: [firstObservation], noBalanceHistory: false });
-  assert.match(withHistory, /1M chart range.*\$4,321\.98/);
-  assert.doesNotMatch(withHistory, /Update today’s balance|Current total/);
+  const recorded = (data, overrides = {}) => render({ data, noBalanceHistory: false, ...overrides });
+  const withHistory = recorded([firstObservation]);
+  assert.match(withHistory, /Up to five years of history.*Recorded December 21, 2026.*\$4,321\.98.*A second balance date starts the trend.*Add earlier balances.*View accounts/);
+  assert.equal(withHistory.match(/\$4,321\.98/g).length, 1);
+  assert.doesNotMatch(withHistory, /Update today’s balance|Current total|Latest assets|data-chart/);
+  actions.get('Up to five years of history')();
+  actions.get('Add earlier balances')();
+  assert.equal(selectedRange, 'ALL');
+  assert.equal(earlier, 1);
+
+  const nextDate = '2026-12-22';
+  const carried = { ...firstObservation, date: nextDate, balanceCoverage: {
+    netWorth: { ...firstObservation.balanceCoverage.netWorth, recordedAccounts: 0 },
+  } };
+  const afterOneDay = recorded([firstObservation, carried], { balanceDetails: () => 'Account changes' });
+  assert.match(afterOneDay, /Recorded December 21, 2026/);
+  assert.doesNotMatch(afterOneDay, /December 22|data-chart|Account changes/);
+
+  const nextObservation = { ...carried, netCents: 433000, balanceCoverage: {
+    netWorth: { ...firstObservation.balanceCoverage.netWorth, lastRecordedDate: nextDate },
+  } };
+  const afterTwoDays = recorded([firstObservation, nextObservation], { balanceDetails: () => 'Account changes' });
+  assert.match(afterTwoDays, /data-chart="true">\$4,330\.00.*Account changes/);
+  assert.doesNotMatch(afterTwoDays, /A second balance date starts the trend|Add earlier balances/);
+
+  const debt = recorded([firstObservation], { currency: 'CAD', currencies: ['USD', 'CAD'],
+    summary: { netCents: 433000, assetsCents: 443000, liabilitiesCents: -10000 } });
+  assert.match(debt, /Recorded December 21, 2026.*CA\$4,321\.98.*Current account totals.*Assets.*CA\$4,430\.00.*Liabilities.*CA\$100\.00.*View accounts in CAD/);
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {
@@ -1414,9 +1443,12 @@ test('Overview separates current account totals from the partial chart and keeps
   for (const recorded of [0, 1, 2]) {
     assert.match(render(recorded), /Current account totals.*Assets.*\$215\.00.*Liabilities.*\$15\.00.*View accounts/);
     assert.doesNotMatch(render(recorded), /2 of 5 accounts/);
+  }
+  for (const recorded of [0, 1]) {
     assert.match(render(recorded, 2), /Latest assets/);
     assert.doesNotMatch(render(recorded, 2), /Current account totals|2 of 2 accounts/);
   }
+  assert.match(render(2, 2), /Recorded December 22, 2026.*\$100\.00.*Current account totals.*Assets.*\$215\.00.*Liabilities.*\$15\.00/);
   assert.match(render(1), /1 of 2 balances updated/);
   assert.match(render(0), /Latest reading Dec 21/);
 });

@@ -5,7 +5,7 @@ import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-quer
 
 import { useAuth } from '../../lib/auth';
 import type { SignInStatus } from '../../lib/authFlow';
-import { palette, useTheme } from '../../lib/theme';
+import { useTheme } from '../../lib/theme';
 import { useInlineFocus } from '../../lib/useInlineFocus';
 import { Button, DecorativeIcon, ErrorNotice } from '../ui';
 import { LockMinteaButton } from './LockMinteaButton';
@@ -14,6 +14,8 @@ import { sessionExitBlockingMutations, settingsSessionExitKey } from './settings
 type SessionProps = {
   hasDrafts: boolean;
   children?: ReactNode;
+  /** Keep the name and avatar above the decision when there is room for both actions. */
+  keepIdentity?: boolean;
   targetRef?: Ref<View>;
   onStart?: () => void;
   revealSession?: (node: View) => void;
@@ -25,9 +27,9 @@ const androidFocusBorder = 'android:border-2 android:focus:border-ink-950 dark:a
 
 // Profile and Access use the same two-step flow. Opening a shortcut, a search
 // result or a deep link can focus the controls but never ends a session.
-export function SessionSettings({ hasDrafts, children, targetRef, onStart, revealSession, invitationSwitch, profileLayout }: SessionProps) {
+export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, onStart, revealSession, invitationSwitch, profileLayout }: SessionProps) {
   const { session, signOut, authTask } = useAuth();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const android = Platform.OS === 'android';
   const focused = useIsFocused();
   const queries = useQueryClient();
@@ -103,20 +105,20 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
   const switching = action === 'switch-account';
   const account = session?.user.email?.trim() || 'Current Mintea account';
   const profile = profileLayout !== undefined;
+  const reviewIdentity = profile && keepIdentity && !invitationSwitch && !!children;
   const belowIdentity = profile && profileLayout !== 'inline';
   const stacked = profileLayout === 'stacked';
   const control = 'min-h-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 web:motion-safe:transition-colors web:motion-safe:duration-150';
   const initialRow = `max-w-full ${belowIdentity ? 'w-full' : ''} ${stacked ? 'gap-2' : `flex-row flex-wrap items-center ${profile ? 'gap-2' : 'gap-1'}`} ${disabled ? 'opacity-50' : ''}`;
-  const decisionStyle = `gap-2 border-t pt-3 web:scroll-my-2 ${profile ? 'border-mint-200 dark:border-mint-700' : 'border-ink-200 dark:border-ink-800'}`;
+  const decisionStyle = `gap-2 web:scroll-my-2 ${profile ? '' : 'border-t border-ink-200 pt-3 dark:border-ink-800'}`;
   const decisionRow = 'flex-row flex-wrap justify-end gap-2 pt-1';
   const switchSurface = profile
-    ? 'border border-mint-700 bg-mint-700 hover:bg-mint-800 active:bg-mint-900 dark:border-mint-200 dark:bg-mint-200 dark:hover:bg-mint-100 dark:active:bg-mint-300'
+    ? 'border border-mint-300 bg-white/90 hover:bg-mint-100 active:bg-mint-200 dark:border-mint-600 dark:bg-mint-950 dark:hover:bg-mint-800 dark:active:bg-mint-900'
     : 'bg-mint-50 hover:bg-mint-100 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900';
   const signOutSurface = profile
     ? 'border border-mint-300 bg-white/70 hover:bg-white active:bg-mint-100 dark:border-mint-600 dark:bg-mint-950 dark:hover:bg-mint-800 dark:active:bg-mint-900'
     : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800';
-  const switchIconColor = profile ? (isDark ? palette.mint[950] : palette.white) : colors.accent;
-  const switchLabelColor = profile ? 'text-white dark:text-mint-950' : 'text-mint-800 dark:text-mint-300';
+  const switchLabelColor = 'text-mint-800 dark:text-mint-300';
 
   function revealDecision() {
     if (focused && decision.current) revealSession?.(decision.current);
@@ -142,18 +144,24 @@ export function SessionSettings({ hasDrafts, children, targetRef, onStart, revea
         onPress={cancelAction ? cancel : () => start(status)}
         className={`${control} ${androidFocusBorder} ${surface} ${border} ${sizing} ${opacity} ${hidden ? 'hidden' : ''}`}>
         {!cancelAction ? <DecorativeIcon name={switchAction ? 'swap-horizontal-outline' : 'log-out-outline'} size={17}
-          color={switchAction ? switchIconColor : colors.textMuted} /> : null}
+          color={switchAction ? colors.accent : colors.textMuted} /> : null}
         <Text className={`min-w-0 shrink text-center text-sm font-semibold ${labelColor}`}>{label}</Text>
       </Pressable>
     );
   }
 
+  const question = switching ? 'Switch accounts?' : 'Sign out of Mintea?';
   const explanation = action ? (
     <>
-      <Text ref={confirmation} tabIndex={-1} accessibilityRole="header" aria-level={3}
+      {reviewIdentity ? (
+        <View className="w-full flex-row border-b border-mint-200 pb-3 dark:border-mint-700">
+          {children}
+        </View>
+      ) : null}
+      <Text accessibilityLabel={reviewIdentity ? `${question} ${account}` : undefined} ref={confirmation} tabIndex={-1} accessibilityRole="header" aria-level={3}
         className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-        {switching ? 'Switch accounts?' : 'Sign out of Mintea?'}
-        {!invitationSwitch ? (
+        {question}
+        {!invitationSwitch && !reviewIdentity ? (
           <Text className="text-sm font-semibold tracking-normal text-ink-800 dark:text-ink-100">{'\n'}{account}</Text>
         ) : null}
       </Text>

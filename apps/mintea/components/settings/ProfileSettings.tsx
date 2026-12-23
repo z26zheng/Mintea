@@ -256,7 +256,7 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, hasD
 }) {
   const { session, client } = useAuth();
   const profile = useQuery(profileQuery(client));
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const [identityWidth, setIdentityWidth] = useState(0);
   const readableIdentity = (identityWidth || width - 64) / Math.max(1, fontScale);
   const identityLayout = readableIdentity >= 540 ? 'inline' : readableIdentity >= 250 ? 'below' : 'stacked';
@@ -277,6 +277,7 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, hasD
         </View>
         <View testID="settings-identity-content" onLayout={({ nativeEvent }) => setIdentityWidth(nativeEvent.layout.width)}>
           <SessionSettings profileLayout={identityLayout} hasDrafts={hasDrafts} revealSession={revealSession}
+            keepIdentity={identityLayout !== 'stacked' && height / Math.max(1, fontScale) >= 680}
             targetRef={topic === 'identity' ? targetRef : undefined} onStart={() => onTopic(null)}>
             <Identity name={name} email={session?.user.email || 'Signed in'} inline={identityLayout === 'inline'} />
           </SessionSettings>

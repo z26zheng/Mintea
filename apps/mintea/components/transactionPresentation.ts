@@ -122,7 +122,7 @@ export function ledgerOfflineMessage(online: boolean, paused: boolean, hasRows: 
 /** Use the space left inside the navigation shell and account for larger text. */
 export function activityLayout(contentWidth: number, fontScale: number) {
   const readableWidth = contentWidth / Math.max(1, fontScale);
-  const stackSearchControls = readableWidth < 368;
+  const stackSearchControls = readableWidth < 480;
   return {
     showControlLabels: readableWidth >= 660,
     stackSearchControls,

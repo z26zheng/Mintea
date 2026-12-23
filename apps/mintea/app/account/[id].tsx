@@ -142,6 +142,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const [reloadNeeded, setReloadNeeded] = useState(false);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
   const [confirmationBusy, setConfirmationBusy] = useState(false);
+  const [balanceSaved, setBalanceSaved] = useState(false);
   const [destructiveAction, setDestructiveAction] = useState<
     'account' | DisconnectReview | null
   >(null);
@@ -316,11 +317,10 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const canEditBalance = Boolean(account?.is_manual && account.type !== 'real_estate' &&
     Number.isSafeInteger(account.current_balance_cents) && isManualAccountCurrency(account.currency));
   const canConfirmBalance = canEditBalance && account && session && canConfirmManualAccountBalance(account, session.user.id);
-  const balanceFirst = reviewBalance && canConfirmBalance;
   const balanceReviewBlocked = reviewBalance && (accounts.isFetching || accounts.isError || accounts.isPaused);
   const parsedBalance = edits?.changes.balanceCents;
   const invalidBalance = edits?.invalidBalance ?? false;
-  const canSave = canRename && !settingsBusy && !balanceReviewBlocked && editing && !invalidBalance && !limitEdit?.invalid && Boolean(name.trim());
+  const canSave = !reviewBalance && canRename && !settingsBusy && editing && !invalidBalance && !limitEdit?.invalid && Boolean(name.trim());
 
   function submit() {
     if (settingsBusy || saving.current || toggling.current || removing.current) return;
@@ -365,12 +365,13 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   }
 
   const exit = useDraftExit({
-    dirty: Boolean(account && !done && (editing || propertyState.dirty)),
+    dirty: Boolean(account && !done && !(reviewBalance && balanceSaved) && (editing || propertyState.dirty)),
     busy: working,
     dismiss,
     onEscape: destructiveAction ? cancelRemoval : undefined,
-    onSave: settingsBusy ? undefined : submit,
-    message: propertyState.editing ? 'Your unsaved property changes will be cleared.'
+    onSave: reviewBalance || settingsBusy ? undefined : submit,
+    message: reviewBalance ? 'Your balance change hasn’t been saved.'
+      : propertyState.editing ? 'Your unsaved property changes will be cleared.'
       : 'Your account edits haven’t been saved.',
   });
 
@@ -395,7 +396,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
     if (Platform.OS !== 'web' && !reviewBalance) return <Loading />;
     return (
       <Screen>
-        <ModalHeader title="Account details" onClose={exit.close} closeDisabled={working} />
+        <ModalHeader title={reviewBalance ? 'Update balance' : 'Account details'} onClose={exit.close} closeDisabled={working} />
         <Loading label="Loading account details…" />
       </Screen>
     );
@@ -403,10 +404,38 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   if (!account || (reviewBalance && !canConfirmBalance)) {
     return (
       <Screen>
-        <ModalHeader title="Account" titleRef={heading} onClose={exit.close} closeDisabled={working} />
+        <ModalHeader title={reviewBalance ? 'Update balance' : 'Account'} titleRef={heading} onClose={exit.close} closeDisabled={working} />
         {accounts.isError ? <ErrorNotice message="The account couldn’t load." onRetry={() => void accounts.refetch()} />
           : reviewBalance && accounts.isPaused ? <ErrorNotice message="Reconnect to review this balance." />
             : <ErrorNotice message={account ? 'Balance confirmation is unavailable for this account.' : 'This account is no longer available.'} />}
+      </Screen>
+    );
+  }
+
+  const accountLabel = accountChoiceLabel(account, accountQualifiers);
+  const accountError = error || stale ? (
+    <ErrorNotice message={stale ? 'This account changed while you were editing. Reload to see the latest details.' : error!}
+      onRetry={(reloadNeeded || stale) && !working ? () => exit.confirmReset(() => { void reloadDraft(); }) : undefined} />
+  ) : null;
+  if (reviewBalance && session) {
+    return (
+      <Screen>
+        <ModalHeader title="Update balance" titleRef={heading} onClose={exit.close} closeDisabled={working} />
+        {exit.confirmation}
+        <ScrollView contentContainerClassName="p-4 pb-16 sm:p-6" keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
+          <Card className="gap-3 p-4 sm:max-w-[480px]">
+            <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold text-ink-900 dark:text-ink-50">{accountLabel}</Text>
+            {!balanceSaved ? accountError : null}
+            {accounts.isError ? <ErrorNotice message="The latest balance couldn’t load." onRetry={() => void accounts.refetch()} />
+              : accounts.isPaused ? <ErrorNotice message="Reconnect to review this balance." /> : null}
+            <ConfirmManualBalance key={account.id} account={account} client={client} viewerId={session.user.id}
+              disabled={settingsBusy || balanceReviewBlocked || draft?.updatedAt !== account.updated_at}
+              edit={{ value: balance, changedCents: parsedBalance, invalid: invalidBalance, onChange: setBalance,
+                onSaved: () => setBalanceSaved(true) }}
+              onBusy={setConfirmationBusy} refreshAccount={accounts.refetch} onDone={exit.close} />
+          </Card>
+        </ScrollView>
       </Screen>
     );
   }
@@ -416,7 +445,6 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
     account.institution?.status === 'error' ||
     account.institution?.status === 'revoked';
   const shortcutsLocked = settingsBusy || editing;
-  const accountLabel = accountChoiceLabel(account, accountQualifiers);
   const canRecordActivity = session && manualActivityAccounts([account], account.household_id, session.user.id).eligible.length > 0;
   const switchFailed = Boolean(switchChange && toggle.isError);
   // Disabling a focused HTML checkbox blurs it. Keep both web switches in the
@@ -445,7 +473,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
         value={balance}
         maxLength={26}
         onChangeText={setBalance}
-        editable={!settingsBusy && !balanceReviewBlocked}
+        editable={!settingsBusy}
         keyboardType="numbers-and-punctuation"
         error={invalidBalance ? 'Enter a number with up to two decimal places.' : undefined}
       />
@@ -468,7 +496,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   return (
     <Screen>
       <ModalHeader
-        title={balanceFirst ? 'Update balance' : canRename ? 'Edit account' : 'Account'}
+        title={canRename ? 'Edit account' : 'Account'}
         titleRef={heading}
         closeDisabled={working}
         onClose={exit.close}
@@ -482,18 +510,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
 
       <ScrollView ref={scroll} contentContainerClassName="p-4 pb-16 sm:p-6" keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
-        {error || stale ? (
-          <ErrorNotice message={stale ? 'This account changed while you were editing. Reload to see the latest details.' : error!}
-            onRetry={(reloadNeeded || stale) && !working ? () => exit.confirmReset(() => { void reloadDraft(); }) : undefined} />
-        ) : null}
-        {balanceFirst ? (
-          <Card className="mb-4 gap-3 p-4 sm:max-w-[480px]">
-            <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold text-ink-900 dark:text-ink-50">{accountLabel}</Text>
-            {accounts.isError ? <ErrorNotice message="The latest balance couldn’t load." onRetry={() => void accounts.refetch()} />
-              : accounts.isPaused ? <ErrorNotice message="Reconnect to review this balance." /> : null}
-            {balanceEditor}
-          </Card>
-        ) : null}
+        {accountError}
         <AccountSummary account={account} accountLabel={accountLabel}>
           <AccountShortcut label="Activity" title="View transactions" icon="swap-horizontal-outline" disabled={shortcutsLocked} onPress={() =>
             router.dismissTo({ pathname: '/(tabs)/transactions', params: { accountId: account.id, resetFilters: '1' } })} />
@@ -554,10 +571,10 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
             ref={nameInput}
             label="Name"
             maxLength={180}
-            returnKeyType={(canEditBalance && !balanceFirst) || canEditLimit ? 'next' : 'done'}
+            returnKeyType={canEditBalance || canEditLimit ? 'next' : 'done'}
             submitBehavior="submit"
             onSubmitEditing={() => {
-              if (canEditBalance && !balanceFirst && name.trim()) balanceInput.current?.focus();
+              if (canEditBalance && name.trim()) balanceInput.current?.focus();
               else if (canEditLimit && name.trim()) limitInput.current?.focus();
               else submit();
             }}
@@ -568,7 +585,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
             className="min-w-0 sm:flex-1"
           />
 
-          {!balanceFirst ? balanceEditor : null}
+          {balanceEditor}
         </View>
         {canEditLimit ? (
           <Field ref={limitInput} label={`Credit limit (${account.currency})`} value={limit} onChangeText={setLimit}
@@ -760,9 +777,10 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
 
 export default function AccountDetailRoute() {
   const { id, focus } = useLocalSearchParams<{ id: string; focus?: string }>();
+  const reviewBalance = focus === 'balance';
   return (
     <RequireAuth>
-      <AccountDetail key={id} id={id} reviewBalance={focus === 'balance'} />
+      <AccountDetail key={reviewBalance ? `${id}:balance` : id} id={id} reviewBalance={reviewBalance} />
     </RequireAuth>
   );
 }

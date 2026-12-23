@@ -57,7 +57,7 @@ function renderedText(node) {
 }
 
 function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390,
-  effects = false, platform = 'web', document, consumeActivitySearch } = {}) {
+  effects = false, platform = 'web', motionAllowed = true, document, consumeActivitySearch } = {}) {
   const dismissal = dismissalHarness(platform);
   const slots = [];
   let index = 0;
@@ -191,6 +191,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/formKeyboard': { ...formKeyboard, decimalFormAmount: (amount) => formKeyboard.decimalFormAmount(amount, locale) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
     '../../lib/bulkPicker': bulkPicker,
     '../../lib/categoryImpact': categoryImpact,
     '../../lib/useIosDismissalRecovery': dismissal.hook,
@@ -775,12 +776,37 @@ test('Transactions refreshes the current saved search from its header or a nativ
     screen.render();
     const refreshing = screen.action('Refresh transactions');
     assert.deepEqual(refreshing.props.accessibilityState, { disabled: true, busy: true });
+    assert.ok([...elements(refreshing)].some(({ type }) => type === 'ActivityIndicator'));
     refreshing.props.onPress();
     if (platform !== 'web') {
       assert.equal(screen.list().props.refreshControl.props.refreshing, true);
       screen.list().props.refreshControl.props.onRefresh();
     }
     assert.deepEqual(screen.reads, ['page']);
+  }
+});
+
+test('refresh offers static busy feedback and a header action when reduced motion is active', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = activityScreen({ platform, wide: false, motionAllowed: false });
+    screen.render();
+    const refresh = screen.action('Refresh transactions');
+    assert.equal(screen.list().props.refreshControl, undefined);
+    refresh.props.onPress();
+    assert.deepEqual(screen.reads, ['page']);
+
+    Object.assign(screen.page, { isFetching: true, isRefetching: true });
+    screen.render();
+    const busy = screen.action('Refresh transactions');
+    const icon = [...elements(busy)].find(({ type }) => type === 'Ionicons');
+    assert.equal(icon.props.name, 'hourglass-outline');
+    assert.deepEqual(busy.props.accessibilityState, { disabled: true, busy: true });
+    assert.ok(![...elements(busy)].some(({ type }) => type === 'ActivityIndicator'));
+    assert.equal(screen.list().props.refreshControl, undefined);
+
+    screen.measure(720);
+    screen.render();
+    assert.equal(renderedText(screen.action('Refresh transactions')), 'Refreshing…');
   }
 });
 
@@ -1468,6 +1494,40 @@ test('clearing literal search keeps other filters and returns focus to its input
   screen.render();
   assert.equal(focused, true);
   assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true });
+});
+
+test('clicking filters, clear and refresh preserves a focused phone search', () => {
+  const document = { activeElement: null };
+  const screen = activityScreen({ params: { accountId }, wide: false, width: 390, document });
+  screen.render();
+  const input = screen.action('Search transactions').props;
+  const field = { focus() { document.activeElement = this; } };
+  input.ref.current = field;
+  field.focus();
+  assert.equal(input.submitBehavior, 'submit');
+  assert.equal(input.blurOnSubmit, false);
+  input.onSubmitEditing({ nativeEvent: { text: 'Willow ceramics' } });
+  screen.render();
+
+  function click(label) {
+    const { props } = screen.action(label);
+    let defaultPrevented = false;
+    props.onMouseDown({ button: 0, preventDefault() { defaultPrevented = true; } });
+    assert.equal(defaultPrevented, true, label);
+    props.onPress();
+    screen.render();
+    assert.equal(document.activeElement, field, label);
+    assert.equal(screen.action('Search transactions').props.ref.current, field, label);
+  }
+
+  click('Refresh transactions');
+  assert.deepEqual(screen.reads, ['page']);
+  click('Transaction filters, 1 active');
+  assert.equal(screen.action('Transaction filters, 1 active').props.accessibilityState.expanded, true);
+  click('Clear filters');
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, search: 'Willow ceramics' });
+  click('Clear transaction search');
+  assert.deepEqual(screen.filters(), { includeRowReferences: true });
 });
 
 test('a purchase opens from the committed search and returns to the same filtered Activity', () => {
@@ -2374,20 +2434,29 @@ test('a narrow filtered Activity toolbar gives the query its own row and keeps e
   assert.deepEqual(actionsRow.props.children.map(({ props }) => props.accessibilityLabel),
     ['Transaction filters, 1 active', 'Saved searches', 'Select transactions']);
   assert.deepEqual(actionsRow.props.children.map(renderedText), ['Filters', 'Saved', 'Select']);
-  assert.ok(screen.action('Clear transaction search'));
+  for (const action of actionsRow.props.children) assert.match(action.props.className, /min-h-11 min-w-11/);
+  assert.match(screen.action('Clear transaction search').props.className, /h-11 w-11/);
   assert.ok(screen.summary());
 
+  const searchRef = screen.action('Search transactions').props.ref;
   screen.measure(390);
+  screen.render();
+  assert.doesNotMatch(toolbar().props.className, /\bflex-row\b/);
+  assert.deepEqual(toolbar().props.children[1].props.children.map(renderedText), ['Filters', 'Saved', 'Select']);
+
+  screen.measure(480);
   screen.render();
   assert.match(toolbar().props.className, /\bflex-row\b/);
   assert.equal(screen.action('Search transactions').props.value, 'Cove Coffee');
+  assert.equal(screen.action('Search transactions').props.ref, searchRef);
   assert.deepEqual(screen.filters(), { includeRowReferences: true, search: 'Cove Coffee', accountIds: [accountId] });
 });
 
 test('the filter control stays labeled across phone, tablet and desktop layouts', () => {
   for (const { viewport, scene, wide, stacked, columns } of [
     { viewport: 320, scene: 320, wide: false, stacked: true, columns: false },
-    { viewport: 390, scene: 390, wide: false, stacked: false, columns: false },
+    { viewport: 390, scene: 390, wide: false, stacked: true, columns: false },
+    { viewport: 480, scene: 480, wide: false, stacked: false, columns: false },
     { viewport: 768, scene: 668, wide: true, stacked: false, columns: false },
     { viewport: 1280, scene: 1044, wide: true, stacked: false, columns: true },
   ]) {
@@ -2423,8 +2492,11 @@ test('an applied filter can be edited or removed directly without clearing the s
     picker.props.onClose();
     screen.render();
 
+    let filtersFocused = false;
+    screen.action('Transaction filters, 1 active').props.ref.current = { focus() { filtersFocused = true; } };
     screen.action('Remove accounts filter: Checking').props.onPress();
     screen.render();
+    assert.equal(filtersFocused, true);
     assert.deepEqual(screen.filters(), { includeRowReferences: true, search: 'coffee' });
     assert.equal(screen.action('Edit accounts filter: Checking'), undefined);
   }
