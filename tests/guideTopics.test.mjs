@@ -23,6 +23,14 @@ test('help finds common tasks, including privacy questions, using only published
   assert.equal(guideResults('privacy', '  '), guides.privacy);
 });
 
+test('saved receipts can be scanned again without confusing a split with an upload', () => {
+  assert.equal(guideResults('help', 'scan saved receipt')[0]?.id, 'receipt-prices');
+  const help = guideTopic('help', 'receipt-prices').paragraphs.join(' ');
+  assert.match(help, /open a saved JPEG or PNG.*Read item prices on this device/);
+  assert.match(help, /Review allocation.*one category.*Details.*Save split.*Save receipt/);
+  assert.match(guideTopic('privacy', 'receipt-storage').paragraphs.join(' '), /downloads a copy after an access check.*does not upload another copy/);
+});
+
 test('public disclosures describe private scores, device-only receipt scans, and sandbox services', () => {
   const text = (id) => guideTopic('privacy', id).paragraphs.join(' ');
   assert.match(text('credit'), /private Credit center.*excluded from shared reports.*expires 30 days after provider cleanup/);

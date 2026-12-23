@@ -106,7 +106,7 @@ function Preview({ receipt, file, onBack, busy, sharing, scanning, onShare, onRe
       ) : <Text accessibilityLiveRegion="polite" className={detail}>Preparing preview…</Text>}
       {loadScanImage && onRead ? (
         <View className="gap-2">
-          <Text className={detail}>Review the detected prices before adding items to your split draft.</Text>
+          <Text className={detail}>Check the prices before adding items to your split. Reading this picture won’t upload it again.</Text>
           <ReceiptEntryControl>
             <Button label="Read item prices on this device" variant="secondary" loading={scanning} disabled={busy}
               onPress={() => onRead(loadScanImage)} />

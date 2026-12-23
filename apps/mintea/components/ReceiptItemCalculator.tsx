@@ -282,7 +282,7 @@ export function ReceiptItemCalculator({
               setItems((current) => current.length < MAX_RECEIPT_ITEMS ? [...current, { key, amount: '', categoryId: null }] : current);
             }} />
           {calculation && calculation.parts.length < 2 ? (
-            <Text accessibilityLiveRegion="polite" className={secondary}>Use at least two categories with a nonzero amount after adjustment.</Text>
+            <Text accessibilityLiveRegion="polite" className={secondary}>A split needs two categories with money in each after adjustments. For one category, cancel the split and set it under Details.</Text>
           ) : parsed.length === items.length && calculation === null ? (
             <Text accessibilityLiveRegion="polite" className={secondary}>The entered prices are too large to allocate exactly.</Text>
           ) : null}

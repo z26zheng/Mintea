@@ -70,10 +70,11 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'receipt-prices', group: 'Accounts and activity', title: 'How do I split a purchase using a receipt?',
-    aliases: 'ocr scan item prices photo camera image jpeg png attachment category split',
+    aliases: 'ocr scan item prices photo camera image jpeg png attachment category split saved receipt',
     paragraphs: [
-      'On Android or iPhone, open an eligible posted purchase in your own account. Choose a photo or JPEG or PNG file under Add a receipt, then choose Read item prices on this device. Compare each suggested price with your receipt, edit or deselect items, then assign categories and review the split before saving.',
-      'Android reads English receipts. You can skip reading and enter prices by hand or paste receipt text in the split calculator. If you also want to attach the image, open Add a receipt and choose Save receipt.',
+      'On Android or iPhone, open an eligible posted purchase in your own account before splitting it. In Receipts, open a saved JPEG or PNG, or choose a picture under Add a receipt. Select Read item prices on this device. Android reads English receipts.',
+      'Check each price against the picture. Edit or deselect items, add them to the draft and assign categories. Review allocation shows how tax or any difference is shared across the items. If everything belongs in one category, set it under Details instead.',
+      'You can also enter prices or paste receipt text in the split calculator. Save split stores the category amounts. To attach a new image after scanning it, select it again and choose Save receipt.',
     ], command: 'transactions',
   },
   {
@@ -203,7 +204,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'receipt-storage', group: 'Data and services', title: 'How are receipts scanned and stored?',
     aliases: 'ocr image jpeg png file camera photo attachment split',
     paragraphs: [
-      'Receipt scanning is optional on iOS and Android. The selected image and recognized text stay on the device during scanning. If you save a split, Mintea stores the reviewed category amounts with your transaction.',
+      'Receipt scanning is optional on iOS and Android. Opening a saved receipt downloads a copy after an access check. The image and recognized text stay on the device during scanning. Reading prices from a saved picture does not upload another copy. If you save a split, Mintea stores the reviewed category amounts with your transaction.',
       'Save receipt separately uploads a selected file to private Supabase storage. You can remove saved files from the transaction. Your device or file provider can keep the original image, and copies you download or share remain outside Mintea.',
     ],
   },

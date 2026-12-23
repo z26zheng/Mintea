@@ -884,4 +884,10 @@ test('both ends of the receipt draft can open allocation and the review exposes 
   }
   const parts = [{ categoryId: 'food', amountCents: -100 }, { categoryId: null, amountCents: -1100 }];
   assert.deepEqual(saved, [parts, parts]);
+
+  render().find(({ props }) => props.accessibilityLabel === 'Clear category for item 1').props.onPress();
+  const same = render();
+  assert.equal(same.filter(({ props }) => props.label === 'Review allocation' && props.disabled).length, 2);
+  assert.ok(same.some(({ props }) => typeof props.children === 'string' && props.children.includes('set it under Details')));
+  assert.deepEqual(saved, [parts, parts]);
 });
