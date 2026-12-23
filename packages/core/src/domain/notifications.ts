@@ -88,6 +88,7 @@ export function buildAccountAlerts(source: (CurrentAccountAlert | CurrentAccount
 }
 
 type BillReminderEvent = BillEvent & { bill: BillEvent['bill'] & { plan: NonNullable<BillEvent['bill']['plan']> } };
+export type BillReminderTarget = { planId: string; nominalDate: string; date: string };
 
 export function upcomingBillReminderEvents(events: BillEvent[], today: string, end: string): BillReminderEvent[] {
   return events.filter((event): event is BillReminderEvent =>
@@ -97,7 +98,7 @@ export function upcomingBillReminderEvents(events: BillEvent[], today: string, e
 }
 
 export function buildBillDueAlerts(events: BillEvent[], today: string, end: string): DerivedNotification[] {
-  return upcomingBillReminderEvents(events, today, end).map(({ bill, nominalDate, date, hasPossibleMatch }) => ({
+  return upcomingBillReminderEvents(events, today, end).map(({ bill, nominalDate, date, amountCents, hasPossibleMatch }) => ({
     key: `condition:bill-due:${bill.plan.id}:${nominalDate}:${date}`,
     class: 'condition',
     kind: 'bill-due',
@@ -105,9 +106,10 @@ export function buildBillDueAlerts(events: BillEvent[], today: string, end: stri
     icon: 'calendar-outline',
     title: hasPossibleMatch ? 'Check a possible bill payment' : date === today ? 'Bill due today' : 'Bill due soon',
     message: hasPossibleMatch ? 'A posted charge could match this due date.' : 'A tracked bill is coming up.',
+    billTarget: { planId: bill.plan.id, nominalDate, date },
     possibleBillPayment: hasPossibleMatch || undefined,
     details: bill.plan.name ? {
-      label: bill.plan.name, currency: bill.plan.currency, amountCents: bill.plan.amount_cents, date,
+      label: bill.plan.name, currency: bill.plan.currency, amountCents, date,
     } : undefined,
     actionLabel: 'Review bill schedule',
     href: '/(tabs)/bills',
@@ -132,6 +134,7 @@ export type DerivedNotification = {
   actionLabel: string;
   details?: { label: string; currency: string; amountCents: number; thresholdCents?: number; date: string | null };
   budgetTarget?: BudgetReminderTarget;
+  billTarget?: BillReminderTarget;
   possibleBillPayment?: boolean;
   /** Expo Router path; kept as a string so core stays platform-agnostic. */
   href: string;

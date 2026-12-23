@@ -4,7 +4,9 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as dates from '../packages/core/src/domain/dates.ts';
+import { upcomingBillReminderEvents } from '../packages/core/src/domain/notifications.ts';
 import * as recurringBills from '../packages/core/src/domain/recurring.ts';
+import * as billAlertHandoff from '../apps/mintea/lib/billAlertHandoff.ts';
 import * as dialogStack from '../apps/mintea/lib/billDialogStack.ts';
 import * as calendar from '../apps/mintea/components/billCalendarView.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
@@ -68,7 +70,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   let frameId = 0;
   const result = {
     data, historyStatus, reviewScope: 'reader.home', hasScope: true, savingsCheck: {},
-    subscriptionSavingsScope: { userId: 'reader', householdId: 'home' },
+    verifiedScope: { userId: 'reader', householdId: 'home' },
     resetSave() {}, refetch() { retries++; },
     refetchTracking(options) { trackingRefreshes.push(options); },
   };
@@ -101,8 +103,9 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
     'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => searchParams, useRouter: () => router },
     'react-native-safe-area-context': elements('SafeAreaView'),
-    '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false },
+    '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false, upcomingBillReminderEvents },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width }) },
+    '../../lib/billAlertHandoff': billAlertHandoff,
     '../../lib/segmentStyles': segmentStyles,
     '../../lib/billEstimateReview': {},
     '../../lib/billDialogStack': dialogStack,
@@ -595,6 +598,54 @@ test('a moved, paid or unavailable forecast bill never opens another occurrence'
   }
 });
 
+test('a bill reminder waits for current history, expands the exact occurrence and returns to Alerts', () => {
+  const date = '2026-12-23';
+  const nominalDate = '2026-12-22';
+  const other = { bill, date, nominalDate: date, status: 'expected', amountCents: 3200 };
+  const target = { ...other, nominalDate };
+  const ui = workspace({ bills: [bill], events: [other, target] });
+  const billAlert = billAlertHandoff.stageBillAlert(ui.result.verifiedScope, { planId: bill.id, date, nominalDate });
+  Object.assign(ui.searchParams, { fromOverview: 'calendar', billAlert });
+  ui.render();
+  assert.equal(ui.searchParams.billAlert, billAlert);
+
+  ui.result.historyStatus = 'partial';
+  ui.render();
+  const page = ui.render();
+  assert.equal(ui.searchParams.billAlert, undefined);
+  assert.equal(page.find('BillCalendar').selected, date);
+  assert.deepEqual(page.find('BillEvents').events, [other, target]);
+  assert.equal(page.find('BillEvents').initialExpanded, target);
+  page.find('Button', 'Back to Alerts').onPress();
+  assert.deepEqual(ui.destinations, ['/(tabs)/notifications']);
+});
+
+test('an unavailable, moved, settled or out-of-scope bill reminder leaves the agenda unselected', () => {
+  const date = '2026-12-23';
+  const target = { planId: bill.id, date, nominalDate: '2026-12-22' };
+  const event = { bill, date, nominalDate: target.nominalDate, status: 'expected', amountCents: 3200 };
+  const other = { ...event, nominalDate: date };
+  const scope = { userId: 'reader', householdId: 'home' };
+  for (const scenario of ['missing', 'moved', 'paid', 'posted payment', 'incomplete linked history', 'new reader', 'new household']) {
+    const partial = scenario === 'incomplete linked history';
+    const events = [other, scenario === 'moved' ? { ...event, date: '2026-12-24' }
+      : scenario === 'paid' ? { ...event, status: 'paid' }
+        : scenario === 'posted payment' ? { ...event, paymentId: 'posted' }
+          : partial ? { ...event, bill: { ...bill, accountId: 'checking' } } : event];
+    const ui = workspace({ historyStatus: partial ? 'partial' : 'ready', bills: [bill], events });
+    const billAlert = scenario === 'missing' ? 'missing' : billAlertHandoff.stageBillAlert(scope, target);
+    if (scenario === 'new reader') ui.result.verifiedScope = { ...scope, userId: 'new-reader' };
+    if (scenario === 'new household') ui.result.verifiedScope = { ...scope, householdId: 'new-household' };
+    Object.assign(ui.searchParams, { fromOverview: 'calendar', billAlert });
+    ui.render();
+    const page = ui.render();
+    assert.equal(ui.searchParams.billAlert, undefined, scenario);
+    assert.equal(page.find('BillCalendar').selected, null, scenario);
+    assert.ok(page.all('BillEvents').every(({ initialExpanded }) => !initialExpanded), scenario);
+    assert.match(page.text, /Could not open this bill reminder/, scenario);
+  }
+});
+
 test('Upcoming and Subscriptions agree on duplicate counts for the verified reader', () => {
   const bills = ['a', 'b'].map((id) => ({
     ...bill, name: 'Cascade Music', id, accountId: id, cadence: 'monthly', payments: [],
@@ -605,7 +656,7 @@ test('Upcoming and Subscriptions agree on duplicate counts for the verified read
   }));
   const events = bills.map((bill) => ({ bill, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: plan.amount_cents }));
   const ui = workspace({ historyStatus: 'ready', bills, events });
-  ui.result.subscriptionSavingsScope = { userId: 'reader', householdId: 'home' };
+  ui.result.verifiedScope = { userId: 'reader', householdId: 'home' };
   assert.doesNotMatch(ui.render().text, /Possible duplicates/);
   ui.result.subscriptionSavingsReady = true;
   const upcoming = ui.render();
@@ -620,7 +671,7 @@ test('Upcoming and Subscriptions agree on duplicate counts for the verified read
   assert.doesNotMatch(ui.render().text, /Possible duplicates/);
   bills[1].postedSubscriptionCharges[0].id = 'different-transaction';
   assert.match(ui.render().text, /Possible duplicates/);
-  ui.result.subscriptionSavingsScope = { userId: 'partner', householdId: 'home' };
+  ui.result.verifiedScope = { userId: 'partner', householdId: 'home' };
   assert.doesNotMatch(ui.render().text, /Possible duplicates/);
 });
 

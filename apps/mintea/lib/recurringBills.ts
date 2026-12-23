@@ -93,7 +93,7 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
   const profile = useQuery({ ...profileQuery(client), ...(focused ? reportingProfileRefresh(true) : {}) });
   const userId = session?.user.id ?? '';
   const householdId = !profile.isPlaceholderData && profile.data?.id === userId ? profile.data.household_id : '';
-  const scope = { userId, householdId };
+  const scope = useMemo(() => ({ userId, householdId }), [userId, householdId]);
   const timezone = profile.data?.timezone ?? 'UTC';
   const today = useReportingDate(timezone);
   const enabled = Boolean(userId && householdId);
@@ -350,6 +350,7 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     reviewError: reviewQuery.error,
     reviewScope,
     hasScope,
+    verifiedScope: hasScope ? scope : undefined,
     savingsCheck,
     error,
     isPending: !data && !error && !offline && !missingHousehold,
@@ -357,7 +358,6 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     offline,
     historyStatus,
     historyError: historyStatus === 'unavailable',
-    subscriptionSavingsScope: hasScope ? scope : undefined,
     subscriptionSavingsReady: historyStatus === 'ready' && tracking.isSuccess && tracking.fetchStatus === 'idle' &&
       queryClient.getQueryState(query.queryKey)?.isInvalidated === false && !profile.isFetching && !update.isPending,
     isRefreshing: profile.isRefetching || history.isRefetching || tracking.isRefetching || reviewQuery.isRefetching,

@@ -19,6 +19,7 @@ import * as planning from '../packages/core/src/domain/planning.ts';
 import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFunding.ts';
 import { decimalFormAmount, formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
+import * as billAlertHandoff from '../apps/mintea/lib/billAlertHandoff.ts';
 import { movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
@@ -94,6 +95,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     'react-native': { Text: pass, View: pass, Pressable: button, Platform: { OS: 'web' }, Keyboard: { dismiss() {} },
       useWindowDimensions: () => dimensions },
     'expo-router': { useIsFocused: () => true, usePathname: () => '/budget' },
+    '../../lib/billAlertHandoff': billAlertHandoff,
     '../../lib/transactionEditorExit': { guardEditorHistory: () => () => {} },
     './auth': { useAuth: () => ({ queryViewer: null }) },
     './accountAccessBoundary': { useAccountAccess: () => null },
@@ -3192,8 +3194,9 @@ test('Alerts expands recurring reminders and keeps critical notices, per-bill ac
     key, title: key, class: 'condition', severity: 'info', kind: 'bill-due', isUnread, href: '/(tabs)/bills',
     details: { label: key, date, amountCents: 123, currency: 'USD' },
   });
+  const billTarget = { planId: 'private-schedule', nominalDate: '2026-12-18', date: '2026-12-24' };
   let alerts = [
-    bill('Later', '2026-12-24', true), bill('Sooner', '2026-12-22', true), bill('Earlier', '2026-12-23', false),
+    { ...bill('Later', billTarget.date, true), billTarget }, bill('Sooner', '2026-12-22', true), bill('Earlier', '2026-12-23', false),
     { key: 'Reconnect', title: 'Reconnect', class: 'condition', kind: 'connection-health', severity: 'critical', isUnread: false },
   ];
   const reader = { id: 'reader', household_id: 'home' };
@@ -3257,6 +3260,15 @@ test('Alerts expands recurring reminders and keeps critical notices, per-bill ac
   assert.match(updated, /1 unread alert/);
   assert.match(updated, /Unread · 1\[Later\]Read · 2Bill reminders2 alerts/);
   assert.doesNotMatch(updated, /\[Sooner\]|\[Earlier\]/);
+  actions.get('Later').onPress();
+  await settle();
+  const { billAlert } = pushes[1].params;
+  assert.equal(typeof billAlert, 'string');
+  assert.deepEqual(pushes[1], { pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billAlert } });
+  assert.doesNotMatch(JSON.stringify(pushes[1]), /private-schedule|2026-12-/);
+  const scope = { userId: 'reader', householdId: 'home' };
+  assert.deepEqual(billAlertHandoff.takeBillAlert(billAlert, scope), billTarget);
+  assert.equal(billAlertHandoff.takeBillAlert(billAlert, scope), null);
 });
 
 test('a selected target focuses only after access is verified and does not steal focus on later visits', () => {

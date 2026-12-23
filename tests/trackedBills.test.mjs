@@ -673,6 +673,21 @@ test('historical prices still require eligible, unique current evidence at the e
   assert.equal(event({ plans: [{ ...subscription, cancellation_effective_date: '2026-04-19' }] }), undefined);
 });
 
+test('a bill reminder keeps the price of a subscription charge moved across a price change', () => {
+  const today = '2026-12-28';
+  const subscription = plan({
+    classification: 'subscription', anchor_date: '2026-11-30', amount_cents: 1001,
+    subscription_price_history: [{ before: '2026-12-01', amount_cents: 1501 }],
+  });
+  const overrides = [
+    { bill_id: subscription.id, nominal_date: '2026-11-30', moved_date: '2026-12-31', status: 'expected' },
+  ];
+  const alerts = buildBillDueAlerts(workspace({ today, plans: [subscription], overrides }).events, today, '2026-12-31');
+  const moved = alerts.find(({ key }) => key === `condition:bill-due:${subscription.id}:2026-11-30:2026-12-31`);
+  assert.equal(moved.details.amountCents, 1501);
+  assert.deepEqual(moved.billTarget, { planId: subscription.id, nominalDate: '2026-11-30', date: '2026-12-31' });
+});
+
 test('renewal reminders include unpaid dates strictly before a future cancellation', async () => {
   const { annualSubscriptionTotals, renewalReviewDue } = await import('../packages/core/src/domain/recurring.ts');
   const today = '2027-01-01';

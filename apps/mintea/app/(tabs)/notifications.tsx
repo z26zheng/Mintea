@@ -24,6 +24,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { stageBillAlert } from '../../lib/billAlertHandoff';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { AlertPreferences } from '../../components/AlertPreferences';
 import {
@@ -168,8 +169,13 @@ export default function Notifications() {
       return;
     }
     if (kind === 'bill-due' && href === '/(tabs)/bills') {
-      const billDay = inboxDueDate(notification) ?? undefined;
-      router.push({ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billDay } });
+      if ('billTarget' in notification && notification.billTarget) {
+        const billAlert = stageBillAlert(accountScope, notification.billTarget);
+        router.push({ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billAlert } });
+      } else {
+        const billDay = inboxDueDate(notification) ?? undefined;
+        router.push({ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billDay } });
+      }
       return;
     }
     router.push(href as Href);
