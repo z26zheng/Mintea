@@ -13,7 +13,8 @@ import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation
 import { accountAccessFingerprint, createTransferAccountSetup } from '../apps/mintea/lib/accountAccess.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
-import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
+import { formatExactMoney } from '../packages/core/src/domain/money.ts';
+import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 
 function load(name, modules, browser, extra = '', timers = { setTimeout, clearTimeout }) {
@@ -174,7 +175,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
         };
       },
     },
-    '@mintea/core': { ...manualAccounts, BUDGET_CURRENCY: 'USD', profileQuery: () => ({ key: 'profile' }),
+    '@mintea/core': { ...manualAccounts, formatExactMoney, formatFullDate, BUDGET_CURRENCY: 'USD', profileQuery: () => ({ key: 'profile' }),
       accountsQuery: () => ({ key: 'accounts' }), categoryTreeQuery: () => ({ key: 'category-tree' }), tagsQuery: () => [], isValidIsoDate,
       captureManualTransaction: async (_client, input) => { captured.push(input); } },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
@@ -206,6 +207,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     '../../components/ManualRecordingCheck': { ManualRecordingReview: 'ManualRecordingReview',
       useManualRecordingCheck: (householdId) => ({ householdId, blocksEntry: blocksEarlierRecording }) },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../../components/SaveSummary': { SaveSummary: 'SaveSummary' },
     '../../components/TagChip': { TagList: 'TagList' },
     '../../components/TagPicker': { TagPicker: 'TagPicker' },
     '../../components/ui': Object.fromEntries(['Button','Card','ErrorNotice','Field','ModalHeader','Screen','SegmentedControl'].map((name) => [name, name])),
@@ -768,6 +770,12 @@ test('recording without a live originating list offers Done or the exact saved e
   await screen.saved();
   const get = screen.render();
   assert.equal(get('ModalHeader').title, 'Transaction recorded');
+  const summary = get('SaveSummary');
+  assert.equal(summary.title, 'Coffee');
+  assert.equal(summary.label, 'Expense');
+  assert.equal(summary.amount, '-$12.50');
+  assert.deepEqual(summary.details, [['Account', 'checking'], ['Date', 'December 21, 2026']]);
+  assert.match(summary.note, /leaves your balance unchanged/);
   assert.equal(get('Field', 'Description'), undefined);
   assert.equal(get('LedgerActionDialog'), undefined);
   assert.equal(screen.guarded, false);
@@ -792,11 +800,49 @@ test('a new session or a removed account suppresses a late recording confirmatio
     const get = screen.render();
     assert.equal(screen.recordingOutcome(), undefined);
     assert.equal(get('ModalHeader').title, 'Activity');
+    assert.equal(get('SaveSummary'), undefined);
     assert.equal(get('Button', 'View transaction'), undefined);
     assert.equal(get('Field', 'Description'), undefined);
     get('Button', 'Done').onPress();
     assert.deepEqual(screen.commands.filter(([type]) => type !== 'keyboard'), [['dismiss']]);
   }
+});
+
+test('a transfer summary identifies both accounts, hides a stale leg and never suggests money moved', async () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  screen.catalog.data.forEach((row) => { row.name = 'Cash'; });
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('PickerField', 'To account').onPress();
+  const picker = screen.render()('AccountPicker');
+  picker.onSelect(screen.catalog.data[1]);
+  picker.onClose();
+  screen.render()('Field', 'Amount (USD)').onChangeText('25');
+  screen.render()('Header').onSave();
+  await screen.saved();
+  screen.catalog.data.reverse();
+  const summary = screen.render()('SaveSummary');
+  assert.equal(summary.amount, '$25.00');
+  assert.equal(summary.title, 'Between accounts');
+  assert.deepEqual(summary.details, [['From', 'Cash · Account 1'], ['To', 'Cash · Account 2'], ['Date', 'December 21, 2026']]);
+  assert.match(summary.note, /No money moved/);
+  screen.catalog.data.shift();
+  assert.equal(screen.render()('SaveSummary'), undefined);
+  assert.equal(screen.render()('Button', 'View transfer'), undefined);
+});
+
+test('a recorded refund keeps its own label and incoming sign even though the ledger uses income', async () => {
+  const dining = { id: 'dining', name: 'Dining', system_key: null };
+  const screen = draftScreen('android', { link: 'checking', categoryGroups: [{ type: 'expense', categories: [dining] }] });
+  screen.render()('SegmentedControl').onChange('refund');
+  fillRecording(screen)('PickerField', 'Original expense category (required)').onPress();
+  const picker = screen.render()('CategoryPicker');
+  picker.onSelect(dining);
+  picker.onClose();
+  screen.render()('Header').onSave();
+  await screen.saved();
+  const summary = screen.render()('SaveSummary');
+  assert.equal(summary.amount, '+$12.50');
+  assert.equal(summary.label, 'Refund');
 });
 
 test('only a linked account warns that a manual entry can double-count a bank import', () => {

@@ -7,6 +7,7 @@ import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountC
 
 import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import { verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
 
@@ -160,11 +161,15 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
         return { isPending: pending, mutate: (attempt) => { attempts.push(attempt); writes.push(attempt.input); pending = true; } };
       },
     },
-    '@mintea/core': { formatMoney, isManualAccountCurrency, manualAccountContribution, manualActivityAccounts, parseManualAccountAmount,
+    '@mintea/core': { formatExactMoney, formatMoney, isManualAccountCurrency, manualAccountContribution, manualActivityAccounts, parseManualAccountAmount,
       accountsQuery: () => ({ queryKey: ['accounts'] }),
       profileQuery: () => ({ queryKey: ['profile'] }),
       createManualAccount: async (_client, input) => { rpcWrites.push(input); return { id: 'created' }; } },
     '../../components/ManualCurrencyPicker': hosts,
+    '../../components/SaveSummary': hosts,
+    '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (accounts, viewerId, householdId) =>
+      accountDisambiguation.distinguishAccounts(accounts ?? [], new Map(), { viewerId, householdId }) },
     '../../components/RequireAuth': hosts,
     '../../components/family/NewAccountAudience': { useNewAccountAudience: (_client, _profile, visibility) =>
       visibility === 'family' ? { expectedReaders: ['member'] } : {} },
@@ -227,7 +232,7 @@ function completeAccountSetup(entry) {
 
 const createdAccount = {
   id: 'created', name: 'Checking', owner_user_id: 'viewer', household_id: 'home', type: 'depository',
-  currency: 'USD', is_manual: true, visibility: 'private',
+  currency: 'USD', is_manual: true, is_asset: true, visibility: 'private', current_balance_cents: 0,
 };
 
 test('first-account setup offers Record activity for the exact confirmed account after cache rotation', () => {
@@ -242,13 +247,28 @@ test('first-account setup offers Record activity for the exact confirmed account
   entry.accounts.data.push(createdAccount);
   entry.accounts.isFetching = true;
   assert.equal(entry.render()('Record activity'), undefined);
+  assert.equal(entry.render()('SaveSummary'), undefined);
   entry.accounts.isFetching = false;
   const saved = entry.render();
+  assert.equal(saved('SaveSummary').title, 'Checking · Account 1');
+  assert.equal(saved('SaveSummary').amount, '$0.00');
+  assert.deepEqual(saved('SaveSummary').details, [['Account type', 'Cash or bank'], ['Visibility', 'Private']]);
   saved('Record activity').onPress();
   saved('Record activity').onPress();
   saved('Done').onPress();
   assert.deepEqual(entry.routes, [{ pathname: '/transaction/new', params: { accountId: 'created' } }]);
   assert.equal(entry.dismissed, 0);
+});
+
+test('an opening balance confirmation uses the verified signed debt and audience', () => {
+  const entry = accountEntry('android', { recordActivity: '1' });
+  completeAccountSetup(entry);
+  entry.accounts.data = [{ ...createdAccount, name: 'Loan', type: 'other', is_asset: false, visibility: 'family',
+    current_balance_cents: -10017 }];
+  const saved = entry.render()('SaveSummary');
+  assert.equal(saved.title, 'Loan');
+  assert.equal(saved.amount, '-$100.17');
+  assert.deepEqual(saved.details, [['Account type', 'Other debt'], ['Visibility', 'Shared with family']]);
 });
 
 test('account setup can finish without opening the recorder', () => {
@@ -295,6 +315,7 @@ test('a stale Record activity action cannot cross a replacement session or an ac
     const record = entry.render()('Record activity').onPress;
     revoke(entry);
     assert.equal(entry.render()('Record activity'), undefined);
+    assert.equal(entry.render()('SaveSummary'), undefined);
     record();
     assert.deepEqual(entry.routes, []);
   }

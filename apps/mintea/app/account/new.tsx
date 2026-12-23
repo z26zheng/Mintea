@@ -5,11 +5,12 @@ import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  accountsQuery, createManualAccount, fetchManualAccountCurrency, formatMoney, isManualAccountCurrency,
+  accountsQuery, createManualAccount, fetchManualAccountCurrency, formatExactMoney, formatMoney, isManualAccountCurrency,
   manualAccountContribution, manualActivityAccounts, parseManualAccountAmount, profileQuery, type AccountType,
   type AccountVisibility, type CreateManualAccountInput,
 } from '@mintea/core';
 
+import { SaveSummary } from '../../components/SaveSummary';
 import { ManualCurrencyPicker } from '../../components/ManualCurrencyPicker';
 import { RequireAuth } from '../../components/RequireAuth';
 import { NewAccountAudience, useNewAccountAudience } from '../../components/family/NewAccountAudience';
@@ -19,6 +20,8 @@ import { useBreakpoint } from '../../lib/breakpoints';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDraftExit } from '../../components/useDraftExit';
 import { verifiedOutcomeAccount } from '../../lib/accountAccess';
+import { accountChoiceLabel } from '../../lib/accountDisambiguation';
+import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useAccountFormReceipt, useTransferAccountSetup } from '../../lib/accountAccessBoundary';
 import { useDismiss } from '../../lib/useDismiss';
 import { accountTypeColumns, normalizeOpeningBalance } from '../../lib/manualAccountEntry';
@@ -94,6 +97,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const canVerifyAccount = recordingHousehold && profile.isSuccess && !profile.isFetching && !profile.isPaused &&
     !profile.isPlaceholderData && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData && !accounts.isPaused;
   const savedAccount = canVerifyAccount ? verifiedOutcomeAccount(recording, accounts.data, session?.user.id, revision) : undefined;
+  const accountQualifiers = useAccountDisambiguation(canVerifyAccount ? accounts.data : undefined, session?.user.id, householdId);
   const recordAccountId = savedAccount?.is_manual && manualActivityAccounts([savedAccount], savedAccount.household_id, savedAccount.owner_user_id)
     .eligible.length ? savedAccount.id : undefined;
   const latestRecordAccount = useRef(recordAccountId);
@@ -287,7 +291,16 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   if (recording) return (
     <Screen maxWidth="5xl">
       <ModalHeader title="Account added" titleRef={successHeading} onClose={closeSaved} closeDisabled={create.isPending} />
-      <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-3 px-4 py-6 sm:px-6">
+      <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-3 px-4 pt-6 pb-16 sm:px-6">
+        {recordAccountId && savedAccount ? (
+          <SaveSummary label="Net worth contribution" title={accountChoiceLabel(savedAccount, accountQualifiers)}
+            amount={formatExactMoney(savedAccount.current_balance_cents, savedAccount.currency)}
+            details={[
+              ['Account type', accountTypes.find((option) => option.type === savedAccount.type &&
+                option.isAsset === savedAccount.is_asset)?.name ?? 'Manual account'],
+              ['Visibility', savedAccount.visibility === 'family' ? 'Shared with family' : 'Private'],
+            ]} />
+        ) : null}
         {recordAccountId ? <Button label="Record activity" onPress={openRecording} disabled={create.isPending} /> : (
           <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
             {profile.isPending || profile.isFetching || (recordingHousehold && (accounts.isPending || accounts.isFetching))

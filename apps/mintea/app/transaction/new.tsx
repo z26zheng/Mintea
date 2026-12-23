@@ -11,6 +11,8 @@ import {
   BUDGET_CURRENCY,
   captureManualTransaction,
   categoryTreeQuery,
+  formatExactMoney,
+  formatFullDate,
   manualActivityAccounts,
   isValidIsoDate,
   parseManualAccountAmount,
@@ -42,6 +44,7 @@ import { BillDateInput } from '../../components/BillDateInput';
 import { CategoryPicker } from '../../components/CategoryPicker';
 import { ManualRecordingReview, useManualRecordingCheck } from '../../components/ManualRecordingCheck';
 import { RequireAuth } from '../../components/RequireAuth';
+import { SaveSummary } from '../../components/SaveSummary';
 import { TagList } from '../../components/TagChip';
 import { TagPicker } from '../../components/TagPicker';
 import { Button, Card, ErrorNotice, Field, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
@@ -318,12 +321,12 @@ function NewTransaction() {
   });
   const accountEditorBlocked = busy || Boolean(picker || exit.confirmation);
   const completed = create.variables;
-  const recorded = create.isSuccess && completed && !queryError && !profile.isPlaceholderData && !accounts.isPlaceholderData &&
+  const savedInput = create.isSuccess && completed && !queryError && !profile.isPlaceholderData && !accounts.isPlaceholderData &&
     completed.sessionScope === sessionScope && completed.viewerId === queryViewer && completed.viewerId === ownerId &&
-    completed.input.householdId === householdId &&
-    eligible.some(({ id }) => id === completed.input.accountId) &&
-    (!completed.input.destinationAccountId || eligible.some(({ id }) => id === completed.input.destinationAccountId))
-    ? create.data?.transaction_id : undefined;
+    completed.input.householdId === householdId ? completed.input : undefined;
+  const savedFrom = savedInput && eligible.find(({ id }) => id === savedInput.accountId);
+  const savedTo = savedInput?.destinationAccountId && eligible.find(({ id }) => id === savedInput.destinationAccountId);
+  const recorded = savedFrom && (savedInput?.kind !== 'transfer' || savedTo) ? create.data?.transaction_id : undefined;
   const addReceipt = completed?.openReceipt;
 
   useEffect(() => {
@@ -518,7 +521,26 @@ function NewTransaction() {
     <>
       <ModalHeader title={recorded ? (isTransfer ? 'Transfer recorded' : 'Transaction recorded') : 'Activity'}
         titleRef={recordedHeading} onClose={closeSaved} />
-      <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-3 px-4 py-6 sm:px-6">
+      <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-3 px-4 pt-6 pb-16 sm:px-6">
+        {recorded && !addReceipt && savedInput && savedFrom ? (
+          <SaveSummary
+            label={savedTo ? 'Transfer' : savedInput.kind === 'expense' ? 'Expense' : isRefund ? 'Refund' : 'Income'}
+            amount={formatExactMoney(savedInput.kind === 'expense' ? -savedInput.amountCents : savedInput.amountCents,
+              savedInput.currency, !savedTo)}
+            title={savedInput.description.trim() || 'Between accounts'}
+            details={savedTo ? [
+              ['From', accountChoiceLabel(savedFrom, accountQualifiers)],
+              ['To', accountChoiceLabel(savedTo, accountQualifiers)],
+              ['Date', formatFullDate(savedInput.date)],
+            ] : [
+              ['Account', accountChoiceLabel(savedFrom, accountQualifiers)],
+              ['Date', formatFullDate(savedInput.date)],
+            ]}
+            note={savedTo ? 'No money moved. Update both balances in Accounts.'
+              : savedFrom.is_manual ? 'This entry leaves your balance unchanged. Update it in Accounts.'
+                : 'Your bank updates the balance. Check for a duplicate when this account syncs.'}
+          />
+        ) : null}
         <Button label="Done" onPress={closeSaved} />
         {recorded && !addReceipt ? (
           <Button label={isTransfer ? 'View transfer' : 'View transaction'} variant="secondary" onPress={viewRecorded} />
