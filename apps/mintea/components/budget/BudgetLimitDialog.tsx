@@ -27,25 +27,28 @@ export function BudgetLimitDialog({ dirty, busy = false, close, remove, children
   const [review, setReview] = useState<Exit | null>(null);
   const releaseHistory = useRef<(() => void) | null>(null);
   const keepEditing = useRef<View>(null);
+  const writing = useRef(busy);
+  writing.current = busy;
   const visible = focused && calendarReady;
-  useWebDraftReloadGuard(visible && dirty);
+  const guarded = visible && (dirty || busy);
+  useWebDraftReloadGuard(guarded);
 
   useLayoutEffect(() => {
     if (!visible) setReview(null);
   }, [visible]);
 
   useLayoutEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined' || !visible || !dirty || busy) return;
-    const release = guardEditorHistory(window, editorBrowserEntry,
-      (distance) => setReview((current) => current ?? { kind: 'history', distance }),
-      () => window.location.pathname === pathname);
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !guarded) return;
+    const release = guardEditorHistory(window, editorBrowserEntry, (distance) => {
+      if (!writing.current) setReview((current) => current ?? { kind: 'history', distance });
+    }, () => window.location.pathname === pathname);
     releaseHistory.current = release;
     return () => {
       if (releaseHistory.current !== release) return;
       releaseHistory.current = null;
       release();
     };
-  }, [busy, dirty, pathname, visible]);
+  }, [guarded, pathname]);
 
   function requestClose() {
     if (busy || !visible) return;
