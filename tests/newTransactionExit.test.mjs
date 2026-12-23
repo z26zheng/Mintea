@@ -903,6 +903,62 @@ test('returning to Transfer requires a new source choice if the retained source 
   }
 });
 
+test('an unavailable transfer source cannot clear a purchase amount in a different currency', () => {
+  for (const change of [{ is_hidden: true }, { id: 'new' }, { currency: 'EUR' },
+    { is_manual: false, plaid_item_id: 'connected' }]) {
+    const screen = draftScreen('web', { link: 'checking' });
+    const [checking, savings] = screen.catalog.data;
+    const purchase = { ...checking, currency: 'CAD' };
+    screen.catalog.data = [purchase, savings];
+    screen.render()('SegmentedControl').onChange('transfer');
+    pickDraftAccount(screen, 'From account', savings)('SegmentedControl').onChange('expense');
+    screen.render()('Field', 'Amount (CAD)').onChangeText('38.25');
+    screen.render()('Field', 'Description').onChangeText('Pet supplies');
+    screen.catalog.data = [purchase, { ...savings, ...change }];
+    screen.render()('SegmentedControl').onChange('transfer');
+    const unavailable = screen.render();
+    assert.equal(unavailable('Header').disabled, true);
+    unavailable('Header').onSave();
+    assert.deepEqual(screen.requests, []);
+    unavailable('SegmentedControl').onChange('expense');
+    assert.equal(screen.render()('Field', 'Amount (CAD)').value, '38.25');
+    screen.render()('Header').onSave();
+    assert.equal(screen.requests.length, 1);
+    const { amountCents, currency, accountId } = screen.requests[0].input;
+    assert.deepEqual([amountCents, currency, accountId], [3825, 'CAD', purchase.id]);
+  }
+});
+
+test('adding another account with a stale transfer source keeps the amount tied to the purchase currency', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const [checking, savings] = screen.catalog.data;
+  const purchase = { ...checking, currency: 'CAD' };
+  screen.catalog.data = [purchase, savings];
+  screen.render()('SegmentedControl').onChange('transfer');
+  pickDraftAccount(screen, 'From account', savings)('SegmentedControl').onChange('expense');
+  screen.render()('Field', 'Amount (CAD)').onChangeText('38.25');
+  screen.catalog.data = [purchase, { ...savings, is_hidden: true }];
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('Button', 'Add manual account').onPress();
+  const { transferSetup } = screen.commands.at(-1)[1].params;
+  screen.focus(false);
+  screen.render();
+  screen.handoff.confirm(transferSetup, 'reader', 'household', 'added');
+  screen.catalog.data.push({ ...savings, id: 'added', name: 'Wallet' });
+  screen.rotateAccess();
+  screen.render();
+  screen.focus(true);
+  screen.render();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(screen.render()('Header').disabled, true);
+  screen.render()('SegmentedControl').onChange('expense');
+  assert.equal(screen.render()('Field', 'Amount (CAD)').value, '38.25');
+  screen.render()('SegmentedControl').onChange('transfer');
+  pickDraftAccount(screen, 'From account', screen.catalog.data.at(-1));
+  assert.equal(screen.render()('Field', 'Amount (USD)').value, '');
+  assert.deepEqual(screen.requests, []);
+});
+
 test('returning to a transfer in another currency clears the amount entered as an expense', () => {
   const screen = draftScreen('web', { link: 'checking' });
   const [checking, savings] = screen.catalog.data;

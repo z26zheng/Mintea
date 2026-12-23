@@ -1049,6 +1049,29 @@ test('transaction search text stays out of navigation and can only be consumed o
   }
 });
 
+test('a slow Activity access check retains a search until it is used or superseded', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const superseded of [false, true]) {
+    const search = workspaceSearch('web');
+    search.setBlocked(false);
+    search.open();
+    search.render();
+    search.panel().select(workspaceCommands.findTransactionCommand, '-$12.34');
+    search.render();
+    search.panel().dismissed();
+    search.flush();
+    const [destination] = search.visit();
+    const id = destination.params.focusSearch;
+    search.setBlocked(true);
+    t.mock.timers.tick(30_000);
+    assert.equal(search.consumeActivitySearch(id), undefined);
+    search.setBlocked(false);
+    if (superseded) search.open();
+    assert.equal(search.consumeActivitySearch(id), superseded ? undefined : '-$12.34');
+    assert.equal(search.consumeActivitySearch(id), undefined);
+  }
+});
+
 test('workspace search keeps arrow navigation inside the results and resets scrolling on query edits', () => {
   const panel = searchPanel();
   const first = panel.render();
