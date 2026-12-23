@@ -20,7 +20,7 @@ import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDraftExit } from '../../components/useDraftExit';
 import { verifiedOutcomeAccount } from '../../lib/accountAccess';
 import { useAccountFormReceipt, useTransferAccountSetup } from '../../lib/accountAccessBoundary';
-import { useReplaceRouteModal } from '../../lib/routeModal';
+import { useRememberCreatedAccountFocus, useReplaceRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { accountTypeColumns, normalizeOpeningBalance } from '../../lib/manualAccountEntry';
 import { useTheme } from '../../lib/theme';
@@ -54,6 +54,7 @@ const rejectedBeforeSave = new Set(['22023', '42501', '40001']);
 function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<object> }) {
   const { client, session, sessionScope } = useAuth();
   const replaceModal = useReplaceRouteModal();
+  const rememberCreatedAccountFocus = useRememberCreatedAccountFocus();
   const { transferSetup, recordActivity } = useLocalSearchParams<{ transferSetup?: string; recordActivity?: string }>();
   const { handoff, monitor, revision } = useTransferAccountSetup();
   const focused = useIsFocused();
@@ -130,8 +131,10 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
       if (request.transferSetup) handoff.confirm(request.transferSetup, request.viewer, request.input.householdId, account.id);
       attempt.current = null;
       setSaveIssue(null);
-      finish(request.recordActivity ? { viewer: request.viewer, householdId: request.input.householdId,
-        accountId: account.id, ...request.recordActivity } : undefined);
+      const receipt = request.recordActivity ? { viewer: request.viewer, householdId: request.input.householdId,
+        accountId: account.id, ...request.recordActivity } : undefined;
+      if (receipt && currentSessionScope.current === receipt.sessionScope) rememberCreatedAccountFocus(receipt);
+      finish(receipt);
       const refreshing = queryClient.invalidateQueries();
       // The recorder checks its account and scope separately. Other refreshes
       // can finish while the confirmation is available.

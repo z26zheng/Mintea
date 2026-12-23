@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
+import { accountAccessFingerprint, createAccountAccessMonitor } from '../apps/mintea/lib/accountAccess.ts';
 import * as routeFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 
 const { createModalRouteFocus, focusReturnedControl } = routeFocus;
@@ -240,7 +241,7 @@ test('closing a dialog never moves focus across routes, a new action, another di
   }
 });
 
-function accountRouteFixture() {
+function accountRouteFixture(monitor) {
   const { doc, Element } = documentFixture();
   const owner = tabs('accounts');
   const account = { ...route('account-card', 'account/[id]'), params: { id: 'card' } };
@@ -251,9 +252,15 @@ function accountRouteFixture() {
   const frames = new Map();
   let frameId = 0;
   let state = stack(owner);
+  let leaf = 'accounts';
   let context;
   let effect;
+  let cleanup;
+  const memos = [];
+  let memoSlot;
+  let sessionScope = {};
   let replacement = accountRow;
+  const scope = monitor ?? { getSnapshot: () => access };
   const listeners = new Map();
   const nav = {
     isReady: () => true,
@@ -265,6 +272,7 @@ function accountRouteFixture() {
   };
   doc.addEventListener = () => {};
   doc.removeEventListener = () => {};
+  doc.getElementById = (id) => id === 'mintea-content' ? heading : null;
   const require = createRequire(import.meta.url);
   const source = readFileSync(new URL('../apps/mintea/lib/routeModal.tsx', import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
@@ -275,10 +283,15 @@ function accountRouteFixture() {
       createContext: () => (context = { Provider: () => null }),
       useContext: () => context.value,
       useLayoutEffect: (fn) => { effect = fn; },
-      useMemo: (read) => read(),
+      useMemo: (read, deps) => {
+        const slot = memoSlot++;
+        const memo = memos[slot];
+        if (!memo || memo.deps.some((value, index) => value !== deps[index])) memos[slot] = { deps, value: read() };
+        return memos[slot].value;
+      },
       useCallback: (fn) => fn,
     },
-    'expo-router': { useNavigationContainerRef: () => nav, useRoute: () => route('accounts') },
+    'expo-router': { useNavigationContainerRef: () => nav, useRoute: () => route(leaf), useRouter: () => ({ replace() {} }) },
     'react-native': { Platform: { OS: 'web' } },
     './modalRouteFocus': { ...routeFocus,
       focusReturnedControl: (targets) => routeFocus.focusReturnedControl(targets, doc),
@@ -292,23 +305,51 @@ function accountRouteFixture() {
     (fn) => { frames.set(++frameId, fn); return frameId; },
     (id) => frames.delete(id),
   );
-  const provider = exports.RouteFocusProvider({ scope: { getSnapshot: () => access }, revision: 0, ready: true });
-  context.value = provider.type(provider.props).props.value;
-  effect();
+  function render() {
+    cleanup?.();
+    memoSlot = 0;
+    const { revision, status } = scope.getSnapshot();
+    const provider = exports.RouteFocusProvider({ scope, sessionScope, revision, ready: status === 'ready' });
+    context.value = provider.type(provider.props).props.value;
+    cleanup = effect();
+  }
+  function navigate(next) {
+    leaf = next?.key ?? 'accounts';
+    state = next ? stack(owner, next) : stack(owner);
+    listeners.get('state')();
+  }
+  render();
   return {
-    doc, access, openButton, accountRow, heading,
+    doc, access, openButton, accountRow, heading, render,
     hideReplacement: () => { replacement = undefined; },
     open(opener = doc) {
       doc.activeElement = openButton;
       exports.useRememberRouteModal()({ pathname: '/account/[id]', params: { id: 'card' } },
         opener, () => replacement ?? heading);
-      state = stack(owner, account);
-      listeners.get('state')();
+      navigate(account);
+    },
+    openSetup() {
+      doc.activeElement = openButton;
+      exports.useRememberRouteModal()({ pathname: '/account/new', params: { recordActivity: '1' } },
+        openButton, () => replacement);
+      navigate(route('setup', 'account/new'));
+    },
+    confirmSetup(expected = {}) {
+      exports.useRememberCreatedAccountFocus()({
+        accountId: 'created', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope, ...expected,
+      });
+    },
+    replace(href, next) {
+      exports.useReplaceRouteModal()(href);
+      navigate(next);
+    },
+    changeSession() {
+      sessionScope = {};
+      render();
     },
     back(active = doc.body) {
       doc.activeElement = active;
-      state = stack(owner);
-      listeners.get('state')();
+      navigate(null);
     },
     frame() {
       const work = [...frames.values()];
@@ -360,6 +401,100 @@ test('a pending live access check defers focus and a membership change discards 
   changed.frame();
   assert.equal(changed.doc.activeElement, changed.doc.body);
   assert.equal(changed.openButton.scrolled, false);
+});
+
+const member = { household_id: 'home', user_id: 'viewer', role: 'owner' };
+const otherMember = { household_id: 'home', user_id: 'other', role: 'member' };
+const savedAccount = {
+  household_id: 'home', id: 'created', owner_user_id: 'viewer', plaid_item_id: null, visibility: 'private',
+};
+const otherAccount = { ...savedAccount, id: 'existing', visibility: 'family' };
+
+async function firstAccountFixture() {
+  let fingerprint = accountAccessFingerprint('viewer', [member], [otherAccount]);
+  const monitor = createAccountAccessMonitor({ initialCache: {}, replaceCache: () => ({}), read: async () => fingerprint });
+  await monitor.activate();
+  const fixture = accountRouteFixture(monitor);
+  fixture.openSetup();
+  async function verify(accounts = [otherAccount, savedAccount], members = [member]) {
+    fingerprint = accountAccessFingerprint('viewer', members, accounts);
+    await monitor.verify();
+  }
+  return Object.assign(fixture, {
+    verify,
+    async refresh(accounts, members) {
+      await verify(accounts, members);
+      fixture.render();
+    },
+    record(accountId = 'created') {
+      fixture.replace({ pathname: '/transaction/new', params: { accountId: 'created' } },
+        { ...route('recorder', 'transaction/new'), params: { accountId } });
+    },
+    viewEntry() {
+      fixture.replace({ pathname: '/transaction/[id]', params: { id: 'sample' } }, editor);
+    },
+  });
+}
+
+test('a verified account creation restores focus after Done, recorder close or saved-entry close', async () => {
+  for (const step of ['done', 'recorder', 'entry']) {
+    const fixture = await firstAccountFixture();
+    const { doc, openButton, heading, confirmSetup, refresh, record, viewEntry, back, frame } = fixture;
+    confirmSetup();
+    if (step === 'entry') record(); // The access check can also finish after Record activity.
+    await refresh();
+    if (step === 'recorder') record();
+    if (step === 'entry') viewEntry();
+    if (step !== 'done') {
+      openButton.isConnected = false;
+      fixture.hideReplacement();
+    }
+    back();
+    frame();
+    assert.equal(doc.activeElement, step === 'done' ? openButton : heading, step);
+  }
+});
+
+test('first-account focus does not survive unexpected access changes or a replacement recording route', async () => {
+  for (const reason of ['different id', 'extra account', 'existing visibility', 'family membership', 'different household',
+    'wrong owner', 'linked account', 'second rotation', 'session changed', 'stale confirmation', 'wrong recorder']) {
+    const fixture = await firstAccountFixture();
+    const { doc, confirmSetup, refresh, record, back, frame } = fixture;
+    confirmSetup(reason === 'stale confirmation' ? { sessionScope: {} } : {});
+    if (reason === 'different id') await refresh([otherAccount, { ...savedAccount, id: 'different' }]);
+    else if (reason === 'extra account') await refresh([otherAccount, savedAccount, { ...savedAccount, id: 'extra' }]);
+    else if (reason === 'existing visibility') await refresh([{ ...otherAccount, visibility: 'private' }, savedAccount]);
+    else if (reason === 'family membership') await refresh(undefined, [member, otherMember]);
+    else if (reason === 'different household') await refresh([], [{ ...member, household_id: 'other-home' }]);
+    else if (reason === 'wrong owner') await refresh([otherAccount, { ...savedAccount, owner_user_id: 'other' }]);
+    else if (reason === 'linked account') await refresh([otherAccount, { ...savedAccount, plaid_item_id: 'link' }]);
+    else await refresh();
+    record(reason === 'wrong recorder' ? 'different' : 'created');
+    if (reason === 'second rotation') await refresh([otherAccount, savedAccount, { ...savedAccount, id: 'later' }]);
+    if (reason === 'session changed') fixture.changeSession();
+    back();
+    frame();
+    assert.equal(doc.activeElement, doc.body, reason);
+  }
+});
+
+test('cancelling account setup before a save still restores the opener', async () => {
+  const { doc, openButton, back, frame } = await firstAccountFixture();
+  back();
+  frame();
+  assert.equal(doc.activeElement, openButton);
+});
+
+test('a verified account addition waits for the matching workspace revision before returning focus', async () => {
+  const { doc, openButton, confirmSetup, verify, back, frame, render } = await firstAccountFixture();
+  confirmSetup();
+  back();
+  await verify();
+  frame();
+  assert.equal(doc.activeElement, doc.body);
+  render();
+  frame();
+  assert.equal(doc.activeElement, openButton);
 });
 
 test('sidebar modal links and search restore only the original tab and route', async () => {

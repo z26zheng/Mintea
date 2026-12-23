@@ -92,6 +92,7 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
   const defaultCurrency = { data: 'USD', isPaused: false };
   const accounts = { data: [], isSuccess: true, isFetching: false };
   const routes = [];
+  const creations = [];
   const access = { revision: 0, status: 'ready' };
   const monitor = { getSnapshot: () => access, verifiedScope: () => access.status === 'ready' ? 'verified' : undefined };
   let sessionScope = {};
@@ -145,7 +146,10 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
       useWindowDimensions: () => ({ fontScale: 1 }),
     },
     'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup, recordActivity }) },
-    '../../lib/routeModal': { useReplaceRouteModal: () => (route) => routes.push(route) },
+    '../../lib/routeModal': {
+      useReplaceRouteModal: () => (route) => routes.push(route),
+      useRememberCreatedAccountFocus: () => (receipt) => creations.push(receipt),
+    },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
@@ -201,7 +205,7 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
       props.options?.some((option) => option.label === label))?.props;
   }
   return {
-    access, accounts, routes, defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads, transferConfirmations,
+    access, accounts, routes, creations, defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads, transferConfirmations,
     changeSession() { sessionScope = {}; },
     disconnect() { online = false; },
     receipt(result) { receipt = result; },
@@ -231,7 +235,16 @@ const createdAccount = {
 };
 
 test('first-account setup offers Record activity for the exact confirmed account after cache rotation', () => {
-  const entry = accountEntry('web', { recordActivity: '1' });
+  const entry = accountEntry('web', {
+    recordActivity: '1',
+    invalidateQueries: () => {
+      assert.equal(entry.creations.length, 1);
+      const { accountId, viewer, householdId, revision } = entry.creations[0];
+      assert.deepEqual({ accountId, viewer, householdId, revision }, {
+        accountId: 'created', viewer: 'viewer', householdId: 'home', revision: 0,
+      });
+    },
+  });
   completeAccountSetup(entry);
   assert.equal(entry.render()('ModalHeader').title, 'Account added');
   entry.accounts.data = [{ ...createdAccount, id: 'older' }];
