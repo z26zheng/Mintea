@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type Ref } from 'react';
 import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -247,7 +247,8 @@ function Appearance({ topic, onTopic, busy, targetRef }: SettingsPanelProps & { 
   );
 }
 
-export function ProfileSettings({ topic, onTopic, targetRef, revealSession, hasDrafts, nameDraft, timeZoneDraft, onNameDraft, onTimeZoneDraft }: SettingsPanelProps & {
+export function ProfileSettings({ topic, onTopic, targetRef, revealSession, identityCardRef, hasDrafts, nameDraft, timeZoneDraft, onNameDraft, onTimeZoneDraft }: SettingsPanelProps & {
+  identityCardRef?: Ref<View>;
   hasDrafts: boolean;
   nameDraft?: NameDraft;
   timeZoneDraft?: TimeZoneDraft;
@@ -269,7 +270,7 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, hasD
   const name = data?.display_name?.trim() ?? '';
   return (
     <View className="gap-4 sm:gap-5">
-      <View testID="settings-identity-card"
+      <View ref={identityCardRef} testID="settings-identity-card"
         className="relative overflow-hidden rounded-[26px] border border-mint-200 bg-mint-50 px-4 py-4 dark:border-mint-800 dark:bg-mint-900 sm:px-6 sm:py-5">
         <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
           className="absolute inset-0">

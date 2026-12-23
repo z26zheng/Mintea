@@ -13,6 +13,7 @@ import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as drafts from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
 import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
+import * as nativeFocus from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
 
 const require = createRequire(import.meta.url);
 
@@ -287,6 +288,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
     '../../components/settings/settingsCatalog': catalog,
     '../../components/settings/settingsDrafts': drafts,
     '../../components/settings/settingsMutations': mutations,
+    '../../components/settings/nativeSettingsFocus': nativeFocus,
     '../../components/settings/ProfileSettings': { ProfileSettings: (props) => { panels.profile = props; return null; } },
     '../../components/settings/BankSettings': { BankSettings: (props) => { panels.banks = props; return null; } },
     '../../components/settings/AccessSettings': { AccessSettings: (props) => { panels.access = props; return 'Account controls'; } },

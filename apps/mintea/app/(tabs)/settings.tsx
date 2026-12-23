@@ -17,6 +17,7 @@ import { OrganizeSettings, SettingsRow } from '../../components/settings/Setting
 import { AccessSettings } from '../../components/settings/AccessSettings';
 import { settingsDraftCount, updateBankPhoneDraft, type SettingsDrafts } from '../../components/settings/settingsDrafts';
 import { sessionExitBlockingMutations } from '../../components/settings/settingsMutations';
+import { focusNativeSetting } from '../../components/settings/nativeSettingsFocus';
 import {
   draftDestinations, resolveSettingsSection, resolveSettingsTask, searchSettings, settingsSections, settingsTopics,
   type SettingsResult, type SettingsSection, type SettingsTopic,
@@ -75,6 +76,7 @@ function SettingsWorkspace() {
   const heading = useRef<Text>(null);
   const panel = useRef<ScrollView>(null);
   const panelContent = useRef<View>(null);
+  const identityCard = useRef<View>(null);
   const [requestedFocus, setRequestedFocus] = useState<SettingsSection | null>(null);
   const searching = query.trim().length > 0;
   const findSettings = (value: string) => searchSettings(value, !isWeb, drafts);
@@ -120,11 +122,13 @@ function SettingsWorkspace() {
     if (!destination) return;
     if (!isWeb) {
       const announceFocus = () => AccessibilityInfo.sendAccessibilityEvent(destination, 'focus');
-      if (panelContent.current) destination.measureLayout(panelContent.current, (_x, y) => {
-        panel.current?.scrollTo({ y: Math.max(0, y - 8), animated: false });
-        announceFocus();
-      }, announceFocus);
-      else announceFocus();
+      const viewport = panel.current;
+      const content = panelContent.current;
+      if (!viewport || !content) return announceFocus();
+      focusNativeSetting(destination, viewport, content, currentTopic === 'identity' ? identityCard.current : null,
+        () => viewport === panel.current && content === panelContent.current
+          && destination === (exactTarget ? target.current : heading.current),
+        announceFocus);
       return;
     }
     const node = destination as unknown as HTMLElement;
@@ -345,7 +349,8 @@ function SettingsWorkspace() {
       <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2}
         className={wide ? 'text-2xl font-semibold tracking-tight text-ink-900 dark:text-ink-50'
           : isWeb ? 'sr-only' : 'text-sm font-semibold text-ink-700 dark:text-ink-300'}>{current.title}</Text>
-      {current.key === 'profile' ? <ProfileSettings {...panelProps} hasDrafts={dirty} nameDraft={drafts.name} timeZoneDraft={drafts.timezone}
+      {current.key === 'profile' ? <ProfileSettings {...panelProps} identityCardRef={identityCard}
+        hasDrafts={dirty} nameDraft={drafts.name} timeZoneDraft={drafts.timezone}
         onNameDraft={(name, expected) => setDrafts((previous) => expected && previous.name !== expected
           ? previous : { ...previous, name })}
         onTimeZoneDraft={(timezone, expected) => setDrafts((previous) => expected && previous.timezone !== expected

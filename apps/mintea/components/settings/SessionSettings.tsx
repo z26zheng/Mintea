@@ -24,6 +24,8 @@ type SessionProps = {
 };
 
 const androidFocusBorder = 'android:border-2 android:focus:border-ink-950 dark:android:focus:border-ink-50';
+// NativeWind resolves rem dimensions against 14pt on phones.
+const minimumTarget = 'ios:min-h-[44px] android:min-h-[48px]';
 
 // Profile and Access use the same two-step flow. Opening a shortcut, a search
 // result or a deep link can focus the controls but never ends a session.
@@ -142,7 +144,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
         disabled={inactive || hidden} accessibilityState={{ disabled: inactive || hidden }}
         tabIndex={hidden ? -1 : undefined} importantForAccessibility={hidden ? 'no-hide-descendants' : undefined}
         onPress={cancelAction ? cancel : () => start(status)}
-        className={`${control} ${androidFocusBorder} ${surface} ${border} ${sizing} ${opacity} ${hidden ? 'hidden' : ''}`}>
+        className={`${control} ${minimumTarget} ${androidFocusBorder} ${surface} ${border} ${sizing} ${opacity} ${hidden ? 'hidden' : ''}`}>
         {!cancelAction ? <DecorativeIcon name={switchAction ? 'swap-horizontal-outline' : 'log-out-outline'} size={17}
           color={switchAction ? colors.accent : colors.textMuted} /> : null}
         <Text className={`min-w-0 shrink text-center text-sm font-semibold ${labelColor}`}>{label}</Text>
@@ -180,7 +182,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
   ) : null;
   const confirm = action ? (
     <Button ref={leave.isError && focused && !disabled ? retryFocus.target('retry') : undefined}
-      label={switching ? 'Switch account' : 'Sign out'} className={`!px-3 android:border-transparent ${androidFocusBorder}`}
+      label={switching ? 'Switch account' : 'Sign out'} className={`!px-3 android:border-transparent ${androidFocusBorder} ${minimumTarget}`}
       loading={leave.isPending} disabled={disabled && !leave.isPending}
       onPress={() => {
         if (disabled || submitting.current || queries.isMutating(sessionExitBlockingMutations)) return;
@@ -227,7 +229,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
         <View ref={decision} collapsable={false} onLayout={revealDecision} className={decisionStyle}>
           {explanation}
           <View className={decisionRow}>
-            <Button label="Cancel" className="!px-3" variant="secondary" disabled={leave.isPending} onPress={cancel} />
+            <Button label="Cancel" className={`!px-3 ${minimumTarget}`} variant="secondary" disabled={leave.isPending} onPress={cancel} />
             {confirm}
           </View>
         </View>
