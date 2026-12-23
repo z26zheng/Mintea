@@ -413,8 +413,12 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
     };
   }, [current.data, previous.data, previous.isSuccess, visibleIds, currency, householdId, viewingBusiness, accountCatalog]);
 
+  // Keep the same local report contents mounted while rechecking access on
+  // return from a transaction. Only a verified visit may display them.
+  const canRetainResults = !viewingFamily && scope.isSuccess && current.isSuccess && !current.isPlaceholderData &&
+    (!needsCurrency || currentCurrencies.isSuccess);
   const report = useMemo(() => {
-    if (!loadEnabled || viewingBusiness || !current.data || current.data.truncated) return null;
+    if ((!loadEnabled && !canRetainResults) || viewingBusiness || !current.data || current.data.truncated) return null;
     const { transactions, categories, groups } = current.data;
     const types = buildGroupTypeByCategoryId(categories, groups);
     const matches = filterReportTransactions(transactions, types, filters, currency, visibleIds, householdId);
@@ -432,7 +436,8 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
       calendar: reportAnalysis === 'calendar' ? reportSpendingByDay(matches, types, bounds.current) : null,
       breakdown: breakdown && accountLabels ? labelReportAccountBreakdown(breakdown, accountLabels) : breakdown,
     };
-  }, [current.data, filters, currency, visibleIds, householdId, grouping, reportAnalysis, bounds.current, loadEnabled, viewingBusiness, accountCatalog]);
+  }, [current.data, filters, currency, visibleIds, householdId, grouping, reportAnalysis, bounds.current, loadEnabled,
+    canRetainResults, viewingBusiness, accountCatalog]);
 
   const businessStatement = useMemo(() => viewingBusiness && householdId && current.isSuccess && current.data
     ? buildBusinessStatement({ data: current.data, filters, currency, accountIds: visibleIds, householdId, range: bounds.current }) : null,
@@ -513,6 +518,12 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const offline = accessPaused || (discoveryEnabled && needsCurrency && currentCurrencies.isPaused) ||
     (loadEnabled && current.isPaused) || (viewingFamily && family.isPaused);
   const loading = !error && !familyError && !offline && (!enabled || (periodEnabled && (!loadEnabled || current.isPending)));
+  const hasReportContent = report !== null && visibleAccounts.length > 0 &&
+    (report.summary.countedTransactions > 0 || report.calendar !== null);
+  const hasResults = !unavailableAccountCount && !current.data?.truncated &&
+    (viewingBusiness ? filters.tagIds.length > 0 && businessStatement !== null : hasReportContent);
+  const showResults = hasResults && loadEnabled && !error && !familyError && !offline && !loading;
+  const keepResults = hasResults && (showResults || (loading && canRetainResults));
   const canSaveView = online && mfaStatus === 'ready' && loadEnabled && !error && !offline &&
     !scope.isFetching && current.isSuccess && !current.isFetching && !current.data?.truncated && (!viewingBusiness || businessStatement !== null);
   const showFamilyHeading = viewingFamily && enabled && !error && !familyError && !offline && !loading;
@@ -698,19 +709,13 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
             </Card>
           ) : viewingBusiness ? (
 
-            businessStatement ? <BusinessStatement
-              key={JSON.stringify([userId, householdId, bounds.current, currency, visibilityKey, filters])}
-              statement={businessStatement} currency={currency}
-              filename={`mintea-business-statement-${currency}-${bounds.current.start}-to-${bounds.current.end}.csv`}
-              canExport={online && mfaStatus === 'ready' && !scope.isFetching && !current.isFetching && !dateOpener && !showSaved}
-              verifyExport={verifyBusinessExport}
-            /> : <Card><EmptyState icon="options-outline" title="Review statement filters"
+            businessStatement ? null : <Card><EmptyState icon="options-outline" title="Review statement filters"
               message={unavailableTagCount ? 'A selected tag is unavailable. Open Tags and review the selection.'
                 : 'Open Accounts above and review your selection to load the complete statement.'} /></Card>
 
           ) : !report ? (
             <ErrorNotice message="Could not verify activity for these dates." onRetry={refresh} />
-          ) : !visibleAccounts.length || (report.summary.countedTransactions === 0 && !report.calendar) ? (
+          ) : !hasReportContent ? (
             <Card>
               <EmptyState
                 icon={!visibleAccounts.length ? 'wallet-outline' : filtered ? 'options-outline' : 'bar-chart-outline'}
@@ -737,52 +742,64 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                 )}
               />
             </Card>
-          ) : (
-            <>
-              {reportAnalysis !== 'calendar' ? (
-                <ReportSummary
-                  key={JSON.stringify([familyReportId, bounds.current, currency, visibilityKey, filters])}
-                  current={report.summary}
-                  activity={report.activity}
-                  previous={comparison}
-                  currentRange={bounds.current}
-                  previousRange={bounds.previous}
-                  currency={currency}
-                  comparisonStatus={comparisonStatus}
-                  retryComparison={() => { void previous.refetch(); }}
-                  savingsInReview={savingsRateNeedsReview(report.summary, report.inflows)}
-                  incomeReview={<UncategorizedIncomeReview evidence={report.inflows} currency={currency}
-                    range={bounds.current} period={report.summary} className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-5" />}
-                />
-              ) : null}
-              {reportAnalysis === 'flow' ? (
-                <ReportCashFlow
-                  key={JSON.stringify([familyReportId, bounds.current, currency, grouping, visibilityKey, filters])}
-                  flow={report.flow} currency={currency} groupPicker={groupingChoice} onRevealEvidence={revealCashFlowEvidence}
-                />
-              ) : null}
-              {report.calendar ? (
-                <SpendingCalendar
-                  key={JSON.stringify([familyReportId, bounds.current, currency, visibilityKey, filters])}
-                  days={report.calendar} range={bounds.current} currency={currency} today={today}
-                />
-              ) : null}
-              {report.breakdown ? (
-                <View className={`gap-4 ${report.trend && sideBySide ? 'flex-row items-start' : ''}`}>
-                  {report.trend ? (
-                    <View className="min-w-0 flex-[1.12]">
-                      <ReportTrends key={JSON.stringify([familyReportId, bounds.current, currency, visibilityKey, filters])}
-                        trend={report.trend} range={bounds.current} currency={currency} />
+          ) : null}
+
+          {keepResults ? <Activity mode={showResults ? 'visible' : 'hidden'}>
+            {viewingBusiness && businessStatement ? (
+              <BusinessStatement
+                key={JSON.stringify([userId, householdId, bounds.current, currency, visibilityKey, filters])}
+                statement={businessStatement} currency={currency}
+                filename={`mintea-business-statement-${currency}-${bounds.current.start}-to-${bounds.current.end}.csv`}
+                canExport={showResults && online && mfaStatus === 'ready' && !scope.isFetching && !current.isFetching && !dateOpener && !showSaved}
+                verifyExport={verifyBusinessExport}
+              />
+            ) : report ? (
+              <>
+                {reportAnalysis !== 'calendar' ? (
+                  <ReportSummary
+                    key={JSON.stringify([familyReportId, bounds.current, currency, visibilityKey, filters])}
+                    current={report.summary}
+                    activity={report.activity}
+                    previous={comparison}
+                    currentRange={bounds.current}
+                    previousRange={bounds.previous}
+                    currency={currency}
+                    comparisonStatus={comparisonStatus}
+                    retryComparison={() => { void previous.refetch(); }}
+                    savingsInReview={savingsRateNeedsReview(report.summary, report.inflows)}
+                    incomeReview={<UncategorizedIncomeReview evidence={report.inflows} currency={currency}
+                      range={bounds.current} period={report.summary} className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-5" />}
+                  />
+                ) : null}
+                {reportAnalysis === 'flow' ? (
+                  <ReportCashFlow
+                    key={JSON.stringify([familyReportId, bounds.current, currency, grouping, visibilityKey, filters])}
+                    flow={report.flow} currency={currency} groupPicker={groupingChoice} onRevealEvidence={revealCashFlowEvidence}
+                  />
+                ) : null}
+                {report.calendar ? (
+                  <SpendingCalendar
+                    key={JSON.stringify([familyReportId, bounds.current, currency, visibilityKey, filters])}
+                    days={report.calendar} range={bounds.current} currency={currency} today={today}
+                  />
+                ) : null}
+                {report.breakdown ? (
+                  <View className={`gap-4 ${report.trend && sideBySide ? 'flex-row items-start' : ''}`}>
+                    {report.trend ? (
+                      <View className="min-w-0 flex-[1.12]">
+                        <ReportTrends key={JSON.stringify([familyReportId, bounds.current, currency, visibilityKey, filters])}
+                          trend={report.trend} range={bounds.current} currency={currency} />
+                      </View>
+                    ) : null}
+                    <View className="min-w-0 flex-1">
+                      <ReportBreakdown key={JSON.stringify([familyReportId, bounds.current, currency, grouping, visibilityKey, filters])}
+                        breakdown={report.breakdown} currency={currency} groupPicker={report.trend ? groupingChoice : null} />
                     </View>
-                  ) : null}
-                  <View className="min-w-0 flex-1">
-                    <ReportBreakdown key={JSON.stringify([familyReportId, bounds.current, currency, grouping, visibilityKey, filters])}
-                      breakdown={report.breakdown} currency={currency} groupPicker={report.trend ? groupingChoice : null} />
                   </View>
-                </View>
-              ) : null}
-            </>
-          )}
+                ) : null}
+              </>
+            ) : null}
+          </Activity> : null}
         </View>
       </ScrollView>
       {!viewingFamily && dateOpener ? <CustomReportDates range={bounds.current} today={today} apply={changePeriod}
