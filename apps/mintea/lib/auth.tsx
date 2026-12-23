@@ -631,7 +631,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         // before the storage listener runs. Guard it before publication.
         const stored = 'readSessionSnapshot' in sessionStorage
           ? sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY) : null;
-        if (!stored || storedAccessToken(stored.session) !== next.access_token) return;
+        if (!stored?.session || storedAccessToken(stored.session) !== next.access_token) return;
+        next = withStoredEmail(next, stored.session);
         const id = localSessionId(next);
         if (readRecoveryRecord(stored.recovery, next.user.id, id, Date.now())) {
           const sameReset = previous.recovering && previous.session?.user.id === next.user.id &&
@@ -1133,9 +1134,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const raw = await sessionStorage.getItem(authSessionKey);
       return isCurrent() && storedAccessToken(raw) === session.access_token ? raw : null;
     };
-    if (!await readCurrentStorage()) throw changed();
+    // Another check may confirm a new address without rotating the token.
+    // Both requests and publication must still match the original record.
+    const raw = await readCurrentStorage();
+    if (!raw) throw changed();
+    const matchesSnapshot = async () => await readCurrentStorage() === raw;
 
-    const status = await withSignInEmailClient(session, async () => Boolean(await readCurrentStorage()), async (auth) => {
+    const status = await withSignInEmailClient(session, matchesSnapshot, async (auth) => {
       const { data, error } = await auth.getUser(session.access_token);
       if (error || !data.user || data.user.id !== session.user.id || !data.user.email) {
         throw new AuthActionError('Could not check your sign-in email. Try again.');
@@ -1159,8 +1164,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
     // Update only server-confirmed identity metadata on the exact credential
     // being displayed. The pending address stays out of shared storage.
-    const raw = await readCurrentStorage();
-    if (!raw || !status.email || !status.email_confirmed_at) throw changed();
+    if (!status.email || !status.email_confirmed_at || !await matchesSnapshot()) throw changed();
     const stored = JSON.parse(raw) as Session;
     if (stored.user.email !== status.email) {
       const next = { ...stored, user: { ...stored.user, email: status.email, email_confirmed_at: status.email_confirmed_at } };

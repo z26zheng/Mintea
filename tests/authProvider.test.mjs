@@ -318,6 +318,50 @@ test('a browser storage event retires a replaced account before the replacement 
   }
 });
 
+test('a late email check cannot overwrite a newer confirmed address on the same token', async () => {
+  const first = knownSession('first');
+  Object.assign(first.user, { email_confirmed_at: '2026-12-22T00:00:00Z', app_metadata: { providers: ['email'] } });
+  const confirmed = { ...first.user, email: 'confirmed@example.test', email_confirmed_at: '2026-12-23T00:00:00Z' };
+  const started = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  let count = 0;
+  const view = authProvider('/settings', first, null, {
+    emailChange: { client: async (_session, stillCurrent, run) => run({
+      getUser: async () => {
+        if (count++ > 0) return { data: { user: confirmed } };
+        started.resolve(stillCurrent);
+        return delayed.promise;
+      },
+    }) },
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const older = assert.rejects(view.render().checkSignInEmail(), /session changed/);
+  const canSend = await started.promise;
+  assert.equal(await canSend(), true);
+  assert.deepEqual(await view.render().checkSignInEmail(), { email: confirmed.email, pendingEmail: null });
+  delayed.resolve({ data: { user: first.user } });
+  await older;
+  assert.equal(await canSend(), false);
+  assert.equal(view.render().session.user.email, confirmed.email);
+  assert.equal(JSON.parse(view.items.get(view.key)).user.email, confirmed.email);
+});
+
+test('a delayed web notification uses the address confirmed in shared storage for that token', async () => {
+  const first = knownSession('first');
+  const view = authProvider('/settings', first);
+  view.render();
+  await tick();
+  const confirmed = { ...first.user, email: 'confirmed@example.test', email_confirmed_at: '2026-12-23T00:00:00Z' };
+  view.receive('USER_UPDATED', { ...first, user: confirmed });
+  assert.equal(view.render().session.user.email, confirmed.email);
+  view.notify('SIGNED_IN', first);
+  assert.equal(view.render().session.user.email, confirmed.email);
+  assert.equal(view.render().session.user.email_confirmed_at, confirmed.email_confirmed_at);
+});
+
 test('a stale email change cannot update a replacement session or remove its callback verifier', async () => {
   const first = knownSession('first');
   Object.assign(first.user, { email_confirmed_at: '2026-12-23T00:00:00Z', app_metadata: { providers: ['email'] } });
