@@ -1019,7 +1019,7 @@ test('web OAuth keeps a public task out of the callback URL and resumes it only 
   assert.deepEqual(task.path, { kind: 'budget-month', month: '2027-04' });
 
   const reader = knownSession('oauth-reader');
-  const view = authProvider(`/auth/callback?flow=oauth&attempt=${task.attempt}&code=sample`, null, reader, { tabStored: launch.tabItems });
+  const view = authProvider(`/auth/callback?flow=oauth&attempt=${task.attempt}&code=sample`, null, reader, { stored: launch.items, tabStored: launch.tabItems });
   view.render();
   await tick();
   assert.equal(view.render().session.user.id, reader.user.id);
@@ -1027,7 +1027,7 @@ test('web OAuth keeps a public task out of the callback URL and resumes it only 
   assert.equal(view.tabItems.has('mintea.auth-task'), false);
   assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
 
-  const failed = authProvider(`/auth/callback?flow=oauth&attempt=${task.attempt}&code=expired`, null, null, { tabStored: launch.tabItems });
+  const failed = authProvider(`/auth/callback?flow=oauth&attempt=${task.attempt}&code=expired`, null, null, { stored: launch.items, tabStored: launch.tabItems });
   failed.items.set(`${failed.key}-code-verifier`, 'new-recovery-verifier');
   failed.render();
   await tick();
@@ -1036,7 +1036,7 @@ test('web OAuth keeps a public task out of the callback URL and resumes it only 
   assert.equal(failed.render().authTask.peek(), null);
   assert.equal(failed.tabItems.has('mintea.auth-task'), false);
 
-  const cancelled = authProvider(signInPath, null, null, { tabStored: launch.tabItems });
+  const cancelled = authProvider(signInPath, null, null, { stored: launch.items, tabStored: launch.tabItems });
   cancelled.render();
   await tick();
   assert.equal(cancelled.tabItems.has('mintea.auth-task'), false);
@@ -1054,7 +1054,7 @@ test('a web OAuth return cannot replace a browser session that is already active
   await tick();
   await launch.render().signInWithProvider('google');
   const replacement = knownSession('replacement');
-  const view = authProvider(webOAuthReturn(launch), replacement, knownSession('old-oauth'), { tabStored: launch.tabItems });
+  const view = authProvider(webOAuthReturn(launch), replacement, knownSession('old-oauth'), { stored: launch.items, tabStored: launch.tabItems });
   view.items.set(`${view.key}-code-verifier`, 'replacement-recovery-verifier');
   view.render();
   await tick();
@@ -1072,12 +1072,13 @@ test('a replacement login wins a web OAuth race even without Web Locks', async (
   const replacement = knownSession('replacement');
   for (const stage of ['after bootstrap', 'after preflight', 'during exchange', 'during write']) {
     const exchange = Promise.withResolvers();
+    let writes = 0;
     const view = authProvider(webOAuthReturn(launch), null, knownSession('old-oauth'), {
-      tabStored: launch.tabItems,
+      stored: launch.items, tabStored: launch.tabItems,
       afterSessionRead: () => { if (stage === 'after bootstrap') replace(); },
       beforeOAuthExchange: () => { if (stage === 'after preflight') replace(); },
       deferExchange: exchange.promise,
-      beforeStorageWrite: () => { if (stage === 'during write') replace(); },
+      beforeStorageWrite: () => { if (stage === 'during write' && ++writes === 2) replace(); },
     });
     function replace() {
       view.store(replacement);
@@ -1106,7 +1107,7 @@ test('Back, a replacement sign-in and restarting OAuth retire only the old brows
     let signIn = launch;
     if (exit === 'Back restores form') launch.render().cancelWebSignIn();
     else if (exit === 'Back reloads form') {
-      signIn = authProvider('/sign-in', null, null, { tabStored: launch.tabItems });
+      signIn = authProvider('/sign-in', null, null, { stored: launch.items, tabStored: launch.tabItems });
       signIn.render();
       await tick();
     } else if (exit === 'password') {
@@ -1125,7 +1126,7 @@ test('Back, a replacement sign-in and restarting OAuth retire only the old brows
     assert.equal(view.items.get(`${view.key}-code-verifier`), exit === 'recovery' ? 'recovery-verifier' : undefined, exit);
     assert.equal(view.tabItems.get(`${view.key}-web-oauth`), exit === 'new OAuth' ? signIn.tabItems.get(`${view.key}-web-oauth`) : undefined, exit);
     if (exit === 'new OAuth') {
-      const current = authProvider(webOAuthReturn(launch, 1), null, reader, { tabStored: view.tabItems });
+      const current = authProvider(webOAuthReturn(launch, 1), null, reader, { stored: view.items, tabStored: view.tabItems });
       current.render();
       await tick();
       assert.equal(current.render().session.user.id, reader.user.id);
@@ -1640,7 +1641,7 @@ test('web Google resumes a blank Family review without storing the pasted invita
   assert.equal(href.includes(token), false);
   assert.equal([...launch.items.values(), ...launch.tabItems.values()].some((value) => value.includes(token)), false);
 
-  const returned = authProvider(href, null, knownSession('following'), { tabStored: launch.tabItems });
+  const returned = authProvider(href, null, knownSession('following'), { stored: launch.items, tabStored: launch.tabItems });
   returned.render();
   await tick();
   assert.equal(returned.render().authReturn.reviewFamily, true);
@@ -1786,7 +1787,7 @@ for (const flowName of ['recovery', 'oauth']) {
     const first = flowName === 'recovery' ? knownSession('first') : null;
     const reset = browserResetAttempt('pending');
     const delayed = Promise.withResolvers();
-    const launch = authProvider('/sign-in', null);
+    const launch = authProvider('/sign-in', null, null, { sharedItems });
     launch.render();
     await tick();
     if (!first) await launch.render().signInWithProvider('google');
@@ -2371,4 +2372,90 @@ test('sign-out during a native exchange retires the result before it can open th
   assert.equal(view.render().session, null);
   assert.equal(view.items.has(view.key), false);
   assert.equal(view.render().authReturn, null);
+});
+
+for (const method of ['oauth', 'recovery', 'signup']) {
+  test(`a delayed ${method} callback cannot reopen a login after another tab signs in and out`, async () => {
+    const sharedItems = new Map();
+    const launch = authProvider('/sign-in', null, null, { sharedItems });
+    launch.render();
+    await tick();
+    if (method === 'oauth') await launch.render().signInWithProvider('google');
+    else sharedItems.set(launch.key + '-code-verifier', 'old-verifier');
+    const path = method === 'oauth' ? webOAuthReturn(launch) : method === 'recovery'
+      ? '/reset-password?flow=recovery&code=old' : '/auth/callback?flow=signup&code=old';
+    const pending = Promise.withResolvers();
+    const incoming = authProvider(path, null, knownSession('old-reader'), {
+      sharedItems, tabStored: launch.tabItems, deferExchange: pending.promise,
+    });
+    incoming.render();
+    await tick();
+    assert.equal(incoming.storedCodeExchanges.length + incoming.oauthExchanges.length, 1);
+    const other = authProvider('/sign-in', null, null, { sharedItems });
+    other.render();
+    await tick();
+    other.signIn(knownSession('new-reader'));
+    await other.render().signOut();
+    assert.equal(sharedItems.has(incoming.key), false);
+    // The callback tab receives no storage events or broadcasts before its commit.
+    pending.resolve();
+    await tick();
+    assert.equal(sharedItems.has(incoming.key), false);
+    assert.equal(sharedItems.has('mintea.auth-recovery'), false);
+    assert.equal(incoming.render().session, null);
+    assert.equal(incoming.render().authReturn?.outcome, 'failed');
+  });
+}
+
+test('a second signed-out reset can reserve a verifier without reviving an earlier callback', async () => {
+  const sharedItems = new Map();
+  const pending = Promise.withResolvers();
+  const next = Promise.withResolvers();
+  const old = authProvider('/reset-password?flow=recovery&code=old', null, knownSession('old'), {
+    sharedItems, deferExchange: pending.promise,
+  });
+  const verifier = old.key + '-code-verifier';
+  sharedItems.set(verifier, 'first-verifier');
+  old.render();
+  await tick();
+  assert.deepEqual(old.storedCodeExchanges, [['old', 'first-verifier']]);
+  const request = authProvider('/forgot-password', null, null, { sharedItems, resetVerifier: 'next-verifier' });
+  request.render();
+  await tick();
+  await request.render().requestPasswordReset('next@example.test');
+  const newer = authProvider('/reset-password?flow=recovery&code=next', null, knownSession('next'), {
+    sharedItems, deferExchange: next.promise,
+  });
+  newer.render();
+  await tick();
+  assert.deepEqual(newer.storedCodeExchanges, [['next', 'next-verifier']]);
+  assert.equal(sharedItems.has(verifier), false);
+  pending.resolve();
+  await tick();
+  assert.equal(sharedItems.has(old.key), false);
+  assert.equal(sharedItems.has('mintea.auth-recovery'), false);
+  next.resolve();
+  await tick();
+  assert.equal(newer.render().session.user.id, 'next');
+  assert.equal(newer.render().isRecoveringPassword, true);
+});
+
+test('a browser that signed out during the Google chooser cannot accept the older return', async () => {
+  const sharedItems = new Map();
+  const launch = authProvider('/sign-in', null, null, { sharedItems });
+  launch.render();
+  await tick();
+  await launch.render().signInWithProvider('google');
+  const other = authProvider('/settings', knownSession('newer'), null, { sharedItems });
+  other.render();
+  await tick();
+  await other.render().signOut();
+  const incoming = authProvider(webOAuthReturn(launch), null, knownSession('stale'), {
+    sharedItems, tabStored: launch.tabItems,
+  });
+  incoming.render();
+  await tick();
+  assert.equal(incoming.render().session, null);
+  assert.equal(sharedItems.has(launch.key), false);
+  assert.deepEqual(incoming.oauthExchanges, []);
 });
