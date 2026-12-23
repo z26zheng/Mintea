@@ -25,6 +25,36 @@ function deferred() {
   return { promise, resolve };
 }
 
+test('only the active owner can recover a rejected entry after its exact verified sharing change', async () => {
+  const scene = {};
+  const session = {};
+  const draft = { kind: 'expense', accountId: 'checking', destinationId: null, amount: '4.20', currency: 'USD' };
+  const handoff = createTransferAccountSetup();
+  const original = accountAccessFingerprint(viewer, members, accounts);
+  const changed = [{ ...accounts[0], visibility: 'private' }, accounts[1]];
+  const scope = accountAccessFingerprint(viewer, members, changed);
+  for (const [next, keep] of [
+    [scope, true], [original, false],
+    [accountAccessFingerprint(viewer, [members[0]], changed), false],
+    [accountAccessFingerprint(viewer, members, [changed[0], { ...changed[1], owner_user_id: viewer }]), false],
+  ]) {
+    let current = original;
+    const monitor = createAccountAccessMonitor({ initialCache: {}, replaceCache: () => ({}), read: async () => current });
+    await monitor.activate();
+    current = next;
+    await handoff.rememberRejected(scene, viewer, household, session, 0, monitor, draft);
+    // A later sharing change must not restore an old conflict that left the
+    // original editor mounted and available for further changes.
+    if (current === original) { current = scope; await monitor.verify(); }
+    const take = (key) => handoff.takeRejected(key, viewer, household, session,
+      monitor.getSnapshot().revision, monitor.verifiedScope());
+    assert.equal(take({}), undefined);
+    assert.equal(take(scene), keep ? draft : undefined);
+    assert.equal(take(scene), undefined);
+    monitor.pause();
+  }
+});
+
 test('access fingerprint ignores read order and detects changes that affect partner or household access', () => {
   const shared = accountAccessFingerprint(viewer, members, accounts);
   assert.equal(accountAccessFingerprint(viewer, [...members].reverse(), [...accounts].reverse()), shared);
