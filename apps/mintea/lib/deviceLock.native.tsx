@@ -114,6 +114,7 @@ export function DeviceLockProvider({ children }: PropsWithChildren) {
     ...state,
     getSnapshot: controller.getSnapshot,
     action: controller.action,
+    cancelUnlock: controller.cancelUnlock,
     retry: controller.retry,
   }), [controller, state]);
 
@@ -177,6 +178,7 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
   const router = useRouter();
   const pathname = usePathname();
   const heading = useRef<Text>(null);
+  const leavingRef = useRef(false);
   const [leaving, setLeaving] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
   const sameUser = userId === controls.userId;
@@ -195,8 +197,19 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
     return () => cancelAnimationFrame(focus);
   }, [focusHeading, pathname, ready]);
 
+  function runDeviceAction(action: () => Promise<void>) {
+    if (!leavingRef.current) void action();
+  }
+
   async function leave() {
-    if (leaving) return;
+    const current = controls.getSnapshot();
+    if (leavingRef.current || current.userId !== userId || current.preference === 'loading' ||
+      current.busy === 'enable' || current.busy === 'disable' ||
+      !deviceLockCoversSession(current, userId)) return;
+    leavingRef.current = true;
+    // Signing out can wait for the network. A late device proof must never
+    // uncover the workspace while this exit is underway.
+    controls.cancelUnlock();
     setLeaving(true);
     setSignOutError(false);
     try {
@@ -204,7 +217,7 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
       router.replace({ pathname: '/(auth)/sign-in', params: { status: 'signed-out' } });
     } catch {
       setSignOutError(true);
-    } finally {
+      leavingRef.current = false;
       setLeaving(false);
     }
   }
@@ -227,19 +240,20 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
               {unavailable ? (
                 <>
                   <Button label="Retry device lock" disabled={!ready || leaving || Boolean(controls.busy)}
-                    onPress={() => { void controls.retry(); }} />
+                    onPress={() => runDeviceAction(controls.retry)} />
                   {controls.preference === 'on' ? <Button label="Turn off device lock" variant="secondary"
                     disabled={!ready || leaving} loading={controls.busy === 'disable'}
-                    onPress={() => { void controls.action('disable'); }} /> : null}
+                    onPress={() => runDeviceAction(() => controls.action('disable'))} /> : null}
                 </>
               ) : (
                 <Button label="Unlock Mintea" disabled={!ready || leaving}
-                  loading={controls.busy === 'unlock'} onPress={() => { void controls.action('unlock'); }} />
+                  loading={controls.busy === 'unlock'} onPress={() => runDeviceAction(() => controls.action('unlock'))} />
               )}
             </>
           )}
           {signOutError ? <ErrorNotice message="Could not sign out. Try again." /> : null}
-          <Button label="Sign out" variant="secondary" loading={leaving} onPress={() => { void leave(); }} />
+          <Button label="Sign out" variant="secondary" loading={leaving}
+            disabled={loading || controls.busy === 'enable' || controls.busy === 'disable'} onPress={() => { void leave(); }} />
         </View>
       </ScrollView>
     </SafeAreaView>

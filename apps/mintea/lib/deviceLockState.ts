@@ -18,6 +18,7 @@ export type DeviceLockSnapshot = {
 export type DeviceLockControls = DeviceLockSnapshot & {
   getSnapshot: () => DeviceLockSnapshot;
   action: (action: DeviceLockAction) => Promise<void>;
+  cancelUnlock: () => void;
   retry: () => Promise<void>;
 };
 
@@ -66,6 +67,7 @@ export function createDeviceLock({
   let backgroundRevision = 0;
   let resumeUntil: number | null = null;
   let promptPending = false;
+  let cancelPendingUnlock: (() => void) | null = null;
   let protectionApplied: boolean | null = synchronizePrivacyOnStart ? null : false;
   let protectionQueue = Promise.resolve();
   const preferenceWrites = new Map<string, Promise<void>>();
@@ -188,18 +190,20 @@ export function createDeviceLock({
     if (!userId || state.appState !== 'active' || !allowed || state.busy || promptPending) return;
     const revision = identityRevision;
     const requestedBackground = backgroundRevision;
+    let canceled = false;
+    if (kind === 'unlock') cancelPendingUnlock = () => { canceled = true; };
     promptPending = true;
     publish({ busy: kind, error: null });
     try {
       const capable = await supported();
-      if (revision !== identityRevision || state.appState !== 'active' || requestedBackground !== backgroundRevision) return;
+      if (canceled || revision !== identityRevision || state.appState !== 'active' || requestedBackground !== backgroundRevision) return;
       publish({ canAuthenticate: capable });
       if (!capable) {
         publish({ error: authenticationMessage('not_enrolled') });
         return;
       }
       const verification = await authenticate(kind);
-      if (revision !== identityRevision) return;
+      if (canceled || revision !== identityRevision) return;
       if (!verification.success) {
         publish({ error: authenticationMessage(verification.error) });
         return;
@@ -245,11 +249,12 @@ export function createDeviceLock({
         ? authenticatedAt + RESUME_AFTER_PROMPT_MS : null;
       publish({ preference: kind === 'disable' ? 'off' : 'on', privacyReady: true, locked: staysLocked });
     } catch {
-      if (revision === identityRevision) {
+      if (!canceled && revision === identityRevision) {
         publish({ error: kind === 'unlock' ? 'Could not verify your device. Try again.'
           : 'Could not change the device lock setting. Try again.' });
       }
     } finally {
+      if (kind === 'unlock') cancelPendingUnlock = null;
       promptPending = false;
       if (revision === identityRevision) {
         publish({ busy: null, ...(state.preference === 'off' ? { locked: false } : {}) });
@@ -273,6 +278,10 @@ export function createDeviceLock({
     updateAppState,
     observeNativeResume,
     action,
+    cancelUnlock() {
+      resumeUntil = null;
+      cancelPendingUnlock?.();
+    },
     retry() {
       return state.busy ? Promise.resolve() : load(state.userId);
     },

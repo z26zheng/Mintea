@@ -302,6 +302,22 @@ test('a system passcode activity can resume once after success but cancellation 
   assert.equal(covered(), true);
 });
 
+test('signing out discards a verified older Android unlock that is still waiting for app resume', async () => {
+  const { lock, covered, prompts } = fixture({
+    optedIn: { 'reader-a': true }, hooks: { usesSeparateCredentialActivity: true },
+  });
+  await lock.setUser('reader-a');
+  const pending = lock.action('unlock');
+  await Promise.resolve();
+  lock.updateAppState('background');
+  prompts[0].resolve(success);
+  await pending;
+  assert.equal(covered(), true);
+  lock.cancelUnlock();
+  lock.updateAppState('active');
+  assert.equal(covered(), true);
+});
+
 test('late success cannot unlock after an unexpected background or a second credential-activity interruption', async () => {
   for (const usesSeparateCredentialActivity of [false, true]) {
     const { lock, covered, prompts, writes } = fixture({

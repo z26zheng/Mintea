@@ -23,7 +23,7 @@ function load(component, modules, path = '../apps/mintea/components/settings/' +
   return exports[component];
 }
 
-function setup() {
+function setup(platform = 'web') {
   const authTask = createAuthTask();
   authTask.setUser('reader');
   const screen = { focused: true, busy: false, profile: { id: 'reader', display_name: 'Taylor', timezone: 'UTC' } };
@@ -50,10 +50,15 @@ function setup() {
       useEffect: (setup) => setup(), useImperativeHandle: empty,
     },
     'react-native': {
-      Platform: { OS: 'web' }, Text: pass,
+      Platform: { OS: platform }, Text: pass,
+      BackHandler: { addEventListener: (_event, handler) => {
+        screen.back = handler;
+        return { remove: () => { if (screen.back === handler) screen.back = undefined; } };
+      } },
       View: (props) => {
         if (props.onKeyDown) screen.key = props.onKeyDown;
         if (props.onLayout) screen.layout = props;
+        if (props.onAccessibilityEscape) screen.accessibilityEscape = props.onAccessibilityEscape;
         return props.children;
       },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
@@ -122,6 +127,7 @@ function setup() {
       buttons.clear();
       screen.disclosures = [];
       screen.key = undefined;
+      screen.accessibilityEscape = undefined;
       screen.layout = undefined;
       return renderToStaticMarkup(createElement(access ? Access : Profile, {
         hasDrafts, revealSession: (node) => { screen.revealed = node; }, topic: topic ?? (access ? 'session' : 'identity'), onTopic: (topic) => { screen.topic = topic; },
@@ -294,6 +300,28 @@ test('switching accounts requires confirmation and cancels with Escape or loss o
   ui.screen.focused = true;
   assert.doesNotMatch(ui.render(), /Sign out of Mintea\?/);
   assert.deepEqual(ui.events, []);
+});
+
+test('native Cancel, Android Back and iOS accessibility escape preserve the current session', () => {
+  for (const platform of ['ios', 'android']) {
+    const ui = setup(platform);
+    for (const action of ['Sign out', 'Switch account']) {
+      ui.render();
+      ui.press(action);
+      ui.render();
+      ui.press('Cancel');
+      ui.render();
+      assert.equal(ui.buttons.has('Cancel'), false);
+      ui.press(action);
+      ui.render();
+      if (platform === 'android') assert.equal(ui.screen.back(), true);
+      else ui.screen.accessibilityEscape();
+      ui.render();
+      assert.equal(ui.buttons.has('Cancel'), false);
+      assert.equal(ui.authTask.signInStatus(), null);
+      assert.deepEqual(ui.events, []);
+    }
+  }
 });
 
 test('Profile and Access share the same single-submit exit with safe retry and the intended sign-in prompt', async () => {
