@@ -338,6 +338,53 @@ test('a membership retry requested from a failure listener starts a new read', a
   assert.equal(monitor.getSnapshot().status, 'ready');
 });
 
+test('a quick initial check and later refreshes preserve the usual access transition', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let read = deferred();
+  const monitor = createAccountAccessMonitor({
+    initialCache: {}, read: () => read.promise, replaceCache: () => ({}),
+  });
+  const initial = monitor.activate();
+  assert.equal(monitor.getSnapshot().status, 'checking');
+  t.mock.timers.tick(1_499);
+  read.resolve('scope');
+  await initial;
+  assert.equal(monitor.getSnapshot().status, 'ready');
+  t.mock.timers.tick(1);
+  assert.equal(monitor.getSnapshot().status, 'ready');
+
+  read = deferred();
+  const refresh = monitor.verify({ block: true });
+  t.mock.timers.tick(1_500);
+  assert.equal(monitor.getSnapshot().status, 'checking');
+  read.resolve('scope');
+  await refresh;
+  assert.equal(monitor.getSnapshot().status, 'ready');
+});
+
+test('a slow initial access check preserves the exact exit review after it resolves', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const read = deferred();
+  const monitor = createAccountAccessMonitor({
+    initialCache: {}, read: () => read.promise, replaceCache: () => ({}),
+  });
+  const scope = {};
+  const initial = monitor.activate();
+  assert.equal(monitor.reviewRecoveryExit(scope, 'switch-account'), null);
+  t.mock.timers.tick(1_500);
+  const review = monitor.reviewRecoveryExit(scope, 'switch-account');
+  assert.equal(review.phase, 'confirm');
+  read.resolve('scope');
+  await initial;
+  assert.equal(monitor.getSnapshot().status, 'ready');
+  assert.equal(monitor.getSnapshot().recoveryExit, review);
+  const confirmed = monitor.beginRecoveryExit(review);
+  assert.equal(confirmed.phase, 'pending');
+  assert.equal(monitor.beginRecoveryExit(review), null);
+  monitor.cancelRecoveryExit(confirmed);
+  assert.equal(monitor.getSnapshot().recoveryExit, confirmed);
+});
+
 test('a retry after failed access stays distinguishable from the first check', async (t) => {
   let response = Promise.withResolvers();
   const monitor = createAccountAccessMonitor({

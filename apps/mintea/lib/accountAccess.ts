@@ -195,15 +195,21 @@ export function keepPersonalPlans(prior: QueryClient, next: QueryClient, viewer:
   return next;
 }
 
-export type AccountRecoveryExit = { scope: object; action: SignInStatus; phase: 'pending' | 'failed' };
+const INITIAL_CHECK_RECOVERY_MS = 1_500;
+
+export type AccountRecoveryExit = { scope: object; action: SignInStatus; phase: 'confirm' | 'pending' | 'failed' };
 
 type AccessState<Cache> = {
   cache: Cache;
   revision: number;
-  status: 'checking' | 'ready' | 'unavailable' | 'retrying';
+  status: 'checking' | 'checking-slow' | 'ready' | 'unavailable' | 'retrying';
   recoveryExit: AccountRecoveryExit | null;
   recoveryGeneration: number;
 };
+
+export function isAccessRecovery(status: AccessState<unknown>['status']) {
+  return status === 'checking-slow' || status === 'unavailable' || status === 'retrying';
+}
 
 type CheckOptions = { block?: boolean; maxAgeMs?: number; blockAfterMs?: number };
 
@@ -232,8 +238,8 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
   }
 
   function markChecking() {
-    // Keep recovery actions through a retry of an already failed check.
-    if (state.status !== 'retrying') {
+    // Keep recovery actions through a slow check or a retry after failure.
+    if (state.status !== 'checking-slow' && state.status !== 'retrying') {
       publish({ ...state, status: state.status === 'unavailable' ? 'retrying' : 'checking' });
     }
   }
@@ -255,6 +261,11 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       controller.signal.addEventListener('abort', () => reject(new Error('Account access check interrupted.')), { once: true });
     });
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const showRecovery = lastFingerprint === undefined && state.status === 'checking' ? setTimeout(() => {
+      if (pending?.controller === controller && state.status === 'checking') {
+        publish({ ...state, status: 'checking-slow' });
+      }
+    }, INITIAL_CHECK_RECOVERY_MS) : undefined;
     const response = Promise.resolve().then(() => read(controller.signal));
     const result = Promise.race([response, interrupted]).then((fingerprint) => {
       if (pending?.controller !== controller) return;
@@ -277,7 +288,10 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       if (pending?.controller !== controller) return;
       pending = undefined;
       publish({ ...state, status: 'unavailable' });
-    }).finally(() => { clearTimeout(timer); });
+    }).finally(() => {
+      clearTimeout(timer);
+      clearTimeout(showRecovery);
+    });
     pending = { controller, result };
     if (mustBlock || state.status === 'unavailable') markChecking();
     return result;
@@ -285,19 +299,25 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
 
   return {
     getSnapshot: () => state,
-    beginRecoveryExit(scope: object, action: SignInStatus, retry?: AccountRecoveryExit) {
-      const current = state.recoveryExit;
-      if (retry ? current !== retry || retry.phase !== 'failed' || retry.scope !== scope || retry.action !== action
-        : current?.scope === scope || (state.status !== 'unavailable' && state.status !== 'retrying')) return null;
-      const request = { scope, action, phase: 'pending' } as const;
+    reviewRecoveryExit(scope: object, action: SignInStatus) {
+      if (!isAccessRecovery(state.status) || state.recoveryExit?.scope === scope) return null;
+      const review = { scope, action, phase: 'confirm' } as const;
+      publish({ ...state, recoveryExit: review });
+      return review;
+    },
+    beginRecoveryExit(review: AccountRecoveryExit) {
+      // A successful access check can leave a review on screen. Accept only
+      // that exact decision, including after a scope or lifecycle change.
+      if (state.recoveryExit !== review || review.phase === 'pending') return null;
+      const request = { ...review, phase: 'pending' } as const;
       publish({ ...state, recoveryExit: request });
       return request;
     },
     failRecoveryExit(request: AccountRecoveryExit) {
       if (state.recoveryExit === request) publish({ ...state, recoveryExit: { ...request, phase: 'failed' } });
     },
-    cancelRecoveryExit(failed: AccountRecoveryExit) {
-      if (state.recoveryExit === failed && failed.phase === 'failed') publish({ ...state, recoveryExit: null });
+    cancelRecoveryExit(review: AccountRecoveryExit) {
+      if (state.recoveryExit === review && review.phase !== 'pending') publish({ ...state, recoveryExit: null });
     },
     verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
     verifiedAccountAdded({ revision, accountId, viewer, householdId }: AccountRecordingReceipt) {
@@ -325,14 +345,16 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
     },
     pause() {
       const recovering = state.status === 'unavailable' || state.status === 'retrying';
-      const recoveryGeneration = active && recovering ? state.recoveryGeneration + 1 : state.recoveryGeneration;
+      const recoveryExit = state.recoveryExit?.phase === 'confirm' ? null : state.recoveryExit;
+      const retireReview = isAccessRecovery(state.status) || recoveryExit !== state.recoveryExit;
+      const recoveryGeneration = active && retireReview ? state.recoveryGeneration + 1 : state.recoveryGeneration;
       active = false;
       const previous = pending;
       pending = undefined;
       previous?.controller.abort();
       // An interrupted recovery can still offer exits at the next activation.
       // Retire its confirmation even when pause and resume render together.
-      publish({ ...state, status: recovering ? 'unavailable' : 'checking', recoveryGeneration });
+      publish({ ...state, status: recovering ? 'unavailable' : 'checking', recoveryExit, recoveryGeneration });
     },
     verify,
   };

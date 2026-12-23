@@ -1,4 +1,4 @@
-import { Activity, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Activity, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Platform, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { onlineManager, QueryClientProvider, type QueryClient } from '@tanstack/react-query';
@@ -9,7 +9,7 @@ import { useAuth } from './auth';
 import type { SignInStatus } from './authFlow';
 import { linkTabRefresh } from './tabRefresh';
 import {
-  createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup, keepPersonalPlans, readAccountAccess,
+  createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup, isAccessRecovery, keepPersonalPlans, readAccountAccess,
   type AccountRecordingReceipt, type AccountRecoveryExit,
 } from './accountAccess';
 import { RouteFocusProvider } from './routeModal';
@@ -196,51 +196,37 @@ export function useAccountOutcome() {
 // Recovery must remain reachable even when a revoked session can no longer
 // read household membership. Keep private data out of this fallback.
 type RecoveryScope = { monitor: Monitor; scope: object };
-type ExitReview = RecoveryScope & { action: SignInStatus; phase: 'confirm' };
 
 const exitActions = ['switch-account', 'signed-out'] as const;
-
-function isAccessRecovery(status: AccessContext['status']) {
-  return status === 'unavailable' || status === 'retrying';
-}
 
 function AccessRecovery({ access }: { access: AccessContext }) {
   const { signOut, authTask, sessionScope } = useAuth();
   const router = useRouter();
-  const [chosen, setDecision] = useState<ExitReview | null>(null);
-  const current = useRef<ExitReview | null>(null);
+  const ownedReview = useRef<AccountRecoveryExit | null>(null);
   const live = useRef<RecoveryScope | null>(null);
   const { monitor, recoveryGeneration, revision } = access;
   const web = Platform.OS === 'web';
   const retrying = access.status === 'retrying';
+  const slow = access.status === 'checking-slow';
   const heading = useRef<Text>(null);
   const switchButton = useRef<View>(null);
   const signOutButton = useRef<View>(null);
   const previous = useRef<SignInStatus | null | undefined>(undefined);
-  const activeExit = access.recoveryExit?.scope === sessionScope ? access.recoveryExit : null;
-  const review = chosen && chosen.scope === sessionScope && chosen.monitor === monitor ? chosen : null;
-  const decision = activeExit ?? review;
+  const decision = access.recoveryExit?.scope === sessionScope ? access.recoveryExit : null;
   const action = decision?.action ?? null;
   const switching = action === 'switch-account';
   const pending = decision?.phase === 'pending';
 
-  const show = useCallback((next: ExitReview | null) => {
-    current.current = next;
-    setDecision(next);
-  }, []);
   const cancel = useCallback(() => {
-    if (decision?.phase === 'confirm' && current.current === decision) show(null);
-    if (decision?.phase === 'failed') monitor.cancelRecoveryExit(decision);
-  }, [decision, monitor, show]);
+    if (decision) monitor.cancelRecoveryExit(decision);
+  }, [decision, monitor]);
 
   useLayoutEffect(() => {
     live.current = { monitor, scope: sessionScope };
-    // A suspended scene can retain React state. Require a fresh review after
-    // it reconnects or the credential changes.
-    setDecision(null);
     return () => {
       live.current = null;
-      current.current = null;
+      if (ownedReview.current) monitor.cancelRecoveryExit(ownedReview.current);
+      ownedReview.current = null;
     };
   }, [monitor, sessionScope]);
 
@@ -274,12 +260,11 @@ function AccessRecovery({ access }: { access: AccessContext }) {
     return Boolean(latest && isAccessRecovery(latest.status) && latest.recoveryExit?.scope !== sessionScope);
   }
 
-  async function leave(confirmed: ExitReview | AccountRecoveryExit) {
-    if (confirmed.phase === 'pending' || confirmed.scope !== sessionScope || !currentAccess() ||
-        (confirmed.phase === 'confirm' && current.current !== confirmed)) return;
-    const request = monitor.beginRecoveryExit(sessionScope, confirmed.action, confirmed.phase === 'failed' ? confirmed : undefined);
+  async function leave(confirmed: AccountRecoveryExit) {
+    const reviewed = live.current;
+    if (!reviewed || reviewed.scope !== sessionScope || reviewed.monitor !== monitor || confirmed.scope !== sessionScope) return;
+    const request = monitor.beginRecoveryExit(confirmed);
     if (!request) return;
-    show(null);
     try {
       await authTask.endSession(confirmed.action, signOut);
     } catch {
@@ -300,21 +285,21 @@ function AccessRecovery({ access }: { access: AccessContext }) {
           accessibilityLiveRegion={web ? 'polite' : undefined}
           className="text-2xl font-semibold tracking-tight text-ink-950 dark:text-ink-50">
           {switching ? 'Switch accounts?' : action ? 'Sign out of Mintea?'
-            : retrying ? 'Checking account access…' : 'Could not verify account access.'}
+            : retrying || slow ? 'Checking account access…' : 'Could not verify account access.'}
         </Text>
         <Text className="mb-2 text-base leading-6 text-ink-600 dark:text-ink-300">
           {action ? <>
             {web ? 'All Mintea tabs in this browser will sign out. ' : 'You’ll sign out on this device. '}
             Unsaved changes will close. Other devices stay signed in. Banks stay connected.
             {switching ? ' You can sign out offline. Connect to the internet to sign in with another account.' : ' You can sign out offline.'}
-          </> : retrying ? <>
+          </> : retrying || slow ? <>
             Your financial details are hidden while Mintea checks access. You can still switch accounts or sign out.
           </> : 'Your financial details are hidden. Check your connection and try again, or switch accounts.'}
         </Text>
         {decision?.phase === 'failed' ? <ErrorNotice message={Platform.OS === 'web'
           ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
           : 'Couldn’t sign out on this device. Unlock your device and try again.'} /> : null}
-        {!action ? <Button label={retrying ? 'Checking access…' : 'Try again'} loading={retrying}
+        {!action && !slow ? <Button label={retrying ? 'Checking access…' : 'Try again'} loading={retrying}
           onPress={() => { if (canReview()) void monitor.verify({ block: true }); }} /> : null}
         <View className="gap-2">
           {/* The opener stays mounted as Cancel, retaining Android keyboard focus. */}
@@ -325,9 +310,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
               className="android:focus:border-mint-700 dark:android:focus:border-mint-300"
               onPress={() => {
                 if (action) cancel();
-                else if (canReview() && current.current?.scope !== sessionScope) {
-                  show({ action: entry, phase: 'confirm', scope: sessionScope, monitor });
-                }
+                else if (canReview()) ownedReview.current = monitor.reviewRecoveryExit(sessionScope, entry);
               }} />
           ))}
           {decision ? <Button label={switching ? 'Switch account' : 'Sign out'} loading={pending}
@@ -335,8 +318,8 @@ function AccessRecovery({ access }: { access: AccessContext }) {
         </View>
         {!action ? (
           <>
-            <Button label="Check account deletion status" variant="ghost"
-              onPress={() => router.push({ pathname: '/security/delete-account', params: { resume: '1' } })} />
+            {!slow ? <Button label="Check account deletion status" variant="ghost"
+              onPress={() => router.push({ pathname: '/security/delete-account', params: { resume: '1' } })} /> : null}
             <View className="flex-row flex-wrap justify-center gap-x-2">
               <PublicResourceLink href="/help" label="Help" />
               <PublicResourceLink href="/privacy" label="Privacy and data" />
@@ -372,7 +355,7 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
         // into a second panel at the bottom of the viewport.
         <View className={keepTabs ? 'absolute inset-0 bg-ink-50 dark:bg-ink-950' : 'flex-1'}>
           {recover ? (
-            <AccessRecovery key={`${revision}:${recover.recoveryGeneration}`} access={recover} />
+            <AccessRecovery key={recover.recoveryGeneration} access={recover} />
           ) : <Loading label={isSigningOut ? "Signing out…" : retainingSession ? "Checking your sign-in…" : "Checking account access…"} />}
         </View>
       ) : null}

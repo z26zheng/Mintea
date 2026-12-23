@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
 
-import { createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup } from '../apps/mintea/lib/accountAccess.ts';
+import { createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup, isAccessRecovery } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as transactionEditorExit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
@@ -63,7 +63,7 @@ test('the account scene retains the originating transfer while Device app lock d
     'react-native': { Platform: { OS: 'ios' } },
     '@tanstack/react-query': {}, '../components/ui': {}, './auth': { useAuth: () => ({ retainingSession: false }) },
     '../components/PublicResources': recoveryResources, './useInlineFocus': {},
-    './tabRefresh': {}, './routeModal': {}, './accountAccess': { createAccountFormReceipt: () => receipt },
+    './tabRefresh': {}, './routeModal': {}, './accountAccess': { createAccountFormReceipt: () => receipt, isAccessRecovery },
   });
   gate.AccountAccessScene({ children: null });
   const cleanup = effects.map((run) => run());
@@ -964,7 +964,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     '@tanstack/react-query': { QueryClientProvider: pass }, '../components/ui': ui,
     '../components/PublicResources': recoveryResources, './useInlineFocus': {},
     './auth': auth, './tabRefresh': {}, './routeModal': { RouteFocusProvider: pass }, './accountAccess': {
-      createAccountFormReceipt, createTransferAccountSetup,
+      createAccountFormReceipt, createTransferAccountSetup, isAccessRecovery,
       createAccountAccessMonitor: () => ({ getSnapshot: () => status, subscribe: empty }),
     },
   });
@@ -1084,7 +1084,8 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   }
 });
 
-test('account-access recovery offers public help and requires a separate confirmation before ending a session', async () => {
+test('slow and failed account access offer public help and review safe exits before ending a session', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const platform of ['web', 'ios', 'android']) {
     const events = [];
     const controls = new Map();
@@ -1101,9 +1102,6 @@ test('account-access recovery offers public help and requires a separate confirm
     const cache = { clear: () => events.push('clear') };
     const inspector = createAccountAccessMonitor({ initialCache: cache, read: () => accessRead.promise, replaceCache: () => cache });
     const initialCheck = inspector.activate();
-    accessRead.reject(new Error('Offline'));
-    await initialCheck;
-    accessRead = Promise.withResolvers();
     const monitor = { ...inspector, verify(options) { events.push(['verify', options]); return inspector.verify(options); } };
     const readContext = () => ({ ...monitor.getSnapshot(), monitor, managed: true });
     const native = { Platform: { OS: platform } };
@@ -1121,11 +1119,6 @@ test('account-access recovery offers public help and requires a separate confirm
         useContext: readContext, useMemo: (make) => make(),
         useEffect, useLayoutEffect: useEffect,
         useRef: (initial) => state[cursor++] ??= { current: initial },
-        useState: (initial) => {
-          const index = cursor++;
-          state[index] ??= initial;
-          return [state[index], (next) => { state[index] = next; }];
-        },
       },
       'expo-router': {
         useIsFocused: () => true, useFocusEffect: empty,
@@ -1139,7 +1132,7 @@ test('account-access recovery offers public help and requires a separate confirm
         Text: ({ ref, children }) => { if (ref) ref.current = target(children); return children; },
       },
       '@tanstack/react-query': {}, './tabRefresh': {}, './routeModal': {},
-      './accountAccess': { createAccountFormReceipt },
+      './accountAccess': { createAccountFormReceipt, isAccessRecovery },
       '../components/PublicResources': recoveryResources, './useInlineFocus': inlineFocus,
       './auth': { useAuth: () => ({
         sessionScope,
@@ -1178,6 +1171,39 @@ test('account-access recovery offers public help and requires a separate confirm
       for (const effect of effects.splice(0)) effect();
       return text;
     }
+    const covered = () => platform === 'web' ? Boolean(privateContent.value.blocked) : privateContent.mode === 'hidden';
+    const status = platform === 'ios' ? 'signed-out' : 'switch-account';
+    const opener = status === 'signed-out' ? 'Sign out on this device' : 'Switch account';
+    const confirmation = status === 'signed-out' ? 'Sign out' : 'Switch account';
+    const prompt = status === 'signed-out' ? 'Sign out of Mintea?' : 'Switch accounts?';
+    assert.equal(render(), 'Checking account access…');
+    assert.equal(covered(), true);
+    t.mock.timers.tick(1_499);
+    assert.equal(render(), 'Checking account access…');
+    t.mock.timers.tick(1);
+    const slow = render();
+    assert.match(slow, /Checking account access.*Switch account.*Sign out.*href="\/help">Help/);
+    assert.doesNotMatch(slow, /private data|private@example\.test|Try again|Check account deletion status/);
+    assert.equal(covered(), true);
+    controls.get(opener).onPress();
+    assert.match(render(), /Other devices stay signed in.*Cancel/);
+    accessRead.resolve('same scope');
+    await initialCheck;
+    assert.match(render(), /Other devices stay signed in.*Cancel/);
+    assert.equal(covered(), true);
+    const canceledSlowExit = controls.get(confirmation).onPress;
+    controls.get('Cancel').onPress();
+    assert.equal(render(), '');
+    assert.equal(covered(), false);
+    canceledSlowExit();
+    assert.ok(events.every(([kind]) => kind !== 'end'));
+
+    events.length = 0;
+    accessRead = Promise.withResolvers();
+    const failureAfterInitial = inspector.verify({ block: true });
+    accessRead.reject(new Error('Offline'));
+    await failureAfterInitial;
+    accessRead = Promise.withResolvers();
     const initial = render();
     assert.doesNotMatch(initial, /private data|private@example\.test/);
     assert.match(initial, /href="\/help">Help.*href="\/privacy">Privacy and data/);
@@ -1189,10 +1215,6 @@ test('account-access recovery offers public help and requires a separate confirm
     assert.match(checking, /Checking account access.*Switch account.*Sign out/);
     assert.equal(controls.get('Checking access…').loading, true);
     assert.doesNotMatch(checking, /private data|private@example\.test/);
-    const status = platform === 'ios' ? 'signed-out' : 'switch-account';
-    const opener = status === 'signed-out' ? 'Sign out on this device' : 'Switch account';
-    const confirmation = status === 'signed-out' ? 'Sign out' : 'Switch account';
-    const prompt = status === 'signed-out' ? 'Sign out of Mintea?' : 'Switch accounts?';
     controls.get(opener).onPress();
     render();
     const interruptedConfirm = controls.get(confirmation).onPress;
@@ -1246,10 +1268,14 @@ test('account-access recovery offers public help and requires a separate confirm
     controls.get(opener).onPress();
     render();
     const expiredConfirm = controls.get(confirmation).onPress;
-    accessRead.resolve('same scope');
+    accessRead.resolve('changed scope');
     await retry;
+    assert.match(render(), /Other devices stay signed in.*Cancel/);
+    assert.equal(covered(), true);
+    cancel();
     expiredConfirm();
     assert.equal(render(), '');
+    assert.equal(covered(), false);
     accessRead = Promise.withResolvers();
     const failure = inspector.verify();
     accessRead.reject(new Error('Offline again'));
