@@ -2,9 +2,50 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { registerHooks } from 'node:module';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const core = new URL('../packages/core/src/', import.meta.url);
 const stale = { code: '40001' };
+const sharingChanged = { code: 'MT409' };
+
+// Hold the reviewed visibility write after it updates the account and before
+// it commits, so the capture must wait for the real account row lock.
+const fixtureSql = `
+  create table public.qa_capture_visibility_gate (paused boolean not null);
+  insert into public.qa_capture_visibility_gate values (false);
+  revoke all on public.qa_capture_visibility_gate from public, anon, authenticated;
+
+  create function public.qa_pause_capture_visibility_change()
+  returns trigger language plpgsql security definer set search_path = '' as $$
+  begin
+    if (select paused from public.qa_capture_visibility_gate) then
+      perform pg_advisory_xact_lock(98211);
+      while (select paused from public.qa_capture_visibility_gate) loop
+        perform pg_sleep(0.025);
+      end loop;
+    end if;
+    return new;
+  end;
+  $$;
+  create trigger qa_pause_capture_visibility_change after update of visibility on public.accounts
+    for each row when (old.visibility is distinct from new.visibility)
+    execute function public.qa_pause_capture_visibility_change();
+
+  create function public.qa_capture_visibility_lock_state() returns jsonb language sql as $$
+    select coalesce((select jsonb_build_object('held', true, 'blocked', exists (
+      select 1 from pg_stat_activity as activity where holder.pid = any(pg_blocking_pids(activity.pid))
+    )) from pg_locks as holder where locktype = 'advisory' and classid = 0 and objid = 98211 and granted),
+      jsonb_build_object('held', false, 'blocked', false))
+  $$;
+  revoke all on function public.qa_pause_capture_visibility_change(), public.qa_capture_visibility_lock_state()
+    from public, anon, authenticated;
+  grant execute on function public.qa_capture_visibility_lock_state() to service_role;
+`;
+
+function resultData(result) {
+  assert.ifError(result.error);
+  return result.data;
+}
 
 function loseReply(rpc) {
   let committed = false;
@@ -23,12 +64,13 @@ function loseReply(rpc) {
   };
 }
 
-async function checkLedger({ client, readers, memberAgain }, signal) {
+async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const source = (path) => import(new URL(`db/${path}.ts`, core));
+  const { unwrap } = await source('client');
   const { createManualAccount, fetchAccounts } = await source('accounts');
   const { captureManualTransaction } = await source('manualCapture');
   const { createCategory, fetchCategoryGroups } = await source('categories');
-  const { createFamilyInvitation, previewFamilyInvitation, acceptReviewedFamilyInvitation } = await source('family');
+  const { createFamilyInvitation, previewFamilyInvitation, acceptReviewedFamilyInvitation, previewFamilyVisibility, applyFamilyVisibility } = await source('family');
   const { fetchFamilyReportRecipients } = await source('familyReports');
   const { fetchTransaction, applyReversibleLedgerBulkAction, checkLedgerCategoryUpdate, undoLedgerBulkChange } = await source('transactions');
   const { fetchManualDescriptionReview, replaceManualDescription } = await source('transactionEditor');
@@ -70,13 +112,13 @@ async function checkLedger({ client, readers, memberAgain }, signal) {
   const choice = { id: after.id, name: after.name, system_key: after.system_key, exclude_from_budget: after.exclude_from_budget,
     group_id: group.id, group_name: group.name, group_type: group.type };
   const date = new Date().toISOString().slice(0, 10);
-  const expense = (who, accountId, description, categoryId) => captureManualTransaction(who, {
-    householdId, requestId: randomUUID(), accountId, kind: 'expense', currency: 'USD', date,
+  const expense = (who, account, description, categoryId) => captureManualTransaction(who, {
+    householdId, requestId: randomUUID(), accountId: account.id, accountVisibility: account.visibility, kind: 'expense', currency: 'USD', date,
     amountCents: 1234, description, categoryId,
   });
-  const { transaction_id: first } = await expense(member, shared.id, 'Fixture original description', before.id);
-  const { transaction_id: second } = await expense(owner, shared.id, 'Fixture comparison expense');
-  const { transaction_id: hidden } = await expense(owner, reserve.id, 'Fixture private expense');
+  const { transaction_id: first } = await expense(member, shared, 'Fixture original description', before.id);
+  const { transaction_id: second } = await expense(owner, shared, 'Fixture comparison expense');
+  const { transaction_id: hidden } = await expense(owner, reserve, 'Fixture private expense');
   const ids = [first, second];
   const read = (entries = ids) => Promise.all(entries.map((id) => fetchTransaction(owner, id)));
   const reviews = (who, entry) => fetchManualDescriptionReview(who, entry, signal);
@@ -147,6 +189,7 @@ async function checkLedger({ client, readers, memberAgain }, signal) {
   console.log('Passed description replacement after a Family review, exact retry after a lost reply, and invalidation of the earlier category Undo.');
 
   const transfer = { householdId, requestId: randomUUID(), accountId: shared.id, destinationAccountId: reserve.id,
+    accountVisibility: shared.visibility, destinationVisibility: reserve.visibility,
     kind: 'transfer', currency: 'USD', date, amountCents: 4567, description: 'Fixture original transfer' };
   const captured = await captureManualTransaction(owner, transfer);
   const pairIds = [captured.transaction_id, captured.counterpart_id];
@@ -167,6 +210,102 @@ async function checkLedger({ client, readers, memberAgain }, signal) {
   assert.deepEqual(await balance(), opening);
   assert.deepEqual(await captureManualTransaction(owner, transfer), captured);
   console.log('Passed paired transfer description replacement with the original amounts, balances and capture IDs.');
+
+  async function waitForVisibilityLock(field, message) {
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      if (resultData(await service.rpc('qa_capture_visibility_lock_state'))[field]) return;
+      await sleep(25, undefined, { signal });
+    }
+    assert.fail(message);
+  }
+  async function setVisibilityGate(paused) {
+    const rows = resultData(await service.from('qa_capture_visibility_gate').update({ paused }).eq('paused', !paused).select('paused'));
+    assert.deepEqual(rows, [{ paused }]);
+  }
+  async function captureWhileChangingSharing(input, accountId, visibility) {
+    const review = await previewFamilyVisibility(owner, householdId, [{ accountId, visibility }]);
+    await setVisibilityGate(true);
+    const changing = applyFamilyVisibility(owner, review).then((rows) => ({ rows }), (error) => ({ error }));
+    let recording;
+    try {
+      await waitForVisibilityLock('held', 'The reviewed sharing change did not hold the account row');
+      recording = captureManualTransaction(owner, input).then((receipt) => ({ receipt }), (error) => ({ error }));
+      await waitForVisibilityLock('blocked', 'The capture did not wait for the reviewed sharing change');
+    } finally {
+      if (!signal.aborted) await setVisibilityGate(false);
+    }
+    const change = await changing;
+    assert.ifError(change.error);
+    assert.deepEqual(change.rows.map(({ account_id, visibility }) => [account_id, visibility]), [[accountId, visibility]]);
+    const result = await recording;
+    assert.equal(result.error?.code, sharingChanged.code, 'A stale recording must wait and then reject the new visibility');
+  }
+  const rowsNamed = (description) => owner.from('transactions').select('id,account_id,amount_cents').eq('description', description).then(resultData);
+  async function assertNoCapture(input, openingBalance) {
+    assert.deepEqual(await rowsNamed(input.description), []);
+    assert.deepEqual(await balance(), openingBalance);
+    const requests = await service.from('manual_transaction_requests').select('request_id').eq('request_id', input.requestId);
+    assert.deepEqual(resultData(requests), [], 'A rejected capture must not reserve its request ID');
+  }
+  async function verifyPair(input, receipt) {
+    assert.ok(receipt.counterpart_id);
+    const entries = await rowsNamed(input.description);
+    assert.equal(entries.length, 2);
+    assert.deepEqual(entries.find(({ id }) => id === receipt.transaction_id),
+      { id: receipt.transaction_id, account_id: input.accountId, amount_cents: -input.amountCents });
+    assert.deepEqual(entries.find(({ id }) => id === receipt.counterpart_id),
+      { id: receipt.counterpart_id, account_id: input.destinationAccountId, amount_cents: input.amountCents });
+  }
+
+  // A legacy client omits the expected visibility fields altogether.
+  const legacy = (input) => owner.rpc('capture_manual_transaction', {
+    p_household_id: input.householdId, p_request_id: input.requestId, p_kind: input.kind, p_account_id: input.accountId,
+    p_transfer_account_id: input.destinationAccountId, p_currency: input.currency, p_date: input.date,
+    p_amount_cents: input.amountCents, p_description: input.description,
+  }).single().then(unwrap);
+  const legacyPrivate = { householdId, requestId: randomUUID(), accountId: reserve.id,
+    kind: 'expense', currency: 'USD', date, amountCents: 123, description: 'Legacy private fixture expense' };
+  const legacyReceipt = await legacy(legacyPrivate);
+  assert.equal(legacyReceipt.counterpart_id, null);
+
+  let expected = { accountVisibility: shared.visibility, destinationVisibility: reserve.visibility };
+  for (const [endpoint, accountId, visibility, field] of [
+    ['destination', reserve.id, 'family', 'destinationVisibility'],
+    ['source', shared.id, 'private', 'accountVisibility'],
+  ]) {
+    const input = { ...transfer, ...expected, requestId: randomUUID(), description: `Fixture transfer after ${endpoint} sharing change` };
+    const before = await balance();
+    await captureWhileChangingSharing(input, accountId, visibility);
+    await assertNoCapture(input, before);
+    expected = { ...expected, [field]: visibility };
+    const confirmed = { ...input, ...expected };
+    await verifyPair(confirmed, await captureManualTransaction(owner, confirmed));
+  }
+  const afterChanges = await balance();
+  assert.deepEqual(await captureManualTransaction(owner, transfer), captured);
+  assert.deepEqual(await legacy(legacyPrivate), legacyReceipt);
+  assert.deepEqual(await balance(), afterChanges);
+  assert.equal((await rowsNamed(legacyPrivate.description)).length, 1);
+  assert.equal((await rowsNamed(changedPair.description)).length, 2);
+  console.log('Passed both concurrent transfer endpoint sharing changes, clean same-request recovery and exact retries after sharing changes.');
+
+  const staleExpense = { ...legacyPrivate, accountId: shared.id, accountVisibility: 'family',
+    requestId: randomUUID(), description: 'Fixture expense after account sharing change' };
+  await assert.rejects(captureManualTransaction(owner, staleExpense), sharingChanged);
+  await assertNoCapture(staleExpense, afterChanges);
+  const expenseReceipt = await captureManualTransaction(owner, { ...staleExpense, accountVisibility: 'private' });
+  assert.equal(expenseReceipt.counterpart_id, null);
+  assert.equal((await rowsNamed(staleExpense.description)).length, 1);
+  for (const input of [
+    { ...legacyPrivate, requestId: randomUUID(), description: 'Legacy expense on a newly shared account' },
+    { ...transfer, requestId: randomUUID(), description: 'Legacy transfer to a newly shared account' },
+  ]) {
+    const before = await balance();
+    await assert.rejects(legacy(input), sharingChanged);
+    await assertNoCapture(input, before);
+  }
+  console.log('Passed single-account visibility conflicts and private-only legacy captures.');
 }
 
 if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {
@@ -187,7 +326,7 @@ if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {
   } });
   try {
     const { withLedgerFixture } = await import('./local-ledger-fixture.mjs');
-    await withLedgerFixture((fixture) => checkLedger(fixture, stop.signal), stop.signal);
+    await withLedgerFixture((fixture) => checkLedger(fixture, stop.signal), stop.signal, { fixtureSql, serviceAccess: true });
   } catch (error) {
     console.error(stop.signal.aborted ? 'Local ledger integration check interrupted.' : `Local ledger integration check failed. ${error.message}`);
     process.exitCode = 1;
