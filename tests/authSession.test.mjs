@@ -390,3 +390,52 @@ test('a queued auth command waits for a running exchange and proceeds after it r
   await Promise.all([first, second]);
   assert.deepEqual(calls, ['exchange', 'next']);
 });
+
+for (const change of ['sign-out', 'switch', 'unchanged']) {
+  test(`a refresh without a session ID checks its original credential at commit after ${change}`, async () => {
+    const key = 'fixture-session';
+    const saved = (id) => ({ ...session(id, id + '-token'), refresh_token: id + '-refresh',
+      expires_at: Math.floor(Date.now() / 1000) + 3600, expires_in: 3600 });
+    const first = saved('first');
+    const rotated = { ...saved('first'), access_token: 'rotated-token', refresh_token: 'rotated-refresh' };
+    const next = saved('replacement');
+    const values = new Map([[key, JSON.stringify(first)]]);
+    let afterResponse = false;
+    let writes = 0;
+    const store = createWebAuthStorage(() => ({
+      getItem: (name) => values.get(name) ?? null,
+      setItem: (name, value) => values.set(name, value),
+      removeItem: (name) => values.delete(name),
+    }), async (write) => {
+      // Sign out after the SDK's last getItem but before its actual write.
+      if (afterResponse && !writes++) {
+        if (change === 'sign-out') values.delete(key);
+        if (change === 'switch') values.set(key, JSON.stringify(next));
+      }
+      return write();
+    });
+    const guarded = guardSessionWrites(store, key, () => new AuthRetryableFetchError('stale refresh', 409), async (url) => {
+      if (new URL(url).searchParams.get('grant_type') === 'password') return Response.json(next);
+      afterResponse = true;
+      return Response.json(rotated);
+    });
+    const auth = new AuthClient({ url: 'https://example.test/auth/v1', storage: guarded, storageKey: key,
+      autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true, fetch: guarded.fetch });
+    try {
+      const result = await auth.refreshSession();
+      assert.equal(writes, 1);
+      if (change === 'unchanged') {
+        assert.ifError(result.error);
+        assert.equal(JSON.parse(values.get(key)).access_token, rotated.access_token);
+      } else {
+        assert.ok(result.error, 'a stale rotation must not become a sign-in');
+        assert.equal(values.get(key), change === 'switch' ? JSON.stringify(next) : undefined);
+      }
+      const login = await auth.signInWithPassword({ email: 'fixture@example.test', password: 'unused fixture' });
+      assert.ifError(login.error);
+      assert.equal(JSON.parse(values.get(key)).user.id, 'replacement');
+    } finally {
+      await auth.dispose();
+    }
+  });
+}
