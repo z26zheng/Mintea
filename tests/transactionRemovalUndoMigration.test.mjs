@@ -5,9 +5,10 @@ import { asUser, card, cash, home, member, otherHome, outsider, owner, rows, sce
 
 const capture = (db, accountId = card, destinationId = null) => asUser(db, owner, async () => {
   const [{ transaction_id }] = await rows(db,
-    'select * from capture_manual_transaction($1,$2,$3,$4,$5,$6,$7,$8,$9,null,$10,$11)',
+    'select * from capture_manual_transaction($1,$2,$3,$4,$5,$6,$7,$8,$9,null,$10,$11,$12,$13)',
     [home, randomUUID(), destinationId ? 'transfer' : 'expense', accountId, 'CAD',
-      '2026-12-20', 2100, 'Private fixture', 'Original note', [], destinationId]);
+      '2026-12-20', 2100, 'Private fixture', 'Original note', [], destinationId,
+      accountId === cash ? 'family' : 'private', destinationId === cash ? 'family' : 'private']);
   return revision(db, transaction_id);
 });
 const revision = async (db, id) => (await rows(db, 'select id, updated_at::text as revision from transactions where id=$1', [id]))[0];

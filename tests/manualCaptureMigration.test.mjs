@@ -109,16 +109,55 @@ async function capture(db, overrides = {}) {
     categoryId: expenseCategory,
     tagIds: [tag],
     destination: null,
+    accountVisibility: overrides.accountId === checking ? 'private' : 'family',
+    destinationVisibility: 'family',
     ...overrides,
   };
   const { rows } = await db.query(
-    'select * from public.capture_manual_transaction($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
+    'select * from public.capture_manual_transaction($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',
     Object.values(input),
   );
   return rows[0];
 }
 
 const transfer = { kind: 'transfer', accountId: checking, destination: card, categoryId: null, description: '' };
+
+test('a private transfer cannot silently post a memo to a newly shared account', () => scenario(async (db) => {
+  const legacy = () => db.query(
+    "select * from capture_manual_transaction($1,'test-unreviewed-transfer','transfer',$2,'CAD','2026-12-15',500,'Move','Private memo',null,'{}',$3)",
+    [home, checking, card],
+  );
+  await assert.rejects(legacy(), { code: 'MT409' });
+  assert.deepEqual((await db.query('select id from transactions')).rows, []);
+  await db.query("update accounts set visibility='private' where id=$1", [card]);
+  const pair = (await legacy()).rows[0];
+  assert.ok(pair.counterpart_id);
+  await db.query("update accounts set visibility='family' where id=$1", [checking]);
+  assert.deepEqual((await legacy()).rows, [pair], 'a committed receipt is still safe to recheck');
+  assert.equal((await db.query('select count(*)::int as n from transactions')).rows[0].n, 2);
+}));
+
+test('both sides of a new capture must retain the reviewed sharing until commit', () => scenario(async (db) => {
+  for (const changed of [
+    { accountVisibility: 'family' }, { destinationVisibility: 'private' },
+    { accountVisibility: null }, { destinationVisibility: null }, { destinationVisibility: 'unknown' },
+  ]) {
+    await assert.rejects(capture(db, { ...transfer, ...changed }), { code: 'MT409' });
+  }
+  await assert.rejects(capture(db, { accountVisibility: 'private' }), { code: 'MT409' });
+  assert.deepEqual((await db.query('select id from transactions')).rows, []);
+  assert.deepEqual((await db.query('select tag_id from transaction_tags')).rows, []);
+  await db.exec('reset role');
+  assert.deepEqual((await db.query('select request_id from manual_transaction_requests')).rows, []);
+  await useIdentity(db, owner);
+  const recorded = await capture(db, transfer);
+  assert.ok(recorded.counterpart_id);
+  await db.query("update accounts set visibility='family' where id=$1", [checking]);
+  assert.deepEqual(await capture(db, transfer), recorded);
+  await assert.rejects(capture(db, { ...transfer, requestId: 'test-after-change-request' }), { code: 'MT409' });
+  await useIdentity(db, member);
+  assert.equal((await db.query('select count(*)::int as n from transactions')).rows[0].n, 2);
+}));
 
 test('manual capture saves integer cents in the account currency and safely retries', () => scenario(async (db) => {
   const result = await capture(db);

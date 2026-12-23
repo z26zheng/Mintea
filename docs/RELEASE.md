@@ -173,11 +173,19 @@ integration can start a production build before GitHub Actions finishes.
    and grants against their pre-upgrade values. Test two equal amounts across
    different currencies on separate pages. A legacy client must never
    silently widen a saved currency filter.
+   Then apply the [recording visibility check](../supabase/migrations/20261223014000_review_recording_visibility.sql).
+   It keeps the current contract and clears the deployment revision. Change
+   either transfer account from private to shared during a save. The write
+   must stop before recording either entry. Review the new audience, retry
+   and verify a single pair. An older client can still save private entries
+   and recover existing receipts. It must update before sharing a new one.
    Verify contract `20261223013000` and a cleared deployment revision before
    deploying workers.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
    the cleanup migration and service-only access to the completion function.
+   The recording check requires the reviewed signature and its authenticated
+   grant, with no earlier overload left available.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
    integrations for email feedback and native dispatch require their own

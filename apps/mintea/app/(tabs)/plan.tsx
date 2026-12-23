@@ -306,7 +306,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
               <View className={goalLocation === 'synced' ? 'gap-3' : 'hidden'} accessibilityElementsHidden={goalLocation !== 'synced'} importantForAccessibility={goalLocation === 'synced' ? 'auto' : 'no-hide-descendants'}>
                 {contributionsTask ? (
                   <Card className="gap-2 rounded-[22px] p-4">
-                    <Text ref={savingsGuideHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+                    <Text ref={savingsGuideHeading} nativeID="recurring-contributions" tabIndex={-1} accessibilityRole="header" aria-level={2}
                       className="text-base font-semibold text-ink-950 dark:text-ink-50">Plan recurring savings</Text>
                     <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
                       Set up, change, or stop a bank transfer in your bank’s app or website.
@@ -321,7 +321,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
                 ) : null}
                 {transfersTask ? (
                   <Card className="items-start gap-2 rounded-[22px] p-4">
-                    <Text ref={savingsGuideHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+                    <Text ref={savingsGuideHeading} nativeID="automated-savings" tabIndex={-1} accessibilityRole="header" aria-level={2}
                       className="text-base font-semibold text-ink-950 dark:text-ink-50">Test savings transfers</Text>
                     <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
                       Transfer schedules appear on eligible goals in enrolled test workspaces. They use the simulator or Dwolla Sandbox. No real funds move.

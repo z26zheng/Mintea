@@ -1,7 +1,7 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { Link, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { Link, useIsFocused, useLocalSearchParams, type LinkProps } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -241,6 +241,19 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     replaceModal({ pathname: '/transaction/new', params: { accountId: recordAccountId } });
   }
 
+  const openActivity: NonNullable<LinkProps['onPress']> = (event) => {
+    if (event.defaultPrevented) return;
+    if (!recording || !focused || latestReceipt.current !== recording || create.isPending || !readOnline() || !receiptAccessIsCurrent(recording)) {
+      event.preventDefault();
+      return;
+    }
+    // Leave the receipt in this tab when another tab opens Activity.
+    if ('button' in event && (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+        (event.currentTarget.target && event.currentTarget.target !== '_self'))) return;
+    if (take()) latestReceipt.current = null;
+    else event.preventDefault();
+  };
+
   async function retryReceiptVerification() {
     if (!recording || latestReceipt.current !== recording || !readOnline() || retryInFlight.current ||
         !receiptAccessIsCurrent(recording)) return;
@@ -407,16 +420,8 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
             loading={retryingReceipt} disabled={create.isPending} />
         ) : null}
         {canOpenActivity && !recordAccountId && !checkingSavedAccount ? (
-          <Link href="/(tabs)/transactions" dismissTo asChild onPress={(event) => {
-            if (!focused || latestReceipt.current !== recording || create.isPending || !readOnline() || !receiptAccessIsCurrent(recording)) {
-              event.preventDefault();
-              return;
-            }
-            if ('metaKey' in event && (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0)) return;
-            if (take()) latestReceipt.current = null;
-            else event.preventDefault();
-          }}>
-            <Pressable accessibilityRole="link" accessibilityLabel={activityLabel}
+          <Link href="/(tabs)/transactions" dismissTo asChild>
+            <Pressable accessibilityRole="link" accessibilityLabel={activityLabel} onPress={openActivity}
               className="min-h-11 items-center justify-center rounded-xl px-4 py-2 hover:bg-ink-100 dark:hover:bg-ink-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
               <Text className="text-center text-sm font-semibold text-mint-800 dark:text-mint-300">{activityLabel}</Text>
             </Pressable>

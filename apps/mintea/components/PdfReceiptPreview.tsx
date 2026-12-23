@@ -15,6 +15,10 @@ type Frame = { file: Blob; number: number; image: ReceiptPdfPage | null };
 export function PdfReceiptPreview({ file, label, isCurrent }: { file: Blob; label: string; isCurrent?: (() => boolean) | undefined }) {
   const [number, setNumber] = useState(1);
   const selected = useRef(number);
+  const activeFile = useRef(file);
+  activeFile.current = file;
+  const [attempt, setAttempt] = useState(0);
+  const activeAttempt = useRef(attempt);
   const [frame, setFrame] = useState<Frame | null>(null);
   const [document, setDocument] = useState<{ file: Blob; pageCount: number } | null>(null);
   const [zoom, setZoom] = useState(false);
@@ -24,7 +28,8 @@ export function PdfReceiptPreview({ file, label, isCurrent }: { file: Blob; labe
 
   useEffect(() => {
     let active = true;
-    const canPublish = () => active && selected.current === number && (isCurrent?.() ?? true);
+    const canPublish = () => active && activeFile.current === file && selected.current === number &&
+      activeAttempt.current === attempt && (isCurrent?.() ?? true);
     setFrame(null);
     if (receiptPdfRenderer.available && canPublish()) {
       void receiptPdfRenderer.render(file, number, canPublish).then((image) => {
@@ -36,15 +41,26 @@ export function PdfReceiptPreview({ file, label, isCurrent }: { file: Blob; labe
       });
     }
     return () => { active = false; };
-  }, [file, number, isCurrent]);
+  }, [attempt, file, number, isCurrent]);
+
+  function retryPage() {
+    if (displayed?.image !== null || activeFile.current !== file || selected.current !== number ||
+        activeAttempt.current !== attempt || isCurrent?.() === false) return;
+    const next = ++activeAttempt.current;
+    setFrame(null);
+    setAttempt(next);
+  }
 
   function move(delta: number) {
     const next = number + delta;
-    if (!pageCount || next < 1 || next > pageCount || selected.current !== number || isCurrent?.() === false) return;
+    if (!pageCount || next < 1 || next > pageCount || activeFile.current !== file || selected.current !== number ||
+        activeAttempt.current !== attempt || isCurrent?.() === false) return;
     selected.current = next;
+    const nextAttempt = ++activeAttempt.current;
     setFrame(null);
     setZoom(false);
     setNumber(next);
+    setAttempt(nextAttempt);
   }
 
   if (isCurrent?.() === false) return null;
@@ -62,7 +78,7 @@ export function PdfReceiptPreview({ file, label, isCurrent }: { file: Blob; labe
         </View>
       ) : null}
       {!displayed ? <Text accessibilityLiveRegion="polite" className={detail}>Preparing page {number}…</Text>
-        : !image ? <ErrorNotice message={unavailable} />
+        : !image ? <ErrorNotice message={unavailable} onRetry={retryPage} />
         : width > 0 ? (
           <>
             <ScrollView key={number + (zoom ? ' zoomed' : ' fitted')} horizontal nestedScrollEnabled
@@ -71,7 +87,7 @@ export function PdfReceiptPreview({ file, label, isCurrent }: { file: Blob; labe
                 source={{ uri: image.uri, cache: 'reload' }} resizeMode="contain" fadeDuration={0}
                 style={{ width: displayWidth, height: displayWidth * image.height / image.width }}
                 onError={() => {
-                  if (isCurrent?.() !== false && selected.current === number) {
+                  if (isCurrent?.() !== false && activeFile.current === file && selected.current === number && activeAttempt.current === attempt) {
                     setFrame((current) => current === displayed ? { file, number, image: null } : current);
                   }
                 }} />

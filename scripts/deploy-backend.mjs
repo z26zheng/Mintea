@@ -172,10 +172,18 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
       ) and has_function_privilege('service_role', 'public.finish_account_deletion(uuid)', 'EXECUTE')
         and not has_function_privilege('anon', 'public.finish_account_deletion(uuid)', 'EXECUTE')
         and not has_function_privilege('authenticated', 'public.finish_account_deletion(uuid)', 'EXECUTE')
-        as deletion_guard
+        as deletion_guard,
+      exists (
+        select 1 from supabase_migrations.schema_migrations where version = '20261223014000'
+      ) and to_regprocedure('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid)') is null
+        and has_function_privilege('authenticated', capture.rpc, 'EXECUTE')
+        and not has_function_privilege('anon', capture.rpc, 'EXECUTE')
+        and not has_function_privilege('service_role', capture.rpc, 'EXECUTE')
+        as capture_guard
+    from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
   `);
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
-      || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true) {
+      || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
     throw new Error('The expected Mintea schema was not released. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);

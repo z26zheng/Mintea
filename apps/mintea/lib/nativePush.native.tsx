@@ -38,7 +38,8 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   const navigation = useRootNavigationState();
   const navigationRef = useNavigationContainerRef();
   const segments = useSegments();
-  const [appState, setAppState] = useState(AppState.currentState);
+  const lifecycle = useRef({ state: AppState.currentState });
+  const [appLifecycle, setAppLifecycle] = useState(lifecycle.current);
   const [identity, setIdentity] = useState<{ token: string; reader: PushReader } | null>(null);
   const [tap, setTap] = useState<Tap | null>(null);
   const [retriedTap, setRetriedTap] = useState<Tap | null>(null);
@@ -56,7 +57,7 @@ export function NativePushProvider({ children }: PropsWithChildren) {
     !isRecoveringPassword && access?.managed && access.status === 'ready');
   const unlocked = Boolean(userId && lock && !deviceLockCoversSession(lock, userId));
   const getLockSnapshot = lock?.getSnapshot;
-  const foreground = appState === 'active';
+  const foreground = appLifecycle.state === 'active';
   const monitor = access?.monitor;
   const revision = access?.revision;
   const mayRoute = Boolean(navigation?.key && authenticated && unlocked && foreground && pathname !== '/' &&
@@ -69,8 +70,15 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   });
 
   useEffect(() => {
-    const listener = AppState.addEventListener('change', setAppState);
-    setAppState(AppState.currentState);
+    function update(state: typeof AppState.currentState) {
+      if (lifecycle.current.state === state) return;
+      // Retire action handlers immediately, even if React batches departure
+      // and return into one render with the same foreground state.
+      lifecycle.current = { state };
+      setAppLifecycle(lifecycle.current);
+    }
+    const listener = AppState.addEventListener('change', update);
+    update(AppState.currentState);
     return () => listener.remove();
   }, []);
 
@@ -191,40 +199,53 @@ export function NativePushProvider({ children }: PropsWithChildren) {
     };
   }, [binding, client, deviceId, getLockSnapshot, mayRoute, monitor, navigationRef, online, reader, retriedTap, revision, router, tap]);
 
-  const canManagePermission = authenticated && unlocked && foreground && Boolean(pushProjectId);
+  const canReadPermission = authenticated && unlocked && foreground && Boolean(pushProjectId) && snapshot.loaded &&
+    (binding?.phase === 'revoking' || (!binding && !snapshot.busy));
   type PermissionStatus = Awaited<ReturnType<typeof nativePushPermissionStatus>> | 'unavailable';
-  const [permission, setPermission] = useState<{ reader: PushReader; status: PermissionStatus } | null>(null);
+  type PermissionRead = {
+    reader: PushReader; lifecycle: typeof appLifecycle; monitor: typeof monitor; revision: typeof revision; status: PermissionStatus;
+  };
+  const [permission, setPermission] = useState<PermissionRead | null>(null);
+  const latestPermission = useRef<PermissionRead | null>(null);
   const [permissionRetry, setPermissionRetry] = useState(0);
   const [settingsError, setSettingsError] = useState<PushReader | null>(null);
-  const permissionStatus = canManagePermission && permission?.reader === reader ? permission?.status : undefined;
-  const canEnable = canManagePermission && (permissionStatus === 'allowed' || permissionStatus === 'requestable');
+  const permissionStatus = canReadPermission && permission && permission === latestPermission.current &&
+    permission.reader === reader && permission.lifecycle === appLifecycle && permission.monitor === monitor &&
+    permission.revision === revision ? permission.status : undefined;
+  const canEnable = !binding && !snapshot.busy && (permissionStatus === 'allowed' || permissionStatus === 'requestable');
   useEffect(() => {
-    if (!canManagePermission || !reader || binding || !snapshot.loaded || snapshot.busy) return;
+    if (!canReadPermission || !reader) return;
     let current = true;
-    void nativePushPermissionStatus().then((status) => {
-      if (current) setPermission({ reader, status });
-    }).catch(() => {
-      if (current) setPermission({ reader, status: 'unavailable' });
-    });
-    return () => { current = false; };
-  }, [binding, canManagePermission, permissionRetry, reader, snapshot.busy, snapshot.loaded]);
+    const finish = (status: PermissionStatus) => {
+      if (!current || lifecycle.current !== appLifecycle) return;
+      latestPermission.current = { reader, lifecycle: appLifecycle, monitor, revision, status };
+      setPermission(latestPermission.current);
+    };
+    void nativePushPermissionStatus().then(finish, () => finish('unavailable'));
+    return () => { current = false; latestPermission.current = null; };
+  }, [appLifecycle, canReadPermission, monitor, permissionRetry, reader, revision]);
 
-  async function openDeviceSettings() {
-    if (permissionStatus !== 'blocked' || !reader || !monitor || !lock) return;
-    const current = () => AppState.currentState === 'active' && live.current.authenticated &&
+  function permissionIsCurrent() {
+    return !!reader && !!monitor && !!lock && permissionStatus !== undefined && permission === latestPermission.current &&
+      appLifecycle === lifecycle.current && AppState.currentState === 'active' && live.current.authenticated &&
       live.current.monitor === monitor && monitor.getSnapshot().status === 'ready' && monitor.getSnapshot().revision === revision &&
       !deviceLockCoversSession(lock.getSnapshot(), reader.userId) && samePushReader(reader, live.current.reader);
-    if (!current()) return;
+  }
+
+  async function openDeviceSettings() {
+    if (permissionStatus !== 'blocked' || !reader || !permissionIsCurrent()) return;
     setSettingsError(null);
     try {
       await Linking.openSettings();
     } catch {
-      if (current()) setSettingsError(reader);
+      if (permissionIsCurrent()) setSettingsError(reader);
     }
   }
 
   function enable() {
-    if (!canEnable || !reader || !pushProjectId || !monitor || !lock) return;
+    if (!canEnable || !reader || !pushProjectId || !monitor || !lock || !permissionIsCurrent()) return;
+    const enrollment = pushEnrollment.getSnapshot();
+    if (enrollment.binding || enrollment.busy) return;
     const project = pushProjectId;
     const sameScope = () => live.current.userId === reader.userId && live.current.monitor === monitor &&
       monitor.getSnapshot().revision === revision;
@@ -274,7 +295,11 @@ export function NativePushProvider({ children }: PropsWithChildren) {
     enable,
     disable: () => { void pushEnrollment.revoke(); },
     openDeviceSettings: permissionStatus === 'blocked' ? openDeviceSettings : undefined,
-    retryPermission: permissionStatus === 'unavailable' ? () => setPermissionRetry((attempt) => attempt + 1) : undefined,
+    retryPermission: permissionStatus === 'unavailable' ? () => {
+      if (!permissionIsCurrent()) return;
+      latestPermission.current = null;
+      setPermissionRetry((attempt) => attempt + 1);
+    } : undefined,
   };
 
   return <PushContext.Provider value={controls}>{children}</PushContext.Provider>;

@@ -368,6 +368,8 @@ test('a delayed post-save read failure offers a read-only retry and focuses Reco
     assert.equal(failure('Link').href, '/(tabs)/transactions');
     const open = failure(width < 1060 ? 'Open Activity' : 'Open Transactions');
     assert.equal(open.accessibilityRole, 'link');
+    assert.equal(typeof open.onPress, 'function');
+    assert.equal(Object.hasOwn(failure('Link'), 'onPress'), false);
     assert.match(open.className, /min-h-11.*focus-visible:ring/);
     assert.equal(failure('Done').disabled, false);
 
@@ -409,14 +411,23 @@ test('the fallback Activity link consumes this receipt and carries no account id
   Object.assign(entry.profile, { data: undefined, isSuccess: false, isError: true });
   const screen = entry.render();
   const link = screen('Link');
-  assert.ok(screen('Open Activity'));
+  const open = screen('Open Activity');
+  // Expo supplies the navigation handler through Link. Setting an onPress
+  // there replaces it before RN Web's Pressable processes the click.
+  assert.equal(Object.hasOwn(link, 'onPress'), false);
+  assert.equal(link.asChild, true);
+  assert.equal(typeof open.onPress, 'function');
   assert.equal(link.href, '/(tabs)/transactions');
   assert.equal(link.dismissTo, true);
   let prevented = 0;
-  const event = { preventDefault: () => { prevented++; } };
-  link.onPress(event);
+  const event = { button: 0, currentTarget: {}, preventDefault: () => { prevented++; } };
+  for (const modified of [{ defaultPrevented: true }, { button: 1 }, { metaKey: true }, { ctrlKey: true },
+    { altKey: true }, { shiftKey: true }, { currentTarget: { target: '_blank' } }]) {
+    open.onPress({ ...event, ...modified });
+  }
+  open.onPress(event);
   assert.equal(prevented, 0);
-  link.onPress(event);
+  open.onPress(event);
   assert.equal(prevented, 1);
   screen('Done').onPress();
   assert.equal(entry.dismissed, 0);
@@ -446,7 +457,7 @@ test('a delayed verification cannot continue after losing online access, househo
     assert.equal(current('Record activity'), undefined);
     assert.equal(current('Link'), undefined);
     let prevented = false;
-    failed('Link').onPress({ preventDefault: () => { prevented = true; } });
+    failed('Link').children.props.onPress({ preventDefault: () => { prevented = true; } });
     assert.equal(prevented, true);
     assert.equal(entry.writes.length, 1);
   }

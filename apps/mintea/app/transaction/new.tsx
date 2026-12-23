@@ -293,7 +293,17 @@ function NewTransaction() {
     },
     onError: (error, request) => {
       const code = (error as Error & { code?: string }).code;
-      if (code === '23505') {
+      if (code === 'MT409') {
+        // An exact replay returns its existing receipt before this check.
+        // A visibility conflict therefore means nothing was written, even
+        // after a lost reply. Never retry against a new audience on our own.
+        if (request.localScope) void manualRecordingStore.forget(request.localScope, request.input.requestId).catch(() => {});
+        pendingRequest.current = null;
+        setRecordingIssue(null);
+        setInvalidAttempts((attempts) => attempts + 1);
+        void queryClient.invalidateQueries({ queryKey: ['accounts'] });
+        return;
+      } else if (code === '23505') {
         setRecordingIssue('check-activity');
       } else if (!request.checking && DEFINITIVE_REJECTIONS.has(code ?? '')) {
         if (request.localScope) void manualRecordingStore.forget(request.localScope, request.input.requestId).catch(() => {});
@@ -472,7 +482,9 @@ function NewTransaction() {
         householdId,
         kind: isRefund ? 'income' : kind,
         accountId: source.id,
+        accountVisibility: source.visibility,
         destinationAccountId: destination?.id,
+        destinationVisibility: destination?.visibility,
         currency: source.currency,
         amountCents: magnitude,
         date,
@@ -667,6 +679,12 @@ function NewTransaction() {
             <ErrorNotice message="Check Transactions before recording this entry again." />
             <Button label="Close" variant="secondary" className="self-start" onPress={exit.close} />
           </View>
+        ) : (create.error as { code?: string } | null)?.code === 'MT409' ? (
+          <ErrorNotice message={checking || queryError
+            ? 'Account sharing changed. Check the accounts again before recording.'
+            : recordingAudience
+              ? `Nothing was recorded. Account sharing changed. ${recordingAudience}`
+              : 'Nothing was recorded. Account sharing changed. Review the selected accounts before trying again.'} />
         ) : create.error || (attempted && invalid) ? (
           <ErrorNotice message={create.error?.message ?? 'Check the highlighted fields before recording.'} />
         ) : null}

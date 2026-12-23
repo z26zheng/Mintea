@@ -17,6 +17,22 @@ const secondDelivery = '593384e6-c673-41f7-b387-3f1d57cf64cc';
 const reader = { userId: 'user', sessionId: '446ec9aa-de97-4fa3-b15d-558bc1292d96' };
 const deviceId = '0410a6ba-4dd2-4479-8330-365d7cee0cd3';
 
+function notificationSettingsButtons(push) {
+  const file = new URL('../apps/mintea/components/settings/PushNotificationSettings.tsx', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const jsx = (type, props) => ({ type, props });
+  const modules = {
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'react-native': { Text: 'Text', View: 'View' },
+    '../../lib/nativePush': { usePushSettings: () => push }, '../ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice' },
+  };
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => modules[name], exports);
+  const settings = exports.PushNotificationSettings({ disabled: false });
+  return settings.props.children.props.children.filter((child) => child?.type === 'Button').map(({ props }) => props);
+}
+
 test('native notification preflight recognizes Android app and channel settings without prompting', async () => {
   const file = new URL('../apps/mintea/lib/pushEnrollment.native.ts', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -239,6 +255,85 @@ test('retryable notification permission, failed checks and disabled builds have 
   assert.equal(unsupported.status, 'unsupported');
   assert.equal(unsupported.canEnable, false);
   assert.equal(unsupported.openDeviceSettings, undefined);
+});
+
+test('blocked OS notifications can be repaired while registration removal is pending', async (t) => {
+  const events = [];
+  let binding = { ...reader, id: deviceId, phase: 'revoking' };
+  let permission = 'blocked';
+  const pushEnrollment = {
+    getSnapshot: () => ({ binding, loaded: true, busy: false }),
+    reconcile: async () => {},
+    enable: () => events.push('register'),
+    revoke: () => events.push('retry removal'),
+  };
+  const view = loadProvider(t, { pushEnrollment, permissionStatus: async () => permission,
+    openSettings: async () => { events.push('settings'); } });
+  async function settle() {
+    for (let pass = 0; pass < 4; pass++) { view.render(); await Promise.resolve(); }
+    return view.render();
+  }
+  const pending = await settle();
+  assert.equal(pending.status, 'removing');
+  assert.equal(pending.canEnable, false);
+  assert.equal(typeof pending.openDeviceSettings, 'function');
+  const buttons = notificationSettingsButtons(pending);
+  assert.deepEqual(buttons.map(({ label, disabled }) => [label, disabled]), [
+    ['Open device settings', false], ['Retry removal', false],
+  ]);
+  buttons[0].onPress();
+  buttons[1].onPress();
+  pending.enable();
+  assert.deepEqual(events, ['settings', 'retry removal']);
+
+  view.setAppState('background');
+  view.setAppState('active');
+  permission = 'allowed';
+  const allowed = await settle();
+  assert.equal(allowed.status, 'removing');
+  assert.equal(allowed.openDeviceSettings, undefined);
+  allowed.enable();
+  assert.deepEqual(events, ['settings', 'retry removal']);
+
+  binding = null;
+  const removed = await settle();
+  assert.equal(removed.canEnable, true);
+  assert.deepEqual(events, ['settings', 'retry removal']);
+});
+
+test('foreground immediately invalidates old notification permission and its actions', async (t) => {
+  const events = [];
+  let permission = Promise.resolve('allowed');
+  const view = loadProvider(t, { permissionStatus: () => permission, enrolled: false,
+    pushEnrollment: { getSnapshot: () => ({ binding: null, loaded: true, busy: false }), reconcile: async () => {},
+      enable: () => events.push('register') }, openSettings: async () => { events.push('settings'); } });
+  view.render();
+  await Promise.resolve();
+  view.render();
+  await Promise.resolve();
+  const old = view.render();
+  assert.equal(old.canEnable, true);
+
+  const fresh = Promise.withResolvers();
+  permission = fresh.promise;
+  // Both events may arrive before React commits the intermediate background.
+  view.setAppState('background');
+  view.setAppState('active');
+  old.enable();
+  const checking = view.render();
+  assert.equal(checking.canEnable, false);
+  assert.equal(checking.openDeviceSettings, undefined);
+  checking.enable();
+  assert.deepEqual(events, []);
+
+  fresh.resolve('blocked');
+  await Promise.resolve();
+  const blocked = view.render();
+  assert.equal(blocked.canEnable, false);
+  assert.equal(typeof blocked.openDeviceSettings, 'function');
+  old.enable();
+  blocked.openDeviceSettings();
+  assert.deepEqual(events, ['settings']);
 });
 
 for (const reconnectBeforeFailure of [false, true]) {
