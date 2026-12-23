@@ -14,6 +14,7 @@ const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
   fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
 const destination = { pathname: '/(tabs)/bills', params: { fromOverview: 'calendar' } };
+const activity = { pathname: '/(tabs)/transactions', params: { resetFilters: '1' } };
 const scope = { userId: 'reader', monitor: {}, revision: 0 };
 
 function fixture(platform, { routes = ['(tabs)', 'import/index', 'account/new'], connect = true } = {}) {
@@ -104,7 +105,7 @@ function fixture(platform, { routes = ['(tabs)', 'import/index', 'account/new'],
     }
   }
   return { handoff, dispatched, opened, discard,
-    start() { handoff.open(router, stack, destination, scope, 100); },
+    start(target = destination) { handoff.open(router, stack, target, scope, 100); },
     advance(ready = true, nextScope = scope) { handoff.advance(stack, nextScope, ready, router, dispatch); },
     routes: () => stack.routes.map(({ name }) => name),
     top,
@@ -137,7 +138,7 @@ for (const platform of ['android', 'ios']) {
 test('Keep editing on the lower draft cancels the rest of the handoff', () => {
   const screen = fixture('android');
   screen.start(); screen.advance(); screen.discard(); screen.advance();
-  screen.advance(); screen.discard('Keep editing'); screen.advance();
+  screen.advance(); screen.start(activity); screen.discard('Keep editing'); screen.advance();
   assert.deepEqual(screen.routes(), ['(tabs)', 'import/index']);
   assert.deepEqual(screen.opened, []);
   assert.equal(screen.handoff.getSnapshot(), null);
@@ -171,6 +172,28 @@ test('a cold editor replaces only its own route and opens the requested tab once
   screen.start(); screen.advance(); screen.discard(); screen.advance(); screen.advance();
   assert.deepEqual(screen.routes(), ['(tabs)']);
   assert.deepEqual(screen.top().params, { screen: 'bills', params: { fromOverview: 'calendar' } });
+  assert.deepEqual(screen.opened, []);
+});
+
+test('a second tab shortcut keeps the existing reviews and opens the new destination', () => {
+  const screen = fixture('android');
+  screen.start(); screen.advance();
+  screen.start(activity); screen.advance();
+  assert.equal(screen.dispatched.length, 1);
+  screen.discard(); screen.advance();
+  screen.advance(); screen.discard(); screen.advance(); screen.advance();
+  assert.deepEqual(screen.routes(), ['(tabs)']);
+  assert.deepEqual(screen.opened, [activity]);
+});
+
+test('a notification can change the destination while reviewing a cold editor', () => {
+  const screen = fixture('ios', { routes: ['transaction/new'] });
+  screen.start(); screen.advance();
+  screen.start('/(tabs)/notifications'); screen.advance();
+  assert.equal(screen.dispatched.length, 1);
+  screen.discard(); screen.advance(); screen.advance();
+  assert.deepEqual(screen.routes(), ['(tabs)']);
+  assert.deepEqual(screen.top().params, { screen: 'notifications', params: undefined });
   assert.deepEqual(screen.opened, []);
 });
 

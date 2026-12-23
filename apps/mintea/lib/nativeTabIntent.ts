@@ -19,7 +19,7 @@ const editors = new Set([
 ]);
 const removalToken = Symbol('native tab handoff');
 export type NativeTabRemoval = NavigationAction & { [removalToken]: object };
-type Step = { routeKey: string; token: object; priorRoute?: string; terminal: boolean; confirmed?: NativeTabRemoval };
+type Step = { routeKey: string; token: object; priorRoute?: string; terminalDestination?: Destination; confirmed?: NativeTabRemoval };
 type Handoff = { destination: Destination; scope: Scope; expiresAt: number; origin: string; step?: Step };
 
 function activeRoute(stack: Stack) {
@@ -35,6 +35,16 @@ function hasEditor(stack: Stack) {
   const active = stack.routes.slice(0, (stack.index ?? stack.routes.length - 1) + 1);
   const tabs = active.findLastIndex(({ name }) => name === '(tabs)');
   return active.slice(tabs + 1).some(({ name }) => editors.has(name));
+}
+
+function sameScope(left: Scope, right: Scope | null) {
+  return right !== null && left.userId === right.userId && left.monitor === right.monitor && left.revision === right.revision;
+}
+
+function terminalPayload(destination: Destination) {
+  const pathname = typeof destination === 'string' ? destination : destination.pathname;
+  return { name: '(tabs)', params: { screen: pathname.split('/').at(-1),
+    params: typeof destination === 'string' ? undefined : destination.params } };
 }
 
 export function isNativeTabRemoval(action: NavigationAction): action is NativeTabRemoval {
@@ -66,10 +76,18 @@ export function createNativeTabHandoff(now = Date.now) {
       return () => { connectedGuards.delete(routeKey); };
     },
     open(router: TabRouter, root: Stack, destination: Destination, scope: Scope, expiresAt: number) {
-      if (expiresAt <= now() || (handoff && handoff.expiresAt > now())) return;
+      const time = now();
+      if (expiresAt <= time) return;
+      if (handoff && handoff.expiresAt > time && sameScope(handoff.scope, scope)) {
+        // The existing discard decision can authorize leaving the same draft
+        // for a different destination. Keep that review and its removal token.
+        publish({ ...handoff, destination, expiresAt });
+        return;
+      }
       const stack = appStack(root);
       const route = stack && activeRoute(stack);
       if (!stack || !route?.key || !hasEditor(stack)) {
+        if (handoff) publish(null);
         router.navigate(destination);
         return;
       }
@@ -86,8 +104,7 @@ export function createNativeTabHandoff(now = Date.now) {
     advance(root: Stack, scope: Scope | null, ready: boolean, router: TabRouter, dispatch: (action: NavigationAction) => void) {
       const current = handoff;
       if (!current) return;
-      if (current.expiresAt <= now() || !scope || current.scope.userId !== scope.userId ||
-          current.scope.monitor !== scope.monitor || current.scope.revision !== scope.revision) {
+      if (current.expiresAt <= now() || !sameScope(current.scope, scope)) {
         publish(null);
         return;
       }
@@ -100,19 +117,20 @@ export function createNativeTabHandoff(now = Date.now) {
       const { step, destination } = current;
       if (step?.routeKey === route.key) {
         if (step.confirmed) {
-          publish({ ...current, step: { ...step, confirmed: undefined } });
-          dispatch(step.confirmed);
+          const terminalDestination = step.terminalDestination ? destination : undefined;
+          publish({ ...current, step: { ...step, terminalDestination, confirmed: undefined } });
+          dispatch(terminalDestination ? { ...step.confirmed, payload: terminalPayload(terminalDestination) } : step.confirmed);
         }
         return;
       }
-      if ((!step && route.key !== current.origin) || (step && !step.terminal && route.key !== step.priorRoute)) {
+      if ((!step && route.key !== current.origin) || (step && !step.terminalDestination && route.key !== step.priorRoute)) {
         // Another navigation took over, such as a successful save opening its receipt.
         publish(null);
         return;
       }
       if (!hasEditor(stack)) {
         publish(null);
-        if (step?.terminal) return;
+        if (step?.terminalDestination && (step.terminalDestination === destination || route.name !== '(tabs)')) return;
         if (route.name === '(tabs)') router.navigate(destination);
         else router.dismissTo(destination);
         return;
@@ -121,15 +139,13 @@ export function createNativeTabHandoff(now = Date.now) {
       // POP_TO would ask lower editors to discard before they could receive
       // focus. Ask the top editor to leave, then wait for the new top route.
       const index = stack.index ?? stack.routes.length - 1;
-      const terminal = index === 0;
+      const terminalDestination = index === 0 ? destination : undefined;
       const token = {};
-      const pathname = typeof destination === 'string' ? destination : destination.pathname;
-      const payload = terminal ? { name: '(tabs)', params: { screen: pathname.split('/').at(-1),
-        params: typeof destination === 'string' ? undefined : destination.params } } : { count: 1 };
       const action: NativeTabRemoval = {
-        type: terminal ? 'REPLACE' : 'POP', payload, target: stack.key, source: route.key, [removalToken]: token,
+        type: terminalDestination ? 'REPLACE' : 'POP', payload: terminalDestination ? terminalPayload(terminalDestination) : { count: 1 },
+        target: stack.key, source: route.key, [removalToken]: token,
       };
-      publish({ ...current, step: { routeKey: route.key, token, priorRoute: stack.routes[index - 1]?.key, terminal } });
+      publish({ ...current, step: { routeKey: route.key, token, priorRoute: stack.routes[index - 1]?.key, terminalDestination } });
       dispatch(action);
     },
   };
