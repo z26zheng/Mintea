@@ -21,6 +21,7 @@ import * as overview from '../apps/mintea/lib/overview.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
+import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
 
 const account = (id, extra = {}) => ({ id, name: id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
 const pass = ({ children }) => children;
@@ -231,11 +232,11 @@ test('the Overview editor retains focus during reordering and saves hiding and r
     slots[1] = { key: overviewLayout.overviewStorageKey('reader'), layout: overviewLayout.DEFAULT_OVERVIEW };
     render().edit();
     render();
-    press('Move Budget up', 'Move Budget down');
-    assert.equal(buttons.get('Move Budget up').disabled, true);
+    press('Move Recent activity up', 'Move Recent activity down');
+    assert.equal(buttons.get('Move Recent activity up').disabled, true);
     assert.deepEqual(animations.map((animation) => animation.keyframes[0].transform),
       motion ? ['translateY(64px)', 'translateY(-64px)'] : []);
-    press('Move Budget down', 'Move Budget down');
+    press('Move Recent activity down', 'Move Recent activity down');
     assert.ok(animations.slice(0, 2).every(({ canceled }) => canceled));
     press('Move Savings goal down', 'Move Savings goal up');
     press('Hide Savings goal', 'Show Savings goal');
@@ -256,21 +257,33 @@ test('the Overview editor retains focus during reordering and saves hiding and r
   }
 });
 
-test('Overview cash flow with no positive income shows posted entries instead of a misleading savings rate', () => {
+test('Overview cash flow keeps the period cutoff and qualifies outflows above net income', () => {
+  const details = loadOverview('../reports/SavingsRateDetails.tsx', {
+    'react-native': { Pressable: pass, Text: pass, View: pass },
+    '@mintea/core': { formatMoney, formatFullDate }, './savingsRatePresentation': savingsRates,
+  });
   const { CashSnapshot } = loadOverview('MonthlyCards.tsx', {
     'react-native': { Pressable: pass, Text: pass, View: pass },
     'react-native-svg': { default: empty, Path: empty }, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    '@mintea/core': { formatMoney }, '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '@mintea/core': { formatMoney, formatShortDate }, '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/overview': { cashFlowBars }, '../reports/spendingDisplay': {}, '../ui': { Card: pass, Money: empty },
+    '../reports/SavingsRateDetails': details, '../reports/savingsRatePresentation': savingsRates,
   });
-  const render = (fields) => renderToStaticMarkup(createElement(CashSnapshot, {
-    month: 'December', currency: 'USD', variant: 'overview',
+  const render = (fields, props = {}) => renderToStaticMarkup(createElement(CashSnapshot, {
+    month: 'December', currency: 'USD', variant: 'overview', range: { start: '2026-12-01', end: '2026-12-22' },
     report: { countedTransactions: 2, spendingCents: 200, netCents: -200, incomeCents: 0, savingsRate: null, ...fields },
+    ...props,
   }));
   assert.match(render({}), /Posted entries2/);
   assert.doesNotMatch(render({}), /Savings rate/);
   assert.match(render({ incomeCents: 400, netCents: 200, savingsRate: 0.5 }), /Savings rate50%/);
   assert.doesNotMatch(render({ countedTransactions: 0 }), /Posted entries|Savings rate/);
+  const smallIncome = { incomeCents: 113, spendingCents: 9299, netCents: -9186, savingsRate: -9186 / 113 };
+  const snapshot = render(smallIncome);
+  assert.match(snapshot, /-\$91\.86.*Posted net cash flow through Dec 22.*Net income.*Net spending.*Show savings rate/);
+  assert.doesNotMatch(snapshot, /8,129\.2%/);
+  assert.doesNotMatch(render(smallIncome, { savingsInReview: true }), /Show savings rate|Net outflow exceeded/);
+  assert.match(render({ incomeCents: -113 }), /Net income reversals/);
 });
 
 test('hidden Overview summarizes only chosen cards in order and the active currency without exposing values or names', () => {
@@ -633,6 +646,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let historyDismissal;
   let slot = 0;
   let width = 390;
+  let fontScale = 1;
+  let measureContent;
   const setFocus = (name) => ({ focus: () => focused.push(name) });
   const attach = (ref, name) => {
     if (typeof ref === 'function') ref(setFocus(name));
@@ -671,15 +686,20 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   };
   const native = {
     Platform: { OS: 'web' }, Keyboard: { dismiss: empty },
-    View: ({ className, children }) => className?.includes('gap-y-3 pt-4')
-      ? createElement('header', { 'data-overview-toolbar': true }, children) : children,
+    View: ({ className, onLayout, children }) => {
+      if (className?.includes('gap-y-3 pt-4')) return createElement('header', { 'data-overview-toolbar': true }, children);
+      if (className === 'gap-3 sm:gap-5' && onLayout) measureContent = onLayout;
+      if (className === 'gap-3 sm:gap-5 flex-row items-start') return createElement('section', { 'data-overview-row': 'side-by-side' }, children);
+      if (className === 'gap-3 sm:gap-5 ') return createElement('section', { 'data-overview-row': 'stacked' }, children);
+      return children;
+    },
     ScrollView: pass, RefreshControl: empty,
     Text: ({ children, ref }) => { attach(ref, children); return children; },
     Pressable: ({ children, onPress, accessibilityLabel }) => {
       if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
       return children;
     },
-    useWindowDimensions: () => ({ width, fontScale: 1 }),
+    useWindowDimensions: () => ({ width, fontScale }),
   };
   const inline = loadOverview('../../lib/useInlineFocus.ts', { react, 'react-native': native },
     { document: { visibilityState: 'visible', activeElement: null, body: null } });
@@ -708,12 +728,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   });
   const monthly = loadOverview('MonthlyCards.tsx', {
     ...shared, 'react-native-svg': { __esModule: true, default: empty, Path: empty }, '../../lib/overview': overview,
-    '../reports/spendingDisplay': {},
+    '../reports/spendingDisplay': {}, '../reports/savingsRatePresentation': savingsRates,
+    '../reports/SavingsRateDetails': { SavingsRateDetails: () => 'Show savings rate' },
   });
   const actualActions = loadOverview('OverviewActions.tsx', shared);
   const actualActivity = loadOverview('Activity.tsx', { ...shared, '../ActivityGlyph': { ActivityGlyph: empty } });
   const incomeReview = loadOverview('../UncategorizedIncomeReview.tsx', {
     '@mintea/core': core, 'react-native': native, './SpendingTransactions': { SpendingTransactions: empty },
+    './reports/savingsRatePresentation': savingsRates,
   });
   const breakpoints = loadOverview('../../lib/breakpoints.ts', shared);
   let evidenceAccounts;
@@ -822,6 +844,31 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
 
   const purchase = { id: 'first', account_id: 'cash', household_id: 'home', date: '2026-12-21',
     currency: 'USD', amount_cents: -1_275, description: 'Groceries' };
+
+  await context.test('first-day desktop keeps recent activity beside balances before, during, and after a read', () => {
+    const hero = () => render().match(/<section data-overview-row="side-by-side">(.*?)<\/section>/)?.[1];
+    const emptyRead = reads.activity;
+    width = 1280;
+    render();
+    measureContent({ nativeEvent: { layout: { width: 972 } } });
+    assert.match(hero(), /Balance chart.*Recent activity.*No transactions yet.*Import transactions from CSV/);
+    assert.doesNotMatch(hero(), /December budget|December cash flow|See all/);
+    reads.activity = { isPending: true };
+    assert.match(hero(), /Balance chart.*Recent activity.*Checking recent activity/);
+    assert.doesNotMatch(hero(), /No transactions yet|Import transactions|See all/);
+    reads.activity = successful({ pages: [{ transactions: [purchase], nextPage: null }] });
+    assert.match(hero(), /Balance chart.*Recent activity.*See all.*Groceries.*-\$12\.75/);
+    assert.doesNotMatch(hero(), /December budget|December cash flow|Checking recent activity/);
+
+    fontScale = 1.5;
+    assert.match(render(), /<section data-overview-row="stacked">Balance chart.*Recent activity.*Groceries.*<\/section>/);
+    fontScale = 1;
+    width = 390;
+    measureContent({ nativeEvent: { layout: { width: 358 } } });
+    assert.match(render(), /Balance chart.*Recent activity.*Groceries.*December budget.*December cash flow/);
+    reads.activity = emptyRead;
+  });
+
   reads.activity = successful({ pages: [{ transactions: [purchase], nextPage: null }] });
   reads.reports = successful({ transactions: [purchase], categories: [], groups: [] });
   const posted = render();
@@ -841,7 +888,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   actions.get('Hide overview details')();
   const privateOverview = render();
   assert.match(privateOverview, /Search<\/button>.*Show overview details.*Edit overview.*Refresh overview/);
-  assert.doesNotMatch(privateOverview, /AddThis week|\$0\.01|Review uncategorized inflows|Review inflows and savings rate/);
+  assert.doesNotMatch(privateOverview, /AddThis week|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
   assert.equal(focused.at(-1), 'Show overview details');
   actions.get('Show overview details')();
   render();
@@ -942,6 +989,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
 
   await context.test('a desktop review count failure keeps Add and Weekly review mounted in the header', () => {
     width = 1440;
+    render();
+    measureContent({ nativeEvent: { layout: { width: 1132 } } });
     reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
     const toolbar = () => render().match(/<header data-overview-toolbar="true">(.*?)<\/header>/)?.[1];
     assert.match(toolbar(), /Add transactionWeekly review.*1 transaction to review/);
@@ -998,6 +1047,7 @@ test('the recent activity card omits See all when it has no entries to open', ()
   const actions = [];
   const opened = [];
   const { Activity } = loadOverview('Activity.tsx', {
+    react: { useState: (initial) => [initial, empty] },
     'react-native': { Pressable: ({ children, onPress }) => { actions.push(onPress); return children; },
       Text: pass, View: pass, useWindowDimensions: () => ({ width: 375, fontScale: 1.8 }) },
     '@mintea/core': { formatFullDate: String, formatTransactionDate: String, fromIsoDate: String, formatMoney: String },
@@ -1014,6 +1064,33 @@ test('the recent activity card omits See all when it has no entries to open', ()
   const opener = { name: 'Recent groceries' };
   actions.at(-1)({ currentTarget: opener });
   assert.deepEqual(opened, [['groceries', opener]]);
+});
+
+test('recent activity uses the measured column and text scale for its row layout', () => {
+  let cardWidth = 0;
+  let fontScale = 1;
+  let measure;
+  const { Activity } = loadOverview('Activity.tsx', {
+    react: { useState: () => [cardWidth, (value) => { cardWidth = value; }] },
+    'react-native': { Pressable: pass, Text: pass, View: ({ onLayout, children }) => {
+      if (onLayout) measure = onLayout;
+      return children;
+    }, useWindowDimensions: () => ({ width: 1280, fontScale }) },
+    '@mintea/core': { formatFullDate: String, formatTransactionDate: String, formatMoney: String },
+    '../ActivityGlyph': { ActivityGlyph: () => 'Transaction mark' }, '../ui': { Card: pass, Money: pass },
+  });
+  const today = '2026-12-21';
+  const rows = [{ id: 'groceries', name: 'Groceries', category: 'Food', amountCents: -1275, currency: 'USD', date: today }];
+  const render = () => renderToStaticMarkup(createElement(Activity, { today, rows, onRow: empty }));
+  render();
+  measure({ nativeEvent: { layout: { width: 359 } } });
+  assert.doesNotMatch(render(), /Transaction mark/);
+  assert.match(render(), /Groceries.*Food/);
+  measure({ nativeEvent: { layout: { width: 510 } } });
+  assert.match(render(), /Transaction mark.*Groceries/);
+  fontScale = 1.5;
+  assert.doesNotMatch(render(), /Transaction mark/);
+  assert.match(render(), /Groceries.*Food/);
 });
 
 test('a bill total needs the same active accounts, including the card and its payment source', () => {
@@ -1124,6 +1201,37 @@ test('Overview retains the unverified closing date for evidence without drawing 
   assert.match(render([last]), /No verified USD balance for December 20, 2026/);
   assert.equal(charts.length, 1);
   assert.doesNotMatch(render([first, row(last.date, 1290, 1, 0)]), /Add earlier balances/);
+});
+
+test('the balance headline announces partial coverage once for updated and carried amounts', () => {
+  const { balancePointStatus } = loadOverview('../FinancialChart.tsx', {
+    'react-native': {}, 'react-native-svg': {}, 'd3-shape': {}, '@expo/vector-icons/Ionicons': {},
+    '@mintea/core': { formatFullDate }, '../lib/plot': {}, '../lib/theme': {},
+  });
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    'react-native': { Platform: { OS: 'web' }, Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }) },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Skeleton: empty, Money: empty },
+    '../FinancialChart': { FinancialChart: (props) => props.comparison, balancePointStatus },
+    './TrendControls': { TrendControls: empty },
+  });
+  const render = (recordedAccounts, eligibleAccounts = 5) => renderToStaticMarkup(createElement(TrendPanel, {
+    preset: '1M', currency: 'USD', currencies: ['USD'], openAccounts() {},
+    summary: { netCents: 10000, assetsCents: 10000, liabilitiesCents: 0 },
+    data: [{ date: '2026-12-22', netCents: 10000, balanceCoverage: {
+      netWorth: { eligibleAccounts, coveredAccounts: 2, recordedAccounts,
+        lastRecordedDate: recordedAccounts ? '2026-12-22' : '2026-12-21' },
+    } }],
+  }));
+  for (const recorded of [0, 1, 2]) {
+    assert.equal(render(recorded).match(/2 of 5 accounts/g)?.length, 1);
+    assert.doesNotMatch(render(recorded, 2), /2 of 2 accounts/);
+  }
+  assert.match(render(1), /1 of 2 balances updated/);
+  assert.match(render(0), /Latest reading Dec 21/);
 });
 
 test('Overview fades only the next requested chart in the same account scope with motion allowed', (context) => {

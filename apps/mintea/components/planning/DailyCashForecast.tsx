@@ -56,7 +56,7 @@ import { MoneyField, PlanFigure, PlanHeading, readPlanMoney } from './fields';
 import { ForecastExcludedBills } from './ForecastExcludedBills';
 import { ForecastBeforePayday } from './ForecastBeforePayday';
 import { ForecastPaycheckEntry } from './ForecastPaycheckEntry';
-import { cashBalanceReviewMessage, forecastCashAccountKey, forecastCashDrafts, forecastLimitations, forecastOverdueBillCount,
+import { cashBalanceReviewMessage, forecastCashAccountKey, forecastCashDrafts, forecastLimitations, forecastOverdueBills,
   forecastScope, readAccountCashDraft, readPooledCashDraft, retainForecastCashDrafts, reviewCashBalance } from './forecastScope';
 import { ForecastDayReview, ForecastShortfallReview, type ForecastEvidenceActions } from './ForecastDayReview';
 import { ForecastPurchaseCheck, type RevealBudgetPurchase } from './ForecastPurchaseCheck';
@@ -415,7 +415,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     ) : [];
     return {
       ...scheduled, inferredPaychecks, scopedActivity, scopedCashIds, everydayCents, statementCandidates, trackedBillEvents: tracking.events,
-      overdueCount: forecastOverdueBillCount(tracking.overdue, { accountId, availableCashIds: availableBillIds, currency }),
+      overdue: forecastOverdueBills(tracking.overdue, { accountId, availableCashIds: availableBillIds, currency }),
     };
   }, [
     accountId, accountRows, cashAccounts, currentAccountIds, bills.data, bills.isError, bills.isPaused, currency, currencyAccounts, currencyVerifiedIds,
@@ -514,7 +514,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     unverifiedAccounts: cashAccounts.length - usable.length,
     unassignedBills: forecastInputs.unmappedBills.filter(({ reason }) => reason === 'unassigned').length,
     excludedBills: forecastInputs.excludedTrackedCount,
-    overdue: forecastInputs.overdueCount,
+    overdue: forecastInputs.overdue.length,
     possiblePayments: hasAmbiguousPayments,
     partialStatementPayments: partialStatements.length > 0,
     possibleOverlaps: hasAmbiguousBills,
@@ -537,6 +537,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
       (forecastInputs.excludedTrackedCount ? forecastInputs.unmappedBills[0] : undefined)
     : undefined;
   const beforePayday = verifiedForecastDays ? summarizeBeforePayday(verifiedForecastDays) : null;
+  const overdueBill = !pending && !accountUnavailable && !partialSchedules && !partialBills ? forecastInputs.overdue[0] : undefined;
   const cushionAssumption = activeCushion
     ? `Includes the hypothetical ${formatMoney(activeCushion.amountCents, { currency })} cash cushion on ${formatFullDate(activeCushion.date)}.` : '';
   const paydayAssumptions = [
@@ -614,6 +615,13 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
           spendingHistory={showSpendingHistory ? { window: spendingWindow, onUseScheduledCash: () => setIncludeEveryday(false) } : undefined}
           onRevealBudgetPurchase={onRevealBudgetPurchase} />
 
+        {overdueBill ? (
+          <Button label={`Review ${overdueBill.bill.name}`} variant="secondary" className="self-start max-w-full"
+            accessibilityLabel={`Review past-due bill ${overdueBill.bill.name}, due ${formatFullDate(overdueBill.date)}`}
+            onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: {
+              fromOverview: 'past-due', forecastDay: overdueBill.date, billPlanId: overdueBill.bill.id, billNominalDate: overdueBill.nominalDate,
+            } })} />
+        ) : null}
         {!pending && !accountUnavailable && hasLateEstimates ? (
           <Button label="Review overdue estimates" variant="secondary" className="self-start"
             onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'estimate-review' } })} />
@@ -834,7 +842,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
             {paycheckCount === 0 ? <Text className={MUTED}>{inferredPaychecks.length
               ? 'The next estimated paycheck is outside these dates.'
               : 'A paycheck estimate needs a consistent pattern of posted deposits categorized as pay.'}</Text> : null}
-            {forecastInputs.excludedTrackedCount || forecastInputs.overdueCount ? (
+            {forecastInputs.excludedTrackedCount || forecastInputs.overdue.length ? (
               <Text className={MUTED}>{account ? 'Review overdue or excluded payments in Bills.' : 'Bills outside the modeled cash accounts and overdue bills can be reviewed in Bills.'}</Text>
             ) : null}
             {hasAmbiguousBills ? (

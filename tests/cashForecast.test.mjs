@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { buildRecurringWorkspace, collectBillPayments } from '../packages/core/src/domain/recurring.ts';
-import { forecastCashAccountKey, forecastCashDrafts, forecastLimitations, forecastOverdueBillCount, forecastScope,
+import { forecastCashAccountKey, forecastCashDrafts, forecastLimitations, forecastOverdueBills, forecastScope,
   readPooledCashDraft, retainForecastCashDrafts, reviewCashBalance } from '../apps/mintea/components/planning/forecastScope.ts';
 import { accountAccessFingerprint } from '../apps/mintea/lib/accountAccess.ts';
 
@@ -530,10 +530,10 @@ test('a single account models only attributed bills and lists eligible unmapped 
   assert.deepEqual([...result.coveredPayments], ['internet-november']);
 });
 
-test('an overdue unassigned bill makes a single-account purchase and payday forecast provisional', () => {
-  const date = shiftForecastDate(today, -1);
+test('an older overdue unassigned bill makes a single-account purchase and payday forecast provisional', () => {
+  const date = shiftForecastDate(today, -45);
   const tracked = (id, account_id, extra = {}) =>
-    ({ ...plan, id, account_id, cadence: 'once', anchor_date: date, ...extra });
+    ({ ...plan, id, account_id, cadence: 'quarterly', anchor_date: date, ...extra });
   const plans = [
     tracked('unassigned', null), tracked('other-account', 'savings'),
     tracked('foreign', null, { currency: 'CAD' }), tracked('settled', null),
@@ -547,14 +547,14 @@ test('an overdue unassigned bill makes a single-account purchase and payday fore
     ],
   });
   assert.deepEqual(overdue.map(({ bill }) => bill.id).sort(), ['foreign', 'other-account', 'unassigned']);
-  const count = (accountId) => forecastOverdueBillCount(overdue,
+  const forAccount = (accountId) => forecastOverdueBills(overdue,
     { accountId, availableCashIds: new Set(['checking', 'savings']), currency: 'USD' });
-  assert.equal(count('checking'), 1);
-  assert.equal(count('savings'), 2);
-  assert.equal(count(null), 2);
+  assert.deepEqual(forAccount('checking').map(({ bill, nominalDate, date }) => [bill.id, nominalDate, date]), [['unassigned', date, date]]);
+  assert.equal(forAccount('savings').length, 2);
+  assert.equal(forAccount(null).length, 2);
   assert.deepEqual(forecastLimitations({
     unavailable: false, balanceReview: null, unverifiedAccounts: 0, unassignedBills: 0, excludedBills: 0,
-    overdue: count('checking'), possiblePayments: false, possibleOverlaps: false, lateEstimates: false,
+    overdue: forAccount('checking').length, possiblePayments: false, possibleOverlaps: false, lateEstimates: false,
     missingSpending: false, incompleteDebt: false,
   }), ['One overdue payment is excluded. Review it in Bills.']);
 });

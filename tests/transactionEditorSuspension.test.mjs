@@ -15,8 +15,8 @@ import { formatMoney } from '../packages/core/src/domain/money.ts';
 
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
-  moveTarget = false, moveError, moveRead = {}, bank = {}, categoryGroups = [], treeStatus = {}, platform = 'ios',
-  insets = { top: 0, right: 0, bottom: 0, left: 0 } } = {}) {
+  moveTarget = false, moveError, moveRead = {}, bank = {}, categoryGroups = [], treeStatus = {}, platform = 'ios', activityEdit,
+  insets = { top: 0, right: 0, bottom: 0, left: 0 }, pair = {}, context = {}, qualifiers = new Map() } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -29,6 +29,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const restores = [];
   const cacheWrites = [];
   const reader = {};
+  const editAccess = { status: 'ready', revision: 3 };
+  const editDeliveries = [];
   const saves = [];
   const dismissed = [];
   const mutations = [];
@@ -45,7 +47,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     transaction: { id: 'transaction', account_id: 'checking', description: 'Original', date: '2026-12-21',
       currency: 'USD', amount_cents: -1200, notes: null, category_id: null, merchant_id: null, is_hidden: false,
       parent_id: null, is_pending: false, updated_at: 'reviewed-revision', ...record },
-    context: { tag_ids: [], rule_enabled: false },
+    context: { tag_ids: [], rule_enabled: false, ...context },
   };
   const useState = (initialValue) => {
     const index = hook++;
@@ -69,6 +71,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const query = () => ({ queryKey: [] });
   const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner, visibility,
     type: 'depository', is_manual: moveTarget, updated_at: 'source-revision', ...bank.account }];
+  if (pair.account) accountRows.push(pair.account);
   if (moveTarget) accountRows.push({ id: 'wallet', name: 'Wallet', owner_user_id: accountOwner, visibility: 'private',
     type: 'depository', is_manual: true, updated_at: 'destination-revision' });
   const targets = moveTarget ? [{ source_id: 'checking', source_revision: 'source-revision',
@@ -111,6 +114,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       onlineManager: { isOnline: () => !bank.offline },
       useQuery: (options) => { const { queryKey } = options;
         return queryKey[0] === 'bank-restore-preview' ? bankRead(options) : queryKey[1] === 'editor' ? editorResult()
+        : queryKey[1] === 'detail' ? { isSuccess: true, data: pair.transaction, ...pair.status }
         : ({ isSuccess: true, ...(queryKey[0] === 'category-tree' ? treeStatus : {}),
           ...(queryKey[0] === 'transaction-removal-preview' ? previewStatus : {}),
           ...(['accounts', 'transaction-move-preview'].includes(queryKey[0]) ? {
@@ -118,6 +122,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
             refetch: async () => { moveRead.refresh?.(queryKey[0], accountRows, targets); },
           } : {}),
           data: queryKey[0] === 'accounts' ? accountRows
+          : queryKey[0] === 'profile' && pair.profile ? pair.profile
           : queryKey[0] === 'categories' ? categoryGroups.flatMap(({ categories }) => categories)
           : queryKey[0] === 'category-tree' ? categoryGroups
           : queryKey[0] === 'transaction-move-preview' ? targets
@@ -166,8 +171,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     },
     '@mintea/core': { ...accounts, ...editor, BUDGET_CURRENCY: 'USD', isValidIsoDate, formatFullDate: (date) => date, formatMoney, canCalculateReceiptItems: () => receiptScan,
       accountsQuery: () => ({ queryKey: ['accounts'] }), categoriesQuery: () => ({ queryKey: ['categories'] }),
-      categoryTreeQuery: () => ({ queryKey: ['category-tree'] }), profileQuery: query,
-      tagsQuery: query, transactionQuery: query, transferCandidatesQuery: query,
+      categoryTreeQuery: () => ({ queryKey: ['category-tree'] }), profileQuery: () => ({ queryKey: ['profile'] }),
+      tagsQuery: query, transactionQuery: (_client, id) => ({ queryKey: ['transactions', 'detail', id] }), transferCandidatesQuery: query,
       fetchPlaidRestorePreview: async (_client, field, baseline, signal) => ({ field, baseline, signal }),
       restorePlaidField: async (_client, input) => {
         restores.push(input);
@@ -199,9 +204,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       },
     },
     '../../lib/auth': { useAuth: () => ({ client: {}, sessionScope: bank.reader ?? reader, session: { user: { id: 'reader' } } }) },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, revision: 3, monitor: { getSnapshot: () => editAccess } }) },
+    '../../lib/editedActivityOutcome': { deliverEditedActivity: (_cache, token, scope, entry, result) =>
+      editDeliveries.push({ token, scope, entry, result }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/categoryImpact': categoryImpact,
-    '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => new Map() },
+    '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => qualifiers },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/receiptScan': { receiptTextReader: { available: receiptScan } },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
@@ -235,10 +243,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     moves,
     restores,
     cacheWrites,
+    editDeliveries,
     saves,
     dismissed,
     finishAction: () => pendingAction,
     setFocused(value) { focused = value; },
+    setEditAccess(next) { Object.assign(editAccess, next); },
     setMotionAllowed(value) { motionAllowed = value; },
     finishSave() { assert.ok(saveRequest); return saveRequest(); },
     restoreAccess() { unavailable = false; },
@@ -261,7 +271,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       hook = 0;
       mutationIndex = 0;
       commit = [];
-      const tree = exports.TransactionDetail({ id: initial.transaction.id, focus: params.focus });
+      const tree = exports.TransactionDetail({ id: initial.transaction.id, focus: params.focus, activityEdit });
       for (const effect of commit) effect();
       const nodes = [];
       function walk(value) {
@@ -353,6 +363,76 @@ test('a delayed edit save uses the motion preference at completion', async () =>
   screen.render();
   await save;
   assert.deepEqual(scrolls, [{ y: 0, animated: false }]);
+});
+
+test('a manual correction returns only the confirmed edit to its Activity origin', async () => {
+  const screen = transactionScreen({ activityEdit: 'activity-origin', record: { household_id: 'home', currency: 'CAD' } });
+  screen.render();
+  screen.render()('Field', 'Amount (CAD)').onChangeText('13.24');
+  screen.render()('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.saves[0].patch, { amount_cents: -1324 });
+  assert.deepEqual(screen.editDeliveries, []);
+  await screen.finishSave();
+  let receipt = screen.editDeliveries[0];
+  assert.equal(receipt.token, 'activity-origin');
+  assert.deepEqual({ viewerId: receipt.scope.viewerId, householdId: receipt.scope.householdId, revision: receipt.scope.revision },
+    { viewerId: 'reader', householdId: 'home', revision: 3 });
+  assert.equal(receipt.entry.currency, 'CAD');
+  assert.equal(receipt.entry.amount_cents, -1324);
+  assert.equal(receipt.result, 'updated');
+  screen.render()('Button', 'Undo last save').onPress();
+  await screen.finishSave();
+  receipt = screen.editDeliveries[1];
+  assert.equal(receipt.entry.amount_cents, -1200);
+  assert.equal(receipt.result, 'undone');
+
+  screen.render()('Field', 'Amount (CAD)').onChangeText('11.10');
+  screen.render()('TransactionFormHeader').onSave();
+  screen.setEditAccess({ revision: 4 });
+  await screen.finishSave();
+  assert.equal(screen.editDeliveries.length, 2);
+});
+
+test('manual transfer Details identify both accounts before a correction, from either leg', () => {
+  const accounts = ['checking', 'savings'].map((id) => ({ id, name: 'Everyday', household_id: 'home',
+    owner_user_id: 'reader', visibility: 'private', is_manual: true, currency: 'CAD' }));
+  const qualifiers = new Map([['checking', 'Account 1'], ['savings', 'Account 2']]);
+  const context = { manually_recorded_pair: true, counterpart_updated_at: 'reviewed-pair' };
+  const hasText = (view, label) => view('Text', ({ children }) => [children].flat().join('') === label);
+
+  for (const [leg, counterpart, amount] of [[0, 1, -1200], [1, 0, 1200]]) {
+    const pair = { account: { ...accounts[counterpart] }, profile: { id: 'reader', household_id: 'home' }, status: {},
+      transaction: { id: 'other-leg', account_id: accounts[counterpart].id, household_id: 'home', currency: 'CAD',
+        amount_cents: -amount, transfer_pair_id: 'transaction', updated_at: 'reviewed-pair' } };
+    const screen = transactionScreen({ platform: 'android', record: { account_id: accounts[leg].id,
+      household_id: 'home', currency: 'CAD', amount_cents: amount, transfer_pair_id: 'other-leg' },
+    bank: { account: accounts[leg] }, context, pair, qualifiers });
+    screen.render();
+    let details = screen.render();
+    assert.ok(hasText(details, 'From Everyday · Account 1'));
+    assert.ok(hasText(details, 'To Everyday · Account 2'));
+    assert.equal(details('TransactionAmount').cents, amount);
+    assert.equal(details('TransactionAmount').currency, 'CAD');
+    details('Field', 'Amount (CAD)').onChangeText('13.24');
+    screen.render()('TransactionFormHeader').onSave();
+    assert.equal(screen.saves[0].patch.amount_cents, Math.sign(amount) * 1324);
+    assert.equal(screen.saves[0].baseline.context.counterpart_updated_at, 'reviewed-pair');
+
+    for (const [target, key, value] of [
+      [pair.transaction, 'updated_at', 'changed'], [pair.transaction, 'transfer_pair_id', 'another'],
+      [pair.transaction, 'amount_cents', amount], [pair.transaction, 'currency', 'USD'],
+      [pair.account, 'owner_user_id', 'another-reader'], [pair.account, 'is_hidden', true],
+      [pair.profile, 'household_id', 'another-household'], [pair.status, 'isSuccess', false],
+    ]) {
+      const original = target[key];
+      target[key] = value;
+      details = screen.render();
+      assert.equal(hasText(details, 'From Everyday · Account 1'), undefined);
+      assert.equal(hasText(details, 'To Everyday · Account 2'), undefined);
+      assert.ok(hasText(details, 'Linked transfer'));
+      target[key] = original;
+    }
+  }
 });
 
 test('a refund previews its expense credit, can be canceled, and uses the regular Save and Undo', async () => {

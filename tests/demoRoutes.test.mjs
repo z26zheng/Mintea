@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
@@ -1504,7 +1505,8 @@ test('shared monthly cards expose navigation cues only when attached to a destin
     '@expo/vector-icons/Ionicons': { __esModule: true, default: ({ name }) => createElement('span', { 'data-icon': name }) },
     'react-native-svg': { __esModule: true, default: pass, Path: empty },
     '@mintea/core': money, '../../lib/theme': theme, '../../lib/overview': { cashFlowBars },
-    '../reports/spendingDisplay': {}, '../ui': { Card: pass, Money: ({ cents }) => money.formatMoney(cents) },
+    '../reports/spendingDisplay': {}, '../reports/savingsRatePresentation': savingsRates,
+    '../reports/SavingsRateDetails': { SavingsRateDetails: empty }, '../ui': { Card: pass, Money: ({ cents }) => money.formatMoney(cents) },
   });
   const rows = sample.sampleRows();
   for (const [Component, props, hint, amount] of [

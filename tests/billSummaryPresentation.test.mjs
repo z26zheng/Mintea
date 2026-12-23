@@ -12,7 +12,7 @@ const source = new URL('../apps/mintea/components/RecurringBills.tsx', import.me
 const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
   fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
-const node = (type, props) => ({ type, props });
+const node = (type, props, key) => ({ type, props, key });
 let dimensions;
 let expandedAt;
 const modules = {
@@ -58,7 +58,7 @@ test('the due summary shows amounts and a verified empty state with complete his
   assert.match(text, /\$42\.00/);
   assert.match(text, /1 tracked/);
   assert.match(text, /1 estimated/);
-  assert.match(summary({ historyStatus: 'ready', count: 0, trackedCount: 0 }).text, /No payments due/);
+  assert.match(summary({ historyStatus: 'ready', count: 0, trackedCount: 0 }).text, /No payments due in this window/);
 });
 
 test('unverified history keeps date windows usable and labels visible tracked reminders without a due total', () => {
@@ -180,28 +180,50 @@ test('expanded Upcoming, Calendar, and Manage rows expose one wrapping cancellat
   expandedAt = undefined;
 });
 
-test('Calendar can open a particular payment’s Undo action among two occurrences on the same date', () => {
+test('Calendar gives Undo the exact row and keeps that row expanded when Undo reveals a posted payment', () => {
   dimensions = { width: 360, fontScale: 1 };
   const date = '2026-12-21';
   const bill = { id: 'music', name: 'Music', currency: 'USD', cadence: 'weekly', payments: [],
-    estimatedAmountCents: 1000, plan: { classification: 'bill', state: 'tracked' } };
+    estimatedAmountCents: 1000, plan: { id: 'music', classification: 'bill', state: 'tracked' } };
   const paid = { bill, date, nominalDate: date, amountCents: 1000, status: 'paid' };
   const skipped = { ...paid, nominalDate: '2026-12-14', status: 'skipped' };
-  const controls = [];
-  const statuses = [];
-  function visit(value) {
-    if (Array.isArray(value)) return value.forEach(visit);
-    if (!value?.props) return;
-    if (typeof value.type === 'function') return visit(value.type(value.props));
-    if (value.type === 'Pressable') controls.push(value.props);
-    visit(value.props.children);
+  const posted = { ...skipped, status: 'posted', paymentId: 'posted-match' };
+  function controls(view) {
+    const presses = [];
+    function visit(value, parent) {
+      if (Array.isArray(value)) return value.forEach((child) => visit(child, parent));
+      if (!value?.props) return;
+      if (typeof value.type === 'function') return visit(value.type(value.props), parent);
+      if (value.type === 'Pressable') presses.push({ ...value.props, parent });
+      visit(value.props.children, value);
+    }
+    visit(view);
+    return presses;
   }
-  visit(components.BillEvents({ events: [paid, skipped], today: date, initialExpanded: skipped,
-    priceReviewFor: () => undefined, onStatus: (...args) => statuses.push(args) }));
-  assert.deepEqual(controls.filter(({ 'aria-expanded': expanded }) => expanded !== undefined)
-    .map(({ 'aria-expanded': expanded }) => expanded), [false, true]);
-  const undo = controls.filter(({ children }) => children?.props?.children === 'Undo skip');
-  assert.equal(undo.length, 1);
-  undo[0].onPress();
-  assert.deepEqual(statuses, [[skipped, 'expected']]);
+  const statusCalls = [];
+  const calendarStatusCalls = [];
+  const opener = {};
+  const props = { events: [paid, skipped], today: date, initialExpanded: skipped,
+    priceReviewFor: () => undefined, onStatus: (...args) => statusCalls.push(args) };
+  const action = (presses, label) => presses.find(({ children }) => children?.props?.children === label);
+  action(controls(components.BillEvents(props)), 'Undo skip').onPress({ currentTarget: opener });
+  assert.deepEqual(statusCalls, [[skipped, 'expected']]);
+
+  const calendar = { ...props, onCalendarStatus: (...args) => calendarStatusCalls.push(args) };
+  const presses = controls(components.BillEvents(calendar));
+  const rows = presses.filter(({ 'aria-expanded': expanded }) => expanded !== undefined);
+  assert.deepEqual(rows.map(({ 'aria-expanded': expanded }) => expanded), [false, true]);
+  const undo = action(presses, 'Undo skip');
+  undo.onPress({ currentTarget: opener });
+  const [event, status, focus] = calendarStatusCalls[0];
+  assert.equal(event, skipped);
+  assert.equal(status, 'expected');
+  assert.equal(focus.opener, opener);
+  assert.equal(focus.row, rows[1].ref);
+  assert.equal(statusCalls.length, 1);
+
+  const updated = controls(components.BillEvents({ ...calendar, events: [paid, posted] }));
+  assert.deepEqual(updated.filter((press) => press['aria-expanded'] !== undefined)
+    .map((press) => press['aria-expanded']), [false, true]);
+  assert.notEqual(action(updated, 'Not this payment').parent.key, undo.parent.key);
 });

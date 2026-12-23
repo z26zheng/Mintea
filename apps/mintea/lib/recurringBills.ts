@@ -8,13 +8,17 @@ import {
   calendarReminders,
   buildRecurringWorkspace,
   canCompareBill,
+  fetchAccounts,
   fetchActiveAccountsForExport,
   fetchBillReviewEvidence,
   fetchBillTracking,
   fetchCalendarBillHistory,
   fetchProfile,
   fetchRecurringHistory,
+  isActiveBillAccount,
   isCalendarBillCadence,
+  matchesMovedBillDate,
+  movedBillDatesOutsideCalendar,
   profileQuery,
   queryKeys,
   recurringBillsQuery,
@@ -33,6 +37,7 @@ import {
   type BillEvent,
   type BillPlanInput,
   type BillPlanRow,
+  type MovedBillDate,
   type SubscriptionAmountEvidence,
   type VisibleBill,
   type SubscriptionReviewPatch,
@@ -48,6 +53,7 @@ type BillChange =
   | { change: 'state'; plan: Pick<BillPlanRow, 'id' | 'updated_at'>; state: 'hidden' | 'tracked' }
   | { change: 'amount'; plan: Pick<BillPlanRow, 'id' | 'updated_at'>; amountCents: number }
   | { change: 'subscription'; id: string; revision: string; patch: SubscriptionReviewPatch; evidence?: SubscriptionAmountEvidence }
+  | { change: 'restore-moved-date'; reviewed: MovedBillDate }
   | { change: 'occurrence'; event: BillEvent; status: 'expected' | 'paid' | 'skipped'; movedDate: string | null; ignoredPaymentIds?: string[]; fromReview?: boolean };
 
 function billsToReview(
@@ -171,10 +177,14 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     }
   }
 
-  async function currentWorkspace(changed: string) {
+  async function verifyWorkspaceScope(changed: string) {
     const current = await fetchProfile(client);
     if (current.id !== userId || current.household_id !== householdId || current.timezone !== timezone ||
         toIsoDateInTimeZone(new Date(), current.timezone) !== today) throw new Error(changed);
+  }
+
+  async function currentWorkspace(changed: string) {
+    await verifyWorkspaceScope(changed);
     const [latestHistory, latestTracking] = await Promise.all([
       fetchRecurringHistory(client, { householdId, today }),
       fetchBillTracking(client, scope),
@@ -184,6 +194,22 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
       ...latestTracking, today, accounts: latestHistory.accounts, ledger: latestHistory.payments, detected: latestHistory.bills,
       overdueEstimates: latestHistory.overdueEstimates,
     });
+  }
+
+  async function restoreMovedDate(reviewed: MovedBillDate) {
+    const changed = 'This moved due date changed or is no longer available. Refresh Bills and review it again.';
+    if (reviewed.plan.user_id !== userId || reviewed.plan.household_id !== householdId) throw new Error(changed);
+    await verifyWorkspaceScope(changed);
+    const [{ plans, overrides }, accounts] = await Promise.all([fetchBillTracking(client, scope), fetchAccounts(client)]);
+    const plan = plans.find(({ id }) => id === reviewed.plan.id);
+    if (!plan || (plan.account_id && !accounts.some((account) => account.id === plan.account_id &&
+        account.household_id === householdId && isActiveBillAccount(account)))) throw new Error(changed);
+    const latest = movedBillDatesOutsideCalendar([{ plan }], overrides, today).find((move) => matchesMovedBillDate(reviewed, move));
+    if (!latest) throw new Error(changed);
+    await verifyWorkspaceScope(changed);
+    const { bill_id, nominal_date, status, ignored_payment_ids, updated_at } = latest.occurrence;
+    return saveBillOccurrence(client, { bill_id, nominal_date, status, ignored_payment_ids, moved_date: null },
+      updated_at, latest.plan.updated_at);
   }
 
   async function verifySubscriptionAmount(id: string, revision: string, amountCents: number, reviewed?: SubscriptionAmountEvidence) {
@@ -229,6 +255,8 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
             if (occurrence) return adoptManualSubscriptionPrice(client, scope, input.id, input.revision, occurrence, today);
           }
           return updateSubscriptionReview(client, scope, input.id, input.revision, input.patch);
+        case 'restore-moved-date':
+          return restoreMovedDate(input.reviewed);
         case 'occurrence':
           if (!input.event.bill.plan) return;
           if (input.fromReview) await verifyReviewEvent(input.event);
@@ -273,6 +301,7 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     });
     return {
       ...workspace,
+      movedDates: currentHistory ? movedBillDatesOutsideCalendar(workspace.tracked, tracking.data.overrides, today) : [],
       today,
       accounts: currentHistory?.accounts ?? [],
       defaultCurrency: profile.data?.currency ?? 'USD',

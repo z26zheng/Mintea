@@ -19,7 +19,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   select: (command: WorkspaceCommand) => void;
 }) {
   const { colors } = useTheme();
-  const { width, height } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const desktop = Platform.OS === 'web' && width >= 640;
   const isWeb = Platform.OS === 'web';
   const field = useRef<TextInput>(null);
@@ -27,6 +27,12 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   const id = useId();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const [panelHeight, setPanelHeight] = useState(0);
+  const scale = Math.max(1, fontScale);
+  const shortWindow = height / scale < 400;
+  // Native landscape can lose more space when the keyboard opens. Measure
+  // the panel so the input can keep focus while its header compacts.
+  const compact = shortWindow || (panelHeight > 0 && panelHeight / scale < 320);
   const results = useMemo(() => searchWorkspaceCommands(query), [query]);
   const current = results[active];
 
@@ -71,26 +77,24 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   return (
     <SceneModal transparent visible={visible} animationType="none" statusBarTranslucent navigationBarTranslucent
       onShow={() => { if (!isWeb) field.current?.focus(); }} onRequestClose={requestClose} onDismiss={dismissed}
-      {...(isWeb ? { 'aria-labelledby': `${id}-title` } : {})}>
+      {...(isWeb ? { 'aria-labelledby': `${id}-title` } : { accessibilityLabel: 'Search Mintea' })}>
       <SafeAreaView className="flex-1 bg-ink-950/50" edges={['top', 'bottom', 'left', 'right']}>
         {isWeb ? (
           <View className="absolute inset-0" aria-hidden {...{ onClick: close }} />
         ) : <Pressable className="absolute inset-0" accessible={false} importantForAccessibility="no" onPress={close} />}
         <KeyboardAvoidingView pointerEvents="box-none" behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           className={`min-h-0 flex-1 px-3 ${desktop ? 'items-center' : 'justify-end py-2'}`}
-          style={desktop ? { paddingTop: Math.min(92, height * 0.12), paddingBottom: 16 } : undefined}>
-          <View accessibilityViewIsModal className={`min-h-0 w-full max-w-[580px] flex-1 overflow-hidden rounded-[24px] border border-ink-200 bg-white shadow-xl dark:border-ink-700 dark:bg-ink-900 ${desktop ? 'max-h-[496px]' : 'self-center'}`}>
-            <View className="gap-2 border-b border-ink-100 px-4 pb-3 pt-2 dark:border-ink-800">
-              <View className="flex-row flex-wrap items-center justify-between gap-x-3">
+          style={desktop ? { paddingTop: shortWindow ? 8 : Math.min(92, height * 0.12), paddingBottom: shortWindow ? 8 : 16 } : undefined}>
+          <View accessibilityViewIsModal onLayout={(event) => setPanelHeight(event.nativeEvent.layout.height)}
+            className={`min-h-0 w-full max-w-[580px] flex-1 overflow-hidden rounded-[24px] border border-ink-200 bg-white shadow-xl dark:border-ink-700 dark:bg-ink-900 ${desktop ? 'max-h-[496px]' : 'self-center'}`}>
+            <View className={`shrink-0 border-b border-ink-100 pt-2 dark:border-ink-800 ${compact ? 'pb-2 pl-2 pr-14' : 'gap-2 px-4 pb-3'}`}>
+              <View className={compact ? 'absolute h-px w-px overflow-hidden opacity-0' : 'min-h-11 justify-center pr-12'}>
                 <Text nativeID={`${id}-title`} accessibilityRole="header" aria-level={2}
-                  className="min-w-0 flex-1 text-lg font-semibold tracking-tight text-ink-950 dark:text-ink-50">Search Mintea</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={close} className={iconButton}>
-                  <Ionicons aria-hidden name="close" color={colors.textMuted} size={22} accessible={false} />
-                </Pressable>
+                  className="min-w-0 text-lg font-semibold tracking-tight text-ink-950 dark:text-ink-50">Search Mintea</Text>
               </View>
               <View className="min-h-[48px] flex-row items-center gap-2 rounded-xl border border-ink-200 bg-ink-50 px-2.5 dark:border-ink-700 dark:bg-ink-950">
                 <Ionicons aria-hidden name="search-outline" size={19} color={colors.accent} accessible={false} />
-                <TextInput ref={field} inputMode="search" accessibilityLabel="Find pages and tasks" placeholder="Find pages and tasks"
+                <TextInput ref={field} inputMode="search" accessibilityLabel="Find pages and tasks" placeholder={compact ? 'Search' : 'Find pages and tasks'}
                   placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} maxLength={100}
                   autoComplete="off" autoCorrect={false} spellCheck={false} autoCapitalize="none"
                   submitBehavior="submit" blurOnSubmit={false} returnKeyType="search" onSubmitEditing={({ nativeEvent }) => {
@@ -117,8 +121,13 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                   <Ionicons aria-hidden name="close-circle-outline" size={19} color={colors.textMuted} accessible={false} />
                 </Pressable> : null}
               </View>
+              <View pointerEvents="box-none" className={`absolute top-2 ${compact ? 'right-2' : 'right-4'}`}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={close} className={iconButton}>
+                  <Ionicons aria-hidden name="close" color={colors.textMuted} size={22} accessible={false} />
+                </Pressable>
+              </View>
             </View>
-            <ScrollView ref={list} className="min-h-0 flex-1" contentContainerClassName="gap-1 px-2 py-3 sm:px-3"
+            <ScrollView ref={list} className="min-h-0 flex-1" contentContainerClassName={`gap-1 px-2 sm:px-3 ${compact ? 'py-1' : 'py-3'}`}
               keyboardShouldPersistTaps="always" keyboardDismissMode="on-drag">
               <Text accessibilityLiveRegion="polite" aria-live="polite"
                 className="px-3 pb-1 text-xs font-semibold text-ink-600 dark:text-ink-300">
@@ -150,7 +159,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                 </View>
               )}
             </ScrollView>
-            {desktop ? <Text className="border-t border-ink-100 px-4 py-2 text-xs leading-5 text-ink-600 dark:border-ink-800 dark:text-ink-300">
+            {desktop && !compact ? <Text className="shrink-0 border-t border-ink-100 px-4 py-2 text-xs leading-5 text-ink-600 dark:border-ink-800 dark:text-ink-300">
               ↑ ↓ Move   Enter Open   Esc Close
             </Text> : null}
           </View>

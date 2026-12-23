@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { dismissalHarness } from './support/iosDismissal.mjs';
 import { formatMoney, formatSignedChange } from '../packages/core/src/domain/money.ts';
+import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
 
 function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false, motion = false, onRevealEvidence } = {}) {
   const fileName = 'ReportCashFlow.tsx';
@@ -112,7 +113,7 @@ test('cash-flow rows disclose inline evidence and chart ribbons disclose evidenc
     outflows: [{ id: 'expense', kind: 'expense', label: 'Groceries', amountCents: 3050, transactions: [{ id: 'grocery-receipt' }] }],
   };
   const closed = render(flow);
-  assert.match(closed, /Gross inflow.*\$0\.00/);
+  assert.match(closed, /Gross inflow.*\$0\.00.*The shortfall band shows how much posted outflows exceeded inflows/);
   assert.match(closed, /Cash flow shortfall.*Outflows above posted inflows.*\$30\.50/);
   assert.match(closed, /No posted inflows/);
   assert.doesNotMatch(closed, /aria-label="Cash flow shortfall/);
@@ -271,7 +272,7 @@ test('stacked cash-flow lists take their content height when a taller outflow li
     outflows: [
       lane('Rent', 'expense', 68_000, ['rent-a', 'rent-b', 'rent-c']), lane('Food', 'expense', 7_000),
       lane('Transport', 'expense', 2_500), lane('Electric', 'expense', 4_000),
-      lane('Other expenses', 'other-expense', 2_500),
+      lane('Income reversals', 'income-reversal', 2_500),
     ],
   };
   const laneStyles = (markup) => [...markup.matchAll(/<div class="([^"]+)"><span>Posted (?:inflows|outflows)<\/span>/g)]
@@ -282,7 +283,7 @@ test('stacked cash-flow lists take their content height when a taller outflow li
     chart.measure(width);
     const collapsed = chart.render(flow);
     assert.deepEqual(laneStyles(collapsed), ['min-w-0', 'min-w-0']);
-    assert.match(collapsed, /Electric.*Other expenses.*Expense credits count as money in/);
+    assert.match(collapsed, /Gross inflow.*Gross outflow.*Gross inflow includes expense credits.*Gross outflow includes income reversals.*Electric.*Income reversals/);
     assert.ok(collapsed.includes(width === 252
       ? 'class="gap-x-3 gap-y-2 px-3.5"' : 'class="gap-x-3 gap-y-2 px-3.5 flex-row"'));
     assert.match(collapsed, /Gross inflow<\/span>\$840\.00.*Gross outflow<\/span>\$840\.00/);
@@ -290,7 +291,7 @@ test('stacked cash-flow lists take their content height when a taller outflow li
     chart.actions.get(rent)();
     const expanded = chart.render(flow);
     assert.deepEqual(laneStyles(expanded), ['min-w-0', 'min-w-0']);
-    assert.match(expanded, /id="flow-evidence">rent-a, rent-b, rent-c in USD<\/div>.*Electric.*Other expenses.*Expense credits count as money in/);
+    assert.match(expanded, /id="flow-evidence">rent-a, rent-b, rent-c in USD<\/div>.*Electric.*Income reversals/);
     chart.actions.get(rent)();
   }
 
@@ -371,7 +372,11 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
   }
   const spending = load('../apps/mintea/components/reports/spendingDisplay.ts', { '@mintea/core': { formatMoney } });
   const metrics = load('../apps/mintea/components/reports/reportMetrics.ts', {});
-  const entry = load(file, { ...base, './spendingDisplay': spending, './reportMetrics': metrics, ...provided })[exportName];
+  const savingsRateDetails = file.endsWith('/ReportSummary.tsx') ? load('../apps/mintea/components/reports/SavingsRateDetails.tsx', {
+    ...base, './savingsRatePresentation': savingsRates, '@mintea/core': { formatMoney, formatFullDate: String },
+  }) : {};
+  const entry = load(file, { ...base, './spendingDisplay': spending, './reportMetrics': metrics, './SavingsRateDetails': savingsRateDetails,
+    './savingsRatePresentation': savingsRates, './reports/savingsRatePresentation': savingsRates, ...provided })[exportName];
   function render(props) {
     cursor = 0;
     const nodes = [];
@@ -772,7 +777,8 @@ test('income disclosure explains the exact denominator and opens only the scoped
   assert.doesNotMatch(render({ ...props, period: { ...props.period, incomeCents: 0, savingsRate: null } }).text, /The savings rate divides/);
   assert.match(render({ ...props, period: undefined }).text, /counted toward the recent income average/);
   const mixed = render({ ...props, period: { ...props.period, netCents: -998, incomeCents: 2, savingsRate: -499 } });
-  assert.match(mixed.text, /\$0\.01 in uncategorized inflows counted toward net income\. The savings rate divides net cash flow by \$0\.02 in net income/);
+  assert.match(mixed.text, /\$0\.01 in uncategorized inflows counted toward net income/);
+  assert.doesNotMatch(mixed.text, /divides|49,900%/);
   assert.ok(mixed.find('Pressable', 'Hide uncategorized inflows'));
   const reversal = render({ ...props, evidence: { ...evidence, amountCents: 100 } });
   assert.match(reversal.text, /depends on \$1\.00 in uncategorized inflows.*divided by \$0\.01 net income/);
@@ -780,6 +786,39 @@ test('income disclosure explains the exact denominator and opens only the scoped
   assert.match(balanced.text, /Savings rate 0%/);
   const overflow = render({ ...props, evidence: { ...evidence, amountCents: Number.NaN } });
   assert.doesNotMatch(overflow.text, /depends on|NaN/);
+});
+
+test('a cash outflow above net income keeps the exact rate, date and denominator behind a separate disclosure', () => {
+  const { render } = reportComponent('../apps/mintea/components/reports/ReportSummary.tsx', 'ReportSummary', {
+    '../overview/MonthlyCards': { LeafContours: 'LeafContours' }, '@mintea/core': { formatMoney },
+  }, { fontScale: 1.6, expand: ['SavingsRateDetails'] });
+  const current = { incomeCents: 113, spendingCents: 9299, netCents: -9186, savingsRate: -9186 / 113, countedTransactions: 8 };
+  const props = { current, currency: 'CAD', comparisonStatus: 'none',
+    currentRange: { start: '2026-12-01', end: '2026-12-22' }, activity: { income: [{ id: 'small-pay' }], spending: [{ id: 'groceries' }] } };
+
+  for (const width of [350, 1280]) {
+    render(props).find('View').onLayout({ nativeEvent: { layout: { width } } });
+    const collapsed = render(props);
+    assert.match(collapsed.text, /Net outflow exceeded the net income recorded in this period/);
+    assert.doesNotMatch(collapsed.text, /8,129\.2%/);
+    assert.doesNotMatch(collapsed.find('Pressable', 'Net cash flow').accessibilityLabel, /Savings rate/);
+    const toggle = collapsed.find('Pressable', 'Show savings rate');
+    assert.equal(toggle['aria-expanded'], false);
+    toggle.onPress();
+    const open = render(props);
+    assert.match(open.text, /Savings rate -8,129\.2%/);
+    assert.ok(open.text.includes(`${formatMoney(-9186, { currency: 'CAD' })} net cash flow divided by ${formatMoney(113, { currency: 'CAD' })} net income.`));
+    assert.match(open.text, /2026-12-01 through 2026-12-22 · CAD/);
+    const close = open.find('Pressable', 'Hide savings rate');
+    assert.equal(close['aria-expanded'], true);
+    assert.match(close['aria-controls'], /chart-test/);
+    close.onPress();
+  }
+  assert.equal(render({ ...props, savingsInReview: true }).find('Pressable', 'Show savings rate'), undefined);
+  assert.match(render({ ...props, current: { ...current, netCents: -113, spendingCents: 226, savingsRate: -1 } }).text, /Savings rate -100%/);
+  const evidence = render(props);
+  evidence.find('Pressable', 'Net income').onPress();
+  assert.deepEqual(render(props).find('SpendingTransactions').transactions.map(({ id }) => id), ['small-pay']);
 });
 
 test('trend chart, date steps and supporting entries share a selected bucket and metric', () => {

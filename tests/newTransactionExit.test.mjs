@@ -76,7 +76,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   let stage = Promise.resolve();
   const modalOpeners = [];
   const account = (id) => ({ id, household_id: 'household', owner_user_id: 'reader', name: id, currency: 'USD',
-    visibility: 'private', type: 'depository', is_manual: true });
+    visibility: 'private', type: 'depository', is_manual: true, current_balance_cents: 2500 });
   const accounts = [account('checking'), account('savings')];
   const catalog = { isSuccess: true, data: accounts };
   const categories = { isSuccess: true, data: categoryGroups };
@@ -135,6 +135,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   const rn = {
     Platform: { OS: os },
     View: 'View', Text: 'Text', ScrollView: 'ScrollView', Pressable: 'Pressable',
+    AccessibilityInfo: { sendAccessibilityEvent: (target, event) => commands.push([event, target]) },
     Keyboard: { dismiss: () => commands.push(['keyboard']) },
     BackHandler: { addEventListener: (name, listener) => {
       assert.equal(name, 'hardwareBackPress');
@@ -788,6 +789,72 @@ test('recording without a live originating list offers Done or the exact saved e
   assert.deepEqual(screen.commands.filter(([type]) => type !== 'keyboard'), [
     ['replace', { pathname: '/transaction/[id]', params: { id: 'saved-transaction' } }],
   ]);
+});
+
+test('recorded manual activity opens its exact account for review only while verified', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  fillRecording(screen)('Header').onSave();
+  await screen.saved();
+  let get = screen.render();
+  const pressed = {};
+  const heading = { focus() {} };
+  get('ModalHeader').titleRef.current = heading;
+  const review = get('Button', 'Review balance');
+  assert.equal(review.accessibilityLabel, 'Review balance for checking');
+  screen.catalog.isFetching = true;
+  get = screen.render();
+  assert.equal(get('Button', 'Review balance').disabled, true);
+  review.onPress({ currentTarget: pressed });
+  assert.ok(!screen.commands.some(([action]) => action === 'push'));
+
+  screen.catalog.isFetching = false;
+  get = screen.render();
+  get('Button', 'Review balance').onPress({ currentTarget: pressed });
+  get('Button', 'Review balance').onPress({ currentTarget: pressed });
+  assert.deepEqual(screen.commands.filter(([action]) => action === 'push'), [
+    ['push', { pathname: '/account/[id]', params: { id: 'checking' } }],
+  ]);
+  assert.equal(screen.modalOpeners.at(-1).opener, pressed);
+  assert.equal(screen.modalOpeners.at(-1).fallback(), heading);
+  assert.equal(screen.requests.length, 1);
+});
+
+test('Family purchase receipts offer balance review only to the account owner', async () => {
+  for (const owner of ['reader', 'another-member']) {
+    const screen = draftScreen('web', { link: 'checking' });
+    Object.assign(screen.catalog.data[0], { visibility: 'family', owner_user_id: owner });
+    fillRecording(screen)('Header').onSave();
+    await screen.saved();
+    const get = screen.render();
+    assert.equal(get('SaveSummary').note, 'This entry leaves the shared balance unchanged.');
+    assert.equal(Boolean(get('Button', 'Review balance')), owner === 'reader');
+  }
+});
+
+test('a transfer reviews either verified account and restores native reader focus to the opener', async () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('PickerField', 'To account').onPress();
+  const picker = screen.render()('AccountPicker');
+  picker.onSelect(screen.catalog.data[1]);
+  picker.onClose();
+  screen.render()('Field', 'Amount (USD)').onChangeText('25');
+  screen.render()('Header').onSave();
+  await screen.saved();
+  let get = screen.render();
+  for (const [label, id] of [['Review destination balance', 'savings'], ['Review source balance', 'checking']]) {
+    const review = get('Button', label);
+    const target = { id };
+    review.ref.current = target;
+    review.onPress({ currentTarget: target });
+    assert.deepEqual(screen.commands.at(-1), ['push', { pathname: '/account/[id]', params: { id } }]);
+    screen.focus(false);
+    screen.render();
+    screen.focus(true);
+    get = screen.render();
+    assert.deepEqual(screen.commands.at(-1), ['focus', target]);
+    assert.equal(get('ModalHeader').title, 'Transfer recorded');
+  }
 });
 
 test('a new session or a removed account suppresses a late recording confirmation', async () => {

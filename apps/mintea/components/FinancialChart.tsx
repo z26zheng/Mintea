@@ -47,11 +47,11 @@ function OverviewPlotMarks({ children, takeTransition }: { children: ReactNode; 
   return <Animated.View pointerEvents="none" style={{ opacity }}>{children}</Animated.View>;
 }
 
-export function balancePointStatus(point: FinancialChartPoint) {
+export function balancePointStatus(point: FinancialChartPoint, carriedLabel?: string) {
   const coverage = point.coverage;
   if (!coverage) return null;
   const status = !coverage.recordedAccounts
-    ? coverage.lastRecordedDate ? `Carried from ${formatFullDate(coverage.lastRecordedDate)}` : 'Carried forward'
+    ? carriedLabel ?? (coverage.lastRecordedDate ? `Carried from ${formatFullDate(coverage.lastRecordedDate)}` : 'Carried forward')
     : coverage.recordedAccounts < coverage.coveredAccounts
       ? `${coverage.recordedAccounts} of ${coverage.coveredAccounts} balances updated` : 'Recorded';
   return coverage.coveredAccounts < coverage.eligibleAccounts

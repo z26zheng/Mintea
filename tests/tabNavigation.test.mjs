@@ -700,8 +700,9 @@ test('search dismissal skips hidden launchers and leaves a newer focus or dialog
   assert.deepEqual(search.focusChanges, ['Overview Search', 'content']);
 });
 
-function searchPanel(os = 'web') {
-  const state = ['', 0];
+function searchPanel(os = 'web', viewportSize = {}) {
+  const dimensions = { width: os === 'web' ? 1280 : 320, height: 700, fontScale: 1, ...viewportSize };
+  const state = [];
   const selections = [];
   const scrolls = [];
   const rows = new Map();
@@ -717,14 +718,15 @@ function searchPanel(os = 'web') {
     react: {
       useEffect() {}, useId: () => 'workspace', useMemo: (factory) => factory(),
       useRef: (initial) => ({ current: initial }),
-      useState() {
+      useState(initial) {
         const index = slot++;
+        if (!(index in state)) state[index] = initial;
         return [state[index], (value) => { state[index] = value; }];
       },
     },
     'react/jsx-runtime': { jsx: element, jsxs: element },
     'react-native': {
-      Platform: { OS: os }, useWindowDimensions: () => ({ width: os === 'web' ? 1280 : 320, height: 700 }),
+      Platform: { OS: os }, useWindowDimensions: () => dimensions,
       KeyboardAvoidingView: 'KeyboardAvoidingView', ScrollView: 'ScrollView', Text: 'Text',
       Pressable: 'Pressable', TextInput: 'TextInput', View: 'View',
     },
@@ -765,7 +767,7 @@ function searchPanel(os = 'web') {
     input.onKeyPress({ nativeEvent: { key, ...options }, preventDefault: () => { prevented = true; } });
     return prevented;
   }
-  return { render, key, viewport, scrolls, selections, get focused() { return focused; } };
+  return { render, key, dimensions, viewport, scrolls, selections, get focused() { return focused; } };
 }
 
 test('no workspace search results leave focus in the input and clear back to quick access', () => {
@@ -825,6 +827,47 @@ test('workspace search keeps the title visible when a result is taller than the 
   assert.equal(panel.key(first.input, 'ArrowDown'), true);
   assert.deepEqual(panel.scrolls, [{ y: 76, animated: false }]);
   assert.equal(panel.render().input['aria-activedescendant'], first.options[1]);
+});
+
+test('short and scaled search keeps one control row, an accessible title and room for results', () => {
+  for (const dimensions of [{ width: 640, height: 260 }, { width: 320, height: 530, fontScale: 2 }]) {
+    const panel = searchPanel('web', dimensions);
+    const compact = panel.render();
+    assert.equal(compact.input.placeholder, 'Search');
+    assert.equal(compact.input.accessibilityLabel, 'Find pages and tasks');
+    const titleId = compact.elements.find(({ type }) => type === 'SceneModal').props['aria-labelledby'];
+    assert.ok(compact.elements.some(({ props }) => props.nativeID === titleId && props.children === 'Search Mintea'));
+    assert.ok(compact.elements.some(({ props }) => props.children?.props?.nativeID === titleId && props.className.includes('h-px')));
+    assert.ok(compact.button('Close search'));
+    assert.equal(compact.elements.some(({ props }) => typeof props.children === 'string' && props.children.includes('Enter Open')), false);
+    assert.ok(compact.options.length > 0);
+    assert.equal(panel.key(compact.input, 'ArrowDown'), true);
+    panel.render().input.onSubmitEditing({ nativeEvent: { text: '' } });
+    assert.equal(panel.selections[0].id, workspaceCommands.searchWorkspaceCommands('')[1].id);
+  }
+  const desktop = searchPanel().render();
+  assert.equal(desktop.input.placeholder, 'Find pages and tasks');
+  assert.ok(desktop.elements.some(({ props }) => typeof props.children === 'string' && props.children.includes('Enter Open')));
+});
+
+test('when a native keyboard shortens the measured search panel the query and actions stay available', () => {
+  for (const os of ['ios', 'android']) {
+    const panel = searchPanel(os);
+    panel.render().input.onChangeText('bank');
+    const normal = panel.render();
+    assert.equal(normal.input.placeholder, 'Find pages and tasks');
+    const measure = normal.elements.find(({ props }) => props.accessibilityViewIsModal).props.onLayout;
+    measure({ nativeEvent: { layout: { height: 224 } } });
+    const compact = panel.render();
+    assert.equal(compact.input.placeholder, 'Search');
+    assert.equal(compact.input.value, 'bank');
+    assert.equal(compact.elements.find(({ type }) => type === 'SceneModal').props.accessibilityLabel, 'Search Mintea');
+    assert.equal(compact.button('Close search').className, compact.button('Clear search').className);
+    compact.input.onSubmitEditing({ nativeEvent: { text: 'bank' } });
+    assert.equal(panel.selections[0].id, workspaceCommands.searchWorkspaceCommands('bank')[0].id);
+    measure({ nativeEvent: { layout: { height: 500 } } });
+    assert.equal(panel.render().input.placeholder, 'Find pages and tasks');
+  }
 });
 
 test('compact native search resets a scrolled list and offers equally sized touch controls', () => {

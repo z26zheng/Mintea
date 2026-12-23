@@ -260,6 +260,32 @@ test('past-due review waits for the match window and verifies eligible account h
   assert.deepEqual(current.events.filter(({ date }) => date === '2027-03-31').map(({ date }) => date), ['2027-03-31']);
 });
 
+test('past-due recurring bills stay reviewable for 90 days unless settled, moved or canceled', () => {
+  const today = '2026-12-21';
+  const start = addBillDays(today, -120);
+  const first = addBillDays(today, -90);
+  const due = '2026-11-01';
+  const scheduled = plan({ cadence: 'quarterly', anchor_date: due });
+  const scope = new Set(['checking']);
+  const read = (changes = {}) => workspace({ today, plans: [scheduled], ...changes });
+  const dates = (events) => events.map(({ date }) => date);
+  assert.deepEqual(dates(read().overdue), [due]);
+  assert.deepEqual(dates(reviewOverdueBills(read().events, today, scope, start)), [due]);
+  assert.deepEqual(reviewOverdueBills(read().events, today, scope, start, [payment({ date: due })]), []);
+  assert.deepEqual(dates(read({ plans: [{ ...scheduled, anchor_date: first }] }).overdue), [first]);
+  assert.deepEqual(read({ plans: [{ ...scheduled, anchor_date: addBillDays(first, -1) }] }).overdue, []);
+  assert.deepEqual(read({ plans: [{ ...scheduled, account_id: 'unavailable' }] }).overdue, []);
+  assert.deepEqual(read({ ledger: [payment({ date: due })] }).overdue, []);
+  for (const status of ['paid', 'skipped']) {
+    assert.deepEqual(read({ overrides: [{ bill_id: scheduled.id, nominal_date: due, status, moved_date: null }] }).overdue, []);
+  }
+  const moved = { bill_id: scheduled.id, nominal_date: due, status: 'expected', moved_date: '2026-10-01' };
+  assert.deepEqual(dates(read({ overrides: [moved] }).overdue), [moved.moved_date]);
+  const canceled = read({ overrides: [moved], plans: [{ ...scheduled, cancellation_effective_date: '2026-10-15' }] });
+  assert.deepEqual(canceled.overdue, []);
+  assert.deepEqual(reviewOverdueBills(canceled.events, today, scope, start), []);
+});
+
 test('review leaves canceled, moved, handled and ambiguously matched schedules out', () => {
   const today = '2026-12-21';
   const date = '2026-12-15';

@@ -13,6 +13,7 @@ import {
   categoryTreeQuery,
   formatExactMoney,
   formatFullDate,
+  isManualAccountCurrency,
   manualActivityAccounts,
   isValidIsoDate,
   parseManualAccountAmount,
@@ -123,6 +124,12 @@ function accountHint(account: AccountRow | undefined) {
     .filter(Boolean).join(' · ');
 }
 
+function canReviewSavedBalance(account: AccountRow | undefined, viewerId: string | undefined): account is AccountRow {
+  return Boolean(account && account.owner_user_id === viewerId && account.is_manual && !account.plaid_item_id &&
+    !account.plaid_account_id && account.type !== 'real_estate' && Number.isSafeInteger(account.current_balance_cents) &&
+    isManualAccountCurrency(account.currency));
+}
+
 function NewTransaction() {
   const { client, queryViewer, session, sessionScope } = useAuth();
   const router = useRouter();
@@ -186,6 +193,9 @@ function NewTransaction() {
   const saving = useRef(false);
   const completedExit = useRef(false);
   const recordedHeading = useRef<Text>(null);
+  const fromBalanceTrigger = useRef<View>(null);
+  const toBalanceTrigger = useRef<View>(null);
+  const balanceReturn = useRef<{ id: string; trigger: RefObject<View | null>; departed: boolean } | null>(null);
   const accountTrigger = useRef<View>(null);
   const destinationTrigger = useRef<View>(null);
   const categoryTrigger = useRef<View>(null);
@@ -326,12 +336,16 @@ function NewTransaction() {
     completed.sessionScope === sessionScope && completed.viewerId === queryViewer && completed.viewerId === ownerId &&
     completed.input.householdId === householdId ? completed.input : undefined;
   const savedFrom = savedInput && eligible.find(({ id }) => id === savedInput.accountId);
-  const savedTo = savedInput?.destinationAccountId && eligible.find(({ id }) => id === savedInput.destinationAccountId);
+  const savedTo = savedInput?.destinationAccountId ? eligible.find(({ id }) => id === savedInput.destinationAccountId) : undefined;
   const recorded = savedFrom && (savedInput?.kind !== 'transfer' || savedTo) ? create.data?.transaction_id : undefined;
   const addReceipt = completed?.openReceipt;
+  const balanceActionsReady = Boolean(recorded && !checking && monitor.verifiedScope() && monitor.getSnapshot().revision === revision);
+  const latestBalanceAccounts = useRef<string[]>([]);
+  latestBalanceAccounts.current = balanceActionsReady
+    ? [savedFrom, savedTo].filter((account) => canReviewSavedBalance(account, completed?.viewerId)).map(({ id }) => id) : [];
 
   useEffect(() => {
-    if (!recorded || !completed || !focused || completedExit.current ||
+    if (!recorded || !completed || !focused || completedExit.current || balanceReturn.current ||
         !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision) return;
     if (addReceipt) {
       completedExit.current = true;
@@ -347,6 +361,20 @@ function NewTransaction() {
     }
   }, [activityReturn, addReceipt, completed, dismiss, focused, monitor, queryClient, recorded, revision, router, sessionScope]);
 
+  useEffect(() => {
+    const returningBalance = balanceReturn.current;
+    if (!returningBalance) return;
+    if (!focused) {
+      returningBalance.departed = true;
+      return;
+    }
+    if (!returningBalance.departed || checking) return;
+    balanceReturn.current = null;
+    const trigger = latestBalanceAccounts.current.includes(returningBalance.id) ? returningBalance.trigger.current : null;
+    const target = trigger ?? recordedHeading.current;
+    if (native && target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+  }, [checking, focused, native]);
+
   function closeSaved() {
     if (!focused || completedExit.current) return;
     completedExit.current = true;
@@ -357,6 +385,17 @@ function NewTransaction() {
     if (!recorded || !focused || completedExit.current || !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision) return;
     completedExit.current = true;
     replaceModal({ pathname: '/transaction/[id]', params: { id: recorded } });
+  }
+
+  function reviewBalanceAction(account: AccountRow | undefined, label: string, trigger: RefObject<View | null>) {
+    if (!canReviewSavedBalance(account, completed?.viewerId)) return null;
+    return <Button ref={trigger} label={label} variant="ghost" disabled={!balanceActionsReady}
+      accessibilityLabel={`Review balance for ${accountChoiceLabel(account, accountQualifiers)}`} onPress={(event) => {
+        if (!focused || completedExit.current || balanceReturn.current || !latestBalanceAccounts.current.includes(account.id) ||
+          !onlineManager.isOnline() || !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision) return;
+        balanceReturn.current = { id: account.id, trigger, departed: false };
+        openModal({ pathname: '/account/[id]', params: { id: account.id } }, event.currentTarget, () => recordedHeading.current);
+      }} />;
   }
 
   function changeKind(next: EntryKind) {
@@ -537,10 +576,18 @@ function NewTransaction() {
               ['Account', accountChoiceLabel(savedFrom, accountQualifiers)],
               ['Date', formatFullDate(savedInput.date)],
             ]}
-            note={savedTo ? 'No money moved. Update both balances in Accounts.'
-              : savedFrom.is_manual ? 'This entry leaves your balance unchanged. Update it in Accounts.'
+            note={savedTo ? 'No money moved in Mintea. The account balances stay as they were.'
+              : savedFrom.is_manual ? savedFrom.visibility === 'family' ? 'This entry leaves the shared balance unchanged.'
+                : 'This entry leaves your balance unchanged.'
                 : 'Your bank updates the balance. Check for a duplicate when this account syncs.'}
-          />
+          >
+            {canReviewSavedBalance(savedFrom, completed?.viewerId) || canReviewSavedBalance(savedTo, completed?.viewerId) ? (
+              <View className="flex-row flex-wrap gap-1">
+                {reviewBalanceAction(savedFrom, savedTo ? 'Review source balance' : 'Review balance', fromBalanceTrigger)}
+                {reviewBalanceAction(savedTo, 'Review destination balance', toBalanceTrigger)}
+              </View>
+            ) : null}
+          </SaveSummary>
         ) : null}
         <Button label="Done" onPress={closeSaved} />
         {recorded && !addReceipt ? (

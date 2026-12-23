@@ -333,6 +333,11 @@ export function ReportCashFlow({
   }, [evidenceByChart, evidenceId, onRevealEvidence, selected]);
   const shortfall = inflows.find(({ lane }) => lane.kind === 'deficit');
   const balance = shortfall ?? outflows.find(({ lane }) => lane.kind === 'surplus');
+  const chartContext = [
+    inflows.some(({ lane }) => lane.kind === 'expense-credit') ? 'Gross inflow includes expense credits.' : null,
+    outflows.some(({ lane }) => lane.kind === 'income-reversal') ? 'Gross outflow includes income reversals.' : null,
+    shortfall ? 'The shortfall band shows how much posted outflows exceeded inflows.' : null,
+  ].filter(Boolean).join(' ');
   const sideBySide = readableWidth >= 560;
   const totalsSideBySide = readableWidth >= 280;
   const totalClass = totalsSideBySide ? 'min-w-0 flex-1 gap-0.5'
@@ -362,6 +367,7 @@ export function ReportCashFlow({
                 <Money cents={flow.grossOutCents} currency={currency} size="lg" className="text-right" />
               </View>
             </View>
+            {chartContext ? <Text className="px-3.5 text-xs leading-5 text-ink-600 dark:text-ink-300">{chartContext}</Text> : null}
             <View onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
               <FlowGraphic inflows={inflows} outflows={outflows} volume={flow.volumeCents} width={width} fontScale={fontScale}
                 selected={selected} choose={(id) => choose(id, 'chart')} dark={isDark} />
@@ -408,11 +414,6 @@ export function ReportCashFlow({
             <LaneList heading="Posted outflows" lanes={outflows.filter(({ lane }) => lane.kind !== 'surplus')} side="out" currency={currency} selected={selected}
               choose={(id) => choose(id, 'list')} evidenceId={evidenceId} evidenceByChart={evidenceByChart} sideBySide={sideBySide} />
           </View>
-          {inflows.some(({ lane }) => lane.kind === 'expense-credit') || outflows.some(({ lane }) => lane.kind === 'income-reversal') ? (
-            <Text className="text-xs text-ink-600 dark:text-ink-300">
-              Expense credits count as money in. Income reversals count as money out.
-            </Text>
-          ) : null}
         </>
       )}
     </Card>

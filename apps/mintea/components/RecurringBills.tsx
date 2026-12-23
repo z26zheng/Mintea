@@ -1,5 +1,5 @@
 import { type Ref, type RefObject, useRef, useState } from 'react';
-import { Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { Pressable, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   canCompareBill,
@@ -22,6 +22,9 @@ import { billScheduleStatus, type BillHistoryStatus } from './billCalendarView';
 import { Button, Money } from './ui';
 
 export type BillCancellationFocus = { action: RefObject<View | null>; row: RefObject<View | null> };
+export type BillPaymentFocus = { opener: unknown; row: RefObject<View | null> };
+type BillPaymentStatus = 'expected' | 'paid' | 'skipped';
+type CalendarStatusChange = (event: BillEvent, status: BillPaymentStatus, target: BillPaymentFocus) => void;
 
 export type BillActions = {
   isSaving: boolean;
@@ -37,7 +40,7 @@ export type BillActions = {
   onUseAmount: (bill: VisibleBill, amountCents: number) => void;
   onMove: (event: BillEvent) => void;
   onMatch: (event: BillEvent, rejected: boolean) => void;
-  onStatus: (event: BillEvent, status: 'expected' | 'paid' | 'skipped') => void;
+  onStatus: (event: BillEvent, status: BillPaymentStatus) => void;
   onOpenTransaction: (id: string) => void;
 };
 
@@ -123,7 +126,7 @@ export function BillSummary({ totals, start, end, count, trackedCount, days, his
               {historyStatus === 'unavailable' ? <Button label="Try again" variant="secondary" className="mt-1 self-start" onPress={onRetry} /> : null}
             </>
           ) : count === 0 ? (
-            <Text className="text-xl font-semibold tracking-tight text-white">No payments due</Text>
+            <Text className="text-xl font-semibold tracking-tight text-white">No payments due in this window</Text>
           ) : (
             <>
               <BillTotals totals={totals} />
@@ -166,10 +169,12 @@ function BillDetails({
   onMove,
   onMatch,
   onStatus,
+  onCalendarStatus,
   onOpenTransaction,
   onDismiss,
   rowTrigger,
 }: { bill: VisibleBill; event?: BillEvent; priceReview?: SubscriptionPriceChange; onDismiss?: (event: BillEvent) => void;
+  onCalendarStatus?: CalendarStatusChange | undefined;
   rowTrigger: RefObject<View | null> } & BillActions) {
   const { colors } = useTheme();
   const change = bill.plan?.classification === 'subscription' ? null : bill.amountChange;
@@ -189,6 +194,11 @@ function BillDetails({
     { heading: '', payments: eventPayment ? [eventPayment, ...pastPayments] : pastPayments },
     { heading: 'Possible matches', payments: possiblePayments },
   ];
+  function changePayment(status: BillPaymentStatus, press: GestureResponderEvent) {
+    if (!event) return;
+    if (onCalendarStatus) onCalendarStatus(event, status, { opener: press.currentTarget, row: rowTrigger });
+    else onStatus(event, status);
+  }
 
   return (
     <View className="gap-3 border-t border-ink-100 bg-ink-50/70 px-4 pb-4 pt-3 dark:border-ink-800 dark:bg-ink-950/60">
@@ -255,18 +265,19 @@ function BillDetails({
       ) : null)}
 
       {tracked && event ? (
-        <View className="flex-row flex-wrap gap-2">
+        <View key={onCalendarStatus ? event.status : undefined} className="flex-row flex-wrap gap-2">
           {event.status === 'expected' ? (
             <>
-              <BillActionButton label="Mark paid" onPress={() => onStatus(event, 'paid')} disabled={isSaving} />
+              <BillActionButton label="Mark paid" onPress={(press) => changePayment('paid', press)} disabled={isSaving} />
               {statement ? null : <BillActionButton label="Move date" onPress={() => onMove(event)} disabled={isSaving} />}
-              <BillActionButton label="Skip this payment" onPress={() => onStatus(event, 'skipped')} disabled={isSaving} />
+              <BillActionButton label="Skip this payment" onPress={(press) => changePayment('skipped', press)} disabled={isSaving} />
               {event.override?.ignored_payment_ids.length ? (
                 <BillActionButton label="Recheck matches" onPress={() => onMatch(event, false)} disabled={isSaving} />
               ) : null}
             </>
           ) : event.status === 'paid' || event.status === 'skipped' ? (
-            <BillActionButton label={event.status === 'paid' ? 'Undo mark paid' : 'Undo skip'} onPress={() => onStatus(event, 'expected')} disabled={isSaving} />
+            <BillActionButton label={event.status === 'paid' ? 'Undo mark paid' : 'Undo skip'}
+              onPress={(press) => changePayment('expected', press)} disabled={isSaving} />
           ) : event.paymentId ? (
             <BillActionButton label="Not this payment" onPress={() => onMatch(event, true)} disabled={isSaving} />
           ) : null}
@@ -309,7 +320,7 @@ function BillDetails({
 }
 
 export function BillActionButton({ label, onPress, disabled = false, ref }: {
-  label: string; onPress: () => void; disabled?: boolean; ref?: Ref<View>;
+  label: string; onPress: (event: GestureResponderEvent) => void; disabled?: boolean; ref?: Ref<View>;
 }) {
   return (
     <Pressable
@@ -335,6 +346,7 @@ function BillRow({
   today,
   completeHistory = true,
   onDismiss,
+  onCalendarStatus,
   ...actions
 }: {
   bill: VisibleBill;
@@ -346,6 +358,7 @@ function BillRow({
   today?: IsoDate;
   completeHistory?: boolean;
   onDismiss?: (event: BillEvent) => void;
+  onCalendarStatus?: CalendarStatusChange | undefined;
 } & BillActions) {
   const { colors } = useTheme();
   const rowTrigger = useRef<View>(null);
@@ -424,22 +437,26 @@ function BillRow({
         {compact ? null : amountDetails}
         <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
       </Pressable>
-      {expanded ? <BillDetails bill={bill} event={event} priceReview={priceReview} onDismiss={onDismiss} rowTrigger={rowTrigger} {...actions} /> : null}
+      {expanded ? <BillDetails bill={bill} event={event} priceReview={priceReview} onDismiss={onDismiss}
+        onCalendarStatus={onCalendarStatus} rowTrigger={rowTrigger} {...actions} /> : null}
     </View>
   );
 }
 
-function billEventKey(event: BillEvent) {
+function billEventKey(event: BillEvent, calendar: boolean) {
+  // A tracked Calendar occurrence keeps its row if Undo finds a posted match.
+  if (calendar && event.bill.plan) return `${event.bill.plan.id}-${event.nominalDate}`;
   return `${event.bill.id}-${event.nominalDate}-${event.paymentId ?? ''}`;
 }
 
-export function BillEvents({ events, today, agenda = false, hideDateHeading = false, completeHistory = true, onDismiss, initialExpanded, ...actions }: {
+export function BillEvents({ events, today, agenda = false, hideDateHeading = false, completeHistory = true, onDismiss, initialExpanded, onCalendarStatus, ...actions }: {
   events: BillEvent[]; today: IsoDate; agenda?: boolean; hideDateHeading?: boolean; completeHistory?: boolean;
   onDismiss?: (event: BillEvent) => void;
   initialExpanded?: BillEvent | undefined;
+  onCalendarStatus?: CalendarStatusChange | undefined;
 } & BillActions) {
   const compact = useCompactBillRows();
-  const [expanded, setExpanded] = useState<string | null>(initialExpanded ? billEventKey(initialExpanded) : null);
+  const [expanded, setExpanded] = useState<string | null>(initialExpanded ? billEventKey(initialExpanded, Boolean(onCalendarStatus)) : null);
   const days = new Map<IsoDate, BillEvent[]>();
   for (const event of events) {
     const list = days.get(event.date) ?? [];
@@ -457,7 +474,7 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
             </Text>
           ) : null}
           {items.map((event, index) => {
-            const key = billEventKey(event);
+            const key = billEventKey(event, Boolean(onCalendarStatus));
             return (
               <View key={key} className={index ? 'border-t border-ink-100 dark:border-ink-800' : ''}>
                 <BillRow
@@ -470,6 +487,7 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
                   expanded={expanded === key}
                   onExpand={() => setExpanded(expanded === key ? null : key)}
                   onDismiss={onDismiss}
+                  onCalendarStatus={onCalendarStatus}
                   {...actions}
                 />
               </View>

@@ -7,6 +7,8 @@ import { LeafContours } from '../overview/MonthlyCards';
 import { SpendingTransactions } from '../SpendingTransactions';
 import { reportRangeLabel } from './ReportControls';
 import { REPORT_METRICS, reportMetricEntries, type ReportMetric } from './reportMetrics';
+import { SavingsRateDetails } from './SavingsRateDetails';
+import { displayableSavingsRate, formatSavingsRate, savingsRateNeedsContext } from './savingsRatePresentation';
 import { spendingDisplay } from './spendingDisplay';
 
 export type ReportComparisonStatus = 'loading' | 'ready' | 'partial' | 'offline' | 'failed' | 'none';
@@ -76,10 +78,14 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
     { label: 'Previous period', range: previousRange, summary: previous },
   ] : [];
   const status = comparisonStatusText[comparisonStatus];
-  const savings = current.savingsRate === null ? null : percentage.format(current.savingsRate);
-  const rateCaption = savings ? `Savings rate ${savings}`
-    : Number.isSafeInteger(current.incomeCents) && Number.isSafeInteger(current.netCents)
+  const rate = displayableSavingsRate(current);
+  const savings = rate === null ? null : formatSavingsRate(rate);
+  const expenseCredit = rate !== null && rate > 1 && current.spendingCents < 0;
+  const rateCaption = savings ? `Savings rate ${savings}${expenseCredit ? ' including net expense credits' : ''}`
+    : Number.isSafeInteger(current.incomeCents) && current.incomeCents <= 0 && Number.isSafeInteger(current.netCents)
       ? 'Savings rate requires positive net income' : 'Exact savings rate unavailable';
+  const explainRate = !savingsInReview && savingsRateNeedsContext(current);
+  const showRate = !savingsInReview && !explainRate;
   const netAvailable = Number.isSafeInteger(current.netCents);
   const netMeaning = !netAvailable ? 'Exact amount unavailable'
     : current.netCents < 0 ? 'Net outflow' : current.netCents > 0 ? 'Net inflow' : 'Inflow and outflow balance';
@@ -95,7 +101,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
       <View className={wide ? 'flex-row' : ''} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: selected === 'netCents' }}
           aria-expanded={selected === 'netCents'} aria-controls={selected === 'netCents' ? evidenceId : undefined}
-          accessibilityLabel={`Net cash flow ${netValue}, ${netMeaning}${wide || savingsInReview ? '' : `, ${rateCaption}`}, view ${entryCount}`}
+          accessibilityLabel={`Net cash flow ${netValue}, ${netMeaning}${wide || !showRate ? '' : `, ${rateCaption}`}, view ${entryCount}`}
           onPress={() => toggle('netCents')}
           className={`min-w-0 justify-center gap-2 overflow-hidden px-4 py-4 sm:px-6 sm:py-5 ${netTone} ${focusRing} ${wide ? 'w-[36%]' : ''}`}>
           {netAvailable && current.netCents > 0 ? <LeafContours /> : null}
@@ -111,7 +117,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
           </Text>
           <View className="flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <Text className="text-xs font-medium text-white/90">{netMeaning}</Text>
-            {!wide && !savingsInReview ? <Text className="text-xs font-medium tabular-nums text-white/90">{rateCaption}</Text> : null}
+            {!wide && showRate ? <Text className="text-xs font-medium tabular-nums text-white/90">{rateCaption}</Text> : null}
           </View>
         </Pressable>
         {/* In a vertical scroll view a flexing column can collapse to the
@@ -137,15 +143,16 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
               </Pressable>
             );
           })}
-          {wide && !savingsInReview ? (
+          {wide && showRate ? (
             <View className="min-w-0 flex-1 justify-center gap-1 px-3 py-3 sm:px-4">
               <Text className={metricLabel}>Savings rate</Text>
               <Text className={metricValue}>{savings ?? '—'}</Text>
-              <Text className={metricLabel}>{savings ? 'of net income' : rateCaption}</Text>
+              <Text className={metricLabel}>{expenseCredit ? 'Includes net expense credits' : savings ? 'of net income' : rateCaption}</Text>
             </View>
           ) : null}
         </View>
       </View>
+      {explainRate ? <SavingsRateDetails period={current} range={currentRange} currency={currency} /> : null}
       {incomeReview}
       {selected ? (
         <View nativeID={evidenceId} className="border-t border-ink-100 dark:border-ink-800">

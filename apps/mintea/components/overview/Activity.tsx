@@ -1,14 +1,17 @@
-import type { ReactNode, Ref } from 'react';
-import { Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { useState, type ReactNode, type Ref } from 'react';
+import { Pressable, Text, useWindowDimensions, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { addBillDays, formatFullDate, formatMoney, formatShortDate, formatTransactionDate, recurringTotals } from '@mintea/core';
 import { ActivityGlyph } from '../ActivityGlyph';
 import { Card, Money } from '../ui';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
-export function SectionTop({ title, action, onPress, heading }: { title: string; action: string; onPress?: (event: GestureResponderEvent) => void; heading?: Ref<Text> }) {
+export function SectionTop({ title, action, onPress, heading, onLayout }: {
+  title: string; action: string; onPress?: (event: GestureResponderEvent) => void;
+  heading?: Ref<Text>; onLayout?: (event: LayoutChangeEvent) => void;
+}) {
   return (
-    <View className="flex-row flex-wrap items-center justify-between gap-1 px-5 pb-1 pt-3 sm:px-6">
+    <View onLayout={onLayout} className="flex-row flex-wrap items-center justify-between gap-1 px-5 pb-1 pt-3 sm:px-6">
       <Text ref={heading} tabIndex={heading ? -1 : undefined} accessibilityRole="header" aria-level={2} className="min-w-[120px] flex-1 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>
       {onPress ? <Pressable onPress={onPress} accessibilityLabel={`${action}, ${title}`} accessibilityRole="button"
         className={`min-h-11 min-w-11 items-center justify-center rounded-lg px-1 ${focus}`}>
@@ -29,10 +32,12 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
   children?: ReactNode; fallback?: ReactNode;
 }) {
   const { width, fontScale } = useWindowDimensions();
-  const compact = width / Math.max(1, fontScale) < 370;
+  const [cardWidth, setCardWidth] = useState(0);
+  const compact = (cardWidth || width) / Math.max(1, fontScale) < 370;
   return (
     <Card className="overflow-hidden pb-2">
-      <SectionTop title="Recent activity" action="See all" onPress={onAll} heading={heading} />
+      <SectionTop title="Recent activity" action="See all" onPress={onAll} heading={heading}
+        onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)} />
       {children}
       {fallback ?? rows.map((entry, index) => (
         <Pressable key={entry.id} onPress={(event) => onRow(entry.id, event.currentTarget)}

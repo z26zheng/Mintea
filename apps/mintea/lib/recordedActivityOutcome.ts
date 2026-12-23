@@ -1,13 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 
-type ActivityScope = { viewerId: string; householdId: string; revision: number; sessionScope: object };
+export type ActivityScope = { viewerId: string; householdId: string; revision: number; sessionScope: object };
 type RecordedEntry = { id: string; accountId: string; isTransfer: boolean };
 export type RecordedActivityOutcome = ActivityScope & { entry?: RecordedEntry };
 
 // The route carries only the token. The originating list and composer share its in-memory cache entry.
 export const recordedActivityKey = (token: string | null) => ['recorded-activity-outcome', token] as const;
 
-export function sameActivityScope(outcome: RecordedActivityOutcome, scope: ActivityScope) {
+export function sameActivityScope(outcome: ActivityScope, scope: ActivityScope) {
   return outcome.viewerId === scope.viewerId && outcome.householdId === scope.householdId &&
     outcome.revision === scope.revision && outcome.sessionScope === scope.sessionScope;
 }

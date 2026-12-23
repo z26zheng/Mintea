@@ -4,16 +4,18 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Path } from 'react-native-svg';
 import {
   formatMoney,
+  formatShortDate,
   type budgetHeadline,
   type BudgetProgress,
+  type DateRange,
   type PeriodSummary,
 } from '@mintea/core';
 import { useTheme } from '../../lib/theme';
 import { cashFlowBars } from '../../lib/overview';
 import { spendingDisplay } from '../reports/spendingDisplay';
+import { SavingsRateDetails } from '../reports/SavingsRateDetails';
+import { displayableSavingsRate, formatSavingsRate, savingsRateNeedsContext } from '../reports/savingsRatePresentation';
 import { Card, Money } from '../ui';
-
-const savingsPercent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2 });
 
 /** Fine arcs echo the leaf on the welcome page. They carry no data. */
 export function LeafContours() {
@@ -89,8 +91,9 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
   );
 }
 
-export function CashSnapshot({ month, report, currency, onPress, variant = 'preview', savingsInReview = false, incomeReview, navigationHint = 'Opens this month in Reports' }: {
+export function CashSnapshot({ month, report, range, currency, onPress, variant = 'preview', savingsInReview = false, incomeReview, navigationHint = 'Opens this month in Reports' }: {
   month: string; report: PeriodSummary; currency: string; onPress?: (event: GestureResponderEvent) => void; variant?: 'overview' | 'preview'; navigationHint?: string;
+  range?: DateRange;
   savingsInReview?: boolean;
   incomeReview?: ReactNode;
 }) {
@@ -99,8 +102,9 @@ export function CashSnapshot({ month, report, currency, onPress, variant = 'prev
   const action = onPress ? { onPress, accessibilityRole: 'button' as const, accessibilityHint: navigationHint } : {};
   const overview = variant === 'overview';
   const validNet = Number.isSafeInteger(report.netCents);
-  const savings = !savingsInReview && validNet && Number.isSafeInteger(report.incomeCents) && report.incomeCents > 0 &&
-    report.savingsRate !== null && Number.isFinite(report.savingsRate) ? savingsPercent.format(report.savingsRate) : null;
+  const explainRate = overview && !savingsInReview && savingsRateNeedsContext(report);
+  const rate = savingsInReview || explainRate ? null : displayableSavingsRate(report);
+  const savings = rate === null ? null : formatSavingsRate(rate);
   const net = overview ? (
     <View className="gap-1">
       {validNet ? (
@@ -111,7 +115,7 @@ export function CashSnapshot({ month, report, currency, onPress, variant = 'prev
         </Text>
       ) : <Money cents={report.netCents} currency={currency} />}
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-        Net from posted income and spending
+        {range ? `Posted net cash flow through ${formatShortDate(range.end)}` : 'Net from posted income and spending'}
       </Text>
     </View>
   ) : (
@@ -137,7 +141,7 @@ export function CashSnapshot({ month, report, currency, onPress, variant = 'prev
                 <View key={kind} className="gap-1.5">
                   <View className="flex-row flex-wrap items-center justify-between gap-1">
                     <Text className="max-w-full text-sm text-ink-600 dark:text-ink-400">
-                      {kind === 'spending' && amount < 0 ? 'Net credit' : label}
+                      {amount < 0 ? label : overview ? `Net ${label.toLowerCase()}` : label}
                     </Text>
                     {kind === 'spending' && amount < 0 && Number.isSafeInteger(amount) ? (
                       <Text className="max-w-full text-sm font-semibold tabular-nums text-sky-700 dark:text-sky-300 web:[overflow-wrap:anywhere]">
@@ -147,7 +151,7 @@ export function CashSnapshot({ month, report, currency, onPress, variant = 'prev
                   </View>
                   {width === null ? null : (
                     <View aria-hidden className="h-[7px] overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
-                      <View className={`h-full rounded-full ${kind === 'income' ? 'bg-mint-600 dark:bg-mint-400'
+                      <View className={`h-full rounded-full ${kind === 'income' ? (amount < 0 ? 'bg-negative dark:bg-red-400' : 'bg-mint-600 dark:bg-mint-400')
                         : amount < 0 ? 'bg-sky-600 dark:bg-sky-300' : 'bg-[#7A89DE] dark:bg-[#9BAAF9]'}`}
                         style={{ width: `${width}%` }} />
                     </View>
@@ -171,6 +175,7 @@ export function CashSnapshot({ month, report, currency, onPress, variant = 'prev
           </View>
         ) : <Text className="py-5 text-sm leading-5 text-ink-500 dark:text-ink-400">No posted income or spending yet. Pending charges and transfers stay out of these totals.</Text>}
       </Surface>
+      {report.countedTransactions > 0 && explainRate ? <SavingsRateDetails period={report} range={range} currency={currency} /> : null}
       {incomeReview}
     </Card>
   );

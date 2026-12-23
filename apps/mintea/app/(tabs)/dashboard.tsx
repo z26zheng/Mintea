@@ -314,9 +314,6 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const emptyActivity = overviewEmptyActivity({ page, accounts: entryAccounts.eligible, viewer: profile.id,
     verified: verified && activityVisible && !activityFailed && recent.isSuccess && !recent.isFetching && categories.isSuccess });
   const firstTransaction = !!emptyActivity?.firstManualCurrency && isManualAccountCurrency(emptyActivity.firstManualCurrency);
-  const compactCards: OverviewCard[] = [];
-  if (emptyActivity) compactCards.push('activity');
-  if (!periodError && monthly?.spending.every(({ amountCents }) => amountCents === 0)) compactCards.push('spending');
   const periodFallback = unavailable || period.isPaused ? (
     <Card><ErrorNotice message="Reconnect to check this month’s activity." onRetry={() => {
       retry();
@@ -369,7 +366,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
             scope={{ ...details, viewerId: profile.id, householdId: household }} accounts={accounts} labels={labels}
             chartVersion={chart.dataUpdatedAt} refresh={() => { retry(); void chart.refetch(); }} />
         ) : undefined}
-        display={trendDisplay} onDisplay={setTrendDisplay} historyScope={historyScope} fill />
+        display={trendDisplay} onDisplay={setTrendDisplay} historyScope={historyScope} />
     ),
     budget: periodFallback ?? (budgetQueries.some(unavailableRead) ? (
       <Card><ErrorNotice message={budgetQueries.some((query) => query.isPaused) ? 'Reconnect to check your budget.' : 'Your budget couldn’t load.'} onRetry={() => budgetQueries.forEach((query) => { void query.refetch(); })} /></Card>
@@ -383,11 +380,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         <Button label="Review limits" variant="secondary" onPress={budget} />
       </Card>
     )),
-    cash: periodFallback ?? (monthly && <CashSnapshot variant="overview" report={monthly.report} month={monthName} currency={currency} onPress={reports}
+    cash: periodFallback ?? (monthly && <CashSnapshot key={JSON.stringify([monthlyAccountKey, currency, month, today])}
+      variant="overview" report={monthly.report} month={monthName} range={{ start: month, end: today }} currency={currency} onPress={reports}
       savingsInReview={details && savingsRateNeedsReview(monthly.report, monthly.inflows)}
       incomeReview={details ? (
-        <UncategorizedIncomeReview key={JSON.stringify([monthlyAccountKey, currency, month, today])}
-          evidence={monthly.inflows} currency={currency} range={{ start: month, end: today }} period={monthly.report}
+        <UncategorizedIncomeReview evidence={monthly.inflows} currency={currency} range={{ start: month, end: today }} period={monthly.report}
           className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-6" />
       ) : null} />),
     activity: (
@@ -407,7 +404,16 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
             {emptyActivity.canImport ? <Button ref={importTrigger} variant="secondary" label="Import transactions from CSV" className="self-start"
               onPress={() => open('/import', importTrigger.current, () => importTrigger.current ?? addAction.current)} /> : null}
           </View>
-        ) : recent.isPending || categories.isPending || rows.length === 0 ? <BusyPanel /> : null} />
+        ) : recent.isPending || categories.isPending || rows.length === 0 ? (
+          <View className="gap-2 px-5 pb-3 pt-1 sm:px-6">
+            <Text role="status" aria-live="polite" accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+              Checking recent activity…
+            </Text>
+            <View aria-hidden className="min-h-11 justify-center">
+              <Skeleton className="h-3 w-32 max-w-full" />
+            </View>
+          </View>
+        ) : null} />
     ),
     bills: (
       <ComingUp entries={bills} today={recurring.data?.today ?? today}
@@ -538,10 +544,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </Text>
                 <Button label="Edit overview" onPress={prefs.edit} />
               </Card>
-            ) : overviewRows(overviewCardsForActivity(visible, periodError), true, compactCards).map((row) => {
-              const { horizontal, pairSummaries, monthlyStack } = overviewRowLayout(row, layoutWidth);
+            ) : overviewRows(overviewCardsForActivity(visible, periodError), true).map((row) => {
+              const { horizontal, pairSummaries } = overviewRowLayout(row, layoutWidth);
               return (
-                <View key={row.first[0]} className={`gap-3 sm:gap-5 ${horizontal ? `flex-row ${monthlyStack ? 'items-stretch' : 'items-start'}` : ''}`}>
+                <View key={row.first[0]} className={`gap-3 sm:gap-5 ${horizontal ? 'flex-row items-start' : ''}`}>
                   {(['first', 'second'] as const).map((side) => {
                     const column = row[side];
                     if (!column.length) return null;
@@ -549,7 +555,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                     return (
                       <View key={side} className={`min-w-0 gap-3 sm:gap-5 ${horizontal ? (row.weight === side ? 'flex-[1.65]' : 'flex-1') : pairs ? 'flex-row' : ''}`}>
                         {column.map((id) => (
-                          <View key={id} className={`min-w-0 ${pairs ? 'flex-1' : monthlyStack ? 'grow' : ''}`}>{cards[id]}</View>
+                          <View key={id} className={`min-w-0 ${pairs ? 'flex-1' : ''}`}>{cards[id]}</View>
                         ))}
                       </View>
                     );

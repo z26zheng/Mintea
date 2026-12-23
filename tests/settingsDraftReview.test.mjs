@@ -228,8 +228,8 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
     react: { Fragment, useState, useEffect: empty, useId: () => 'results', useCallback: (fn) => fn, useRef: (current) => ({ current }) },
     'react-native': {
       Platform: { OS: 'web' }, useWindowDimensions: () => dimensions,
-      Text: pass, ScrollView: pass, View: pass,
-      TextInput: (props) => { fields.set(props.accessibilityLabel, props); return null; },
+      Text: pass, ScrollView: ({ children }) => createElement('section', null, children), View: pass,
+      TextInput: (props) => { fields.set(props.accessibilityLabel, props); return props.accessibilityLabel; },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
     },
     'expo-router': {
@@ -248,7 +248,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
     '../../components/settings/settingsDrafts': drafts,
     '../../components/settings/ProfileSettings': { ProfileSettings: (props) => { panels.profile = props; return null; } },
     '../../components/settings/BankSettings': { BankSettings: (props) => { panels.banks = props; return null; } },
-    '../../components/settings/AccessSettings': { AccessSettings: (props) => { panels.access = props; return null; } },
+    '../../components/settings/AccessSettings': { AccessSettings: (props) => { panels.access = props; return 'Account controls'; } },
     '../../components/settings/SettingsLinks': { SettingsRow: (props) => { results.set(props.label, props); return props.detail; } },
   };
   const { default: Settings } = load('../apps/mintea/app/(tabs)/settings.tsx', (id) => modules[id] ?? require(id));
@@ -275,6 +275,21 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   Object.assign(dimensions, { width: 667, height: 375 });
   render();
   panels.access.revealSession(decision);
+  for (const [width, height, fontScale] of [[640, 260, 1], [667, 375, 1], [320, 530, 2], [1280, 260, 1]]) {
+    Object.assign(dimensions, { width, height, fontScale });
+    const page = render();
+    assert.match(page, /<section>SettingsSearch settings.*Account controls<\/section>/, `${width} × ${height} at ${fontScale}`);
+    assert.equal(page.match(/<section>/g).length, 1);
+    fields.get('Search settings').onChangeText('logout');
+    const search = render();
+    assert.match(search, /<section>SettingsSearch settings/);
+    assert.equal(search.match(/<section>/g).length, 1);
+    fields.get('Search settings').onChangeText('');
+  }
+  Object.assign(dimensions, { width: 390, height: 844, fontScale: 1 });
+  assert.match(render(), /SettingsSearch settings.*<section>.*Account controls<\/section>/);
+  Object.assign(dimensions, { width: 667, height: 375, fontScale: 1 });
+  render();
   assert.deepEqual(scrolls, Array(2).fill({ block: 'nearest', inline: 'nearest' }));
   buttons.get('Profile').onPress();
   render();

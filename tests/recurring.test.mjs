@@ -15,6 +15,8 @@ import {
   detectOverdueEstimates,
   detectRecurringBills,
   isCalendarBillCadence,
+  matchesMovedBillDate,
+  movedBillDatesOutsideCalendar,
   recurringOccurrences,
   recurringTotals,
   upcomingBillWindow,
@@ -150,6 +152,27 @@ test('a one-time bill stays available for correction after its due date leaves t
   }
 });
 
+test('Manage can review dates omitted by Calendar without offering canceled or rescheduled obligations', () => {
+  const today = '2027-01-01';
+  const plan = { id: 'phone', name: 'Phone', account_id: null, currency: 'USD', cadence: 'monthly', amount_cents: 3200,
+    anchor_date: '2027-01-23', state: 'tracked', evidence_ids: [], user_id: 'reader', household_id: 'home' };
+  const cancellation = { ...plan, id: 'ending', classification: 'subscription', cancellation_effective_date: '2027-07-01' };
+  const statement = { ...plan, id: 'statement', cadence: 'once', card_account_id: 'credit', account_id: 'checking' };
+  const moved = { bill_id: plan.id, nominal_date: plan.anchor_date, moved_date: '2028-07-20',
+    ignored_payment_ids: ['ignored'], status: 'expected', updated_at: 'move-revision' };
+  const overrides = [moved, { ...moved, nominal_date: '2027-02-23', moved_date: '2027-04-07' },
+    { ...moved, nominal_date: '2027-06-15' }, { ...moved, bill_id: cancellation.id },
+    { ...moved, bill_id: statement.id }, { ...moved, bill_id: 'unknown' }];
+  const workspace = buildRecurringWorkspace({ plans: [plan, cancellation, statement], overrides,
+    ledger: [], accounts: REFERENCE.accounts, detected: [], today });
+  assert.equal(workspace.events.some(({ bill, nominalDate }) => bill.id === plan.id && nominalDate === moved.nominal_date), false);
+  assert.deepEqual(movedBillDatesOutsideCalendar(workspace.tracked, overrides, today), [{ plan, occurrence: moved }]);
+  const earlier = { ...moved, status: 'skipped', moved_date: '2025-08-20' };
+  assert.deepEqual(movedBillDatesOutsideCalendar(workspace.tracked, [earlier], today), [{ plan, occurrence: earlier }]);
+  assert.deepEqual(movedBillDatesOutsideCalendar([{ plan: cancellation }], [{ ...moved, bill_id: cancellation.id,
+    nominal_date: '2027-07-23', moved_date: earlier.moved_date }], today), []);
+});
+
 test('a reviewed estimate keeps the account and all dated charges even if the oldest payment ID stays the same', () => {
   const [recording] = detect(series(['2026-10-31', '2026-11-30', '2026-12-31']), '2027-01-01');
   const reviewed = { ...recording, plan: null };
@@ -165,7 +188,7 @@ test('a reviewed estimate keeps the account and all dated charges even if the ol
   ]) assert.equal(estimateReview.sameBillEstimate(reviewed, { ...reviewed, ...patch }), false, JSON.stringify(patch));
 });
 
-test('tracking a subscription checks current scope and payments before every save and never writes a changed source', async () => {
+test('tracking a subscription checks current scope and payments before every save and never writes a changed source', async (context) => {
   const today = '2027-01-01';
   const profile = { id: 'reader', household_id: 'family', timezone: 'America/Los_Angeles' };
   const detected = detect(series(['2026-10-31', '2026-11-30', '2026-12-31']), today);
@@ -176,7 +199,10 @@ test('tracking a subscription checks current scope and payments before every sav
   let currentHistory = initial;
   let currentDay = today;
   let plans = [];
+  let overrides = [];
+  let afterTrackingRead;
   const saved = [];
+  const restored = [];
   const refreshed = [];
   const calendarReads = [];
   const source = new URL('../apps/mintea/lib/recurringBills.ts', import.meta.url);
@@ -201,11 +227,15 @@ test('tracking a subscription checks current scope and payments before every sav
     '@mintea/core': {
       profileQuery: () => ({ queryKey: ['profile'] }), queryKeys: { notifications: ['notifications'] },
       recurringBillsQuery: (_, scope) => ({ initial, queryKey: ['history', scope.today] }),
-      billPlansQuery: () => ({ initial: { plans: [], overrides: [] }, queryKey: ['tracking'] }),
-      isCalendarBillCadence, buildRecurringWorkspace,
+      billPlansQuery: () => ({ initial: { plans, overrides }, queryKey: ['tracking'] }),
+      isCalendarBillCadence, buildRecurringWorkspace, matchesMovedBillDate, movedBillDatesOutsideCalendar,
+      isActiveBillAccount: recurring.isActiveBillAccount,
       fetchProfile: async () => currentProfile, toIsoDateInTimeZone: () => currentDay,
-      fetchRecurringHistory: async () => currentHistory, fetchBillTracking: async () => ({ plans, overrides: [] }),
+      fetchRecurringHistory: async () => currentHistory,
+      fetchAccounts: async () => currentHistory.accounts.map((account) => ({ ...account, household_id: profile.household_id })),
+      fetchBillTracking: async () => { afterTrackingRead?.(); return { plans, overrides }; },
       saveBillPlan: (_client, scope, input) => saved.push([scope, input]),
+      saveBillOccurrence: (_client, ...input) => restored.push(input),
     },
     './useReportingDate': { useReportingDate: (timezone) => timezone === 'UTC' ? '2027-01-02' : today },
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
@@ -282,6 +312,42 @@ test('tracking a subscription checks current scope and payments before every sav
   currentHistory = { ...lateHistory, overdueEstimates: [], bills: [] };
   await assert.rejects(change({ change: 'save', input: hide, estimate: overdue }), /changed/);
   assert.equal(saved.length, 3);
+
+  await context.test('restoring a moved date verifies scope and revisions while preserving payment marks', async () => {
+    const plan = { id: 'phone', name: 'Phone', account_id: 'checking', currency: 'USD', cadence: 'monthly',
+      amount_cents: 3200, anchor_date: '2027-01-23', state: 'tracked', evidence_ids: [],
+      user_id: profile.id, household_id: profile.household_id, updated_at: 'plan-revision' };
+    const occurrence = { bill_id: plan.id, nominal_date: plan.anchor_date, moved_date: '2028-07-20', status: 'paid',
+      ignored_payment_ids: ['ignored'], updated_at: 'occurrence-revision' };
+    overrides = [occurrence];
+    plans = [plan];
+    currentHistory = initial;
+    const { data: { movedDates }, change: restore } = hooks.useRecurringBills();
+    assert.deepEqual(movedDates, [{ plan, occurrence }]);
+    const action = { change: 'restore-moved-date', reviewed: movedDates[0] };
+
+    for (const replacement of [{ ...plan, updated_at: 'changed' }, { ...plan, state: 'hidden' },
+      { ...plan, cancellation_effective_date: '2027-02-01' }]) {
+      plans = [replacement];
+      await assert.rejects(restore(action), /changed/);
+    }
+    plans = [plan];
+    overrides = [{ ...occurrence, updated_at: 'changed' }];
+    await assert.rejects(restore(action), /changed/);
+    overrides = [occurrence];
+    currentHistory = { ...initial, accounts: [] };
+    await assert.rejects(restore(action), /changed/);
+    currentHistory = initial;
+    afterTrackingRead = () => { currentProfile = { ...profile, household_id: 'other' }; };
+    await assert.rejects(restore(action), /changed/);
+    assert.deepEqual(restored, []);
+    afterTrackingRead = undefined;
+    currentProfile = profile;
+    currentHistory = { ...initial, truncated: true };
+    await restore(action);
+    assert.deepEqual(restored, [[{ bill_id: plan.id, nominal_date: plan.anchor_date, moved_date: null, status: 'paid',
+      ignored_payment_ids: ['ignored'] }, occurrence.updated_at, plan.updated_at]]);
+  });
 });
 
 test('Bills rechecks a revealed tab and ignores work from previous focuses, households and days', async () => {
@@ -329,7 +395,7 @@ test('Bills rechecks a revealed tab and ignores work from previous focuses, hous
     },
     '@mintea/core': {
       profileQuery: () => ({ queryKey: ['profile'] }), recurringBillsQuery: () => ({ queryKey: ['history'] }),
-      billPlansQuery: () => ({ queryKey: ['tracking'] }), buildRecurringWorkspace,
+      billPlansQuery: () => ({ queryKey: ['tracking'] }), buildRecurringWorkspace, movedBillDatesOutsideCalendar,
     },
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
     './useReportingDate': { useReportingDate: () => today, reportingProfileRefresh: () => ({}) },
@@ -737,13 +803,15 @@ test('bill review and calendar reads reject a payment moved across account batch
   }
 });
 
-test('Bills marks same-currency expense credits and keeps uncategorized deposits available for review', async () => {
+test('Bills excludes transfer credits and distinguishes same-currency refunds from uncategorized deposits', async () => {
   const account = { id: 'checking', name: 'Checking', household_id: 'home', currency: 'CAD', type: 'depository', is_asset: true };
   const scope = { householdId: 'home', today: '2026-12-22', timezone: 'UTC' };
   const row = transaction(scope.today, { merchant_id: null, amount_cents: 100_000, currency: 'cAd' });
   const fixture = recurringPages([[
     { ...row, id: 'unsupported-currency', currency: 'J1' },
     { ...row, id: 'uncategorized', category_id: 'unknown', is_pending: true },
+    { ...row, id: 'transfer-posted', category_id: 'card-payment' },
+    { ...row, id: 'transfer-pending', category_id: 'card-payment', is_pending: true },
     { ...row, id: 'split-credit', has_splits: true },
     { ...row, id: 'refund', category_id: 'tv' },
     { ...row, id: 'other-currency', currency: 'EUR' },

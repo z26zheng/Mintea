@@ -15,7 +15,7 @@ import {
   type GestureResponderEvent,
   type View as NativeView,
 } from 'react-native';
-import { useLocalSearchParams, useNavigation } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -64,6 +64,7 @@ import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useRouteModal } from '../../lib/routeModal';
 import { recordedActivityKey, sameActivityScope, type RecordedActivityOutcome } from '../../lib/recordedActivityOutcome';
+import { editedActivityKey, isManualActivityEditTarget, type EditedActivityOutcome } from '../../lib/editedActivityOutcome';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { inlineEscape } from '../../lib/useInlineFocus';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
@@ -241,6 +242,7 @@ export default function TransactionsRoute() {
 function Transactions() {
   const { client, session, sessionScope } = useAuth();
   const access = useAccountAccess();
+  const focused = useIsFocused();
   const navigation = useNavigation<{ setParams(next: Partial<LinkedFilters>): void }>();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
@@ -435,10 +437,14 @@ function Transactions() {
   });
   // An open composer leaves the last confirmation in place until it saves.
   const recordingOutcome = pendingRecording?.entry ? pendingRecording : previousConfirmation;
-  const recordingScope = session && householdId
+  const activityScope = session && householdId
     ? { viewerId: session.user.id, householdId, revision: access?.revision ?? 0, sessionScope } : null;
-  const recordedEntry = recordingOutcome?.entry && recordingScope && sameActivityScope(recordingOutcome, recordingScope) &&
+  const recordedEntry = recordingOutcome?.entry && activityScope && sameActivityScope(recordingOutcome, activityScope) &&
     entryAccounts?.eligible.some(({ id }) => id === recordingOutcome.entry?.accountId) ? recordingOutcome.entry : null;
+  const [editToken, setEditToken] = useState<string | null>(null);
+  const [previousEdit, setPreviousEdit] = useState<EditedActivityOutcome | null>(null);
+  const { data: pendingEdit } = useQuery<EditedActivityOutcome>({ queryKey: editedActivityKey(editToken), queryFn: skipToken });
+  const editOutcome = pendingEdit?.result ? pendingEdit : previousEdit;
   const exactAmount = exactAmountFromSearch(searchInput);
 
   function activityAccessIsCurrent() {
@@ -468,7 +474,7 @@ function Transactions() {
       openModal(action === 'import' ? '/import' : { pathname: '/account/new', params: { recordActivity: '1' } }, opener, fallback);
       return;
     }
-    if (!recordingScope) return;
+    if (!activityScope) return;
     const pendingKey = recordedActivityKey(pendingRecordingToken);
     if (pendingRecordingToken && queryClient.getQueryData<RecordedActivityOutcome>(pendingKey)?.entry) {
       if (confirmationToken) queryClient.removeQueries({ queryKey: recordedActivityKey(confirmationToken), exact: true });
@@ -477,7 +483,7 @@ function Transactions() {
       queryClient.removeQueries({ queryKey: pendingKey, exact: true });
     }
     const activityReturn = globalThis.crypto?.randomUUID?.() ?? `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    queryClient.setQueryData<RecordedActivityOutcome>(recordedActivityKey(activityReturn), recordingScope);
+    queryClient.setQueryData<RecordedActivityOutcome>(recordedActivityKey(activityReturn), activityScope);
     setPendingRecordingToken(activityReturn);
     openModal({ pathname: '/transaction/new', params: { activityReturn, ...(filteredAccountId ? { accountId: filteredAccountId } : {}) } },
       opener, fallback);
@@ -488,6 +494,8 @@ function Transactions() {
   const viewerId = session?.user.id;
   const activityAccounts = useMemo(() => accountRows && viewerId && householdId
     ? activityAccountCatalog(accountRows, { viewerId, householdId }) : null, [accountRows, viewerId, householdId]);
+  const editedEntry = focused && editOutcome && activityScope && sameActivityScope(editOutcome, activityScope) &&
+    activityAccounts?.accounts.some(({ id }) => id === editOutcome.accountId) ? editOutcome : null;
 
   const activeUndo = undo?.workspace === workspace ? undo : null;
   useEffect(() => {
@@ -981,6 +989,28 @@ function Transactions() {
     (page.isFetching && !page.isFetchingNextPage));
   const keepSummarySpace = updatingLedger && (searchPending || hasResultContext) && summaryHeight > 0;
 
+  function beginActivityEdit(id: string, accountId: string) {
+    if (!activityScope) return;
+    const previous = queryClient.getQueryData<EditedActivityOutcome>(editedActivityKey(editToken));
+    if (previous?.result && sameActivityScope(previous, activityScope)) setPreviousEdit(previous);
+    if (editToken) queryClient.removeQueries({ queryKey: editedActivityKey(editToken), exact: true });
+    const token = globalThis.crypto?.randomUUID?.() ?? `edit-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    queryClient.setQueryData<EditedActivityOutcome>(editedActivityKey(token), { ...activityScope, id, accountId });
+    setEditToken(token);
+    return token;
+  }
+
+  function openTransaction(item: TransactionPage['transactions'][number], opener: unknown) {
+    // Text changes can arrive before the ledger renders its pending state.
+    if (latestSearchInput.current.trim() !== search || !activityAccessIsCurrent()) return;
+    const id = inReviewQueue || (scopeHidden && !item.is_hidden) ? item.parent_id ?? item.id : item.id;
+    const activityEdit = hasResultContext && id === item.id && item.household_id === activityScope?.householdId &&
+      activityAccounts?.accounts.some((account) => account.id === item.account_id) && isManualActivityEditTarget(item)
+      ? beginActivityEdit(id, item.account_id) : undefined;
+    openModal({ pathname: '/transaction/[id]', params: { id, ...(activityEdit ? { activityEdit } : {}) } }, opener,
+      () => (search ? searchField.current : null) ?? heading.current);
+  }
+
   function removeRefinement(clear: () => void) {
     // The pressed chip is about to leave the tab order.
     if (Platform.OS === 'web') filtersTrigger.current?.focus();
@@ -1122,6 +1152,30 @@ function Transactions() {
               if (!heading.current) return;
               if (Platform.OS === 'web') heading.current.focus();
               else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+            }} />
+          </View>
+        ) : null}
+
+        {editedEntry ? (
+          <View className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-2 rounded-lg border border-mint-200 bg-mint-50 px-3 py-1.5 dark:border-mint-900 dark:bg-mint-950/50">
+            <Text role="status" accessibilityLiveRegion="polite"
+              className="min-w-0 flex-1 basis-[140px] text-sm font-medium text-mint-950 dark:text-mint-100">
+              {editedEntry.result === 'undone' ? 'Last transaction edit undone' : 'Transaction updated'}
+            </Text>
+            <BulkButton label="View updated transaction" disabled={!online} onPress={(event) => {
+              if (!entryAccessIsCurrent()) return;
+              const activityEdit = beginActivityEdit(editedEntry.id, editedEntry.accountId);
+              openModal({ pathname: '/transaction/[id]', params: { id: editedEntry.id, ...(activityEdit ? { activityEdit } : {}) } }, event.currentTarget,
+                () => (search ? searchField.current : null) ?? heading.current);
+            }} />
+            <BulkButton label="Dismiss update confirmation" disabled={false} onPress={() => {
+              if (editToken) queryClient.removeQueries({ queryKey: editedActivityKey(editToken), exact: true });
+              setEditToken(null);
+              setPreviousEdit(null);
+              const target = (search ? searchField.current : null) ?? heading.current;
+              if (!target) return;
+              if (Platform.OS === 'web') target.focus();
+              else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
             }} />
           </View>
         ) : null}
@@ -1479,13 +1533,7 @@ function Transactions() {
                     selectionMode={selectionMode}
                     selected={activeSelection?.ids.has(item.id)}
                     onToggleSelect={() => toggleRow(item.id)}
-                    onPress={(event) => {
-                      // Text changes can arrive before the ledger renders its pending state.
-                      if (latestSearchInput.current.trim() !== search) return;
-                      openModal({ pathname: '/transaction/[id]', params: {
-                        id: inReviewQueue || (scopeHidden && !item.is_hidden) ? item.parent_id ?? item.id : item.id,
-                      } }, event.currentTarget, () => (search ? searchField.current : null) ?? heading.current);
-                    }}
+                    onPress={(event) => openTransaction(item, event.currentTarget)}
                     ledgerColumns={ledgerColumns}
                     compactLedger={layout.compactRows || (scopeHidden && !layout.showAddLabel)}
                     restoring={busy}

@@ -15,7 +15,11 @@ import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 
 const coreRoot = new URL('../packages/core/src/', import.meta.url);
+const editOutcomeUrl = new URL('../apps/mintea/lib/editedActivityOutcome.ts', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  if (context.parentURL === editOutcomeUrl.href && specifier === './recordedActivityOutcome') {
+    return nextResolve(`${specifier}.ts`, context);
+  }
   if (context.parentURL?.startsWith(coreRoot.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
     const source = existsSync(new URL(specifier + '.ts', context.parentURL)) ? specifier + '.ts' : specifier + '/index.ts';
     return nextResolve(source, context);
@@ -23,6 +27,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(specifier, context);
 } });
 const core = await import(new URL('index.ts', coreRoot));
+const editOutcome = await import(editOutcomeUrl);
 hooks.deregister();
 
 const fileName = 'transactions.tsx';
@@ -64,6 +69,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const timers = new Map();
   let viewer = { id: 'reader', household_id: 'household', timezone: 'UTC' };
   let sessionScope = {};
+  let focused = true;
   const cache = new QueryClient();
   const profile = { isSuccess: true, data: viewer, refetch: async () => { reads.push('profile'); } };
   let reportingDay = day;
@@ -133,7 +139,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
-      useQuery: ({ queryKey }) => queryKey[0] === 'recorded-activity-outcome' ? { data: cache.getQueryData(queryKey) } : ({
+      useQuery: ({ queryKey }) => ['recorded-activity-outcome', 'edited-activity-outcome'].includes(queryKey[0]) ? { data: cache.getQueryData(queryKey) } : ({
         accounts: accountCatalog, profile, merchants: merchantCatalog,
       })[queryKey[0]] ?? { isSuccess: true, data: [] },
       useInfiniteQuery: (options) => { queryKey = options.queryKey; queryEnabled = options.enabled !== false; return page; },
@@ -153,6 +159,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
       openDetails.push({ opener, fallback });
     } },
     '../../lib/recordedActivityOutcome': recordingOutcome,
+    '../../lib/editedActivityOutcome': editOutcome,
     '../../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide }) },
     '../../lib/useInlineFocus': { inlineEscape: (close) => ({ onKeyUp: ({ key }) => { if (key === 'Escape') close(); } }) },
     '../../lib/modalRouteFocus': modalRouteFocus,
@@ -162,7 +169,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     '../../lib/categoryImpact': categoryImpact,
     '../../lib/useIosDismissalRecovery': dismissal.hook,
     '../../lib/segmentStyles': segmentStyles,
-    'expo-router': { useLocalSearchParams: () => params, useNavigation: () => navigation },
+    'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => params, useNavigation: () => navigation },
     '../../components/transactionPresentation': presentation,
     '../../components/LedgerFilters': {
       LedgerDateFilter: 'LedgerDateFilter',
@@ -201,10 +208,15 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     measure(width) { this.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } }); },
     setViewer(id, household_id) { profile.data = viewer = { ...viewer, id, household_id }; },
     changeSession() { sessionScope = {}; },
+    setFocused(value) { focused = value; },
     deliverRecording(token, id) {
       return recordingOutcome.deliverRecordedActivity(cache, token,
         { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope },
         { id, accountId, isTransfer: false });
+    },
+    deliverEdit(token, entry, result = 'updated') {
+      editOutcome.deliverEditedActivity(cache, token,
+        { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope }, entry, result);
     },
     setReportingDay(value) { reportingDay = value; },
     setOnline(value) { online = value; },
@@ -756,6 +768,97 @@ test('Activity displays a saved entry outside the review search without resettin
   screen.action('Dismiss confirmation').props.onPress();
   screen.render();
   assert.equal(screen.action('View transaction'), undefined);
+});
+
+test('a corrected CAD purchase can be reopened after leaving the exact-amount search results', () => {
+  const params = { accountId, startDate: '2026-12-01', endDate: '2026-12-31' };
+  const screen = activityScreen({ params, width: 390 });
+  screen.accountCatalog.data[0].currency = 'CAD';
+  const purchase = { ...transaction, id: 'purchase', account_id: accountId, household_id: 'household',
+    description: 'Groceries', currency: 'CAD', amount_cents: -1234, is_hidden: false };
+  screen.page.data.pages[0].transactions = [purchase];
+  screen.render();
+  screen.action('Search transactions').props.onChangeText('-12.34');
+  screen.render();
+  screen.action('Find exact amount · Money out').props.onPress();
+  screen.render();
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'Groceries' } });
+  screen.render();
+  const filters = screen.filters();
+  const listKey = screen.list().key;
+  assert.equal(filters.minCents, 1234);
+  assert.equal(filters.maxCents, 1234);
+  assert.equal(filters.search, 'Groceries');
+
+  const select = () => screen.list().props.renderItem({ item: purchase }).props.children.props.onPress({ currentTarget: {} });
+  select();
+  const abandoned = screen.opened.at(-1).params.activityEdit;
+  screen.render();
+  assert.equal(screen.action('View updated transaction'), undefined);
+  select();
+  const { id, activityEdit } = screen.opened.at(-1).params;
+  assert.equal(id, purchase.id);
+  assert.equal(typeof activityEdit, 'string');
+  assert.notEqual(activityEdit, abandoned);
+  const correction = { ...purchase, amount_cents: -1324 };
+  screen.deliverEdit(abandoned, correction);
+  screen.deliverEdit(activityEdit, { ...correction, id: 'other' });
+  screen.deliverEdit(activityEdit, { ...correction, account_id: 'other' });
+  screen.deliverEdit(activityEdit, { ...correction, household_id: 'other' });
+  screen.render();
+  assert.equal(screen.action('View updated transaction'), undefined);
+
+  screen.setFocused(false);
+  screen.deliverEdit(activityEdit, correction);
+  screen.render();
+  assert.equal(screen.action('View updated transaction'), undefined);
+  screen.page.data = { pages: [{ transactions: [], merchants: [], tagIdsByTransaction: {} }] };
+  screen.setFocused(true);
+  screen.render();
+  const banner = screen.find(({ props }) => props.role === 'status' && props.children === 'Transaction updated');
+  assert.equal(banner.props.accessibilityLiveRegion, 'polite');
+  assert.match(renderedText(screen.list().props.ListEmptyComponent), /No matching transactions/);
+  assert.equal(screen.list().key, listKey);
+  assert.deepEqual(screen.filters(), filters);
+
+  screen.setOnline(false);
+  screen.render();
+  const offlineView = screen.action('View updated transaction');
+  assert.equal(offlineView.props.disabled, true);
+  offlineView.props.onPress({ currentTarget: {} });
+  assert.equal(screen.opened.length, 2);
+  screen.setOnline(true);
+  screen.render();
+  const view = screen.action('View updated transaction');
+  view.props.onPress({ currentTarget: {} });
+  assert.equal(screen.opened.at(-1).pathname, '/transaction/[id]');
+  assert.equal(screen.opened.at(-1).params.id, purchase.id);
+  screen.render();
+  assert.deepEqual(screen.filters(), filters);
+  assert.ok(screen.action('View updated transaction'));
+  screen.action('Dismiss update confirmation').props.onPress();
+  screen.render();
+  assert.equal(screen.action('View updated transaction'), undefined);
+  assert.deepEqual(screen.filters(), filters);
+});
+
+test('an Activity edit receipt disappears when its reader or account access changes', () => {
+  for (const revoke of [(screen) => screen.setAccess({ revision: 1 }), (screen) => screen.changeSession()]) {
+    const screen = activityScreen({ params: { accountId } });
+    const purchase = { ...transaction, account_id: accountId, household_id: 'household', is_hidden: false };
+    screen.page.data.pages[0].transactions = [purchase];
+    screen.render();
+    screen.list().props.renderItem({ item: purchase }).props.children.props.onPress({ currentTarget: {} });
+    screen.deliverEdit(screen.opened[0].params.activityEdit, purchase);
+    screen.render();
+    const view = screen.action('View updated transaction');
+    assert.ok(view);
+    revoke(screen);
+    screen.render();
+    assert.equal(screen.action('View updated transaction'), undefined);
+    view.props.onPress({ currentTarget: {} });
+    assert.equal(screen.opened.length, 1);
+  }
 });
 
 test('a recording confirmation cannot cross account access revisions or sign-ins', () => {

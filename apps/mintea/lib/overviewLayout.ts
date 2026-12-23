@@ -1,6 +1,6 @@
 // Only presentation preferences are persisted. An account, balance, name,
 // currency, or transaction never belongs in this device setting.
-export const OVERVIEW_CARDS = ['trend', 'budget', 'cash', 'activity', 'bills', 'goal', 'spending', 'balances'] as const;
+export const OVERVIEW_CARDS = ['trend', 'activity', 'budget', 'cash', 'bills', 'goal', 'spending', 'balances'] as const;
 export type OverviewCard = typeof OVERVIEW_CARDS[number];
 export type OverviewLayout = { order: OverviewCard[]; hidden: OverviewCard[] };
 
@@ -59,22 +59,30 @@ export function moveOverviewCard(layout: OverviewLayout, id: OverviewCard, direc
 
 export type OverviewRow = { first: OverviewCard[]; second: OverviewCard[]; weight: 'first' | 'second' | 'equal' };
 
-/** Preserve the reader's order on every viewport. A large chart or
- * transaction list can sit alongside two short summaries on wide screens. */
-export function overviewRows(cards: OverviewCard[], columns: boolean, compact: OverviewCard[] = []): OverviewRow[] {
-  const wide = (id: OverviewCard | undefined) => id !== undefined && !compact.includes(id) &&
-    (id === 'trend' || id === 'activity' || id === 'spending' || id === 'balances');
+/** Preserve the reader's order as data loads and the viewport changes. */
+export function overviewRows(cards: OverviewCard[], columns: boolean): OverviewRow[] {
+  const width = (id: OverviewCard | undefined) => id === 'trend' ? 2
+    : id === 'activity' || id === 'spending' || id === 'balances' ? 1 : 0;
   const rest = [...cards];
   const rows: OverviewRow[] = [];
   while (rest.length) {
     const first = [rest.shift()!];
     const second: OverviewCard[] = [];
     if (columns && rest.length) {
-      if (!wide(first[0]) && !wide(rest[0]) && wide(rest[1])) first.push(rest.shift()!);
+      if (!width(first[0]) && !width(rest[0]) && width(rest[1]) === 1) first.push(rest.shift()!);
       second.push(rest.shift()!);
-      if (wide(first[0]) && !wide(second[0]) && rest.length && !wide(rest[0])) second.push(rest.shift()!);
+      // A saved monthly pair fits beside the chart. Keep taller cards, such
+      // as Upcoming bills or Recent activity, in their own place in the order.
+      const monthlyPair = first[0] === 'trend' && (
+        (second[0] === 'budget' && rest[0] === 'cash') || (second[0] === 'cash' && rest[0] === 'budget')
+      );
+      if (monthlyPair || (width(first[0]) === 1 && !width(second[0]) && rest.length && !width(rest[0]))) {
+        second.push(rest.shift()!);
+      }
     }
-    const weight = !second.length || wide(first[0]) === wide(second[0]) ? 'equal' : wide(first[0]) ? 'first' : 'second';
+    const firstWidth = width(first[0]);
+    const secondWidth = width(second[0]);
+    const weight = !second.length || firstWidth === secondWidth ? 'equal' : firstWidth > secondWidth ? 'first' : 'second';
     rows.push({ first, second, weight });
   }
   return rows;
@@ -82,13 +90,8 @@ export function overviewRows(cards: OverviewCard[], columns: boolean, compact: O
 
 /** Width is measured inside the workspace, after the navigation rail and margins. */
 export function overviewRowLayout(row: OverviewRow, width: number) {
-  const chartColumn = row.first.includes('trend') ? 'first' : row.second.includes('trend') ? 'second' : null;
-  const neighbors = chartColumn === 'first' ? row.second : row.first;
-  const monthlyStack = chartColumn !== null && neighbors.length === 2 &&
-    neighbors.every((card) => card === 'budget' || card === 'cash');
-  const equalPair = row.weight === 'equal' && row.second.length > 0;
-  const horizontal = row.second.length > 0 && (chartColumn
-    ? width >= 880 && (monthlyStack || equalPair)
-    : width >= 880 || (width >= 660 && equalPair));
-  return { horizontal, pairSummaries: !horizontal && width >= 660, monthlyStack: horizontal && monthlyStack };
+  const hasTrend = row.first.includes('trend') || row.second.includes('trend');
+  const horizontal = row.second.length > 0 && (width >= 880 || (!hasTrend && width >= 660 && row.weight === 'equal'));
+  const pairSummaries = !horizontal && width >= 660 && (row.first.length > 1 || row.second.length > 1);
+  return { horizontal, pairSummaries };
 }

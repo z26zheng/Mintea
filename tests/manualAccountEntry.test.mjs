@@ -259,8 +259,14 @@ test('first-account setup offers Record activity for the exact confirmed account
   entry.access.revision = 1;
   entry.accounts.data.push(createdAccount);
   entry.accounts.isFetching = true;
-  assert.equal(entry.render()('Record activity'), undefined);
-  assert.equal(entry.render()('SaveSummary'), undefined);
+  const checking = entry.render();
+  assert.equal(checking('SaveSummary').title, 'Checking account…');
+  assert.equal(checking('SaveSummary').amount, undefined);
+  assert.deepEqual(checking('SaveSummary').details, [['Account type', undefined], ['Visibility', undefined]]);
+  assert.equal(checking('Record activity').disabled, true);
+  assert.equal(checking('Done').disabled, false);
+  checking('Record activity').onPress();
+  assert.deepEqual(entry.routes, []);
   entry.accounts.isFetching = false;
   const saved = entry.render();
   assert.equal(saved('SaveSummary').title, 'Checking · Account 1');
@@ -271,6 +277,31 @@ test('first-account setup offers Record activity for the exact confirmed account
   saved('Done').onPress();
   assert.deepEqual(entry.routes, [{ pathname: '/transaction/new', params: { accountId: 'created' } }]);
   assert.equal(entry.dismissed, 0);
+});
+
+test('a profile refresh keeps the receipt and actions in place while withholding account details', () => {
+  const entry = accountEntry('web', { recordActivity: '1' });
+  completeAccountSetup(entry);
+  entry.accounts.data = [createdAccount];
+  const verified = entry.render();
+  assert.equal(verified('SaveSummary').title, 'Checking');
+  assert.equal(verified('Record activity').disabled, false);
+
+  entry.profile.isFetching = true;
+  const rechecking = entry.render();
+  assert.equal(rechecking('SaveSummary').title, 'Checking account…');
+  assert.equal(rechecking('SaveSummary').amount, undefined);
+  assert.deepEqual(rechecking('SaveSummary').details, [['Account type', undefined], ['Visibility', undefined]]);
+  assert.equal(rechecking('Record activity').disabled, true);
+  assert.equal(rechecking('Done').disabled, false);
+  verified('Record activity').onPress();
+  assert.deepEqual(entry.routes, []);
+
+  entry.profile.isFetching = false;
+  const restored = entry.render();
+  assert.equal(restored('SaveSummary').title, 'Checking');
+  assert.equal(restored('SaveSummary').amount, '$0.00');
+  assert.equal(restored('Record activity').disabled, false);
 });
 
 test('an opening balance confirmation uses the verified signed debt and audience', () => {
@@ -287,6 +318,7 @@ test('an opening balance confirmation uses the verified signed debt and audience
 test('account setup can finish without opening the recorder', () => {
   const entry = accountEntry('ios', { recordActivity: '1' });
   completeAccountSetup(entry);
+  entry.accounts.isFetching = true;
   const saved = entry.render();
   saved('Done').onPress();
   saved('Done').onPress();
@@ -302,7 +334,7 @@ test('first-account recording can continue while unrelated queries refresh', asy
   recording.accounts.isFetching = true;
   recording.accounts.data = [createdAccount];
   assert.equal(recording.render()('Done').disabled, false);
-  assert.equal(recording.render()('Record activity'), undefined);
+  assert.equal(recording.render()('Record activity').disabled, true);
   recording.accounts.isFetching = false;
   recording.access.revision = 1;
   const next = recording.render()('Record activity');

@@ -33,7 +33,7 @@ export const DEFAULT_TREND_DISPLAY: TrendDisplay = { metric: 'netWorth', chart: 
 
 export function TrendPanel({
   data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, earlierBalances,
-  openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, fill = false, balancesStale = false,
+  openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false,
 }: {
   data?: FinancialSeriesPoint[];
   summary: NetWorthSummary | null;
@@ -52,7 +52,6 @@ export function TrendPanel({
   display?: TrendDisplay;
   onDisplay?: (display: TrendDisplay) => void;
   historyScope?: ReturnType<typeof overviewHistoryScope>;
-  fill?: boolean;
   balancesStale?: boolean;
 }) {
   const { colors } = useTheme();
@@ -140,18 +139,14 @@ export function TrendPanel({
   const change = balanceEndpoints?.hasUnverified ? null : balance.change;
   const up = (change?.changeCents ?? 0) > 0;
   const favorable = metric === 'liabilities' ? !up : up;
-  const latestStatus = latest ? balancePointStatus(latest) : null;
   const showDate = (day: string) => day.slice(0, 4) === latest?.date.slice(0, 4)
     ? formatShortDate(day) : `${formatShortDate(day)}, ${day.slice(0, 4)}`;
   const through = latest && (small && start?.slice(0, 4) === latest.date.slice(0, 4)
     ? formatShortDate(latest.date) : `${formatShortDate(latest.date)}, ${latest.date.slice(0, 4)}`);
   const recordedDate = latest?.coverage?.lastRecordedDate;
-  const coverage = latest?.coverage;
-  const partial = coverage && coverage.coveredAccounts < coverage.eligibleAccounts
-    ? `${coverage.coveredAccounts} of ${coverage.eligibleAccounts} accounts` : null;
+  const latestStatus = latest ? balancePointStatus(latest, recordedDate ? `Latest reading ${showDate(recordedDate)}` : undefined) : null;
   const context = [balance.scopeChanged ? 'Accounts in this trend changed' : null,
-    recordedDate && !coverage?.recordedAccounts ? `Latest reading ${showDate(recordedDate)}`
-      : latestStatus && latestStatus !== 'Recorded' ? latestStatus : null, partial].filter(Boolean).join(' · ');
+    latestStatus !== 'Recorded' ? latestStatus : null].filter(Boolean).join(' · ');
   const unverifiedNotice = balanceEndpoints?.hasUnverified
     ? balanceEndpoints.last.valueCents === null
       ? `No verified ${currency} balance for ${formatFullDate(balanceEndpoints.last.date)}. Only verified amounts appear in the chart.`
@@ -216,7 +211,7 @@ export function TrendPanel({
   ) : null;
 
   return (
-    <Card className={`overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3 ${fill ? 'grow' : ''}`}>
+    <Card className="overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
       <TrendControls display={{ metric, chart }} onWidth={setPanelWidth} ranges={inlineRanges ? selector : null}
         onDisplay={(next) => { changeView(next, preset); setDisplay(next); }}
         currency={currency} currencies={currencies} onCurrency={(next) => {
@@ -251,7 +246,7 @@ export function TrendPanel({
           These amounts are too large to chart accurately. Choose another metric or a shorter date range.
         </Text>
       ) : total === null ? (
-        <View className="min-h-52 justify-center gap-2 px-4">
+        <View className="gap-2 px-4 py-5">
           {metric === 'netWorth' && summary && !unverifiedNotice ? <Money cents={summary.netCents} currency={currency} size="xl" /> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice ?? definition.emptyMessage}</Text>
         </View>
@@ -283,7 +278,7 @@ export function TrendPanel({
         ? balanceDetails({ metric, currency, first: balanceEndpoints.first, last: balanceEndpoints.last }) : null}
       {!balancesStale ? <Pressable accessibilityRole="button" onPress={openAccounts}
         accessibilityHint="Open account balances in this currency."
-        className={`mx-3 flex-row items-center gap-2 rounded-lg border-t border-ink-100 px-1 py-2.5 hover:bg-ink-50 sm:py-3 dark:border-ink-800 dark:hover:bg-ink-800 ${focus} ${fill ? 'mt-auto' : ''}`}>
+        className={`mx-3 flex-row items-center gap-2 rounded-lg border-t border-ink-100 px-1 py-2.5 hover:bg-ink-50 sm:py-3 dark:border-ink-800 dark:hover:bg-ink-800 ${focus}`}>
         {summary ? [
           { label: 'Latest assets', amount: summary.assetsCents },
           { label: (summary.liabilitiesCents ?? 0) > 0 ? 'Latest net credit' : 'Latest liabilities', amount: summary.liabilitiesCents === null ? null : Math.abs(summary.liabilitiesCents) },

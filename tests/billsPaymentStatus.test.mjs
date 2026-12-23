@@ -9,6 +9,7 @@ import * as dialogStack from '../apps/mintea/lib/billDialogStack.ts';
 import * as calendar from '../apps/mintea/components/billCalendarView.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as subscriptions from '../apps/mintea/components/subscriptionSavingsComparison.ts';
+import { focusReturnedControl, routePressOpener } from '../apps/mintea/lib/modalRouteFocus.ts';
 
 const file = new URL('../apps/mintea/app/(tabs)/bills.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -25,13 +26,41 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   width = 393, fontScale = 1, platform = 'android' } = {}) {
   const slots = [];
   const data = { today, defaultCurrency: 'USD', bills, events, tracked: bills, upcoming: events, accounts: [],
-    overdue: [], overdueEstimates: [], suggestions: [], hidden: [] };
+    overdue: [], overdueEstimates: [], suggestions: [], hidden: [], movedDates: [] };
   let cursor;
   let effects;
   let focused = initialFocus;
   let retries = 0;
   const trackingRefreshes = [];
   const focusEvents = [];
+  const browserEvents = new Map();
+  const modals = new Set();
+  const document = {
+    visibilityState: 'visible',
+    addEventListener(type, listener) {
+      if (!browserEvents.has(type)) browserEvents.set(type, new Set());
+      browserEvents.get(type).add(listener);
+    },
+    removeEventListener(type, listener) { browserEvents.get(type)?.delete(listener); },
+    querySelectorAll() { return [...modals]; },
+  };
+  function browserEvent(type, target) {
+    for (const listener of browserEvents.get(type) ?? []) listener({ target });
+  }
+  class Control {
+    ownerDocument = document;
+    isConnected = true;
+    closest() { return null; }
+    contains() { return false; }
+    getClientRects() { return [{}]; }
+    focus() { focusEvents.push([this, 'focus']); setActive(this); }
+    scrollIntoView() {}
+  }
+  document.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
+  document.body = new Control();
+  document.documentElement = new Control();
+  document.activeElement = document.body;
+  function setActive(control) { document.activeElement = control; browserEvent('focusin', control); }
   const searchParams = {};
   const router = { setParams(values) { Object.assign(searchParams, values); } };
   const frames = new Map();
@@ -61,6 +90,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
       });
     },
   };
+  react.useLayoutEffect = react.useEffect;
   const modules = {
     react,
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
@@ -75,6 +105,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../lib/segmentStyles': segmentStyles,
     '../../lib/billEstimateReview': {},
     '../../lib/billDialogStack': dialogStack,
+    '../../lib/modalRouteFocus': { focusReturnedControl, routePressOpener },
     '../../lib/recurringBills': { useRecurringBills: () => result },
     '../../lib/saveFile': { canSaveFiles },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -96,13 +127,14 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/ui': elements('Button', 'Card', 'DecorativeIcon', 'ErrorNotice', 'Field', 'IconButton', 'Loading'),
   };
   const exports = {};
-  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((name) => {
+  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', outputText)((name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports, (callback) => { frames.set(++frameId, callback); return frameId; }, (id) => frames.delete(id));
+  }, exports, (callback) => { frames.set(++frameId, callback); return frameId; }, (id) => frames.delete(id), document);
   return {
     data,
     result,
+    document, modals, browserEvent, setActive, control: () => new Control(),
     trackingRefreshes,
     focusEvents,
     searchParams,
@@ -230,6 +262,88 @@ test('Manage search finds bills across status counts and keeps hidden schedules 
   ui.render().find('Field', 'Search bills').onChangeText('phone');
   ui.result.reviewScope = 'other.home';
   assert.equal(ui.render().find('Field', 'Search bills').value, '');
+});
+
+test('Manage finds a move outside Calendar and restores only after reviewing the exact dates', async () => {
+  const ui = workspace({ historyStatus: 'ready', bills: [bill] });
+  const reviewed = { plan, occurrence: { bill_id: plan.id, nominal_date: '2026-12-23', moved_date: '2028-06-12',
+    status: 'expected', ignored_payment_ids: [], updated_at: 'move-revision' } };
+  ui.data.movedDates = [reviewed];
+  const writes = [];
+  ui.result.change = async (input) => { writes.push(input); };
+  const upcoming = ui.render();
+  assert.equal(upcoming.find('Button', 'Review move'), undefined);
+  upcoming.find('Pressable', 'Manage').onPress();
+
+  const manage = ui.render();
+  assert.match(manage.text.replace(/\s+/g, ' '), /Moved due dates outside Calendar.*Phone.*Originally due December 23, 2026.*Moved to June 12, 2028/);
+  const review = () => ui.render().find('Button', 'Review move').onPress();
+  review();
+  const confirm = ui.render();
+  assert.ok(confirm.all('BillDialog').some(({ title, visible }) => title === 'Restore original due date?' && visible));
+  assert.match(confirm.text.replace(/\s+/g, ' '), /Currently moved to June 12, 2028.*Restore the due date to December 23, 2026/);
+  assert.deepEqual(writes, []);
+  confirm.find('Button', 'Keep moved date').onPress();
+  assert.equal(ui.render().find('BillDialog'), undefined);
+  assert.deepEqual(writes, []);
+
+  review();
+  ui.data.movedDates = [{ ...reviewed, occurrence: { ...reviewed.occurrence, updated_at: 'replaced' } }];
+  assert.equal(ui.render().find('Button', 'Restore original date').disabled, true);
+  ui.result.reviewScope = 'reader.other-household';
+  assert.equal(ui.render().find('BillDialog'), undefined);
+  assert.deepEqual(writes, []);
+
+  ui.data.movedDates = [reviewed];
+  ui.result.reviewScope = 'reader.home';
+  review();
+  ui.render().find('Button', 'Restore original date').onPress();
+  await new Promise(setImmediate);
+  assert.deepEqual(writes, [{ change: 'restore-moved-date', reviewed }]);
+  assert.match(ui.render().text, /Original due date restored to December 23, 2026/);
+});
+
+test('Plan’s past-due link rechecks the occurrence and opens its actions on the effective date', async () => {
+  const date = '2026-11-01';
+  const nominalDate = '2026-11-03';
+  const expected = { bill, date, nominalDate, status: 'expected', override: { moved_date: date }, amountCents: 3200 };
+  const another = { ...expected, bill: { ...bill, id: 'another', plan: { ...plan, id: 'another' } } };
+  const destination = { fromOverview: 'past-due', forecastDay: date, billPlanId: bill.id, billNominalDate: nominalDate };
+  const ui = workspace({ bills: [bill, another.bill], events: [another, expected] });
+  ui.data.overdue = [expected, another];
+  Object.assign(ui.searchParams, destination);
+  ui.render();
+  assert.equal(ui.searchParams.fromOverview, 'past-due');
+  ui.result.historyStatus = 'partial';
+  ui.render();
+  assert.equal(ui.searchParams.fromOverview, 'past-due');
+
+  ui.result.historyStatus = 'ready';
+  ui.render();
+  const calendarView = ui.render();
+  assert.equal(calendarView.find('Pressable', 'Calendar').accessibilityState.selected, true);
+  assert.match(calendarView.text, /November 1, 2026/);
+  const row = calendarView.find('BillEvents');
+  assert.equal(row.initialExpanded, expected);
+  assert.deepEqual(row.events, [another, expected]);
+  const writes = [];
+  ui.result.change = async (input) => writes.push(input);
+  row.onStatus(expected, 'paid');
+  await new Promise(setImmediate);
+  assert.deepEqual(writes, [{ change: 'occurrence', event: expected, status: 'paid', fromReview: false, movedDate: date }]);
+
+  calendarView.find('Button', 'Return to Upcoming').onPress();
+  const upcomingView = ui.render();
+  upcomingView.find('Pressable', 'Past-due schedules').onPress();
+  assert.ok(ui.render().all('BillEvents').some(({ events }) => events.includes(expected)));
+
+  ui.data.overdue = [another];
+  Object.assign(ui.searchParams, destination);
+  ui.render();
+  const stale = ui.render();
+  assert.match(stale.text, /Could not verify that bill and due date/);
+  assert.equal(stale.find('Button', 'Return to Upcoming'), undefined);
+  assert.ok(stale.all('BillEvents').every(({ initialExpanded }) => !initialExpanded));
 });
 
 test('Upcoming and Subscriptions agree on duplicate counts for the verified reader', () => {
@@ -408,6 +522,87 @@ test('the payment confirmation is scoped and drops a shortcut when the reviewed 
   assert.equal(ui.render().find('Button', 'Review payment'), undefined);
   ui.result.reviewScope = 'someone-else.home';
   assert.doesNotMatch(ui.render().text, /Marked paid\./);
+});
+
+test('Calendar returns focus to the exact surviving row after mark, skip and undo', async () => {
+  const date = '2026-11-01';
+  const nominalDate = '2026-11-03';
+  const due = { bill, date, nominalDate, status: 'expected', amountCents: 3200 };
+  const other = { ...due, nominalDate: '2026-11-04' };
+  for (const [platform, status] of [['web', 'paid'], ['web', 'skipped'], ['ios', 'paid'], ['android', 'skipped']]) {
+    const ui = workspace({ platform, historyStatus: 'ready', bills: [bill], events: [other, due] });
+    ui.data.overdue = [due];
+    Object.assign(ui.searchParams, { fromOverview: 'past-due', forecastDay: date, billPlanId: bill.id, billNominalDate: nominalDate });
+    ui.render();
+    ui.render();
+    ui.flushFrames();
+    const row = { current: ui.control() };
+    let selected = due;
+    for (const nextStatus of [status, 'expected']) {
+      const pending = Promise.withResolvers();
+      ui.result.change = () => pending.promise;
+      const opener = ui.control();
+      ui.setActive(opener);
+      const rows = ui.render().find('BillEvents');
+      (rows.onCalendarStatus ?? rows.onStatus)(selected, nextStatus, { row, opener: ui.document });
+      ui.render();
+      assert.deepEqual(ui.focusEvents, nextStatus === 'expected' ? [[row.current, 'focus']] : []);
+      opener.isConnected = false;
+      ui.setActive(ui.document.body);
+      selected = nextStatus === 'expected' && status === 'paid'
+        ? { ...selected, status: 'posted', paymentId: 'posted-match' }
+        : { ...selected, status: nextStatus };
+      ui.data.events = [other, selected];
+      pending.resolve();
+      await new Promise(setImmediate);
+      assert.equal(ui.render().find('Button', 'Review payment'), undefined);
+      ui.flushFrames();
+      assert.equal(ui.focusEvents.length, nextStatus === 'expected' ? 2 : 1);
+      assert.deepEqual(ui.focusEvents.at(-1), [row.current, 'focus']);
+    }
+  }
+});
+
+test('Calendar never reclaims focus after another interaction, a dialog, or a different Calendar scope', async () => {
+  const date = plan.anchor_date;
+  const due = { bill, date, nominalDate: date, status: 'expected', amountCents: 3200 };
+  const other = { ...due, nominalDate: '2026-12-24', status: 'paid' };
+  for (const scenario of ['focus moved then removed', 'new pointer action', 'new keyboard action', 'new native touch',
+    'dialog', 'unfocused then returned', 'household', 'calendar date', 'missing row', 'missing occurrence']) {
+    const platform = scenario === 'new native touch' ? 'ios' : 'web';
+    const ui = workspace({ platform, historyStatus: 'ready', bills: [bill], events: [due, other] });
+    ui.render().find('Pressable', 'Calendar').onPress();
+    const pending = Promise.withResolvers();
+    ui.result.change = () => pending.promise;
+    const opener = ui.control();
+    const row = { current: ui.control() };
+    ui.setActive(opener);
+    const screen = ui.render();
+    const rows = screen.find('BillEvents');
+    (rows.onCalendarStatus ?? rows.onStatus)(due, 'paid', { row, opener });
+    if (scenario === 'focus moved then removed') ui.setActive(ui.control());
+    if (scenario === 'new pointer action') ui.browserEvent('pointerdown', ui.control());
+    if (scenario === 'new keyboard action') ui.browserEvent('keydown', ui.document.body);
+    if (scenario === 'new native touch') screen.find('ScrollView').onTouchStart?.();
+    if (scenario === 'dialog') ui.modals.add(ui.control());
+    if (scenario === 'unfocused then returned') {
+      ui.focus(false);
+      ui.render();
+      ui.focus(true);
+    }
+    if (scenario === 'household') ui.result.reviewScope = 'reader.elsewhere';
+    if (scenario === 'calendar date') ui.render().find('BillCalendar').onSelect('2026-12-24');
+    if (scenario === 'missing row') row.current = null;
+    ui.render();
+    opener.isConnected = false;
+    ui.setActive(ui.document.body);
+    ui.data.events = scenario === 'missing occurrence' ? [other] : [other, { ...due, status: 'paid' }];
+    pending.resolve();
+    await new Promise(setImmediate);
+    ui.render();
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [], scenario);
+  }
 });
 
 test('Upcoming uses its summary status alone and Manage preserves verified schedules', () => {

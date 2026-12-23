@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
+import { AccessibilityInfo, Dimensions, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsMutating } from '@tanstack/react-query';
@@ -39,8 +39,12 @@ function SettingsWorkspace() {
   const remember = useRememberRouteModal();
   const { colors } = useTheme();
   const { width, height, fontScale } = useWindowDimensions();
-  const wide = width / fontScale >= 1060;
-  const compact = !wide && height / fontScale < 510 && width / fontScale >= 520;
+  // Use screen height on Android so opening the soft keyboard cannot
+  // remount the input or close a confirmation partway through a decision.
+  const layoutHeight = (Platform.OS === 'android' ? Dimensions.get('screen').height : height) / fontScale;
+  const wide = width / fontScale >= 1060 && layoutHeight >= 510;
+  const compact = !wide && layoutHeight < 510 && width / fontScale >= 520;
+  const scrollHeader = layoutHeight < (compact ? 400 : 510);
   const wrapSections = !wide && width / fontScale < 360;
   const current = resolveSettingsSection(section);
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
@@ -124,7 +128,7 @@ function SettingsWorkspace() {
   function navigate(key: SettingsSection, next: SettingsTopic | null = null) {
     if (busy) return;
     if (key !== section) router.setParams({ section: key });
-    if (key === current.key && !searching) panel.current?.scrollTo({ y: 0, animated: false });
+    if ((key === current.key || scrollHeader) && !searching) panel.current?.scrollTo({ y: 0, animated: false });
     setRequestedFocus(null);
     setTopic(next);
     updateQuery('');
@@ -159,8 +163,8 @@ function SettingsWorkspace() {
   }
 
   const revealSession = useCallback((node: View) => {
-    // The header and bottom tabs stay fixed. Reveal the entire decision
-    // within the scrollable panel, including any error above the actions.
+    // Keep the whole decision above the bottom navigation when possible,
+    // including any error above the actions.
     if (isWeb) {
       (node as unknown as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' });
       return;
@@ -280,64 +284,91 @@ function SettingsWorkspace() {
     </View>
   );
 
+  const header = (
+    <View className={wide ? 'w-60 shrink-0 gap-3' : compact ? 'gap-1.5' : 'gap-2'}>
+      <View className={compact ? 'flex-row items-center gap-4' : ''}>
+        {wide ? null : title}
+        <View className={compact ? 'min-w-0 flex-1' : ''}>{search}</View>
+      </View>
+      {wide || !searching ? navigation : null}
+    </View>
+  );
+
+  const matches = searching ? (
+    <View className="gap-2">
+      <Text accessibilityRole="header" aria-level={2} accessibilityLiveRegion="polite" aria-live="polite"
+        className="text-sm font-medium text-ink-600 dark:text-ink-300">
+        {results.length ? `${results.length} ${results.length === 1 ? 'result' : 'results'}` : 'No settings found'}
+      </Text>
+      <View nativeID={resultsId} {...listProps}>
+        {results.length ? (
+          <Card className="overflow-hidden">
+            {results.map((result, index) => (
+              <Fragment key={result.id}>
+                {index ? <Divider /> : null}
+                <SettingsRow label={result.label} icon={result.icon} disabled={busy}
+                  nativeID={`${resultsId}-${result.id}`} highlighted={isWeb ? active === index : undefined}
+                  detail={`${settingsSections.find(({ key }) => key === result.section)!.title} · ${result.detail}`}
+                  onPress={() => choose(result)} />
+              </Fragment>
+            ))}
+          </Card>
+        ) : null}
+      </View>
+      {!results.length ? (
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+          Try a setting such as “time zone”, “bank” or “export”.
+        </Text>
+      ) : wide && isWeb ? (
+        <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">↑ ↓ Move   Enter Open   Esc Clear</Text>
+      ) : null}
+    </View>
+  ) : null;
+
+  const details = (
+    <View key={current.key} className={searching ? 'hidden' : 'gap-3'}>
+      <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+        className={wide ? 'text-2xl font-semibold tracking-tight text-ink-900 dark:text-ink-50'
+          : isWeb ? 'sr-only' : 'text-sm font-semibold text-ink-700 dark:text-ink-300'}>{current.title}</Text>
+      {current.key === 'profile' ? <ProfileSettings {...panelProps} hasDrafts={dirty} nameDraft={drafts.name} timeZoneDraft={drafts.timezone}
+        onNameDraft={(name) => setDrafts((previous) => ({ ...previous, name }))}
+        onTimeZoneDraft={(timezone) => setDrafts((previous) => ({ ...previous, timezone }))} />
+        : current.key === 'banks' ? <BankSettings {...panelProps} phoneDrafts={drafts.bankPhones}
+          onPhoneDraft={(id, draft) => setDrafts((previous) => updateBankPhoneDraft(previous, id, draft))} />
+        : current.key === 'tools' ? <OrganizeSettings /> : <AccessSettings {...panelProps} hasDrafts={dirty} emailDraft={drafts.email}
+          onEmailDraft={(email, expected) => setDrafts((previous) => expected && previous.email !== expected
+            ? previous : { ...previous, email })} />}
+    </View>
+  );
+  const keyboard = { keyboardShouldPersistTaps: 'handled' as const, automaticallyAdjustKeyboardInsets: Platform.OS === 'ios' };
+
+  // At short heights (including larger text) a fixed header can consume
+  // nearly the entire viewport. Keep one scroll owner for search and forms.
+  if (scrollHeader) return (
+    <Screen maxWidth="6xl">
+      <ScrollView ref={panel} className="min-h-0 flex-1" {...keyboard} contentContainerClassName="pb-20">
+        <View ref={panelContent} collapsable={false} className={`px-4 sm:px-7 ${compact ? 'gap-1.5 pt-1.5' : 'gap-3'}`}>
+          {header}
+          {matches}
+          {details}
+        </View>
+      </ScrollView>
+    </Screen>
+  );
+
   return (
     <Screen maxWidth="6xl">
       {wide ? <View className="px-4 sm:px-7">{title}</View> : null}
       <View className={`min-h-0 flex-1 px-4 sm:px-7 ${wide ? 'flex-row gap-8' : compact ? 'gap-1.5 pt-1.5' : 'gap-3'}`}>
-        <View className={wide ? 'w-60 shrink-0 gap-3' : compact ? 'gap-1.5' : 'gap-2'}>
-          <View className={compact ? 'flex-row items-center gap-4' : ''}>
-            {wide ? null : title}
-            <View className={compact ? 'min-w-0 flex-1' : ''}>{search}</View>
-          </View>
-          {wide || !searching ? navigation : null}
-        </View>
-        {searching ? (
-          <ScrollView className="min-w-0 flex-1" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-            contentContainerClassName="gap-2 pb-20">
-            <Text accessibilityRole="header" aria-level={2} accessibilityLiveRegion="polite" aria-live="polite"
-              className="text-sm font-medium text-ink-600 dark:text-ink-300">
-              {results.length ? `${results.length} ${results.length === 1 ? 'result' : 'results'}` : 'No settings found'}
-            </Text>
-            <View nativeID={resultsId} {...listProps}>
-              {results.length ? (
-                <Card className="overflow-hidden">
-                  {results.map((result, index) => (
-                    <Fragment key={result.id}>
-                      {index ? <Divider /> : null}
-                      <SettingsRow label={result.label} icon={result.icon} disabled={busy}
-                        nativeID={`${resultsId}-${result.id}`} highlighted={isWeb ? active === index : undefined}
-                        detail={`${settingsSections.find(({ key }) => key === result.section)!.title} · ${result.detail}`}
-                        onPress={() => choose(result)} />
-                    </Fragment>
-                  ))}
-                </Card>
-              ) : null}
-            </View>
-            {!results.length ? (
-              <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
-                Try a setting such as “time zone”, “bank” or “export”.
-              </Text>
-            ) : wide && isWeb ? (
-              <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">↑ ↓ Move   Enter Open   Esc Clear</Text>
-            ) : null}
+        {header}
+        {matches ? (
+          <ScrollView className="min-w-0 flex-1" {...keyboard} contentContainerClassName="pb-20">
+            {matches}
           </ScrollView>
         ) : null}
         <ScrollView key={current.key} ref={panel} className={searching ? 'hidden' : 'min-w-0 flex-1'}
-          keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          contentContainerClassName="pb-20">
-          <View ref={panelContent} collapsable={false} className="gap-3">
-            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2}
-              className={wide ? 'text-2xl font-semibold tracking-tight text-ink-900 dark:text-ink-50'
-                : isWeb ? 'sr-only' : 'text-sm font-semibold text-ink-700 dark:text-ink-300'}>{current.title}</Text>
-            {current.key === 'profile' ? <ProfileSettings {...panelProps} hasDrafts={dirty} nameDraft={drafts.name} timeZoneDraft={drafts.timezone}
-              onNameDraft={(name) => setDrafts((previous) => ({ ...previous, name }))}
-              onTimeZoneDraft={(timezone) => setDrafts((previous) => ({ ...previous, timezone }))} />
-              : current.key === 'banks' ? <BankSettings {...panelProps} phoneDrafts={drafts.bankPhones}
-                onPhoneDraft={(id, draft) => setDrafts((previous) => updateBankPhoneDraft(previous, id, draft))} />
-              : current.key === 'tools' ? <OrganizeSettings /> : <AccessSettings {...panelProps} hasDrafts={dirty} emailDraft={drafts.email}
-                onEmailDraft={(email, expected) => setDrafts((previous) => expected && previous.email !== expected
-                  ? previous : { ...previous, email })} />}
-          </View>
+          {...keyboard} contentContainerClassName="pb-20">
+          <View ref={panelContent} collapsable={false}>{details}</View>
         </ScrollView>
       </View>
     </Screen>

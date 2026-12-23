@@ -110,12 +110,12 @@ export function cashBalanceReviewMessage(review: CashBalanceReview): string | nu
   return null;
 }
 
-export function forecastOverdueBillCount(overdue: readonly { bill: { accountId: string; currency: string } }[], {
+export function forecastOverdueBills<T extends { bill: { accountId: string; currency: string } }>(overdue: readonly T[], {
   accountId, availableCashIds, currency,
 }: { accountId: string | null; availableCashIds: ReadonlySet<string>; currency: string }) {
   // An unassigned payment could still come from the selected cash account.
   return overdue.filter(({ bill }) => bill.currency.trim().toUpperCase() === currency &&
-    (!bill.accountId || (accountId ? bill.accountId === accountId : availableCashIds.has(bill.accountId)))).length;
+    (!bill.accountId || (accountId ? bill.accountId === accountId : availableCashIds.has(bill.accountId))));
 }
 
 /** The same omissions that limit the forecast must also prevent comparisons

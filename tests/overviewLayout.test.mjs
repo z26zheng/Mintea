@@ -96,7 +96,7 @@ test('monthly failures show once at the first affected card without changing the
 
 test('phone and wide layouts retain order and show each supported card exactly once', () => {
   assert.deepEqual(overviewRows(visibleOverviewCards(DEFAULT_OVERVIEW), true)[0],
-    { first: ['trend'], second: ['budget', 'cash'], weight: 'first' });
+    { first: ['trend'], second: ['activity'], weight: 'first' });
   for (let mask = 1; mask < 2 ** OVERVIEW_CARDS.length; mask++) {
     const order = [...OVERVIEW_CARDS].reverse();
     const layout = { order, hidden: order.filter((_, index) => !(mask & (1 << index))) };
@@ -112,26 +112,39 @@ test('phone and wide layouts retain order and show each supported card exactly o
   }
 });
 
-test('Overview aligns monthly cards at desktop content widths and pairs them below the chart on tablets', () => {
-  const [hero] = overviewRows(visibleOverviewCards(DEFAULT_OVERVIEW), true);
-  assert.deepEqual(overviewRowLayout(hero, 972), { horizontal: true, pairSummaries: false, monthlyStack: true });
-  assert.deepEqual(overviewRowLayout(hero, 724), { horizontal: false, pairSummaries: true, monthlyStack: false });
-  assert.deepEqual(overviewRowLayout(hero, 288), { horizontal: false, pairSummaries: false, monthlyStack: false });
-  const [reordered] = overviewRows(['cash', 'budget', 'trend'], true);
-  assert.deepEqual(overviewRowLayout(reordered, 972), { horizontal: true, pairSummaries: false, monthlyStack: true });
+test('the default layout pairs trend and recent activity on desktops and stacks them for less readable widths', () => {
+  const [hero, monthly] = overviewRows(visibleOverviewCards(DEFAULT_OVERVIEW), true);
+  assert.deepEqual(overviewRowLayout(hero, 972), { horizontal: true, pairSummaries: false });
+  assert.deepEqual(overviewRowLayout(hero, 724), { horizontal: false, pairSummaries: false });
+  assert.deepEqual(overviewRowLayout(hero, 288), { horizontal: false, pairSummaries: false });
+  assert.deepEqual(monthly, { first: ['budget'], second: ['cash'], weight: 'equal' });
+  assert.equal(overviewRowLayout(monthly, 724).horizontal, true);
+  assert.equal(overviewRowLayout(monthly, 288).horizontal, false);
 });
 
-test('a lone monthly card and an error fallback keep their own rows next to the chart on desktop', () => {
-  const [withoutBudget] = overviewRows(['trend', 'cash'], true);
-  assert.equal(overviewRowLayout(withoutBudget, 972).horizontal, false);
-  const [withError] = overviewRows(overviewCardsForActivity(['trend', 'budget', 'cash'], true), true);
-  assert.equal(overviewRowLayout(withError, 972).monthlyStack, false);
+test('a saved pair of monthly summaries shares space beside the chart without moving activity', () => {
+  const previousOrder = ['trend', 'budget', 'cash', 'activity', 'bills', 'goal', 'spending', 'balances'];
+  const saved = parseOverviewLayout(JSON.stringify({ order: previousOrder, hidden: ['balances'] }));
+  assert.deepEqual(saved.order, previousOrder);
+  assert.deepEqual(overviewRows(visibleOverviewCards(saved), true).slice(0, 2), [
+    { first: ['trend'], second: ['budget', 'cash'], weight: 'first' },
+    { first: ['activity'], second: ['bills', 'goal'], weight: 'first' },
+  ]);
+  const [reverse] = overviewRows(['trend', 'cash', 'budget', 'activity'], true);
+  assert.deepEqual(reverse, { first: ['trend'], second: ['cash', 'budget'], weight: 'first' });
+  assert.deepEqual(overviewRowLayout(reverse, 930), { horizontal: true, pairSummaries: false });
+  assert.deepEqual(overviewRowLayout(reverse, 700), { horizontal: false, pairSummaries: true });
+  assert.deepEqual(overviewRowLayout(reverse, 320), { horizontal: false, pairSummaries: false });
+  assert.deepEqual(overviewRows(['trend', 'budget', 'bills', 'cash'], true)[0].second, ['budget']);
+  assert.deepEqual(overviewRows(['cash', 'budget', 'trend'], true), [
+    { first: ['cash'], second: ['budget'], weight: 'equal' },
+    { first: ['trend'], second: [], weight: 'equal' },
+  ]);
 });
 
-test('empty ledger cards fit in summary rows without changing the order of the cards', () => {
-  const visible = visibleOverviewCards(DEFAULT_OVERVIEW);
-  const rows = overviewRows(visible, true, ['activity', 'spending']);
-  assert.deepEqual(rows[1], { first: ['activity'], second: ['bills'], weight: 'equal' });
-  assert.deepEqual(rows[2], { first: ['goal'], second: ['spending'], weight: 'equal' });
-  assert.deepEqual(rows.flatMap(({ first, second }) => [...first, ...second]), visible);
+test('a single monthly error retains the default trend and activity pairing', () => {
+  const visible = overviewCardsForActivity(visibleOverviewCards(DEFAULT_OVERVIEW), true);
+  const [hero] = overviewRows(visible, true);
+  assert.deepEqual(hero, { first: ['trend'], second: ['activity'], weight: 'first' });
+  assert.deepEqual(visible, ['trend', 'activity', 'budget', 'bills', 'goal']);
 });

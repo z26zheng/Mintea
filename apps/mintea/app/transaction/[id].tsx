@@ -17,6 +17,8 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useAccountAccess } from '../../lib/accountAccessBoundary';
+import { deliverEditedActivity } from '../../lib/editedActivityOutcome';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { receiptTextReader } from '../../lib/receiptScan';
 import { useBreakpoint } from '../../lib/breakpoints';
@@ -174,8 +176,9 @@ function EditorChoice({ label, value, onPress, disabled, buttonRef, children }: 
   );
 }
 
-function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
+function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: string; activityEdit?: string }) {
   const { client, session, sessionScope } = useAuth();
+  const access = useAccountAccess();
   const dismiss = useDismiss('/(tabs)/transactions');
   const router = useRouter();
   const openModal = useRouteModal();
@@ -402,6 +405,12 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
     onSuccess: async (result, request) => {
       await publishSnapshot(result);
       setStatus(request.reverse ? 'Previous transaction values restored.' : 'Transaction saved.');
+      const currentAccess = access?.monitor.getSnapshot();
+      if (activityEdit && session && (!access?.managed ||
+          (currentAccess?.status === 'ready' && currentAccess.revision === access.revision))) {
+        deliverEditedActivity(queryClient, activityEdit, { viewerId: session.user.id, householdId: result.transaction.household_id,
+          revision: access?.revision ?? 0, sessionScope }, result.transaction, request.reverse ? 'undone' : 'updated');
+      }
       const exactUndo = canUndoTransactionDateEdit(request.baseline.transaction, request.baseline.context, request.patch, paired.data);
       setUndo(request.reverse || request.patch.rule || request.allowUnlink || !exactUndo ? null : {
         baseline: result,
@@ -1027,6 +1036,21 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
         && target.destination_id === moveDecision.request.target.destination_id
         && target.destination_revision === moveDecision.request.target.destination_revision))));
   const pairedAccount = accounts.data?.find((entry) => entry.id === pairedRecord?.account_id);
+  const pairMatchesBaseline = original.manually_recorded_pair && original.counterpart_updated_at && !staleSnapshot &&
+    transaction.isSuccess && !transaction.isPaused && !transaction.isFetching &&
+    paired.isSuccess && !paired.isPaused && !paired.isFetching && !paired.isPlaceholderData &&
+    pairedRecord?.updated_at === original.counterpart_updated_at && pairedRecord.transfer_pair_id === current.id &&
+    pairedRecord.household_id === current.household_id && pairedRecord.currency === current.currency &&
+    current.amount_cents !== 0 && pairedRecord.amount_cents === -current.amount_cents;
+  const transferAccounts = pairMatchesBaseline && session && account && pairedAccount && account.id !== pairedAccount.id &&
+    profile.isSuccess && !profile.isPaused && !profile.isPlaceholderData &&
+    profile.data?.id === session.user.id && profile.data.household_id === current.household_id &&
+    accounts.isSuccess && !accounts.isPaused && !accounts.isFetching && !accounts.isPlaceholderData &&
+    [account, pairedAccount].every((entry) => entry.owner_user_id === session.user.id &&
+      entry.household_id === current.household_id && !entry.is_hidden && !entry.deleted_at && !entry.merged_into_account_id)
+    ? (current.amount_cents < 0 ? [account, pairedAccount] : [pairedAccount, account])
+      .map((entry) => accountChoiceLabel(entry, accountQualifiers))
+    : null;
   const reviewedRemoval = !staleSnapshot && !staleAction && removal.isSuccess && !removal.isPaused && !removal.isFetching
     ? removal.data : undefined;
   const correctionSummary = dialog === 'move' || dialog === 'remove' ? (
@@ -1073,10 +1097,15 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
         <View className="min-w-0 gap-1 overflow-hidden rounded-[22px] bg-[#0A4937] px-5 py-4 dark:bg-[#104734] sm:px-6 sm:py-5">
           <LeafContours />
           <Text numberOfLines={2} className="text-sm font-medium text-mint-100">
-            {accountName ?? 'Transaction'}{' · ' + formatFullDate(dateValid ? draft.date : current.date)}
+            {transferAccounts ? '' : `${accountName ?? 'Transaction'} · `}{formatFullDate(dateValid ? draft.date : current.date)}
           </Text>
           <TransactionAmount cents={signedAmount} currency={current.currency} size="hero" onGreen />
-          {current.transfer_pair_id ? <Text className="text-sm font-medium text-mint-100">Linked transfer</Text> : null}
+          {transferAccounts ? (
+            <>
+              <Text className="text-sm font-medium text-mint-100 web:[overflow-wrap:anywhere]">From {transferAccounts[0]}</Text>
+              <Text className="text-sm font-medium text-mint-100 web:[overflow-wrap:anywhere]">To {transferAccounts[1]}</Text>
+            </>
+          ) : current.transfer_pair_id ? <Text className="text-sm font-medium text-mint-100">Linked transfer</Text> : null}
         </View>
 
         {account?.visibility === 'family' && session && record.needs_review && !record.parent_id &&
@@ -1553,7 +1582,8 @@ function TransactionDetail({ id, focus }: { id: string; focus?: string }) {
 }
 
 export default function TransactionDetailRoute() {
-  const { id, focus } = useLocalSearchParams<{ id: string; focus?: string }>();
+  const { id, focus, activityEdit } = useLocalSearchParams<{ id: string; focus?: string; activityEdit?: string }>();
   const { session } = useAuth();
-  return <RequireAuth><TransactionDetail id={id} focus={focus} key={`${session?.user.id}:${id}`} /></RequireAuth>;
+  return <RequireAuth><TransactionDetail id={id} focus={focus} activityEdit={typeof activityEdit === 'string' ? activityEdit : undefined}
+    key={`${session?.user.id}:${id}`} /></RequireAuth>;
 }

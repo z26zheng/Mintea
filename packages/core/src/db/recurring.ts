@@ -103,6 +103,7 @@ export async function fetchBillReviewEvidence(
         !Number.isSafeInteger(row.amount_cents) || row.amount_cents <= 0) return [];
     const category = row.category_id ? categoryById.get(row.category_id) : undefined;
     const group = category && groupTypes.get(category.group_id);
+    if (group === 'transfer') return [];
     const income = group === 'income';
     return [{
       id: row.id, date: row.date, accountId: row.account_id, currency, amountCents: row.amount_cents,

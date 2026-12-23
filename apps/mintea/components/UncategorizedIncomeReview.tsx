@@ -3,15 +3,13 @@ import { Pressable, Text, View } from 'react-native';
 import { formatFullDate, formatMoney, type DateRange, type PeriodSummary, type UncategorizedInflowEvidence } from '@mintea/core';
 
 import { SpendingTransactions } from './SpendingTransactions';
-
-const percentage = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 });
+import { displayableSavingsRate, formatSavingsRate, savingsRateNeedsContext } from './reports/savingsRatePresentation';
 
 // A return or transfer can be the only reason net income is positive. Keep
 // the exact rate with the credits that make it calculable in that case.
 export function savingsRateNeedsReview(period: PeriodSummary, evidence: UncategorizedInflowEvidence) {
   return evidence.entries.length > 0 && Number.isSafeInteger(evidence.amountCents) &&
-    Number.isSafeInteger(period.netCents) && Number.isSafeInteger(period.incomeCents) &&
-    period.incomeCents > 0 && evidence.amountCents >= period.incomeCents && Number.isFinite(period.savingsRate);
+    evidence.amountCents >= period.incomeCents && displayableSavingsRate(period) !== null;
 }
 
 export function UncategorizedIncomeReview({ evidence, currency, range, period, className = '' }: {
@@ -29,7 +27,7 @@ export function UncategorizedIncomeReview({ evidence, currency, range, period, c
   const total = Number.isSafeInteger(amountCents) ? `${formatMoney(amountCents, { currency })} in uncategorized inflows` : 'Uncategorized inflows';
   const countedToward = period ? 'net income' : 'the recent income average';
   const reviewRate = period && savingsRateNeedsReview(period, evidence) ? period.savingsRate : null;
-  const formula = period && reviewRate === null && Number.isFinite(period.savingsRate) && Number.isSafeInteger(period.incomeCents) && period.incomeCents > 0
+  const formula = period && reviewRate === null && displayableSavingsRate(period) !== null && !savingsRateNeedsContext(period)
     ? ` The savings rate divides net cash flow by ${formatMoney(period.incomeCents, { currency })} in net income.` : '';
   const dates = range.start === range.end ? formatFullDate(range.end)
     : `${formatFullDate(range.start)} through ${formatFullDate(range.end)}`;
@@ -51,7 +49,7 @@ export function UncategorizedIncomeReview({ evidence, currency, range, period, c
           {reviewRate !== null && period ? (
             <View className="gap-1 px-3 pt-3">
               <Text className="text-base font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-                {`Savings rate ${percentage.format(reviewRate)}`}
+                {`Savings rate ${formatSavingsRate(reviewRate)}`}
               </Text>
               <Text className={detail}>{`${formatMoney(period.netCents, { currency })} net cash flow divided by ${formatMoney(period.incomeCents, { currency })} net income.`}</Text>
               <Text className={detail}>For a refund, choose the original expense category. Mark transfers to exclude them from cash flow.</Text>

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, RefreshControl, ScrollView, Text, View, useWindowDimensions, type TextInput, type ViewProps } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
@@ -14,6 +14,7 @@ import {
   formatFullDate,
   isCardStatementPlan,
   isValidIsoDate,
+  matchesMovedBillDate,
   subscriptionReviewAgenda,
   subscriptionPriceChange,
   subscriptionAmountEvidence,
@@ -24,6 +25,7 @@ import {
   type BillEvent,
   type BillPlanInput,
   type BillPlanRow,
+  type MovedBillDate,
   type VisibleBill,
   type SubscriptionReviewPatch,
 } from '@mintea/core';
@@ -31,6 +33,7 @@ import {
 import { useBreakpoint } from '../../lib/breakpoints';
 import { sameBillEstimate } from '../../lib/billEstimateReview';
 import { closeBillDialog, openBillDialog, type BillDialogNavigation, type BillDialogStack } from '../../lib/billDialogStack';
+import { focusReturnedControl, routePressOpener } from '../../lib/modalRouteFocus';
 import { billInputFromEstimate, useRecurringBills, type BillSavingsTarget } from '../../lib/recurringBills';
 import { canSaveFiles, saveTextFile } from '../../lib/saveFile';
 import { useTheme } from '../../lib/theme';
@@ -41,6 +44,7 @@ import {
   canOpenBillSavings,
   type BillActions,
   type BillCancellationFocus,
+  type BillPaymentFocus,
 } from '../../components/RecurringBills';
 import { BillDateInput } from '../../components/BillDateInput';
 import { BillDialog, BillEditor } from '../../components/BillEditor';
@@ -77,9 +81,17 @@ type BillGroup = (typeof GROUPS)[number]['value'];
 type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; nominalDate: string } };
 type PaymentTarget = { scope: string; billId: string; nominalDate: string };
 type PaymentFeedback = { message: string; target: PaymentTarget; status: 'paid' | 'skipped' };
+type CalendarStatusFocus = {
+  billId: string;
+  nominalDate: string;
+  status: 'expected' | 'paid' | 'skipped';
+  row: BillPaymentFocus['row'];
+  cancel: () => void;
+};
 type Dialog =
   | { kind: 'schedule'; title: string; input: BillPlanInput; id?: string; editedAt?: string; estimate?: VisibleBill; draftVersion?: number }
   | { kind: 'move'; event: BillEvent; fromReview?: boolean }
+  | { kind: 'restore-moved-date'; move: MovedBillDate }
   | { kind: 'remove'; plan: BillPlanRow }
   | { kind: 'cancel-subscription'; bill: VisibleBill; confirmedDate?: string; focus?: BillCancellationFocus | undefined }
   | { kind: 'assisted-intake'; bill: VisibleBill; target: AssistedBillTarget }
@@ -159,6 +171,8 @@ export default function Bills() {
   const [calendarPayment, setCalendarPayment] = useState<{
     target: PaymentTarget; previousMonth: string | null; previousDay: string | null;
   } | null>(null);
+  const calendarStatusFocus = useRef<CalendarStatusFocus | null>(null);
+  const [savedCalendarStatus, setSavedCalendarStatus] = useState<CalendarStatusFocus | null>(null);
   const [requestedSubscription, setRequestedSubscription] = useState<SubscriptionTarget>();
   const [returnSubscription, setReturnSubscription] = useState<SubscriptionTarget | null>(null);
   const [annualReviews, setAnnualReviews] = useState<{ scope: string; keys: ReadonlySet<string> } | null>(null);
@@ -212,6 +226,8 @@ export default function Bills() {
     hidden: matchesBillName(data.hidden),
   } : null;
   const managedBills = manageResults?.[group] ?? [];
+  const managedBillIds = new Set(managedBills.map(({ id }) => id));
+  const managedMoves = group === 'tracked' ? data?.movedDates.filter(({ plan }) => managedBillIds.has(plan.id)) ?? [] : [];
   const dialogLayers = opened?.scope === reviewScope ? opened.layers : [];
   const activeDialog = dialogLayers.at(-1);
   const dialog = activeDialog?.dialog ?? null;
@@ -244,10 +260,13 @@ export default function Bills() {
   const dialogAccount = dialog?.kind === 'schedule' ? dialog.input.account_id
     : dialog?.kind === 'remove' ? dialog.plan.account_id
       : dialog?.kind === 'move' ? dialog.event.bill.accountId
-        : dialog?.kind === 'cancel-subscription' || dialog?.kind === 'assisted-intake' ? dialog.bill.accountId : undefined;
+        : dialog?.kind === 'restore-moved-date' ? dialog.move.plan.account_id
+          : dialog?.kind === 'cancel-subscription' || dialog?.kind === 'assisted-intake' ? dialog.bill.accountId : undefined;
   const dialogAccountUnavailable = Boolean(dialogAccount && data && historyChecked && !visibleAccounts.has(dialogAccount));
   const canShowDialog = Boolean(focused && data && !recurring.isError && opened?.scope === reviewScope &&
     (!dialogAccount || (historyChecked && !dialogAccountUnavailable)));
+  const staleMovedDate = dialog?.kind === 'restore-moved-date' && historyChecked &&
+    !data?.movedDates.some((move) => matchesMovedBillDate(dialog.move, move));
   const canShowRequests = focused && recurring.hasScope && dialog?.kind === 'assisted-history';
   const assistedTarget = dialog?.kind === 'assisted-intake' ? dialog.target : undefined;
   const assistedCurrent = Boolean(assistedTarget && data?.tracked.some(({ plan }) =>
@@ -332,6 +351,27 @@ export default function Bills() {
   const calendarEvents = data?.events.filter(({ date }) => date >= month && date <= monthEnd) ?? [];
   const selectedEvents = activeDay ? calendarEvents.filter(({ date }) => date === activeDay) : calendarEvents;
   const showCalendar = mode === 'calendar' || (sideBySide && mode === 'upcoming');
+  const savedCalendarEvent = savedCalendarStatus && selectedEvents.find((event) =>
+    event.bill.plan?.id === savedCalendarStatus.billId && event.nominalDate === savedCalendarStatus.nominalDate);
+  // A scope change (including a covering route) retires an in-flight focus handoff.
+  useLayoutEffect(() => () => calendarStatusFocus.current?.cancel(),
+    [activeDay, dialog, focused, mode, month, recurring.isError, reviewScope, selectedPayment]);
+  useLayoutEffect(() => {
+    const target = savedCalendarStatus;
+    if (!target || calendarStatusFocus.current !== target) return;
+    if (!savedCalendarEvent) { target.cancel(); return; }
+    // Undo can reveal a posted match instead of an expected occurrence.
+    if (savedCalendarEvent.status !== target.status && !(target.status === 'expected' && savedCalendarEvent.status === 'posted')) return;
+    const frame = requestAnimationFrame(() => {
+      if (calendarStatusFocus.current !== target) return;
+      const row = target.row.current;
+      target.cancel();
+      if (!row) return;
+      if (Platform.OS === 'web') focusReturnedControl({ opener: row, fallback: () => null }, document);
+      else AccessibilityInfo.sendAccessibilityEvent(row, 'focus');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [savedCalendarEvent, savedCalendarStatus]);
 
   const ready = focused && !dialog && !recurring.isError && !recurring.isSaving;
   const requestsReady = focused && !dialog && recurring.hasScope && !recurring.isSaving && calendarPhase !== 'saving';
@@ -345,7 +385,9 @@ export default function Bills() {
     }
     const intent = billOverviewIntent(fromOverview, fromOverview === 'requests' ? requestsReady : ready);
     if (!intent || intent === consumedOverview.current || (intent !== 'requests' && (!today || !defaultCurrency))) return;
-    if ((intent === 'upcoming' || intent === 'estimate-review' || (intent === 'calendar' && (billDay !== undefined || forecastDay !== undefined))) &&
+    if (intent === 'past-due' && !completeHistory) return;
+    if ((intent === 'upcoming' || intent === 'estimate-review' || intent === 'past-due' ||
+      (intent === 'calendar' && (billDay !== undefined || forecastDay !== undefined))) &&
       (!data || recurring.isRefreshing || recurring.historyStatus === 'checking')) return;
     consumedOverview.current = intent;
     router.setParams({ fromOverview: undefined, billDay: undefined, forecastDay: undefined, billPlanId: undefined, billNominalDate: undefined });
@@ -367,17 +409,20 @@ export default function Bills() {
       setFeedback(intent === 'cancel' ? 'Open a tracked subscription to check its cancellation options.'
         : 'Open a tracked bill to look for Compare prices.');
       scroll.current?.scrollTo({ y: 0, animated: false });
-    } else if (intent === 'calendar' && today) {
+    } else if ((intent === 'calendar' || intent === 'past-due') && today) {
       const exact = billPlanId !== undefined || billNominalDate !== undefined ? { planId: billPlanId, nominalDate: billNominalDate } : undefined;
-      const eligible = exact && !completeHistory ? []
-        : forecastDay === undefined ? data?.upcoming : data?.events.filter(({ date, status }) => date >= today && status === 'expected');
+      const eligible = intent === 'past-due' ? exact ? data?.overdue : []
+        : exact && !completeHistory ? []
+          : forecastDay === undefined ? data?.upcoming : data?.events.filter(({ date, status }) => date >= today && status === 'expected');
       const { selected, missing } = overviewCalendarDay(forecastDay ?? billDay, eligible ?? [], exact);
       setMonthChoice(selected ? selected.slice(0, 7) + '-01' : null);
       setSelectedDay(selected);
       setFeedback(missing && completeHistory ? (exact ? 'Could not verify that bill and due date. Review the current calendar.'
         : 'This date is no longer in your upcoming bills. Review the current calendar.') : null);
       setReturnSubscription(null);
-      setCalendarPayment(null);
+      if (intent === 'past-due' && selected && typeof billPlanId === 'string' && typeof billNominalDate === 'string') {
+        setCalendarPayment({ target: { scope: reviewScope, billId: billPlanId, nominalDate: billNominalDate }, previousMonth: monthChoice, previousDay: selectedDay });
+      } else setCalendarPayment(null);
       setMode('calendar');
       scroll.current?.scrollTo({ y: 0, animated: false });
       if (selected) requestAnimationFrame(() => {
@@ -419,8 +464,8 @@ export default function Bills() {
       const entry = { id: ++dialogId.current, dialog: newBill(today, defaultCurrency, 'bill') };
       setOpened(openBillDialog(null, reviewScope, entry, 'new'));
     }
-  }, [billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, forecastDay, fromOverview, ready,
-    recurring.historyStatus, recurring.isRefreshing, requestsReady, resetSave, reviewScope, router, today]);
+  }, [billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, forecastDay, fromOverview, monthChoice, ready,
+    recurring.historyStatus, recurring.isRefreshing, requestsReady, resetSave, reviewScope, router, selectedDay, today]);
   useEffect(() => {
     if (!fromStatement || !ready || !data || recurring.isRefreshing || recurring.historyStatus === 'checking') return;
     const statement = data.events.find(({ bill }) => bill.id === fromStatement && isCardStatementPlan(bill.plan));
@@ -526,12 +571,37 @@ export default function Bills() {
   function setStatus(event: BillEvent, status: 'expected' | 'paid' | 'skipped', fromReview = false) {
     if (!event.bill.plan) return;
     const message = status === 'paid' ? 'Marked paid.' : status === 'skipped' ? 'Skipped this due date.' : 'Restored the due date.';
-    void change({
+    return change({
       change: 'occurrence', event, status, fromReview,
       movedDate: event.override?.moved_date ?? null,
     }, status !== 'expected' && mode === 'upcoming' ? {
       message, status, target: { scope: reviewScope, billId: event.bill.plan.id, nominalDate: event.nominalDate },
     } : message);
+  }
+
+  function changeCalendarPaymentStatus(event: BillEvent, status: CalendarStatusFocus['status'], { opener, row }: BillPaymentFocus) {
+    if (!event.bill.plan || !focused || mode !== 'calendar' || dialog || changing.current || recurring.isSaving) return;
+    calendarStatusFocus.current?.cancel();
+    const doc = Platform.OS === 'web' ? document : null;
+    const action = doc ? routePressOpener(opener, doc) : null;
+    const interruptEvents = ['keydown', 'pointerdown', 'visibilitychange', 'wheel'] as const;
+    function cancel() {
+      if (calendarStatusFocus.current === target) calendarStatusFocus.current = null;
+      doc?.removeEventListener('focusin', focusMoved, true);
+      for (const type of interruptEvents) doc?.removeEventListener(type, cancel, true);
+    }
+    function focusMoved(event: FocusEvent) {
+      if (event.target !== action && event.target !== doc?.body && event.target !== doc?.documentElement) cancel();
+    }
+    const target = { billId: event.bill.plan.id, nominalDate: event.nominalDate, status, row, cancel };
+    calendarStatusFocus.current = target;
+    doc?.addEventListener('focusin', focusMoved, true);
+    for (const type of interruptEvents) doc?.addEventListener(type, cancel, true);
+    void setStatus(event, status)?.then((changed) => {
+      if (calendarStatusFocus.current !== target) return;
+      if (changed) setSavedCalendarStatus(target);
+      else cancel();
+    });
   }
 
   function showUpdatedPayment() {
@@ -700,7 +770,7 @@ export default function Bills() {
     const nextMonth = `${date.slice(0, 7)}-01`;
     const isInCalendar = Boolean(today && date >= addBillMonths(today, -12) && date <= addBillMonths(today, 12));
     const changed = await change({ change: 'occurrence', event, status: 'expected', fromReview, movedDate: date === event.nominalDate ? null : date },
-      `${restoring ? 'Original due date restored to' : 'Due date moved to'} ${formatFullDate(date)}.${isInCalendar ? '' : ' This date is outside the calendar’s current range.'}`, true);
+      `${restoring ? 'Original due date restored to' : 'Due date moved to'} ${formatFullDate(date)}.${isInCalendar ? '' : ' This date is outside Calendar’s current range. Review moved due dates under Manage.'}`, true);
     if (changed && mode === 'calendar' && isInCalendar) {
       setMonthChoice(nextMonth);
       setSelectedDay(date);
@@ -735,6 +805,7 @@ export default function Bills() {
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView
         ref={scroll}
+        onTouchStart={Platform.OS === 'web' ? undefined : () => calendarStatusFocus.current?.cancel()}
         className="flex-1 bg-ink-50 dark:bg-ink-950"
         contentContainerClassName="pb-16"
         refreshControl={
@@ -923,7 +994,8 @@ export default function Bills() {
                             }} /> : null}
                           {otherPastDue.length > 0 ? (
                             <Card className={SURFACE}>
-                              <Pressable accessibilityRole="button" accessibilityState={{ expanded: showOtherPastDue }} aria-expanded={showOtherPastDue}
+                              <Pressable accessibilityRole="button" accessibilityLabel={completeHistory ? 'Past-due schedules' : 'Earlier schedules'}
+                                accessibilityState={{ expanded: showOtherPastDue }} aria-expanded={showOtherPastDue}
                                 onPress={() => setShowOtherPastDue(!showOtherPastDue)}
                                 className={`min-h-11 flex-row items-center justify-between gap-2 px-4 py-3 ${FOCUS}`}>
                                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
@@ -1000,6 +1072,26 @@ export default function Bills() {
                               ))}
                             </View>
                           </View>
+                          {managedMoves.length ? (
+                            <View className="mx-4 gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-800">
+                              <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+                                Moved due dates outside Calendar
+                              </Text>
+                              {managedMoves.map((move) => (
+                                <View key={`${move.plan.id}:${move.occurrence.nominal_date}`} className="flex-row flex-wrap items-center justify-between gap-2">
+                                  <View className="min-w-0 gap-1">
+                                    <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{move.plan.name}</Text>
+                                    <Text className="text-sm text-ink-600 dark:text-ink-300">
+                                      Originally due {formatFullDate(move.occurrence.nominal_date)} · Moved to {formatFullDate(move.occurrence.moved_date)}
+                                    </Text>
+                                  </View>
+                                  <Button label="Review move" accessibilityLabel={`Review moved due date for ${move.plan.name}, originally ${formatFullDate(move.occurrence.nominal_date)}`}
+                                    variant="secondary" disabled={recurring.isSaving || recurring.isRefreshing}
+                                    onPress={() => openDialog({ kind: 'restore-moved-date', move })} />
+                                </View>
+                              ))}
+                            </View>
+                          ) : null}
                           {managedBills.length ? <BillScheduleRows bills={managedBills} completeHistory={completeHistory} {...actions} />
                             : manageSearchTerm ? (
                               <View className="pb-2">
@@ -1077,7 +1169,8 @@ export default function Bills() {
                                 initialExpanded={selectedPayment ? selectedEvents.find((event) =>
                                   event.bill.plan?.id === selectedPayment.billId && event.nominalDate === selectedPayment.nominalDate) : undefined}
                                 events={selectedEvents} today={data.today} completeHistory={completeHistory}
-                                hideDateHeading={Boolean(activeDay)} {...actions} /> : completeHistory || (mode === 'calendar' && activeDay) ? (
+                                hideDateHeading={Boolean(activeDay)} {...actions}
+                                onCalendarStatus={mode === 'calendar' ? changeCalendarPaymentStatus : undefined} /> : completeHistory || (mode === 'calendar' && activeDay) ? (
                                 <View className="items-start gap-2 px-4 pb-4 sm:px-5">
                                   {completeHistory ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                                     {activeDay ? 'No payments shown on this date.' : 'No payments shown this month.'}
@@ -1186,6 +1279,24 @@ export default function Bills() {
                   onSave={(input) => void change({ change: 'save', id: dialog.id, editedAt: dialog.editedAt, input, estimate: source },
                     input.classification === 'subscription' ? 'Subscription saved.'
                       : mode === 'subscriptions' ? 'Saved as a bill. Find the schedule in Manage.' : 'Bill schedule saved.', true)} />
+              ) : null}
+              {dialog.kind === 'restore-moved-date' ? (
+                <BillDialog title="Restore original due date?" onClose={closeDialog} visible={visible} busy={recurring.isSaving}>
+                  <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{dialog.move.plan.name}</Text>
+                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                    Currently moved to {formatFullDate(dialog.move.occurrence.moved_date)}. Restore the due date to {formatFullDate(dialog.move.occurrence.nominal_date)}.
+                  </Text>
+                  {!historyChecked ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
+                    Checking the current schedule…
+                  </Text> : staleMovedDate ? <ErrorNotice message="This moved due date changed or is no longer available. Close this review and check Manage again." />
+                    : recurring.saveError ? <ErrorNotice message={recurring.saveError.message} /> : null}
+                  <View className="flex-row flex-wrap gap-2">
+                    <Button label="Keep moved date" variant="secondary" disabled={recurring.isSaving} onPress={closeDialog} />
+                    <Button label="Restore original date" loading={recurring.isSaving} disabled={!historyChecked || staleMovedDate || recurring.isRefreshing}
+                      onPress={() => void change({ change: 'restore-moved-date', reviewed: dialog.move },
+                        `Original due date restored to ${formatFullDate(dialog.move.occurrence.nominal_date)}.`, true)} />
+                  </View>
+                </BillDialog>
               ) : null}
               {dialog.kind === 'move' ? (
                 <BillDialog title="Move due date" onClose={closeDialog} visible={visible} busy={recurring.isSaving}>

@@ -36,6 +36,7 @@ const CADENCES = Object.keys(CADENCE) as DetectedCadence[];
 const DAY_MS = 86_400_000;
 const MAX_EVIDENCE = 60;
 export const OVERDUE_ESTIMATE_DAYS = 14;
+const TRACKED_PAST_DUE_DAYS = 90;
 /** This bound limits comparisons and excludes very frequent payees without distinctive patterns. */
 const MAX_PAYEE_ROWS = 180;
 
@@ -720,6 +721,37 @@ export function billScheduleDates(
   }
 }
 
+export type MovedBillDate = {
+  plan: BillPlanRow;
+  occurrence: BillOccurrenceRow & { moved_date: IsoDate };
+};
+
+/** Keep explicit moves manageable even when their calendar occurrences are omitted. */
+export function movedBillDatesOutsideCalendar(
+  tracked: readonly Pick<VisibleBill, 'plan'>[], overrides: readonly BillOccurrenceRow[], today: IsoDate,
+): MovedBillDate[] {
+  const plans = new Map(tracked.flatMap<[string, BillPlanRow]>(({ plan }) =>
+    plan?.state === 'tracked' && !plan.card_account_id ? [[plan.id, plan]] : []));
+  const first = addBillMonths(today, -12);
+  const last = addBillMonths(today, 12);
+  return overrides.flatMap((occurrence) => {
+    const { bill_id, nominal_date, moved_date } = occurrence;
+    const plan = plans.get(bill_id);
+    if (!plan || !moved_date || moved_date === nominal_date || (moved_date >= first && moved_date <= last)) return [];
+    const cutoff = plan.cancellation_effective_date;
+    if (cutoff && (moved_date >= cutoff || nominal_date >= cutoff)) return [];
+    if (!billScheduleDates(plan, { start: nominal_date, end: nominal_date }).length) return [];
+    return [{ plan, occurrence: { ...occurrence, moved_date } }];
+  }).sort((a, b) => a.occurrence.nominal_date.localeCompare(b.occurrence.nominal_date) || a.plan.name.localeCompare(b.plan.name));
+}
+
+export function matchesMovedBillDate(reviewed: MovedBillDate, current: MovedBillDate) {
+  return reviewed.plan.id === current.plan.id && reviewed.plan.user_id === current.plan.user_id &&
+    reviewed.plan.household_id === current.plan.household_id && reviewed.plan.updated_at === current.plan.updated_at &&
+    reviewed.occurrence.nominal_date === current.occurrence.nominal_date && reviewed.occurrence.moved_date === current.occurrence.moved_date &&
+    reviewed.occurrence.status === current.occurrence.status && reviewed.occurrence.updated_at === current.occurrence.updated_at;
+}
+
 /** New schedules only. Existing schedules also need their payment evidence,
  * moves, skips, price history and cancellations before displaying a cost. */
 export function previewBillSchedule(
@@ -746,19 +778,26 @@ function paymentTolerance(cadence: BillCadence) {
   return cadence === 'once' ? 3 : Math.min(5, CADENCE[cadence].tolerance);
 }
 
+function isPastDueSchedule({ bill, date, nominalDate }: BillEvent, today: IsoDate, start: IsoDate) {
+  const plan = bill.plan;
+  const cutoff = plan?.cancellation_effective_date;
+  return plan?.state === 'tracked' && date < today && (bill.cadence === 'once' || date >= start) &&
+    (!cutoff || (date < cutoff && nominalDate < cutoff));
+}
+
 /** Keep the review separate from the schedule's immediate past-due status. */
 export function reviewOverdueBills(
   events: BillEvent[], today: IsoDate, visibleAccountIds: ReadonlySet<string>, historyStart: IsoDate | null,
   nearbyPayments: LedgerBillPayment[] = [],
 ): BillEvent[] {
   if (!historyStart) return [];
+  const start = addBillDays(today, -TRACKED_PAST_DUE_DAYS);
   const latest = new Map<string, BillEvent>();
   for (const event of events) {
     const { bill, date } = event;
-    const plan = bill.plan;
-    if (plan?.state !== 'tracked' || (plan.account_id && !visibleAccountIds.has(plan.account_id))) continue;
-    if (plan.cancellation_effective_date && date >= plan.cancellation_effective_date) continue;
-    if (date >= today || (latest.get(bill.id)?.date ?? '') > date) continue;
+    const accountId = bill.plan?.account_id;
+    if (!isPastDueSchedule(event, today, start) || (accountId && !visibleAccountIds.has(accountId))) continue;
+    if ((latest.get(bill.id)?.date ?? '') > date) continue;
     latest.set(bill.id, event);
   }
   return [...latest.values()].filter(({ bill, date, nominalDate, status, hasPossibleMatch, override }) => {
@@ -768,7 +807,6 @@ export function reviewOverdueBills(
     const payee = normalizePayee(bill.name);
     const expectedAmount = bill.plan ? occurrenceMatchAmount(bill.plan, nominalDate) : bill.estimatedAmountCents;
     return status === 'expected' && !hasPossibleMatch && addBillDays(date, Math.max(3, tolerance)) < today &&
-      (bill.cadence === 'once' || date >= addBillDays(today, -30)) &&
       (!bill.accountId || (earliestMatch >= historyStart && !nearbyPayments.some((payment) =>
         payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
         (!payment.splitParent || payment.amountCents === expectedAmount) &&
@@ -1199,10 +1237,10 @@ export function buildRecurringWorkspace({
     }
   }
   const { upcoming, totals } = upcomingBillWindow(events, today);
+  const pastDueStart = addBillDays(today, -TRACKED_PAST_DUE_DAYS);
   const overdue = new Map<string, BillEvent>();
   for (const event of events) {
-    if (event.bill.plan && event.date < today && event.status === 'expected' &&
-        (event.bill.cadence === 'once' || event.date >= addBillDays(today, -30))) {
+    if (event.status === 'expected' && isPastDueSchedule(event, today, pastDueStart)) {
       overdue.set(event.bill.id, event);
     }
   }

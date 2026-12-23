@@ -96,12 +96,15 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     savedRecording.sessionScope === sessionScope ? savedRecording : null;
   const recordingHousehold = Boolean(recording && householdId === recording.householdId);
   const accounts = useQuery({ ...accountsQuery(client), enabled: recordingHousehold });
+  const checkingSavedAccount = profile.isPending || profile.isFetching ||
+    (recordingHousehold && (accounts.isPending || accounts.isFetching));
   const canVerifyAccount = recordingHousehold && profile.isSuccess && !profile.isFetching && !profile.isPaused &&
     !profile.isPlaceholderData && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData && !accounts.isPaused;
-  const savedAccount = canVerifyAccount ? verifiedOutcomeAccount(recording, accounts.data, session?.user.id, revision) : undefined;
+  const verifiedAccount = canVerifyAccount ? verifiedOutcomeAccount(recording, accounts.data, session?.user.id, revision) : undefined;
   const accountQualifiers = useAccountDisambiguation(canVerifyAccount ? accounts.data : undefined, session?.user.id, householdId);
-  const recordAccountId = savedAccount?.is_manual && manualActivityAccounts([savedAccount], savedAccount.household_id, savedAccount.owner_user_id)
-    .eligible.length ? savedAccount.id : undefined;
+  const savedAccount = verifiedAccount?.is_manual && manualActivityAccounts([verifiedAccount], verifiedAccount.household_id, verifiedAccount.owner_user_id)
+    .eligible.length ? verifiedAccount : undefined;
+  const recordAccountId = savedAccount?.id;
   const latestRecordAccount = useRef(recordAccountId);
   latestRecordAccount.current = recordAccountId;
   const successHeading = useRef<Text>(null);
@@ -296,19 +299,21 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     <Screen maxWidth="5xl">
       <ModalHeader title="Account added" titleRef={successHeading} onClose={closeSaved} closeDisabled={create.isPending} />
       <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-3 px-4 pt-6 pb-16 sm:px-6">
-        {recordAccountId && savedAccount ? (
-          <SaveSummary label="Net worth contribution" title={accountChoiceLabel(savedAccount, accountQualifiers)}
-            amount={formatExactMoney(savedAccount.current_balance_cents, savedAccount.currency)}
+        {savedAccount || checkingSavedAccount ? (
+          <SaveSummary label="Net worth contribution"
+            title={savedAccount ? accountChoiceLabel(savedAccount, accountQualifiers) : 'Checking account…'}
+            amount={savedAccount ? formatExactMoney(savedAccount.current_balance_cents, savedAccount.currency) : undefined}
             details={[
-              ['Account type', accountTypes.find((option) => option.type === savedAccount.type &&
-                option.isAsset === savedAccount.is_asset)?.name ?? 'Manual account'],
-              ['Visibility', savedAccount.visibility === 'family' ? 'Shared with family' : 'Private'],
+              ['Account type', savedAccount && (accountTypes.find((option) => option.type === savedAccount.type &&
+                option.isAsset === savedAccount.is_asset)?.name ?? 'Manual account')],
+              ['Visibility', savedAccount && (savedAccount.visibility === 'family' ? 'Shared with family' : 'Private')],
             ]} />
         ) : null}
-        {recordAccountId ? <Button label="Record activity" onPress={openRecording} disabled={create.isPending} /> : (
+        {recordAccountId || checkingSavedAccount ? (
+          <Button label="Record activity" onPress={openRecording} disabled={!recordAccountId || create.isPending} />
+        ) : (
           <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
-            {profile.isPending || profile.isFetching || (recordingHousehold && (accounts.isPending || accounts.isFetching))
-              ? 'Checking where to record activity…' : 'Open Transactions to choose an account for your activity.'}
+            Open Transactions to choose an account for your activity.
           </Text>
         )}
         <Button label="Done" variant="secondary" onPress={closeSaved} disabled={create.isPending} />
