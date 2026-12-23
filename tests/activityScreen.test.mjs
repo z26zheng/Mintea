@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
+import { QueryClient } from '@tanstack/react-query';
 import { dismissalHarness } from './support/iosDismissal.mjs';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
@@ -10,6 +11,7 @@ import * as presentation from '../apps/mintea/components/transactionPresentation
 import * as bulkPicker from '../apps/mintea/lib/bulkPicker.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
 
 const coreRoot = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -60,6 +62,8 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
   let timerId = 0;
   const timers = new Map();
   let viewer = { id: 'reader', household_id: 'household', timezone: 'UTC' };
+  let sessionScope = {};
+  const cache = new QueryClient();
   const profile = { isSuccess: true, data: viewer, refetch: async () => { reads.push('profile'); } };
   let reportingDay = day;
   const request = { variables: null, callbacks: null };
@@ -128,11 +132,11 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
-      useQuery: ({ queryKey: [key] }) => ({
+      useQuery: ({ queryKey }) => queryKey[0] === 'recorded-activity-outcome' ? { data: cache.getQueryData(queryKey) } : ({
         accounts: accountCatalog, profile, merchants: merchantCatalog,
-      })[key] ?? { isSuccess: true, data: [] },
+      })[queryKey[0]] ?? { isSuccess: true, data: [] },
       useInfiniteQuery: (options) => { queryKey = options.queryKey; queryEnabled = options.enabled !== false; return page; },
-      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useQueryClient: () => cache,
       useMutation: (callbacks) => ({ mutate: (variables) => {
         callbacks.onMutate();
         Object.assign(request, { variables, callbacks });
@@ -140,13 +144,14 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     },
     '@mintea/core': { ...core, hydrateTransactions: (rows) => rows },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
-    '../../lib/auth': { useAuth: () => ({ session: { user: { id: viewer.id } } }) },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: viewer.id } }, sessionScope }) },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, ...access, monitor }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => {
       opened.push(route);
       openDetails.push({ opener, fallback });
     } },
+    '../../lib/recordedActivityOutcome': recordingOutcome,
     '../../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide }) },
     '../../lib/useInlineFocus': { inlineEscape: (close) => ({ onKeyUp: ({ key }) => { if (key === 'Escape') close(); } }) },
     '../../lib/modalRouteFocus': modalRouteFocus,
@@ -192,6 +197,12 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     summary() { return this.find(({ props }) => props.testID === 'activity-result-summary'); },
     measure(width) { this.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } }); },
     setViewer(id, household_id) { profile.data = viewer = { ...viewer, id, household_id }; },
+    changeSession() { sessionScope = {}; },
+    deliverRecording(token, id) {
+      return recordingOutcome.deliverRecordedActivity(cache, token,
+        { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope },
+        { id, accountId, isTransfer: false });
+    },
     setReportingDay(value) { reportingDay = value; },
     setOnline(value) { online = value; },
     setAccess(next) { Object.assign(access, next); },
@@ -207,6 +218,13 @@ function activityScreen({ params = {}, fontScale = 1, online = true, wide = true
     merchantCatalog,
     profile,
   };
+}
+
+function assertAddRoute(route, selectedAccountId) {
+  assert.equal(route.pathname, '/transaction/new');
+  assert.equal(route.params.accountId, selectedAccountId);
+  assert.equal(typeof route.params.activityReturn, 'string');
+  assert.ok(route.params.activityReturn);
 }
 
 test('Activity distinguishes both transfer accounts on phone and desktop and omits stale account labels', () => {
@@ -415,7 +433,7 @@ test('Activity offers account setup only for a verified household without a tran
     const add = screen.action('Add transaction');
     const previousCount = screen.opened.length;
     add.props.onPress({ currentTarget: {} });
-    if (status.data[0] === bank) assert.equal(screen.opened.at(-1), '/transaction/new');
+    if (status.data[0] === bank) assertAddRoute(screen.opened.at(-1));
     else {
       assert.equal(add.props.disabled, true);
       assert.equal(screen.opened.length, previousCount);
@@ -432,9 +450,9 @@ test('adding from a single eligible account view starts a transaction in that ac
     screen.action('Add transaction').props.onPress({ currentTarget: {} });
     return screen.opened.at(-1);
   };
-  assert.deepEqual(openAdd(), { pathname: '/transaction/new', params: { accountId } });
+  assertAddRoute(openAdd(), accountId);
   checking.is_hidden = true;
-  assert.equal(openAdd(), '/transaction/new');
+  assertAddRoute(openAdd());
   checking.is_hidden = false;
   screen.accountCatalog.isPaused = true;
   const beforePause = screen.opened.length;
@@ -473,7 +491,9 @@ test('Transactions offers a named import action and keeps Add one click away on 
     const filters = screen.filters();
     importAction.props.onPress({ currentTarget: opener });
     addAction.props.onPress({ currentTarget: {} });
-    assert.deepEqual(screen.opened, ['/import', '/transaction/new']);
+    assert.equal(screen.opened.length, 2);
+    assert.equal(screen.opened[0], '/import');
+    assertAddRoute(screen.opened[1]);
     assert.equal(screen.openDetails[0].opener, opener);
     assert.equal(screen.openDetails[0].fallback(), fallback);
     assert.deepEqual(screen.filters(), filters);
@@ -576,7 +596,9 @@ test('a warm offline Activity keeps both actions discoverable and reuses a verif
   assert.deepEqual(screen.opened, []);
   screen.action('Add transaction').props.onPress({ currentTarget: {} });
   screen.action('Import transactions').props.onPress({ currentTarget: {} });
-  assert.deepEqual(screen.opened, [{ pathname: '/transaction/new', params: { accountId } }, '/import']);
+  assert.equal(screen.opened.length, 2);
+  assertAddRoute(screen.opened[0], accountId);
+  assert.equal(screen.opened[1], '/import');
 });
 
 test('an access check started after render prevents entry actions from forwarding the old account scope', () => {
@@ -593,7 +615,53 @@ test('an access check started after render prevents entry actions from forwardin
   screen.accountCatalog.data = [{ ...screen.accountCatalog.data[0], id: 'another-account' }];
   screen.render();
   screen.action('Add transaction').props.onPress({ currentTarget: {} });
-  assert.deepEqual(screen.opened, ['/transaction/new']);
+  assert.equal(screen.opened.length, 1);
+  assertAddRoute(screen.opened[0]);
+});
+
+test('Activity displays a saved entry outside the review search without resetting the filters', () => {
+  const params = { accountId, review: '1', startDate: '2026-10-01', endDate: '2026-10-31' };
+  const screen = activityScreen({ params });
+  screen.render();
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'coffee' } });
+  screen.render();
+  const filters = screen.filters();
+  screen.action('Add transaction').props.onPress({ currentTarget: {} });
+  const { activityReturn } = screen.opened[0].params;
+  assert.equal(screen.deliverRecording('other-origin', 'other-transaction'), false);
+  assert.equal(screen.deliverRecording(activityReturn, 'saved-transaction'), true);
+  assert.equal(screen.deliverRecording(activityReturn, 'other-transaction'), false);
+  screen.render();
+  const banner = screen.find(({ props }) => props.role === 'status' && props.children === 'Transaction recorded');
+  assert.equal(banner.props.accessibilityLiveRegion, 'polite');
+  const opener = {};
+  screen.action('View transaction').props.onPress({ currentTarget: opener });
+  assert.deepEqual(screen.opened[1], { pathname: '/transaction/[id]', params: { id: 'saved-transaction' } });
+  assert.equal(screen.openDetails[1].opener, opener);
+  screen.render();
+  assert.deepEqual(screen.filters(), filters);
+  assert.deepEqual(params, { accountId, review: '1', startDate: '2026-10-01', endDate: '2026-10-31' });
+  screen.action('Dismiss confirmation').props.onPress();
+  screen.render();
+  assert.equal(screen.action('View transaction'), undefined);
+});
+
+test('a recording confirmation cannot cross account access revisions or sign-ins', () => {
+  for (const revoke of [(screen) => screen.setAccess({ revision: 1 }), (screen) => screen.changeSession()]) {
+    const screen = activityScreen();
+    screen.render();
+    screen.action('Add transaction').props.onPress({ currentTarget: {} });
+    const { activityReturn } = screen.opened[0].params;
+    assert.equal(screen.deliverRecording(activityReturn, 'saved-transaction'), true);
+    screen.render();
+    const view = screen.action('View transaction');
+    assert.ok(view);
+    revoke(screen);
+    screen.render();
+    assert.equal(screen.action('View transaction'), undefined);
+    view.props.onPress({ currentTarget: {} });
+    assert.equal(screen.opened.length, 1);
+  }
 });
 
 test('Activity measures the scene, keys results by committed search and keeps text and scope when removing filters', () => {

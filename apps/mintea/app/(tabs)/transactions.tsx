@@ -2,6 +2,7 @@ import { useReportingDate } from '../../lib/useReportingDate';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Platform,
   Pressable,
@@ -11,12 +12,13 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  type GestureResponderEvent,
   type View as NativeView,
 } from 'react-native';
-import { useLocalSearchParams, useNavigation, type Href } from 'expo-router';
+import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { onlineManager, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountGroupKey,
   accountsQuery,
@@ -60,6 +62,7 @@ import { activityAccountCatalog } from '../../lib/accountDisambiguation';
 import { categoryImpactContext } from '../../lib/categoryImpact';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useRouteModal } from '../../lib/routeModal';
+import { recordedActivityKey, sameActivityScope, type RecordedActivityOutcome } from '../../lib/recordedActivityOutcome';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { inlineEscape } from '../../lib/useInlineFocus';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
@@ -211,7 +214,7 @@ function savedFilterState(settings: ActivitySearchSettings): FilterState {
 }
 
 export default function Transactions() {
-  const { client, session } = useAuth();
+  const { client, session, sessionScope } = useAuth();
   const access = useAccountAccess();
   const navigation = useNavigation<{ setParams(next: Partial<LinkedFilters>): void }>();
   const openModal = useRouteModal();
@@ -392,14 +395,22 @@ export default function Transactions() {
   const addLabel = setup ? 'Add manual account' : 'Add transaction';
   const filteredAccountId = state.accounts.length === 1
     ? entryAccounts?.eligible.find(({ id }) => id === state.accounts[0])?.id : undefined;
-  const addRoute: Href = setup ? '/account/new' : filteredAccountId
-    ? { pathname: '/transaction/new', params: { accountId: filteredAccountId } } : '/transaction/new';
   const workspace = session && householdId ? `${session.user.id}:${householdId}` : null;
   const currentWorkspace = useRef(workspace);
   currentWorkspace.current = workspace;
+  const currentSessionScope = useRef(sessionScope);
+  currentSessionScope.current = sessionScope;
+  const [recordingToken, setRecordingToken] = useState<string | null>(null);
+  const { data: recordingOutcome } = useQuery<RecordedActivityOutcome>({
+    queryKey: recordedActivityKey(recordingToken), queryFn: skipToken,
+  });
+  const recordingScope = session && householdId
+    ? { viewerId: session.user.id, householdId, revision: access?.revision ?? 0, sessionScope } : null;
+  const recordedEntry = recordingOutcome?.entry && recordingScope && sameActivityScope(recordingOutcome, recordingScope) &&
+    entryAccounts?.eligible.some(({ id }) => id === recordingOutcome.entry?.accountId) ? recordingOutcome.entry : null;
 
   function entryAccessIsCurrent() {
-    if (!readOnline() || currentWorkspace.current !== workspace) return false;
+    if (!readOnline() || currentWorkspace.current !== workspace || currentSessionScope.current !== sessionScope) return false;
     if (!access?.managed) return true;
     const latest = access.monitor.getSnapshot();
     return latest.status === 'ready' && latest.revision === access.revision;
@@ -407,7 +418,18 @@ export default function Transactions() {
 
   function openEntry(action: 'add' | 'import', opener: unknown) {
     if (entryBlocked || !entryAccessIsCurrent() || (action === 'import' && !canImport)) return;
-    openModal(action === 'import' ? '/import' : addRoute, opener, () => heading.current);
+    const fallback = () => heading.current;
+    if (action === 'import' || setup) {
+      openModal(action === 'import' ? '/import' : '/account/new', opener, fallback);
+      return;
+    }
+    if (!recordingScope) return;
+    if (recordingToken) queryClient.removeQueries({ queryKey: recordedActivityKey(recordingToken), exact: true });
+    const activityReturn = globalThis.crypto?.randomUUID?.() ?? `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    queryClient.setQueryData<RecordedActivityOutcome>(recordedActivityKey(activityReturn), recordingScope);
+    setRecordingToken(activityReturn);
+    openModal({ pathname: '/transaction/new', params: { activityReturn, ...(filteredAccountId ? { accountId: filteredAccountId } : {}) } },
+      opener, fallback);
   }
 
   const accountRows = !entryChecking && (!access?.managed || access.status === 'ready') &&
@@ -1027,6 +1049,26 @@ export default function Transactions() {
           </View>
         </View>
 
+        {recordedEntry ? (
+          <View className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-2 rounded-lg border border-mint-200 bg-mint-50 px-3 py-1.5 dark:border-mint-900 dark:bg-mint-950/50">
+            <Text role="status" accessibilityLiveRegion="polite"
+              className="min-w-0 flex-1 basis-[140px] text-sm font-medium text-mint-950 dark:text-mint-100">
+              {recordedEntry.isTransfer ? 'Transfer recorded' : 'Transaction recorded'}
+            </Text>
+            <BulkButton label={recordedEntry.isTransfer ? 'View transfer' : 'View transaction'} disabled={false} onPress={(event) => {
+              if (!entryAccessIsCurrent()) return;
+              openModal({ pathname: '/transaction/[id]', params: { id: recordedEntry.id } }, event.currentTarget, () => heading.current);
+            }} />
+            <BulkButton label="Dismiss confirmation" disabled={false} onPress={() => {
+              queryClient.removeQueries({ queryKey: recordedActivityKey(recordingToken), exact: true });
+              setRecordingToken(null);
+              if (!heading.current) return;
+              if (Platform.OS === 'web') heading.current.focus();
+              else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+            }} />
+          </View>
+        ) : null}
+
         {entryMessage ? (
           <View className="mx-4 mb-2 flex-row flex-wrap items-center gap-x-2">
             <Text role="status" accessibilityLiveRegion="polite" testID="transaction-entry-status"
@@ -1610,7 +1652,7 @@ export default function Transactions() {
 function BulkButton({ label, disabled, onPress, primary = false }: {
   label: string;
   disabled: boolean;
-  onPress: () => void;
+  onPress: (event: GestureResponderEvent) => void;
   primary?: boolean;
 }) {
   return (

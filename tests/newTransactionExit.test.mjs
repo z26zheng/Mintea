@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { QueryClient } from '@tanstack/react-query';
 
 import * as activityRefresh from '../apps/mintea/lib/refreshRecordedActivity.ts';
+import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
 import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
@@ -31,7 +33,8 @@ function load(name, modules, browser, extra = '', timers = { setTimeout, clearTi
   return exports;
 }
 
-function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, categoryGroups = [], bottomInset = 42 } = {}) {
+function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, categoryGroups = [], bottomInset = 42,
+  activityReturn } = {}) {
   const slots = [];
   const commands = [];
   const hardware = new Set();
@@ -63,6 +66,8 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   let online = true;
   let blocksEarlierRecording = false;
   let sessionScope = {};
+  const cache = new QueryClient();
+  cache.invalidateQueries = ({ queryKey }) => { refreshed.push(queryKey); return refresh; };
   const requests = [];
   const persisted = [];
   const cleared = [];
@@ -117,11 +122,12 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     dispatch: (action) => { assert.equal(removeGuard, null); commands.push(['dispatch', action]); } };
   const expo = {
     useIsFocused: () => focused,
-    useLocalSearchParams: () => ({ accountId: link }),
+    useLocalSearchParams: () => ({ accountId: link, activityReturn }),
     usePathname: () => '/transaction/new',
     useNavigation: () => navigation,
     useRoute: () => ({ key: 'new-transaction' }),
-    useRouter: () => ({ replace: (target) => { assert.equal(removeGuard, null); commands.push(['replace', target]); },
+    useRouter: () => ({ canGoBack: () => backAvailable,
+      replace: (target) => { assert.equal(removeGuard, null); commands.push(['replace', target]); },
       push: (target) => commands.push(['push', target]) }),
     useFocusEffect: (effect) => useEffect(() => focused ? effect() : undefined, [effect, focused]),
   };
@@ -157,7 +163,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
       onlineManager: { isOnline: () => online },
       useQuery: (query) => query.key === 'profile' ? profile : query.key === 'accounts' ? catalog
         : query.key === 'category-tree' ? categories : { data: [] },
-      useQueryClient: () => ({ invalidateQueries: ({ queryKey }) => { refreshed.push(queryKey); return refresh; } }),
+      useQueryClient: () => cache,
       useMutation: (next) => {
         mutationOptions = next;
         return {
@@ -175,6 +181,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader', sessionScope }) },
     '../../lib/accountAccessBoundary': { useTransferAccountSetup: () => ({ handoff, scene, monitor, revision: accessRevision }) },
     '../../lib/refreshRecordedActivity': activityRefresh,
+    '../../lib/recordedActivityOutcome': recordingOutcome,
     '../../lib/categoryImpact': categoryImpact,
     '../../lib/manualRecording': { manualRecordingScope: () => 'reader:household:session', manualRecordingStore: {
       remember(scope, requestId) { persisted.push([scope, requestId]); return stage; },
@@ -227,6 +234,12 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   }
   return {
     render, commands, requests, catalog, profile, categories, modalOpeners, handoff, persisted, cleared, captured,
+    expectRecordingOutcome() {
+      cache.setQueryData(recordingOutcome.recordedActivityKey(activityReturn), {
+        viewerId: 'reader', householdId: profile.data.household_id, revision: accessRevision, sessionScope,
+      });
+    },
+    recordingOutcome: () => cache.getQueryData(recordingOutcome.recordedActivityKey(activityReturn))?.entry,
     waitForStage(promise) { stage = promise; },
     dispatchCapture() { return mutationOptions.mutationFn(result.variables); },
     retireSetup() { handoff.clear(scene); },
@@ -676,7 +689,8 @@ test('web Escape leaves nested pickers alone and confirmed Back replays the inte
 });
 
 test('record and add receipt is exclusive and hands off while the ledger refresh is still pending', async () => {
-  const screen = draftScreen('ios', { link: 'checking' });
+  const screen = draftScreen('ios', { link: 'checking', activityReturn: 'origin' });
+  screen.expectRecordingOutcome();
   let get = screen.render();
   get('Field', 'Amount (USD)').onChangeText('12.50');
   get('Field', 'Description').onChangeText('Coffee');
@@ -705,7 +719,96 @@ test('record and add receipt is exclusive and hands off while the ledger refresh
   assert.deepEqual(screen.commands.filter(([type]) => type === 'replace'), [
     ['replace', { pathname: '/transaction/[id]', params: { id: 'saved-transaction', focus: 'add-receipt' } }],
   ]);
+  assert.equal(screen.recordingOutcome(), undefined);
   refresh.resolve();
+});
+
+test('Record returns once to the originating list with the exact saved entry', async () => {
+  const screen = draftScreen('web', { link: 'checking', activityReturn: 'origin' });
+  screen.expectRecordingOutcome();
+  fillRecording(screen)('Header').onSave();
+  const refresh = Promise.withResolvers();
+  screen.pauseRefresh(refresh.promise);
+  screen.focus(false);
+  await screen.saved();
+  screen.render();
+  assert.equal(screen.recordingOutcome(), undefined);
+  assert.equal(screen.guarded, false);
+
+  screen.focus(true);
+  screen.render();
+  screen.render();
+  assert.deepEqual(screen.recordingOutcome(), { id: 'saved-transaction', accountId: 'checking', isTransfer: false });
+  assert.deepEqual(screen.commands.filter(([type]) => type !== 'keyboard'), [['dismiss']]);
+  refresh.resolve();
+});
+
+test('a recorded transfer returns its source entry and is identified as a transfer', async () => {
+  const screen = draftScreen('ios', { link: 'checking', activityReturn: 'origin' });
+  screen.expectRecordingOutcome();
+  screen.render()('SegmentedControl').onChange('transfer');
+  screen.render()('PickerField', 'To account').onPress();
+  const picker = screen.render()('AccountPicker');
+  picker.onSelect(screen.catalog.data[1]);
+  picker.onClose();
+  screen.render()('Field', 'Amount (USD)').onChangeText('25');
+  const get = screen.render();
+  assert.equal(get('Button', 'Record and add receipt'), undefined);
+  get('Header').onSave();
+  assert.equal(screen.requests[0].input.destinationAccountId, 'savings');
+  await screen.saved();
+  screen.render();
+  assert.deepEqual(screen.recordingOutcome(), { id: 'saved-transaction', accountId: 'checking', isTransfer: true });
+  assert.deepEqual(screen.commands.filter(([type]) => type !== 'keyboard'), [['dismiss']]);
+});
+
+test('recording without a live originating list offers Done or the exact saved entry', async () => {
+  const screen = draftScreen('web', { link: 'checking', activityReturn: 'expired' });
+  fillRecording(screen)('Header').onSave();
+  await screen.saved();
+  const get = screen.render();
+  assert.equal(get('ModalHeader').title, 'Transaction recorded');
+  assert.equal(get('Field', 'Description'), undefined);
+  assert.equal(get('LedgerActionDialog'), undefined);
+  assert.equal(screen.guarded, false);
+  const open = get('Button', 'View transaction').onPress;
+  screen.saveShortcut();
+  assert.equal(screen.requests.length, 1);
+  open();
+  open();
+  get('Button', 'Done').onPress();
+  assert.deepEqual(screen.commands.filter(([type]) => type !== 'keyboard'), [
+    ['replace', { pathname: '/transaction/[id]', params: { id: 'saved-transaction' } }],
+  ]);
+});
+
+test('a new session or a removed account suppresses a late recording confirmation', async () => {
+  for (const revoke of [(screen) => screen.changeSession(), (screen) => screen.catalog.data.shift()]) {
+    const screen = draftScreen('web', { link: 'checking', activityReturn: 'origin' });
+    screen.expectRecordingOutcome();
+    fillRecording(screen)('Header').onSave();
+    revoke(screen);
+    await screen.saved();
+    const get = screen.render();
+    assert.equal(screen.recordingOutcome(), undefined);
+    assert.equal(get('ModalHeader').title, 'Activity');
+    assert.equal(get('Button', 'View transaction'), undefined);
+    assert.equal(get('Field', 'Description'), undefined);
+    get('Button', 'Done').onPress();
+    assert.deepEqual(screen.commands.filter(([type]) => type !== 'keyboard'), [['dismiss']]);
+  }
+});
+
+test('only a linked account warns that a manual entry can double-count a bank import', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const [checking, savings] = screen.catalog.data;
+  const warning = ({ children }) => typeof children === 'string' && /counted twice/.test(children);
+  assert.equal(screen.render()('Text', warning), undefined);
+  screen.catalog.data = [{ ...checking, is_manual: false, plaid_item_id: 'plaid' }, savings];
+  const linked = screen.render();
+  assert.match(linked('Text', warning).children, /separate entry.*bank imports the same transaction/);
+  linked('SegmentedControl').onChange('transfer');
+  assert.equal(screen.render()('Text', warning), undefined);
 });
 
 test('an amount entered with a native decimal-comma keypad records the intended cents', () => {

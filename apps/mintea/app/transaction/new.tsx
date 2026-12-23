@@ -25,6 +25,7 @@ import {
 import { useAuth } from '../../lib/auth';
 import { useTransferAccountSetup } from '../../lib/accountAccessBoundary';
 import { refreshRecordedActivity } from '../../lib/refreshRecordedActivity';
+import { deliverRecordedActivity } from '../../lib/recordedActivityOutcome';
 import { manualRecordingScope, manualRecordingStore } from '../../lib/manualRecording';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { categoryImpact, categoryImpactContext } from '../../lib/categoryImpact';
@@ -60,7 +61,7 @@ const MODES: { value: EntryKind; label: string }[] = [
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 
 type RecordingRequest = {
-  input: ManualCaptureInput; viewerId: string; openReceipt: boolean; localScope: string | null; checking?: boolean;
+  input: ManualCaptureInput; viewerId: string; sessionScope: object; openReceipt: boolean; localScope: string | null; checking?: boolean;
 };
 const DEFINITIVE_REJECTIONS = new Set(['22023', '42501', 'P0002', '23503', '23514']);
 
@@ -120,7 +121,7 @@ function accountHint(account: AccountRow | undefined) {
 }
 
 function NewTransaction() {
-  const { client, queryViewer, session } = useAuth();
+  const { client, queryViewer, session, sessionScope } = useAuth();
   const router = useRouter();
   const openModal = useRouteModal();
   const focused = useIsFocused();
@@ -128,7 +129,7 @@ function NewTransaction() {
   const motionAllowed = useMotionAllowed();
   const scroll = useRef<ScrollView>(null);
   const dismiss = useDismiss('/(tabs)/transactions');
-  const { accountId: linkedAccountId } = useLocalSearchParams<{ accountId?: string }>();
+  const { accountId: linkedAccountId, activityReturn } = useLocalSearchParams<{ accountId?: string; activityReturn?: string }>();
   const queryClient = useQueryClient();
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -180,6 +181,7 @@ function NewTransaction() {
   const [connectionMessage, setConnectionMessage] = useState<string | null>(null);
   const saving = useRef(false);
   const completedExit = useRef(false);
+  const recordedHeading = useRef<Text>(null);
   const accountTrigger = useRef<View>(null);
   const destinationTrigger = useRef<View>(null);
   const categoryTrigger = useRef<View>(null);
@@ -308,21 +310,50 @@ function NewTransaction() {
     busy: recording || returningFromSetup || picker !== null,
     dismiss,
     onSave: !recordDisabled && !picker && !busy ? submit : undefined,
+    onEscape: create.isSuccess ? closeSaved : undefined,
     pendingSave: recordingIssue ? { title: 'Close this entry?', leaveLabel: 'Close entry' } : undefined,
     message: recordingIssue
       ? 'This transaction may already be recorded. Closing the form won’t undo it. Check Transactions before entering it again.'
       : 'Your unsaved activity will be cleared.',
   });
   const accountEditorBlocked = busy || Boolean(picker || exit.confirmation);
-  const recorded = create.data?.transaction_id;
-  const addReceipt = create.variables?.openReceipt;
+  const completed = create.variables;
+  const recorded = create.isSuccess && completed && !queryError && !profile.isPlaceholderData && !accounts.isPlaceholderData &&
+    completed.sessionScope === sessionScope && completed.viewerId === queryViewer && completed.viewerId === ownerId &&
+    completed.input.householdId === householdId &&
+    eligible.some(({ id }) => id === completed.input.accountId) &&
+    (!completed.input.destinationAccountId || eligible.some(({ id }) => id === completed.input.destinationAccountId))
+    ? create.data?.transaction_id : undefined;
+  const addReceipt = completed?.openReceipt;
 
   useEffect(() => {
-    if (!create.isSuccess || !recorded || !focused || completedExit.current) return;
+    if (!recorded || !completed || !focused || completedExit.current ||
+        !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision) return;
+    if (addReceipt) {
+      completedExit.current = true;
+      router.replace({ pathname: '/transaction/[id]', params: { id: recorded, focus: 'add-receipt' } });
+    } else if (typeof activityReturn === 'string' && router.canGoBack() && deliverRecordedActivity(queryClient, activityReturn, {
+      viewerId: completed.viewerId, householdId: completed.input.householdId, revision, sessionScope,
+    }, { id: recorded, accountId: completed.input.accountId, isTransfer: completed.input.kind === 'transfer' })) {
+      completedExit.current = true;
+      dismiss();
+    } else if (recordedHeading.current) {
+      if (Platform.OS === 'web') recordedHeading.current.focus();
+      else AccessibilityInfo.sendAccessibilityEvent(recordedHeading.current, 'focus');
+    }
+  }, [activityReturn, addReceipt, completed, dismiss, focused, monitor, queryClient, recorded, revision, router, sessionScope]);
+
+  function closeSaved() {
+    if (!focused || completedExit.current) return;
     completedExit.current = true;
-    if (addReceipt) router.replace({ pathname: '/transaction/[id]', params: { id: recorded, focus: 'add-receipt' } });
-    else dismiss();
-  }, [addReceipt, create.isSuccess, dismiss, focused, recorded, router]);
+    dismiss();
+  }
+
+  function viewRecorded() {
+    if (!recorded || !focused || completedExit.current || !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision) return;
+    completedExit.current = true;
+    router.replace({ pathname: '/transaction/[id]', params: { id: recorded } });
+  }
 
   function changeKind(next: EntryKind) {
     if (saving.current || pendingRequest.current || accountEditorBlocked || kind === next) return;
@@ -365,6 +396,7 @@ function NewTransaction() {
     setDateOverride(date);
     const request: RecordingRequest = {
       viewerId: ownerId,
+      sessionScope,
       openReceipt,
       localScope: manualRecordingScope(session, queryViewer, householdId),
       input: {
@@ -399,7 +431,8 @@ function NewTransaction() {
       setConnectionMessage('Verify your household before retrying this recording.');
       return;
     }
-    if (queryViewer !== request.viewerId || ownerId !== request.viewerId || householdId !== request.input.householdId) {
+    if (sessionScope !== request.sessionScope || queryViewer !== request.viewerId || ownerId !== request.viewerId ||
+        householdId !== request.input.householdId) {
       setConnectionMessage('Return to the original household to check this recording.');
       return;
     }
@@ -481,7 +514,18 @@ function NewTransaction() {
       </Text>
     </View>
   );
-  const form = !dirty && !busy && !picker && !exit.confirmation && (queryError || !eligible.length) ? (
+  const form = create.isSuccess ? (
+    <>
+      <ModalHeader title={recorded ? (isTransfer ? 'Transfer recorded' : 'Transaction recorded') : 'Activity'}
+        titleRef={recordedHeading} onClose={closeSaved} />
+      <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-3 px-4 py-6 sm:px-6">
+        <Button label="Done" onPress={closeSaved} />
+        {recorded && !addReceipt ? (
+          <Button label={isTransfer ? 'View transfer' : 'View transaction'} variant="secondary" onPress={viewRecorded} />
+        ) : null}
+      </ScrollView>
+    </>
+  ) : !dirty && !busy && !picker && !exit.confirmation && (queryError || !eligible.length) ? (
     <>
       <ModalHeader title="Add activity" onClose={exit.close} />
       <ScrollView contentContainerClassName="mx-auto w-full max-w-xl gap-4 px-4 py-6 sm:px-6">
@@ -553,8 +597,8 @@ function NewTransaction() {
                 buttonRef={accountTrigger}
               />
               {source && !source.is_manual && !isTransfer ? (
-                <Text className="text-xs leading-4 text-ink-600 dark:text-ink-400">
-                  Manual activity appears alongside this account’s bank imports.
+                <Text accessibilityLiveRegion="polite" className="text-xs leading-4 text-ink-600 dark:text-ink-400">
+                  This creates a separate entry. If your bank imports the same transaction, it can be counted twice.
                 </Text>
               ) : null}
             </View>
