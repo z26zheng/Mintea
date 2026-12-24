@@ -372,6 +372,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
         throw error;
       }
     },
+    switchingAccount: () => !!userId && exit?.status === 'switch-account',
     signInStatus: () => userId ? null : exit?.status ?? null,
     rememberGuarded(pathname: string, webLocation?: WebLocation) {
       if (blocked || exit) return;

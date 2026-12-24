@@ -9,16 +9,19 @@ export type SessionStorage = {
 
 // A locked keystore may reject the very first sign-out write. Keep a warning
 // in independent app storage so restarting cannot silently reopen that login.
-// Only a session UUID or a generic warning may leave the keystore. The marker
-// cannot authorize a read, a write, or a deletion.
+// Store only a session UUID with an optional switch hint, or a generic
+// warning. The marker cannot authorize a read, a write, or a deletion.
 export function createNativeExitWarning(store: SessionStorage, sessionKey: string) {
   const key = sessionKey + '.session-v2.exit';
   const unknown = 'pending';
+  const switchPrefix = 'switch:';
   const identifier = (id: string | null) => id && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) ? id : unknown;
   let marker: string | null = null;
   let initialized = false;
   let pending = store.getItem(key).then((saved) => {
-    if (!initialized) marker = saved === null ? null : identifier(saved);
+    if (initialized || saved === null) return;
+    const login = identifier(saved.startsWith(switchPrefix) ? saved.slice(switchPrefix.length) : saved);
+    marker = login !== unknown && saved.startsWith(switchPrefix) ? switchPrefix + login : login;
   }, () => { if (!initialized) marker = unknown; });
   function write(value: string | null) {
     initialized = true;
@@ -30,8 +33,15 @@ export function createNativeExitWarning(store: SessionStorage, sessionKey: strin
   }
   return {
     get ready() { return pending; },
-    matches(id: string | null) { return marker === unknown || marker === identifier(id); },
-    mark(id: string | null) { return write(identifier(id)); },
+    matches(id: string | null) {
+      const login = identifier(id);
+      return marker === unknown || marker === login || marker === switchPrefix + login;
+    },
+    switching(id: string | null) { return marker === switchPrefix + identifier(id); },
+    mark(id: string | null, switching = false) {
+      const login = identifier(id);
+      return write(switching && login !== unknown ? switchPrefix + login : login);
+    },
     clear() { return marker === null ? pending : write(null); },
   };
 }

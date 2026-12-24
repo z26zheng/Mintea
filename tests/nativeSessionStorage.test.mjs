@@ -849,6 +849,29 @@ test('a failed phone exit stays covered on cold startup, through renewal, and un
   assert.equal(nextStart.matches(id), false);
 });
 
+test('a switch warning survives restart only for a recognized login and never grants access', async () => {
+  const legacy = memory();
+  const id = '11111111-1111-4111-8111-111111111111';
+  const other = '22222222-2222-4222-8222-222222222222';
+  const exit = createNativeExitWarning(legacy, key);
+  await exit.mark(id, true);
+  const restored = createNativeExitWarning(legacy, key);
+  await restored.ready;
+  assert.equal(restored.matches(id), true);
+  assert.equal(restored.switching(id), true);
+  assert.equal(restored.matches(other), false);
+  assert.equal(restored.switching(other), false);
+  await restored.mark(id);
+  assert.equal(restored.matches(id), true);
+  assert.equal(restored.switching(id), false);
+  await restored.mark('not-an-id@example.test', true);
+  assert.deepEqual([...legacy.data.values()], ['pending']);
+  assert.equal(restored.matches(id), true);
+  assert.equal(restored.switching(id), false);
+  await restored.clear();
+  assert.equal(restored.matches(id), false);
+});
+
 test('sign-out warnings store no unrecognized identifiers and cannot dismiss a later request', async () => {
   const legacy = memory();
   const exit = createNativeExitWarning(legacy, key);

@@ -66,7 +66,8 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
   reviewFamily: boolean;
   retry?: RefObject<View | null>;
 }) {
-  const { signOut, resumeInvite, familySwitch, switchFamilyAccount, mfaStatus, verificationExit, resumeVerification } = useAuth();
+  const { signOut, resumeInvite, familySwitch, switchFamilyAccount, mfaStatus, verificationExit,
+    resumeVerification, authTask, retryingAccountSwitch } = useAuth();
   const busy = cancelling || verificationExit === 'pending';
   const failed = verificationExit === 'failed';
   const focused = useIsFocused();
@@ -109,6 +110,13 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
         // The signed-out route carries only the review intent. Keep the
         // pasted invitation in the provider until the next direct sign-in.
         await switchFamilyAccount(pending, () => activeSwitch.current === pending);
+        return;
+      }
+      if (failed && retryingAccountSwitch) {
+        await authTask.endSession('switch-account', signOut);
+        if (authTask.signInStatus() === 'switch-account') {
+          router.replace({ pathname: '/(auth)/sign-in', params: { status: 'switch-account' } });
+        }
         return;
       }
       await signOut();

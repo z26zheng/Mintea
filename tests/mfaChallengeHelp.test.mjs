@@ -160,6 +160,40 @@ test('public authenticator Help is available during checking, load failures, and
   }
 });
 
+test('retrying a failed account switch restores the chooser unless another login took over', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const replaced of [true, false]) {
+      const view = screen(platform, true);
+      view.fixture.params = {};
+      const task = flow.createAuthTask();
+      task.setUser('reader');
+      view.auth.authTask = task;
+      view.auth.mfaStatus = 'checking';
+      view.auth.verificationExit = 'failed';
+      view.auth.retryingAccountSwitch = true;
+      const leaving = Promise.withResolvers();
+      let calls = 0;
+      view.auth.signOut = async () => {
+        calls++;
+        assert.equal(task.switchingAccount(), true);
+        assert.equal(task.signInStatus(), null);
+        await leaving.promise;
+        task.setUser(null);
+        if (replaced) task.setUser('next');
+      };
+      const retry = view.render().find(({ props }) => props.label === 'Try signing out again').props;
+      retry.onPress();
+      retry.onPress();
+      assert.equal(calls, 1);
+      assert.deepEqual(view.fixture.replaced, []);
+      leaving.resolve();
+      await tick();
+      assert.deepEqual(view.fixture.replaced, replaced ? []
+        : [{ pathname: '/(auth)/sign-in', params: { status: 'switch-account' } }]);
+    }
+  }
+});
+
 test('a slow first security check offers a scoped exit without navigating away or exposing the invitation', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const platform of ['web', 'ios', 'android']) {

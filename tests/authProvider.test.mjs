@@ -600,6 +600,69 @@ test('a reload during a blocked exit keeps this tab private without pausing anot
   }
 });
 
+test('an interrupted Profile switch remembers the destination only for this tab and login', async () => {
+  const original = knownSession('first', 1, randomUUID());
+  const id = boundaries.localSessionId(original);
+  const view = authProvider('/settings', original, null, {
+    beforeStorageWrite() { throw new Error('busy'); },
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const current = view.render();
+  await assert.rejects(current.authTask.endSession('switch-account', current.signOut), /sign-in storage/);
+  const key = view.key + '-interrupted-exit';
+  const destination = key + '-switch';
+  assert.equal(view.tabItems.get(key), id);
+  assert.equal(view.tabItems.get(destination), id);
+  assert.equal(view.items.has(destination), false);
+  assert.equal(view.render().queryViewer, null);
+  assert.equal(view.render().retryingAccountSwitch, true);
+  assert.equal(current.authTask.signInStatus(), null);
+  assert.equal(current.authTask.switchingAccount(), false);
+
+  for (const [login, warning, switching] of [
+    [id, id, true], [id, randomUUID(), false], [randomUUID(), id, false],
+  ]) {
+    const restored = authProvider('/dashboard', knownSession('first', 2, login), null, {
+      tabStored: [[key, id], [destination, warning]],
+    });
+    restored.render();
+    await tick();
+    const restoredAuth = restored.render();
+    assert.equal(restoredAuth.retryingAccountSwitch, switching);
+    if (login !== id) {
+      assert.equal(restoredAuth.verificationExit, null);
+      assert.equal(restored.tabItems.has(destination), false);
+      continue;
+    }
+    assert.equal(restoredAuth.verificationExit, 'failed');
+    assert.equal(restoredAuth.queryViewer, null);
+    if (switching) {
+      await restoredAuth.authTask.endSession('switch-account', restoredAuth.signOut);
+      assert.equal(restored.render().authTask.signInStatus(), 'switch-account');
+      assert.equal(restored.tabItems.has(destination), false);
+      assert.equal(restored.tabItems.has(key), false);
+    }
+  }
+
+  const denied = authProvider('/dashboard', original, null, { tabStored: view.tabItems });
+  const read = denied.browser.sessionStorage.getItem;
+  denied.browser.sessionStorage.getItem = (name) => {
+    if (name === destination) throw new Error('Storage unavailable');
+    return read(name);
+  };
+  denied.render();
+  await tick();
+  assert.equal(denied.render().verificationExit, 'failed');
+  assert.equal(denied.render().retryingAccountSwitch, false);
+  assert.equal(denied.render().queryViewer, null);
+  await view.render().resumeVerification();
+  assert.equal(view.render().retryingAccountSwitch, false);
+  assert.equal(view.tabItems.has(destination), false);
+});
+
 test('an interrupted Profile sign-out cannot resume a different stored login for the same email', async () => {
   const view = authProvider('/settings', knownSession('reader', 1, randomUUID()), null, {
     beforeStorageWrite() { throw new Error('busy'); },
@@ -3163,6 +3226,55 @@ test('native sign-out reports an unwritten deletion and retries the durable sess
   assert.equal(await open().getItem(key), null);
   assert.deepEqual(requests, [[first.access_token, 'local']]);
   assert.equal(await legacy.getItem(key + '.session-v2.exit'), null);
+});
+
+test('a failed native account switch keeps its chooser through a cold restart, then clears it', async () => {
+  const key = 'sb-project-auth-token';
+  let locked = false;
+  const store = (secure = false) => {
+    const values = new Map();
+    return {
+      getItem: async (name) => values.get(name) ?? null,
+      async setItem(name, value) {
+        if (secure && locked && name === key) throw new Error('Keystore locked');
+        values.set(name, value);
+      },
+      removeItem: async (name) => { values.delete(name); },
+    };
+  };
+  const secure = store(true);
+  const legacy = store();
+  const nativeStorage = createNativeSessionStorage(secure, legacy);
+  const original = knownSession('reader', 1, randomUUID());
+  await nativeStorage.setItem(key, JSON.stringify(original));
+  const open = () => authProvider('/dashboard', null, null, {
+    platform: 'android', nativeStorage: createNativeSessionStorage(secure, legacy),
+    nativeExitWarning: createNativeExitWarning(legacy, key),
+  });
+  const view = open();
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const auth = view.render();
+  assert.equal(auth.queryViewer, 'reader');
+  locked = true;
+  await assert.rejects(auth.authTask.endSession('switch-account', auth.signOut), /Keystore locked/);
+  assert.equal(view.render().retryingAccountSwitch, true);
+  assert.equal(view.render().queryViewer, null);
+  const restarted = open();
+  restarted.render();
+  await tick();
+  const retry = restarted.render();
+  assert.equal(retry.retryingAccountSwitch, true);
+  assert.equal(retry.verificationExit, 'failed');
+  assert.equal(retry.queryViewer, null);
+  locked = false;
+  await retry.authTask.endSession('switch-account', retry.signOut);
+  assert.equal(restarted.render().authTask.signInStatus(), 'switch-account');
+  assert.equal(restarted.render().retryingAccountSwitch, false);
+  assert.equal(await legacy.getItem(key + '.session-v2.exit'), null);
+  assert.equal(await nativeStorage.getItem(key), null);
 });
 
 test('resuming a failed native switch rechecks the stored login and starts a fresh security check', async () => {
