@@ -2494,7 +2494,7 @@ test('after changing the activity category the in-demo Back control returns to t
   screen.press('Subscriptions');
   assert.match(screen.render(), /<h1>June activity<\/h1>.*Field Supply categorized as Subscriptions/);
   screen.press('Back to June cash flow');
-  assert.match(screen.render(), /<h1>June cash flow<\/h1>.*Subscriptions-\$15\.01/);
+  assert.match(screen.render(), /<h1>June cash flow<\/h1>.*Subscriptions\$15\.01 net credit/);
   assert.equal(screen.focused.at(-1), 'View all activity');
   screen.back();
   assert.match(screen.render(), /<h1>Overview<\/h1>/);
@@ -2744,7 +2744,20 @@ test('web sample announces the new category spending when moving a refund withou
   screen.back();
   const report = screen.render();
   assert.deepEqual(screen.summaries.get('report').report, before);
-  assert.match(report, /Shopping\$143\.28.*Subscriptions-\$15\.01/);
+  assert.match(report, /Shopping\$143\.28.*Subscriptions\$15\.01 net credit/);
+});
+
+test('the sample report can review its unplanned purchase and return to the updated breakdown', () => {
+  const screen = webPreview('report');
+  assert.match(screen.render(), /Groceries\$343\.16.*Uncategorized\$86\.42/);
+  const before = screen.summaries.get('report').report;
+  screen.press('Review unplanned purchase');
+  assert.match(screen.render(), /Cove Market.*Uncategorized/);
+  screen.press('Groceries');
+  const after = screen.render();
+  assert.match(after, /<h1>June cash flow<\/h1>.*Cove Market categorized as Groceries.*Groceries\$429\.58/);
+  assert.doesNotMatch(after, /Uncategorized|Review unplanned purchase/);
+  assert.deepEqual(screen.summaries.get('report').report, before);
 });
 
 test('web overview describes the scheduled sample bills and acknowledges when all are paid', () => {

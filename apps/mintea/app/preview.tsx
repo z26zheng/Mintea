@@ -433,6 +433,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                 <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50">{row.name}</Text>
                 <Money cents={row.amountCents} size="xl" />
                 <Text className="text-center text-sm text-ink-500 dark:text-ink-400">{formatFullDate(row.date)} · {row.account}</Text>
+                <Text className="text-center text-sm font-medium text-ink-700 dark:text-ink-300">Current category · {row.category}</Text>
               </View>
               <Text className="text-base leading-6 text-ink-700 dark:text-ink-300">
                 {row.category === 'Paycheck' ? 'This paycheck counts toward June income.' : 'Each option shows its June spending if you choose it.'}
@@ -469,11 +470,17 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
               <Card className="gap-3 p-5">
                 <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Where it went</Text>
                 {[...spending, { category: 'Uncategorized', spentCents: report.spendingCents - budget.spentCents }].filter((item) => item.spentCents).map((item) => (
-                  <View className="flex-row items-center justify-between gap-2" key={item.category}>
-                    <Text className="flex-1 text-sm text-ink-600 dark:text-ink-300">{item.category}</Text>
-                    <Money size="sm" cents={item.spentCents} />
+                  <View className="flex-row flex-wrap items-center justify-between gap-2" key={item.category}>
+                    <Text className="max-w-full text-sm text-ink-600 dark:text-ink-300">{item.category}</Text>
+                    {item.spentCents < 0 ? (
+                      <Text className="max-w-full text-sm font-semibold tabular-nums text-mint-800 dark:text-mint-200">
+                        {formatMoney(-item.spentCents)} net credit
+                      </Text>
+                    ) : <Money size="sm" cents={item.spentCents} />}
                   </View>
                 ))}
+                {needsReview ? <Button variant="secondary" label="Review unplanned purchase"
+                  onPress={(event) => inspect(needsReview.id, event.currentTarget)} /> : null}
                 <Button label="View all activity" variant="secondary" onPress={(event) => go('activity', event.currentTarget)} />
               </Card>
             </>

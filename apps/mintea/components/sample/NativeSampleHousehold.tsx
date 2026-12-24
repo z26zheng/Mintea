@@ -236,6 +236,10 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
   const report = sampleCashFlow(rows);
   const plans = sampleSpending(rows, limits);
   const budget = budgetTotal(plans);
+  const unplannedPurchase = purchase ? (
+    <Button label="Review unplanned purchase" variant="secondary" className="self-start"
+      onPress={() => inspect(purchase.id)} />
+  ) : null;
   const selectedPlan = page === 'budget' ? plans.find((plan) => plan.category === editing) : undefined;
   const goal = estimateSavingsGoal({ ...sampleGoal, monthlyCents }, sampleDate);
   const { dueCents: activeBillTotal, paidCents, paidCount } = sampleBillSummary(paid);
@@ -449,6 +453,24 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                 </View>
                 <Button label="View the sample activity" variant="secondary" className="self-start" onPress={openActivity} />
               </Card>
+              <Card className="gap-3 rounded-[22px] p-4">
+                <Text accessibilityRole="header" aria-level={2} className={title}>Where it went</Text>
+                {[...plans, { category: 'Uncategorized', spentCents: report.spendingCents - budget.spentCents }]
+                  .filter(({ spentCents }) => spentCents !== 0).map(({ category, spentCents }) => (
+                    <View key={category} className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <View className="max-w-full flex-row items-center gap-2">
+                        <Ionicons name={categoryIcons[category] ?? 'pricetag-outline'} size={17} color={colors.accent} accessible={false} />
+                        <Text className={`shrink ${detail}`}>{category}</Text>
+                      </View>
+                      {spentCents < 0 ? (
+                        <Text className="max-w-full text-sm font-semibold tabular-nums text-mint-800 dark:text-mint-200">
+                          {formatMoney(-spentCents)} net credit
+                        </Text>
+                      ) : <Money cents={spentCents} size="sm" />}
+                    </View>
+                  ))}
+                {unplannedPurchase}
+              </Card>
             </> : null}
 
             {page === 'review' ? <>
@@ -524,6 +546,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                 <Progress ratio={budget.spentShare ?? 0} dark tone={budget.status === 'over' ? 'amber' : 'pale'} />
                 <Text className="text-sm leading-5 text-mint-100">{sampleSpentAgainstLimit(budget.spentCents, budget.plannedCents)}</Text>
               </View>
+              {unplannedPurchase}
               <Text accessibilityRole="header" aria-level={2} className={title}>Category limits</Text>
               <Card className="gap-2 rounded-[22px] px-3 pb-3">
                 {plans.map(({ category, plannedCents, spentCents }, index) => <View key={category}

@@ -1864,6 +1864,35 @@ test('native sample subpages offer a footer Back and keep edits when returning t
   }
 });
 
+test('cash flow and budget can review an unplanned purchase in place without changing total spending', () => {
+  for (const platform of ['ios', 'android']) for (const section of ['report', 'budget']) {
+    const screen = view('components/sample/NativeSampleHousehold.tsx', {
+      platform, params: { section }, width: 320, fontScale: 1.65,
+    });
+    const before = screen.render();
+    const page = section === 'report' ? 'June cash flow' : 'June budget';
+    if (section === 'report') {
+      assert.match(before, /Net spending\$2,763\.10.*Where it went.*Groceries\$343\.16.*Uncategorized\$86\.42/);
+    }
+    screen.actions.get('Review unplanned purchase').onPress();
+    assert.match(screen.render(), /Review a transaction.*Cove Market.*Uncategorized/);
+    screen.actions.get('Back to ' + page).onPress();
+    assert.equal(screen.render(), before);
+    screen.actions.get('Review unplanned purchase').onPress();
+    screen.render();
+    const groceries = [...screen.actions].find(([label]) => label?.startsWith('Groceries, after applying,'));
+    groceries[1].onPress();
+    const after = screen.render();
+    assert.equal(screen.focus.at(-1), page);
+    assert.match(after, /Cove Market categorized as Groceries\. \$429\.58/);
+    assert.equal(screen.actions.has('Review unplanned purchase'), false);
+    if (section === 'report') {
+      assert.match(after, /Net spending\$2,763\.10.*Where it went.*Groceries\$429\.58/);
+      assert.doesNotMatch(after, /Uncategorized/);
+    }
+  }
+});
+
 test('native sample Back follows cash flow and transaction drilldowns in order', () => {
   for (const platform of ['ios', 'android']) {
     let keyboardDismissals = 0;
