@@ -48,6 +48,7 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
   const node = (type, props) => ({ type, props });
   const { AppNavigation, AppearancePicker, ProfileShortcut } = load('AppNavigation.tsx', {
     react: {
+      useId: () => 'sidebar-links',
       useRef: (initial) => refs[refIndex++] ??= { current: initial },
       useState: (initial) => initial === null ? [edge, (value) => { edge = value; }]
         : [editing, (value) => { editing = value; }],
@@ -254,6 +255,64 @@ test('short sidebar pages reveal lower links and scroll back up without displaci
     assert.equal(action(), undefined);
     assert.equal(list().dataSet, undefined);
     assert.equal(children.at(-1).props.placement, width === 850 ? 'rail' : 'sidebar');
+  }
+});
+
+test('activating the sidebar pager from the keyboard continues at a revealed destination', () => {
+  for (const [width, firstNew] of [[850, 'transactions'], [1180, 'plan']]) {
+    const nav = keyboardNavigation('web', false, { width, height: width < 1060 ? 410 : 600 });
+    const children = nav.render().props.children.filter(Boolean);
+    const region = () => nav.pages(children).props;
+    const list = () => region().children[0].props;
+    const pager = () => region().children[1].props;
+    const layout = (height) => ({ nativeEvent: { layout: { height } } });
+    const focus = [];
+    const positions = [];
+    let offset = 0;
+    const headerHeight = width < 1060 ? 104 : 0;
+    const destinations = ['dashboard', 'accounts', 'transactions', 'budget', 'bills', 'plan', 'reports', 'credit'];
+    const links = destinations.map((route, index) => ({
+      getBoundingClientRect() {
+        const top = 20 + headerHeight + index * 44 - offset;
+        return { top, bottom: top + 44 };
+      },
+      focus(options) { focus.push({ route, options, offset }); },
+    }));
+    const viewport = {
+      clientHeight: 220, scrollHeight: 630, get scrollTop() { return offset; },
+      getBoundingClientRect: () => ({ top: 20 }),
+      querySelectorAll(selector) {
+        assert.equal(selector, '[data-navigation-destination]');
+        return links;
+      },
+    };
+    list().ref.current = {
+      getScrollableNode: () => viewport,
+      scrollTo({ y, animated }) { positions.push({ y, animated }); offset = y; },
+    };
+    region().onLayout(layout(264));
+    list().onLayout(layout(220));
+    list().onContentSizeChange(width, 630);
+    assert.equal(pager()['aria-controls'], list().nativeID);
+    const dailyLinks = list().children.filter(Boolean)[width < 1060 ? 1 : 0].props.children;
+    const home = dailyLinks[0].props.children.props;
+    assert.equal(home.dataSet.navigationDestination, 'dashboard');
+    assert.equal(home.tabIndex, undefined);
+
+    pager().onPress({ nativeEvent: { detail: 1 } });
+    assert.deepEqual(focus, []);
+    offset = 0;
+    pager().onPress({ nativeEvent: { detail: 0 } });
+    assert.deepEqual(focus, [{ route: firstNew, options: { preventScroll: true }, offset: 164 }]);
+    assert.deepEqual(positions, [164, 164].map(y => ({ y, animated: false })));
+
+    offset = 410;
+    list().onScroll({ nativeEvent: { contentOffset: { y: offset } } });
+    assert.equal(pager().accessibilityLabel, 'Back to top of navigation');
+    assert.equal(focus.length, 1);
+    pager().onPress({ nativeEvent: { detail: 0 } });
+    assert.equal(offset, 0);
+    assert.deepEqual(focus.at(-1), { route: 'dashboard', options: { preventScroll: true }, offset: 0 });
   }
 });
 

@@ -1,6 +1,6 @@
-import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
-import { AppState, Keyboard, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, Keyboard, Platform, Pressable, ScrollView, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { Link } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery } from '@tanstack/react-query';
@@ -136,6 +136,8 @@ export function ProfileShortcut({ placement, current, compact = false }: {
 function SidebarPages({ rail, padding, children }: { rail: boolean; padding: string; children: ReactNode }) {
   const { colors } = useTheme();
   const scroll = useRef<ScrollView>(null);
+  const listId = useId();
+  const web = Platform.OS === 'web';
   const sizes = useRef({ available: 0, visible: 0, content: 0, y: 0 });
   const [edge, setEdge] = useState<'start' | 'middle' | 'end' | null>(null);
   function measure(update: Partial<typeof sizes.current>) {
@@ -145,17 +147,34 @@ function SidebarPages({ rail, padding, children }: { rail: boolean; padding: str
     else setEdge(y <= 1 ? 'start' : y + visible >= content - 1 ? 'end' : 'middle');
   }
   const atEnd = edge === 'end';
-  function page() {
-    const { visible, content, y } = sizes.current;
+  function page(event?: GestureResponderEvent) {
+    // Browser keyboard and assistive-technology clicks have no click count.
+    const keyboard = web && event?.nativeEvent && 'detail' in event.nativeEvent && event.nativeEvent.detail === 0;
+    const viewport: HTMLElement | undefined = keyboard ? scroll.current?.getScrollableNode() : undefined;
+    const visible = viewport?.clientHeight ?? sizes.current.visible;
+    const content = viewport?.scrollHeight ?? sizes.current.content;
+    const y = viewport?.scrollTop ?? sizes.current.y;
     // Leave a row in common so a partially visible destination is never skipped.
     const next = atEnd ? 0 : Math.min(content - visible, Math.max(0, y) + Math.max(1, visible - 56));
     scroll.current?.scrollTo({ y: Math.max(0, next), animated: false });
+    if (!viewport) return;
+
+    const top = viewport.getBoundingClientRect().top;
+    const bottom = top + viewport.clientHeight;
+    const previousBottom = bottom - (viewport.scrollTop - y);
+    const links = Array.from(viewport.querySelectorAll<HTMLElement>('[data-navigation-destination]'), (element) => ({
+      element, bounds: element.getBoundingClientRect(),
+    }));
+    const visibleLinks = links.filter(({ bounds }) => bounds.top >= top - 1 && bounds.bottom <= bottom + 1);
+    const target = atEnd ? visibleLinks[0]
+      : visibleLinks.find(({ bounds }) => bounds.bottom > previousBottom + 1) ?? visibleLinks.at(-1);
+    target?.element.focus({ preventScroll: true });
   }
   return (
     <View className="min-h-0 flex-1" onLayout={e => measure({ available: e.nativeEvent.layout.height })}>
       <ScrollView ref={scroll} className="min-h-0 flex-1" contentContainerStyle={{ flexGrow: 1 }}
         contentContainerClassName={padding} scrollEventThrottle={32}
-        {...(Platform.OS === 'web' && edge ? { dataSet: { navigationEdge: edge } } : {})}
+        {...(web ? { nativeID: listId, dataSet: edge ? { navigationEdge: edge } : undefined } : {})}
         onLayout={e => measure({ visible: e.nativeEvent.layout.height })}
         onContentSizeChange={(_, height) => measure({ content: height })}
         onScroll={e => measure({ y: e.nativeEvent.contentOffset.y })}>
@@ -163,6 +182,7 @@ function SidebarPages({ rail, padding, children }: { rail: boolean; padding: str
       </ScrollView>
       {edge ? (
         <Pressable accessibilityRole="button" accessibilityLabel={atEnd ? 'Back to top of navigation' : 'Show more navigation links'}
+          aria-controls={web ? listId : undefined}
           onPress={page} className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] shrink-0 flex-row items-center justify-center gap-1 rounded-xl hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${rail ? 'mx-1.5' : 'mx-4'} ${focus}`}>
           <Ionicons name={atEnd ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} aria-hidden />
           <Text maxFontSizeMultiplier={1.6} className="min-w-0 shrink text-center text-xs font-semibold text-mint-800 dark:text-mint-200">
@@ -233,6 +253,7 @@ export function AppNavigation({ current }: { current?: string }) {
           onPress={dest.modal ? (event) => remember(href, event.currentTarget, () => document.getElementById('workspace-search-launcher')) : undefined}
           accessibilityRole="link"
           accessibilityLabel={badge ? `${label}, ${count} unread ${count === 1 ? 'notification' : 'notifications'}` : label}
+          {...(Platform.OS === 'web' && !isCompact ? { dataSet: { navigationDestination: dest.route } } : {})}
           accessibilityState={{ selected: Platform.OS === 'web' ? isCurrentPage : active }}
           aria-current={isCurrentPage ? 'page' : undefined}
           className={`items-center rounded-2xl ${focus} ${isCompact
