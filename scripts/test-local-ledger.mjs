@@ -66,7 +66,8 @@ function loseReply(rpc) {
 
 async function checkContributionReceipts({ client, readers, householdId, signal }) {
   const { saveSyncedSavingsGoal, recordReviewedSavingsContribution, listUnreadSavingsContributions,
-    acknowledgeSavingsContribution, checkSavingsContribution, fetchSavingsContributions } = await import(new URL('db/savingsGoals.ts', core));
+    acknowledgeSavingsContribution, checkSavingsContribution, fetchSavingsContributions, fetchSyncedSavingsGoals,
+    fetchReviewedSavingsContributionActivity, reverseReviewedSavingsContribution } = await import(new URL('db/savingsGoals.ts', core));
   const freshReader = () => client(readers.owner);
   const receipts = (reader = freshReader()) => listUnreadSavingsContributions(reader, householdId, signal);
   const goal = await saveSyncedSavingsGoal(freshReader(), {
@@ -131,6 +132,54 @@ async function checkContributionReceipts({ client, readers, householdId, signal 
   assert.equal(history.length, 2);
   assert.equal(history.reduce((sum, item) => sum + item.amount_cents, 0), 1_275 + added);
   console.log('Passed private contribution recovery, acknowledgement loss, exact retries and competing device submissions.');
+
+  const owner = { userId: readers.owner.id, householdId };
+  const latest = async () => (await fetchSyncedSavingsGoals(freshReader(), householdId, signal))
+    .find(({ id }) => id === first.id);
+  const reviewed = goalScope(await latest());
+  const activity = (scope) => fetchReviewedSavingsContributionActivity(freshReader(), owner, scope, signal);
+  const [entry] = (await activity(reviewed)).filter(({ canReverse }) => canReverse);
+  assert.equal(entry.id, remaining[0].id);
+  assert.equal(entry.reversedAt, null);
+  const undo = (reader, target = entry) => reverseReviewedSavingsContribution(reader, reviewed, target, signal);
+  // The same-household reader cannot distinguish someone else's goal from
+  // one which disappeared. A reader outside the household fails the profile check.
+  await assert.rejects(undo(client(readers.member)), stale);
+  await assert.rejects(undo(client(readers.outsider)), { code: '42501' });
+  await assert.rejects(undo(client(null)));
+  await assert.rejects(undo(freshReader(), receipt), stale);
+  await assert.rejects(undo(freshReader(), { ...entry, amount_cents: added + 1 }), stale);
+  assert.deepEqual(await receipts(), remaining);
+
+  // A different tab may send the same reviewed Undo while the first reply is
+  // lost. No retry of that Undo or of the original deposit can change it again.
+  const interrupted = loseReply('reverse_reviewed_savings_contribution');
+  await Promise.all([
+    assert.rejects(undo(client(readers.owner, interrupted.adapt))),
+    undo(freshReader()).then((ok) => assert.equal(ok, true)),
+  ]);
+  assert.equal(interrupted.committed, true);
+  assert.deepEqual(await receipts(), []);
+  const corrected = await latest();
+  assert.equal(corrected.revision, reviewed.revision + 1);
+  assert.equal(corrected.savedCents, saved.savedCents);
+  const journal = await activity(corrected);
+  assert.equal(journal.length, 2);
+  assert.equal(journal.some(({ canReverse }) => canReverse), false);
+  assert.ok(Date.parse(journal.find(({ id }) => id === entry.id).reversedAt));
+  assert.deepEqual(await fetchSavingsContributions(freshReader(), householdId, first.id, signal), [receipt]);
+  const reversedRequest = requests[attempts.findIndex(({ status }) => status === 'fulfilled')];
+  await assert.rejects(find(freshReader(), reversedRequest, added), { code: 'MT410' });
+  await assert.rejects(recordReviewedSavingsContribution(freshReader(), next, added, reversedRequest), { code: 'MT410' });
+  const newEntry = await recordReviewedSavingsContribution(freshReader(), goalScope(corrected), added, randomUUID());
+  assert.equal(await undo(freshReader()), true);
+  assert.equal((await latest()).revision, newEntry.revision);
+  assert.equal((await latest()).savedCents, saved.savedCents + added);
+  assert.equal(await acknowledgeSavingsContribution(freshReader(), householdId, first.id, entry.id), false);
+  const [currentReceipt] = await receipts();
+  assert.equal(currentReceipt.amount_cents, added);
+  assert.notEqual(currentReceipt.id, entry.id);
+  console.log('Passed private contribution Undo after lost replies, concurrent Undo, journal retention and same-amount replacement.');
 }
 
 async function checkLedger({ client, readers, memberAgain, service }, signal) {
