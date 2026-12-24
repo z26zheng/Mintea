@@ -1,7 +1,8 @@
-import { useState, type ComponentProps } from "react";
+import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect, useNavigation } from "expo-router";
 import {
   accountExportColumns,
   fetchAccountsForExport,
@@ -14,11 +15,13 @@ import {
   type DateRange,
 } from "@mintea/core";
 
-import { useClient } from "../../lib/auth";
+import { useAuth } from "../../lib/auth";
+import { matchesStoredSession, storedPasswordRecovery } from "../../lib/authSession";
 import { useBreakpoint } from "../../lib/breakpoints";
 import { useDismiss } from "../../lib/useDismiss";
 import { useTheme } from "../../lib/theme";
 import { canSaveFiles, saveTextFile } from "../../lib/saveFile";
+import { authSessionKey } from "../../lib/sessionStorage";
 import {
   Badge,
   Button,
@@ -34,6 +37,12 @@ import { RequireAuth } from "../../components/RequireAuth";
 type DataSet = "transactions" | "accounts";
 type Period = "all" | "1Y" | "YTD" | "90D";
 type IconName = ComponentProps<typeof Ionicons>["name"];
+type ExportRequest = {
+  dataSet: DataSet;
+  todayIso: string;
+  range?: DateRange;
+  isCurrent: () => boolean;
+};
 
 const PERIODS: Array<{ value: Period; label: string }> = [
   { value: "all", label: "Everything" },
@@ -122,7 +131,8 @@ function Row({
 }
 
 function Export() {
-  const client = useClient();
+  const { client, session, sessionVersion } = useAuth();
+  const navigation = useNavigation();
   const dismiss = useDismiss("/(tabs)/settings");
   const { isLarge } = useBreakpoint();
   const { colors } = useTheme();
@@ -134,41 +144,49 @@ function Export() {
   const [loaded, setLoaded] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const visit = useRef<object | null>(null);
+  useFocusEffect(useCallback(() => {
+    visit.current = {};
+    return () => { visit.current = null; };
+  }, [sessionVersion]));
 
   const todayIso = new Date().toLocaleDateString("en-CA", {
     timeZone: profile.data?.timezone || "UTC",
   });
 
   const run = useMutation({
-    mutationFn: async () => {
+    mutationFn: async ({ dataSet, todayIso, range, isCurrent }: ExportRequest) => {
+      if (!isCurrent()) return;
       setError(null);
       setNotice(null);
       setLoaded(0);
 
+      let csv: string;
+      let count: number;
       if (dataSet === "accounts") {
         const accounts = await fetchAccountsForExport(client);
-        const csv = toCsv(accounts, accountExportColumns());
-        await saveTextFile(
-          safeFileName(`mintea-accounts-${todayIso}`, "csv"),
-          csv,
-        );
-        return accounts.length;
+        if (!isCurrent()) return;
+        csv = toCsv(accounts, accountExportColumns());
+        count = accounts.length;
+      } else {
+        const transactions = await fetchTransactionsForExport(client, {
+          filters: range ? { startDate: range.start, endDate: range.end } : {},
+          onProgress: ({ loaded: count }) => {
+            if (!isCurrent()) throw new Error("Export canceled.");
+            setLoaded(count);
+          },
+        });
+        if (!isCurrent()) return;
+        csv = toCsv(transactions, transactionExportColumns());
+        count = transactions.length;
       }
 
-      const range = rangeFor(period, todayIso);
-      const transactions = await fetchTransactionsForExport(client, {
-        filters: range ? { startDate: range.start, endDate: range.end } : {},
-        onProgress: ({ loaded: count }) => setLoaded(count),
-      });
-
-      const csv = toCsv(transactions, transactionExportColumns());
-      await saveTextFile(
-        safeFileName(`mintea-transactions-${todayIso}`, "csv"),
-        csv,
-      );
-      return transactions.length;
+      if (!isCurrent()) return;
+      await saveTextFile(safeFileName(`mintea-${dataSet}-${todayIso}`, "csv"), csv);
+      return count;
     },
-    onSuccess: (count: number) => {
+    onSuccess: (count, { dataSet, isCurrent }) => {
+      if (count === undefined || !isCurrent()) return;
       setNotice(
         count === 0
           ? "Nothing matched, so the file has only its header row."
@@ -179,9 +197,26 @@ function Export() {
               }.`,
       );
     },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : "Could not export"),
+    onError: (caught, { isCurrent }) => {
+      if (isCurrent()) setError(caught instanceof Error ? caught.message : "Could not export");
+    },
   });
+
+  function download() {
+    const originalVisit = visit.current;
+    if (!canSaveFiles || !session || !originalVisit || run.isPending) return;
+    const isCurrent = () => {
+      if (visit.current !== originalVisit || !navigation.isFocused()) return false;
+      try {
+        // Another tab can remove or replace this login before its event arrives.
+        const stored = window.localStorage.getItem(authSessionKey);
+        return matchesStoredSession(stored, session) && !storedPasswordRecovery(stored);
+      } catch {
+        return false;
+      }
+    };
+    run.mutate({ dataSet, todayIso, range: rangeFor(period, todayIso), isCurrent });
+  }
 
   return (
     <Screen maxWidth="5xl">
@@ -361,7 +396,7 @@ function Export() {
                       ? `Preparing ${loaded.toLocaleString()} rows…`
                       : "Download CSV"
                   }
-                  onPress={() => run.mutate()}
+                  onPress={download}
                   loading={run.isPending}
                   disabled={!canSaveFiles}
                   className="mt-5"
