@@ -20,7 +20,7 @@ import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFun
 import { decimalFormAmount, formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as billAlertHandoff from '../apps/mintea/lib/billAlertHandoff.ts';
-import { movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
+import { enterPickerResults, movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import { budgetFundingLabel } from '../apps/mintea/components/budget/budgetFundingLabel.ts';
@@ -3815,7 +3815,7 @@ test('a tag plan opens on tag search, focuses the cap after selection and preser
 });
 
 test('Budget category search keeps group context and skips decorative emoji', () => {
-  const view = budgetView('BudgetCategoryPicker');
+  const view = budgetView('BudgetCategoryPicker', { '../../lib/choiceKeyboard': { enterPickerResults, movePickerFocus } });
   const selected = [];
   const props = {
     title: 'Choose a limit category', showLimits: true, select: (category) => selected.push(category.id),
@@ -3831,6 +3831,93 @@ test('Budget category search keeps group context and skips decorative emoji', ()
   view.buttons.get('Property tax, Home, $30.00 family average').onPress();
   assert.deepEqual(selected, ['tax']);
 });
+
+for (const platform of ['web', 'ios', 'android']) {
+  test(`Budget category search focuses current results without choosing a category on ${platform}`, () => {
+    const focused = [];
+    const accessibilityFocus = [];
+    const chosen = [];
+    const choices = new Map();
+    let dismissed = 0;
+    const group = { querySelectorAll: () => [...choices.values()] };
+    const view = budgetView('BudgetCategoryPicker', {
+      '../../lib/choiceKeyboard': { enterPickerResults, movePickerFocus },
+      'react-native': {
+        Platform: { OS: platform }, View: pass, Text: pass,
+        Keyboard: { dismiss: () => { dismissed++; } },
+        AccessibilityInfo: { sendAccessibilityEvent: (target, event) => accessibilityFocus.push([target.label, event]) },
+        Pressable: ({ ref, accessibilityLabel: label, onPress, children }) => {
+          const button = { label, onPress, focus: () => focused.push(label), closest: (selector) => selector === '[role="group"]' ? group : null };
+          choices.set(label, button);
+          if (ref) ref.current = button;
+          return children;
+        },
+      },
+    });
+    const props = {
+      title: 'Choose a category for your limit', showLimits: false, select: ({ id }) => chosen.push(id),
+      groups: [{ id: 'food', name: 'Food', choices: [{ category: { id: 'groceries', name: 'Groceries' } }] },
+        { id: 'home', name: 'Home', choices: [{ category: { id: 'tax', name: 'Property tax' } },
+          { category: { id: 'repairs', name: 'Repairs' } }] }],
+    };
+    const render = (options) => {
+      choices.clear();
+      return view.render({ ...props, ...options });
+    };
+    const search = () => view.fields.get('Find a category');
+    const submit = (text, keyboard = {}) => search().onSubmitEditing({ nativeEvent: { text, ...keyboard } });
+    const input = { tagName: 'INPUT', closest: () => null };
+    const keyDown = (handler, key, target, nativeEvent = {}) => {
+      let prevented = false;
+      handler({ key, target, currentTarget: group, nativeEvent, preventDefault: () => { prevented = true; } });
+      return prevented;
+    };
+
+    render();
+    search().onChangeText('home');
+    render();
+    assert.equal(search().submitBehavior, 'submit');
+    submit('home', { isComposing: true });
+    submit('home', { keyCode: 229 });
+    submit('food');
+    assert.deepEqual(focused, []);
+    submit('home');
+    assert.deepEqual(focused, ['Property tax, Home']);
+
+    if (platform === 'web') {
+      const wrapper = view.getDialog().children.props;
+      const results = wrapper.children[1].props;
+      assert.equal(results.role, 'group');
+      assert.equal(keyDown(wrapper.onKeyDownCapture, 'ArrowDown', input, { isComposing: true }), false);
+      assert.equal(keyDown(wrapper.onKeyDownCapture, 'ArrowDown', input, { keyCode: 229 }), false);
+      assert.equal(keyDown(wrapper.onKeyDownCapture, 'ArrowDown', input), true);
+      assert.equal(keyDown(wrapper.onKeyDownCapture, 'ArrowUp', input), true);
+      assert.equal(keyDown(results.onKeyDown, 'ArrowUp', choices.get('Repairs, Home')), true);
+      assert.deepEqual(focused, ['Property tax, Home', 'Property tax, Home', 'Repairs, Home', 'Property tax, Home']);
+      assert.equal(dismissed, 0);
+      assert.deepEqual(accessibilityFocus, []);
+    } else {
+      assert.equal(dismissed, 1);
+      assert.deepEqual(accessibilityFocus, [['Property tax, Home', 'focus']]);
+    }
+    assert.deepEqual(chosen, []);
+    choices.get('Property tax, Home').onPress();
+    assert.deepEqual(chosen, ['tax']);
+
+    const lastFocus = focused.length;
+    render({ visible: false });
+    submit('home');
+    search().onChangeText('missing');
+    assert.match(render(), /No categories match that search/);
+    submit('missing');
+    if (platform === 'web') {
+      const { onKeyDownCapture } = view.getDialog().children.props;
+      assert.equal(keyDown(onKeyDownCapture, 'ArrowDown', input), false);
+    }
+    assert.equal(focused.length, lastFocus);
+    assert.deepEqual(chosen, ['tax']);
+  });
+}
 
 test('Budget month arrows cross the year boundary and the picker can return to the household’s current month', () => {
   const view = budgetView('BudgetMonthNavigation', { '../../lib/breakpoints': { useBreakpoint: () => ({ width: 800 }) },
