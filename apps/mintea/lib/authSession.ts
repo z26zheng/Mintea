@@ -132,7 +132,6 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   // Implicit SDK sign-out (expiry or revocation) also retires browser returns.
   const browserExit: AuthStorageEntry[] = 'readSessionSnapshot' in storage ? [[webExchangeKey(sessionKey), null]] : [];
   let lastRead: string | null = null;
-  let verifier: string | null = null;
   let failedRefresh: CleanupSnapshot | null = null;
   // Supabase coalesces refresh calls on this client. Match only the returned
   // token so an abandoned refresh can never block a separate password login.
@@ -239,7 +238,6 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     fetch: guardedFetch,
     async getItem(key: string) {
       const raw = await storage.getItem(key);
-      if (key === verifierKey) verifier = raw;
       if (key === sessionKey) {
         lastRead = raw;
         const id = sessionId(raw);
@@ -258,18 +256,12 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
         if (!await storage.setIfCurrent(key, value, (raw) => sessionId(raw) === id)) throw staleWrite();
       } else await storage.setItem(key, value);
       if (key === sessionKey) lastRead = value;
-      if (key === verifierKey) verifier = value;
     },
     async removeItem(key: string) {
-      // _removeSession asks for all three keys in order. Only the first call
-      // can delete the group. Never repeat its cleanup against a newer flow.
-      if (key === userKey) return;
-      if (key === verifierKey) {
-        const expected = verifier;
-        verifier = null;
-        if (expected !== null) await storage.removeIfCurrent(key, (value) => value === expected, []);
-        return;
-      }
+      // _removeSession asks for all three keys in order. Only the session
+      // cleanup has a snapshot of the old verifier. The app explicitly
+      // consumes or retires its own links and native OAuth attempts.
+      if (key === userKey || key === verifierKey) return;
       if (key !== sessionKey) return storage.removeItem(key);
       const attempt = revokedUser ?? failedRefresh;
       const expected = attempt ? attempt.raw : lastRead;
@@ -277,7 +269,6 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       failedRefresh = null;
       clearRetry();
       lastRead = null;
-      verifier = null;
       if (expected === null) return;
       await storage.updateIfCurrent(key, (raw) => raw === expected,
         [...browserExit, [key, null], [verifierKey, null], [userKey, null]],

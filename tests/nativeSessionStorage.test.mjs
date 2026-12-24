@@ -92,6 +92,82 @@ test('a native startup refresh retry leaves a newly published recovery verifier 
   }
 });
 
+test('a failed native refresh cannot delete a recovery verifier written during removal staging', { timeout: 5000 }, async () => {
+  const { secure, storage, open } = fixture();
+  const verifier = `${key}-code-verifier`;
+  const userKey = `${key}-user`;
+  const saved = JSON.stringify({ user: { id: 'first' }, access_token: 'first-token', refresh_token: 'first-refresh' });
+  await storage.setItem(key, saved);
+  await storage.setItem(verifier, 'old verifier');
+  await storage.setItem(userKey, 'old user');
+  const guarded = guardSessionWrites(storage, key, () => new Error('stale refresh'), async () =>
+    Response.json({ error: 'invalid_grant' }, { status: 400 }));
+  await guarded.fetch('https://example.test/auth/v1/token?grant_type=refresh_token', {
+    method: 'POST', body: JSON.stringify({ refresh_token: 'first-refresh' }),
+  });
+
+  const entered = deferred();
+  const resume = deferred();
+  secure.after = async (action, name) => {
+    if (action !== 'set' || name !== stagedKey) return;
+    entered.resolve();
+    await resume.promise;
+  };
+  const removing = guarded.removeItem(key);
+  await entered.promise;
+  await guarded.setItem(verifier, 'new recovery verifier');
+  resume.resolve();
+  await removing;
+
+  const restarted = open();
+  assert.equal(await restarted.getItem(key), null);
+  assert.equal(await restarted.getItem(userKey), null);
+  assert.equal(await restarted.getItem(verifier), 'new recovery verifier');
+});
+
+test('the SDK refresh cleanup leaves a later native OAuth verifier available for its callback', async () => {
+  const { storage, open } = fixture();
+  const verifier = `${key}-code-verifier`;
+  const saved = JSON.stringify({ user: { id: 'first' }, access_token: 'first-token', refresh_token: 'first-refresh', expires_at: 1 });
+  await storage.setItem(key, saved);
+  await storage.setItem(verifier, JSON.stringify('old verifier'));
+
+  const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('stale refresh', 409), async (url, init) => {
+    assert.equal(new URL(url).searchParams.get('grant_type'), 'refresh_token');
+    assert.equal(JSON.parse(init.body).refresh_token, 'first-refresh');
+    return Response.json({ error: 'invalid_grant', error_description: 'Fixture expired' }, { status: 400 });
+  });
+  let newVerifier;
+  const auth = new AuthClient({ url: 'https://example.test/auth/v1', storage: {
+    ...guarded,
+    async removeItem(name) {
+      await guarded.removeItem(name);
+      if (name !== key) return;
+      // A new sign-in can start after the session removal has committed and
+      // before GoTrue calls removeItem on the verifier as part of that exit.
+      const { data, error } = await auth.signInWithOAuth({ provider: 'google', options: { skipBrowserRedirect: true } });
+      assert.ifError(error);
+      assert.equal(new URL(data.url).searchParams.get('code_challenge_method'), 's256');
+      newVerifier = await storage.getItem(verifier);
+      assert.ok(newVerifier);
+    },
+  }, storageKey: key, flowType: 'pkce', autoRefreshToken: false, detectSessionInUrl: false,
+  skipAutoInitialize: true, persistSession: true, fetch: guarded.fetch });
+  try {
+    assert.ok((await auth.refreshSession()).error);
+    const restarted = open();
+    assert.equal(await restarted.getItem(key), null);
+    assert.ok(await restarted.getItem(verifier) === newVerifier, 'the verifier belongs to the new OAuth attempt');
+    // The app reserves the verifier and exchanges the callback code through
+    // isolated SDK storage. Its explicit consumption must still remove it.
+    assert.equal(await storage.updateIfCurrent(key, (raw) => raw === null,
+      [[verifier, null]], [[verifier, newVerifier]]), true);
+    assert.equal(await restarted.getItem(verifier), null);
+  } finally {
+    await auth.dispose();
+  }
+});
+
 test('older numeric chunks remain readable and the next write retires them and plaintext', async () => {
   const { secure, legacy, storage, open } = fixture();
   const chunks = splitIntoChunks(oldValue);
@@ -619,6 +695,73 @@ test('a lost final removal acknowledgment still reports the committed removal', 
   assert.equal(await open().getItem(verifier), null);
 });
 
+test('a sign-up started from the sign-out callback keeps its verifier after private cleanup', { timeout: 5000 }, async () => {
+  const { secure, storage, open } = fixture();
+  const verifier = `${key}-code-verifier`;
+  const userKey = `${key}-user`;
+  const previous = session('first', 'original');
+  await storage.setItem(key, JSON.stringify(previous));
+  await storage.setItem(verifier, 'old verifier');
+  await storage.setItem(userKey, 'old user');
+  const entered = deferred();
+  const resume = deferred();
+  secure.before = async (action, name) => {
+    if (action !== 'remove' || name !== stagedKey) return;
+    entered.resolve();
+    await resume.promise;
+  };
+  let newSignup;
+  const removing = forgetLocalSession(storage, key, previous, [userKey], () => true, () => {
+    newSignup = storage.setItem(verifier, 'new sign-up verifier');
+  });
+  await entered.promise;
+  assert.ok(newSignup);
+  await newSignup;
+  resume.resolve();
+  assert.deepEqual(await removing, { accessToken: previous.access_token });
+
+  const restarted = open();
+  assert.equal(await restarted.getItem(key), null);
+  assert.equal(await restarted.getItem(userKey), null);
+  assert.equal(await restarted.getItem(verifier), 'new sign-up verifier');
+  const replacement = JSON.stringify(session('second', 'replacement'));
+  assert.equal(await storage.updateIfCurrent(key, (raw) => raw === null, [[key, replacement]]), true);
+  assert.equal(await restarted.getItem(key), replacement);
+  assert.equal(await restarted.getItem(userKey), null);
+});
+
+test('a verifier written during related cleanup gets its turn even if the old deletion fails', { timeout: 5000 }, async () => {
+  for (const fails of [false, true]) {
+    const { secure, storage, open } = fixture();
+    const verifier = `${key}-code-verifier`;
+    const previous = session('first', 'original');
+    await storage.setItem(key, JSON.stringify(previous));
+    await storage.setItem(verifier, 'old verifier');
+    const entered = deferred();
+    const resume = deferred();
+    let firstWrite = true;
+    secure.before = async (action, name) => {
+      if (name !== verifier) return;
+      if (fails && action === 'remove') throw new Error('cannot delete verifier');
+      if (action !== 'set' || !firstWrite) return;
+      firstWrite = false;
+      entered.resolve();
+      await resume.promise;
+      if (fails) throw new Error('cannot retire verifier');
+    };
+    const signingOut = forgetLocalSession(storage, key, previous);
+    await entered.promise;
+    const reading = storage.getItem(verifier);
+    const replacing = storage.setItem(verifier, 'new verifier');
+    resume.resolve();
+    assert.deepEqual(await signingOut, { accessToken: previous.access_token });
+    assert.equal(await reading, null);
+    await replacing;
+    assert.equal(await open().getItem(key), null);
+    assert.equal(await open().getItem(verifier), 'new verifier');
+  }
+});
+
 function session(reader, id, generation = 1) {
   const claims = Buffer.from(JSON.stringify({ sub: reader, session_id: id, iat: generation })).toString('base64url');
   return { user: { id: reader }, access_token: `fixture.${claims}.fixture` };
@@ -765,6 +908,26 @@ test('a retry can finish the original removal after the keystore wrote the marke
   assert.equal(await open().getItem(related[0]), null);
   assert.ok(!secure.data.has(bankPrefix('a')));
   assert.equal(legacy.data.has(key), false);
+});
+
+test('sign-out retry leaves a recovery verifier saved after the original removal began', async () => {
+  const env = fixture();
+  const { storage, open } = env;
+  const previous = session('first', 'original');
+  const verifier = `${key}-code-verifier`;
+  const userKey = `${key}-user`;
+  await storage.setItem(key, JSON.stringify(previous));
+  await storage.setItem(verifier, 'old verifier');
+  await storage.setItem(userKey, 'old user');
+  const unlock = await interruptRemoval(env, previous, [userKey]);
+  unlock();
+  await storage.setItem(verifier, 'new recovery verifier');
+
+  assert.deepEqual(await forgetLocalSession(storage, key, previous, [userKey]), { accessToken: previous.access_token });
+  const restarted = open();
+  assert.equal(await restarted.getItem(key), null);
+  assert.equal(await restarted.getItem(userKey), null);
+  assert.equal(await restarted.getItem(verifier), 'new recovery verifier');
 });
 
 test('a retry still checks and removes a session when the unconfirmed write never landed', async () => {
