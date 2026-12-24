@@ -9,7 +9,7 @@ import { useWebDraftReloadGuard } from '../../lib/useWebDraftReloadGuard';
 import { Button } from '../ui';
 import { BudgetDialog } from './BudgetDialog';
 
-type Exit = { kind: 'close' } | { kind: 'remove' } | { kind: 'history'; distance: number };
+type Exit = { kind: 'close'; action?: () => void } | { kind: 'remove' } | { kind: 'history'; distance: number };
 
 type Removal = { title: string; amountCents: number; label: string; confirm: () => void };
 
@@ -20,12 +20,14 @@ export function hasBudgetAmountDraft(draft: string, amount: number | null, saved
 /** The editor owns its values while the dialog asks what to do with them. */
 export function DraftReviewDialog({ dirty, busy = false, close, removal, removalOnly = false, children, focusTarget, focusTargetId, title,
   visible: requestedVisible = true, dismissOnBackdrop = true, discardMessage = 'Your unsaved budget changes will be cleared.', ...dialog }:
-  Pick<ComponentProps<typeof BudgetDialog>, 'title' | 'subtitle' | 'headingLevel' | 'close' | 'busy' | 'focusTarget' | 'focusTargetId' | 'visible' | 'dismissOnBackdrop'> & {
+  Pick<ComponentProps<typeof BudgetDialog>, 'title' | 'subtitle' | 'headingLevel' | 'close' | 'busy' | 'focusTarget' |
+    'focusTargetId' | 'visible' | 'onDismiss' | 'dismissOnBackdrop'> & {
     dirty: boolean;
     discardMessage?: string;
     removal?: Removal | undefined;
     removalOnly?: boolean;
-    children?: (requestRemoval: () => void, requestClose: () => void) => ComponentProps<typeof BudgetDialog>['children'];
+    children?: (requestRemoval: () => void, requestClose: () => void,
+      requestDiscard: (action: () => void) => void) => ComponentProps<typeof BudgetDialog>['children'];
   }) {
   const focused = useIsFocused();
   const calendarReady = useHouseholdCalendarReady();
@@ -68,6 +70,12 @@ export function DraftReviewDialog({ dirty, busy = false, close, removal, removal
     cancel?.();
   }
 
+  function requestDiscard(action: () => void) {
+    if (writing.current || !visible || reviewing) return;
+    if (dirty) setReview({ kind: 'close', action });
+    else action();
+  }
+
   function requestClose() {
     if (writing.current || !visible) return;
     if (removalReview) dismissRemoval();
@@ -89,7 +97,7 @@ export function DraftReviewDialog({ dirty, busy = false, close, removal, removal
       releaseHistory.current = null;
       close();
       window.history.go(review.distance);
-    } else close();
+    } else if (review.kind === 'close') (review.action ?? close)();
   }
 
   function confirmRemoval() {
@@ -118,7 +126,7 @@ export function DraftReviewDialog({ dirty, busy = false, close, removal, removal
               variant="danger" disabled={busy} onPress={removalReview ? confirmRemoval : confirm} />
           </View>
         </>
-      ) : children?.(requestRemoval, requestClose)}
+      ) : children?.(requestRemoval, requestClose, requestDiscard)}
     </BudgetDialog>
   );
 }

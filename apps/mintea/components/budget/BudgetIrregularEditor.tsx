@@ -27,7 +27,7 @@ import {
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { Button, ErrorNotice, Field } from '../ui';
 import { useRequireHouseholdCalendar } from '../../lib/householdCalendar';
-import { BudgetDialog } from './BudgetDialog';
+import { DraftReviewDialog, hasBudgetAmountDraft } from './BudgetLimitDialog';
 import { BudgetRepeatCycles } from './BudgetRepeatCycles';
 import { budgetFundingLabel } from './budgetFundingLabel';
 
@@ -62,9 +62,11 @@ export function BudgetIrregularEditor({
   const queryClient = useQueryClient();
   const [amount, setAmount] = useState(target ? formatBudgetAmount(target.target_cents) : '');
   const [opening, setOpening] = useState(target?.opening_cents ? formatBudgetAmount(target.opening_cents) : '');
-  const [start, setStart] = useState((target?.start_month ?? newScheduleMonth).slice(0, 7));
+  const initialStart = (target?.start_month ?? newScheduleMonth).slice(0, 7);
+  const [start, setStart] = useState(initialStart);
   const defaultDue = newScheduleMonth > '9999-07-01' ? '9999-12-01' : shiftBudgetMonth(newScheduleMonth, 5);
-  const [due, setDue] = useState((target?.due_month ?? defaultDue).slice(0, 7));
+  const initialDue = (target?.due_month ?? defaultDue).slice(0, 7);
+  const [due, setDue] = useState(initialDue);
   const [dueEdited, setDueEdited] = useState(false);
   const [cadence, setCadence] = useState<Cadence>('once');
   const [count, setCount] = useState('3');
@@ -82,6 +84,8 @@ export function BudgetIrregularEditor({
   const dueInput = useRef<TextInput>(null);
   const targetCents = parseBudgetAmount(decimalFormAmount(amount) ?? '');
   const openingCents = opening.trim() ? parseBudgetAmount(decimalFormAmount(opening) ?? '') : 0;
+  const dirty = hasBudgetAmountDraft(amount, targetCents, target?.target_cents) ||
+    openingCents !== (target?.opening_cents ?? 0) || start !== initialStart || due !== initialDue || cadence !== 'once';
   const expenseError = targetCents === null || targetCents <= 0 ? 'Enter an expense amount above zero.' : undefined;
   const openingError = openingCents === null ? 'Enter an amount with up to two decimal places.'
     : targetCents !== null && openingCents > targetCents ? 'Enter no more than the expense total.' : undefined;
@@ -176,11 +180,12 @@ export function BudgetIrregularEditor({
 
   const cycles = review ? planIrregularBudgetRepeat(review.schedule, review.cadence, review.count) : [];
   return (
-    <BudgetDialog title={review ? 'Review repeating target' : target ? 'Edit irregular target' : 'Add an irregular target'} headingLevel={2} subtitle={category.name}
+    <DraftReviewDialog title={review ? 'Review repeating target' : target ? 'Edit irregular target' : 'Add an irregular target'} headingLevel={2} subtitle={category.name}
       focusTarget={review ? reviewIntro : confirming ? removeIntro : eligible ? expenseInput : undefined}
       focusTargetId={review ? reviewId : confirming ? removeId : eligible ? expenseId : undefined}
-      busy={busy} close={close} visible={visible} onDismiss={onDismiss}>
-      {review ? <>
+      dirty={dirty} busy={busy} close={close} visible={visible} onDismiss={onDismiss} dismissOnBackdrop={false}
+      discardMessage="Your unsaved target changes will be cleared.">
+      {(_requestRemoval, _requestClose, requestDiscard) => review ? <>
         <Text ref={reviewIntro} nativeID={reviewId} tabIndex={-1} className="text-sm leading-5 text-ink-600 dark:text-ink-300">
           {IRREGULAR_REPEAT_CADENCES[review.cadence].label} · {cycles.length} scheduled cycles
         </Text>
@@ -264,7 +269,7 @@ export function BudgetIrregularEditor({
           <Button label={cadence === 'once' ? 'Save target' : 'Review repeat'} loading={save.isPending}
             disabled={!eligible || busy} onPress={submit} />
           {target ? <Button label="Remove target" variant="ghost" disabled={busy} onPress={() => setConfirming(true)} /> : null}
-          {eligible ? <Button label="Monthly limit" variant="ghost" disabled={busy} onPress={editMonthly} /> : null}
+          {eligible ? <Button label="Monthly limit" variant="ghost" disabled={busy} onPress={() => requestDiscard(editMonthly)} /> : null}
         </View>
       )}
       {target && month >= target.start_month && month <= target.due_month && input &&
@@ -274,7 +279,7 @@ export function BudgetIrregularEditor({
           </Text>
         ) : null}
       </>}
-    </BudgetDialog>
+    </DraftReviewDialog>
   );
 }
 

@@ -133,14 +133,15 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   if (name === 'SavingsGoals') modules.react.useEffect = modules.react.useLayoutEffect;
   const local = new Map();
   function resolve(module) {
-    if (Object.hasOwn(modules, module)) return modules[module];
+    if (Object.hasOwn(modules, module) && modules[module] !== undefined) return modules[module];
     if (module === '../lib/useWebDraftReloadGuard' || module === '../../lib/useWebDraftReloadGuard') {
       if (!local.has(module)) {
         local.set(module, loadView('useWebDraftReloadGuard.ts', '../apps/mintea/lib/', resolve, requestFrame, cancelFrame, browser));
       }
       return local.get(module);
     }
-    const budgetFile = module === './useBudgetDialogHandoff' ? 'useBudgetDialogHandoff.ts'
+    const budgetFile = module === './BudgetDialog' ? 'BudgetDialog.tsx'
+      : module === './useBudgetDialogHandoff' ? 'useBudgetDialogHandoff.ts'
       : module === './BudgetRefillCalculator' ? 'BudgetRefillCalculator.tsx'
         : ['./BudgetLimitDialog', '../budget/BudgetLimitDialog', '../../components/budget/BudgetLimitDialog'].includes(module) ? 'BudgetLimitDialog.tsx' : null;
     if (budgetFile) {
@@ -3373,6 +3374,102 @@ test('returning from a narrow irregular repeat review restores the expense field
   assert.equal(view.fields.get('Expense total (USD)').value, '101.01');
   assert.equal(view.fields.get('Already set aside').value, '20');
   assert.equal(view.fields.get('Due month').value, '2027-02');
+});
+
+function irregularTargetView(platform = 'android') {
+  let modal;
+  const view = budgetView('BudgetIrregularEditor', {
+    'react-native': {
+      Text: pass, View: pass, ScrollView: pass, Platform: { OS: platform }, Keyboard: { dismiss() {} },
+      useWindowDimensions: () => ({ width: 390, height: 600, fontScale: 1 }),
+      Pressable: ({ children, onPress }) => {
+        view.buttons.set(children.props.children, { onPress });
+        return children;
+      },
+    },
+    'expo-crypto': { randomUUID: () => 'request-id' },
+    '@tanstack/react-query': { useQueryClient: () => ({}), useMutation: () => ({ reset() {}, mutate: () => assert.fail('Unexpected write') }) },
+    '@mintea/core': { ...budget, formatMoney, formatMonthLabel: (month) => month },
+    '../../lib/formKeyboard': { decimalFormAmount, formKeyboardDismissMode },
+    './BudgetDialog': undefined,
+    '../PickerModal': { PickerModal: (props) => { modal = props; return props.children; } },
+    './budgetDialogFocus': {},
+    './BudgetRepeatCycles': { BudgetRepeatCycles: ({ cycles }) => `${cycles.length} cycles` },
+    './budgetFundingLabel': { budgetFundingLabel },
+  });
+  const actions = [];
+  const props = {
+    month: '2026-12-01', currentMonth: '2026-12-01', eligible: true, category: { name: 'Property tax' },
+    close: () => actions.push('close'),
+    editMonthly: () => actions.push('monthly'),
+    onDismiss: () => actions.push('dismissed'),
+  };
+  return {
+    ...view, actions,
+    render: (overrides) => view.render({ ...props, ...overrides }),
+    back: () => modal.onRequestClose(),
+    dismissed: () => modal.onDismiss(),
+  };
+}
+
+test('irregular target Close and system Back protect the draft across repeat review', () => {
+  for (const platform of ['android', 'ios', 'web']) {
+    const view = irregularTargetView(platform);
+    view.render();
+    view.fields.get('Expense total (USD)').onChangeText('101.01');
+    view.fields.get('Already set aside').onChangeText('20');
+    view.buttons.get('Quarterly').onPress();
+    view.render();
+
+    view.buttons.get('Close add an irregular target').onPress();
+    assert.match(view.render(), /Discard changes\?.*Your unsaved target changes will be cleared/);
+    assert.deepEqual(view.actions, []);
+    view.buttons.get('Keep editing').onPress();
+    view.render();
+    assert.equal(view.fields.get('Expense total (USD)').value, '101.01');
+    assert.equal(view.fields.get('Already set aside').value, '20');
+
+    view.buttons.get('Review repeat').onPress();
+    assert.match(view.render(), /3 scheduled cycles/);
+    view.back();
+    assert.match(view.render(), /Discard changes\?/);
+    view.back();
+    assert.match(view.render(), /3 scheduled cycles/);
+    view.buttons.get('Back').onPress();
+    view.render();
+    assert.equal(view.fields.get('Due month').value, '2027-02');
+
+    view.back();
+    view.render();
+    view.buttons.get('Discard changes').onPress();
+    assert.deepEqual(view.actions, ['close']);
+  }
+});
+
+test('irregular target Monthly limit confirms before dropping a draft and preserves dismissal handoff', () => {
+  const clean = irregularTargetView();
+  clean.render();
+  clean.back();
+  assert.deepEqual(clean.actions, ['close']);
+
+  const view = irregularTargetView('ios');
+  view.render();
+  view.fields.get('Due month').onChangeText('2027-03');
+  view.render();
+  view.buttons.get('Monthly limit').onPress();
+  assert.match(view.render(), /Discard changes\?/);
+  view.buttons.get('Keep editing').onPress();
+  view.render();
+  assert.equal(view.fields.get('Due month').value, '2027-03');
+  assert.deepEqual(view.actions, []);
+
+  view.buttons.get('Monthly limit').onPress();
+  view.render();
+  view.buttons.get('Discard changes').onPress();
+  assert.deepEqual(view.actions, ['monthly']);
+  view.render({ visible: false });
+  view.dismissed();
+  assert.deepEqual(view.actions, ['monthly', 'dismissed']);
 });
 
 test('irregular detail opens from its labeled disclosure or from a timeline selection', () => {
