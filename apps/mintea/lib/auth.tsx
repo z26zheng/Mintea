@@ -21,6 +21,7 @@ import {
 import { initialWebExchange, sessionDataClient, supabase } from './supabase';
 import { authSessionKey, nativeExitWarning, sdkSessionStorage, sessionStorage } from './sessionStorage';
 import {
+  browserExitWarning,
   completeStoredPasswordRecovery,
   createAuthSessionBoundary,
   forgetLocalSession,
@@ -32,7 +33,7 @@ import {
 } from './authSession';
 import { revokeCurrentDeviceSession, type SignInStatus } from './authFlow';
 import { commitSessionExit } from './commitSessionExit';
-import { applySessionEvent, initialSessionState, interruptedExit, observeBrowserSession, rememberExit, storedIdentity } from './sessionState';
+import { applySessionEvent, initialSessionState, interruptedExit, interruptedSwitch, observeBrowserSession, rememberExit, storedIdentity } from './sessionState';
 
 export type SignUpResult =
   /** Supabase returned a session — email confirmation is off, user is in. */
@@ -48,7 +49,6 @@ type AuthState = {
   sessionVersion: number;
   signOutStatus: SignInStatus | null;
   exit: Exit | null;
-  resumeSession: () => Promise<void>;
   /** True until the persisted session has been read from storage. */
   isLoading: boolean;
   /**
@@ -124,7 +124,9 @@ export function AuthProvider({
     if (data.session && Platform.OS === 'web') {
       // Check durable recovery even before this tab receives its notification.
       const raw = await sessionStorage.getItem(authSessionKey);
-      if (storedIdentity(() => raw)?.access_token !== data.session.access_token || storedPasswordRecovery(raw)) {
+      const login = localSessionId(data.session);
+      if (storedIdentity(() => raw)?.access_token !== data.session.access_token || storedPasswordRecovery(raw) ||
+          interruptedExit(authSessionKey, login) || browserExitWarning(window, authSessionKey, login)?.read()) {
         throw new Error('Your session changed. Try again.');
       }
     }
@@ -262,10 +264,14 @@ export function AuthProvider({
         // The observer can briefly publish no session while a newer one is
         // already durable. Leave that login's interrupted exit intact.
         if (browser && !next && status) rememberExit(authSessionKey, null);
-        const paused = browser ? next && interruptedExit(authSessionKey, localSessionId(next))
-          : next && nativeExitWarning?.matches(localSessionId(next));
+        const login = next && localSessionId(next);
+        const shared = browser && browserExitWarning(browser, authSessionKey, login)?.read();
+        const paused = browser ? shared || next && interruptedExit(authSessionKey, login)
+          : next && nativeExitWarning?.matches(login);
         if (next && !paused) void nativeExitWarning?.clear();
-        setExit(paused ? { status: 'signed-out', pending: false } : null);
+        const switching = browser ? shared ? shared === 'switch-account' : interruptedSwitch(authSessionKey, login)
+          : nativeExitWarning?.switching(login);
+        setExit(paused ? { status: switching ? 'switch-account' : 'signed-out', pending: false } : null);
       }
       publishSession({ sessionState: latest, dataScope: scope, isRecoveringPassword: boundary.snapshot().recovering });
       setIsLoading(false);
@@ -295,6 +301,12 @@ export function AuthProvider({
       async () => (await client.auth.getSession()).data.session,
       (event, next) => commitSessionExit(() => receive(event, next)),
       matchesStoredSession,
+      (active) => {
+        const { scope } = boundary.snapshot();
+        if (!browser || exitInProgress.current === scope) return;
+        const status = browserExitWarning(browser, authSessionKey, localSessionId(active))?.read();
+        if (status) commitSessionExit(() => setExit({ status, pending: false }));
+      },
     );
     return () => {
       active = false;
@@ -312,21 +324,6 @@ export function AuthProvider({
       sessionVersion: sessionState.version,
       signOutStatus: sessionState.signOutStatus,
       exit,
-      resumeSession: async () => {
-        const expected = sessionState.session;
-        if (!expected || !exit || exit.pending || boundary.snapshot().scope !== dataScope) return;
-        const { data, error } = await client.auth.getUser(expected.access_token);
-        const current = () => boundary.snapshot().scope === dataScope;
-        if (error || data.user?.id !== expected.user.id || !current()) throw new Error('Check your sign-in again.');
-        const matches = (raw: string | null) => current() && matchesStoredSession(raw, expected);
-        const saved = 'reopenIfCurrent' in sessionStorage
-          ? await sessionStorage.reopenIfCurrent(authSessionKey, matches)
-          : matches(await sessionStorage.getItem(authSessionKey));
-        if (!saved || !current()) throw new Error('Check your sign-in again.');
-        if (Platform.OS === 'web') rememberExit(authSessionKey, null);
-        else void nativeExitWarning?.clear();
-        setExit((current) => current === exit ? null : current);
-      },
       isLoading: isLoading || checkingLaunch,
       isRecoveringPassword,
       isUpdatingPassword: passwordWriteScope === dataScope,
@@ -392,14 +389,18 @@ export function AuthProvider({
         // Remove the reviewed login under the same lock as token refreshes.
         // The SDK's ordinary signOut waits for the network before deleting
         // shared storage, which can already contain another person's login.
-        if (Platform.OS === 'web') rememberExit(authSessionKey, localSessionId(sessionState.session));
+        const login = localSessionId(sessionState.session);
+        const shared = Platform.OS === 'web' ? browserExitWarning(window, authSessionKey, login) : null;
+        if (Platform.OS === 'web') rememberExit(authSessionKey, login, status === 'switch-account');
+        shared?.mark(status);
         const attempt = { status, pending: true };
         setExit(attempt);
         try {
-          if (nativeExitWarning) await nativeExitWarning.mark(localSessionId(sessionState.session));
+          if (nativeExitWarning) await nativeExitWarning.mark(login, status === 'switch-account');
           const removed = await forgetLocalSession(sessionStorage, authSessionKey,
             sessionState.session, [authSessionKey + '-user'], current,
             () => {
+              shared?.clear();
               if (!current()) return;
               void nativeExitWarning?.clear();
               committedExit.current?.(status);
@@ -433,7 +434,8 @@ export function AuthProvider({
           const { scope, recovering, session } = boundary.snapshot();
           return !!committedRecoveryRefresh.current && scope === dataScope && recovering && !!session && sameLogin(session) &&
             !exit && exitInProgress.current !== dataScope && !(Platform.OS === 'web'
-              ? interruptedExit(authSessionKey, login) : nativeExitWarning?.matches(login));
+              ? interruptedExit(authSessionKey, login) || browserExitWarning(window, authSessionKey, login)?.read()
+              : nativeExitWarning?.matches(login));
         }
         function readRecovery(raw: string | null): Session {
           if (!current() || !raw || !storedPasswordRecovery(raw) || !matchesStoredSession(raw, expected)) throw changed();

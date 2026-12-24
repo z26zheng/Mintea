@@ -122,7 +122,7 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
       authSessionKey,
       sessionStorage: storage,
       nativeExitWarning: platform === 'web' ? null
-        : { ready: Promise.resolve(), matches: () => false, clear: async () => {}, mark: async () => {} },
+        : { ready: Promise.resolve(), matches: () => false, switching: () => false, clear: async () => {}, mark: async () => {} },
       sdkSessionStorage: {
         withRegistration: registration?.withRegistration,
         async withTokenReturn(token, _refresh, install, { recovering }) {
@@ -164,6 +164,11 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
     renewals,
     saved,
     interruptExit: (login) => tabStorage.setItem(authSessionKey + '-interrupted-exit', login),
+    interruptSibling(login, status = 'switch-account') {
+      const marker = authSession.browserExitWarning(browser, authSessionKey, login);
+      marker.mark(status);
+      return { notify: () => handlers.get('storage')({ key: marker.key }), read: marker.read };
+    },
     save,
     blockCompletion: () => { storage.setIfCurrent = async () => { throw new Error('Locked'); }; },
     inspectRemoval: (inspect) => { inspectRemoval = inspect; },
@@ -442,6 +447,41 @@ test('a recovery refresh rejects a returned credential for a different login of 
   assert.equal(app.requests.length, 0);
   assert.equal(app.saved().access_token, recovery.access_token);
   assert.equal(app.persistedRecovery(), true);
+});
+
+test('another tab’s failed switch covers this login through renewal and can only exit', async () => {
+  const login = '137e10ba-2729-4c32-bb08-7bdca3e5eb02';
+  for (const atStart of [false, true]) {
+    const app = mount(undefined, { platform: 'web' });
+    const first = session('reader', login);
+    if (!atStart) await app.emit('SIGNED_IN', first);
+    const warning = app.interruptSibling(login);
+    if (atStart) await app.emit('INITIAL_SESSION', first);
+    else {
+      await assert.rejects(app.state().client.readToken(), /session changed/i);
+      warning.notify();
+    }
+    assert.deepEqual(app.state().exit, { status: 'switch-account', pending: false });
+    assert.equal('resumeSession' in app.state(), false);
+    await app.emit('TOKEN_REFRESHED', session('reader', login, 'renewed'));
+    assert.equal(app.state().exit.status, 'switch-account');
+    await app.state().signOut('switch-account');
+    assert.equal(app.saved(), null);
+    assert.equal(warning.read(), null);
+    assert.equal(app.state().signOutStatus, 'switch-account');
+  }
+});
+
+test('a delayed exit notice cannot cover a replacement login by the same person', async () => {
+  const app = mount(undefined, { platform: 'web' });
+  const previous = '137e10ba-2729-4c32-bb08-7bdca3e5eb02';
+  await app.emit('SIGNED_IN', session('reader', previous));
+  const warning = app.interruptSibling(previous);
+  const next = session('reader', '5701bb0f-1e80-49c8-a116-068e1ed5d5cd');
+  await app.emit('SIGNED_IN', next);
+  warning.notify();
+  assert.equal(app.state().exit, null);
+  assert.equal(await app.state().client.readToken(), next.access_token);
 });
 
 test('an interrupted exit blocks recovery refresh and password update before its storage event', async () => {

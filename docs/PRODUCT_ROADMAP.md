@@ -16,8 +16,14 @@ cancel once and switch to a second account. Check both tabs, Back and reload.
 Repeat with browser messaging unavailable and with a failed storage removal.
 The earlier account’s balances, forms and transactions must stay out of the
 new session. After a failed local sign-out, keep the old workspace covered.
-Choose **Continue sign-in** to verify that the saved login is still current.
-When tab storage is available, a reload preserves this warning for that login.
+Choose **Retry account switch** or **Try signing out again**. The saved
+credential cannot reopen the old workspace from this screen. Wait for
+sign-in before handing over the device. With site storage available,
+check both a new tab and an existing tab, even without browser messaging.
+If shared storage is denied, the original tab can still keep its own warning.
+Try both exits during a slow reporting time zone or bank phone update.
+Profile explains when a password save, bank disconnection or account deletion
+must finish before leaving.
 Repeat with an expired login while offline. Local sign-out should finish
 without waiting for server revocation. A delayed response must leave the
 next login intact.

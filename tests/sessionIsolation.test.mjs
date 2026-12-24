@@ -9,6 +9,7 @@ import {
   applySessionEvent,
   initialSessionState,
   interruptedExit,
+  interruptedSwitch,
   observeBrowserSession,
   rememberExit,
   storedIdentity,
@@ -31,6 +32,10 @@ test('the interrupted-exit marker remembers one login only and carries no creden
   } };
   rememberExit('key', 'login-id');
   assert.deepEqual([...items], [['key-interrupted-exit', 'login-id']]);
+  assert.equal(interruptedSwitch('key', 'login-id'), false);
+  rememberExit('key', 'login-id', true);
+  assert.ok(interruptedSwitch('key', 'login-id'));
+  assert.equal(interruptedSwitch('key', 'another-login'), false);
   assert.ok(interruptedExit('key', 'login-id'));
   assert.equal(interruptedExit('key', 'new-login'), false);
   assert.equal(items.size, 0);

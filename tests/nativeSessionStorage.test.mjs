@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
-import { forgetLocalSession, guardSessionWrites, localSessionId, matchesStoredSession, storedPasswordRecovery } from '../apps/mintea/lib/authSession.ts';
+import { forgetLocalSession, guardSessionWrites, localSessionId, storedPasswordRecovery } from '../apps/mintea/lib/authSession.ts';
 import { MAX_SECURE_CHUNK_BYTES, splitIntoChunks, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
 
 const storageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
@@ -1216,7 +1216,7 @@ function session(reader, id, generation = 1) {
   return { user: { id: reader }, access_token: `fixture.${claims}.fixture` };
 }
 
-test('a failed phone exit stays covered on cold startup, through renewal, and until a verified resume', async () => {
+test('a failed phone exit stays covered on cold startup, through renewal, and until removal succeeds', async () => {
   const { secure, legacy, storage, open } = fixture();
   const id = '11111111-1111-4111-8111-111111111111';
   const replacement = session('reader', '22222222-2222-4222-8222-222222222222');
@@ -1240,14 +1240,39 @@ test('a failed phone exit stays covered on cold startup, through renewal, and un
   assert.ok(restored.matches(localSessionId(durable)));
   assert.ok(restored.matches(localSessionId(session('reader', id, 2))));
   assert.equal(restored.matches(localSessionId(replacement)), false);
-  assert.equal(await storage.reopenIfCurrent(key, (raw) => matchesStoredSession(raw, replacement)), false);
+  assert.equal(await forgetLocalSession(storage, key, replacement), null);
   assert.equal(await storage.getItem(key), null);
-  assert.equal(await storage.reopenIfCurrent(key, (raw) => matchesStoredSession(raw, original)), true);
+  assert.equal('reopenIfCurrent' in storage, false);
+  assert.ok(await forgetLocalSession(storage, key, original));
   await restored.clear();
-  assert.equal(await storage.getItem(key), JSON.stringify(original));
+  assert.equal(await storage.getItem(key), null);
+  assert.equal(await open().getItem(key), null);
   const nextStart = createNativeExitWarning(legacy, key);
   await nextStart.ready;
   assert.equal(nextStart.matches(id), false);
+});
+
+test('a switch warning survives restart only for a recognized login and never grants access', async () => {
+  const legacy = memory();
+  const id = '11111111-1111-4111-8111-111111111111';
+  const other = '22222222-2222-4222-8222-222222222222';
+  const exit = createNativeExitWarning(legacy, key);
+  await exit.mark(id, true);
+  const restored = createNativeExitWarning(legacy, key);
+  await restored.ready;
+  assert.equal(restored.matches(id), true);
+  assert.equal(restored.switching(id), true);
+  assert.equal(restored.matches(other), false);
+  assert.equal(restored.switching(other), false);
+  await restored.mark(id);
+  assert.equal(restored.matches(id), true);
+  assert.equal(restored.switching(id), false);
+  await restored.mark('not-an-id@example.test', true);
+  assert.deepEqual([...legacy.data.values()], ['pending']);
+  assert.equal(restored.matches(id), true);
+  assert.equal(restored.switching(id), false);
+  await restored.clear();
+  assert.equal(restored.matches(id), false);
 });
 
 test('sign-out warnings store no unrecognized identifiers and cannot dismiss a later request', async () => {
@@ -1285,10 +1310,10 @@ test('an unreadable warning keeps the login private and must not prevent a succe
   assert.ok(await forgetLocalSession(storage, key, original));
   await warning.clear();
   assert.equal(await open().getItem(key), null);
-  assert.equal(await storage.reopenIfCurrent(key, () => true), false);
+  assert.equal(await storage.getItem(key), null);
 });
 
-test('a concurrent removal wins over a verified resume that is waiting on the keystore', async () => {
+test('a concurrent removal blocks a credential read waiting on the keystore', async () => {
   const { storage, secure } = fixture();
   const entered = deferred();
   const proceed = deferred();
@@ -1296,11 +1321,11 @@ test('a concurrent removal wins over a verified resume that is waiting on the ke
   secure.before = async (action, name) => {
     if (action === 'get' && name === key) { entered.resolve(); await proceed.promise; }
   };
-  const resume = storage.reopenIfCurrent(key, (raw) => raw === oldValue);
+  const read = storage.getItem(key);
   await entered.promise;
   const removing = storage.removeItem(key);
   proceed.resolve();
-  assert.equal(await resume, false);
+  assert.equal(await read, null);
   await removing;
   assert.equal(await storage.getItem(key), null);
 });

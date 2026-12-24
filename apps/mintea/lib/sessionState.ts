@@ -17,11 +17,18 @@ export const initialSessionState: SessionState = {
 
 // Store only an opaque login ID in this tab. A reload can interrupt a local
 // exit before the underlying browser lock or device storage becomes available.
-export function rememberExit(key: string, login: string | null) {
+export function rememberExit(key: string, login: string | null, switching = false) {
   try {
     if (login) window.sessionStorage.setItem(key + '-interrupted-exit', login);
     else window.sessionStorage.removeItem(key + '-interrupted-exit');
+    if (login && switching) window.sessionStorage.setItem(key + '-interrupted-exit-switch', login);
+    else window.sessionStorage.removeItem(key + '-interrupted-exit-switch');
   } catch { /* The in-memory cover still works without tab storage. */ }
+}
+
+export function interruptedSwitch(key: string, login: string | null) {
+  try { return !!login && window.sessionStorage.getItem(key + '-interrupted-exit-switch') === login; }
+  catch { return false; }
 }
 
 export function interruptedExit(key: string, login: string | null): boolean {
@@ -79,6 +86,7 @@ export function observeBrowserSession(
   restore: () => Promise<Session | null>,
   receive: (event: AuthChangeEvent, session: Session | null) => void,
   matchesLogin: (raw: string | null, active: Session) => boolean,
+  checkExit?: (active: Session) => void,
 ) {
   let revision = 0;
   const read = () => {
@@ -94,6 +102,7 @@ export function observeBrowserSession(
     // A second login for the same person is a separate workspace too. Cover
     // the old ledger now, before the SDK has finished reading the new login.
     const retained = active && saved && matchesLogin(raw, active);
+    if (active && retained) checkExit?.(active);
     if (active && !retained) receive('SIGNED_OUT', null);
     if (!saved) return;
     if (retained && saved.access_token === active.access_token) {
@@ -116,7 +125,7 @@ export function observeBrowserSession(
   }
 
   function storage(event: StorageEvent) {
-    if (event.key === key || event.key === null) reconcile();
+    if (event.key === key || event.key === null || event.key.startsWith(key + '-leaving-')) reconcile();
   }
   function show(event: PageTransitionEvent) {
     if (event.persisted) reconcile();
