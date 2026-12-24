@@ -110,6 +110,40 @@ test('a permission grant waits for active account access and never activates aft
   }
 });
 
+test('sign-out clears a failed enrollment after its pending binding has already been removed', async () => {
+  const { enrollment, registration, stored } = fakeEnrollment({
+    getToken: async () => { throw new Error('Token unavailable'); },
+  });
+  await enrollment.enable(reader, registration, () => true);
+  assert.equal(stored(), null);
+  assert.deepEqual(enrollment.getSnapshot().enrollmentError, {
+    reader, message: 'Could not enable phone notifications. Try again.',
+  });
+
+  assert.equal(await enrollment.revoke(), true);
+  assert.equal(enrollment.getSnapshot().enrollmentError, null);
+});
+
+test('sign-out joining an enrollment cleanup retires the old error', async () => {
+  const revoking = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const { enrollment, registration, stored } = fakeEnrollment({
+    getToken: async () => { throw new Error('Token unavailable'); },
+    async revokeRemote() {
+      revoking.resolve();
+      await response.promise;
+    },
+  });
+  const enabling = enrollment.enable(reader, registration, () => true);
+  await revoking.promise;
+  assert.equal(stored().phase, 'revoking');
+  const leaving = enrollment.revoke();
+  response.resolve();
+  await Promise.all([enabling, leaving]);
+  assert.equal(stored(), null);
+  assert.equal(enrollment.getSnapshot().enrollmentError, null);
+});
+
 test('a failed revocation disables local enrollment and is retried on foreground', async () => {
   let online = false;
   const { enrollment, registration } = fakeEnrollment({
@@ -118,9 +152,27 @@ test('a failed revocation disables local enrollment and is retried on foreground
   await enrollment.enable(reader, registration, () => true);
   assert.equal(await enrollment.revoke(), false);
   assert.equal(enrollment.getSnapshot().binding.phase, 'revoking');
+  assert.equal(enrollment.getSnapshot().removalFailed, true);
   online = true;
   await reconcile(enrollment, { reader: null, userId: null });
   assert.equal(enrollment.getSnapshot().binding, null);
+  assert.equal(enrollment.getSnapshot().removalFailed, false);
+});
+
+test('a pending removal warning clears when storage confirms there is no previous registration', async () => {
+  let readable = false;
+  const { enrollment } = fakeEnrollment({
+    async load() {
+      if (!readable) throw new Error('Storage unavailable');
+      return null;
+    },
+  });
+  assert.equal(await enrollment.revoke(), false);
+  assert.equal(enrollment.getSnapshot().removalFailed, true);
+  readable = true;
+  await reconcile(enrollment);
+  assert.equal(enrollment.getSnapshot().binding, null);
+  assert.equal(enrollment.getSnapshot().removalFailed, false);
 });
 
 test('provider message uses generic copy and one opaque ID', async () => {

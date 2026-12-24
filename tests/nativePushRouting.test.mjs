@@ -15,6 +15,7 @@ const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
 const firstDelivery = '7ba2fe74-ed45-46b1-9b84-607d72af59aa';
 const secondDelivery = '593384e6-c673-41f7-b387-3f1d57cf64cc';
 const reader = { userId: 'user', sessionId: '446ec9aa-de97-4fa3-b15d-558bc1292d96' };
+const replacementReader = { userId: 'another-user', sessionId: '0c7c2ad9-da2a-41dd-b61c-6532ac4fbcc8' };
 const deviceId = '0410a6ba-4dd2-4479-8330-365d7cee0cd3';
 
 function renderNotificationSettings(push, disabled = false) {
@@ -152,6 +153,7 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
   } };
   let cursor = 0;
   let receive;
+  let activeReader = reader;
   const unlocked = { userId: reader.userId, preference: 'on', locked: false, privacyReady: true, appState: 'active' };
   let lock = unlocked;
   const getLockSnapshot = () => lock;
@@ -160,7 +162,7 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
   const enrollment = { loaded: true, binding: enrolled ? { ...reader, id: deviceId, phase: 'active' } : null };
   const router = { navigate: (route) => routes.push(route), dismissTo: (route) => dismissals.push(route) };
   const client = {
-    auth: { getClaims: async () => ({ data: { claims: { sub: reader.userId, session_id: reader.sessionId } } }) },
+    auth: { getClaims: async () => ({ data: { claims: { sub: activeReader.userId, session_id: activeReader.sessionId } } }) },
     rpc(name, args) {
       assert.equal(name, 'open_native_push_delivery');
       assert.equal(args.p_device_id, deviceId);
@@ -210,8 +212,8 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
       clearLastNotificationResponse() {},
     },
     './auth': { useAuth: () => ({
-      client, session: signedOut ? null : { user: { id: reader.userId }, access_token: 'token' },
-      mfaStatus: 'ready', queryViewer: signedOut ? null : reader.userId,
+      client, session: signedOut ? null : { user: { id: activeReader.userId }, access_token: activeReader.sessionId },
+      mfaStatus: 'ready', queryViewer: signedOut ? null : activeReader.userId,
     }) },
     './accountAccessBoundary': { useAccountAccess: () => ({ ...accessState, managed: true, monitor }) },
     './deviceLock': { useDeviceLock: () => ({ ...lock, getSnapshot: getLockSnapshot }) },
@@ -242,6 +244,11 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
     setOnline(value) { connection.online = value; },
     setAppState(value) { appState.currentState = value; appStateListeners.forEach((listener) => listener(value)); },
     signOut() { signedOut = true; },
+    signIn(next) {
+      activeReader = next;
+      signedOut = false;
+      lock = { ...unlocked, userId: next.userId };
+    },
     runRetryTimer() {
       const retry = [...timers].find(([, delay]) => delay === 1_000)?.[0];
       if (!retry) return false;
@@ -252,6 +259,41 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
     setLocked(locked) { lock = { ...unlocked, locked }; },
   };
 }
+
+test('notification settings show enrollment errors only to the login that started the request', async (t) => {
+  const message = 'Could not enable phone notifications. Try again.';
+  const snapshot = { loaded: true, binding: null, busy: false, enrollmentError: { reader, message } };
+  const view = loadProvider(t, {
+    connection: { online: false }, pushEnrollment: { getSnapshot: () => snapshot, reconcile: async () => {} },
+  });
+  async function settings() {
+    view.render();
+    await Promise.resolve();
+    view.render();
+    await Promise.resolve();
+    return view.render();
+  }
+
+  assert.equal((await settings()).message, message);
+  view.signIn(replacementReader);
+  assert.equal((await settings()).message, null);
+  view.signIn({ userId: reader.userId, sessionId: '5d90de38-af40-4df4-a02e-58368b5e4f32' });
+  assert.equal((await settings()).message, null);
+
+  snapshot.binding = { ...reader, id: deviceId, phase: 'revoking' };
+  snapshot.removalFailed = true;
+  const pending = await settings();
+  assert.equal(pending.status, 'removing');
+  assert.equal(pending.canEnable, false);
+  assert.equal(pending.message, 'Removal is pending. Connect to the internet and try again.');
+  assert.ok(notificationSettingsButtons(pending).some(({ label }) => label === 'Retry removal'));
+
+  snapshot.binding = null;
+  snapshot.removalFailed = false;
+  const removed = await settings();
+  assert.equal(removed.canEnable, true);
+  assert.equal(removed.message, null);
+});
 
 test('blocked notification access offers settings and returning only rechecks permission', async (t) => {
   let permission = 'blocked';
@@ -532,6 +574,18 @@ async function startLookup(provider) {
   await Promise.resolve();
   assert.deepEqual(provider.requests.map(({ id }) => id), [firstDelivery]);
 }
+
+test('a notification tap resolved after an account switch never opens the old account alert', async (t) => {
+  const provider = loadProvider(t);
+  await startLookup(provider);
+  provider.signIn(replacementReader);
+  provider.render();
+  provider.requests[0].finish('review');
+  await Promise.resolve();
+  provider.render();
+  assert.deepEqual(provider.routes, []);
+  assert.deepEqual(provider.dismissals, []);
+});
 
 test('a push lookup finishing after an editor opens respects its discard guard', async (t) => {
   const provider = loadProvider(t);

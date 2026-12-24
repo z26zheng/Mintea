@@ -278,6 +278,8 @@ export function NativePushProvider({ children }: PropsWithChildren) {
     }, canContinue);
   }
 
+  const enrollmentError = snapshot.enrollmentError;
+  const enrollmentMessage = enrollmentError && samePushReader(reader, enrollmentError.reader) ? enrollmentError.message : null;
   const controls: PushSettings = {
     status: !pushProjectId ? 'unsupported'
       : !snapshot.loaded ? 'checking'
@@ -288,11 +290,12 @@ export function NativePushProvider({ children }: PropsWithChildren) {
       : 'off',
     busy: snapshot.busy,
     canEnable,
-    message: permissionStatus === 'blocked' && samePushReader(reader, settingsError)
-      ? 'Could not open device settings. Open the Settings app to allow Mintea notifications, then return here.'
-      : permissionStatus === 'requestable' && samePushReader(reader, snapshot.permissionDeniedFor)
-        ? 'Notification access wasn’t granted. Choose Turn on for this device to try again.'
-        : snapshot.message,
+    message: snapshot.removalFailed ? 'Removal is pending. Connect to the internet and try again.'
+      : permissionStatus === 'blocked' && samePushReader(reader, settingsError)
+        ? 'Could not open device settings. Open the Settings app to allow Mintea notifications, then return here.'
+        : permissionStatus === 'requestable' && samePushReader(reader, snapshot.permissionDeniedFor)
+          ? 'Notification access wasn’t granted. Choose Turn on for this device to try again.'
+          : enrollmentMessage,
     enable,
     disable: () => { void pushEnrollment.revoke(); },
     openDeviceSettings: permissionStatus === 'blocked' ? openDeviceSettings : undefined,

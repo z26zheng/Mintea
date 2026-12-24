@@ -8,7 +8,8 @@ type PushSnapshot = {
   binding: PushBinding | null;
   busy: boolean;
   loaded: boolean;
-  message: string | null;
+  enrollmentError: { reader: PushReader; message: string } | null;
+  removalFailed: boolean;
   permissionDeniedFor: PushReader | null;
 };
 type Registration = {
@@ -60,7 +61,9 @@ export function createPushEnrollment({
   getToken: () => Promise<string>;
   revokeRemote: (binding: PushBinding) => Promise<void>;
 }) {
-  let state: PushSnapshot = { binding: null, busy: false, loaded: false, message: null, permissionDeniedFor: null };
+  let state: PushSnapshot = {
+    binding: null, busy: false, loaded: false, enrollmentError: null, removalFailed: false, permissionDeniedFor: null,
+  };
   let storage = Promise.resolve<unknown>(undefined);
   let generation = 0;
   let revocation: Promise<boolean> | null = null;
@@ -80,17 +83,22 @@ export function createPushEnrollment({
   async function ready() {
     if (state.loaded) return;
     await serialize(async () => {
-      if (!state.loaded) publish({ binding: await load(), loaded: true });
+      if (state.loaded) return;
+      const binding = await load();
+      publish({ binding, loaded: true, removalFailed: binding !== null && state.removalFailed });
     });
   }
 
   async function change(binding: PushBinding | null) {
     await save(binding);
-    publish({ binding });
+    publish({ binding, removalFailed: binding !== null && state.removalFailed });
   }
 
   function revoke() {
     generation += 1;
+    if (state.enrollmentError || state.permissionDeniedFor) {
+      publish({ enrollmentError: null, permissionDeniedFor: null });
+    }
     if (revocation) return revocation;
     const operation = async () => {
       try {
@@ -100,7 +108,7 @@ export function createPushEnrollment({
           if (!current) return null;
           const pending: PushBinding = { ...current, phase: 'revoking' };
           // Block routing immediately, even if the device keystore write fails.
-          publish({ binding: pending, message: null, permissionDeniedFor: null });
+          publish({ binding: pending });
           try { await save(pending); } catch { /* Continue to server revocation. */ }
           return pending;
         });
@@ -111,7 +119,7 @@ export function createPushEnrollment({
         });
         return true;
       } catch {
-        publish({ message: 'Removal is pending. Connect to the internet and try again.' });
+        publish({ removalFailed: true });
         return false;
       }
     };
@@ -123,7 +131,7 @@ export function createPushEnrollment({
     if (state.busy || revocation || !stillCurrent()) return;
     const request = ++generation;
     const current = () => request === generation && stillCurrent();
-    publish({ busy: true, message: null, permissionDeniedFor: null });
+    publish({ busy: true, enrollmentError: null, permissionDeniedFor: null });
     let binding: PushBinding | null = null;
     try {
       await ready();
@@ -135,7 +143,9 @@ export function createPushEnrollment({
       });
       if (!current()) return;
       if (!await registration.reserve(id, installationId, proof)) {
-        if (current()) publish({ message: 'Phone notifications are unavailable for this build or session.' });
+        if (current()) {
+          publish({ enrollmentError: { reader, message: 'Phone notifications are unavailable for this build or session.' } });
+        }
         return;
       }
       if (!current()) return;
@@ -152,13 +162,17 @@ export function createPushEnrollment({
         if (current() && state.binding?.id === id) await change({ ...reader, id, proof, phase: 'active' });
       });
     } catch {
-      if (current()) publish({ message: 'Could not enable phone notifications. Try again.' });
+      if (current()) publish({ enrollmentError: { reader, message: 'Could not enable phone notifications. Try again.' } });
     } finally {
-      const { message, permissionDeniedFor } = state;
+      const { enrollmentError, permissionDeniedFor } = state;
       if (binding && state.binding?.id === binding.id &&
           (state.binding.phase !== 'active' || !current()) && !revocation) {
+        const cleanupGeneration = generation + 1;
         const removed = await revoke();
-        if (removed && (message || permissionDeniedFor)) publish({ message, permissionDeniedFor });
+        // Sign-out can join this cleanup while the remote revocation is pending.
+        if (removed && generation === cleanupGeneration && (enrollmentError || permissionDeniedFor)) {
+          publish({ enrollmentError, permissionDeniedFor });
+        }
       }
       publish({ busy: false });
     }
