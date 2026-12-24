@@ -35,6 +35,7 @@ fresh form.
 | Task | Finding and check |
 |---|---|
 | Find Profile | Short windows could push the account link out of view. In WebKit, the link stayed on screen at five desktop and tablet sizes, down to 980 × 344. Each target was at least 44 pixels in both directions. Escape canceled the exit. |
+| Retry a switch | A failed exit used to lose the request to choose another account. Provider tests retained that choice for the original login through a tab reload and an Android restart. An unrelated login retired it. Unreadable phone storage kept private details hidden until verification. |
 | Reach Help | At four desktop sizes, from 1,060 × 480 to 1,440 × 1,000, the fixed sidebar showed one Help link beside Appearance. Closing Help returned keyboard focus to the link. Profile showed both exits in dark mode. |
 | Read Overview | A populated household exposed large gaps below short cards. WebKit checked 11 widths from 320 to 1,440 pixels. The two columns kept 20-pixel gaps at the larger sizes, including both sides of the sidebar change at 1,060 pixels. Bill amounts retained the cents in USD and CAD. |
 | Open a delivered reset email | A simulated gateway failure after the request used to make the link appear expired. WebKit showed the inbox reminder, opened the simulated link once and allowed a switch without changing the password. Separate local GoTrue and mail tests covered reset, two-factor verification, email changes and confirmation resend. |
@@ -106,8 +107,9 @@ Additional component and provider tests covered these cases.
   operations.
 - A simulated keystore failure kept the phone’s sign-out warning across
   a provider restart. Resuming required the same stored login and a new
-  security check. The separate warning store accepts a login UUID or a
-  generic flag. Neither can authorize access. If both stores refuse
+  security check. The separate warning store accepts a login UUID with
+  an optional switch hint, or a generic flag. Neither can authorize access.
+  If both stores refuse
   writes, a restart can lose the warning.
 - Adding an account from filtered Activity previously lost the link to
   the first recorded expense. Tests checked the original filter, search

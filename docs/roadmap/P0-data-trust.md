@@ -235,6 +235,10 @@ An email may still arrive if the request was already sent. A late
 registration reply cannot replace the next sign-in. During authenticator
 verification, **Continue sign-in verification** returns from Help to the
 original flow. A pending invitation stays out of the Help address.
+If a password reset reply is lost, check your inbox and spam first.
+The link can still work on the device that requested it. A newer attempt
+can replace the earlier one. Mintea checks again just before sending the
+request, so an older tab cannot send using a superseded verifier.
 
 If another tab is holding the browser storage lock, Mintea waits up to
 five seconds to acquire it. A timed-out request cannot sign anyone out
@@ -243,8 +247,11 @@ retry. Close other Mintea tabs, allow site data, and try again. Do not
 hand over the device until the sign-in screen appears.
 
 During a confirmed browser exit, the tab remembers the opaque login ID
-so reloading after an interrupted exit can show the warning again. A
-different sign-in clears it. The warning contains no password, token,
+so reloading after an interrupted exit can show the warning again.
+When switching accounts from Profile, the tab also remembers to show
+the account chooser after a successful retry. If the chooser preference
+is unavailable, the warning still takes priority. A different sign-in
+clears it. The warning contains no password, token,
 email or financial data. If the browser denies tab storage, Mintea can
 keep the warning only in the open page. A failed exit leaves the session
 active until local removal succeeds.

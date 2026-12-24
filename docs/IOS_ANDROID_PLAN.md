@@ -35,6 +35,10 @@ action and never requests a bank login.
   with the same login. Check that **Try signing out again** is available
   before any household data appears. **Continue sign-in** must check the
   stored login and require fresh verification. Repeat with another login.
+  Interrupt **Switch account**, restart, then retry. Only a completed
+  removal should open the fresh form for the other account. Simulate
+  an unreadable sign-in record during a sign-out notification. Check
+  that details remain hidden until storage can be verified.
   If both app storage and the keystore reject writes, the warning can
   survive only in memory. Confirm sign-out before sharing the phone.
 - From **Money in**, add the first account and record an expense. Check
