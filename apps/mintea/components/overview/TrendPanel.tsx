@@ -245,7 +245,7 @@ export function TrendPanel({
   const inlineUpdate = ongoingAction && (!small || !accountTotals);
 
   return (
-    <Card className="overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
+    <Card className="grow overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
       <TrendControls display={{ metric, chart }} onWidth={setPanelWidth} ranges={inlineRanges ? selector : null}
         onDisplay={(next) => { changeView(next, preset); setDisplay(next); }}
         currency={currency} currencies={currencies} onCurrency={(next) => {
@@ -267,7 +267,7 @@ export function TrendPanel({
           No {currency} accounts are included in net worth.
         </Text>
       ) : currentTotal || singleBalance || partialSingleBalance ? (
-        <View className="gap-1.5 px-4 pb-2 pt-1 sm:pt-2">
+        <View className="grow justify-center gap-1.5 px-4 pb-2 pt-1 sm:pt-2">
           <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
             {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
           </Text>

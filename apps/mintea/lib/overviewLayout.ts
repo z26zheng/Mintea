@@ -69,20 +69,23 @@ export function overviewRows(cards: OverviewCard[], columns: boolean): OverviewR
     const first = [rest.shift()!];
     const second: OverviewCard[] = [];
     if (columns && rest.length) {
-      if (!width(first[0]) && !width(rest[0]) && width(rest[1]) === 1) first.push(rest.shift()!);
+      const cashAndBills = first[0] === 'cash' && rest[0] === 'bills';
+      if (!cashAndBills && !width(first[0]) && !width(rest[0]) && width(rest[1]) === 1) first.push(rest.shift()!);
       second.push(rest.shift()!);
-      // A saved monthly pair fits beside the chart. Keep taller cards, such
-      // as Upcoming bills or Recent activity, in their own place in the order.
+      // Match adjacent summaries without moving a card out of saved order.
       const monthlyPair = first[0] === 'trend' && (
         (second[0] === 'budget' && rest[0] === 'cash') || (second[0] === 'cash' && rest[0] === 'budget')
       );
-      if (monthlyPair || (width(first[0]) === 1 && !width(second[0]) && rest.length && !width(rest[0]))) {
+      const overviewPair = (first[0] === 'trend' && second[0] === 'activity' && (rest[0] === 'budget' || rest[0] === 'cash')) ||
+        (cashAndBills && rest[0] === 'goal');
+      if (monthlyPair || overviewPair || (width(first[0]) === 1 && !width(second[0]) && rest.length && !width(rest[0]))) {
         second.push(rest.shift()!);
       }
     }
     const firstWidth = width(first[0]);
     const secondWidth = width(second[0]);
-    const weight = !second.length || firstWidth === secondWidth ? 'equal' : firstWidth > secondWidth ? 'first' : 'second';
+    const weight = first[0] === 'cash' && second[0] === 'bills' ? 'first'
+      : !second.length || firstWidth === secondWidth ? 'equal' : firstWidth > secondWidth ? 'first' : 'second';
     rows.push({ first, second, weight });
   }
   return rows;
@@ -92,6 +95,7 @@ export function overviewRows(cards: OverviewCard[], columns: boolean): OverviewR
 export function overviewRowLayout(row: OverviewRow, width: number) {
   const hasTrend = row.first.includes('trend') || row.second.includes('trend');
   const horizontal = row.second.length > 0 && (width >= 880 || (!hasTrend && width >= 660 && row.weight === 'equal'));
-  const pairSummaries = !horizontal && width >= 660 && (row.first.length > 1 || row.second.length > 1);
+  const activityStack = row.second.length > 1 && row.second.includes('activity');
+  const pairSummaries = !horizontal && width >= 660 && (row.first.length > 1 || (row.second.length > 1 && !activityStack));
   return { horizontal, pairSummaries };
 }

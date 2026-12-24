@@ -452,14 +452,15 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const budgetQueries = [monthCap, plans, targets];
   const monthlyBudgetAmounts = monthly?.budget;
   const showActions = details && hasAccounts;
-  const inlineActions = !shortcuts && headerWidth >= 944;
-  const controlTarget = shortcuts ? 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px]' : undefined;
+  const inlineActions = !shortcuts && headerWidth >= 880;
+  const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
   const emptyReview = details && !hasAccounts;
   const compactSetupToolbar = Boolean(shortcuts && emptyReview);
   const setupReviewLabels = compactSetupToolbar && headerWidth < 340 ? weeklyReviewLabels.compact : weeklyReviewLabels.full;
   const returnPrivacyFocus = privacyFocus.target('privacy');
   const settingsControls = (
-    <>
+    <View role="group" accessibilityLabel="Overview controls"
+      className="max-w-full shrink-0 flex-row flex-wrap items-center gap-1 self-start rounded-xl bg-ink-100/75 dark:bg-ink-900">
       <IconButton nativeID="overview-privacy-control" ref={(node) => { privacyControl.current = node; returnPrivacyFocus(node); }}
         label={details ? 'Hide overview details' : 'Show overview details'}
         className={controlTarget} name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
@@ -469,16 +470,16 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         }} />
       <IconButton ref={prefs.trigger} label="Edit overview" className={controlTarget} name="options-outline" disabled={!prefs.ready} onPress={prefs.edit} />
       <IconButton label={refreshing ? 'Refreshing' : 'Refresh overview'} className={controlTarget} name="refresh-outline" onPress={refresh} disabled={refreshing} />
-    </>
+    </View>
   );
   const controls = (
     <View className={`max-w-full flex-row flex-wrap items-center ${compactSetupToolbar ? 'justify-between gap-[4px]'
-      : shortcuts ? 'justify-center gap-[4px]' : 'gap-1 sm:gap-2'}`}>
+      : shortcuts ? 'justify-end gap-[4px]' : 'gap-1 sm:gap-2'}`}>
       {emptyReview ? (
         <Button {...setupReviewLabels} variant="secondary" className="min-h-11 px-3 py-2"
           onPress={(event) => open('/review', event.currentTarget, () => overviewHeading.current)} />
       ) : null}
-      {compactSetupToolbar ? <View className="shrink-0 flex-row items-center gap-[4px]">{settingsControls}</View> : settingsControls}
+      {settingsControls}
     </View>
   );
   const actions = (
@@ -510,7 +511,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       <Card><ErrorNotice message={budgetQueries.some((query) => query.isPaused) ? 'Reconnect to check your budget.' : 'Your budget couldn’t load.'} onRetry={() => budgetQueries.forEach((query) => { void query.refetch(); })} /></Card>
     ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : monthlyBudgetAmounts?.room &&
       (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
-      <BudgetSnapshot total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
+      <BudgetSnapshot variant="overview" total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
         irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget} />
     ) : (
       <Card className="gap-3 p-5">
@@ -689,8 +690,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               </Card>
             ) : overviewRows(overviewCardsForActivity(visible, periodError), true).map((row) => {
               const { horizontal, pairSummaries } = overviewRowLayout(row, layoutWidth);
+              // Fill a short companion stack without stretching a balance card beside a long ledger.
+              const stretch = horizontal && row.second.length === 2 && (
+                (row.first[0] === 'trend' && !unavailable && noBalanceHistory && rows.length <= 2 && row.second[0] === 'activity') ||
+                (row.first[0] === 'cash' && bills.length <= 1)
+              );
+              const columns = stretch ? 'flex-row items-stretch' : 'flex-row items-start';
               return (
-                <View key={row.first[0]} className={`gap-3 sm:gap-5 ${horizontal ? 'flex-row items-start' : ''}`}>
+                <View key={row.first[0]} className={`gap-3 sm:gap-5 ${horizontal ? columns : ''}`}>
                   {(['first', 'second'] as const).map((side) => {
                     const column = row[side];
                     if (!column.length) return null;
@@ -698,7 +705,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                     return (
                       <View key={side} className={`min-w-0 gap-3 sm:gap-5 ${horizontal ? (row.weight === side ? 'flex-[1.65]' : 'flex-1') : pairs ? 'flex-row' : ''}`}>
                         {column.map((id) => (
-                          <View key={id} className={`min-w-0 ${pairs ? 'flex-1' : ''}`}>{cards[id]}</View>
+                          <View key={id} className={`min-w-0 ${pairs ? 'flex-1' : ''} ${stretch && side === 'first' ? 'grow' : ''}`}>{cards[id]}</View>
                         ))}
                       </View>
                     );

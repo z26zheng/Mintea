@@ -31,9 +31,10 @@ export function LeafContours() {
   );
 }
 
-export function BudgetSnapshot({ total, month, summary, irregularCents, onPress, navigationHint = 'Opens this month in Budget' }: {
+export function BudgetSnapshot({ total, month, summary, irregularCents, onPress, variant = 'preview', navigationHint = 'Opens this month in Budget' }: {
   total: BudgetProgress; month: string; summary?: ReturnType<typeof budgetHeadline>; irregularCents?: number;
   onPress?: (event: GestureResponderEvent) => void; navigationHint?: string;
+  variant?: 'overview' | 'preview';
 }) {
   const Surface = onPress ? Pressable : View;
   const action = onPress ? { onPress, accessibilityRole: 'button' as const, accessibilityHint: navigationHint } : {};
@@ -48,9 +49,10 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
     : basis === 'flexible' ? over ? 'Over flexible limits' : 'Left for flexible spending'
       : over ? 'Over planned limits' : 'Left in planned categories';
   const used = planned ? Math.max(0, (posted + reserved) / planned) : 0;
+  const overview = variant === 'overview';
   return (
     <Surface {...action}
-      className={`min-h-[160px] min-w-0 grow justify-between gap-3 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 dark:bg-[#104734] sm:p-6 ${
+      className={`min-w-0 grow justify-between gap-3 overflow-hidden rounded-[22px] bg-[#0A4937] dark:bg-[#104734] sm:p-6 ${overview ? 'p-5' : 'min-h-[160px] p-4'} ${
         onPress ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300 hover:bg-[#0D503D] active:opacity-90' : ''}`}>
       <LeafContours />
       <View className="flex-row items-center justify-between gap-2">
@@ -77,13 +79,13 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
           </View>
         </>
       ) : irregularCents !== undefined ? (
-        <View className="my-4 gap-1">
+        <View className={`gap-1 ${overview ? '' : 'my-4'}`}>
           <Text className="max-w-full text-[30px] font-semibold tracking-[-1px] tabular-nums text-white web:[overflow-wrap:anywhere]">{formatMoney(irregularCents)}</Text>
           <Text className="text-sm leading-5 text-mint-100">Planned for irregular expenses this month</Text>
         </View>
       ) : (
-        <View className="mt-6 gap-2">
-          <Text className="text-2xl font-semibold tracking-tight text-white">Set your first limit</Text>
+        <View className={overview ? 'gap-1' : 'mt-6 gap-2'}>
+          <Text className={`${overview ? 'text-xl' : 'text-2xl'} font-semibold tracking-tight text-white`}>Set your first limit</Text>
           <Text className="max-w-xs text-sm leading-5 text-mint-100">Pick a category and decide how much you want to spend this month.</Text>
         </View>
       )}

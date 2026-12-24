@@ -922,7 +922,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
       if (className?.includes('gap-y-3 pt-4')) return createElement('header', { 'data-overview-toolbar': true }, children);
       if (className === 'gap-3 sm:gap-5' && onLayout) measureContent = onLayout;
-      if (className === 'gap-3 sm:gap-5 flex-row items-start') return createElement('section', { 'data-overview-row': 'side-by-side' }, children);
+      if (className?.startsWith('gap-3 sm:gap-5 flex-row items-')) return createElement('section', { 'data-overview-row': 'side-by-side' }, children);
       if (className === 'gap-3 sm:gap-5 ') return createElement('section', { 'data-overview-row': 'stacked' }, children);
       return children;
     },
@@ -1087,7 +1087,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.equal(buttons.get(label).accessibilityLabel, label === 'Week recap' ? 'Week recap, weekly review' : 'Weekly review');
     assert.match(review.props.className, /min-h-11/);
     assert.match(group.props.className, /shrink-0 flex-row/);
-    const icons = group.props.children.props.children;
+    assert.equal(group.props.accessibilityLabel, 'Overview controls');
+    const icons = group.props.children;
     assert.deepEqual(icons.map(({ props }) => props.label), ['Hide overview details', 'Edit overview', 'Refresh overview']);
     assert.ok(icons.every(({ props }) => props.className.includes('min-h-[44px] min-w-[44px]')));
   }
@@ -1172,14 +1173,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     width = 1280;
     render();
     measureContent({ nativeEvent: { layout: { width: 972 } } });
-    assert.match(hero(), /Balance chart.*Recent activity.*No transactions yet.*Import transactions from CSV/);
-    assert.doesNotMatch(hero(), /December budget|December cash flow|See all/);
+    assert.match(hero(), /Balance chart.*Recent activity.*No transactions yet.*Import transactions from CSV.*December budget/);
+    assert.doesNotMatch(hero(), /December cash flow|See all/);
     reads.activity = { isPending: true };
-    assert.match(hero(), /Balance chart.*Recent activity.*Checking recent activity/);
+    assert.match(hero(), /Balance chart.*Recent activity.*Checking recent activity.*December budget/);
     assert.doesNotMatch(hero(), /No transactions yet|Import transactions|See all/);
     reads.activity = successful({ pages: [{ transactions: [purchase], nextPage: null }] });
-    assert.match(hero(), /Balance chart.*Recent activity.*See all.*Groceries.*-\$12\.75/);
-    assert.doesNotMatch(hero(), /December budget|December cash flow|Checking recent activity/);
+    assert.match(hero(), /Balance chart.*Recent activity.*See all.*Groceries.*-\$12\.75.*December budget/);
+    assert.doesNotMatch(hero(), /December cash flow|Checking recent activity/);
 
     fontScale = 1.5;
     assert.match(render(), /<section data-overview-row="stacked">Balance chart.*Recent activity.*Groceries.*<\/section>/);
@@ -1205,7 +1206,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   width = 320;
   const small = render();
   assert.match(small, /Search icon<\/button>.*Profile<\/a>.*AddWeek recap.*Hide overview details.*Edit overview.*Refresh overview/);
-  assert.equal(small.match(/class="min-h-\[44px\] min-w-\[44px\] max-h-\[44px\] max-w-\[44px\]"/g)?.length, 3);
+  assert.equal(small.match(/class="min-h-\[44px\] min-w-\[44px\] max-h-\[44px\] max-w-\[44px\] !border-transparent/g)?.length, 3);
   actions.get('Hide overview details')();
   const privateOverview = render();
   assert.match(privateOverview, /Search icon<\/button>.*Profile<\/a>.*Show overview details.*Edit overview.*Refresh overview/);
