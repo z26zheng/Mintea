@@ -68,6 +68,7 @@ type SavingsContributionReview = {
   onFind: (id: string, cents: number, request: string) => Promise<string | null>;
   onCheck: (id: string) => Promise<{ goal: SyncedSavingsGoal; receipt?: SavingsContributionRow }>;
   onAcknowledge: (id: string, contributionId: string) => Promise<unknown>;
+  onReverse: (id: string, revision: number, contributionId: string, cents: number) => Promise<unknown>;
 };
 const UNCONFIRMED_CONTRIBUTION = 'Couldn’t confirm whether this contribution was recorded.';
 const GOAL_DETAIL = 'min-w-0 max-w-full shrink text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
@@ -115,7 +116,7 @@ function GoalCard({
   const [amount, setAmount] = useState('');
   const [repeatId, setRepeatId] = useState<string>();
   const [error, setError] = useState<string | undefined>();
-  const [contributionNotice, setContributionNotice] = useState<{ cents: number; id?: string }>();
+  const [contributionNotice, setContributionNotice] = useState<{ cents: number; id?: string; reversed?: boolean }>();
   const [receiptError, setReceiptError] = useState<string>();
   const [unconfirmedAcknowledgment, setUnconfirmedAcknowledgment] = useState<string>();
   const [checkingReceipt, setCheckingReceipt] = useState(false);
@@ -231,11 +232,33 @@ function GoalCard({
     setDeadlineOpen(false);
   }
 
+  function retireReversedRequest(request: string, cents: number) {
+    if (queryClient.getQueryData<PendingContribution | null>(pendingKey)?.request !== request) return;
+    queryClient.setQueryData(pendingKey, null);
+    setAmount('');
+    setError(undefined);
+    setReceiptError(undefined);
+    setContributionNotice({ cents, reversed: true });
+    closeContribution();
+    // A different device may have undone the contribution after the last read.
+    // Keep the original request retired even if refreshing its balance fails.
+    void contributionReview?.onCheck(goal.id).catch(() => {
+      setReceiptError('Contribution undone. Refresh to check the latest goal balance.');
+    });
+  }
+
   async function resolvePending(request: string, cents: number) {
     if (!contributionReview || !contributionScope) return false;
     const ownsRequest = () => queryClient.getQueryData<PendingContribution | null>(pendingKey)?.request === request;
     if (!ownsRequest()) return true;
-    const id = await contributionReview.onFind(goal.id, cents, request);
+    let id: string | null;
+    try {
+      id = await contributionReview.onFind(goal.id, cents, request);
+    } catch (cause) {
+      if (!(cause instanceof Error && 'code' in cause && cause.code === 'MT410')) throw cause;
+      retireReversedRequest(request, cents);
+      return true;
+    }
     if (!ownsRequest()) return true;
     if (!id) return false;
     queryClient.setQueryData(pendingKey, null);
@@ -283,6 +306,10 @@ function GoalCard({
       closeContribution();
     } catch (cause) {
       const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
+      if (contributionScope && code === 'MT410') {
+        retireReversedRequest(request, cents);
+        return;
+      }
       const definite = !contributionScope || ['22023', '23505', '40001', '55000'].some((value) => code === value);
       if (definite) dismissPending();
       else {
@@ -550,13 +577,32 @@ function GoalCard({
         {goal.revision != null ? <SavingsContributionPlan goal={goal} revision={goal.revision} today={today}
           active={active} visible={visible} disabled={disabled} renderActions={renderActions} /> : renderActions(false)}
         {contributionNotice && (!receipt || receipt.id !== contributionNotice.id) ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-800 dark:text-mint-200">
-          {`${formatMoney(contributionNotice.cents)} contribution recorded.`}
+          {contributionNotice.reversed ? `This ${formatMoney(contributionNotice.cents)} contribution was already undone. No new entry was added.`
+            : `${formatMoney(contributionNotice.cents)} contribution recorded.`}
         </Text> : null}
       </View>
       {goal.revision != null ? <AutomatedSavings goal={goal} revision={goal.revision}
         active={active} visible={visible} disabled={disabled} onLink={onManageFunding} /> : null}
       <View className="min-w-0 flex-row flex-wrap items-start gap-x-4 border-t border-ink-200 dark:border-ink-800">
         {goal.revision != null ? <ContributionHistory id={goal.id} name={goal.name} revision={goal.revision}
+          correction={contributionScope && contributionReview && !funding ? {
+            scope: contributionScope, savedCents: goal.savedCents,
+            blocked: disabled || !receiptReady || checkingReceipt || Boolean(pendingContribution || contributionDraft),
+            refresh: async () => (await contributionReview.onCheck(goal.id)).goal.revision,
+            reverse: async (id, cents) => {
+              if (contributing.current || goal.revision == null || queryClient.getQueryData(pendingKey)) {
+                throw new Error('Check your pending contribution first.');
+              }
+              contributing.current = true;
+              setContributionNotice((notice) => notice?.id === id ? undefined : notice);
+              try {
+                await contributionReview.onReverse(goal.id, goal.revision, id, cents);
+                setUnconfirmedAcknowledgment((previous) => previous === id ? undefined : previous);
+              } finally {
+                contributing.current = false;
+              }
+            },
+          } : undefined}
           linked={Boolean(funding)} active={active} visible={visible} expanded={historyOpen} onToggle={setHistoryOpen} /> : null}
         {goal.revision != null && funding ? <SavingsTransferEvidence id={goal.id} name={goal.name} revision={goal.revision}
           canFindTransfers={!!funding.accountId} active={active} visible={visible} /> : null}

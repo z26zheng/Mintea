@@ -16,6 +16,7 @@ import {
   queryKeys,
   readCashFlowScenarios,
   recordReviewedSavingsContribution,
+  reverseReviewedSavingsContribution,
   saveSyncedSavingsGoal,
   syncedSavingsGoalsKey,
   type EditableSavingsGoal,
@@ -39,6 +40,7 @@ type PlanningWorkspace = {
 type SavingsChange =
   | { kind: 'save'; goal: EditableSavingsGoal }
   | { kind: 'contribution'; id: string; revision: number; cents: number; requestId: string }
+  | { kind: 'reverse-contribution'; id: string; revision: number; cents: number; contributionId: string }
   | { kind: 'acknowledge-contribution'; id: string; contributionId: string }
   | { kind: 'remove'; id: string; revision: number };
 
@@ -250,6 +252,18 @@ export function usePlanningWorkspace({ reviewContributions = false } = {}) {
         return withRequestDeadline((signal) => recordReviewedSavingsContribution(client,
           { householdId: householdId!, id: change.id, revision: change.revision }, change.cents, change.requestId, signal),
         'Check your contribution before trying again.');
+      }
+      if (change.kind === 'reverse-contribution') {
+        const goal = queryClient.getQueryData<typeof synced.data>(syncedKey)?.find(({ id }) => id === change.id);
+        if (!receipts.isSuccess || receipts.isPaused || !goal || goal.funding ||
+            goal.revision !== change.revision || change.cents > goal.savedCents) {
+          throw Object.assign(new Error('Review the latest goal before undoing this contribution.'), { code: '40001' });
+        }
+        await withRequestDeadline((signal) => reverseReviewedSavingsContribution(client,
+          { householdId: householdId!, id: change.id, revision: change.revision },
+          { id: change.contributionId, amount_cents: change.cents }, signal),
+        'Check goal activity to see whether the contribution was undone.');
+        return null;
       }
       if (change.kind === 'acknowledge-contribution') {
         const acknowledged = await withRequestDeadline((signal) =>
