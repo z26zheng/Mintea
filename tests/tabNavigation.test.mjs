@@ -226,7 +226,7 @@ test('a short tablet keeps Search and the four daily destinations ahead of a com
     const profile = nav.profile('rail', true).props.children.props.children.props;
     assert.match(profile.className, /min-h-11 flex-row/);
     assert.match(profile.accessibilityLabel, /Switch account or sign out/);
-    assert.deepEqual(profile.children[1].props.children.map(({ props }) => props.children), ['Profile', '& sign out']);
+    assert.deepEqual(profile.children.props.children.map(({ props }) => props.children), ['Profile', '& sign out']);
   }
 });
 

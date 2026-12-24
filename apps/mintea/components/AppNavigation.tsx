@@ -96,7 +96,7 @@ export function ProfileShortcut({ placement, current, compact = false }: {
   // The small header and the rail have room for a second line within
   // the same tap target. Opening the link never ends a session.
   const compactCopy = (
-    <View className="min-w-0 shrink">
+    <View className={placement === 'rail' ? 'min-w-0 shrink items-center' : 'min-w-0 shrink'}>
       <Text className={`font-semibold web:[overflow-wrap:anywhere] ${placement === 'rail'
         ? 'text-xs leading-4 text-ink-900 dark:text-ink-50'
         : 'text-sm leading-5 text-mint-950 dark:text-mint-50'}`}>Profile</Text>
@@ -123,7 +123,6 @@ export function ProfileShortcut({ placement, current, compact = false }: {
         <Link href={profileIdentityHref} asChild>
           <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
             className={`min-h-11 flex-row items-center justify-center gap-1 rounded-xl border border-ink-200 bg-ink-50 px-1 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${focus}`}>
-            <Ionicons name="person-outline" size={16} color={colors.accent} accessible={false} aria-hidden />
             {compactCopy}
           </Pressable>
         </Link>

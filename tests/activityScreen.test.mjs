@@ -1085,7 +1085,7 @@ test('Activity displays a saved entry outside the review search without resettin
   screen.setDetail({ ...transaction, id: 'saved-transaction', account_id: accountId, household_id: 'household', is_hidden: false });
   screen.render();
   const banner = screen.find(({ props }) => props.role === 'status' &&
-    props.children === 'Transaction recorded. Your current Activity filters don’t show it.');
+    props.children === 'Transaction recorded. Outside your filters.');
   assert.equal(banner.props.accessibilityLiveRegion, 'polite');
   const opener = {};
   screen.action('View transaction').props.onPress({ currentTarget: opener });
@@ -1208,7 +1208,7 @@ test('the first purchase returns with Activity filters and its exact receipt aft
   returned.render();
   returned.render();
   assert.deepEqual(returned.filters(), expectedFilters);
-  assert.ok(returned.find(({ props }) => props.children === 'Transaction recorded. Your current Activity filters don’t show it.'));
+  assert.ok(returned.find(({ props }) => props.children === 'Transaction recorded. Outside your filters.'));
   returned.action('View transaction').props.onPress({ currentTarget: {} });
   assert.equal(returned.opened.at(-1).params.id, purchase.id);
   returned.action('Dismiss confirmation').props.onPress();
@@ -1290,7 +1290,7 @@ test('a purchase moved to another account remains reachable from its original Ac
   screen.setDetail(moved);
   screen.render();
   assert.ok(screen.find(({ props }) => props.role === 'status' &&
-    props.children === 'Transaction moved. Your current Activity filters don’t show it.'));
+    props.children === 'Transaction moved. Outside your filters.'));
   screen.action('View moved transaction').props.onPress({ currentTarget: {} });
   assert.equal(screen.opened.at(-1).pathname, '/transaction/[id]');
   assert.equal(screen.opened.at(-1).params.id, purchase.id);
@@ -1351,7 +1351,7 @@ test('a confirmed edit to a posted bank entry stays reachable outside its origin
   screen.setDetail(updated);
   screen.render();
   assert.ok(screen.find(({ props }) => props.role === 'status' &&
-    props.children === 'Transaction updated. Your current Activity filters don’t show it.'));
+    props.children === 'Transaction updated. Outside your filters.'));
   screen.action('View updated transaction').props.onPress({ currentTarget: {} });
   assert.equal(screen.opened.at(-1).params.id, purchase.id);
   assert.deepEqual(screen.filters(), filters);
@@ -1406,7 +1406,7 @@ test('a corrected CAD purchase can be reopened after leaving the exact-amount se
   screen.setFocused(true);
   const plain = () => screen.find(({ props }) => props.role === 'status' && props.children === 'Transaction updated');
   const excluded = () => screen.find(({ props }) => props.role === 'status' &&
-    props.children === 'Transaction updated. Your current Activity filters don’t show it.');
+    props.children === 'Transaction updated. Outside your filters.');
   screen.render();
   assert.ok(plain(), 'an empty page alone does not prove the row was filtered out');
   screen.page.dataUpdatedAt = Date.now();

@@ -1439,7 +1439,7 @@ function Transactions() {
     recorded: !combinedReceipt && recordedEntry && recordedAccount ? { id: recordedEntry.id, accountId: recordedAccount.id } : undefined,
     edited: editedEntry ?? undefined,
   } : {};
-  const excludedByFilters = '. Your current Activity filters don’t show it.';
+  const excludedByFilters = '. Outside your filters.';
   // Give the message its own line on phones. Reserve room for the close
   // target beside the text only, leaving the full row for follow-up actions.
   const compactConfirmation = !layout.showControlLabels;
@@ -1452,7 +1452,7 @@ function Transactions() {
     ? 'absolute right-0 top-0' : ''}`;
   const balanceNote = recordedAccount && (
     <Text className="text-xs leading-4 text-mint-950 dark:text-mint-100">
-      {layout.compactRows && recordedAccount.is_manual && !recordedTransfer
+      {layout.stackSearchControls && recordedAccount.is_manual && !recordedTransfer
         ? recordedAccount.visibility === 'family' ? 'Shared balance unchanged.' : 'Balance unchanged.'
         : recordedActivityBalanceNote(recordedAccount, recordedTransfer)}
     </Text>
