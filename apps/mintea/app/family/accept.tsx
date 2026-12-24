@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { acceptFamilyInvitation } from '@mintea/core';
 
 import { useAuth, useClient } from '../../lib/auth';
+import { useCurrentRoute } from '../../lib/useCurrentRoute';
 import {
   Button,
   Card,
@@ -31,6 +32,7 @@ function tokenFromInput(value: string): string {
 function AcceptFamilyInvitation() {
   const client = useClient();
   const router = useRouter();
+  const isCurrent = useCurrentRoute();
   const queryClient = useQueryClient();
   const { session, isLoading } = useAuth();
   const params = useLocalSearchParams<{ token?: string | string[] }>();
@@ -39,11 +41,11 @@ function AcceptFamilyInvitation() {
 
   const accept = useMutation({
     mutationFn: () => acceptFamilyInvitation(client, tokenFromInput(token.trim())),
-    onSuccess: async () => {
+    onSuccess: () => {
       // The profile's household changed. Do not let cached rows from the
       // bootstrap household flash after the redirect.
       queryClient.clear();
-      router.replace('/(tabs)/dashboard');
+      if (isCurrent()) router.replace('/(tabs)/dashboard');
     },
     onError: (caught) =>
       setError(caught instanceof Error ? caught.message : 'Could not accept the invitation'),
