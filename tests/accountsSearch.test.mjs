@@ -163,6 +163,7 @@ test('compact Accounts puts its searchable balances before the credit tools and 
     assert.equal(rows[0].account.id, cash.id);
     assert.equal(rows[0].account.current_balance_cents, 300_000);
     assert.equal(summary.currency, 'USD');
+    assert.equal(tree.find(({ type }) => type === 'PageHeader').props.compact, width < 768);
     assert.deepEqual(tree[cardUsage].props.cards.map(({ id }) => id), [card.id]);
     if (width < 768) {
       assert.ok(firstAccount < creditCenter && creditCenter < cardUsage);

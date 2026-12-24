@@ -56,8 +56,8 @@ function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitut
   const assets = grouped.flatMap((group) => group.totalCents === null ? [] : [{ ...group, totalCents: group.totalCents }]);
   const positive = assets.reduce((total, group) => total + group.totalCents, 0);
   return (
-    <Card className="gap-3 p-4 sm:gap-4 sm:p-6">
-      <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <Card className="gap-3 px-4 py-3 sm:gap-4 sm:p-6">
+      <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1 sm:gap-y-2">
         <View className="min-w-0 max-w-full gap-0.5">
           <Text className="text-sm font-medium text-ink-600 dark:text-ink-400">Net worth · {currency}</Text>
           <Money cents={summary.netCents} currency={currency} size="xl" className="tracking-[-1.3px]" />
@@ -334,10 +334,9 @@ export default function Accounts() {
       <ScrollView ref={scroll} contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center sm:px-3 lg:px-5">
-          <PageHeader title="Accounts" titleRef={heading}
-            className={isCompact ? 'pb-2 pt-4' : ''}
+          <PageHeader title="Accounts" titleRef={heading} compact={isCompact}
             action={profileLink ?? accountActions} />
-          {isCompact ? <View className="mx-4 mb-3">{accountActions}</View> : null}
+          {isCompact ? <View className="mx-4 mb-2">{accountActions}</View> : null}
           {adding && !desktop ? <View className="mx-4 mb-4"><AddAccounts /></View> : null}
           <View className="mx-4">
             <PendingMergeDisconnects />
