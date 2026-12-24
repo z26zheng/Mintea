@@ -278,6 +278,40 @@ const privateSavingsProps = {
     onCheck: async () => ({ goal: privateGoal }), onAcknowledge: async () => {} },
 };
 
+test('Plan puts one New goal next to the active savings heading, ahead of first-use guidance', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const client = new QueryClient();
+  const view = privateSavingsView(client, { width: 320 });
+  const props = { ...privateSavingsProps, goals: [] };
+  assert.match(view.render(props), /Private savings goals<\/h2>New goal<h3>No synced goals yet/);
+  view.buttons.get('New goal').onPress();
+  view.render(props);
+  assert.equal(view.getDialog().title, 'New synced goal');
+  view.buttons.get('Cancel').onPress();
+  const local = { ...props, synced: false, storageLabel: 'Saved on this device' };
+  assert.match(view.render(local), /Local savings goals<\/h2>New goal<h3>No local goals yet/);
+  view.buttons.get('New goal').onPress();
+  view.render(local);
+  assert.equal(view.getDialog().title, 'New local goal');
+  view.buttons.get('Cancel').onPress();
+
+  for (const ineligible of [{ active: false }, { visible: false }, { maxGoals: 0 }]) {
+    assert.doesNotMatch(view.render({ ...local, ...ineligible }), /New goal/);
+  }
+  const populated = privateSavingsView(client, { width: 320 });
+  const saved = populated.render({ ...privateSavingsProps, maxGoals: 1 });
+  assert.match(saved, /Emergency savings.*Up to 1 goals fit in this workspace/);
+  assert.doesNotMatch(saved, /New goal|No synced goals yet/);
+  const withRoom = populated.render(privateSavingsProps);
+  assert.match(withRoom, /Private savings goals<\/h2>New goal.*Emergency savings/);
+  assert.equal(withRoom.match(/New goal/g).length, 1);
+  view.render({ ...props, saving: true });
+  assert.equal(view.buttons.get('New goal').disabled, true);
+  view.unmount();
+  populated.unmount();
+  client.clear();
+});
+
 test('new goal Cancel and modal close keep edited fields until explicit discard', () => {
   const { QueryClient } = require('@tanstack/react-query');
   for (const platform of ['web', 'android']) {

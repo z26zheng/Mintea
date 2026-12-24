@@ -31,6 +31,7 @@ function screen(name, limitStore) {
   const paramChanges = [];
   const navigation = { setParams(change) { paramChanges.push(change); params = { ...params, ...change }; } };
   let budgetResults = {};
+  let planningWorkspace = { localGoals: [], todayTimezone: 'UTC', sync: { goals: [], available: false, loading: true } };
   const purchasePreviews = [];
   const purchaseReveals = [];
   const siblingKeys = [];
@@ -171,11 +172,10 @@ function screen(name, limitStore) {
       usePlanProfile: () => ({ userId: viewer, profile: currentProfile() }),
     },
     '../../components/planning/planNavigation': { initialGoalLocation: ({ selected }) => selected ?? 'local' },
+    '../../components/planning/SavingsGoals': { SavingsGoals: (props) => { limitControls.set(props.synced ? 'synced goals' : 'local goals', props); return null; } },
+    '../../components/planning/FamilySavingsGoals': { FamilySavingsGoals: ({ householdId }) => `Family goals for ${householdId}` },
     '../../lib/retainedReview': { retainedReview: () => null },
-    '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({
-      localGoals: [], todayTimezone: 'UTC',
-      sync: { goals: [], available: false, loading: true },
-    }) },
+    '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => planningWorkspace, MAX_LOCAL_GOALS: 5 },
     '../../components/planning/CashFlowWorkspace': {
       CashFlowWorkspace: ({ active, today, onRevealBudgetPurchase, returnFromOverdueBill }) => {
         planMounts.push({ active, today });
@@ -234,6 +234,7 @@ function screen(name, limitStore) {
     setParams(value) { params = value; },
     setInstant(value) { observedInstant = new Date(value); },
     setBudgetResults(results) { budgetResults = results; },
+    setPlanningWorkspace(workspace) { planningWorkspace = workspace; },
     setOnline(value) { online = value; },
     setWidth(value) { width = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
@@ -280,6 +281,35 @@ test('Plan keeps bank transfers and contribution review distinct from the test-o
   assert.doesNotMatch(ordinary, /Dwolla Sandbox|Test savings transfers/);
   plan.setParams({ section: 'goals', goalLocation: 'local' });
   assert.doesNotMatch(plan.render(profile), /Plan recurring savings|Test savings transfers/);
+});
+
+test('Plan keeps the offline Local workspace separate from unverified Synced and Family goals', () => {
+  const view = screen('plan');
+  const verified = { isSuccess: true, data: reader };
+  const localGoal = { id: 'local', name: 'What I saved on this device' };
+  const syncedGoal = { id: 'synced', name: 'Previously synced goal' };
+  view.setPlanningWorkspace({ data: { remember: true, goals: [localGoal] }, localGoals: [localGoal],
+    sync: { goals: [syncedGoal], available: true, scope: `${reader.id}:${reader.household_id}` } });
+  view.setParams({ section: 'goals', goalLocation: 'synced' });
+  view.setOnline(false);
+  assert.match(view.render(verified), /Connect to verify synced goals and linked balances/);
+  assert.equal(view.limitControls.get('synced goals').visible, false);
+  assert.equal(view.limitControls.get('local goals').active, false);
+  view.limitControls.get('Open local goals').onPress();
+  view.render(verified);
+  assert.deepEqual(view.paramChanges.at(-1), { goalLocation: 'local' });
+  assert.equal(view.limitControls.get('local goals').active, true);
+  assert.deepEqual(view.limitControls.get('local goals').goals, [localGoal]);
+  assert.equal(view.limitControls.get('local goals').storageLabel, 'Saved on this device');
+  assert.equal(view.limitControls.get('synced goals').active, false);
+
+  view.setParams({ section: 'goals', goalLocation: 'family' });
+  assert.match(view.render(verified), /Family goals for home/);
+  assert.equal(view.limitControls.get('local goals').active, false);
+  assert.equal(view.limitControls.get('synced goals').active, false);
+  view.setParams({ section: 'cashflow', goalLocation: 'local' });
+  assert.match(view.render(verified), /Plan starts 2026-12-31/);
+  assert.notEqual(view.limitControls.get('local goals')?.active, true);
 });
 
 test('an overdue-bill return focuses Cash flow once the reporting calendar is verified', () => {
