@@ -72,7 +72,7 @@ function SectionHeading({ title, detail, level = 2, headingRef }: {
 
 type SourceFile = ReturnType<typeof parseTransactionCsvFile> & { name: string; revision: number };
 type DescriptionChoice = 'skip-rows' | 'full-text';
-type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput };
+type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; verification?: string | undefined };
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number };
 type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; attempt: string; controller: AbortController };
 type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
@@ -149,6 +149,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [reviewRevision, setReviewRevision] = useState(0);
   const activeRequest = useRef(false);
   const importController = useRef<AbortController | null>(null);
+  // Keep only line numbers from an unconfirmed submission. A later match
+  // proves that an entry exists, not which request created it.
+  const unconfirmed = useRef<{ key: string; lines: Set<number> } | null>(null);
   useLayoutEffect(() => () => {
     const controller = importController.current;
     importController.current = null;
@@ -333,12 +336,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           destination.name !== scope.destination.name || csvImportDestinationIdentity(destination) !== scope.destination.identity) {
         throw new Error('The destination or your household access changed. Choose the account and review the import again.');
       }
+      if (approval) unconfirmed.current = { key: scope.key, lines: new Set(approval.approved) };
       return withRequestDeadline((signal) => prepareCsvImport(client, input, approval, signal), approval
         ? 'Mintea couldn’t confirm the import. The rows may already be in Activity.'
         : 'The preview took too long. Your file and settings are still here.', 15_000, controller);
     },
     onSuccess: (result, { input, scope, approval, controller }) => {
       if (importController.current !== controller) return;
+      const checked = unconfirmed.current?.key === scope.key ? unconfirmed.current.lines : null;
+      unconfirmed.current = null;
       setChoices(new Map());
       if (result.changed) {
         recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
@@ -361,7 +367,16 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
         setDone(null);
         setOverrides([]);
-        setReview({ plan: result.plan, key: scope.key, input });
+        let verification: string | undefined;
+        if (checked?.size) {
+          const matches = result.plan.duplicates.filter(({ line }) => checked.has(line)).length;
+          const count = checked.size === 1
+            ? matches ? 'Your selected row now has an exact match in this account.' : 'No exact match was found for your selected row.'
+            : `${matches.toLocaleString()} of ${checked.size.toLocaleString()} selected rows now have an exact match in this account.`;
+          verification = count + ' This check added no transactions.' +
+            (matches < checked.size ? ' Check Activity before importing again.' : '');
+        }
+        setReview({ plan: result.plan, key: scope.key, input, verification });
         setReviewRevision((revision) => revision + 1);
       }
     },
@@ -446,6 +461,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   function resetPreview() {
     currentReview.current = null;
+    unconfirmed.current = null;
     setNumberChoice(null);
     focus.cancel();
     run.reset();
@@ -616,7 +632,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           {error ? <View ref={focus.target('response')} tabIndex={-1} className="gap-2">
             <ErrorNotice message={maskCsvAccountText(error, sourceNumber)} />
             {run.isError && canPreview && !busy && !plan && !done && run.variables?.scope.key === reviewKey ? (
-              <Button label={run.variables.approval ? 'Check for imported rows' : 'Retry preview'} variant="secondary"
+              <Button label={unconfirmed.current?.key === reviewKey ? 'Check for imported rows' : 'Retry preview'} variant="secondary"
                 className="self-start" onPress={() => submit(false)} />
             ) : null}
           </View> : null}
@@ -832,6 +848,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     detail={plan && selected
                     ? `${sourceName ? `${sourceName} → ` : 'Destination: '}${selectedLabel} · ${selected.currency}.`
                     : 'Preview checks your selected account for existing matches before you import.'} />
+                  {activeReview?.verification ? (
+                    <Text accessibilityLiveRegion="polite" aria-live="polite"
+                      className="rounded-xl bg-mint-50 p-3 text-sm font-medium leading-5 text-mint-950 dark:bg-mint-950 dark:text-mint-100">
+                      {activeReview.verification}
+                    </Text>
+                  ) : null}
                   {selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with access to this account can see the new transactions and their categories.</Text>
                   ) : null}

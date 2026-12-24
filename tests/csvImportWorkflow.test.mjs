@@ -1363,7 +1363,7 @@ test('a timed out verification cannot submit a CSV after another review has star
   assert.equal(retry.button('Import 2 transactions'), undefined);
   prior.onPress();
   assert.equal(view.requests.length, 2);
-  retry.button('Check for imported rows').onPress();
+  retry.button('Retry preview').onPress();
   assert.equal(view.requests.at(-1).approval, undefined);
   profile.resolve(view.profile.data);
   await new Promise(setImmediate);
@@ -1435,10 +1435,31 @@ test('a missing CSV commit receipt requires a read-only preview before another s
   const checked = view.show();
   assert.deepEqual(attempts.map(({ approval }) => Boolean(approval)), [true, false]);
   assert.equal(checked.preview.plan.duplicates.length, 2);
+  assert.match(checked.text, /2 of 2 selected rows now have an exact match.*This check added no transactions/);
   assert.equal(checked.button('Import 2 transactions'), undefined);
   assert.equal(checked.button('Done'), undefined);
   assert.equal(checked.error, undefined);
   assert.equal(checked.close.closeDisabled, false);
+});
+
+test('a post-check separates older duplicates from the selected rows and retains a preview after a failed check', async () => {
+  const { view, plan } = await previewExitFile('ios', ([prior, selected]) => ({ duplicates: [prior], toImport: [selected] }));
+  view.backend.import = async () => { throw new Error('Connection interrupted.'); };
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+  view.show().button('Check for imported rows').onPress();
+  await view.runRequest();
+  const retry = view.show();
+  assert.equal(retry.button('Import 1 transaction'), undefined);
+  retry.button('Check for imported rows').onPress();
+  view.backend.import = async () => ({ plan, imported: 0, changed: false });
+  await view.runRequest();
+  const result = view.show();
+  assert.match(result.text, /No exact match was found for your selected row.*Check Activity before importing again/);
+  assert.ok(result.button('Import 1 transaction'));
+  assert.deepEqual(view.requests.map(({ approval }) => Boolean(approval)), [false, true, false, false]);
+  result.control('dmy').onChange('dmy');
+  assert.doesNotMatch(view.show().text, /exact match was found/);
 });
 
 test('switching sign-ins stops an import during destination verification', async () => {
