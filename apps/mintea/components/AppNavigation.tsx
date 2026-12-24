@@ -93,13 +93,23 @@ export function ProfileShortcut({ placement, current, compact = false }: {
   if (!session || (placement === 'header' && !isCompact)) return null;
 
   const profileLabel = 'Profile. Switch account or sign out.';
+  // The small header and the rail have room for a second line within
+  // the same tap target. Opening the link never ends a session.
+  const compactCopy = (
+    <View className="min-w-0 shrink">
+      <Text className={`font-semibold web:[overflow-wrap:anywhere] ${placement === 'rail'
+        ? 'text-xs leading-4 text-ink-900 dark:text-ink-50'
+        : 'text-sm leading-5 text-mint-950 dark:text-mint-50'}`}>Profile</Text>
+      <Text className="text-xs font-medium leading-4 text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">&amp; sign out</Text>
+    </View>
+  );
   if (placement === 'overview' || placement === 'header') {
     return (
       <Link href={profileIdentityHref} asChild>
         <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
-          className={`min-h-[44px] min-w-[44px] android:min-h-[48px] max-w-full flex-row items-center justify-center gap-1.5 rounded-full bg-mint-100 px-2.5 py-2 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800 ${focus}`}>
+          className={`min-h-[44px] min-w-[44px] android:min-h-[48px] max-w-full flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-100 px-2 py-1 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus}`}>
           <Ionicons name="person-outline" size={18} color={colors.accent} accessible={false} aria-hidden />
-          <Text className="min-w-0 shrink text-sm font-semibold text-mint-900 dark:text-mint-100 web:[overflow-wrap:anywhere]">Profile</Text>
+          {compactCopy}
         </Pressable>
       </Link>
     );
@@ -114,7 +124,7 @@ export function ProfileShortcut({ placement, current, compact = false }: {
           <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
             className={`min-h-11 flex-row items-center justify-center gap-1 rounded-xl border border-ink-200 bg-ink-50 px-1 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${focus}`}>
             <Ionicons name="person-outline" size={16} color={colors.accent} accessible={false} aria-hidden />
-            <Text className="min-w-0 shrink text-center text-xs font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">Profile</Text>
+            {compactCopy}
           </Pressable>
         </Link>
       </View>
@@ -132,11 +142,9 @@ export function ProfileShortcut({ placement, current, compact = false }: {
           </View>
           <View className={`min-w-0 gap-0.5 ${rail ? 'w-full items-center' : 'flex-1'}`}>
             <Text className={`font-semibold text-ink-900 dark:text-ink-50 ${rail ? 'text-center text-xs' : compactSidebar ? 'text-sm' : 'text-base'}`}>Profile</Text>
-            {!rail ? (
-              <Text className={`text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere] ${more ? 'text-sm leading-5' : 'text-xs leading-4'}`}>
-                {compactSidebar ? 'Switch or sign out' : 'Switch account or sign out'}
-              </Text>
-            ) : null}
+            <Text className={`text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere] ${more ? 'text-sm leading-5' : 'text-xs leading-4'} ${rail ? 'text-center' : ''}`}>
+              {rail ? '& sign out' : compactSidebar ? 'Switch or sign out' : 'Switch account or sign out'}
+            </Text>
           </View>
           {!rail ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
         </Pressable>

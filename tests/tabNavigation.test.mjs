@@ -226,6 +226,7 @@ test('a short tablet keeps Search and the four daily destinations ahead of a com
     const profile = nav.profile('rail', true).props.children.props.children.props;
     assert.match(profile.className, /min-h-11 flex-row/);
     assert.match(profile.accessibilityLabel, /Switch account or sign out/);
+    assert.deepEqual(profile.children[1].props.children.map(({ props }) => props.children), ['Profile', '& sign out']);
   }
 });
 
@@ -348,7 +349,7 @@ test('Profile links to the signed-in identity panel and names both actions in th
     const [icon, copy] = button.children;
     assert.equal(icon.props.children.props.name, 'person-outline');
     assert.equal(copy.props.children[0].props.children, 'Profile');
-    if (placement === 'rail') assert.equal(copy.props.children[1], null);
+    if (placement === 'rail') assert.equal(copy.props.children[1].props.children, '& sign out');
     else assert.equal(copy.props.children[1].props.children, 'Switch account or sign out');
     assert.equal(keyboardNavigation(os).profile(placement), null);
   }
@@ -369,7 +370,7 @@ test('phone headings show one Profile shortcut to the same account controls as t
       assert.deepEqual(link.props.href, appDestinations.profileIdentityHref);
       const control = link.props.children.props;
       assert.equal(control.accessibilityLabel, 'Profile. Switch account or sign out.');
-      assert.equal(control.children[1].props.children, 'Profile');
+      assert.deepEqual(control.children[1].props.children.map(({ props }) => props.children), ['Profile', '& sign out']);
       assert.doesNotMatch(JSON.stringify(link), /private-reader|private@example/);
       assert.match(control.className, /min-h-\[44px\].*min-w-\[44px\]/);
     }
@@ -391,6 +392,7 @@ test('phone Overview links directly to Profile without disclosing the signed-in 
       if (os === 'android') assert.ok(button.className.split(' ').includes('android:min-h-[48px]'));
       assert.doesNotMatch(JSON.stringify(button), /reader|taylor/);
       assert.ok(JSON.stringify(button.children).includes('"children":"Profile"'));
+      assert.ok(JSON.stringify(button.children).includes('"children":"& sign out"'));
     }
   }
 });
