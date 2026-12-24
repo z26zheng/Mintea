@@ -17,6 +17,7 @@ import { OrganizeSettings, SettingsRow } from '../../components/settings/Setting
 import { AccessSettings } from '../../components/settings/AccessSettings';
 import { settingsDraftCount, updateBankPhoneDraft, type SettingsDrafts } from '../../components/settings/settingsDrafts';
 import { settingsNavigationBlockingMutations } from '../../components/settings/settingsMutations';
+import { revealProfileIdentity } from '../../components/settings/webSettingsFocus';
 import { focusNativeSetting } from '../../components/settings/nativeSettingsFocus';
 import {
   draftDestinations, resolveSettingsSection, resolveSettingsTask, searchSettings, settingsSections, settingsTopics,
@@ -136,10 +137,12 @@ function SettingsWorkspace() {
       ?? node.querySelector<HTMLElement>('[aria-expanded="true"]');
     const visibleControl = control ?? node;
     visibleControl.focus({ preventScroll: true });
-    // On a short phone the bottom bar can cover Sign out even when Switch
-    // account has focus. Reveal both choices without a second focus stop.
-    const reveal = currentTopic === 'session' ? node : currentTopic === 'identity'
-      ? node.closest<HTMLElement>('#profile-session-actions') ?? visibleControl : visibleControl;
+    if (currentTopic === 'identity') {
+      revealProfileIdentity(visibleControl, identityCard.current as unknown as HTMLElement | null,
+        panel.current?.getScrollableNode());
+      return;
+    }
+    const reveal = currentTopic === 'session' ? node : visibleControl;
     reveal.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current.key, currentTopic, focused, isWeb, mountedTarget, requestedFocus, searching]);
 

@@ -13,6 +13,7 @@ import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as drafts from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
 import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
+import * as webFocus from '../apps/mintea/components/settings/webSettingsFocus.ts';
 import * as nativeFocus from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
 
 const require = createRequire(import.meta.url);
@@ -292,6 +293,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
     '../../components/settings/settingsDrafts': drafts,
     '../../components/settings/settingsMutations': mutations,
     '../../components/settings/nativeSettingsFocus': nativeFocus,
+    '../../components/settings/webSettingsFocus': webFocus,
     '../../components/settings/ProfileSettings': { ProfileSettings: (props) => { panels.profile = props; return null; } },
     '../../components/settings/BankSettings': { BankSettings: (props) => { panels.banks = props; return null; } },
     '../../components/settings/AccessSettings': { AccessSettings: (props) => { panels.access = props; return 'Account controls'; } },
@@ -583,4 +585,24 @@ test('a short Android window scrolls the Settings header, even on a tall display
   for (const effect of effects) effect?.cleanup?.();
   assert.equal(listeners.size, 0);
   assert.equal(frames.size, 0);
+});
+
+test('reopening Profile reveals the email and both exits, falling back to reachable actions in a short panel', () => {
+  const reveals = [];
+  const item = (name, clientHeight) => ({ clientHeight, scrollIntoView: (options) => {
+    assert.deepEqual(options, { block: 'nearest', inline: 'nearest' });
+    reveals.push(name);
+  } });
+  const actions = item('actions', 96);
+  const control = { ...item('switch', 44), closest: (selector) => {
+    assert.equal(selector, '#profile-session-actions');
+    return actions;
+  } };
+  const identity = { ...item('card', 196), contains: (node) => node === control };
+  for (const clientHeight of [503, 196, 195, 96, 55]) {
+    webFocus.revealProfileIdentity(control, identity, { clientHeight });
+  }
+  webFocus.revealProfileIdentity(control, null, undefined);
+  webFocus.revealProfileIdentity(control, { ...identity, contains: () => false }, { clientHeight: 700 });
+  assert.deepEqual(reveals, ['card', 'card', 'actions', 'actions', 'switch', 'actions', 'actions']);
 });
