@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { downloadWebFile } from './webDownload';
 
 /** Thrown when there is no way to hand the user a file on this platform. */
 export class FileSaveUnsupportedError extends Error {
@@ -22,20 +23,11 @@ export const canSaveFiles = Platform.OS === 'web';
 export async function saveTextFile(
   filename: string,
   contents: string,
+  isCurrent: () => boolean,
   mimeType = 'text/csv',
-): Promise<void> {
+): Promise<boolean> {
   if (!canSaveFiles) throw new FileSaveUnsupportedError();
 
   const blob = new Blob([contents], { type: `${mimeType};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-
-  // Revoking immediately cancels the download in some browsers.
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return downloadWebFile(filename, blob, isCurrent);
 }

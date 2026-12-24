@@ -18,7 +18,7 @@ function session(user, signIn, refresh = 'initial') {
   return { user: { id: user }, access_token: `fixture.${claims}.${refresh}` };
 }
 
-function exportScreen() {
+function exportScreen(handoff) {
   const original = session('reader', 'first-login');
   const key = 'fixture-session';
   const slots = [];
@@ -67,11 +67,17 @@ function exportScreen() {
     },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: original, sessionVersion: 1 }) },
     '../../lib/authSession': authSession,
+    '../../lib/sessionState': { interruptedExit: () => false },
     '../../lib/sessionStorage': { authSessionKey: key },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: true }) },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (...args) => downloads.push(args) },
+    '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, csv, isCurrent) => {
+      await handoff?.();
+      if (!isCurrent()) return false;
+      downloads.push([name, csv]);
+      return true;
+    } },
     '../../components/ui': Object.fromEntries(['Badge', 'Button', 'Card', 'Divider', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen']
       .map((name) => [name, name])),
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
@@ -113,6 +119,24 @@ function exportScreen() {
 }
 
 for (const dataSet of ['accounts', 'transactions']) {
+  test(`waiting for the browser lock rechecks the ${dataSet} login and visit`, async () => {
+    for (const action of ['switch', 'leave', 'sign-out']) {
+      const entered = Promise.withResolvers();
+      const released = Promise.withResolvers();
+      const screen = exportScreen(() => { entered.resolve(); return released.promise; });
+      if (dataSet === 'accounts') screen.chooseAccounts();
+      const pending = screen.download();
+      await new Promise((resolve) => setImmediate(resolve));
+      screen.reads[0].resolve([{ name: 'Fictional entry' }]);
+      await Promise.race([entered.promise, pending.then(() => assert.fail('Missing locked handoff'))]);
+      if (action === 'leave') screen.reopen();
+      else screen.setStored(action === 'switch' ? session('another-reader', 'another-login') : null);
+      released.resolve();
+      await pending;
+      assert.deepEqual(screen.downloads, []);
+    }
+  });
+
   test(`exporting ${dataSet} completes after a token refresh in the same sign-in`, async () => {
     const screen = exportScreen();
     if (dataSet === 'accounts') screen.chooseAccounts();

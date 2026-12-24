@@ -16,7 +16,8 @@ import {
 } from "@mintea/core";
 
 import { useAuth } from "../../lib/auth";
-import { matchesStoredSession, storedPasswordRecovery } from "../../lib/authSession";
+import { browserExitWarning, localSessionId, matchesStoredSession, storedPasswordRecovery } from "../../lib/authSession";
+import { interruptedExit } from "../../lib/sessionState";
 import { useBreakpoint } from "../../lib/breakpoints";
 import { useDismiss } from "../../lib/useDismiss";
 import { useTheme } from "../../lib/theme";
@@ -182,7 +183,7 @@ function Export() {
       }
 
       if (!isCurrent()) return;
-      await saveTextFile(safeFileName(`mintea-${dataSet}-${todayIso}`, "csv"), csv);
+      if (!await saveTextFile(safeFileName(`mintea-${dataSet}-${todayIso}`, "csv"), csv, isCurrent)) return;
       return count;
     },
     onSuccess: (count, { dataSet, isCurrent }) => {
@@ -205,12 +206,15 @@ function Export() {
   function download() {
     const originalVisit = visit.current;
     if (!canSaveFiles || !session || !originalVisit || run.isPending) return;
+    const login = localSessionId(session);
+    const warning = browserExitWarning(window, authSessionKey, login);
     const isCurrent = () => {
       if (visit.current !== originalVisit || !navigation.isFocused()) return false;
       try {
         // Another tab can remove or replace this login before its event arrives.
         const stored = window.localStorage.getItem(authSessionKey);
-        return matchesStoredSession(stored, session) && !storedPasswordRecovery(stored);
+        return matchesStoredSession(stored, session) && !storedPasswordRecovery(stored) &&
+          !interruptedExit(authSessionKey, login) && !warning?.read();
       } catch {
         return false;
       }
