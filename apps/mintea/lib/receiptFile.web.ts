@@ -1,3 +1,4 @@
+import { downloadWebFile } from './webDownload';
 import { receiptFileSizeLimit, receiptFileTypes, type ReceiptContentType } from '@mintea/core';
 import type { PickedReceiptFile } from './receiptFile';
 import { checkFileSize, receiptFormat } from './filePolicy';
@@ -51,18 +52,7 @@ async function checkedDownload(file: Blob, contentType: ReceiptContentType): Pro
 
 export async function saveReceiptFile(filename: string, file: Blob, contentType: ReceiptContentType, isCurrent?: () => boolean) {
   const download = await checkedDownload(file, contentType);
-  if (isCurrent && !isCurrent()) return;
-  const url = URL.createObjectURL(download);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }
+  await downloadWebFile(filename, download, isCurrent);
 }
 
 export async function prepareReceiptView(file: Blob, contentType: ReceiptContentType) {

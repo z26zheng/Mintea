@@ -447,18 +447,6 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
         return raw;
       });
     },
-    // The public read deliberately hides a credential after a failed removal.
-    // Only a deliberate resume of the same durable login can lift that fence.
-    reopenIfCurrent(key: string, matches: (raw: string) => boolean) {
-      const fence = removalFences.get(key);
-      return inOrder(key, async () => {
-        const prior = await secure.getItem(key);
-        const raw = await readDurable(key, parseManifest(prior));
-        if (!raw || removalFences.get(key) !== fence || !matches(raw)) return false;
-        removalFences.delete(key);
-        return true;
-      });
-    },
     updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
       makeUpdates: AuthStorageUpdates, expected: readonly AuthStorageEntry[] = [], onCommit?: () => void) {
       return inOrder(key, async () => {

@@ -1,3 +1,4 @@
+import { downloadWebFile } from './webDownload';
 import type Svg from 'react-native-svg';
 import { reportImageFilename, reportImageHeight, reportImageWidth } from '../components/reports/reportImage';
 
@@ -22,15 +23,5 @@ export async function saveReportImage(xml: string, _preview: Svg, isCurrent: () 
   }
   if (!isCurrent()) return;
   if (!blob) throw new Error('Could not create a PNG.');
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.download = reportImageFilename;
-  link.href = url;
-  document.body.appendChild(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }
+  await downloadWebFile(reportImageFilename, blob, isCurrent);
 }

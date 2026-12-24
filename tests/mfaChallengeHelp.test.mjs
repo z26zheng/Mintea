@@ -181,7 +181,7 @@ test('retrying a failed account switch restores the chooser unless another login
         task.setUser(null);
         if (replaced) task.setUser('next');
       };
-      const retry = view.render().find(({ props }) => props.label === 'Try signing out again').props;
+      const retry = view.render().find(({ props }) => props.label === 'Retry account switch').props;
       retry.onPress();
       retry.onPress();
       assert.equal(calls, 1);
@@ -207,7 +207,7 @@ test('the Family verification switch retry accepts only a focused invitation', a
   const attempts = [];
   view.auth.retryAccountSwitchWithInvite = (token, isActive) => { attempts.push({ token, isActive }); return pending.promise; };
   view.fixture.params = { invite, switchInvite: invite };
-  const button = () => view.render().find(({ props }) => props.label === 'Try signing out again').props;
+  const button = () => view.render().find(({ props }) => props.label === 'Retry account switch').props;
   button().onPress();
   assert.equal(attempts.length, 1);
   assert.equal(attempts[0].token, invite);
@@ -264,16 +264,14 @@ test('a slow first security check offers a scoped exit without navigating away o
   }
 });
 
-test('a failed verification exit stays visible on return with retry and an explicit choice to continue', async (t) => {
+test('an interrupted verification exit offers retry without letting a new reader reopen the old login', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const initial of [true, false]) {
     const view = screen('web', initial);
     view.auth.mfaStatus = 'checking';
     view.auth.verificationExit = 'pending';
-    let resumes = 0;
     let exits = 0;
     view.auth.signOut = () => { exits++; return new Promise(() => {}); };
-    view.auth.resumeVerification = async () => { resumes++; throw new Error('Login replaced'); };
     const button = (label) => view.render().find(({ props }) => props.label === label)?.props;
     assert.equal(button('Signing out…').disabled, true);
     assert.equal(button('Continue sign-in'), undefined);
@@ -294,16 +292,11 @@ test('a failed verification exit stays visible on return with retry and an expli
       assert.doesNotMatch(JSON.stringify([title, description, label, accessibilityLabel, href,
         typeof children === 'string' ? children : '']), new RegExp(invite));
     }
-    button('Continue sign-in').onPress();
-    assert.equal(resumes, 1);
-    assert.equal(button('Try signing out again').disabled, true);
-    await tick();
-    assert.ok(view.render().some(({ props }) => props.children === 'Couldn’t verify this sign-in. Allow site data and try again.'));
-    assert.equal(button('Try signing out again').disabled, false);
-    const resume = button('Continue sign-in');
-    button('Try signing out again').onPress();
-    resume.onPress();
-    assert.equal(resumes, 1);
+    assert.equal(button('Continue sign-in'), undefined);
+    const retry = button('Try signing out again');
+    assert.equal(retry.disabled, false);
+    retry.onPress();
+    retry.onPress();
     assert.equal(exits, 1);
     assert.deepEqual(view.fixture.replaced, []);
   }

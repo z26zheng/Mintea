@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
-import { saveTextFile } from '../apps/mintea/lib/saveFile.web.ts';
 
 const core = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  if (specifier === './webDownload' || specifier === './webAuthStorage') return nextResolve(specifier + '.ts', context);
   const extensionless = context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts');
   return nextResolve(extensionless ? `${specifier}.ts` : specifier, context);
 } });
 const { exportTransactionRevisions, verifyExportTransactionRevisions } = await import(new URL('db/export.ts', core));
+const { saveTextFile } = await import('../apps/mintea/lib/saveFile.web.ts');
 hooks.deregister();
 
 const row = (id) => ({ id, account_id: 'family-account', household_id: 'household',
@@ -70,6 +71,10 @@ test('web export creates a download URL only after verification and a final scop
   const { document, window } = globalThis;
   const { createObjectURL, revokeObjectURL } = URL;
   const actions = [];
+  const navigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    locks: { request: async (_name, _options, run) => { actions.push('locked'); return run({}); } },
+  } });
   URL.createObjectURL = () => { actions.push('url'); return 'blob:synthetic'; };
   URL.revokeObjectURL = () => { actions.push('revoke'); };
   globalThis.document = {
@@ -78,6 +83,8 @@ test('web export creates a download URL only after verification and a final scop
   };
   globalThis.window = { setTimeout: (finish) => finish() };
   t.after(() => {
+    if (navigator) Object.defineProperty(globalThis, 'navigator', navigator);
+    else delete globalThis.navigator;
     URL.createObjectURL = createObjectURL;
     URL.revokeObjectURL = revokeObjectURL;
     if (document === undefined) delete globalThis.document;
@@ -97,5 +104,5 @@ test('web export creates a download URL only after verification and a final scop
   assert.equal(await saveTextFile('mintea-archive.json', '{}', 'application/json', () => true, async () => {
     actions.push('verified');
   }), true);
-  assert.deepEqual(actions, ['verified', 'url', 'click', 'revoke']);
+  assert.deepEqual(actions, ['verified', 'url', 'locked', 'click', 'revoke']);
 });

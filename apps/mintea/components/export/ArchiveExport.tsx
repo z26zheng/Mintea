@@ -76,7 +76,7 @@ function PreviewCounts({ preview }: { preview: Prepared }) {
 }
 
 export function ArchiveExport({ readerId }: { readerId: string }) {
-  const { client, session, sessionScope } = useAuth();
+  const { client, session, sessionScope, isCurrentSession } = useAuth();
   const { monitor, revision: accessRevision } = useAccountAccess() ?? {};
   const workspace = usePlanningWorkspace();
   const [preview, setPreview] = useState<Prepared | null>(null);
@@ -152,7 +152,7 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
     const controller = begin('save');
     const isCurrent = () => {
       const access = monitor?.getSnapshot();
-      return active.current === controller && !controller.signal.aborted &&
+      return active.current === controller && !controller.signal.aborted && isCurrentSession() &&
         currentScope.current === sessionScope &&
         (!access || (access.status === 'ready' && access.revision === accessRevision));
     };

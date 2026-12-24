@@ -97,6 +97,12 @@ async function accessStorage<T>(operation: () => T | Promise<T>): Promise<T> {
   }
 }
 
+// File handoffs and credential changes use the same exclusive lock in every
+// tab. A synchronous callback also fits the IndexedDB transaction fallback.
+export function withBrowserAuthLock(handoff: () => boolean) {
+  return accessStorage(() => withStorageWrite(handoff));
+}
+
 export function createWebAuthStorage(
   readStore: () => BrowserStore = () => window.localStorage,
   exclusive: Write = withStorageWrite,

@@ -118,7 +118,7 @@ function exportScreen({ accounts = [], rows = [], verify = async () => {}, clien
     '../../components/DateInput': { DateInput: 'DateInput' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen'].map((name) => [name, name])),
-    '../../lib/auth': { useAuth: () => ({ client, queryViewer: 'reader', sessionScope: state }) },
+    '../../lib/auth': { useAuth: () => ({ client, queryViewer: 'reader', sessionScope: state, isCurrentSession: () => true }) },
     '../../lib/accountDisambiguation': disambiguation,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (rows, viewerId, householdId) =>
       rows && viewerId && householdId ? disambiguation.distinguishAccounts(rows, new Map(), { viewerId, householdId }) : new Map() },

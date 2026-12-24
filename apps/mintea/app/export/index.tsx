@@ -62,7 +62,7 @@ function accountAccess({ id, household_id, owner_user_id, visibility, merged_int
 }
 
 function Export() {
-  const { client, queryViewer, sessionScope } = useAuth();
+  const { client, queryViewer, sessionScope, isCurrentSession } = useAuth();
   const reader = useRef({ id: queryViewer, sessionScope });
   reader.current = { id: queryViewer, sessionScope };
   const router = useRouter();
@@ -162,7 +162,7 @@ function Export() {
     mutationFn: async ({ prepared, signal }: { prepared: PreparedExport; signal: AbortSignal }) => {
       const isCurrent = () => {
         const access = monitor?.getSnapshot();
-        return mounted.current && !signal.aborted && navigation.isFocused() &&
+        return mounted.current && !signal.aborted && navigation.isFocused() && isCurrentSession() &&
           prepared.reader.id === reader.current.id && prepared.reader.sessionScope === reader.current.sessionScope &&
           (!access || (access.status === 'ready' && access.revision === accessRevision));
       };

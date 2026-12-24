@@ -13,8 +13,8 @@ export type Cancellation = { action: VerificationAction; cancelling: boolean; on
 export const interruptedSignOut = {
   title: 'You’re still signed in',
   description: Platform.OS === 'web'
-    ? 'Your details are hidden. Close other Mintea tabs and allow site data, then try again.'
-    : 'Your details are hidden. Unlock this device and try again.',
+    ? 'Your details are hidden. Close other Mintea tabs and allow site data. Wait for sign-in before sharing this device.'
+    : 'Your details are hidden. Unlock this device and try again. Wait for sign-in before sharing it.',
 };
 
 // The first assurance check usually finishes without a second step.
@@ -69,7 +69,7 @@ export function CancelVerification({ invite, switchInvite, reviewFamily, action,
   retry?: RefObject<View | null>;
 }) {
   const { signOut, resumeInvite, familySwitch, switchFamilyAccount, mfaStatus, verificationExit,
-    resumeVerification, authTask, retryingAccountSwitch, retryAccountSwitchWithInvite } = useAuth();
+    authTask, retryingAccountSwitch, retryAccountSwitchWithInvite } = useAuth();
   const busy = cancelling || verificationExit === 'pending';
   const failed = verificationExit === 'failed';
   const focused = useIsFocused();
@@ -86,24 +86,6 @@ export function CancelVerification({ invite, switchInvite, reviewFamily, action,
   }, [focused, pending, switchInvite]);
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  const [resuming, setResuming] = useState(false);
-
-  async function resume() {
-    if (!focused || busy || resuming || action.current || activeSwitch.current !== pending) return;
-    action.current = 'cancel';
-    setResuming(true);
-    setError(null);
-    try {
-      await resumeVerification();
-    } catch {
-      setError(Platform.OS === 'web'
-        ? 'Couldn’t verify this sign-in. Allow site data and try again.'
-        : 'Couldn’t verify the saved sign-in. Unlock your device and try again.');
-    } finally {
-      action.current = null;
-      setResuming(false);
-    }
-  }
 
   async function cancel() {
     if (busy || !focused || activeSwitch.current !== pending || action.current === 'cancel') return;
@@ -149,11 +131,9 @@ export function CancelVerification({ invite, switchInvite, reviewFamily, action,
   return (
     <View className="gap-2">
       {error ? <AuthNotice error>{error}</AuthNotice> : null}
-      {failed ? <AuthButton ref={retry} label="Try signing out again" disabled={busy || resuming} onPress={() => { void cancel(); }} />
+      {failed ? <AuthButton ref={retry} label={retryingAccountSwitch ? 'Retry account switch' : 'Try signing out again'} disabled={busy} onPress={() => { void cancel(); }} />
         : <AuthTextButton label={busy ? 'Signing out…' : 'Cancel and sign out'}
           disabled={busy} onPress={() => { void cancel(); }} />}
-      {failed ? <AuthTextButton label={resuming ? 'Checking sign-in…' : 'Continue sign-in'} disabled={busy || resuming}
-        onPress={() => { void resume(); }} /> : null}
     </View>
   );
 }

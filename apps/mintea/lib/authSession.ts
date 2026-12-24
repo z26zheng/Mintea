@@ -64,6 +64,31 @@ export function localSessionId(session: Session): string | null {
     (encoded) => String.fromCharCode(...toByteArray(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '='))));
 }
 
+// A sign-out may be interrupted before the credential lock is available.
+// Hide that exact login in other tabs as well as newly opened ones. A late
+// cleanup can only remove its own warning. Never store an email or token here.
+export function browserExitWarning(browser: Window, sessionKey: string, login: string | null) {
+  if (!sessionKey || !login || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(login)) return null;
+  const key = sessionKey + '-leaving-' + login;
+  return {
+    key,
+    read() {
+      try {
+        const value = browser.localStorage.getItem(key);
+        return value === 'switch-account' || value === 'signed-out' ? value : null;
+      } catch { return null; }
+    },
+    mark(status: 'switch-account' | 'signed-out') {
+      try { browser.localStorage.setItem(key, status); }
+      catch { /* The current tab keeps its own independent warning. */ }
+    },
+    clear() {
+      try { browser.localStorage.removeItem(key); }
+      catch { /* A stale warning cannot apply to a new login. */ }
+    },
+  };
+}
+
 export function createAuthCommandQueue(exclusive: <T>(command: () => Promise<T>) => Promise<T> = (command) => command()) {
   let pending = Promise.resolve();
   return function run<T>(command: () => Promise<T>) {

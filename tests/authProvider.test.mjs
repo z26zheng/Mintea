@@ -74,7 +74,11 @@ function authProvider(path, first, callback, {
   location.assign = (url) => redirects.push(url);
   const browser = {
     location,
-    localStorage: { getItem: (item) => items.get(item) ?? null },
+    localStorage: {
+      getItem: (item) => items.get(item) ?? null,
+      setItem: (item, value) => { items.set(item, value); },
+      removeItem: (item) => { items.delete(item); },
+    },
     navigator: { get onLine() { return !offline; } },
     sessionStorage: {
       getItem: (item) => tabItems.get(item) ?? null,
@@ -450,7 +454,7 @@ test('a failed exit during assurance never publishes the late result, and retry 
     assert.equal(pending.verificationExit, 'pending', platform);
     assert.equal(pending.isSigningOut, true);
     assert.equal(pending.queryViewer, null);
-    pending.resumeVerification();
+    assert.equal('resumeVerification' in pending, false);
     storage.reject(new Error('locked'));
     await exit;
     const failed = view.render();
@@ -475,13 +479,12 @@ test('a failed exit during assurance never publishes the late result, and retry 
   }
 });
 
-test('resuming after a failed security-check exit needs a new assurance result for this same sign-in', async () => {
+test('a failed security-check exit cannot restore access from the old credential', async () => {
   const initial = Promise.withResolvers();
-  const retry = Promise.withResolvers();
   let reads = 0;
   let locked = false;
   const view = authProvider('/verify-mfa', knownSession('first'), null, {
-    readAssurance: () => ++reads === 1 ? initial.promise : retry.promise,
+    readAssurance: () => { reads++; return initial.promise; },
     beforeStorageWrite() { if (locked) throw new Error('locked'); },
   });
   view.render();
@@ -495,17 +498,97 @@ test('resuming after a failed security-check exit needs a new assurance result f
   initial.resolve(noSecondFactor);
   await tick();
   assert.equal(view.render().queryViewer, null);
-  failed.resumeVerification();
-  assert.equal(view.render().verificationExit, null);
-  assert.equal(view.render().mfaStatus, 'checking');
-  assert.equal(reads, 2);
-  retry.resolve(needsSecondFactor);
+  assert.equal('resumeVerification' in failed, false);
+  failed.recheckMfa();
   await tick();
-  assert.equal(view.render().mfaStatus, 'required');
   assert.equal(view.render().queryViewer, null);
-  failed.resumeVerification();
-  assert.equal(view.render().mfaStatus, 'required');
-  assert.equal(reads, 2);
+  assert.equal(view.render().verificationExit, 'failed');
+  assert.equal(reads, 1);
+  locked = false;
+  await failed.signOut();
+  assert.equal(view.render().session, null);
+});
+
+test('a failed browser exit covers active, restored and new tabs for the same login only', async () => {
+  for (const status of ['signed-out', 'switch-account']) {
+    const sharedItems = new Map();
+    const login = randomUUID();
+    const original = knownSession('first', 1, login);
+    const first = authProvider('/settings', original, null, {
+      sharedItems, beforeStorageWrite() { throw new Error('locked'); },
+    });
+    const sibling = authProvider('/dashboard', original, null, { sharedItems });
+    const suspended = authProvider('/dashboard', original, null, { sharedItems });
+    for (const tab of [first, sibling, suspended]) {
+      tab.render();
+      await tick();
+      tab.render();
+      await tick();
+      assert.equal(tab.render().queryViewer, 'first');
+    }
+    const state = first.render();
+    assert.equal(state.isCurrentSession(), true);
+    const previousFile = sibling.render().isCurrentSession;
+    assert.ok(previousFile());
+    await assert.rejects(state.authTask.endSession(status, state.signOut), /sign-in storage/);
+    assert.equal(previousFile(), false);
+    const marker = boundaries.browserExitWarning(first.browser, first.key, login);
+    assert.equal(sharedItems.get(marker.key), status);
+    await assert.rejects(sibling.render().client.accessToken(), /session changed/);
+    sibling.storageChanged({ key: marker.key });
+    suspended.resumeBrowser();
+    const fresh = authProvider('/dashboard', null, null, { sharedItems });
+    fresh.render();
+    await tick();
+    for (const tab of [first, sibling, suspended, fresh]) {
+      const current = tab.render();
+      assert.equal(current.verificationExit, 'failed');
+      assert.equal(current.queryViewer, null);
+      assert.equal(current.retryingAccountSwitch, status === 'switch-account');
+      assert.equal('resumeVerification' in current, false);
+    }
+    const replacement = authProvider('/dashboard', knownSession('first', 2, randomUUID()), null, { sharedItems });
+    replacement.render();
+    await tick();
+    replacement.storageChanged({ key: marker.key });
+    replacement.render();
+    await tick();
+    assert.equal(replacement.render().queryViewer, 'first');
+    assert.ok(replacement.render().isCurrentSession());
+    assert.equal(previousFile(), false);
+    assert.equal(replacement.render().verificationExit, null);
+    // The stale previous warning cannot authorize deletion of the newer login.
+    await assert.rejects(fresh.render().signOut(), /session changed/);
+    assert.equal(JSON.parse(sharedItems.get(fresh.key)).access_token, replacement.render().session.access_token);
+    assert.equal(fresh.render().queryViewer, null);
+  }
+});
+
+test('an interrupted switch can be completed in another tab without a usable tab storage area', async () => {
+  const sharedItems = new Map();
+  const login = randomUUID();
+  const first = authProvider('/settings', knownSession('first', 1, login), null, {
+    sharedItems, beforeStorageWrite() { throw new Error('locked'); },
+  });
+  Object.defineProperty(first.browser, 'sessionStorage', { get() { throw new Error('denied'); } });
+  first.render();
+  await tick();
+  first.render();
+  await tick();
+  const current = first.render();
+  await assert.rejects(current.authTask.endSession('switch-account', current.signOut), /sign-in storage/);
+  const next = authProvider('/settings', null, null, { sharedItems });
+  Object.defineProperty(next.browser, 'sessionStorage', { get() { throw new Error('denied'); } });
+  next.render();
+  await tick();
+  const retry = next.render();
+  assert.equal(retry.retryingAccountSwitch, true);
+  assert.equal(retry.queryViewer, null);
+  await retry.authTask.endSession('switch-account', retry.signOut);
+  assert.equal(next.render().authTask.signInStatus(), 'switch-account');
+  assert.equal(sharedItems.has(next.key), false);
+  assert.equal(boundaries.browserExitWarning(next.browser, next.key, login).read(), null);
+  assert.equal(next.render().session, null);
 });
 
 test('a blocked sign-out and its late failure cannot pause a replacement session', async () => {
@@ -586,12 +669,13 @@ test('a reload during a blocked exit keeps this tab private without pausing anot
     assert.equal(checks, 0);
     warning.dismissExitWarning();
     assert.ok(reloaded.tabItems.has(key));
-    warning.resumeVerification();
-    assert.equal(reloaded.render().queryViewer, null);
+    assert.equal('resumeVerification' in warning, false);
+    await warning.signOut();
+    assert.equal(reloaded.render().session, null);
     assert.equal(reloaded.tabItems.has(key), false);
     await tick();
-    assert.equal(checks, 1);
-    assert.equal(reloaded.render().queryViewer, 'first');
+    assert.equal(checks, 0);
+    assert.equal(reloaded.render().queryViewer, null);
 
     const replacement = authProvider('/dashboard', knownSession('first', 3, randomUUID()), null, { tabStored: during });
     replacement.render();
@@ -600,17 +684,13 @@ test('a reload during a blocked exit keeps this tab private without pausing anot
     assert.equal(replacement.tabItems.has(key), false);
     await tick();
     assert.equal(replacement.render().queryViewer, 'first');
-    if (!initial) {
-      await view.render().resumeVerification();
-      assert.equal(view.render().queryViewer, null);
-      assert.equal(view.tabItems.has(key), false);
-      await tick();
-      assert.equal(view.render().queryViewer, 'first');
-    }
+    await tick();
+    assert.equal(view.render().queryViewer, null);
+    assert.equal(view.tabItems.get(key), during.get(key));
   }
 });
 
-test('an interrupted Profile switch remembers the destination only for this tab and login', async () => {
+test('a tab keeps the interrupted switch destination for its original login', async () => {
   const original = knownSession('first', 1, randomUUID());
   const id = boundaries.localSessionId(original);
   const view = authProvider('/settings', original, null, {
@@ -668,12 +748,12 @@ test('an interrupted Profile switch remembers the destination only for this tab 
   assert.equal(denied.render().verificationExit, 'failed');
   assert.equal(denied.render().retryingAccountSwitch, false);
   assert.equal(denied.render().queryViewer, null);
-  await view.render().resumeVerification();
-  assert.equal(view.render().retryingAccountSwitch, false);
-  assert.equal(view.tabItems.has(destination), false);
+  assert.equal('resumeVerification' in view.render(), false);
+  assert.equal(view.render().retryingAccountSwitch, true);
+  assert.equal(view.tabItems.get(destination), id);
 });
 
-test('an interrupted Profile sign-out cannot resume a different stored login for the same email', async () => {
+test('an interrupted Profile retry cannot remove a different stored login for the same email', async () => {
   const view = authProvider('/settings', knownSession('reader', 1, randomUUID()), null, {
     beforeStorageWrite() { throw new Error('busy'); },
   });
@@ -687,7 +767,8 @@ test('an interrupted Profile sign-out cannot resume a different stored login for
   assert.equal(paused.verificationExit, 'failed');
   const replacement = knownSession('reader', 2, randomUUID());
   view.items.set(view.key, JSON.stringify(replacement));
-  await assert.rejects(paused.resumeVerification(), /Check your sign-in again/);
+  assert.equal('resumeVerification' in paused, false);
+  await assert.rejects(paused.signOut(), /sign-in storage/);
   assert.equal(view.render().queryViewer, null);
   assert.equal(view.render().verificationExit, 'failed');
   assert.equal(view.items.get(view.key), JSON.stringify(replacement));
@@ -3112,10 +3193,11 @@ test('a web invitation switch interrupted by reload or a storage failure keeps t
   assert.equal(warning.queryViewer, null);
   assert.equal(warning.familySwitch, null);
   assert.equal(checks, 0);
-  warning.resumeVerification();
-  reloaded.render();
+  assert.equal('resumeVerification' in warning, false);
+  await warning.signOut();
   await tick();
-  assert.equal(reloaded.render().queryViewer, 'first');
+  assert.equal(reloaded.render().session, null);
+  assert.equal(reloaded.render().queryViewer, null);
   assert.equal(reloaded.tabItems.has(warningKey), false);
 
   const replaced = authProvider('/dashboard', knownSession('replacement'), null, { tabStored: during });
@@ -3432,7 +3514,7 @@ test('a failed native account switch keeps its chooser through a cold restart, t
   assert.equal(await nativeStorage.getItem(key), null);
 });
 
-test('resuming a failed native switch rechecks the stored login and starts a fresh security check', async () => {
+test('unlocking after a failed phone exit allows retry without exposing the saved login', async () => {
   const key = 'sb-project-auth-token';
   const cache = new Map();
   const keystore = new Map();
@@ -3469,15 +3551,17 @@ test('resuming a failed native switch rechecks the stored login and starts a fre
   assert.equal(view.render().queryViewer, null);
   assert.equal(await nativeStorage.getItem(key), null);
   locked = false;
-  await view.render().resumeVerification();
+  assert.equal('resumeVerification' in view.render(), false);
   assert.equal(view.render().mfaStatus, 'checking');
   assert.equal(view.render().queryViewer, null);
-  assert.equal(await nativeStorage.getItem(key), JSON.stringify(original));
-  verification.resolve(needsSecondFactor);
+  assert.equal(await nativeStorage.getItem(key), null);
+  verification.resolve(noSecondFactor);
   await tick();
-  assert.equal(view.render().mfaStatus, 'required');
   assert.equal(view.render().queryViewer, null);
-  assert.equal(reads, 2);
+  assert.equal(reads, 1);
+  await view.render().signOut();
+  assert.equal(view.render().session, null);
+  assert.equal(await createNativeSessionStorage(secure, legacy).getItem(key), null);
   assert.equal(cache.has(key + '.session-v2.exit'), false);
 });
 

@@ -78,7 +78,7 @@ function exportScreen(platform) {
     '../../components/ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice', IconBadge: 'IconBadge', ModalHeader: 'ModalHeader', Screen: 'Screen' },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({}) },
     '../../lib/accountDisambiguation': { accountChoiceLabel: (row) => row.name },
-    '../../lib/auth': { useAuth: () => session },
+    '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => true, ...session }) },
     '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (_, contents, mime, isCurrent, verify) => {
       assert.equal(mime, 'text/csv');
       if (!isCurrent()) return false;

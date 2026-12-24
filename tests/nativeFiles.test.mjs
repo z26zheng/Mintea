@@ -68,7 +68,9 @@ function mockNativeModules() {
         const source = 'const d = globalThis.minteaFileDevice;\n' + fakes[specifier];
         return { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true };
       }
-      if (['./filePolicy', './nativeFiles', './receiptCameraAccess'].includes(specifier)) return nextResolve(specifier + '.ts', context);
+      if (['./filePolicy', './nativeFiles', './receiptCameraAccess', './webDownload', './webAuthStorage'].includes(specifier)) {
+        return nextResolve(specifier + '.ts', context);
+      }
       return nextResolve(specifier, context);
     },
   });
