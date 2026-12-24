@@ -1845,6 +1845,30 @@ test('a newly opened account and review link withholds the old wider ledger unti
   assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true });
 });
 
+test('a short empty ledger offers one visible filter reset when the toolbar is collapsed', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = activityScreen({ params: { accountId }, platform, wide: false, width: 320, effects: true });
+    screen.page.data.pages[0].transactions = [];
+    const resultReset = () => [...elements(screen.list().props.ListEmptyComponent)]
+      .find(({ props }) => props.label === 'Clear filters');
+    const toggle = () => {
+      screen.find(({ props }) => props.testID === 'transaction-filters').props.onPress();
+      screen.render();
+    };
+    screen.render();
+    assert.ok(resultReset(), platform);
+    assert.equal(screen.action('Clear filters'), undefined);
+    toggle();
+    assert.equal(resultReset(), undefined);
+    assert.ok(screen.action('Clear filters'));
+    toggle();
+    resultReset().props.onPress();
+    screen.render();
+    assert.equal(resultReset(), undefined);
+    assert.equal(screen.filters().accountIds, undefined);
+  }
+});
+
 test('an empty filtered ledger leaves one reset next to the filters and preserves the selected view', () => {
   for (const wide of [false, true]) {
     const screen = activityScreen({ params: { accountId, review: '1' }, wide, effects: true });

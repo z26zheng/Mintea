@@ -1290,6 +1290,10 @@ function Transactions() {
   const keepSummarySpace = updatingLedger && (searchPending || hasResultContext) && summaryHeight > 0;
   const filteredEmpty = Boolean((narrowed || search) && queryResult && !transactions.length &&
     !offline && !updatingLedger && !page.isFetching && !page.isError && !resultsIncomplete);
+  // The controls can scroll independently on a phone. Put the single reset
+  // beside an empty result when a collapsed filter is the only restriction.
+  const clearInLedger = filteredEmpty && layout.stackSearchControls && !showFilters &&
+    narrowed && !search && !staleFilters.length && state.scope === 'activity';
   const settledResults = focused && householdId && hasResultContext && queryResult && !busy && !page.isFetching &&
     page.isSuccess && !resultsIncomplete && !page.isPlaceholderData && !unverifiedCache && !overlappingSplits &&
     !notice?.refresh && !staleFilters.length
@@ -1799,7 +1803,9 @@ function Transactions() {
                 </View>
               ))}
             </ScrollView>
-            <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} {...keepSearchFocus} />
+            {clearInLedger ? null : (
+              <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} {...keepSearchFocus} />
+            )}
           </View>
         ) : null}
         {activeUndo ? (
@@ -2019,7 +2025,8 @@ function Transactions() {
                   Searching transactions…
                 </Text>
               )) : (
-                <View className={filteredEmpty ? 'items-center gap-1 px-4 py-5 sm:py-8' : 'items-center gap-2 p-6 pt-12'}>
+                <View className={clearInLedger ? 'items-center gap-1 px-4 py-2'
+                  : filteredEmpty ? 'items-center gap-1 px-4 py-5 sm:py-8' : 'items-center gap-2 p-6 pt-12'}>
                   {filteredEmpty ? null : <View className="h-11 w-11 items-center justify-center rounded-xl bg-mint-100 dark:bg-mint-950">
                     <Ionicons aria-hidden accessible={false} name={state.scope === 'assigned' ? 'person-circle-outline'
                       : state.scope === 'review' ? 'checkmark-done' : state.scope === 'hidden' ? 'eye-off-outline' : 'receipt-outline'} size={21} color={colors.accent} />
@@ -2030,18 +2037,22 @@ function Transactions() {
                       : state.scope === 'review' ? 'Nothing to review'
                         : state.scope === 'hidden' ? 'No hidden transactions' : 'No transactions yet'}
                   </Text>
-                  <Text className="max-w-72 text-center text-sm leading-5 text-ink-600 dark:text-ink-400">
-                    {staleFilters.length ? 'Some selected filters are unavailable.'
-                      : narrowed && search ? 'Try a different search or clear the filters above.'
-                      : narrowed ? 'Change a filter or choose Clear filters above.'
-                      : search ? 'Try a different name or clear your search.'
-                      : state.scope === 'assigned' ? 'Open a Family transaction that needs review to assign a reviewer.'
-                      : state.scope === 'review' ? 'New transactions marked for review will appear here.'
-                        : state.scope === 'hidden' ? 'Transactions you hide will appear here and can be restored.'
-                          : setup === 'empty' && canImport ? 'Add a cash, checking or card account here or create one while importing a CSV.'
-                            : setup ? ACTIVITY_SETUP_HELP[setup]
-                            : entryBlocked ? null : canImport ? 'Import a CSV or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
-                  </Text>
+                  {clearInLedger ? (
+                    <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} {...keepSearchFocus} />
+                  ) : (
+                    <Text className="max-w-72 text-center text-sm leading-5 text-ink-600 dark:text-ink-400">
+                      {staleFilters.length ? 'Some selected filters are unavailable.'
+                        : narrowed && search ? 'Try a different search or clear the filters.'
+                        : narrowed ? 'Change a filter or choose Clear filters.'
+                        : search ? 'Try a different name or clear your search.'
+                        : state.scope === 'assigned' ? 'Open a Family transaction that needs review to assign a reviewer.'
+                        : state.scope === 'review' ? 'New transactions marked for review will appear here.'
+                          : state.scope === 'hidden' ? 'Transactions you hide will appear here and can be restored.'
+                            : setup === 'empty' && canImport ? 'Add a cash, checking or card account here or create one while importing a CSV.'
+                              : setup ? ACTIVITY_SETUP_HELP[setup]
+                              : entryBlocked ? null : canImport ? 'Import a CSV or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
+                    </Text>
+                  )}
                   {state.scope !== 'activity' || search || staleFilters.length ? (
                     <View className="flex-row flex-wrap justify-center gap-2">
                       {state.scope !== 'activity' ? <BulkButton label="View Activity" disabled={false} onPress={() => {
