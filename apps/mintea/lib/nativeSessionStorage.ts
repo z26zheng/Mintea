@@ -1,0 +1,403 @@
+import { chunkKey, joinChunks, parseChunkCount, splitIntoChunks } from '@mintea/core';
+import type { AuthStorageEntry } from './authSession';
+
+export type SessionStorage = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+};
+
+// Allow nearly 96 KiB of session data while bounding keystore operations and
+// allocations, including reads of the old numeric manifests.
+const MAX_CHUNKS = 64;
+const REMOVED = 'session-v2:removed';
+type Bank = 'a' | 'b';
+type ConditionalCommit = { previousPointer: string | null; newSignIn?: boolean; onCommit?: () => void };
+type SecureSessionStorage = SessionStorage & {
+  // Only the final short manifest can be published synchronously. All token
+  // chunks, staging, migration and cleanup use the asynchronous API.
+  activateSignIn(key: string, pointer: string): undefined;
+};
+type Manifest =
+  | { kind: 'missing' | 'removed' | 'invalid' }
+  | { kind: 'legacy'; count: number }
+  | { kind: 'bank'; bank: Bank; count: number };
+type RemovalReceipt = {
+  marker: string;
+  previous: Manifest;
+  raw: string | null;
+  related: readonly string[];
+};
+type RemovalFence = { receipt?: RemovalReceipt };
+
+function parseManifest(raw: string | null): Manifest {
+  if (raw === null) return { kind: 'missing' };
+  if (/^session-v2:removed(?::[1-9]\d*)?$/.test(raw)) return { kind: 'removed' };
+  const match = /^session-v2:([ab]):([1-9]\d*)$/.exec(raw);
+  const count = parseChunkCount(match?.[2] ?? raw, MAX_CHUNKS);
+  if (count === null) return { kind: 'invalid' };
+  return match ? { kind: 'bank', bank: match[1] as Bank, count } : { kind: 'legacy', count };
+}
+
+const bankKey = (key: string, bank: Bank) => `${key}.session-v2.${bank}`;
+const retirementKey = (key: string) => `${key}.session-v2.legacy-retired`;
+const legacyCountKey = (key: string) => `${key}.session-v2.legacy-count`;
+const stagedKey = (key: string) => `${key}.session-v2.staged`;
+const otherBank = (bank: Bank): Bank => bank === 'a' ? 'b' : 'a';
+let stageSequence = 0;
+
+export function createNativeSessionStorage(secure: SecureSessionStorage, legacy: SessionStorage) {
+  const pending = new Map<string, Promise<void>>();
+  const removalFences = new Map<string, RemovalFence>();
+  const retiredLegacy = new Set<string>();
+  const inspected = new Set<string>();
+
+  function inOrder<T>(key: string, operation: () => Promise<T>): Promise<T> {
+    const result = (pending.get(key) ?? Promise.resolve()).then(operation);
+    const tail = result.then(() => {}, () => {});
+    pending.set(key, tail);
+    void tail.then(() => { if (pending.get(key) === tail) pending.delete(key); });
+    return result;
+  }
+
+  async function retireLegacy(key: string, retry = false): Promise<boolean> {
+    if (!retry && retiredLegacy.has(key)) return true;
+    // The marker lives with the old value. A future keystore reset must not
+    // revive that plaintext copy, even if its deletion failed.
+    const [marker, removal] = await Promise.allSettled([
+      legacy.setItem(retirementKey(key), '1'),
+      legacy.removeItem(key),
+    ]);
+    if (marker.status === 'fulfilled' && removal.status === 'fulfilled') retiredLegacy.add(key);
+    return marker.status === 'fulfilled' || removal.status === 'fulfilled';
+  }
+
+  async function readChunks(prefix: string, count: number): Promise<string | null> {
+    const chunks = await Promise.all(Array.from({ length: count }, (_, index) => secure.getItem(chunkKey(prefix, index))));
+    return joinChunks(chunks);
+  }
+
+  function readActive(key: string, active: Manifest): Promise<string | null> {
+    if (active.kind === 'bank') return readChunks(bankKey(key, active.bank), active.count);
+    if (active.kind === 'legacy') return readChunks(key, active.count);
+    return Promise.resolve(null);
+  }
+
+  async function readDurable(key: string, active: Manifest): Promise<string | null> {
+    if (active.kind === 'missing' && !retiredLegacy.has(key) && await legacy.getItem(retirementKey(key)) === null) {
+      return legacy.getItem(key);
+    }
+    return readActive(key, active);
+  }
+
+  async function clearChunks(prefix: string, first: number, count: number) {
+    for (let index = first; index < count; index += 1) {
+      await secure.removeItem(chunkKey(prefix, index));
+    }
+  }
+
+  async function cleanBank(key: string, bank: Bank, keep = 0, minimum = 0) {
+    const prefix = bankKey(key, bank);
+    const raw = await secure.getItem(prefix);
+    const reserved = raw === null ? 0 : (parseChunkCount(raw, MAX_CHUNKS) ?? MAX_CHUNKS);
+    await clearChunks(prefix, keep, Math.max(reserved, minimum));
+    if (keep && reserved !== keep) await secure.setItem(prefix, String(keep));
+    if (!keep && raw !== null) await secure.removeItem(prefix);
+  }
+
+  async function reserveLegacyChunks(key: string, count: number) {
+    const raw = await secure.getItem(legacyCountKey(key));
+    const reserved = raw === null ? 0 : (parseChunkCount(raw, MAX_CHUNKS) ?? MAX_CHUNKS);
+    if (count > reserved) await secure.setItem(legacyCountKey(key), String(count));
+  }
+
+  async function cleanLegacyChunks(key: string, minimum = 0) {
+    const raw = await secure.getItem(legacyCountKey(key));
+    const reserved = raw === null ? 0 : (parseChunkCount(raw, MAX_CHUNKS) ?? MAX_CHUNKS);
+    let count = Math.max(reserved, minimum);
+    if (!count && await secure.getItem(chunkKey(key, 0)) !== null) count = MAX_CHUNKS;
+    if (count > reserved) await reserveLegacyChunks(key, count);
+    await clearChunks(key, 0, count);
+    if (count) await secure.removeItem(legacyCountKey(key));
+  }
+
+  function cleanRemoved(key: string, previous: Manifest) {
+    return Promise.allSettled([
+      cleanBank(key, 'a', 0, previous.kind === 'bank' && previous.bank === 'a' ? previous.count : 0),
+      cleanBank(key, 'b', 0, previous.kind === 'bank' && previous.bank === 'b' ? previous.count : 0),
+      cleanLegacyChunks(key, previous.kind === 'legacy' ? previous.count : 0),
+    ]);
+  }
+
+  async function writePointer(key: string, pointer: string, previous?: string | null, onUnconfirmed?: () => void) {
+    try {
+      await secure.setItem(key, pointer);
+    } catch (error) {
+      // SecureStore can persist a write before reporting an error.
+      const stored = await secure.getItem(key).catch((readError) => {
+        onUnconfirmed?.();
+        throw readError;
+      });
+      if (stored !== pointer) {
+        if (previous !== undefined && stored !== previous) return false;
+        throw error;
+      }
+    }
+    return true;
+  }
+
+  async function publishStagedPointer(key: string, previous: string | null, pointer: string,
+    canPublish: () => boolean, publish: () => Promise<boolean>) {
+    if (!canPublish()) return false;
+    const staging = stagedKey(key);
+    const staged = `${pointer}:${++stageSequence}`;
+    try {
+      // This pointer is never used for reads, including after restart. The
+      // existing manifest remains authoritative until the atomic write below.
+      await writePointer(staging, staged);
+      if (await secure.getItem(key) !== previous || !canPublish()) return false;
+      // Once the native commit has been issued, its durable result determines
+      // the outcome. Attempting a second write to undo it cannot be made safe.
+      return await publish();
+    } finally {
+      try {
+        if (await secure.getItem(staging) === staged) await secure.removeItem(staging);
+      } catch { /* A leftover staged pointer cannot change the active session. */ }
+    }
+  }
+
+  async function commit(key: string, value: string, previous: Manifest, canPublish: () => boolean,
+    conditional?: ConditionalCommit) {
+    const chunks = splitIntoChunks(value, undefined, MAX_CHUNKS);
+    const bank = previous.kind === 'bank' ? otherBank(previous.bank) : 'a';
+    const prefix = bankKey(key, bank);
+    const raw = await secure.getItem(prefix);
+    const reserved = raw === null ? 0 : (parseChunkCount(raw, MAX_CHUNKS) ?? MAX_CHUNKS);
+    if (previous.kind === 'legacy') await reserveLegacyChunks(key, previous.count);
+
+    // Reserve the bank before staging data, so a restart can clean its partial
+    // writes. Keep the previous value readable until the manifest switches.
+    await secure.setItem(prefix, String(Math.max(reserved, chunks.length)));
+    for (const [index, chunk] of chunks.entries()) {
+      await secure.setItem(chunkKey(prefix, index), chunk);
+    }
+    const published = `session-v2:${bank}:${chunks.length}`;
+    const publish = async () => {
+      if (conditional?.newSignIn) {
+        // Back can abandon a login during any await. Once the active pointer
+        // exists a restart can restore it, even if JS never resumes to remove
+        // it. Accept and publish the sign-in in one turn after the last check.
+        secure.activateSignIn(key, published);
+      } else if (!await writePointer(key, published, conditional?.previousPointer)) return false;
+      conditional?.onCommit?.();
+      return true;
+    };
+    const committed = conditional
+      ? await publishStagedPointer(key, conditional.previousPointer, published, canPublish, publish)
+      : canPublish() && await publish();
+    if (!committed) return false;
+
+    // The new value is committed. Cleanup must not turn that into a failed save.
+    await Promise.allSettled([
+      retireLegacy(key),
+      cleanBank(key, bank, chunks.length),
+      cleanBank(key, otherBank(bank), 0, previous.kind === 'bank' ? previous.count : 0),
+      cleanLegacyChunks(key),
+    ]);
+    return true;
+  }
+
+  async function removeDurably(key: string, previous: Manifest) {
+    const retired = retireLegacy(key, true);
+    try {
+      await writePointer(key, REMOVED);
+    } catch (error) {
+      // If the legacy copy is gated, deleting the pointer is also safe.
+      if (!await retired) throw error;
+      await secure.removeItem(key);
+    }
+    // Leave the committed chunks intact when both removal paths fail so a
+    // retry can still identify the session behind the in-memory fence.
+    await Promise.all([retired, cleanRemoved(key, previous)]);
+  }
+
+  async function commitRemoval(key: string, previousPointer: string | null, marker: string, canCommit: () => boolean,
+    onUnconfirmed: () => void, onCommit: () => void) {
+    return publishStagedPointer(key, previousPointer, marker, canCommit, async () => {
+      let unconfirmed = false;
+      try {
+        if (!await writePointer(key, marker, previousPointer, () => {
+          unconfirmed = true;
+          onUnconfirmed();
+        })) return false;
+      } catch (error) {
+        // A missing pointer cannot identify which session was removed.
+        // Only a matching marker can prove an interrupted checked sign-out.
+        // Keep the original pointer for retry when its replacement failed.
+        if (!unconfirmed && !canCommit()) return false;
+        throw error;
+      }
+      onCommit();
+      return true;
+    });
+  }
+
+  function finishRemoval(key: string, previous: Manifest, related: readonly string[]) {
+    // Cleanup cannot undo the committed removal.
+    return Promise.allSettled([
+      retireLegacy(key, true), cleanRemoved(key, previous), ...related.map((name) => removeItem(name)),
+    ]);
+  }
+
+  async function removeChecked(key: string, pointer: string | null, previous: Manifest, raw: string | null, canCommit: () => boolean,
+    related: readonly string[] = [], onCommit?: () => void) {
+    const fence = removalFences.get(key);
+    const marker = `${REMOVED}:${++stageSequence}`;
+    const stopReads = () => removalFences.set(key, {});
+    const remember = () => {
+      // The write was already issued. A retry still has to find this exact
+      // marker and prove it owns the original session.
+      if (removalFences.get(key) === fence) {
+        removalFences.set(key, { receipt: { marker, previous, raw, related: [...related] } });
+      }
+    };
+    try {
+      if (!await commitRemoval(key, pointer, marker, canCommit, remember, () => {
+        stopReads();
+        // Losing the last readable pointer ends the session. Cleanup of the
+        // staged marker, private chunks and related keys may take much longer.
+        onCommit?.();
+      })) return false;
+    } catch (error) {
+      // Keep failed sign-outs out of SDK reads, retaining any receipt.
+      if (removalFences.get(key) === fence && canCommit()) stopReads();
+      throw error;
+    }
+
+    await finishRemoval(key, previous, related);
+    return true;
+  }
+
+  function removeItem(key: string) {
+    // An already queued read must not deliver a session after removal starts.
+    removalFences.set(key, {});
+    return inOrder(key, async () => {
+      const previous = parseManifest(await secure.getItem(key).catch(() => null));
+      await removeDurably(key, previous);
+    });
+  }
+
+  const storage = {
+    getItem(key: string) {
+      return inOrder(key, async () => {
+        if (removalFences.has(key)) return null;
+        try {
+          const active = parseManifest(await secure.getItem(key));
+          let value: string | null = null;
+          if (active.kind === 'bank' || active.kind === 'legacy') {
+            value = await readActive(key, active);
+            await retireLegacy(key);
+            if (active.kind === 'bank' && value !== null && !inspected.has(key)) {
+              const cleaned = await Promise.allSettled([cleanBank(key, otherBank(active.bank)), cleanLegacyChunks(key)]);
+              if (cleaned.every((result) => result.status === 'fulfilled')) inspected.add(key);
+            }
+          } else if (active.kind !== 'missing' || retiredLegacy.has(key) || await legacy.getItem(retirementKey(key)) !== null) {
+            await retireLegacy(key);
+            if (active.kind === 'removed' && !inspected.has(key)) {
+              const cleaned = await cleanRemoved(key, active);
+              if (cleaned.every((result) => result.status === 'fulfilled')) inspected.add(key);
+            }
+          } else if (!removalFences.has(key)) {
+            value = await legacy.getItem(key);
+            if (value !== null && !removalFences.has(key)) await commit(key, value, active, () => !removalFences.has(key));
+          }
+          return removalFences.has(key) ? null : value;
+        } catch {
+          // A temporarily unavailable keystore must not read an older source.
+          return null;
+        }
+      });
+    },
+
+    setItem(key: string, value: string) {
+      const fence = removalFences.get(key);
+      return inOrder(key, async () => {
+        const canPublish = () => removalFences.get(key) === fence;
+        if (!canPublish()) return;
+        await commit(key, value, parseManifest(await secure.getItem(key)), canPublish);
+        if (canPublish()) removalFences.delete(key);
+      });
+    },
+
+    setIfCurrent(key: string, value: string, matches: (raw: string | null) => boolean) {
+      const fence = removalFences.get(key);
+      return inOrder(key, async () => {
+        if (fence || removalFences.get(key) !== fence) return false;
+        const previousPointer = await secure.getItem(key);
+        const previous = parseManifest(previousPointer);
+        const raw = await readDurable(key, previous);
+        const canPublish = () => removalFences.get(key) === fence && matches(raw);
+        if (!canPublish()) return false;
+        return commit(key, value, previous, canPublish, { previousPointer });
+      });
+    },
+
+    removeItem,
+
+    removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[], onCommit?: () => void) {
+      return inOrder(key, async () => {
+        const fence = removalFences.get(key);
+        const previousPointer = await secure.getItem(key);
+        const receipt = fence?.receipt;
+        if (receipt && receipt.marker === previousPointer) {
+          const sameCleanup = related.length === receipt.related.length &&
+            related.every((name, index) => name === receipt.related[index]);
+          // Use the original session for the caller's session and scope checks.
+          if (!sameCleanup || !matches(receipt.raw) || removalFences.get(key) !== fence) return false;
+          removalFences.set(key, {});
+          onCommit?.();
+          await finishRemoval(key, receipt.previous, receipt.related);
+          return true;
+        }
+        if (fence?.receipt) delete fence.receipt;
+        const previous = parseManifest(previousPointer);
+        const raw = await readDurable(key, previous);
+        const canCommit = () => removalFences.get(key) === fence && matches(raw);
+        return removeChecked(key, previousPointer, previous, raw, canCommit, related, onCommit);
+      });
+    },
+  };
+  return {
+    ...storage,
+    updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
+      updates: readonly AuthStorageEntry[], expected: readonly AuthStorageEntry[] = [], onCommit?: () => void) {
+      return inOrder(key, async () => {
+        const previousPointer = await secure.getItem(key);
+        const previous = parseManifest(previousPointer);
+        for (const [name, value] of expected) {
+          if (await inOrder(name, async () => readDurable(name, parseManifest(await secure.getItem(name)))) !== value) return false;
+        }
+        const raw = await readDurable(key, previous);
+        if (!matches(raw)) return false;
+        const fence = removalFences.get(key);
+        const canPublish = () => removalFences.get(key) === fence && matches(raw);
+        for (const [name, value] of updates) {
+          if (name === key && value !== null) {
+            if (!await commit(key, value, previous, canPublish, {
+              previousPointer,
+              newSignIn: raw === null && !!onCommit,
+              onCommit: () => {
+                if (removalFences.get(key) === fence) removalFences.delete(key);
+                onCommit?.();
+              },
+            })) return false;
+          } else if (name === key) {
+            if (!await removeChecked(key, previousPointer, previous, raw, canPublish)) return false;
+          } else if (value === null) await storage.removeItem(name);
+          else await storage.setItem(name, value);
+        }
+        return true;
+      });
+    },
+  };
+}
