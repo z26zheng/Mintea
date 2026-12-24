@@ -55,12 +55,13 @@ function setup(platform = 'web') {
   const modules = {
     react: {
       useId: () => 'session-choice', useState, useRef: (value) => useState({ current: value })[0],
-      useEffect: (setup) => setup(), useImperativeHandle: empty,
+      useEffect: (setup) => setup(),
+      useImperativeHandle(ref, getTarget) { if (ref) screen.getEntryTarget = getTarget; },
     },
     'react-native': {
       Platform: { OS: platform }, Text: (props) => {
-        if (platform === 'web' && props.accessibilityRole === 'header' && props['aria-level'] === 3 && props.ref) {
-          props.ref.current = { focus() { screen.confirmationFocused = true; } };
+        if (props.accessibilityRole === 'header' && props['aria-level'] === 3 && props.ref) {
+          props.ref.current = { label: props.children, tabIndex: props.tabIndex, focus() { screen.confirmationFocused = true; } };
         }
         if (props.nativeID) screen.messages.set(props.nativeID, renderToStaticMarkup(createElement(pass, null, props.children)));
         return props.children;
@@ -70,6 +71,7 @@ function setup(platform = 'web') {
         screen.back = handler;
         return { remove: () => { if (screen.back === handler) screen.back = undefined; } };
       } },
+      AccessibilityInfo: { sendAccessibilityEvent: empty },
       View: (props) => {
         if (props.onKeyDown) screen.key = props.onKeyDown;
         if (props.nativeID === 'profile-session-actions') screen.sessionActions = props;
@@ -79,7 +81,11 @@ function setup(platform = 'web') {
         if (props.onAccessibilityEscape) screen.accessibilityEscape = props.onAccessibilityEscape;
         return props.children;
       },
-      Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
+      Pressable: (props) => {
+        if (props.ref) props.ref.current = { label: props.accessibilityLabel, focus: empty };
+        buttons.set(props.accessibilityLabel, props);
+        return props.children;
+      },
     },
     'expo-router': { useIsFocused: () => screen.focused },
     '@mintea/core': { profileQuery: empty },
@@ -190,7 +196,7 @@ function setup(platform = 'web') {
       screen.disclosures = [];
       return renderToStaticMarkup(createElement(DeviceLock, { topic: 'device', onTopic: empty }));
     },
-    render({ access = false, hasDrafts = false, topic } = {}) {
+    render({ access = false, hasDrafts = false, topic, targetRef } = {}) {
       position = 0;
       buttons.clear();
       screen.disclosures = [];
@@ -199,7 +205,7 @@ function setup(platform = 'web') {
       screen.accessibilityEscape = undefined;
       screen.layout = undefined;
       return renderToStaticMarkup(createElement(access ? Access : Profile, {
-        hasDrafts, revealSession: (node) => { screen.revealed = node; }, topic: topic ?? (access ? 'session' : 'identity'), onTopic: (topic) => { screen.topic = topic; },
+        hasDrafts, targetRef, revealSession: (node) => { screen.revealed = node; }, topic: topic ?? (access ? 'session' : 'identity'), onTopic: (topic) => { screen.topic = topic; },
       }));
     },
   };
@@ -501,6 +507,28 @@ test('only selected in-flight operations block switching accounts', async () => 
   await ui.settled();
   assert.deepEqual(ui.events, ['exit', 'clear']);
   assert.equal(ui.authTask.signInStatus(), 'switch-account');
+});
+
+test('the Profile shortcut lands on the identity while a bank change disables both session actions', () => {
+  for (const [platform, width] of [['web', 1240], ['web', 320], ['ios', 390], ['android', 320]]) {
+    const ui = setup(platform);
+    ui.screen.width = width;
+    const render = () => ui.render({ targetRef: empty });
+    render();
+    assert.equal(ui.screen.getEntryTarget().label, 'Switch account');
+
+    ui.screen.pendingKeys.push(mutations.settingsBankDisconnectKey);
+    assert.match(render(), /A change is still saving/);
+    assert.equal(ui.buttons.get('Switch account').disabled, true);
+    assert.equal(ui.buttons.get('Sign out').disabled, true);
+    assert.deepEqual({ label: ui.screen.getEntryTarget().label, tabIndex: ui.screen.getEntryTarget().tabIndex },
+      { label: 'Taylor', tabIndex: -1 });
+
+    ui.screen.pendingKeys.length = 0;
+    render();
+    assert.equal(ui.screen.getEntryTarget().label, 'Switch account');
+    assert.deepEqual(ui.events, []);
+  }
 });
 
 test('Profile always offers both actions once, including pending, failed and stale profile reads', () => {

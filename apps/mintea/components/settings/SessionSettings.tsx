@@ -1,4 +1,4 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { AccessibilityInfo, BackHandler, Platform, Pressable, Text, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -17,6 +17,7 @@ type SessionProps = {
   /** Keep the name and avatar above the decision when there is room for both actions. */
   keepIdentity?: boolean;
   targetRef?: Ref<View>;
+  identityHeading?: RefObject<Text | null>;
   onStart?: () => void;
   revealSession?: (node: View) => void;
   profileLayout?: 'inline' | 'below' | 'stacked';
@@ -29,7 +30,7 @@ const minimumTarget = 'ios:min-h-[44px] android:min-h-[48px]';
 
 // Profile and Access use the same two-step flow. Opening a shortcut, a search
 // result or a deep link can focus the controls but never ends a session.
-export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, onStart, revealSession, invitationSwitch, profileLayout }: SessionProps) {
+export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, identityHeading, onStart, revealSession, invitationSwitch, profileLayout }: SessionProps) {
   const { session, signOut, authTask, dismissExitWarning } = useAuth();
   const { colors } = useTheme();
   const android = Platform.OS === 'android';
@@ -59,7 +60,11 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
     },
     onError: () => { submitting.current = false; },
   });
-  useImperativeHandle(targetRef, () => (action ? confirmation.current : switchButton.current)! as View, [action]);
+  const disabled = busy || leave.isPending || invitationSwitch?.enabled === false;
+  useImperativeHandle(targetRef, () => {
+    if (action) return confirmation.current! as View;
+    return (disabled ? identityHeading?.current ?? switchButton.current : switchButton.current)! as View;
+  }, [action, disabled, identityHeading]);
 
   function start(status: SignInStatus) {
     if (submitting.current || invitationSwitch?.enabled === false || queries.isMutating(sessionExitBlockingMutations)) return;
@@ -111,7 +116,6 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
       cancel();
     },
   } : {};
-  const disabled = busy || leave.isPending || invitationSwitch?.enabled === false;
   const switching = action === 'switch-account';
   const account = session?.user.email?.trim() || 'Current Mintea account';
   const profile = profileLayout !== undefined;

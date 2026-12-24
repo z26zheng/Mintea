@@ -1,4 +1,4 @@
-import { useMemo, useState, type Ref } from 'react';
+import { useMemo, useRef, useState, type Ref } from 'react';
 import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,7 +15,7 @@ import { SettingsDisclosure, SettingsHeading, SettingsLinks, type SettingsPanelP
 import { familyLinks, settingsTopics } from './settingsCatalog';
 import { sameSettingsProfile, type NameDraft, type TimeZoneDraft } from './settingsDrafts';
 
-function Identity({ name, email, inline }: { name: string; email: string; inline: boolean }) {
+function Identity({ name, email, inline, headingRef }: { name: string; email: string; inline: boolean; headingRef: Ref<Text> }) {
   const initials = name ? name.split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase()
     : Array.from(email)[0]?.toUpperCase() || 'M';
   return (
@@ -25,7 +25,8 @@ function Identity({ name, email, inline }: { name: string; email: string; inline
         <Text maxFontSizeMultiplier={1.35} numberOfLines={1} className="text-xl font-semibold text-white dark:text-mint-100">{initials}</Text>
       </View>
       <View className="min-w-0 flex-1 gap-1">
-        <Text numberOfLines={2} className="text-2xl font-semibold leading-tight tracking-tight text-ink-950 dark:text-white sm:text-[28px]">{name || 'Your profile'}</Text>
+        <Text ref={headingRef} accessibilityRole="header" aria-level={3} tabIndex={-1} numberOfLines={2}
+          className="text-2xl font-semibold leading-tight tracking-tight text-ink-950 dark:text-white sm:text-[28px]">{name || 'Your profile'}</Text>
         <Text selectable className="text-sm text-ink-700 dark:text-mint-100 web:[overflow-wrap:anywhere]">{email}</Text>
       </View>
     </View>
@@ -258,6 +259,7 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, iden
   const { session, client } = useAuth();
   const profile = useQuery(profileQuery(client));
   const { width, height, fontScale } = useWindowDimensions();
+  const identityHeading = useRef<Text>(null);
   const [identityWidth, setIdentityWidth] = useState(0);
   const readableIdentity = (identityWidth || width - 64) / Math.max(1, fontScale);
   const identityLayout = readableIdentity >= 540 ? 'inline' : readableIdentity >= 250 ? 'below' : 'stacked';
@@ -279,8 +281,8 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, iden
         <View testID="settings-identity-content" onLayout={({ nativeEvent }) => setIdentityWidth(nativeEvent.layout.width)}>
           <SessionSettings profileLayout={identityLayout} hasDrafts={hasDrafts} revealSession={revealSession}
             keepIdentity={identityLayout !== 'stacked' && height / Math.max(1, fontScale) >= 680}
-            targetRef={topic === 'identity' ? targetRef : undefined} onStart={() => onTopic(null)}>
-            <Identity name={name} email={session?.user.email || 'Signed in'} inline={identityLayout === 'inline'} />
+            targetRef={topic === 'identity' ? targetRef : undefined} identityHeading={identityHeading} onStart={() => onTopic(null)}>
+            <Identity name={name} email={session?.user.email || 'Signed in'} inline={identityLayout === 'inline'} headingRef={identityHeading} />
           </SessionSettings>
         </View>
       </View>
