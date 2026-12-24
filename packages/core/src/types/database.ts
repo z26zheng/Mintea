@@ -1833,6 +1833,14 @@ export type Database = {
         Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
         Returns: SavingsContributionRow[];
       };
+      list_unread_savings_contributions: {
+        Args: { p_household_id: string };
+        Returns: SavingsContributionRow[];
+      };
+      acknowledge_savings_contribution: {
+        Args: { p_household_id: string; p_goal_id: string; p_contribution_id: string };
+        Returns: boolean;
+      };
       list_investment_disposals: {
         Args: { p_household_id: string; p_account_id: string | null; p_after_id: string | null; p_limit: number };
         Returns: InvestmentDisposalRow[];
@@ -1921,6 +1929,10 @@ export type Database = {
       };
       record_savings_goal_contribution: {
         Args: { p_goal_id: string; p_amount_cents: number; p_request_id: string };
+        Returns: SavingsGoalRow[];
+      };
+      record_reviewed_savings_contribution: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: number; p_amount_cents: number; p_request_id: string };
         Returns: SavingsGoalRow[];
       };
       delete_savings_goal: {

@@ -75,6 +75,168 @@ async function record(db, id, amount, ref) {
   return rows[0];
 }
 
+async function recordReviewed(db, goal, amount, ref) {
+  const { rows: [result] } = await db.query('select * from record_reviewed_savings_contribution($1,$2,$3,$4,$5)',
+    [goal.household_id, goal.id, goal.revision, amount, ref]);
+  return result;
+}
+
+async function unreadContributions(db, household) {
+  return (await db.query('select * from list_unread_savings_contributions($1)', [household])).rows;
+}
+
+async function acknowledge(db, goal, id) {
+  const { rows: [result] } = await db.query('select acknowledge_savings_contribution($1,$2,$3) as acknowledged',
+    [goal.household_id, goal.id, id]);
+  return result.acknowledged;
+}
+
+test('reviewed contributions block competing submissions and retain exactly one unread receipt after retries', async () => {
+  await withDatabase(async (db, households) => {
+    const household = households[alice];
+    await asUser(db, alice, async () => {
+      const goal = await saveGoal(db);
+      const other = await saveGoal(db, { ref: 'another-private-goal', name: 'Travel' });
+      const firstRequest = 'reviewed-contribution-001';
+      const secondRequest = 'reviewed-contribution-002';
+      await assert.rejects(recordReviewed(db, goal, 500, 'bad'), { code: '22023' });
+      assert.deepEqual(await unreadContributions(db, household), []);
+
+      const first = await recordReviewed(db, goal, 500, firstRequest);
+      const receipts = await unreadContributions(db, household);
+      assert.equal(receipts.length, 1);
+      const [receipt] = receipts;
+      assert.deepEqual(Object.keys(receipt).sort(), ['amount_cents', 'created_at', 'goal_id', 'id']);
+      assert.equal(receipt.goal_id, goal.id);
+      assert.equal(receipt.amount_cents, 500);
+      assert.equal(first.saved_cents, goal.saved_cents + 500);
+      assert.equal(first.revision, goal.revision + 1);
+
+      assert.deepEqual(await recordReviewed(db, goal, 500, firstRequest), first);
+      await assert.rejects(recordReviewed(db, goal, 501, firstRequest), { code: '23505' });
+      await assert.rejects(recordReviewed(db, goal, 750, secondRequest), { code: '40001' });
+      await assert.rejects(recordReviewed(db, first, 750, secondRequest), { code: '55000' });
+      assert.deepEqual(await unreadContributions(db, household), receipts);
+      assert.equal(await acknowledge(db, other, receipt.id), false);
+      assert.equal(await acknowledge(db, first, receipt.id), true);
+      assert.equal(await acknowledge(db, first, receipt.id), true);
+      assert.deepEqual(await unreadContributions(db, household), []);
+      assert.deepEqual(await recordReviewed(db, goal, 500, firstRequest), first);
+      assert.deepEqual(await unreadContributions(db, household), []);
+      await assert.rejects(recordReviewed(db, goal, 750, secondRequest), { code: '40001' });
+
+      const second = await recordReviewed(db, first, 750, secondRequest);
+      assert.equal(second.saved_cents, first.saved_cents + 750);
+      assert.equal(second.revision, first.revision + 1);
+      assert.equal(await acknowledge(db, first, receipt.id), true);
+      const [remaining] = await unreadContributions(db, household);
+      assert.notEqual(remaining.id, receipt.id);
+      assert.equal(remaining.amount_cents, 750);
+      assert.equal(await acknowledge(db, second, remaining.id), true);
+      assert.deepEqual((await db.query('select * from savings_goals where id = $1', [second.id])).rows, [second]);
+    });
+  });
+});
+
+test('unread contribution receipts follow a private goal into a new household without following other members', async () => {
+  await withDatabase(async (db, households) => {
+    const goal = await asUser(db, carol, () => saveGoal(db));
+    const ref = 'reviewed-before-family-move';
+    const recorded = await asUser(db, carol, () => recordReviewed(db, goal, 1800, ref));
+    const [receipt] = await asUser(db, carol, () => unreadContributions(db, households[carol]));
+    const { rows: [invitation] } = await asUser(db, alice, () =>
+      db.query(`select token from create_family_invitation('carol@example.com')`));
+    await asUser(db, carol, () => db.query('select * from accept_family_invitation($1)', [invitation.token]));
+
+    await asUser(db, carol, async () => {
+      await assert.rejects(unreadContributions(db, goal.household_id), { code: '42501' });
+      await assert.rejects(recordReviewed(db, goal, 1800, ref), { code: '42501' });
+      await assert.rejects(acknowledge(db, goal, receipt.id), { code: '42501' });
+      assert.deepEqual(await unreadContributions(db, households[alice]), [receipt]);
+      const replay = await recordReviewed(db, { ...goal, household_id: households[alice] }, 1800, ref);
+      assert.equal(replay.saved_cents, recorded.saved_cents);
+      assert.equal(replay.revision, recorded.revision + 1);
+      await assert.rejects(recordReviewed(db, replay, 1800, 'reviewed-after-family-move'), { code: '55000' });
+    });
+    await asUser(db, alice, async () => {
+      assert.deepEqual(await unreadContributions(db, households[alice]), []);
+      const movedGoal = { ...goal, household_id: households[alice] };
+      await assert.rejects(recordReviewed(db, movedGoal, 1800, ref), { code: '40001' });
+      await assert.rejects(acknowledge(db, movedGoal, receipt.id), { code: '40001' });
+    });
+    await asUser(db, carol, async () => {
+      assert.equal(await acknowledge(db, { ...goal, household_id: households[alice] }, receipt.id), true);
+      assert.deepEqual(await unreadContributions(db, households[alice]), []);
+    });
+  });
+});
+
+test('reviewed savings RPCs are authenticated-only and gate both new contributions and receipt replays on MFA', async () => {
+  await withDatabase(async (db, households) => {
+    for (const name of ['record_reviewed_savings_contribution(uuid,uuid,integer,bigint,text)',
+      'list_unread_savings_contributions(uuid)', 'acknowledge_savings_contribution(uuid,uuid,uuid)']) {
+      const { rows: [grants] } = await db.query(`select has_function_privilege('authenticated', $1, 'EXECUTE') as authenticated,
+        has_function_privilege('anon', $1, 'EXECUTE') as anon, has_function_privilege('service_role', $1, 'EXECUTE') as service_role`,
+      [`public.${name}`]);
+      assert.deepEqual(grants, { authenticated: true, anon: false, service_role: false });
+    }
+    const household = households[alice];
+    const goal = await asUser(db, alice, () => saveGoal(db));
+    const ref = 'reviewed-before-mfa-001';
+    const recorded = await asUser(db, alice, () => recordReviewed(db, goal, 100, ref));
+    const [receipt] = await asUser(db, alice, () => unreadContributions(db, household));
+    const session = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa99';
+    await db.query(`insert into auth.mfa_factors values ($1, 'verified')`, [alice]);
+    await db.query(`insert into auth.sessions values ($1, $2, 'aal2')`, [session, alice]);
+
+    await asUser(db, alice, async () => {
+      await assert.rejects(recordReviewed(db, goal, 100, ref), { code: '42501' });
+      await assert.rejects(recordReviewed(db, recorded, 300, 'reviewed-while-unverified'), { code: '42501' });
+      await assert.rejects(unreadContributions(db, household), { code: '42501' });
+      await assert.rejects(acknowledge(db, recorded, receipt.id), { code: '42501' });
+      await assert.rejects(db.query('select unread from savings_goal_contributions'), { code: '42501' });
+
+      await db.query(`select set_config('request.jwt.claims', $1, false)`, [JSON.stringify({ aal: 'aal2', session_id: session })]);
+      try {
+        assert.deepEqual(await recordReviewed(db, goal, 100, ref), recorded);
+        assert.deepEqual(await unreadContributions(db, household), [receipt]);
+        assert.equal(await acknowledge(db, recorded, receipt.id), true);
+      } finally {
+        await db.exec('reset request.jwt.claims');
+      }
+    });
+  });
+});
+
+test('linking an account preserves acknowledgement and replay while blocking new reviewed contributions', async () => {
+  await withDatabase(async (db, households) => {
+    const household = households[alice];
+    const account = await seedSavingsAccount(db, household, alice);
+    await asUser(db, alice, async () => {
+      const goal = await saveGoal(db);
+      const legacyRequest = 'legacy-unreviewed-contribution';
+      const ref = 'reviewed-before-linking';
+      const first = await record(db, goal.id, 105, legacyRequest);
+      assert.deepEqual(await recordReviewed(db, goal, 105, legacyRequest), first);
+      assert.deepEqual(await unreadContributions(db, household), []);
+      const reviewed = await recordReviewed(db, first, 205, ref);
+      assert.equal((await record(db, goal.id, 305, 'legacy-during-unread-receipt')).saved_cents, reviewed.saved_cents + 305);
+      const [receipt] = await unreadContributions(db, household);
+      assert.equal(receipt.amount_cents, 205);
+      const latest = await recordReviewed(db, first, 205, ref);
+      await assign(db, latest, account.id);
+
+      const linked = await recordReviewed(db, first, 205, ref);
+      assert.equal(linked.revision, latest.revision + 1);
+      assert.equal(await acknowledge(db, linked, receipt.id), true);
+      assert.deepEqual(await unreadContributions(db, household), []);
+      await assert.rejects(recordReviewed(db, linked, 40, 'reviewed-after-linking'), { code: '22023' });
+      assert.deepEqual(await recordReviewed(db, first, 205, ref), linked);
+      assert.deepEqual(await unreadContributions(db, household), []);
+    });
+  });
+});
+
 test('synced goals and contribution writes are private even within a single household', async () => {
   await withDatabase(async (db, households) => {
     const goal = await asUser(db, alice, () => saveGoal(db));
@@ -451,6 +613,7 @@ test('a private monthly plan rolls back to its original day number and only revi
       assert.equal(await resolveContributionPlan(db, current, jan, true), true);
       assert.equal(await resolveContributionPlan(db, current, jan, true), true);
       await assert.rejects(resolveContributionPlan(db, current, jan, false), /already reviewed/);
+      assert.deepEqual(await unreadContributions(db, household), []);
 
       current = await latest();
       assert.equal(current.saved_cents, 25000);

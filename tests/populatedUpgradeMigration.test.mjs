@@ -451,8 +451,13 @@ test('a populated main database upgrades through every branch migration', async 
       assert.equal(previous.amount_cents, 215);
       assert.match(previous.id, /^[a-f0-9-]{36}$/);
       await asRole(db, 'authenticated', ids.owner, async () => {
+        const receipts = () => rows(db, 'select * from list_unread_savings_contributions($1)', [ids.household]);
+        assert.deepEqual(await receipts(), [], 'Earlier contributions do not acquire new unread receipts.');
         assert.deepEqual(await rows(db, 'select saved_cents from record_savings_goal_contribution($1,$2,$3)',
           [goal.id, 215, contributionRequest]), [{ saved_cents: 715 }]);
+        assert.deepEqual(await rows(db, 'select saved_cents from record_reviewed_savings_contribution($1,$2,$3,$4,$5)',
+          [ids.household, goal.id, 1, 215, contributionRequest]), [{ saved_cents: 715 }]);
+        assert.deepEqual(await receipts(), []);
         assert.deepEqual(await history(), [previous]);
       });
       assert.deepEqual(await asRole(db, 'authenticated', ids.member, history), []);
