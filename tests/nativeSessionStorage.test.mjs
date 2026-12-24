@@ -389,7 +389,7 @@ test('a lost staging acknowledgment follows the current decision before committi
   }
 });
 
-test('only a new sign-in activates its short manifest in the same turn as the session callback', async () => {
+test('first and replacement sign-ins activate their short manifest in the same turn as the session callback', async () => {
   const { secure, storage, open } = fixture();
   let turn = 'preparing';
   const activate = secure.activateSignIn;
@@ -408,10 +408,34 @@ test('only a new sign-in activates its short manifest in the same turn as the se
   assert.equal(accepted, true);
   assert.equal(commits, 1);
   assert.equal(await open().getItem(key), oldValue);
-  assert.equal(await storage.updateIfCurrent(key, (raw) => raw === oldValue, [[key, newValue]], [], () => commits++), true);
+  turn = 'preparing';
+  assert.equal(await storage.updateIfCurrent(key, (raw) => raw === oldValue, [[key, newValue]], [], () => {
+    assert.equal(turn, 'activated');
+    commits++;
+  }), true);
   assert.equal(commits, 2);
   assert.equal(await open().getItem(key), newValue);
-  assert.deepEqual(secure.operations.filter(([operation]) => operation === 'activate'), [['activate', key]]);
+  assert.deepEqual(secure.operations.filter(([operation]) => operation === 'activate'), [['activate', key], ['activate', key]]);
+  assert.equal(await storage.updateIfCurrent(key, (raw) => raw === newValue, [[key, oldValue]]), true);
+  assert.equal(secure.operations.filter(([operation]) => operation === 'activate').length, 2,
+    'ordinary credential refresh still uses asynchronous storage');
+  assert.equal(await open().getItem(key), oldValue);
+});
+
+test('a failed replacement link keeps the original login through a restart', async () => {
+  const { secure, storage, open } = fixture();
+  await storage.setItem(key, oldValue);
+  const activate = secure.activateSignIn;
+  secure.activateSignIn = () => { throw new Error('keystore unavailable'); };
+  await assert.rejects(storage.updateIfCurrent(key, (raw) => raw === oldValue, [[key, newValue]], [],
+    () => assert.fail('A failed link must not be accepted.')), /keystore unavailable/);
+  assert.equal(await open().getItem(key), oldValue);
+  secure.activateSignIn = activate;
+  let accepted = false;
+  assert.equal(await storage.updateIfCurrent(key, (raw) => raw === oldValue, [[key, newValue]], [],
+    () => { accepted = true; }), true);
+  assert.equal(accepted, true);
+  assert.equal(await open().getItem(key), newValue);
 });
 
 test('failure to activate a sign-in never opens it and a later login can still succeed', async () => {
@@ -426,13 +450,12 @@ test('failure to activate a sign-in never opens it and a later login can still s
   assert.equal(await open().getItem(key), newValue);
 });
 
-test('a lost final pointer acknowledgment still reports an already committed credential', async () => {
+test('a lost final pointer acknowledgment still reports an already committed refresh', async () => {
   const { secure, storage, open } = fixture();
   await storage.setItem(key, oldValue);
   const entered = deferred();
   const resume = deferred();
   let current = true;
-  let commits = 0;
   secure.after = async (action, name) => {
     if (action !== 'set' || name !== key) return;
     entered.resolve();
@@ -440,12 +463,11 @@ test('a lost final pointer acknowledgment still reports an already committed cre
     throw new Error('lost final acknowledgment');
   };
   const result = storage.updateIfCurrent(key, (raw) => current && raw === oldValue,
-    [[key, newValue]], [], () => commits++);
+    [[key, newValue]]);
   await entered.promise;
   current = false;
   resume.resolve();
   assert.equal(await result, true);
-  assert.equal(commits, 1);
   assert.equal(await open().getItem(key), newValue);
 });
 
@@ -455,8 +477,7 @@ test('a rejected pointer write that never landed cannot publish a credential', a
   secure.before = async (action, name) => {
     if (action === 'set' && name === key) throw new Error('keystore locked');
   };
-  await assert.rejects(storage.updateIfCurrent(key, (raw) => raw === oldValue, [[key, newValue]],
-    [], () => assert.fail('A rejected pointer must not publish.')), /keystore locked/);
+  await assert.rejects(storage.updateIfCurrent(key, (raw) => raw === oldValue, [[key, newValue]]), /keystore locked/);
   assert.equal(await open().getItem(key), oldValue);
 });
 

@@ -51,7 +51,7 @@ export function createNativeExitWarning(store: SessionStorage, sessionKey: strin
 const MAX_CHUNKS = 64;
 const REMOVED = 'session-v2:removed';
 type Bank = 'a' | 'b';
-type ConditionalCommit = { previousPointer: string | null; newSignIn?: boolean; onCommit?: () => void };
+type ConditionalCommit = { previousPointer: string | null; acceptSignIn?: boolean; onCommit?: () => void };
 type SecureSessionStorage = SessionStorage & {
   // Only the final short manifest can be published synchronously. All token
   // chunks, staging, migration and cleanup use the asynchronous API.
@@ -223,7 +223,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     }
     const published = `session-v2:${bank}:${chunks.length}`;
     const publish = async () => {
-      if (conditional?.newSignIn) {
+      if (conditional?.acceptSignIn) {
         // Back can abandon a login during any await. Once the active pointer
         // exists a restart can restore it, even if JS never resumes to remove
         // it. Accept and publish the sign-in in one turn after the last check.
@@ -491,7 +491,9 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
           if (name === key && value !== null) {
             if (!await commit(key, value, previous, canPublish, {
               previousPointer,
-              newSignIn: raw === null && !!onCommit,
+              // A sign-in link may replace an existing session. Another
+              // link can supersede it during any asynchronous pointer write.
+              acceptSignIn: !!onCommit,
               onCommit: () => {
                 if (removalFences.get(key) === fence) removalFences.delete(key);
                 onCommit?.();
