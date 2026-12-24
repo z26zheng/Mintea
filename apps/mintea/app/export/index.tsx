@@ -269,7 +269,7 @@ function Export() {
                 return (
                   <Pressable key={option} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: busy }} aria-checked={selected} disabled={busy}
                     onPress={() => { setDataSet(option); resetPreview(); }}
-                    className={`min-w-0 flex-1 flex-row items-center gap-3 rounded-2xl border p-4 ${focus} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900'}`}>
+                    className={`min-w-0 flex-row items-center gap-3 rounded-2xl border p-4 sm:flex-1 ${focus} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900'}`}>
                     <IconBadge name={option === 'transactions' ? 'swap-horizontal-outline' : 'wallet-outline'} size={38} />
                     <View className="min-w-0 flex-1">
                       <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">{option === 'transactions' ? 'Transactions' : 'Accounts'}</Text>
@@ -281,7 +281,7 @@ function Export() {
             </View>
 
             <View className="gap-4 lg:flex-row lg:items-start">
-              <Card className="min-w-0 flex-1 gap-4 p-5">
+              <Card className="min-w-0 gap-4 p-5 lg:flex-1">
                 <View className="gap-2">
                   <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Accounts</Text>
                   <Text className={`${muted} web:[overflow-wrap:anywhere]`}>{accountScope ?? (accountId ? 'Selected account unavailable' : 'All accessible accounts')}</Text>
@@ -328,7 +328,7 @@ function Export() {
                 {prepare.isPending && loaded > 0 ? <Text accessibilityLiveRegion="polite" className={muted}>Read {loaded.toLocaleString()} rows…</Text> : null}
               </Card>
 
-              <Card className="min-w-0 flex-1 gap-3 p-5">
+              <Card className="min-w-0 gap-3 p-5 lg:flex-1">
                 <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">CSV contents</Text>
                 {dataSet === 'transactions' ? (
                   <Text className={muted}>Includes accessible posted and pending transactions, hidden rows, and split allocations. Use Ledger amount with Currency to total the file without counting splits twice.</Text>

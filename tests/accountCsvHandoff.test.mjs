@@ -120,7 +120,7 @@ function exportScreen(platform) {
   }
   const button = (label) => render()('Button', (node) => node.props.label === label);
   async function press(label) { button(label).onPress(); await pending; }
-  return { copies, previewReads, accountAccessReads, press, button, transactionRead: () => transactionRead,
+  return { copies, previewReads, accountAccessReads, press, button, render, transactionRead: () => transactionRead,
     error: () => render()('ErrorNotice')?.message,
     exportAccounts: () => render()('Pressable', (node) => node.key === 'accounts').onPress(),
     choose: (account) => render()('AccountPicker').onSelect(account),
@@ -130,6 +130,23 @@ function exportScreen(platform) {
     waitForShare: (promise) => { shareSheet = promise; },
   };
 }
+
+test('stacked export controls keep their own height until each group actually becomes a row', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const find = exportScreen(platform).render();
+    const records = find('View', ({ props }) => props.accessibilityLabel === 'Records to export');
+    const panels = find('View', ({ props }) => props.className?.split(' ').includes('lg:flex-row'));
+    for (const [group, breakpoint] of [[records, 'sm'], [panels, 'lg']]) {
+      assert.ok(group.className.split(' ').includes(breakpoint + ':flex-row'));
+      assert.equal(group.children.length, 2);
+      for (const child of group.children) {
+        const layout = child.props.className.split(' ');
+        assert.equal(layout.includes('flex-1'), false, 'stacked controls must not overlap on phones');
+        assert.ok(layout.includes(breakpoint + ':flex-1'), 'wide columns still share available width');
+      }
+    }
+  }
+});
 
 test('app-wide and per-account CSV reject corrected balances, names, limits and institution labels until refreshed', async () => {
   for (const [platform, selected, save] of [['web', undefined, 'Download CSV'], ['ios', first.id, 'Save or share CSV']]) {
