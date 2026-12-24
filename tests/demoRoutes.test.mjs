@@ -2781,7 +2781,7 @@ test('web overview describes the scheduled sample bills and acknowledges when al
   assert.match(screen.render(), /Upcoming bills.*All sample bills are marked paid/);
 });
 
-test('signed-in navigation keeps its labels at large text sizes and the brand opens Overview', () => {
+test('signed-in navigation keeps Overview reachable at large text sizes', () => {
   let width = 320;
   let fontScale = 1;
   const { AppNavigation } = loadRoute('components/AppNavigation.tsx', {
@@ -2798,25 +2798,30 @@ test('signed-in navigation keeps its labels at large text sizes and the brand op
     '../lib/appDestinations': appDestinations,
     '../lib/choiceKeyboard': choiceKeyboard,
     '../lib/routeModal': { useRememberRouteModal: () => empty },
-    '../lib/auth': { useAuth: () => ({}) },
+    '../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } } }) },
     '../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: width < 768 }) },
     '../lib/theme': theme,
     './BrandMark': { MinteaLockup: () => 'Mintea', MinteaMark: () => 'Mintea' },
     './navigation/usePageIntent': { usePageIntent: () => () => ({}) },
     './navigation/WorkspaceSearch': { WorkspaceSearchButton: empty },
   });
-  for ([width, fontScale] of [[320, 1], [390, 1.8], [900, 1.8], [1280, 1.8]]) {
+  for (const [layoutWidth, scale, showsBrand] of [
+    [320, 1, false], [390, 1.8, false], [900, 1, true], [900, 1.8, false], [1280, 1.8, true],
+  ]) {
+    width = layoutWidth;
+    fontScale = scale;
     const markup = renderToStaticMarkup(createElement(AppNavigation, { current: 'dashboard' }));
     assert.match(markup, /data-lines="2">Accounts<\/span>/);
     assert.match(markup, /data-lines="2">(?:Activity|Transactions)<\/span>/);
     assert.match(markup, /data-lines="2">Budget<\/span>/);
+    assert.match(markup, /href="\/\(tabs\)\/dashboard"><span data-lines="2">(?:Home|Overview)<\/span>/);
+    assert.equal(/href="\/\(tabs\)\/dashboard">Mintea<\/a>/.test(markup), showsBrand);
+    assert.doesNotMatch(markup, /href="\/">Mintea/);
     if (width < 768) {
       assert.match(markup, /data-lines="2">More<\/span>/);
-      assert.match(markup, /href="\/\(tabs\)\/dashboard"><span data-lines="2">Home/);
     } else {
-      assert.match(markup, /href="\/\(tabs\)\/dashboard">Mintea<\/a>/);
-      assert.doesNotMatch(markup, /href="\/">Mintea/);
       assert.match(markup, /data-lines="2">Settings<\/span>/);
+      assert.match(markup, /<span>Profile<\/span>/);
     }
   }
 });
