@@ -172,10 +172,10 @@ const PROVIDERS = socialProviders(
 
 // All reads and writes that can authorize an exchange run in the auth queue.
 // Replacing an OAuth attempt also retires its verifier before any new flow.
-async function clearNativeOAuth(expected?: string) {
+async function clearNativeOAuth() {
   if (Platform.OS === 'web' || !authSessionKey) return;
   const raw = await sessionStorage.getItem(NATIVE_OAUTH_KEY);
-  if (!raw || (expected && readNativeOAuthAttempt(raw)?.id !== expected)) return;
+  if (!raw) return;
   await sessionStorage.removeItem(NATIVE_OAUTH_KEY);
   await sessionStorage.removeItem(NATIVE_VERIFIER_KEY);
 }
@@ -695,7 +695,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const nativeLinkSession = useRef(0);
   const callbackEpoch = useRef(0);
   const androidAuthReturn = useRef<ReturnType<typeof watchAndroidAuthReturn> | null>(null);
-  const canceledNativeOAuth = useRef<string | null>(null);
+  const canceledNativeOAuth = useRef(new Map<string, number>());
   const nativeOAuthLaunch = useRef<{ id: string; accepted: boolean; callback?: Promise<void> } | null>(null);
   const receiveSession = useRef<((event: AuthChangeEvent, session: Session | null) => void) | null>(null);
   const webReturn = useRef<ReturnType<typeof takeInitialWebAuthReturn>>(null);
@@ -910,7 +910,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const callback = readNativeOAuthReturn(url);
       if (!callback || !PROVIDERS.length || !authSessionKey) return;
       return nativeReturns.run(callback.attempt, async (signal) => {
-        const canceled = () => signal.aborted || canceledNativeOAuth.current === callback.attempt ||
+        const canceled = () => signal.aborted || canceledNativeOAuth.current.has(callback.attempt) ||
           expectedCallback !== callbackEpoch.current ||
           (nativeOAuthLaunch.current !== null && nativeOAuthLaunch.current.id !== callback.attempt);
         if (canceled() || boundary.snapshot().session) return;
@@ -1810,9 +1810,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // Use the reviewed bearer directly. The SDK's regular sign-out may read
       // a different login from shared storage and swallow authorization errors.
       const failed = () => new AuthActionError('Couldn’t confirm that other devices signed out. Try again.');
-      const { error } = await client.auth.admin.signOut(session.access_token, 'others').catch(() => { throw failed(); });
-      if (error) {
-        if (error.code === 'insufficient_aal' && isCurrent()) recheckMfa();
+      // A lost reply is inconclusive. Stop waiting without ending this login
+      // or reporting success, even if the original request later completes.
+      const response = await waitForPrivateAuth(() => client.auth.admin.signOut(session.access_token, 'others'))
+        .catch(() => { throw failed(); });
+      if (!response || response.error) {
+        if (response?.error?.code === 'insufficient_aal' && isCurrent()) recheckMfa();
         throw failed();
       }
       const latest = await sessionStorage.getItem(authSessionKey);
@@ -2065,70 +2068,106 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const launch = { id, accepted: false };
       nativeOAuthLaunch.current = launch;
       const androidReturn = Platform.OS === 'android' ? watchAndroidAuthReturn(id, Linking.getLinkingURL) : null;
-      const isCurrent = () => !signal?.aborted && expectedCallback === callbackEpoch.current && nativeOAuthLaunch.current === launch;
+      const inScope = () => !signal?.aborted && expectedCallback === callbackEpoch.current && nativeOAuthLaunch.current === launch;
+      const canLaunch = () => {
+        const current = boundary.snapshot();
+        return inScope() && current.scope === dataScope && !current.session;
+      };
+      const token = normalizeInviteToken(invite);
+      const pending = authTask.peekForExternalFlow();
+      const expiresAt = Date.now() + NATIVE_OAUTH_TTL_MS;
+      const attempt = JSON.stringify({
+        id, provider, switching, expiresAt, invite: token,
+        destination: !token && typeof pending === 'string' ? pending : null,
+      } satisfies NativeOAuthAttempt);
+      let ownedStorage: AuthStorageEntry[] | undefined;
       let cleanup: Promise<void> | undefined;
-      const clearAttempt = () => cleanup ??= runAuthCommand(() => clearNativeOAuth(id)).catch(() => {});
+      let stopBrowserWait: (() => void) | undefined;
+      const clearAttempt = () => {
+        const owned = ownedStorage;
+        if (!owned) return;
+        return cleanup ??= runAuthCommand(async () => {
+          if (await sessionStorage.updateIfCurrent(authSessionKey, () => true,
+            [[NATIVE_OAUTH_KEY, null], [NATIVE_VERIFIER_KEY, null]], owned)) return;
+          // Retire the old attempt if its marker remains but a new flow owns the verifier.
+          await sessionStorage.updateIfCurrent(authSessionKey, () => true, [[NATIVE_OAUTH_KEY, null]], [[NATIVE_OAUTH_KEY, attempt]]);
+        }).catch(() => {});
+      };
       const cancelAttempt = () => {
-        canceledNativeOAuth.current = id;
+        const time = Date.now();
+        for (const [prior, until] of canceledNativeOAuth.current) {
+          if (until <= time) canceledNativeOAuth.current.delete(prior);
+        }
+        canceledNativeOAuth.current.set(id, expiresAt);
         androidReturn?.cancel();
         nativeReturns.cancel(id);
       };
       const leave = () => {
-        // Publishing the session can suspend the route while the callback
-        // still has a valid invitation or destination to finish restoring.
+        // A committed sign-in may unmount the form before its continuation settles.
         if (launch.accepted) return;
         cancelAttempt();
+        if (stopBrowserWait && nativeOAuthLaunch.current === launch && Platform.OS === 'ios') {
+          try { WebBrowser.dismissAuthSession(); } catch { /* The system browser may already have closed. */ }
+        }
+        stopBrowserWait?.();
         void clearAttempt();
       };
       signal?.addEventListener('abort', leave, { once: true });
       try {
-        const authorizeUrl = await runAuthCommand(async () => {
-          if (!authSessionKey || boundary.snapshot().session || !isCurrent()) {
-            throw new AuthActionError('Your session changed. Try again.');
-          }
-          nativeReturns.cancel();
-          await clearNativeOAuth();
-          const token = normalizeInviteToken(invite);
-          const pending = authTask.peekForExternalFlow();
-          const attempt = { id, provider, switching, expiresAt: Date.now() + NATIVE_OAUTH_TTL_MS, invite: token,
-            destination: !token && typeof pending === 'string' ? pending : null } satisfies NativeOAuthAttempt;
-          await sessionStorage.setItem(NATIVE_OAUTH_KEY, JSON.stringify(attempt));
-
-          const redirectTo = `${NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${id}`;
-          const { data, error } = await client.auth.signInWithOAuth({ provider, options: {
+        if (!authSessionKey || !canLaunch()) throw new AuthActionError('Your session changed. Try again.');
+        const redirectTo = `${NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${id}`;
+        const expected = await Promise.all([NATIVE_OAUTH_KEY, NATIVE_VERIFIER_KEY]
+          .map(async (key): Promise<AuthStorageEntry> => [key, await sessionStorage.getItem(key)]));
+        if (!canLaunch()) return;
+        // Generating the verifier can stall. Keep the SDK's writes private and
+        // leave the auth queue free until the exact launch can be published.
+        const prepared = await waitForPrivateAuth(() => withWebOAuthClient(null, async (auth, readVerifier) => {
+          const { data, error } = await auth.signInWithOAuth({ provider, options: {
             redirectTo,
             skipBrowserRedirect: true,
             ...(queryParams && { queryParams }),
           } });
           if (error) throw friendlyAuthError(error, failed);
-          const url = new URL(data.url);
-          const backend = new URL(process.env.EXPO_PUBLIC_SUPABASE_URL ?? '');
-          if (url.protocol !== 'https:' || url.origin !== backend.origin || url.pathname !== '/auth/v1/authorize' ||
-              url.username || url.password || url.searchParams.get('redirect_to') !== redirectTo ||
-              url.searchParams.get('provider') !== provider || url.searchParams.get('code_challenge_method') !== 's256' ||
-              !/^[a-zA-Z0-9_-]{43}$/.test(url.searchParams.get('code_challenge') ?? '')) {
-            throw new AuthActionError(failed);
-          }
-          return url.href;
+          return { url: data.url, verifier: readVerifier() };
+        }, undefined, signal), signal);
+        if (!inScope()) return;
+        if (!prepared?.url || !prepared.verifier) throw new AuthActionError(failed);
+        const url = new URL(prepared.url);
+        const backend = new URL(process.env.EXPO_PUBLIC_SUPABASE_URL ?? '');
+        if (url.protocol !== 'https:' || url.origin !== backend.origin || url.pathname !== '/auth/v1/authorize' ||
+            url.username || url.password || url.searchParams.get('redirect_to') !== redirectTo ||
+            url.searchParams.get('provider') !== provider || url.searchParams.get('code_challenge_method') !== 's256' ||
+            !/^[a-zA-Z0-9_-]{43}$/.test(url.searchParams.get('code_challenge') ?? '')) {
+          throw new AuthActionError(failed);
+        }
+        const saved: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, prepared.verifier], [NATIVE_OAUTH_KEY, attempt]];
+        const published = await runAuthCommand(async () => {
+          if (!canLaunch()) return false;
+          nativeReturns.cancel();
+          ownedStorage = saved;
+          return sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null && canLaunch(), saved, expected);
         });
-        if (!isCurrent()) return;
+        if (!inScope()) return;
+        if (!published || !canLaunch()) throw new AuthActionError('Your session changed. Try again.');
         if (androidReturn) androidAuthReturn.current = androidReturn;
 
-        // Release the auth queue while the system browser is open. Its URL
-        // event needs that same queue to complete the PKCE exchange.
-        const result = await WebBrowser.openAuthSessionAsync(authorizeUrl, NATIVE_OAUTH_CALLBACK, {
+        // A dismissed form can exit before the system browser settles. Its
+        // abandoned result must never feed the live callback exchange.
+        const stopped = new Promise<null>((resolve) => { stopBrowserWait = () => resolve(null); });
+        const result = await Promise.race([WebBrowser.openAuthSessionAsync(url.href, NATIVE_OAUTH_CALLBACK, {
           preferEphemeralSession: switching,
-        });
-        if (!isCurrent()) return;
+        }), stopped]);
+        stopBrowserWait = undefined;
+        if (!result || !inScope()) return;
         const matchingUrl = result.type === 'success' && readNativeOAuthReturn(result.url)?.attempt === id ? result.url : null;
         if (matchingUrl) {
           await receiveNativeLink(matchingUrl);
         } else if (androidReturn && (result.type === 'dismiss' || result.type === 'success')) {
           // Expo's Android prefix check can report an older attempt as a
           // success. Keep waiting for this attempt's URL as on Activity resume.
-          const url = await androidReturn.afterDismiss();
-          if (!isCurrent()) return;
-          if (url) await receiveNativeLink(url);
+          const callback = await androidReturn.afterDismiss();
+          if (!inScope()) return;
+          if (callback) await receiveNativeLink(callback);
           else if (!boundary.snapshot().session) {
             throw new AuthActionError('Google sign-in didn’t finish. Try again and wait for Mintea to reopen.');
           }
@@ -2138,7 +2177,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           throw new AuthActionError(failed);
         }
       } catch (error) {
-        if (!isCurrent()) return;
+        if (!inScope()) return;
         cancelAttempt();
         throw error instanceof AuthActionError ? error : new AuthActionError(failed);
       } finally {

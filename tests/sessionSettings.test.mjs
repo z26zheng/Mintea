@@ -390,6 +390,7 @@ test('signing out other devices takes an explicit confirmation and explains the 
   ui.screen.otherSessionsWait = deferred.promise;
   const review = () => ui.render({ access: true, topic: 'other-sessions' });
   assert.match(review(), /taylor@example\.test.*tabs that share it stay active.*current access expires/);
+  assert.equal(ui.buttons.has('Sign out here too'), false);
   assert.deepEqual(ui.events, []);
   assert.equal(ui.buttons.get('Confirm sign-out').accessibilityLabel, 'Confirm sign-out on other devices');
   ui.press('Cancel');
@@ -407,6 +408,7 @@ test('signing out other devices takes an explicit confirmation and explains the 
   deferred.resolve();
   await ui.settled();
   assert.match(review(), /Couldn’t confirm that other devices signed out/);
+  assert.equal(ui.buttons.has('Sign out here too'), false);
   assert.doesNotMatch(review(), /Private provider response/);
   ui.buttons.get('Confirm sign-out').ref({});
   assert.equal(ui.screen.resultFocus, 'result');
@@ -428,6 +430,30 @@ test('signing out other devices takes an explicit confirmation and explains the 
   assert.doesNotMatch(review(), /Other devices will need to sign in again/);
   assert.equal(ui.buttons.has('Confirm sign-out'), true);
   assert.deepEqual(ui.events, ['other sessions', 'other sessions']);
+});
+
+test('after signing out other devices, this sign-in has its own draft-aware review and Cancel', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const ui = setup(platform);
+    const review = () => ui.render({ access: true, topic: 'other-sessions' });
+    review();
+    ui.press('Confirm sign-out');
+    await ui.settled();
+    assert.match(review(), /still signed in here/);
+    ui.press('Sign out here too');
+    assert.equal(ui.screen.topic, 'session');
+    assert.deepEqual(ui.events, ['other sessions']);
+    ui.remount();
+    const local = () => ui.render({ access: true, topic: 'session', hasDrafts: true });
+    local();
+    ui.press('Sign out');
+    assert.match(local(), /unsaved/i);
+    ui.press('Cancel');
+    local();
+    assert.ok(ui.buttons.has('Switch account'));
+    assert.deepEqual(ui.events, ['other sessions']);
+    assert.equal(ui.authTask.isUser('reader'), true);
+  }
 });
 
 test('a late other-device sign-out result cannot take focus on a different screen', async () => {

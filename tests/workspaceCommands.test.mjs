@@ -50,6 +50,24 @@ test('everyday sign-out and switching phrases open the session settings', () => 
   assert.equal(searchWorkspaceCommands('download my transactions')[0]?.id, 'export');
 });
 
+test('tab and device sign-out phrases identify which session will be reviewed', () => {
+  for (const native of [false, true]) {
+    for (const phrase of ['sign out all tabs', 'log out of ALL tabs', 'logout all browser tabs',
+      'How do I log out of all tabs in this browser?']) {
+      const [command] = searchWorkspaceCommands(phrase, native);
+      assert.deepEqual(command?.href, { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } }, phrase);
+      assert.match(command.detail, /Review sign-out for this app or browser.*Tabs sharing the browser sign-in sign out together/);
+    }
+    for (const phrase of ['sign out on another device', 'log out of another device', 'logout all devices',
+      'How do I sign out on all devices?', 'logout everywhere']) {
+      const [command] = searchWorkspaceCommands(phrase, native);
+      assert.deepEqual(command?.href, { pathname: '/(tabs)/settings', params: { section: 'access', task: 'other-sessions' } }, phrase);
+      assert.equal(command.label, 'Sign out other devices');
+      assert.match(command.detail, /Review sign-out for other devices.*This sign-in and any tabs sharing it stay active/);
+    }
+  }
+});
+
 test('first-time questions and support searches open the help guide', () => {
   for (const query of ['help', 'contact support', 'getting started', 'report a problem', 'how do I report an issue?']) {
     assert.equal(searchWorkspaceCommands(query)[0]?.href, '/help', query);

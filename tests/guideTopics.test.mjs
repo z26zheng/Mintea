@@ -29,6 +29,41 @@ test('help finds common tasks, including privacy questions, using only published
   assert.equal(guideResults('privacy', '  '), guides.privacy);
 });
 
+test('Settings and Help distinguish one browser’s tabs from sign-out on other devices', () => {
+  for (const [topic, queries] of [
+    ['session', [
+      'log out of all tabs', 'How do I log out of all tabs in this browser?', 'log off all tabs', 'logout all browser tabs',
+      'switch user', 'switch to another account', 'sign in as a different user', 'sign in with another account', 'sign out here too',
+      'log out of every tab', 'log out only this browser', 'switch user without signing out', 'switch to a different account',
+    ]],
+    ['other-sessions', [
+      'sign out on another device', 'log out of another device', 'log out on another phone',
+      'logout everywhere', 'sign out everywhere', 'log out all devices', 'How do I sign out on all devices?',
+      'log out of all my devices', 'log out of all tabs on another device', 'sign out of every device',
+      'sign out on another computer', 'log out all sessions', 'sign out everywhere except here', 'log out from another device',
+      'logout everywhere except this device',
+    ]],
+  ]) {
+    for (const query of queries) {
+      assert.equal(guideResults('help', query)[0]?.id, topic, query);
+      for (const native of [false, true]) {
+        const result = searchSettings(query, native)[0];
+        assert.equal(result?.topic, topic, query);
+        assert.equal(result.section, 'access', query);
+      }
+    }
+  }
+});
+
+test('Help explains how to end both the other sessions and the current sign-in', () => {
+  const result = guideResults('help', 'logout everywhere')[0];
+  const help = result.paragraphs.join(' ');
+  assert.match(help, /Settings → Access → Sign out other devices.*Confirm sign-out.*tabs sharing this login stay signed in/);
+  assert.match(help, /Sign out here too after Mintea confirms the other-device sign-out.*opens the usual sign-out review for this device.*Check your email and confirm/);
+  assert.match(help, /Other sessions cannot renew.*current access expires/);
+  assert.equal(result.command, 'other-sessions');
+});
+
 test('everyday help follows current search, account and recovery controls', () => {
   const help = (query, id) => {
     const result = guideResults('help', query)[0];

@@ -3,7 +3,8 @@ import { Text, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountBalanceHistoryKey, canConfirmManualAccountBalance, cardUsageBalancesKey, confirmManualAccountBalance, currentManualBalanceQuery, formatExactMoney,
-  formatFullDate, historicalCurrencyBalancesKey, manualAccountAmountInput, manualAccountContribution, profileQuery, saveManualAccount, syncedSavingsGoalsKey,
+  formatFullDate, historicalCurrencyBalancesKey, manualAccountAmountInput, manualAccountContribution, profileQuery, readCurrentManualBalance,
+  saveManualAccount, syncedSavingsGoalsKey, tryToIsoDateInTimeZone,
   type AccountRow, type MinteaClient,
 } from '@mintea/core';
 import { useReportingDate } from '../../lib/useReportingDate';
@@ -162,25 +163,27 @@ export function ConfirmManualBalance({ account, client, viewerId, reader, disabl
     onBusy(true);
     try {
       const result = await withRequestDeadline(async (signal): Promise<BalanceCheck> => {
-        const [latestProfile, accounts, observation] = await Promise.all([
-          profile.refetch(), refreshAccount(), recorded.refetch(),
+        const { reviewed, date, changedCents: change, snapshot: before } = attempted;
+        // The account refresh can update the revision and unmount today's
+        // history query. This check belongs to the original save, so bind its
+        // observation to the check's lifetime and the reviewed reporting day.
+        const [latestProfile, accounts, current] = await Promise.all([
+          profile.refetch(), refreshAccount(), readCurrentManualBalance(client, reviewed, date, signal),
         ]);
         if (signal.aborted || latestProfile.isError || latestProfile.isPaused || latestProfile.isPlaceholderData ||
             accounts.isError || accounts.isPaused || accounts.isPlaceholderData ||
-            observation.isError || observation.isPaused || observation.isPlaceholderData ||
-            observation.data === undefined || !accounts.data || !latestProfile.data) {
+            current === undefined || !accounts.data || !latestProfile.data) {
           throw new Error('Could not check the saved balance.');
         }
-        const { reviewed, date, changedCents: change, snapshot: before } = attempted;
         const latest = accounts.data.find(({ id }) => id === reviewed.id);
         if (!latest || !canConfirmManualAccountBalance(latest, viewerId) || latest.currency !== reviewed.currency ||
             latest.type !== reviewed.type || latest.is_asset !== reviewed.is_asset ||
             latestProfile.data.id !== viewerId || latestProfile.data.household_id !== reviewed.household_id ||
-            latest.household_id !== reviewed.household_id || latestProfile.data.timezone !== attempted.timezone || date !== today) {
+            latest.household_id !== reviewed.household_id || latestProfile.data.timezone !== attempted.timezone ||
+            date !== today || tryToIsoDateInTimeZone(new Date(), attempted.timezone) !== date) {
           return { attempt: attempted, status: 'changed' };
         }
         const expected = change === undefined ? reviewed.current_balance_cents : manualAccountContribution(change, reviewed.is_asset);
-        const current = observation.data;
         if (latest.current_balance_cents === expected && current?.balanceCents === expected && current.currency === reviewed.currency) {
           return { attempt: attempted, status: 'saved', result: change === undefined
             ? { kind: 'confirmed', date } : { kind: 'updated', cents: expected, currency: reviewed.currency } };

@@ -55,10 +55,13 @@ export function OtherSessionsSettings({ topic, onTopic, targetRef, disabled }: S
         {(close) => (
           <>
             {session ? <Text selectable={Boolean(email)} className={body}>{email || 'Current Mintea account'}</Text> : null}
-            <Text className={body}>This sign-in and any tabs that share it stay active. Other devices may still open Mintea until their current access expires.</Text>
+            <Text className={body} accessibilityLiveRegion="polite" aria-live="polite">
+              {complete
+                ? 'Other devices will need to sign in again when their access expires. You’re still signed in here.'
+                : 'This sign-in and any tabs that share it stay active. Other devices may still open Mintea until their current access expires.'}
+            </Text>
             {error ? <ErrorNotice message={error instanceof AuthActionError ? error.message
               : 'Couldn’t confirm that other devices signed out. Try again.'} /> : null}
-            {complete ? <Text className={body} accessibilityLiveRegion="polite" aria-live="polite">Other devices will need to sign in again.</Text> : null}
             <View className="flex-row flex-wrap justify-end gap-2">
               <Button ref={complete && focused ? focus.target('result') : undefined}
                 label={complete ? 'Done' : 'Cancel'} variant="ghost" disabled={exit.isPending} onPress={() => {
@@ -67,9 +70,17 @@ export function OtherSessionsSettings({ topic, onTopic, targetRef, disabled }: S
                 setReviewedScope(null);
                 close();
               }} />
-              {!complete ? <Button ref={error && focused ? focus.target('result') : undefined}
+              {complete ? (
+                <Button label="Sign out here too" accessibilityHint="Opens the sign-out and account switch options for this sign-in."
+                  disabled={unavailable} onPress={() => {
+                    if (unavailable || !focused || !expanded || submitting.current) return;
+                    exit.reset();
+                    setReviewedScope(null);
+                    onTopic('session');
+                  }} />
+              ) : <Button ref={error && focused ? focus.target('result') : undefined}
                 label="Confirm sign-out" accessibilityLabel="Confirm sign-out on other devices"
-                disabled={unavailable} loading={exit.isPending} onPress={confirm} /> : null}
+                disabled={unavailable} loading={exit.isPending} onPress={confirm} />}
             </View>
           </>
         )}
