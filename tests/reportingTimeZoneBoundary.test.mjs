@@ -186,6 +186,7 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
         reads.push({ queryKey, enabled });
         if (queryKey[0] === 'profile') return profile;
         if (queryKey[0] === 'accounts') return { ...accountList, refetch: () => Promise.resolve() };
+        if (queryKey[0] === 'pending-property-creation') return { data: null, isSuccess: true };
         return {
           data: queryKey[0] === 'holdings' && withHoldings ? [position] : [],
           isSuccess: true, refetch: () => Promise.resolve(),
@@ -193,7 +194,7 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
       },
       useQueryClient: () => ({}), useMutation: () => ({ mutate: (...args) => calls.push(['write', ...args]), reset: empty }),
     },
-    '../../lib/auth': { useAuth: () => ({ session, client: {}, mfaStatus: 'ready' }) },
+    '../../lib/auth': { useAuth: () => ({ session, client: {}, mfaStatus: 'ready', queryViewer: session.user.id, sessionScope: session }) },
     '../../lib/useReportingDate': { useReportingDate: (zone) => tryToIsoDateInTimeZone(instant, zone) },
     '../../lib/useDismiss': { useDismiss: () => empty }, '../../components/useDraftExit': { useDraftExit: () => ({ confirmReset: (fn) => fn() }) },
     '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
@@ -203,6 +204,8 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
     '../../components/family/NewAccountAudience': { useNewAccountAudience: () => ({}) },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: empty }) }, '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/manualAccountEntry': { normalizeOpeningBalance: (value) => value },
+    '../../lib/sessionStorage': { sessionStorage: {} },
+    '../../lib/accountCreationRecovery': { createAccountRecoveryStore: () => ({}) },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': load('lib/useAccountDisambiguation.ts', {
       react: { useMemo: (read) => read() }, '@tanstack/react-query': { useQuery: () => ({}) },

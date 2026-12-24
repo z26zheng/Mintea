@@ -5,6 +5,8 @@ import type { IsoDate } from '../domain/dates';
 import type { PropertyType } from '../domain/property';
 import type { ValuePreview } from '../property';
 
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+
 export async function fetchProperties(client: MinteaClient): Promise<PropertyDetailsRow[]> {
   return unwrap(await client.from('property_details').select('*'));
 }
@@ -36,9 +38,9 @@ export type CreatePropertyInput = {
   monthly?: boolean;
 };
 
-export async function createProperty(client: MinteaClient, input: CreatePropertyInput) {
+export async function createProperty(client: MinteaClient, input: CreatePropertyInput, signal?: RequestSignal) {
   const estimate = input.estimate;
-  return unwrap(await client.rpc('create_property_account', {
+  const request = client.rpc('create_property_account', {
     p_household_id: input.householdId,
     p_request_id: input.requestId,
     ...(input.expectedReaders ? { p_expected_readers: input.expectedReaders } : {}),
@@ -60,7 +62,8 @@ export async function createProperty(client: MinteaClient, input: CreateProperty
       monthly: input.monthly ?? false,
       estimate: estimate ? { price_cents: estimate.priceCents, low_cents: estimate.lowCents, high_cents: estimate.highCents } : null,
     },
-  }).single());
+  });
+  return unwrap(await (signal ? request.abortSignal(signal) : request).single());
 }
 
 /** Saves the current value, manual provenance, and reporting-date snapshot together. */

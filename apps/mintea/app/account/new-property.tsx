@@ -1,9 +1,9 @@
 import { useReportingDate } from '../../lib/useReportingDate';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useIsFocused } from 'expo-router';
 import { Keyboard, Platform, ScrollView, Text, type TextInput, View } from 'react-native';
 import { Switch } from '../../components/Switch';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createProperty,
   isValidIsoDate,
@@ -32,13 +32,25 @@ import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { normalizeOpeningBalance } from '../../lib/manualAccountEntry';
 import { useAccountFormReceipt } from '../../lib/accountAccessBoundary';
 import { useDismiss } from '../../lib/useDismiss';
+import { sessionStorage } from '../../lib/sessionStorage';
+import { withRequestDeadline } from '../../lib/requestDeadline';
+import {
+  createAccountRecoveryStore, findAccountCreation, newAccountCreationAttempt, waitForAccountRecoveryStorage,
+  type AccountCreationAttempt, type AccountCreationScope,
+} from '../../lib/accountCreationRecovery';
 
 const SHARING: { value: AccountVisibility; label: string }[] = [
   { value: 'private', label: 'Private' }, { value: 'family', label: 'Share with household' },
 ];
+const propertyRecovery = createAccountRecoveryStore(sessionStorage, 'property');
+class RecoveryStorageUnavailable extends Error {}
+class EarlierPropertyPending extends Error {}
+type PropertyAttempt = { scope: AccountCreationScope; session: object; attempt: AccountCreationAttempt; withoutRecovery: boolean };
+type PropertySave = PropertyAttempt & { input: CreatePropertyInput };
+type PropertyCheck = { session: object; scopeKey: string; requestId: string; status: 'checking' | 'saved' | 'missing' | 'failed' };
 
 function NewProperty() {
-  const { client, session } = useAuth();
+  const { client, session, queryViewer, sessionScope } = useAuth();
   const focused = useIsFocused();
   const { completed, finish, take } = useAccountFormReceipt('new-property');
   const lookup = useRef<View>(null);
@@ -57,8 +69,31 @@ function NewProperty() {
   const queryClient = useQueryClient();
   const { isLarge } = useBreakpoint();
   const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
-  const household = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPaused && session?.user.id === profile.data.id
+  const household = profile.isSuccess && profile.isFetchedAfterMount && !profile.isPlaceholderData && !profile.isPaused &&
+    session?.user.id === profile.data.id && queryViewer === profile.data.id
     ? profile.data : undefined;
+  const scope = household ? { viewerId: household.id, householdId: household.household_id } : null;
+  const scopeKey = scope && `${scope.viewerId}.${scope.householdId}`;
+  const recoveryKey = ['pending-property-creation', scopeKey] as const;
+  const recovery = useQuery({
+    queryKey: recoveryKey,
+    queryFn: () => waitForAccountRecoveryStorage(propertyRecovery.read(scope!)),
+    enabled: Boolean(scope && focused), networkMode: 'always', retry: false, refetchOnMount: 'always', gcTime: 0,
+  });
+  const [check, setCheck] = useState<PropertyCheck | null>(null);
+  const [uncertain, setUncertain] = useState<PropertyAttempt | null>(null);
+  const [connectionError, setConnectionError] = useState('');
+  const [forgetting, setForgetting] = useState(false);
+  const checkRequest = useRef<AbortController | null>(null);
+  const liveScope = useRef<{ key: string; session: object } | null>(null);
+  useLayoutEffect(() => {
+    liveScope.current = focused && scopeKey ? { key: scopeKey, session: sessionScope } : null;
+    return () => {
+      liveScope.current = null;
+      checkRequest.current?.abort();
+      checkRequest.current = null;
+    };
+  }, [focused, scopeKey, sessionScope]);
   const householdDay = useReportingDate(household?.timezone ?? 'UTC');
   const today = household ? householdDay : '';
 
@@ -80,7 +115,6 @@ function NewProperty() {
   const [estimateError, setEstimateError] = useState<string | null>(null);
   const [gettingEstimate, setGettingEstimate] = useState(false);
   const [monthly, setMonthly] = useState(false);
-  const requestId = useRef<string | null>(null);
   const saving = useRef(false);
   const estimateRun = useRef(0);
 
@@ -102,25 +136,62 @@ function NewProperty() {
     && (visibility === 'private' || audience.expectedReaders !== undefined);
 
   const create = useMutation({
-    networkMode: 'always',
-    mutationFn: (input: CreatePropertyInput) => createProperty(client, input),
-    onSuccess: () => {
-      finish();
-      return queryClient.invalidateQueries();
+    networkMode: 'always', gcTime: 0,
+    mutationFn: async ({ input, scope, session, attempt, withoutRecovery }: PropertySave) => {
+      if (!withoutRecovery) {
+        let reserved;
+        try { reserved = await waitForAccountRecoveryStorage(propertyRecovery.reserve(scope, attempt)); }
+        catch { throw new RecoveryStorageUnavailable(); }
+        if (!reserved) throw new EarlierPropertyPending();
+      }
+      if (liveScope.current?.session !== session || liveScope.current?.key !== `${scope.viewerId}.${scope.householdId}`) {
+        throw new Error('The property form changed before saving. Check the earlier save before trying again.');
+      }
+      return withRequestDeadline((signal) => createProperty(client, input, signal), 'Could not confirm the property save.');
     },
-    onError: (error: Error & { code?: string }, input) => {
+    onSuccess: (_, { scope, session, attempt }) => {
+      if (liveScope.current?.session !== session || liveScope.current?.key !== `${scope.viewerId}.${scope.householdId}`) return;
+      void waitForAccountRecoveryStorage(propertyRecovery.forget(scope, attempt)).catch(() => {});
+      setUncertain(null);
+      finish();
+      return withRequestDeadline(() => queryClient.invalidateQueries(), 'Could not refresh Accounts.', 5_000).catch(() => {});
+    },
+    onError: (error: Error & { code?: string }, { input, ...attempt }) => {
+      if (error instanceof EarlierPropertyPending) {
+        setUncertain(null);
+        void recovery.refetch();
+        return;
+      }
+      if (error instanceof RecoveryStorageUnavailable) return;
+      // Preserve the exact key even if this session used the one-time storage fallback.
+      setUncertain(attempt);
+      setCheck(null);
       if (error.code === '40001' && input.visibility === 'family') void audience.refresh();
     },
     onSettled: () => { saving.current = false; },
   });
+  const currentAttempt = uncertain && uncertain.scope.viewerId === scope?.viewerId && uncertain.scope.householdId === scope.householdId &&
+    uncertain.session === sessionScope ? uncertain : null;
+  const pending = currentAttempt?.attempt ?? recovery.data;
+  const checked = pending && check && check.requestId === pending.requestId && check.session === sessionScope && check.scopeKey === scopeKey &&
+    (check.status !== 'checking' || checkRequest.current !== null) ? check.status : undefined;
+  const earlierAttempt = create.error instanceof EarlierPropertyPending;
+  const inactiveConflict = checked === 'missing' && create.error?.code === '23505' && create.variables?.attempt.requestId === pending?.requestId;
+  const recoveryUnavailable = recovery.isError || create.error instanceof RecoveryStorageUnavailable;
+  const waitingForRecovery = !pending && recovery.isPending && !recoveryUnavailable;
+  const requiresCheck = Boolean(pending && checked !== 'missing');
+  const saveBlocked = !scope || waitingForRecovery || requiresCheck || forgetting || inactiveConflict || (earlierAttempt && !pending);
   const busy = create.isPending || completed;
   const exit = useDraftExit({
     dirty: !completed && Boolean([name, ...Object.values(address), value, purchasePrice, purchaseDate, bedrooms, bathrooms, squareFootage]
       .some((input) => input.trim()) || propertyType || estimate || visibility !== 'private'),
     busy: create.isPending, dismiss,
     onEscape: showLookup ? closeLookup : undefined,
-    onSave: !today || showLookup || gettingEstimate ? undefined : submit,
-    message: 'Your unsaved property details and valuation will be cleared.',
+    onSave: !today || showLookup || gettingEstimate || saveBlocked || recoveryUnavailable ? undefined : submit,
+    pendingSave: pending && !completed && checked !== 'saved' ? { title: 'Close this property form?', leaveLabel: 'Close form' } : undefined,
+    message: pending && !completed && checked !== 'saved'
+      ? 'The property may already have been added. Reopen this form or check Accounts before entering it again.'
+      : 'Your unsaved property details and valuation will be cleared.',
   });
 
   useEffect(() => {
@@ -174,8 +245,64 @@ function NewProperty() {
     }
   }
 
-  function submit() {
-    if (saving.current || busy || gettingEstimate || !household || !today) return;
+  async function checkProperty() {
+    const reviewedScope = liveScope.current;
+    if (!scope || !pending || !reviewedScope || checkRequest.current || busy) return;
+    if (!onlineManager.isOnline()) {
+      setConnectionError('Reconnect to check whether the property was added.');
+      return;
+    }
+    setConnectionError('');
+    const controller = new AbortController();
+    checkRequest.current = controller;
+    const current = () => liveScope.current === reviewedScope && checkRequest.current === controller;
+    const review = { session: sessionScope, scopeKey: reviewedScope.key, requestId: pending.requestId };
+    setCheck({ ...review, status: 'checking' });
+    try {
+      const account = await findAccountCreation(client, 'property', scope, pending, controller.signal);
+      if (current()) setCheck({ ...review, status: account ? 'saved' : 'missing' });
+    } catch {
+      if (current()) setCheck({ ...review, status: 'failed' });
+    } finally {
+      if (checkRequest.current === controller) checkRequest.current = null;
+    }
+  }
+
+  async function finishPropertyCheck(added: boolean) {
+    const reviewedScope = liveScope.current;
+    if (!scope || !pending || !reviewedScope || forgetting || (added ? checked !== 'saved' : !inactiveConflict)) return;
+    setForgetting(true);
+    try {
+      await waitForAccountRecoveryStorage(propertyRecovery.forget(scope, pending));
+      if (!added) {
+        const remaining = await waitForAccountRecoveryStorage(propertyRecovery.read(scope));
+        if (liveScope.current !== reviewedScope) return;
+        queryClient.setQueryData(recoveryKey, remaining);
+        setUncertain(null);
+        create.reset();
+        setConnectionError('');
+        setCheck(null);
+      }
+    } catch {
+      if (!added && liveScope.current === reviewedScope) setConnectionError('Could not clear the earlier property request. Try again or close this form.');
+    } finally {
+      setForgetting(false);
+      if (added && liveScope.current === reviewedScope) {
+        finish();
+        void queryClient.invalidateQueries();
+      }
+    }
+  }
+
+  async function reloadRecovery() {
+    if (!scope || busy || recovery.isFetching) return;
+    const latest = await recovery.refetch();
+    if (latest.isSuccess) create.reset();
+  }
+
+  function submit(withoutRecovery = false) {
+    if (saving.current || busy || gettingEstimate || !focused || !household || !today || saveBlocked || !scope ||
+        (withoutRecovery ? !recoveryUnavailable : recoveryUnavailable)) return;
     if (visibility === 'family' && !audience.expectedReaders) return;
     setAttempted(true);
     if (!purchasePriceValid || !purchaseDateValid || !measurementsValid) setShowOptional(true);
@@ -186,13 +313,22 @@ function NewProperty() {
       requestAnimationFrame(() => inputs.current[invalid]?.focus());
       return;
     }
+    if (!onlineManager.isOnline()) {
+      setConnectionError('Reconnect before adding this property.');
+      return;
+    }
+    setConnectionError('');
     saving.current = true;
     Keyboard.dismiss();
     setShowLookup(false);
-    requestId.current ??= globalThis.crypto?.randomUUID?.() ?? ('property-' + Date.now() + '-' + Math.random().toString(36).slice(2));
-    create.mutate({
+    const previous = create.variables?.scope;
+    const blocked = withoutRecovery && previous?.viewerId === scope.viewerId && previous.householdId === scope.householdId
+      ? create.variables?.attempt : undefined;
+    const attempt = newAccountCreationAttempt(pending?.requestId ?? blocked?.requestId ??
+      globalThis.crypto?.randomUUID?.() ?? ('property-' + Date.now() + '-' + Math.random().toString(36).slice(2)));
+    create.mutate({ scope, session: sessionScope, attempt, withoutRecovery, input: {
       householdId: household.household_id,
-      requestId: requestId.current,
+      requestId: attempt.requestId,
       name: name.trim(),
       addressLine: address.line.trim(),
       city: address.city.trim(),
@@ -209,7 +345,7 @@ function NewProperty() {
       ...(audience.expectedReaders ? { expectedReaders: audience.expectedReaders } : {}),
       estimate: useEstimate ? estimate : undefined,
       monthly: useEstimate && monthly,
-    });
+    } });
   }
 
   return (
@@ -222,6 +358,31 @@ function NewProperty() {
           : profile.isError || (profile.isFetchedAfterMount && !profile.isFetching)
             ? <ErrorNotice message="Could not verify the household calendar." onRetry={() => void profile.refetch()} />
             : <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">Checking household calendar…</Text> : null}
+        {connectionError ? <ErrorNotice message={connectionError} /> : null}
+        {scope && waitingForRecovery ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
+          Checking for an earlier property save…
+        </Text> : null}
+        {pending ? <Card className="items-start gap-2 p-4">
+          {checked === 'saved' ? (
+            <>
+              <Text accessibilityLiveRegion="polite" className="text-sm text-ink-700 dark:text-ink-200">A property from the earlier request was already added.</Text>
+              <Button label="Done" onPress={() => void finishPropertyCheck(true)} loading={forgetting} />
+            </>
+          ) : (
+            <>
+              <Text accessibilityLiveRegion="polite" className="text-sm text-ink-700 dark:text-ink-200">
+                {inactiveConflict ? 'The earlier request can’t be reused. No active property was found for it.'
+                  : checked === 'missing' ? 'No active property was found for this attempt. Saving uses the same request to avoid adding it twice.'
+                  : checked === 'failed' ? 'Could not check the earlier property save. Try checking again.'
+                    : 'Check whether the earlier property save reached Accounts.'}
+              </Text>
+              <Button label="Check property save" variant="secondary" disabled={busy || checked === 'checking'} loading={checked === 'checking'}
+                onPress={() => void checkProperty()} />
+              {inactiveConflict ? <Button label="Start a different property" variant="ghost" loading={forgetting}
+                disabled={busy} onPress={() => void finishPropertyCheck(false)} /> : null}
+            </>
+          )}
+        </Card> : null}
         <View className={isLarge ? 'flex-row items-start gap-4' : 'gap-4'}>
           <View className={isLarge ? 'min-w-0 flex-[1.2] gap-4' : 'gap-4'}>
             <Card className="gap-4 p-4">
@@ -331,9 +492,17 @@ function NewProperty() {
               ) : null}
             </Card>
 
-            {create.error ? <ErrorNotice message={create.error.message} /> : null}
+            {create.error && !recoveryUnavailable && !earlierAttempt && (!pending || checked === 'missing') ? <ErrorNotice message={create.error.message} /> : null}
+            {scope && (recoveryUnavailable || (earlierAttempt && !pending)) ? <View className="items-start gap-2">
+              <ErrorNotice message={earlierAttempt ? 'Check the earlier property save before adding another.'
+                : 'Property recovery storage is unavailable. Check Accounts before adding a property again if confirmation is interrupted.'} />
+              <Button label="Retry recovery storage" variant="secondary" disabled={busy || recovery.isFetching} onPress={() => void reloadRecovery()} />
+              {recoveryUnavailable && !earlierAttempt ? (
+                <Button label="Add property without recovery" variant="secondary" onPress={() => submit(true)} disabled={saveBlocked || busy || !today || gettingEstimate} />
+              ) : null}
+            </View> : null}
             {attempted && !canSave ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">Review the property details and value before saving.</Text> : null}
-            <Button label="Add property" onPress={submit} loading={busy} disabled={!today || gettingEstimate ||
+            <Button label="Add property" onPress={() => submit()} loading={busy} disabled={saveBlocked || recoveryUnavailable || !today || gettingEstimate ||
               (visibility === 'family' && !audience.expectedReaders)} />
           </View>
         </View>

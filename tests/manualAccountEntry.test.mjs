@@ -12,6 +12,8 @@ import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
+import * as accountCreationRecovery from '../apps/mintea/lib/accountCreationRecovery.ts';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import { verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
 
 const entryModule = new URL('../apps/mintea/lib/manualAccountEntry.ts', import.meta.url).href;
@@ -90,10 +92,30 @@ function load(file, modules, environment = {}) {
   return exports;
 }
 
-function accountEntry(platform, { transferSetup, recordActivity, activityReturn, invalidateQueries, verifyAfterReturn, destinationCurrency, width = 1280 } = {}) {
+function recoveryStorage() {
+  const records = new Map();
+  return {
+    records,
+    async getItem(key) { return records.get(key) ?? null; },
+    async updateIfCurrent(key, matches, updates) {
+      if (!matches(records.get(key) ?? null)) return false;
+      for (const [name, value] of updates) records.set(name, value);
+      return true;
+    },
+    async removeIfCurrent(key, matches) {
+      if (!matches(records.get(key) ?? null)) return false;
+      records.delete(key);
+      return true;
+    },
+  };
+}
+
+function accountEntry(platform, { transferSetup, recordActivity, activityReturn, invalidateQueries, verifyAfterReturn, destinationCurrency,
+  width = 1280, storage = recoveryStorage(), capture } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
+  const recovery = { data: null, isPending: false, isError: false };
   const accounts = { data: [], isSuccess: true, isFetching: false };
   const routes = [];
   const creations = [];
@@ -106,6 +128,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
   const writes = [];
   const attempts = [];
   const rpcWrites = [];
+  const writeSignals = [];
   const receiptReads = [];
   const retries = [];
   const options = [];
@@ -132,7 +155,9 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
   let draftExit;
   let mutation;
   let pending = false;
+  let error = null;
   let online = true;
+  let focused = true;
   let receipt = { data: null };
   let completed = false;
   let taken = false;
@@ -156,7 +181,10 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     const query = {
       select(columns) { read.columns = columns; return query; },
       eq(key, value) { read.filters.push([key, value]); return query; },
+      neq(key, value) { read.filters.push([key, 'neq', value]); return query; },
+      is(key, value) { read.filters.push([key, 'is', value]); return query; },
       filter(key, operator, value) { read.filters.push([key, operator, value]); return query; },
+      abortSignal(signal) { read.signal = signal; return query; },
       async maybeSingle() { return receipt; },
     };
     return query;
@@ -177,7 +205,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
       useWindowDimensions: () => ({ width, fontScale: 1 }),
     },
-    'expo-router': { Link: 'Link', useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup, recordActivity, activityReturn }) },
+    'expo-router': { Link: 'Link', useIsFocused: () => focused, useLocalSearchParams: () => ({ transferSetup, recordActivity, activityReturn }) },
     '../../lib/routeModal': {
       useReplaceRouteModal: () => (route) => routes.push(route),
       useRememberCreatedAccountFocus: () => (receipt) => creations.push(receipt),
@@ -185,26 +213,36 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
-      useQueryClient: () => ({ invalidateQueries: invalidateQueries ?? noop }),
+      useQueryClient: () => ({ invalidateQueries: invalidateQueries ?? noop, setQueryData: (_key, data) => { recovery.data = data; } }),
       useQuery: (query) => {
         const key = query.queryKey[0];
         options.push(query);
-        const result = key === 'profile' ? profile : key === 'accounts' ? accounts : defaultCurrency;
+        const result = key === 'profile' ? profile : key === 'accounts' ? accounts
+          : key === 'pending-manual-account-creation' ? recovery : defaultCurrency;
         return { ...result, async refetch() {
           retries.push(key);
           await followUp[key]?.();
+          if (result === recovery) {
+            try { Object.assign(recovery, { data: await query.queryFn(), isError: false, isPending: false }); }
+            catch { Object.assign(recovery, { isError: true, isPending: false }); }
+          }
           return { ...result };
         } };
       },
       useMutation: (callbacks) => {
         mutation = callbacks;
-        return { isPending: pending, mutate: (attempt) => { attempts.push(attempt); writes.push(attempt.input); pending = true; } };
+        return { isPending: pending, error, variables: attempts.at(-1), reset: () => { error = null; },
+          mutate: (attempt) => { attempts.push(attempt); writes.push(attempt.input); pending = true; error = null; } };
       },
     },
     '@mintea/core': { formatExactMoney, formatMoney, isManualAccountCurrency, manualAccountContribution, manualActivityAccounts, parseManualAccountAmount,
       accountsQuery: () => ({ queryKey: ['accounts'] }),
       profileQuery: () => ({ queryKey: ['profile'] }),
-      createManualAccount: async (_client, input) => { rpcWrites.push(input); return { id: 'created' }; } },
+      createManualAccount: async (_client, input, signal) => {
+        rpcWrites.push(input);
+        writeSignals.push(signal);
+        return capture ? capture(input, signal) : { id: 'created' };
+      } },
     '../../components/ManualCurrencyPicker': hosts,
     '../../components/SaveSummary': hosts,
     '../../lib/accountDisambiguation': accountDisambiguation,
@@ -222,8 +260,11 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     } }),
     },
     '../../lib/accountAccess': { verifiedOutcomeAccount },
+    '../../lib/accountCreationRecovery': accountCreationRecovery,
+    '../../lib/requestDeadline': { withRequestDeadline },
+    '../../lib/sessionStorage': { sessionStorage: storage },
     '../../lib/modalRouteFocus': modalRouteFocus,
-    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'viewer' } }, sessionScope }) },
+    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'viewer' } }, queryViewer: 'viewer', sessionScope }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/choiceKeyboard': {},
     '../../lib/formKeyboard': formKeyboard,
@@ -258,15 +299,27 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
   }
   return {
     access, accounts, routes, creations, defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads, transferConfirmations,
-    followUp, controls, doc, monitor,
+    followUp, controls, doc, monitor, writeSignals,
     get sessionScope() { return sessionScope; },
     paint() { for (const [id, callback] of [...frames]) { frames.delete(id); callback(); } },
     changeSession() { sessionScope = {}; },
+    blur() { focused = false; render(); },
+    unmount() { for (const effect of effectSlots.values()) effect.cleanup?.(); },
     disconnect() { online = false; },
     receipt(result) { receipt = result; },
+    async loadRecovery() {
+      render();
+      recovery.data = await options.find((option) => option.queryKey[0] === 'pending-manual-account-creation').queryFn();
+    },
     run() { return mutation.mutationFn(attempts.at(-1)); },
+    async settle() {
+      const attempt = attempts.at(-1);
+      try { await mutation.onSuccess(await mutation.mutationFn(attempt), attempt); }
+      catch (reason) { error = reason; mutation.onError(reason, attempt); }
+      finally { pending = false; mutation.onSettled(); }
+    },
     get dirty() { return draftExit.dirty; }, get dismissed() { return dismissed; },
-    reject(error) { mutation.onError(error, attempts.at(-1)); pending = false; mutation.onSettled(); },
+    reject(reason) { error = reason; mutation.onError(reason, attempts.at(-1)); pending = false; mutation.onSettled(); },
     complete() {
       const refresh = mutation.onSuccess({ id: 'created' }, attempts.at(-1));
       const finish = () => { pending = false; mutation.onSettled(); };
@@ -555,9 +608,9 @@ test('a stale Record activity action cannot cross a replacement session or an ac
   }
 });
 
-test('a transfer setup keeps the existing handoff even if activity is requested', () => {
+test('a transfer setup keeps the existing handoff even if activity is requested', async () => {
   const entry = accountEntry('ios', { transferSetup: 'from-transfer', recordActivity: '1' });
-  completeAccountSetup(entry);
+  await completeAccountSetup(entry);
   assert.equal(entry.render()('Record activity'), undefined);
   assert.deepEqual(entry.transferConfirmations, [['from-transfer', 'viewer', 'home', 'created']]);
   assert.equal(entry.dismissed, 1);
@@ -716,8 +769,8 @@ test('a direction-only draft stays dirty across currencies without becoming a bl
   assert.deepEqual(entry.writes, []);
 });
 
-test('an unconfirmed save checks and replays the exact account details without issuing a second request ID', async () => {
-  const entry = accountEntry('web', { transferSetup: 'from-transfer' });
+test('checking an unconfirmed save reads the exact account and an explicit Add reuses its request', async () => {
+  const entry = accountEntry('web');
   const form = entry.render();
   form('Account name').onChangeText('My cash');
   form('Balance held (USD)').onChangeText('1032.17');
@@ -730,51 +783,286 @@ test('an unconfirmed save checks and replays the exact account details without i
   assert.equal(first.visibility, 'family');
   assert.equal(first.balanceCents, -103217);
 
+  await entry.run();
   entry.reject(new Error('Connection lost'));
-  let retry = entry.render();
+  const retry = entry.render();
   assert.equal(retry('Account name').editable, false);
   assert.equal(retry('ManualCurrencyPicker').disabled, true);
   assert.equal(retry('Add account'), undefined);
   retry('Check account save').onPress();
-  assert.deepEqual(entry.writes[1], first);
-  entry.reject(Object.assign(new Error('Household currency changed'), { code: '22023' }));
-  assert.deepEqual(entry.retries, ['manual-account-currency']);
+  await flushReceiptReads();
+  const [{ signal, ...read }] = entry.receiptReads;
+  assert.equal(signal.aborted, false);
+  assert.deepEqual(read, { table: 'accounts', columns: 'id,name,type,subtype,is_asset,currency,current_balance_cents,visibility', filters: [
+    ['household_id', 'home'], ['owner_user_id', 'viewer'], ['is_manual', true], ['deleted_at', 'is', null],
+    ['merged_into_account_id', 'is', null], ['type', 'neq', 'real_estate'], ['manual_create_request_id', 'eq', first.requestId],
+  ] });
+  assert.deepEqual(entry.rpcWrites, [first]);
+  assert.deepEqual(entry.writes, [first]);
   entry.defaultCurrency.data = 'EUR';
-  retry = entry.render();
-  assert.equal(retry('Overdrawn balance (USD)').value, '1032.17');
-  retry('Check account save').onPress();
-  assert.deepEqual(await entry.run(), { id: 'created' });
-  assert.deepEqual(entry.receiptReads, [{ table: 'accounts', columns: 'id', filters: [
-    ['household_id', 'home'], ['owner_user_id', 'viewer'], ['manual_create_request_id', 'eq', first.requestId],
-  ] }]);
-  assert.deepEqual(entry.rpcWrites, [{ ...first, expectedDefaultCurrency: 'EUR' }]);
-  assert.deepEqual(entry.transferConfirmations, []);
-
-  entry.complete();
-  assert.deepEqual(entry.transferConfirmations, [['from-transfer', 'viewer', 'home', 'created']]);
-  const saved = entry.render();
-  assert.equal(entry.dirty, false);
-  assert.equal(entry.dismissed, 1);
-  assert.equal(saved('Add account').disabled, true);
-  saved('Add account').onPress();
-  assert.equal(entry.writes.length, 3);
+  const editable = entry.render();
+  assert.equal(editable('Overdrawn balance (USD)').value, '1032.17');
+  assert.equal(editable('Account name').editable, true);
+  editable('Add account').onPress();
+  await entry.run();
+  assert.deepEqual(entry.rpcWrites, [first, { ...first, expectedDefaultCurrency: 'EUR' }]);
 });
 
 test('a committed account is confirmed by its receipt even if setup currency can’t load', async () => {
-  const entry = accountEntry('android');
+  const entry = accountEntry('android', { transferSetup: 'from-transfer' });
   const form = entry.render();
   form('Account name').onChangeText('First savings');
   form('Balance held (USD)').onChangeText('0');
   entry.render()('Add account').onPress();
+  await entry.run();
   entry.reject(new Error('Connection lost'));
   entry.defaultCurrency.isError = true;
-  entry.receipt({ data: { id: 'already-added' } });
+  entry.receipt({ data: { ...createdAccount, id: 'already-added', name: 'First savings', currency: 'USD', subtype: null } });
   entry.render()('Check account save').onPress();
-  assert.deepEqual(await entry.run(), { id: 'already-added' });
-  assert.deepEqual(entry.rpcWrites, []);
-  entry.complete();
+  await flushReceiptReads();
+  assert.equal(entry.rpcWrites.length, 1);
+  assert.deepEqual(entry.transferConfirmations, [['from-transfer', 'viewer', 'home', 'already-added']]);
   entry.render();
   assert.equal(entry.dismissed, 1);
+});
+
+async function interruptAccountSave(storage) {
+  const entry = accountEntry('web', { storage });
+  const form = entry.render();
+  form('Account name').onChangeText('Original savings');
+  form('Balance held (USD)').onChangeText('12.34');
+  entry.render()('Add account').onPress();
+  await entry.run();
+  entry.reject(new Error('Connection lost'));
+  entry.unmount();
+  return entry.rpcWrites[0];
+}
+
+test('reopening an interrupted manual save requires a read and an explicit Add with the current form', async () => {
+  const storage = recoveryStorage();
+  const past = await interruptAccountSave(storage);
+  assert.deepEqual([...storage.records.keys()], ['mintea.manual-account-create.viewer.home']);
+  const marker = JSON.parse([...storage.records.values()][0]);
+  assert.deepEqual(Object.keys(marker).sort(), ['expiresAt', 'requestId']);
+  assert.equal(marker.requestId, past.requestId);
+
+  const entry = accountEntry('web', { storage });
+  await entry.loadRecovery();
+  const form = entry.render();
+  assert.equal(form('Account name').value, '');
+  assert.equal(form('Balance held (USD)').value, '');
+  assert.equal(form('Add account').disabled, true);
+  assert.deepEqual(entry.receiptReads, []);
+  form('Check account save').onPress();
+  await flushReceiptReads();
+  assert.deepEqual(entry.rpcWrites, []);
+  const editable = entry.render();
+  editable('Account name').onChangeText('New savings');
+  editable('Balance held (USD)').onChangeText('50');
+  entry.render()('Add account').onPress();
+  await entry.run();
+  assert.deepEqual(entry.rpcWrites, [{ ...past, name: 'New savings', balanceCents: 5000 }]);
+});
+
+test('a reopened transfer form confirms a stored receipt without starting a new save or handoff', async () => {
+  const storage = recoveryStorage();
+  await interruptAccountSave(storage);
+  const entry = accountEntry('web', { storage, transferSetup: 'new-transfer' });
+  await entry.loadRecovery();
+  entry.receipt({ data: { id: 'already-added' } });
+  entry.render()('Check account save').onPress();
+  await flushReceiptReads();
+  const saved = entry.render();
+  assert.ok(saved('An account from the earlier request was already added.'));
+  assert.deepEqual(entry.rpcWrites, []);
+  assert.deepEqual(entry.transferConfirmations, []);
+  saved('Done').onPress();
+  entry.render();
+  assert.equal(entry.dismissed, 1);
+  assert.equal(storage.records.size, 0);
+});
+
+test('an account check leaves the form after ten seconds even when the server ignores abort', async (t) => {
+  const storage = recoveryStorage();
+  await interruptAccountSave(storage);
+  const entry = accountEntry('web', { storage });
+  await entry.loadRecovery();
+  let reply;
+  entry.receipt(new Promise((resolve) => { reply = resolve; }));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  entry.render()('Check account save').onPress();
+  assert.equal(entry.render()('Check account save').loading, true);
+  t.mock.timers.tick(10_000);
+  await flushReceiptReads();
+  assert.equal(entry.receiptReads[0].signal.aborted, true);
+  assert.ok(entry.render()('Could not check the earlier account save. Try checking again.'));
+  assert.equal(entry.render()('ModalHeader').closeDisabled, false);
+  reply({ data: { id: 'too-late' } });
+  await flushReceiptReads();
+  assert.equal(entry.render()('Done'), undefined);
+  assert.deepEqual(entry.rpcWrites, []);
+});
+
+test('an account check ignores a receipt after the form loses focus', async () => {
+  const storage = recoveryStorage();
+  await interruptAccountSave(storage);
+  const entry = accountEntry('web', { storage, recordActivity: '1' });
+  await entry.loadRecovery();
+  let reply;
+  entry.receipt(new Promise((resolve) => { reply = resolve; }));
+  entry.render()('Check account save').onPress();
+  entry.blur();
+  reply({ data: { id: 'too-late' } });
+  await flushReceiptReads();
+  assert.equal(entry.receiptReads[0].signal.aborted, true);
+  assert.equal(entry.render()('Done'), undefined);
+  assert.deepEqual(entry.creations, []);
+  assert.deepEqual(entry.rpcWrites, []);
+  assert.equal(storage.records.size, 1);
+});
+
+test('a stalled account write releases Close and its late result cannot start a transfer', async (t) => {
+  const reply = Promise.withResolvers();
+  const storage = recoveryStorage();
+  const entry = accountEntry('web', { storage, transferSetup: 'transfer', capture: () => reply.promise });
+  const form = entry.render();
+  form('Account name').onChangeText('Checking');
+  form('Balance held (USD)').onChangeText('0');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  entry.render()('Add account').onPress();
+  const settling = entry.settle();
+  await flushReceiptReads();
+  assert.equal(entry.render()('ModalHeader').closeDisabled, true);
+  t.mock.timers.tick(15_000);
+  await settling;
+  assert.equal(entry.writeSignals[0].aborted, true);
+  assert.equal(entry.render()('ModalHeader').closeDisabled, false);
+  assert.ok(entry.render()('Check account save'));
+  assert.equal(storage.records.size, 1);
+
+  reply.resolve({ id: 'late-write' });
+  await flushReceiptReads();
+  assert.deepEqual(entry.transferConfirmations, []);
+  assert.equal(entry.dismissed, 0);
+  entry.receipt({ data: { ...createdAccount, id: 'late-write', subtype: null } });
+  entry.render()('Check account save').onPress();
+  await flushReceiptReads();
+  assert.deepEqual(entry.transferConfirmations, [['transfer', 'viewer', 'home', 'late-write']]);
+  assert.equal(entry.rpcWrites.length, 1);
+});
+
+test('a hung invalidation cannot keep a confirmed account save open', async (t) => {
+  const refresh = Promise.withResolvers();
+  const entry = accountEntry('web', { invalidateQueries: () => refresh.promise });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const finishing = completeAccountSetup(entry);
+  assert.equal(entry.render()('ModalHeader').closeDisabled, true);
+  t.mock.timers.tick(5_000);
+  await finishing;
+  entry.render();
+  assert.equal(entry.dismissed, 1);
+  refresh.resolve();
+  await flushReceiptReads();
+  entry.render();
+  assert.equal(entry.dismissed, 1);
+});
+
+test('retrying an expired marker keeps its request ID after an explicit check and Add', async (t) => {
+  const storage = recoveryStorage();
+  const past = await interruptAccountSave(storage);
+  const saved = JSON.parse([...storage.records.values()][0]);
+  t.mock.timers.enable({ apis: ['Date'], now: saved.expiresAt - 1 });
+  const entry = accountEntry('web', { storage });
+  await entry.loadRecovery();
+  t.mock.timers.tick(2);
+  entry.render()('Check account save').onPress();
+  await flushReceiptReads();
+  const form = entry.render();
+  form('Account name').onChangeText('Checking');
+  form('Balance held (USD)').onChangeText('12');
+  entry.render()('Add account').onPress();
+  await entry.run();
+  assert.equal(entry.rpcWrites[0].requestId, past.requestId);
+  assert.ok(JSON.parse([...storage.records.values()][0]).expiresAt > saved.expiresAt);
+});
+
+test('an inactive account after a request conflict can be replaced by a fresh explicit Add', async () => {
+  const storage = recoveryStorage();
+  let rejectDuplicate = true;
+  const entry = accountEntry('web', { storage, capture() {
+    if (rejectDuplicate) throw Object.assign(new Error('This request already created an account.'), { code: '23505' });
+    return { id: 'new-account' };
+  } });
+  const form = entry.render();
+  form('Account name').onChangeText('Replacement checking');
+  form('Balance held (USD)').onChangeText('0');
+  entry.render()('Add account').onPress();
+  await entry.settle();
+  assert.equal(entry.render()('Start a different account'), undefined);
+  entry.render()('Check account save').onPress();
+  await flushReceiptReads();
+  const inactive = entry.render();
+  assert.equal(inactive('Add account').disabled, true);
+  inactive('Add account').onPress();
+  assert.equal(entry.rpcWrites.length, 1);
+  inactive('Start a different account').onPress();
+  await flushReceiptReads();
+  assert.equal(storage.records.size, 0);
+  assert.equal(entry.render()('Account name').value, 'Replacement checking');
+  rejectDuplicate = false;
+  entry.render()('Add account').onPress();
+  await entry.settle();
+  assert.notEqual(entry.rpcWrites[1].requestId, entry.rpcWrites[0].requestId);
+});
+
+test('an active receipt under the same key with different values cannot continue transfer setup', async () => {
+  const storage = recoveryStorage();
+  const previous = await interruptAccountSave(storage);
+  const entry = accountEntry('web', { storage, transferSetup: 'transfer', capture() { throw new Error('Response lost'); } });
+  await entry.loadRecovery();
+  entry.render()('Check account save').onPress();
+  await flushReceiptReads();
+  const form = entry.render();
+  form('Account name').onChangeText('A different account');
+  form('Balance held (USD)').onChangeText('12');
+  entry.render()('Add account').onPress();
+  await entry.settle();
+  assert.equal(entry.rpcWrites[0].requestId, previous.requestId);
+  entry.receipt({ data: { ...createdAccount, id: 'previous', name: previous.name, current_balance_cents: previous.balanceCents, subtype: null } });
+  entry.render()('Check account save').onPress();
+  await flushReceiptReads();
+  assert.ok(entry.render()('An account from the earlier request was already added.'));
+  assert.deepEqual(entry.transferConfirmations, []);
+  assert.equal(entry.rpcWrites.length, 1);
+});
+
+test('both account create APIs pass an optional abort signal to the RPC request', async () => {
+  const response = { id: 'created' };
+  const clientModule = { unwrap: ({ data }) => data };
+  const { createManualAccount } = load('../../packages/core/src/db/accounts.ts', {
+    './client': clientModule,
+    '../domain/manualAccounts': { manualAccountContribution },
+  });
+  const { createProperty } = load('../../packages/core/src/db/property.ts', { './client': clientModule });
+  const calls = [];
+  const client = { rpc(name) {
+    const called = { name };
+    calls.push(called);
+    return {
+      abortSignal(signal) { called.signal = signal; return this; },
+      async single() { return { data: response }; },
+    };
+  } };
+  const { signal } = new AbortController();
+  const base = { householdId: 'home', requestId: 'account-creation-test', name: 'Checking' };
+  await createManualAccount(client, { ...base, isAsset: true, type: 'depository', currency: 'USD', balanceCents: 0 });
+  await createManualAccount(client, { ...base, isAsset: true, type: 'depository', currency: 'USD', balanceCents: 0,
+    expectedDefaultCurrency: 'USD' }, signal);
+  await createProperty(client, { ...base, addressLine: '123 Example St', city: 'Austin', state: 'TX', postalCode: '78701',
+    estimatedValueCents: 1_000, visibility: 'private' }, signal);
+  assert.deepEqual(calls, [
+    { name: 'create_manual_account' }, { name: 'create_manual_account_in_currency', signal }, { name: 'create_property_account', signal },
+  ]);
 });
 
 test('a definite first rejection leaves the manual account editable and an offline save does not start', () => {

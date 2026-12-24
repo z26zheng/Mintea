@@ -29,6 +29,12 @@ import { useDismiss } from '../../lib/useDismiss';
 import { accountTypeColumns, normalizeOpeningBalance } from '../../lib/manualAccountEntry';
 import { confirmActivityAccountSetup } from '../../lib/recordedActivityOutcome';
 import { useTheme } from '../../lib/theme';
+import { sessionStorage } from '../../lib/sessionStorage';
+import { withRequestDeadline } from '../../lib/requestDeadline';
+import {
+  createAccountRecoveryStore, findAccountCreation, newAccountCreationAttempt, waitForAccountRecoveryStorage,
+  type AccountCreationAttempt,
+} from '../../lib/accountCreationRecovery';
 
 const accountTypes: Array<{
   key: string;
@@ -49,17 +55,24 @@ type BalanceDraft = { amount: string; touched: boolean; direction: 'usual' | 're
 type AccountAttempt = {
   input: CreateManualAccountInput;
   viewer: string;
+  session: object;
   transferSetup?: string;
   recordActivity?: { revision: number; sessionScope: object; activityReturn?: string };
-  check?: { defaultCurrency?: string };
+  recovery: AccountCreationAttempt;
+  withoutRecovery: boolean;
+  retry: boolean;
 };
+type AccountSaveCheck = { key: string; session: object; attempt: AccountCreationAttempt; status: 'checking' | 'saved' | 'missing' | 'failed' };
+const manualRecovery = createAccountRecoveryStore(sessionStorage, 'manual-account');
+class AccountRecoveryUnavailable extends Error {}
+class EarlierAccountPending extends Error {}
 const emptyBalance: BalanceDraft = { amount: '', touched: false, direction: 'usual' };
 const rejectedBeforeSave = new Set(['22023', '42501', '40001']);
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
 
 function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<object> }) {
-  const { client, session, sessionScope } = useAuth();
+  const { client, session, sessionScope, queryViewer } = useAuth();
   const replaceModal = useReplaceRouteModal();
   const rememberCreatedAccountFocus = useRememberCreatedAccountFocus();
   const { transferSetup, recordActivity, activityReturn } = useLocalSearchParams<{
@@ -79,6 +92,28 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const columns = accountTypeColumns(typeWidth, fontScale);
   const profile = useQuery(profileQuery(client));
   const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
+  const creationScope = householdId && queryViewer && queryViewer === session?.user.id && profile.isSuccess && !profile.isPaused &&
+    !profile.isPlaceholderData ? { viewerId: queryViewer, householdId } : null;
+  const creationKey = creationScope && `${creationScope.viewerId}.${creationScope.householdId}`;
+  const recoveryKey = ['pending-manual-account-creation', creationKey] as const;
+  const recovery = useQuery({
+    queryKey: recoveryKey,
+    queryFn: () => waitForAccountRecoveryStorage(manualRecovery.read(creationScope!)),
+    enabled: Boolean(creationScope && focused), networkMode: 'always', retry: false, refetchOnMount: 'always', gcTime: 0,
+  });
+  const [saveCheck, setSaveCheck] = useState<AccountSaveCheck | null>(null);
+  const [forgetting, setForgetting] = useState(false);
+  const forgetInFlight = useRef(false);
+  const checkRequest = useRef<AbortController | null>(null);
+  const liveCreation = useRef<{ key: string } | null>(null);
+  useLayoutEffect(() => {
+    liveCreation.current = creationKey && focused ? { key: creationKey } : null;
+    return () => {
+      liveCreation.current = null;
+      checkRequest.current?.abort();
+      checkRequest.current = null;
+    };
+  }, [creationKey, focused, sessionScope, revision]);
   const defaultCurrency = useQuery({
     queryKey: ['manual-account-currency', householdId],
     queryFn: () => fetchManualAccountCurrency(client, householdId!),
@@ -100,7 +135,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const audience = useNewAccountAudience(client, profile.data, visibility);
   const [nameTouched, setNameTouched] = useState(false);
   const attempt = useRef<AccountAttempt | null>(null);
-  const [saveIssue, setSaveIssue] = useState<'unconfirmed' | 'check-accounts' | null>(null);
+  const [saveIssue, setSaveIssue] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const saving = useRef(false);
   const { completed, finish, recording: savedRecording, take } = useAccountFormReceipt('new');
@@ -153,63 +188,91 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const canSave = householdReady && canUseCurrency && Boolean(name.trim()) && balanceValid &&
     (visibility === 'private' || audience.expectedReaders !== undefined);
 
+  function completeAccount(accountId: string, request: AccountAttempt) {
+    const scope = { viewerId: request.viewer, householdId: request.input.householdId };
+    if (currentSessionScope.current !== request.session || liveCreation.current?.key !== `${scope.viewerId}.${scope.householdId}`) return;
+    void waitForAccountRecoveryStorage(manualRecovery.forget(scope, request.recovery)).catch(() => {});
+    if (request.transferSetup && currentSessionScope.current === sessionScope) {
+      handoff.confirm(request.transferSetup, request.viewer, request.input.householdId, accountId);
+    }
+    attempt.current = null;
+    setSaveIssue(false);
+    const receipt = request.recordActivity ? { viewer: request.viewer, householdId: request.input.householdId,
+      accountId, ...request.recordActivity } : undefined;
+    let returningToActivity = false;
+    if (receipt && currentSessionScope.current === receipt.sessionScope) {
+      rememberCreatedAccountFocus(receipt);
+      if (receipt.activityReturn) returningToActivity = confirmActivityAccountSetup(monitor, receipt.activityReturn, {
+        viewerId: receipt.viewer, householdId: receipt.householdId, revision: receipt.revision, sessionScope: receipt.sessionScope,
+      }, receipt.accountId);
+    }
+    finish(receipt);
+    const refreshing = withRequestDeadline(() => queryClient.invalidateQueries(), 'Could not refresh Accounts.', 5_000).catch(() => {});
+    // Settle the access check before letting the Activity continuation open
+    // a draft. A later cache rotation would otherwise remount that draft.
+    if (returningToActivity && monitor.getSnapshot().revision === receipt?.revision) return monitor.verifyAfterReturn();
+    if (!request.recordActivity) return refreshing;
+  }
+
   const create = useMutation({
-    mutationFn: async ({ input, viewer, check }: AccountAttempt) => {
-      if (!check) return createManualAccount(client, input);
-      const receipt = await client.from('accounts').select('id')
-        .eq('household_id', input.householdId).eq('owner_user_id', viewer)
-        .filter('manual_create_request_id', 'eq', input.requestId).maybeSingle();
-      if (receipt.error) throw new Error('Couldn’t check whether the account was added.');
-      if (receipt.data) return receipt.data;
-      if (!check.defaultCurrency) throw new Error('Check your household currency before retrying the account save.');
-      return createManualAccount(client, { ...input, expectedDefaultCurrency: check.defaultCurrency });
+    mutationFn: async ({ input, viewer, session, recovery, withoutRecovery }: AccountAttempt) => {
+      if (!withoutRecovery) {
+        let reserved;
+        try { reserved = await waitForAccountRecoveryStorage(manualRecovery.reserve({ viewerId: viewer, householdId: input.householdId }, recovery)); }
+        catch { throw new AccountRecoveryUnavailable(); }
+        if (!reserved) throw new EarlierAccountPending();
+      }
+      if (currentSessionScope.current !== session || liveCreation.current?.key !== `${viewer}.${input.householdId}`) {
+        throw new Error('The account form changed before saving. Check the earlier save before trying again.');
+      }
+      return withRequestDeadline((signal) => createManualAccount(client, input, signal), 'Could not confirm the account save.');
     },
     networkMode: 'always',
     gcTime: 0,
-    onSuccess: (account, request) => {
-      if (request.transferSetup && currentSessionScope.current === sessionScope) {
-        handoff.confirm(request.transferSetup, request.viewer, request.input.householdId, account.id);
+    onSuccess: (account, request) => completeAccount(account.id, request),
+    onError: (error: Error & { code?: string }, request: AccountAttempt) => {
+      const { input } = request;
+      if (error instanceof AccountRecoveryUnavailable || error instanceof EarlierAccountPending) {
+        attempt.current = null;
+        if (error instanceof EarlierAccountPending) void recovery.refetch();
+        return;
       }
-      attempt.current = null;
-      setSaveIssue(null);
-      const receipt = request.recordActivity ? { viewer: request.viewer, householdId: request.input.householdId,
-        accountId: account.id, ...request.recordActivity } : undefined;
-      let returningToActivity = false;
-      if (receipt && currentSessionScope.current === receipt.sessionScope) {
-        rememberCreatedAccountFocus(receipt);
-        if (receipt.activityReturn) returningToActivity = confirmActivityAccountSetup(monitor, receipt.activityReturn, {
-          viewerId: receipt.viewer, householdId: receipt.householdId, revision: receipt.revision, sessionScope: receipt.sessionScope,
-        }, receipt.accountId);
+      // An exact retry can fail before finding a prior receipt. Only a
+      // definitive rejection of the first submission can retire the key.
+      if (!request.retry && error.code && rejectedBeforeSave.has(error.code)) {
+        attempt.current = null;
+        void waitForAccountRecoveryStorage(manualRecovery.forget({ viewerId: request.viewer, householdId: input.householdId }, request.recovery)).catch(() => {});
+      } else {
+        setSaveIssue(true);
+        setSaveCheck(null);
       }
-      finish(receipt);
-      const refreshing = queryClient.invalidateQueries();
-      // Settle the access check before letting the Activity continuation open
-      // a draft. A later cache rotation would otherwise remount that draft.
-      if (returningToActivity && monitor.getSnapshot().revision === receipt?.revision) return monitor.verifyAfterReturn();
-      if (!request.recordActivity) return refreshing;
-    },
-    onError: (error: Error & { code?: string }, { input, check }) => {
-      // Only a rejection of the original request rules out a save. A retry
-      // can fail a new currency or sharing check before seeing that receipt.
-      if (error.code === '23505') setSaveIssue('check-accounts');
-      else if (error.code && rejectedBeforeSave.has(error.code)) {
-        if (!check) attempt.current = null;
-        else if (error.code === '22023') {
-          setSaveIssue('unconfirmed');
-          void defaultCurrency.refetch();
-        } else setSaveIssue('check-accounts');
-      } else setSaveIssue('unconfirmed');
       if (error.code === '40001' && input.visibility === 'family') void audience.refresh();
     },
     onSettled: () => { saving.current = false; },
   });
+  const review = saveCheck && saveCheck.key === creationKey && saveCheck.session === sessionScope ? saveCheck : null;
+  const original = attempt.current?.viewer === creationScope?.viewerId && attempt.current?.input.householdId === creationScope?.householdId
+    ? attempt.current : null;
+  const earlier = (saveIssue ? original?.recovery : undefined) ?? (creationScope ? recovery.data : undefined) ?? review?.attempt;
+  const checkStatus = review && review.attempt.requestId === earlier?.requestId &&
+    (review.status !== 'checking' || checkRequest.current) ? review.status : undefined;
+  const earlierAttempt = create.error instanceof EarlierAccountPending;
+  const conflicted = create.error?.code === '23505' && create.variables?.recovery.requestId === earlier?.requestId;
+  const inactiveConflict = checkStatus === 'missing' && conflicted;
+  const storageUnavailable = recovery.isError || create.error instanceof AccountRecoveryUnavailable;
+  const waitsForRecovery = !earlier && recovery.isPending && !storageUnavailable;
+  const needsCheck = Boolean(earlier && checkStatus !== 'missing');
+  const saveBlocked = !creationScope || waitsForRecovery || needsCheck || forgetting || inactiveConflict || (earlierAttempt && !earlier);
   const inputsLocked = create.isPending || Boolean(saveIssue) || completed;
   const exit = useDraftExit({
     dirty: !completed && Boolean(name.trim() || hasBalanceDraft || kind !== cash ||
       visibility !== 'private' || (selectedCurrency && selectedCurrency !== initialCurrency)),
-    busy: create.isPending, dismiss, onSave: householdReady && !inputsLocked ? save : undefined,
+    busy: create.isPending, dismiss, onSave: householdReady && !inputsLocked && !saveBlocked && !storageUnavailable ? save : undefined,
     onEscape: recording ? closeSaved : undefined,
-    message: saveIssue ? 'Check Accounts before adding this account again.' : 'The new account and its opening balance haven’t been saved.',
+    pendingSave: earlier && !completed && checkStatus !== 'saved' ? { title: 'Close this account form?', leaveLabel: 'Close form' } : undefined,
+    message: earlier && !completed && checkStatus !== 'saved'
+      ? 'The account may already have been added. Reopen this form or check Accounts before entering it again.'
+      : 'The new account and its opening balance haven’t been saved.',
   });
   useEffect(() => {
     if (completed && !recording && focused && !create.isPending && take()) dismiss();
@@ -337,8 +400,10 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     create.mutate(next);
   }
 
-  function save() {
-    if (attempt.current || saving.current || completed || !householdReady || !canUseCurrency) return;
+  function save(withoutRecovery = false) {
+    if (attempt.current || saving.current || completed || !focused || !liveCreation.current || liveCreation.current.key !== creationKey ||
+        currentSessionScope.current !== sessionScope || !creationScope || !householdReady ||
+        !canUseCurrency || saveBlocked || withoutRecovery !== storageUnavailable || (withoutRecovery && earlierAttempt)) return;
     updateBalance({ touched: true });
     setNameTouched(true);
     if (!name.trim()) {
@@ -349,21 +414,29 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
       balanceInput.current?.focus();
       return;
     }
-    const viewer = session?.user.id;
-    if (!canSave || !householdId || !currency || !viewer) return;
+    if (!canSave || !currency) return;
     if (!onlineManager.isOnline()) {
       setConnectionError('Reconnect before adding the account.');
       return;
     }
+    const previous = create.variables;
+    const reserved = withoutRecovery && previous?.viewer === creationScope.viewerId && previous.input.householdId === creationScope.householdId
+      ? previous.recovery : undefined;
+    const marker = newAccountCreationAttempt(earlier?.requestId ?? reserved?.requestId ??
+      globalThis.crypto?.randomUUID?.() ?? `account-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     const next: AccountAttempt = {
-      viewer,
+      viewer: creationScope.viewerId,
+      session: sessionScope,
+      recovery: marker,
+      withoutRecovery,
+      retry: Boolean(earlier),
       ...(typeof transferSetup === 'string' && transferSetup ? { transferSetup }
         : recordActivity === '1' ? { recordActivity: { revision, sessionScope,
           ...(typeof activityReturn === 'string' ? { activityReturn } : {}) } } : {}),
       input: {
-        householdId,
-        requestId: `account-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
-        name,
+        householdId: creationScope.householdId,
+        requestId: marker.requestId,
+        name: name.trim(),
         type: kind.type,
         isAsset: kind.isAsset,
         balanceCents: enteredCents,
@@ -377,19 +450,89 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     send(next);
   }
 
-  function checkSave() {
-    const original = attempt.current;
-    if (!original || saving.current || completed || !focused || saveIssue !== 'unconfirmed') return;
+  async function checkSave() {
+    const reviewedScope = liveCreation.current;
+    if (!creationScope || !earlier || !reviewedScope || reviewedScope.key !== creationKey || checkRequest.current || saving.current || forgetInFlight.current ||
+        completed || checkStatus === 'saved') return;
     if (!onlineManager.isOnline() || profile.isPaused) {
       setConnectionError('Reconnect to check whether the account was added.');
       return;
     }
-    if (session?.user.id !== original.viewer || !profile.isSuccess || profile.isFetching || profile.isError ||
-      householdId !== original.input.householdId) {
+    const verifiedAccess = () => {
+      const state = monitor.getSnapshot();
+      return currentSessionScope.current === sessionScope && state.revision === revision && state.status === 'ready' && Boolean(monitor.verifiedScope());
+    };
+    if (!verifiedAccess()) {
       setConnectionError('Verify the original household before checking this account.');
       return;
     }
-    send({ ...original, check: { defaultCurrency: householdReady && !defaultCurrency.isFetching ? defaultCurrency.data : undefined } });
+    setConnectionError(null);
+    const controller = new AbortController();
+    checkRequest.current = controller;
+    const current = () => liveCreation.current === reviewedScope && checkRequest.current === controller && verifiedAccess();
+    const review = { key: reviewedScope.key, session: sessionScope, attempt: earlier };
+    setSaveCheck({ ...review, status: 'checking' });
+    try {
+      const account = await findAccountCreation(client, 'manual-account', creationScope, earlier, controller.signal);
+      if (!current()) return;
+      if (account) {
+        setSaveCheck({ ...review, status: 'saved' });
+        // A competing write can claim the key with another draft after an absent check.
+        // Only a matching receipt can continue the current form's Activity or transfer task.
+        if (!conflicted && original?.recovery.requestId === earlier.requestId && 'name' in account) {
+          const { input } = original;
+          if (account.name === input.name && account.type === input.type && account.subtype === (input.subtype ?? null) &&
+              account.is_asset === input.isAsset && account.currency === input.currency && account.visibility === input.visibility &&
+              account.current_balance_cents === manualAccountContribution(input.balanceCents, input.isAsset ?? true)) {
+            await completeAccount(account.id, original);
+          }
+        }
+      } else {
+        setSaveCheck({ ...review, status: 'missing' });
+        attempt.current = null;
+        setSaveIssue(false);
+        if (!conflicted) create.reset();
+      }
+    } catch {
+      if (current()) setSaveCheck({ ...review, status: 'failed' });
+    } finally {
+      if (checkRequest.current === controller) checkRequest.current = null;
+    }
+  }
+
+  function finishRecoveredAccount() {
+    if (!creationScope || !earlier || !liveCreation.current || liveCreation.current.key !== creationKey ||
+        currentSessionScope.current !== sessionScope || checkStatus !== 'saved' || completed) return;
+    void waitForAccountRecoveryStorage(manualRecovery.forget(creationScope, earlier)).catch(() => {});
+    finish();
+    void queryClient.invalidateQueries();
+  }
+
+  async function startDifferentAccount() {
+    const reviewedScope = liveCreation.current;
+    if (!creationScope || !earlier || !reviewedScope || reviewedScope.key !== creationKey || forgetInFlight.current || !inactiveConflict) return;
+    forgetInFlight.current = true;
+    setForgetting(true);
+    try {
+      await waitForAccountRecoveryStorage(manualRecovery.forget(creationScope, earlier));
+      const remaining = await waitForAccountRecoveryStorage(manualRecovery.read(creationScope));
+      if (liveCreation.current !== reviewedScope) return;
+      queryClient.setQueryData(recoveryKey, remaining);
+      setSaveCheck(null);
+      create.reset();
+      setConnectionError(null);
+    } catch {
+      if (liveCreation.current === reviewedScope) setConnectionError('Could not clear the earlier account request. Try again or close this form.');
+    } finally {
+      forgetInFlight.current = false;
+      setForgetting(false);
+    }
+  }
+
+  async function reloadRecovery() {
+    if (!creationScope || saving.current || recovery.isFetching) return;
+    const latest = await recovery.refetch();
+    if (latest.isSuccess) create.reset();
   }
 
   function reloadSetup() {
@@ -458,6 +601,23 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
             onRetry={reloadSetup} />
         ) : null}
         {currency && !canUseCurrency ? <ErrorNotice message={`${currency} isn’t supported for manual balances. Choose an account currency with two decimal places.`} /> : null}
+        {creationScope && waitsForRecovery ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
+          Checking for an earlier account save…
+        </Text> : null}
+        {earlier && !completed ? <Card className="items-start gap-2 p-4">
+          <Text accessibilityLiveRegion="polite" className="text-sm text-ink-700 dark:text-ink-200">
+            {checkStatus === 'saved' ? 'An account from the earlier request was already added.'
+              : inactiveConflict ? 'The earlier request can’t be reused. No active account was found for it.'
+                : checkStatus === 'missing' ? 'No active account was found for this attempt. Adding uses the same request to avoid adding it twice.'
+                : checkStatus === 'failed' ? 'Could not check the earlier account save. Try checking again.'
+                  : 'Check whether the earlier account save reached Accounts.'}
+          </Text>
+          {checkStatus === 'saved' ? <Button label="Done" onPress={finishRecoveredAccount} />
+            : <Button label="Check account save" variant="secondary" disabled={create.isPending || forgetting || checkStatus === 'checking'}
+              loading={checkStatus === 'checking'} onPress={() => void checkSave()} />}
+          {inactiveConflict ? <Button label="Start a different account" variant="ghost" loading={forgetting}
+            onPress={() => void startDifferentAccount()} /> : null}
+        </Card> : null}
         <View className={`gap-4 ${isLarge ? 'flex-row items-start' : ''}`}>
           <Card className={`gap-5 p-5 ${isLarge ? 'min-w-0 flex-1' : ''}`}>
             <Field ref={nameInput} label="Account name" value={name} onChangeText={setName} onBlur={() => setNameTouched(true)}
@@ -530,20 +690,18 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
               </View>
             </Card>
             {connectionError ? <ErrorNotice message={connectionError} /> : null}
-            {saveIssue === 'unconfirmed' ? (
-              <>
-                <ErrorNotice message="Couldn’t confirm the save. Checking can retry with the original account details." />
-                <Button label="Check account save" onPress={checkSave} loading={create.isPending} />
-              </>
-            ) : saveIssue === 'check-accounts' ? (
-              <>
-                <ErrorNotice message="Check Accounts before adding this account again." />
-                <Button label="Close" variant="secondary" onPress={exit.close} />
-              </>
-            ) : create.isError ? <ErrorNotice message={create.error.message}
+            {create.error && !saveIssue && !storageUnavailable && !earlierAttempt ? <ErrorNotice message={create.error.message}
               onRetry={create.error.code === '22023' ? reloadSetup : undefined} /> : null}
-            {!saveIssue ? <Button label={create.isPending ? 'Adding account…' : 'Add account'} onPress={save}
-              loading={create.isPending} disabled={!householdReady || !canUseCurrency || inputsLocked ||
+            {creationScope && (storageUnavailable || (earlierAttempt && !earlier)) ? <View className="items-start gap-2">
+              <ErrorNotice message={earlierAttempt ? 'Check the earlier account save before adding another.'
+                : 'This device couldn’t keep an account recovery key. An interrupted save may need to be checked in Accounts.'}
+                onRetry={() => void reloadRecovery()} />
+              {storageUnavailable && !earlierAttempt ? <Button label="Add without recovery" variant="secondary"
+                onPress={() => save(true)} disabled={inputsLocked || saveBlocked || !householdReady || !canUseCurrency ||
+                  (visibility === 'family' && !audience.expectedReaders)} /> : null}
+            </View> : null}
+            {!saveIssue && !storageUnavailable ? <Button label={create.isPending ? 'Adding account…' : 'Add account'} onPress={() => save()}
+              loading={create.isPending} disabled={!householdReady || !canUseCurrency || inputsLocked || saveBlocked ||
                 (visibility === 'family' && !audience.expectedReaders)} /> : null}
             <Pressable accessibilityRole="button" accessibilityState={{ disabled: inputsLocked }}
               onPress={() => { if (!attempt.current && !completed) replaceModal('/account/new-property'); }} disabled={inputsLocked}

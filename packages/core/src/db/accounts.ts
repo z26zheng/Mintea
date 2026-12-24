@@ -121,7 +121,7 @@ export async function fetchManualAccountCurrency(client: MinteaClient, household
   return result.default_currency;
 }
 
-export async function createManualAccount(client: MinteaClient, input: CreateManualAccountInput): Promise<AccountRow> {
+export async function createManualAccount(client: MinteaClient, input: CreateManualAccountInput, signal?: RequestSignal): Promise<AccountRow> {
   const isAsset = input.isAsset ?? isAssetType(input.type);
   const parameters = {
     p_household_id: input.householdId,
@@ -140,7 +140,7 @@ export async function createManualAccount(client: MinteaClient, input: CreateMan
       p_expected_default_currency: input.expectedDefaultCurrency ?? input.currency,
       ...(input.expectedReaders ? { p_expected_readers: input.expectedReaders } : {}),
     }) : client.rpc('create_manual_account', parameters);
-  return unwrap(await request.single());
+  return unwrap(await (signal ? request.abortSignal(signal) : request).single());
 }
 
 export async function updateAccount(
