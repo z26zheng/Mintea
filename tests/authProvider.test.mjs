@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { AuthClient } from '@supabase/supabase-js';
 import ts from 'typescript';
 import * as flow from '../apps/mintea/lib/authFlow.ts';
 import * as boundaries from '../apps/mintea/lib/authSession.ts';
@@ -48,7 +49,7 @@ function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
-  resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult, readAssurance,
+  resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = sharedItems ?? new Map(stored);
@@ -58,6 +59,7 @@ function authProvider(path, first, callback, {
   const slots = [];
   const calls = [];
   const passwordUpdates = [];
+  const passwordBearers = [];
   const authorizations = [];
   const oauthExchanges = [];
   const storedCodeExchanges = [];
@@ -161,6 +163,14 @@ function authProvider(path, first, callback, {
     if (!slots[slot] || !deps.every((value, i) => Object.is(value, slots[slot].deps[i]))) slots[slot] = { deps, value: create() };
     return slots[slot].value;
   }
+  async function isolatedRecovery(signal, run) {
+    assert.ok(recoveryHttp, 'Unexpected recovery request');
+    const auth = new AuthClient({ url: 'https://example.test/auth/v1', storageKey: randomUUID(),
+      persistSession: false, autoRefreshToken: false, skipAutoInitialize: true,
+      fetch: (url, init) => recoveryHttp(url, init, signal) });
+    try { return await run(auth); }
+    finally { await auth.dispose(); }
+  }
   let exitCommits = 0;
   const modules = {
     './commitSessionExit': { commitSessionExit(commit) { exitCommits++; commit(); } },
@@ -253,6 +263,8 @@ function authProvider(path, first, callback, {
           calls.push([email, options.redirectTo]);
           return resetRequest ? resetRequest(signal) : { error: null };
         },
+        refreshSession: (session) => isolatedRecovery(signal, (auth) => auth.refreshSession(session)),
+        mfa: { getAuthenticatorAssuranceLevel: (jwt) => isolatedRecovery(signal, (auth) => auth.mfa.getAuthenticatorAssuranceLevel(jwt)) },
       }, () => verifier),
     },
   };
@@ -273,16 +285,17 @@ function authProvider(path, first, callback, {
       assert.equal(options.credentials, 'omit');
       assert.equal(options.headers.apikey, 'fixture-public-key');
       const authorization = options.headers.Authorization;
-      assert.match(authorization, /^Bearer header\./);
+      assert.match(authorization, /^Bearer [^.]+\./);
       const id = JSON.parse(Buffer.from(authorization.split('.')[1], 'base64url')).sub;
       const body = JSON.parse(options.body);
       assert.deepEqual(Object.keys(body), ['password']);
       passwordUpdates.push([id, body.password]);
+      passwordBearers.push(authorization);
       return passwordResult ? passwordResult() : Response.json({ id });
     },
   });
   return {
-    calls, items, tabItems, key, store, authorizations, oauthExchanges, storedCodeExchanges, redirects, browserOpen, passwordUpdates, browser, revocations,
+    calls, items, tabItems, key, store, authorizations, oauthExchanges, storedCodeExchanges, redirects, browserOpen, passwordUpdates, passwordBearers, browser, revocations,
     visit(path) {
       browser.location = new URL(`${origin}${path}`);
       browser.location.assign = location.assign;
@@ -1143,6 +1156,98 @@ for (const platform of ['web', 'ios']) {
     assert.equal(view.render().queryViewer, null);
   });
 }
+
+function recoveryCredential(generation, expiresIn, login = 'reader-session', level = 'aal2') {
+  const value = knownSession('reader', generation, login);
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const claims = JSON.parse(Buffer.from(value.access_token.split('.')[1], 'base64url'));
+  const payload = Buffer.from(JSON.stringify({ ...claims, aal: level })).toString('base64url');
+  const signature = Buffer.from('fixture-signature').toString('base64url');
+  return { ...value, access_token: `${header}.${payload}.${signature}`, refresh_token: `fixture-${generation}`,
+    expires_at: Math.floor(Date.now() / 1000) + expiresIn, expires_in: expiresIn, token_type: 'bearer' };
+}
+
+async function expiredRecovery(options = {}) {
+  const original = recoveryCredential(1, -60);
+  const marker = JSON.stringify({ userId: 'reader', sessionId: 'reader-session',
+    expiresAt: Date.now() + 60_000, invite: 'a'.repeat(64), destination: '/accounts' });
+  const view = authProvider('/reset-password', { ...original, mintea_password_recovery: true }, null, {
+    stored: [['mintea.auth-recovery', marker]], readAssurance: async () => noSecondFactor, ...options,
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  assert.equal(view.render().isRecoveringPassword, true);
+  assert.equal(view.render().mfaStatus, 'ready');
+  return { original, marker, view };
+}
+
+test('password reset renews its expired bearer and checks MFA on the renewed credential without changing its intent', async () => {
+  const refreshed = recoveryCredential(2, 3600);
+  const calls = [];
+  const { view, original, marker } = await expiredRecovery({
+    recoveryHttp: (url, options) => {
+      calls.push([options.method, url]);
+      if (options.method === 'POST') {
+        assert.equal(new URL(url).searchParams.get('grant_type'), 'refresh_token');
+        assert.deepEqual(JSON.parse(options.body), { refresh_token: original.refresh_token });
+        return Response.json(refreshed);
+      }
+      assert.equal(new Headers(options.headers).get('Authorization'), `Bearer ${refreshed.access_token}`);
+      return Response.json({ id: 'reader', factors: [{ status: 'verified' }] });
+    },
+    beforePasswordRequest: () => {
+      assert.equal(view.items.get('mintea.auth-recovery'), marker);
+      assert.equal(boundaries.storedPasswordRecovery(view.items.get(view.key)), true);
+    },
+  });
+  const draft = view.render();
+  await draft.updatePassword('Fixture-only new password');
+  assert.deepEqual(calls.map(([method]) => method), ['POST', 'GET']);
+  assert.deepEqual(view.passwordBearers, [`Bearer ${refreshed.access_token}`]);
+  assert.equal(view.render().sessionScope, draft.sessionScope);
+  assert.equal(view.render().isRecoveringPassword, false);
+  assert.equal(boundaries.storedPasswordRecovery(view.items.get(view.key)), false);
+});
+
+test('a delayed password recovery renewal cannot overwrite another login for the same email', async () => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const { view } = await expiredRecovery({ recoveryHttp: () => { started.resolve(); return response.promise; } });
+  const saving = assert.rejects(view.render().updatePassword('Fixture-only new password'), /session changed/i);
+  await started.promise;
+  const replacement = recoveryCredential(3, 3600, 'replacement-login');
+  // This tab has not received the replacement notification yet.
+  view.store(replacement);
+  view.items.set('mintea.auth-recovery', 'replacement recovery');
+  response.resolve(Response.json(recoveryCredential(2, 3600)));
+  await saving;
+  assert.deepEqual(JSON.parse(view.items.get(view.key)), replacement);
+  assert.equal(view.items.get('mintea.auth-recovery'), 'replacement recovery');
+  assert.deepEqual(view.passwordUpdates, []);
+});
+
+test('a renewed bearer that requires MFA cannot submit the existing password draft', async () => {
+  const refreshed = recoveryCredential(2, 3600, 'reader-session', 'aal1');
+  const { view } = await expiredRecovery({
+    readAssurance: async (token) => token === refreshed.access_token ? needsSecondFactor : noSecondFactor,
+    recoveryHttp: (_url, options) => options.method === 'POST' ? Response.json(refreshed)
+      : Response.json({ id: 'reader', factors: [{ status: 'verified' }] }),
+  });
+  await assert.rejects(view.render().updatePassword('Fixture-only new password'), /verify your authenticator/i);
+  assert.deepEqual(view.passwordUpdates, []);
+  assert.equal(view.render().mfaStatus, 'required');
+  assert.equal(view.render().isRecoveringPassword, true);
+  assert.equal(view.render().session.access_token, refreshed.access_token);
+});
+
+test('an interrupted local exit prevents renewal of the reset credential', async () => {
+  const { view } = await expiredRecovery();
+  view.tabItems.set(view.key + '-interrupted-exit', 'reader-session');
+  await assert.rejects(view.render().updatePassword('Fixture-only new password'), /session changed/i);
+  assert.deepEqual(view.passwordUpdates, []);
+});
 
 test('recovery cannot erase another tab’s newer recovery record while waiting on storage', async () => {
   const original = knownSession('first');

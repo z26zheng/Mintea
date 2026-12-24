@@ -261,6 +261,13 @@ function rememberExitWarning(session: Session | null) {
   return false;
 }
 
+function hasExitWarning(login: string) {
+  if (nativeExitWarning) return nativeExitWarning.matches(login);
+  if (Platform.OS !== 'web') return false;
+  try { return window.sessionStorage.getItem(WEB_EXIT_KEY) === login; }
+  catch { return false; }
+}
+
 function restoreExitWarning(session: Session | null, scope: object): VerificationExit | null {
   if (nativeExitWarning && session) {
     if (nativeExitWarning.matches(localSessionId(session))) return { scope, phase: 'failed' };
@@ -475,6 +482,17 @@ async function waitForPrivateAuth<T>(request: () => Promise<T>, signal?: AbortSi
 
 function exchangePrivateCode(verifier: string | null, code: string, signal?: AbortSignal) {
   return waitForPrivateAuth(() => withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code)), signal);
+}
+
+async function checkPrivateRecovery<T>(run: (auth: Pick<MinteaClient['auth'], 'refreshSession' | 'mfa'>) => Promise<T>) {
+  const controller = new AbortController();
+  try {
+    // The primary SDK's getSession and refreshSession both consult shared
+    // storage. They could renew a replacement login before we verify it.
+    return await waitForPrivateAuth(() => withWebOAuthClient(null, run, undefined, controller.signal));
+  } finally {
+    controller.abort();
+  }
 }
 
 async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof readAuthReturn>): Promise<ReturnSession | false> {
@@ -2062,35 +2080,75 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
     updatePassword: async (password) => {
       const resetRequired = 'Request a new password reset link.';
-      const changed = 'Your session changed. Sign in again.';
-      if (!session || !isRecoveringPassword || !authSessionKey) throw new AuthActionError(resetRequired);
+      const changed = () => new AuthActionError('Your session changed. Sign in again.');
+      const sessionId = session && localSessionId(session);
+      if (!session || !sessionId || !isRecoveringPassword || !authSessionKey) throw new AuthActionError(resetRequired);
       if (mfaStatus !== 'ready') throw new AuthActionError('Verify your authenticator before changing your password.');
+      const userId = session.user.id;
+      const sameLogin = (candidate: Session) => candidate.user.id === userId && localSessionId(candidate) === sessionId;
       const isCurrent = () => {
         const current = boundary.snapshot();
-        return current.scope === dataScope && current.recovering && pendingExitWarning.current?.scope !== dataScope;
+        return !!receiveSession.current && current.scope === dataScope && current.recovering && !!current.session && sameLogin(current.session) &&
+          !closing && !pausedExit && priorPause.current?.scope !== dataScope && pendingExitWarning.current?.scope !== dataScope &&
+          !hasExitWarning(sessionId);
       };
-      if (!isCurrent()) throw new AuthActionError(changed);
+      if (!isCurrent()) throw changed();
       if (passwordWrite.current === dataScope) {
         throw new AuthActionError('Wait until your password finishes saving.');
+      }
+      async function readRecovery() {
+        await recoveryStorage;
+        const snapshot = Platform.OS === 'web' && 'readSessionSnapshot' in sessionStorage
+          ? sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY)
+          : { recovery: await readFlowStorage(RECOVERY_KEY), session: await sessionStorage.getItem(authSessionKey) };
+        const raw = snapshot?.session;
+        if (!isCurrent() || !raw || !matchesStoredSession(raw, session)) throw changed();
+        const recovery: Session = JSON.parse(raw);
+        if (!pendingRecovery(raw, snapshot?.recovery ?? null, recovery)) throw changed();
+        return { raw, recovery };
       }
       passwordWrite.current = dataScope;
       setPasswordWriteScope(dataScope);
       try {
         await runAuthCommand(async () => {
-          await recoveryStorage;
-          const marker = await readFlowStorage(RECOVERY_KEY);
-          const raw = await sessionStorage.getItem(authSessionKey);
-          const recovery = boundary.snapshot().session;
-          const sessionId = recovery && localSessionId(recovery);
-          if (!isCurrent() || !recovery || !sessionId || recovery.access_token !== storedAccessToken(raw) ||
-              !pendingRecovery(raw, marker, recovery)) {
-            throw new AuthActionError(changed);
+          const reviewed = await readRecovery();
+          let { recovery } = reviewed;
+          if (recovery.expires_at !== undefined && recovery.expires_at * 1000 - Date.now() < 30_000) {
+            const result = await checkPrivateRecovery((auth) => auth.refreshSession({ refresh_token: recovery.refresh_token }));
+            const refreshed = result?.data.session;
+            if (!isCurrent() || (refreshed && !sameLogin(refreshed))) throw changed();
+            if (refreshed) {
+              const credential = withPasswordRecovery(JSON.stringify(refreshed), true);
+              await writeRecovery(async () => {
+                // The invitation and destination belong to this recovery, not the bearer.
+                const marker = await sessionStorage.getItem(RECOVERY_KEY);
+                await sessionStorage.updateIfCurrent(authSessionKey,
+                  (stored) => isCurrent() && stored === reviewed.raw && Boolean(pendingRecovery(stored, marker, reviewed.recovery)),
+                  [[authSessionKey, credential]], [[RECOVERY_KEY, marker]]);
+              });
+            }
+            // Another tab may have renewed the same recovery first.
+            recovery = (await readRecovery()).recovery;
+            if (recovery.expires_at !== undefined && recovery.expires_at * 1000 <= Date.now()) {
+              throw new AuthActionError('Could not renew your password reset session. Check your connection or request a new reset link.');
+            }
           }
+          if (recovery.access_token !== session.access_token) {
+            const renewedToken = recovery.access_token;
+            const status = await checkPrivateRecovery((auth) => readMfaStatus(() => auth.mfa.getAuthenticatorAssuranceLevel(renewedToken)));
+            recovery = (await readRecovery()).recovery;
+            if (recovery.access_token !== renewedToken) throw changed();
+            if (!status || status === 'unavailable') throw new AuthActionError('Could not verify your sign-in. Try saving again.');
+            if (boundary.snapshot().session?.access_token !== renewedToken) receiveSession.current?.('TOKEN_REFRESHED', recovery);
+            if (!isCurrent() || boundary.snapshot().session?.access_token !== renewedToken) throw changed();
+            setAssurance({ userId, token: renewedToken, status });
+            if (status !== 'ready') throw new AuthActionError('Verify your authenticator before changing your password.');
+          }
+          if (!isCurrent() || boundary.snapshot().session?.access_token !== recovery.access_token) throw changed();
           await updateRecoveryPassword(recovery, password);
 
           // Commit the confirmation against the same login. A token renewal
           // after the request began does not change the password's owner.
-          const userId = recovery.user.id;
           const completed = await writeRecovery(async () => {
             // Link processing may have added an invitation or destination in
             // the meantime. Only the recovery login must still match.
@@ -2105,7 +2163,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           }).catch(() => {
             throw new AuthActionError('Your password was saved. Sign out and sign in with your new password to finish.');
           });
-          if (!completed || boundary.snapshot().scope !== dataScope) throw new AuthActionError(changed);
+          if (!completed || boundary.snapshot().scope !== dataScope) throw changed();
           boundary.completeRecovery(dataScope);
           setRecoveryScope((current) => current === dataScope ? null : current);
           setAuthReturn((current) => current?.flow === 'recovery' && current.userId === userId ? null : current);
