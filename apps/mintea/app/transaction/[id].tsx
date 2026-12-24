@@ -71,9 +71,10 @@ type Draft = {
   categoryId: string | null; categorySuggestionCount: number | null; refund: boolean; merchantId: string | null; merchantName: string;
   tags: string[]; hidden: boolean; needsReview: boolean; automation: boolean; updateRule: boolean;
 };
-type BankRequest = {
-  field: PlaidRestoreField; baseline: Baseline; accountRevision: string; reader: object; attempt: string;
+type BankRequest = EditorAccess & {
+  field: PlaidRestoreField; baseline: Baseline; accountRevision: string; attempt: string;
 };
+type BankRestoreRequest = EditorAccess & { preview: PlaidRestorePreview };
 type DescriptionReview = {
   baseline: Baseline; accountRevision: string; accessRevision: number; reader: object; attempt: string;
   draft: string; decision?: { review: ManualDescriptionReview; description: string };
@@ -288,7 +289,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     ...(reviewingRefund ? { staleTime: 0 } : {}) });
   const [dialog, setDialog] = useState<EditorDialog | null>(null);
   const [bankRequest, setBankRequest] = useState<BankRequest | null>(null);
-  const [bankIssue, setBankIssue] = useState<string | null>(null);
+  const [bankProblem, setBankProblem] = useState<(EditorAccess & { message: string }) | null>(null);
+  const bankIssue = bankProblem && editorScopeIsCurrent(bankProblem) ? bankProblem : null;
   const [descriptionReview, setDescriptionReview] = useState<DescriptionReview | null>(null);
   const [descriptionIssue, setDescriptionIssue] = useState<string | null>(null);
   const liveDescriptionReview = useRef<DescriptionReview | null>(null);
@@ -417,7 +419,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }
 
   async function reload(resetAction = true, stillCurrent = () => true) {
-    if (reloadingRef.current) return;
+    if (reloadingRef.current || !stillCurrent()) return;
     const check = uncheckedSave.current;
     if (check && !editorAccessIsCurrent(check)) {
       setReloadError(true);
@@ -449,7 +451,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         }
       }
       initialize(record.data);
-      setBankIssue(null);
+      setBankProblem(null);
       setDescriptionIssue(null);
       setStatus(check ? 'Latest saved values loaded. Review them before editing again.' : null);
       setUpdateBlocked(null);
@@ -458,18 +460,19 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       if (resetAction) action.reset();
       return record.data.transaction;
     } catch {
-      setReloadError(true);
+      if (stillCurrent()) setReloadError(true);
     } finally {
       reloadingRef.current = false;
       setReloading(false);
     }
   }
 
-  async function publishSnapshot(result: Baseline, stillCurrent = () => true) {
+  async function publishSnapshot(result: Baseline, request: EditorAccess) {
+    if (!editorAccessIsCurrent(request)) return false;
     const recordKey = transactionQuery(client, id).queryKey;
     await Promise.all([queryClient.cancelQueries({ queryKey: editorKey, exact: true }),
       queryClient.cancelQueries({ queryKey: recordKey, exact: true })]);
-    if (!stillCurrent()) return false;
+    if (!editorAccessIsCurrent(request)) return false;
     queryClient.setQueryData(recordKey, result.transaction);
     queryClient.setQueryData(editorKey, result);
     initialize(result);
@@ -491,8 +494,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     meta: { refreshOnError: true },
     mutationFn: (input: SaveRequest) => saveTransactionEdit(client, input.baseline.transaction, input.baseline.context, input.patch, input.allowUnlink),
     onSuccess: async (result, request) => {
-      const stillCurrent = () => editorAccessIsCurrent(request);
-      if (!stillCurrent() || !(await publishSnapshot(result, stillCurrent)) || !stillCurrent()) {
+      if (!(await publishSnapshot(result, request)) || !editorAccessIsCurrent(request)) {
         await queryClient.invalidateQueries();
         return;
       }
@@ -522,22 +524,23 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     gcTime: 0,
     retry: false,
     meta: { refreshOnError: true },
-    mutationFn: (preview: PlaidRestorePreview) => restorePlaidField(client, preview),
-    onSuccess: async (result, preview) => {
-      await publishSnapshot(result);
-      save.reset();
-      setStatus(`Bank ${preview.field} restored. Future bank updates will apply to this ${preview.field}.`);
-      reportActivityEdit(result.transaction, 'updated');
-      scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
+    mutationFn: ({ preview }: BankRestoreRequest) => restorePlaidField(client, preview),
+    onSuccess: async (result, request) => {
+      if (await publishSnapshot(result, request) && editorAccessIsCurrent(request)) {
+        save.reset();
+        setStatus(`Bank ${request.preview.field} restored. Future bank updates will apply to this ${request.preview.field}.`);
+        reportActivityEdit(result.transaction, 'updated');
+        scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
+      } else {
+        requireBankReload(request, 'Bank details were restored. Reload the purchase to see its saved values.');
+      }
       await queryClient.invalidateQueries();
     },
-    onError: (error) => {
+    onError: (error, request) => {
       // A transport failure can follow a committed write. Never submit the
       // reviewed revision again or edit this copy before reading it back.
-      setDialog(null);
-      setBankRequest(null);
       const stale = error && typeof error === 'object' && 'code' in error && error.code === '40001';
-      setBankIssue(stale ? 'The purchase or bank details changed. Reload and review them again.'
+      requireBankReload(request, stale ? 'The purchase or bank details changed. Reload and review them again.'
         : 'We couldn’t confirm the update. Reload to check the saved purchase before making changes.');
       // Closing this screen must not leave the old purchase in the ledger,
       // monthly totals, or an inactive editor. Keep the explicit reload gate.
@@ -546,10 +549,21 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     onSettled: () => { pendingOperation.current = false; },
   });
 
+  function requireBankReload({ reader, accessRevision }: EditorAccess, message: string) {
+    if (!editorScopeIsCurrent({ reader, accessRevision })) return;
+    setDialog(null);
+    setBankRequest(null);
+    setBankProblem({ reader, accessRevision, message });
+  }
+
+  function editorScopeIsCurrent(review: EditorAccess) {
+    return editorReader.current === review.reader &&
+      (!access?.managed || access.monitor.getSnapshot().revision === review.accessRevision);
+  }
+
   function editorAccessIsCurrent(review: EditorAccess) {
-    const accountAccess = access?.monitor.getSnapshot();
-    return navigation.isFocused() && editorReader.current === review.reader && (!access?.managed ||
-      (accountAccess?.status === 'ready' && accountAccess.revision === review.accessRevision));
+    return editorScopeIsCurrent(review) && navigation.isFocused() &&
+      (!access?.managed || access.monitor.getSnapshot().status === 'ready');
   }
 
   const replaceDescription = useMutation({
@@ -782,7 +796,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const restoreReady = !bankReadsPaused && !bankReadsFailed && eligiblePurchase && focused && !staleSnapshot && transaction.isSuccess && !transaction.isPaused &&
     !transaction.isFetching && !accounts.isFetching && (!baseline?.category_id || !categoryTree.isFetching) &&
     !review?.dirty && !splitOpen && !picker && !bankIssue;
-  const reviewingBank = dialog === 'bank' && bankRequest?.reader === sessionScope && bankRequest &&
+  const bankRequestIsCurrent = bankRequest !== null && editorScopeIsCurrent(bankRequest);
+  const reviewingBank = dialog === 'bank' && bankRequest && editorAccessIsCurrent(bankRequest) &&
     restoreReady && bankRequest.baseline === form?.baseline && bankRequest.accountRevision === restoreAccount?.updated_at;
   const bankPreview = useQuery({
     queryKey: ['bank-restore-preview', session?.user.id, id, bankRequest?.field, bankRequest?.attempt],
@@ -850,11 +865,11 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     return () => { latestBankReview.current = null; };
   }, [reviewedBank]);
   useEffect(() => {
-    if (dialog === 'bank' && !pendingOperation.current && (!focused || bankRequest?.reader !== sessionScope || loadError)) {
+    if (dialog === 'bank' && !pending && !pendingOperation.current && (!focused || !bankRequestIsCurrent || loadError)) {
       setBankRequest(null);
       setDialog(null);
     }
-  }, [bankRequest, dialog, focused, loadError, sessionScope]);
+  }, [bankRequestIsCurrent, dialog, focused, loadError, pending]);
   const receiptCategory = categories.data?.find(({ id }) => id === candidate?.category_id);
   const receiptCategoryGroup = categoryTree.data?.find((group) => group.id === receiptCategory?.group_id);
   const receiptScanScope = receiptTextReader.available && receiptEligible && suggestionAccount && session && candidate &&
@@ -1101,7 +1116,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       </Screen>
     );
   }
-  const reloadIssue = unconfirmedSave ? 'We couldn’t confirm this save. Check the saved transaction before editing again.' : bankIssue ?? descriptionIssue;
+  const reloadIssue = unconfirmedSave ? 'We couldn’t confirm this save. Check the saved transaction before editing again.' : bankIssue?.message ?? descriptionIssue;
   if (reloadIssue) return (
     <Screen maxWidth="5xl">
       <ModalHeader title={bankIssue ? 'Check this purchase' : 'Check this transaction'} titleRef={outcomeHeading} onClose={dismiss} closeDisabled={reloading} />
@@ -1112,6 +1127,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         </Text> : null}
         {reloadError ? <ErrorNotice message="Could not reload the transaction. Check your connection and try again." /> : null}
         {unconfirmedSave ? <Button label="Check saved transaction" loading={reloading} onPress={() => { void reload(); }} />
+          : bankIssue ? <Button label="Reload transaction" loading={reloading}
+            onPress={() => { void reload(true, () => editorAccessIsCurrent(bankIssue)); }} />
           : <Button label="Reload transaction" loading={reloading} onPress={requestReload} />}
       </View>
       {confirmation}
@@ -1255,8 +1272,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   function compareWithBank(field: PlaidRestoreField) {
     if (bankHelpDisabled || !restoreReady || !form || !restoreAccount || !canCommit(form.baseline)) return;
     if (!(field === 'amount' ? current.amount_overridden : current.date_overridden)) return;
+    const request = { reader: sessionScope, accessRevision: access?.revision ?? 0 };
+    if (!editorAccessIsCurrent(request)) return;
     Keyboard.dismiss();
-    setBankRequest({ field, baseline: form.baseline, accountRevision: restoreAccount.updated_at, reader: sessionScope, attempt: randomUUID() });
+    setBankRequest({ ...request, field, baseline: form.baseline, accountRevision: restoreAccount.updated_at, attempt: randomUUID() });
     setDialog('bank');
   }
   function cancelBankReview() {
@@ -1266,12 +1285,13 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     setDialog(null);
   }
   function confirmBankReview() {
-    if (!reviewedBank || latestBankReview.current !== reviewedBank || !form || !canCommit(form.baseline)) return;
+    if (!bankRequest || !editorAccessIsCurrent(bankRequest) || !reviewedBank || latestBankReview.current !== reviewedBank ||
+        !form || !canCommit(form.baseline)) return;
     latestBankReview.current = null;
     pendingOperation.current = true;
     setUndo(null);
     setStatus(null);
-    restore.mutate(reviewedBank);
+    restore.mutate({ reader: bankRequest.reader, accessRevision: bankRequest.accessRevision, preview: reviewedBank });
   }
   const mayMove = account?.is_manual && account.visibility === 'private' && account.owner_user_id === session?.user.id
     && !account.is_hidden && account.type !== 'real_estate' && account.type !== 'investment'
@@ -1729,7 +1749,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
             }} />
         </>
       ) : null}
-      {dialog === 'bank' && bankRequest && focused && bankRequest.reader === sessionScope ? (
+      {dialog === 'bank' && bankRequest && focused && bankRequestIsCurrent ? (
         <LedgerActionDialog form title={bankRequest.field === 'date' ? 'Review bank date' : 'Review bank amount'}
           onClose={cancelBankReview} dismissOnBackdrop={!pending}>
           <DialogFocusReturn fallback={bankRequest.field === 'amount' ? bankAmountTrigger : bankDateTrigger} section={bankReturnTarget} />

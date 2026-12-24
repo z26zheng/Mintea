@@ -208,6 +208,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       fetchPlaidRestorePreview: async (_client, field, baseline, signal) => ({ field, baseline, signal }),
       restorePlaidField: async (_client, input) => {
         restores.push(input);
+        if (bank.restoreWait) await bank.restoreWait;
         if (bank.fail) throw bank.fail;
         latest = { ...latest, transaction: { ...latest.transaction, updated_at: 'restored-' + restores.length,
           ...(input.field === 'amount' ? { amount_cents: input.bankAmountCents, amount_overridden: false }
@@ -959,6 +960,97 @@ test('cancel, changed reader, lost focus, edits and stale values retire bank con
   assert.equal(draft('Button', 'Review bank date').disabled, true);
   draft('Button', 'Review bank date').onPress();
   assert.equal(screen.render()('LedgerActionDialog'), undefined);
+});
+
+test('a bank confirmation cannot submit after account access changes before the next render', () => {
+  for (const access of [{ revision: 4 }, { status: 'checking' }]) {
+    const { screen, editor } = purchaseReview();
+    editor('Button', 'Review bank amount').onPress();
+    const confirm = screen.render()('Button', 'Restore bank amount').onPress;
+    screen.setEditAccess(access);
+    confirm();
+    assert.deepEqual(screen.restores, []);
+  }
+});
+
+test('a bank restore cannot publish to a replacement sign-in or access revision', async () => {
+  for (const [change, pause] of [['reader', 'response'], ['access', 'cache']]) {
+    const waiting = Promise.withResolvers();
+    const { screen, editor, bank } = purchaseReview({
+      activityEdit: 'activity-origin',
+      bank: { restoreWait: pause === 'response' ? waiting.promise : undefined },
+      saveCheck: { cancelWait: pause === 'cache' ? waiting.promise : undefined },
+    });
+    editor('Button', 'Review bank amount').onPress();
+    screen.render()('Button', 'Restore bank amount').onPress();
+    await Promise.resolve();
+    if (change === 'reader') bank.reader = {};
+    else screen.setEditAccess({ revision: 4 });
+    screen.render();
+    waiting.resolve();
+    await screen.finishAction();
+    const result = screen.render();
+    assert.equal(screen.restores.length, 1);
+    assert.deepEqual(screen.cacheWrites, []);
+    assert.deepEqual(screen.editDeliveries, []);
+    assert.equal(result('Text', ({ children }) => String(children).includes('Bank amount restored')), undefined);
+    assert.equal(result('Button', 'Reload transaction'), undefined);
+    assert.equal(result('LedgerActionDialog'), undefined);
+    assert.equal(bank.invalidations, 1);
+  }
+});
+
+test('a lost bank restore response from a retired scope cannot block the current editor', async () => {
+  for (const change of ['reader', 'access']) {
+    const waiting = Promise.withResolvers();
+    const { screen, editor, bank } = purchaseReview({ bank: { restoreWait: waiting.promise, lostResponse: true } });
+    editor('Button', 'Review bank date').onPress();
+    screen.render()('Button', 'Restore bank date').onPress();
+    if (change === 'reader') bank.reader = {};
+    else screen.setEditAccess({ revision: 4 });
+    screen.render();
+    waiting.resolve();
+    await screen.finishAction();
+    const result = screen.render();
+    assert.equal(screen.restores.length, 1);
+    assert.equal(result('Button', 'Reload transaction'), undefined);
+    assert.ok(result('TransactionFormHeader'));
+    assert.equal(result('LedgerActionDialog'), undefined);
+    assert.deepEqual(screen.cacheWrites, []);
+    assert.equal(bank.invalidations, 1);
+  }
+});
+
+test('a bank restore that completes while the same reader loses focus still requires a fresh read', async () => {
+  for (const lostResponse of [false, true]) {
+    const waiting = Promise.withResolvers();
+    const saveCheck = {};
+    const { screen, editor, bank } = purchaseReview({ saveCheck, activityEdit: 'activity-origin',
+      bank: { restoreWait: waiting.promise, lostResponse } });
+    editor('Button', 'Review bank amount').onPress();
+    screen.render()('Button', 'Restore bank amount').onPress();
+    screen.setFocused(false);
+    screen.render();
+    waiting.resolve();
+    await screen.finishAction();
+    assert.deepEqual(screen.cacheWrites, []);
+    assert.deepEqual(screen.editDeliveries, []);
+
+    screen.setFocused(true);
+    const issue = screen.render();
+    assert.match(issue('ErrorNotice').message, lostResponse ? /couldn’t confirm/ : /were restored/);
+    const reload = issue('Button', 'Reload transaction').onPress;
+    reload();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(saveCheck.reads, 1);
+    assert.equal(screen.render()('Field', 'Amount (USD)').value, '11.23');
+    assert.equal(screen.restores.length, 1);
+
+    bank.reader = {};
+    screen.render();
+    reload();
+    assert.equal(saveCheck.reads, 1);
+  }
 });
 
 test('paused accounts and failed category checks do not accuse an unchanged purchase of being stale', () => {
