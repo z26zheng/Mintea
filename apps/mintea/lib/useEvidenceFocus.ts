@@ -5,13 +5,13 @@ import { AccessibilityInfo, Platform, type Text, type View } from 'react-native'
 import { focusReturnedControl } from './modalRouteFocus';
 
 /** Restore focus after a screen re-verifies and remounts its evidence. */
-export function useEvidenceFocus(scope: string, ready: boolean, fallback: RefObject<unknown>, nativeTarget?: (key: string) => View | Text | undefined) {
+export function useEvidenceFocus(scope: string | object, ready: boolean, fallback: RefObject<unknown>, nativeTarget?: (key: string) => View | Text | undefined) {
   const prefix = useId();
   const focused = useIsFocused();
   const navigation = useNavigation();
   const [update, setUpdate] = useState(0);
   const pending = useRef<{
-    scope: string;
+    scope: string | object;
     key: string | undefined;
     opener: Element | null;
     fallbackKey: string | undefined;

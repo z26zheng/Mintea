@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { MutationObserver, QueryClient } from '@tanstack/react-query';
 
+import { parseBudgetReminderTarget } from '../packages/core/src/domain/budget.ts';
+import { countUnreadNotifications, isBudgetReminderKind } from '../packages/core/src/domain/notifications.ts';
 import { buildAlertInbox, inboxDueDate, inboxFocusAfterAction, inboxFocusTarget } from '../packages/core/src/domain/notificationInbox.ts';
 
 function notice(key, kind, severity, properties = {}) {
@@ -116,4 +119,299 @@ test('notification actions refuse to write into a new household after their orig
     user_id: reader.id, household_id: reader.household_id, notification_key: key,
     read_at: now.toISOString(), dismissed_until: null, dismissed_at: null,
   }]]);
+});
+
+const route = new URL('../apps/mintea/app/(tabs)/notifications.tsx', import.meta.url);
+const { outputText: routeModule } = ts.transpileModule(readFileSync(route, 'utf8'), {
+  fileName: route.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+});
+const els = (...names) => Object.fromEntries(names.map((name) => [name, name]));
+const node = (type, props) => ({ type, props });
+const settle = () => new Promise(setImmediate);
+
+function inboxScreen(initialNotices) {
+  let cursor;
+  let effects;
+  const slots = [];
+  const writes = [];
+  const destinations = [];
+  const handoffs = [];
+  const focus = [];
+  const refreshes = [];
+  const queryKeys = { notifications: ['notifications'], profile: ['profile'] };
+  const queryClient = new QueryClient({ defaultOptions: { mutations: { gcTime: 0 } } });
+  let reader = { id: 'reader', household_id: 'home' };
+  let sessionScope = {};
+  let refetch = Promise.resolve();
+  queryClient.setQueryData(queryKeys.profile, reader);
+  queryClient.setQueryData(queryKeys.notifications, initialNotices);
+  queryClient.invalidateQueries = (filters) => { refreshes.push(filters); return refetch; };
+  const react = {
+    useState(initial) {
+      const slot = cursor++;
+      if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial;
+      return [slots[slot], (next) => { slots[slot] = typeof next === 'function' ? next(slots[slot]) : next; }];
+    },
+    useRef: (current) => react.useState(() => ({ current }))[0],
+    useMemo(calculate, deps) {
+      const slot = cursor++;
+      const previous = slots[slot];
+      if (previous && deps.every((value, index) => Object.is(value, previous.deps[index]))) return previous.value;
+      const value = calculate();
+      slots[slot] = { deps, value };
+      return value;
+    },
+    useCallback: (callback, deps) => react.useMemo(() => callback, deps),
+    useLayoutEffect(effect, deps) {
+      const slot = cursor++;
+      const previous = slots[slot];
+      if (previous && deps.every((value, index) => Object.is(value, previous.deps[index]))) return;
+      effects.push(() => {
+        previous?.cleanup?.();
+        slots[slot] = { deps, cleanup: effect() };
+      });
+    },
+  };
+  function write(action, key, scope) {
+    const deferred = Promise.withResolvers();
+    writes.push({ action, key, scope, ...deferred });
+    return deferred.promise;
+  }
+  const modules = {
+    react,
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { ...els('Text', 'View'), AppState: { addEventListener: () => ({ remove() {} }) } },
+    'expo-router': {
+      useRouter: () => ({ push: (href) => destinations.push(href) }),
+      useNavigation: () => ({ isFocused: () => true }),
+      useFocusEffect: (effect) => react.useLayoutEffect(effect, [effect]),
+    },
+    '@tanstack/react-query': {
+      useQueryClient: () => queryClient,
+      useQuery: ({ queryKey }) => {
+        const state = queryClient.getQueryState(queryKey);
+        return { ...state, isSuccess: state.status === 'success' };
+      },
+      useMutation(options) {
+        const [observer] = react.useState(() => new MutationObserver(queryClient, options));
+        observer.setOptions(options);
+        const result = observer.getCurrentResult();
+        return { ...result, mutateAsync: result.mutate };
+      },
+    },
+    '@mintea/core': {
+      buildAlertInbox, countUnreadNotifications, inboxDueDate, inboxFocusAfterAction, inboxFocusTarget,
+      isBudgetReminderKind, parseBudgetReminderTarget, queryKeys, toIsoDateInTimeZone() {},
+      notificationsQuery: () => ({ queryKey: queryKeys.notifications }),
+      profileQuery: () => ({ queryKey: queryKeys.profile }),
+      markNotificationRead: (_client, key, _now, scope) => write('read', key, scope),
+      markNotificationUnread: (_client, key, scope) => write('unread', key, scope),
+      dismissNotification: (_client, key, _now, scope) => write('snooze', key, scope),
+      dismissNotificationEvent: (_client, key, _now, scope) => write('dismiss', key, scope),
+    },
+    '../../lib/auth': { useAuth: () => {
+      const original = sessionScope;
+      return { session: { user: reader }, sessionScope, isCurrentSession: () => original === sessionScope };
+    } },
+    '../../lib/billAlertHandoff': { stageBillAlert: (scope, target) => {
+      handoffs.push({ scope, target });
+      return 'handoff';
+    } },
+    '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({
+      idFor: (key) => key,
+      remember: (...args) => focus.push(args),
+      restoreAfterUpdate: (...args) => focus.push(args),
+    }) },
+    '../../components/AppNavigation': els('ProfileShortcut'),
+    '../../components/AlertPreferences': els('AlertPreferences'),
+    '../../components/ui': els('EmptyState', 'ErrorNotice', 'IconButton', 'Loading', 'Screen', 'SegmentedControl', 'Title'),
+    '../../components/Notifications': els('NotificationCard', 'NotificationGroupCard'),
+  };
+  const exports = {};
+  new Function('require', 'exports', routeModule)((name) => {
+    assert.ok(Object.hasOwn(modules, name), name);
+    return modules[name];
+  }, exports);
+  return {
+    writes, refreshes, destinations, handoffs, focus,
+    replaceReader(id) {
+      reader = { id, household_id: id === 'reader' ? 'home' : 'other-home' };
+      sessionScope = {};
+      queryClient.setQueryData(queryKeys.profile, reader);
+    },
+    replaceNotices(next) { queryClient.setQueryData(queryKeys.notifications, next); },
+    data: () => queryClient.getQueryData(queryKeys.notifications),
+    delayRefresh() {
+      const deferred = Promise.withResolvers();
+      refetch = deferred.promise;
+      return deferred;
+    },
+    render() {
+      cursor = 0;
+      effects = [];
+      const nodes = [];
+      function visit(value) {
+        if (Array.isArray(value)) value.forEach(visit);
+        else if (value?.props) {
+          nodes.push(value);
+          visit(value.props.children);
+        }
+      }
+      visit(exports.default());
+      effects.forEach((effect) => effect());
+      return {
+        card: (key) => nodes.find(({ type, props }) => type === 'NotificationCard' && props.notification.key === key)?.props,
+        error: nodes.find(({ type }) => type === 'ErrorNotice')?.props.message,
+      };
+    },
+  };
+}
+
+const readAt = '2026-12-24T15:00:00Z';
+const transactionAlert = notice('debit', 'large-transaction', 'info', { class: 'event', href: '/transaction/debit' });
+const otherAlert = notice('connection', 'connection-health', 'critical', { href: '/connections' });
+const billTarget = { planId: 'phone', nominalDate: '2026-12-24', date: '2026-12-24' };
+const billAlert = notice('phone', 'bill-due', 'warning', { billTarget });
+
+test('opening an unread alert waits only for its write and disables only that card', async () => {
+  const ui = inboxScreen([transactionAlert, otherAlert]);
+  ui.render();
+  await settle();
+  const refresh = ui.delayRefresh();
+  const card = ui.render().card('debit');
+  card.onOpen(card.notification);
+  card.onOpen(card.notification);
+  await settle();
+  const saving = ui.render();
+  assert.equal(saving.card('debit').busy, true);
+  assert.equal(saving.card('connection').busy, false);
+  assert.equal(ui.writes.length, 1);
+  assert.deepEqual(ui.writes[0].scope, { userId: 'reader', householdId: 'home' });
+  assert.deepEqual(ui.destinations, []);
+  assert.equal(ui.refreshes.length, 1);
+
+  ui.writes[0].resolve({ read_at: readAt });
+  await settle();
+  assert.deepEqual(ui.destinations, ['/transaction/debit']);
+  assert.deepEqual(ui.focus, [['debit', 'debit']]);
+  assert.equal(ui.refreshes.length, 2);
+  assert.deepEqual(ui.refreshes[1], { queryKey: ['notifications'], exact: true });
+  const saved = ui.render();
+  assert.equal(saved.card('debit').busy, false);
+  assert.equal(saved.card('debit').notification.readAt, readAt);
+  assert.equal(saved.card('connection').notification.isUnread, true);
+  refresh.resolve();
+});
+
+test('a failed mark-read stays retryable and the successful retry opens the scoped bill target', async () => {
+  const ui = inboxScreen([billAlert]);
+  ui.render();
+  await settle();
+  const first = ui.render().card('phone');
+  first.onOpen(first.notification);
+  await settle();
+  ui.writes[0].reject(new Error('Could not save this alert'));
+  await settle();
+  const failed = ui.render();
+  assert.equal(failed.error, 'Could not save this alert');
+  assert.equal(failed.card('phone').busy, false);
+  assert.equal(failed.card('phone').notification.isUnread, true);
+  assert.deepEqual(ui.destinations, []);
+  assert.deepEqual(ui.handoffs, []);
+  assert.equal(ui.refreshes.length, 1);
+
+  const retry = failed.card('phone');
+  retry.onOpen(retry.notification);
+  await settle();
+  ui.writes[1].resolve({ read_at: readAt });
+  await settle();
+  assert.equal(ui.render().error, undefined);
+  assert.deepEqual(ui.handoffs, [{ scope: { userId: 'reader', householdId: 'home' }, target: billTarget }]);
+  assert.deepEqual(ui.destinations, [{ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billAlert: 'handoff' } }]);
+});
+
+test('a late write or error never updates or opens an alert after sign-in is replaced', async () => {
+  for (const id of ['reader', 'other-reader']) {
+    for (const succeeds of [true, false]) {
+      const ui = inboxScreen([billAlert]);
+      ui.render();
+      await settle();
+      const card = ui.render().card('phone');
+      card.onOpen(card.notification);
+      await settle();
+
+      // Replace auth and cache before a subsequent React render updates the scene.
+      ui.replaceReader(id);
+      ui.replaceNotices([{ ...billAlert, title: 'Current login alert' }]);
+      if (succeeds) ui.writes[0].resolve({ read_at: readAt });
+      else ui.writes[0].reject(new Error('Old login error'));
+      await settle();
+      assert.equal(ui.data()[0].isUnread, true);
+      assert.equal(ui.refreshes.length, 1);
+      assert.deepEqual(ui.destinations, []);
+      assert.deepEqual(ui.handoffs, []);
+      assert.deepEqual(ui.focus, []);
+      ui.render();
+      await settle();
+      const replacement = ui.render();
+      assert.equal(replacement.error, undefined);
+      assert.equal(replacement.card('phone').busy, false);
+    }
+  }
+});
+
+test('a newer alert open supersedes the pending navigation while both writes can succeed', async () => {
+  const ui = inboxScreen([transactionAlert, otherAlert]);
+  ui.render();
+  await settle();
+  const before = ui.render();
+  before.card('debit').onOpen(transactionAlert);
+  before.card('connection').onOpen(otherAlert);
+  await settle();
+  assert.deepEqual(ui.writes.map(({ key }) => key), ['debit', 'connection']);
+  ui.writes[0].resolve({ read_at: readAt });
+  ui.writes[1].resolve({ read_at: readAt });
+  await settle();
+  assert.deepEqual(ui.destinations, ['/connections']);
+  assert.ok(ui.data().every(({ isUnread }) => !isUnread));
+});
+
+test('a pending open cannot hand off a bill or Budget target that changed in the inbox', async () => {
+  const budgetTarget = {
+    targetId: 'aaaaaaaa-0000-4000-8000-000000000001', categoryId: 'aaaaaaaa-0000-4000-8000-000000000002',
+    dueOn: '2026-12-24',
+  };
+  const budgetAlert = notice('savings', 'budget-funding-due', 'info', { href: '/(tabs)/budget', budgetTarget });
+  for (const [before, updated] of [
+    [billAlert, { ...billAlert, billTarget: { ...billTarget, nominalDate: '2026-12-25' } }],
+    [budgetAlert, { ...budgetAlert, budgetTarget: { ...budgetTarget, dueOn: '2026-12-25' } }],
+  ]) {
+    const ui = inboxScreen([before]);
+    ui.render();
+    await settle();
+    ui.render().card(before.key).onOpen(before);
+    await settle();
+    ui.replaceNotices([updated]);
+    ui.writes[0].resolve({ read_at: readAt });
+    await settle();
+    assert.deepEqual(ui.destinations, []);
+    assert.deepEqual(ui.handoffs, []);
+    assert.match(ui.render().error, /unavailable/);
+  }
+});
+
+test('snoozing a bill moves focus to the surviving alert while refresh is pending', async () => {
+  const ui = inboxScreen([billAlert, transactionAlert]);
+  ui.render();
+  await settle();
+  const refresh = ui.delayRefresh();
+  ui.render().card('phone').onDismiss(billAlert);
+  await settle();
+  assert.equal(ui.writes[0].action, 'snooze');
+  ui.writes[0].resolve({ read_at: null });
+  await settle();
+  assert.deepEqual(ui.focus, [['debit']]);
+  assert.deepEqual(ui.data(), [transactionAlert]);
+  assert.equal(ui.refreshes.length, 2);
+  refresh.resolve();
 });
