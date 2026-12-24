@@ -95,8 +95,10 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   };
   const field = (props) => {
     fields.set(props.label, props);
-    if (props.ref) props.ref.current = { focus: () => focus.push(props.label) };
-    return null;
+    if (props.ref) props.ref.current = { focus: () => {
+      if (platform !== 'android' || props.editable !== false) focus.push(props.label);
+    } };
+    return props.accessory ?? null;
   };
   const trackEffect = (effect, deps) => {
     const slot = hookSlot();
@@ -146,6 +148,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       useWindowDimensions: () => viewport, Platform: { OS: platform }, Image: (props) => { images.push(props); return null; },
       Dimensions: { get: () => viewport, addEventListener: listen },
       BackHandler: { addEventListener: listen },
+      AppState: { addEventListener: () => ({ remove: empty }) },
       Pressable: button, KeyboardAvoidingView: pass, ScrollView: ({ children, ref }) => {
         if (ref) ref.current = { scrollTo: (position) => scrolls.push(position) };
         return children;
@@ -244,6 +247,12 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     Object.assign(module['../../components/auth/AuthFrame'], {
       AuthDivider, AuthFrame: isolated('auth frame', AuthFrame), AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard,
     });
+  }
+  if (path === 'app/(auth)/sign-in.tsx') {
+    const { AuthPasswordField } = load('components/auth/AuthPasswordField.tsx', {
+      ...module, './AuthFrame': module['../../components/auth/AuthFrame'], './useClearOnLeave': module['../../components/auth/useClearOnLeave'],
+    });
+    module['../../components/auth/AuthPasswordField'] = { AuthPasswordField: isolated('password field', AuthPasswordField) };
   }
   if (['app/(auth)/sign-in.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
     module['../../components/auth/RequestConfirmationLink'] = load('components/auth/RequestConfirmationLink.tsx', {
@@ -1050,6 +1059,64 @@ test('canceling pending password sign-in keeps the form and invitation available
     screen.render();
     assert.equal(screen.fields.get('Password').editable, true, platform);
     assert.equal(screen.fields.get('Password').value, '', platform);
+  }
+});
+
+test('Android sign-in cancel focuses a blank, masked password unless the reader edits email or leaves', async () => {
+  for (const next of ['retry', 'edit email', 'back', 'blur']) {
+    const pending = Promise.withResolvers();
+    const keyboardEvents = [];
+    const screen = view('app/(auth)/sign-in.tsx', {
+      platform: 'android', deferFrames: true, dismissKeyboard: () => keyboardEvents.push('dismiss'),
+      auth: { signIn: () => pending.promise },
+    });
+    screen.render();
+    screen.focusCurrentRoute();
+    screen.flushFrames();
+    assert.equal(screen.fields.get('Email address').value, '');
+    assert.equal(screen.fields.get('Password').value, '');
+    assert.equal(screen.fields.get('Password').placeholder, undefined);
+    screen.fields.get('Email address').onChangeText('reader@example.test');
+    screen.fields.get('Password').onChangeText('fixture-password');
+    screen.render();
+    screen.actions.get('Show password').onPress();
+    screen.render();
+    assert.equal(screen.fields.get('Password').secureTextEntry, false);
+    assert.ok(screen.actions.has('Hide password'));
+
+    const signingIn = screen.actions.get('Sign in').onPress();
+    screen.render();
+    assert.deepEqual(keyboardEvents, ['dismiss']);
+    assert.equal(screen.fields.get('Password').editable, false);
+    assert.equal(screen.fields.get('Password').secureTextEntry, true);
+    screen.actions.get('Cancel sign-in').onPress();
+    screen.render();
+    const password = screen.fields.get('Password');
+    assert.equal(password.value, '');
+    assert.equal(password.secureTextEntry, true);
+    assert.equal(password.autoComplete, 'current-password');
+    assert.ok(screen.actions.has('Show password'));
+    assert.equal(screen.focus.includes('Password'), false);
+
+    if (next === 'edit email') {
+      const email = screen.fields.get('Email address');
+      email.onPressIn();
+      email.onChangeText('new-address@example.test');
+    } else if (next === 'back') {
+      const [back] = screen.listeners.get('hardwareBackPress');
+      assert.equal(back(), false);
+    } else if (next === 'blur') {
+      screen.blurCurrentRoute();
+    }
+    screen.flushFrames();
+    assert.equal(screen.focus.includes('Password'), next === 'retry', next);
+    if (next === 'retry') password.onChangeText('replacement-password');
+    screen.render();
+    assert.equal(screen.fields.get('Email address').value, next === 'edit email' ? 'new-address@example.test' : 'reader@example.test');
+    assert.equal(screen.fields.get('Password').value, next === 'retry' ? 'replacement-password' : '');
+    assert.equal(screen.fields.get('Password').secureTextEntry, true);
+    pending.resolve();
+    await signingIn;
   }
 });
 

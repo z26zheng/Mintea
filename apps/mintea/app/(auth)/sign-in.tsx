@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { BackHandler, Platform, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { AuthActionError, useAuth } from '../../lib/auth';
@@ -92,6 +92,7 @@ export default function SignIn() {
   const clearCooldown = cooldown.clear;
 
   function clearPassword() {
+    focusAfterPasswordCancel.current = false;
     setPassword('');
     setPasswordTouched(false);
   }
@@ -104,7 +105,6 @@ export default function SignIn() {
   }
 
   useClearOnLeave(() => {
-    focusAfterPasswordCancel.current = false;
     clearPassword();
     abortActiveAction();
   });
@@ -117,6 +117,12 @@ export default function SignIn() {
   }, []);
   useFocusEffect(useCallback(() => {
     if (Platform.OS === 'web') return cancelGoogle;
+    if (Platform.OS !== 'android') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      focusAfterPasswordCancel.current = false;
+      return false;
+    });
+    return () => back.remove();
   }, [cancelGoogle]));
 
   const taskEntry = params.task;
@@ -141,8 +147,7 @@ export default function SignIn() {
       setBusy(null);
       clearCooldown();
     }
-    setPassword('');
-    setPasswordTouched(false);
+    clearPassword();
     setConfirmation(null);
     setRequestingConfirmation(false);
     setEmailTouched(false);
@@ -153,8 +158,15 @@ export default function SignIn() {
 
   useLayoutEffect(() => {
     if (busy || !focusAfterPasswordCancel.current) return;
-    focusAfterPasswordCancel.current = false;
-    passwordInput.current?.focus();
+    const focusPassword = () => {
+      if (!focusAfterPasswordCancel.current || activeAction.current) return;
+      focusAfterPasswordCancel.current = false;
+      passwordInput.current?.focus();
+    };
+    if (Platform.OS !== 'android') return focusPassword();
+    // Wait for Android to make the secure field editable before moving keyboard focus.
+    const frame = requestAnimationFrame(focusPassword);
+    return () => cancelAnimationFrame(frame);
   }, [busy]);
 
   useEffect(() => {
@@ -212,6 +224,7 @@ export default function SignIn() {
 
   function start(kind: Action) {
     if (activeAction.current) return null;
+    focusAfterPasswordCancel.current = false;
     const canCancel = (kind === 'password' && !isSignUp) ||
       (Platform.OS !== 'web' && (kind === 'google' || kind === 'apple'));
     const action = { kind, cancellation: canCancel ? new AbortController() : undefined };
@@ -233,9 +246,9 @@ export default function SignIn() {
   function cancelPasswordSignIn() {
     const action = activeAction.current;
     if (action?.kind !== 'password' || !action.cancellation) return;
-    focusAfterPasswordCancel.current = Platform.OS === 'web';
     abortActiveAction();
     clearPassword();
+    focusAfterPasswordCancel.current = Platform.OS === 'web' || Platform.OS === 'android';
     setNotice('Sign-in canceled.');
   }
 
@@ -436,6 +449,7 @@ export default function SignIn() {
         ref={emailInput}
         label="Email address"
         value={email}
+        onPressIn={() => { focusAfterPasswordCancel.current = false; }}
         onChangeText={(value) => {
           if (value.trim().toLowerCase() !== email.trim().toLowerCase()) webPasswordForm.current = {};
           setEmail(value);
