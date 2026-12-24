@@ -142,7 +142,7 @@ function SettingsWorkspace() {
         panel.current?.getScrollableNode());
       return;
     }
-    const reveal = currentTopic === 'session' ? node : visibleControl;
+    const reveal = currentTopic === 'session' || currentTopic === 'other-sessions' ? node : visibleControl;
     reveal.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current.key, currentTopic, focused, isWeb, mountedTarget, requestedFocus, searching]);
 
