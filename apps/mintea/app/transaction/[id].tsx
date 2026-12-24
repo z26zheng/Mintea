@@ -1415,7 +1415,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
             ? 'w-full min-w-0 max-w-full flex-row flex-wrap gap-2 sm:w-auto'
             : 'min-w-0 max-w-full flex-row flex-wrap gap-2'}>
             {splitParentId ? <Button ref={splitParentTrigger} label="Open split editor" variant="secondary" disabled={!canOpenSplitParent}
-              className="basis-[150px] grow px-3 sm:basis-auto sm:grow-0"
+              className="basis-[11rem] grow sm:basis-auto sm:grow-0"
               onPress={(event) => {
                 if (!canOpenSplitParent || !readOnline() || pendingOperation.current || reloadingRef.current ||
                     !editorAccessIsCurrent({ reader: sessionScope, accessRevision: access?.revision ?? 0 }) ||
@@ -1426,7 +1426,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
             {canManageReceipts ? <Button ref={receiptsTrigger} label="Receipts" variant="secondary"
               disabled={busy} onPress={() => { setAddReceiptOnOpen(false); setDialog('receipt'); }} /> : receiptParentId ? (
                 <Button ref={originalReceiptsTrigger} label="View receipts" accessibilityLabel="View receipts on original transaction"
-                  variant="secondary" className="basis-[150px] grow px-3 sm:basis-auto sm:grow-0"
+                  variant="secondary" className="basis-[8.5rem] grow sm:basis-auto sm:grow-0"
                   disabled={busy || !receiptScopeReady || staleSnapshot}
                   onPress={(event) => {
                     if (pendingOperation.current || reloadingRef.current || !navigation.isFocused()) return;

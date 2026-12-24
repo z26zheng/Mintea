@@ -301,6 +301,7 @@ function Transactions() {
   const navigation = useNavigation<{ setParams(next: Partial<LinkedFilters>): void }>();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
+  const controls = useRef<ScrollView>(null);
   const { colors } = useTheme();
   const motionAllowed = useMotionAllowed();
   const { isWide } = useBreakpoint();
@@ -1336,6 +1337,17 @@ function Transactions() {
   const confirmationActions = `min-w-0 max-w-full flex-row flex-wrap items-center gap-1 ${compactConfirmation ? '' : 'shrink'}`;
   const confirmationClose = `h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS} ${CONTROL_FEEDBACK} ${compactConfirmation
     ? 'absolute right-0 top-0' : ''}`;
+  const recordedToken = recordedEntry ? recordingReceiptToken : null;
+  const updatedToken = editedEntry ? editedEntryToken : null;
+  const revealed = useRef<{ recorded?: string; edited?: string }>({});
+  useLayoutEffect(() => {
+    if (!focused) return;
+    const freshSave = recordedToken && revealed.current.recorded !== recordedToken;
+    const freshEdit = updatedToken && revealed.current.edited !== updatedToken;
+    if (freshSave || freshEdit) controls.current?.scrollTo({ y: 0, animated: false });
+    if (recordedToken) revealed.current.recorded = recordedToken;
+    if (updatedToken) revealed.current.edited = updatedToken;
+  }, [focused, recordedToken, updatedToken]);
 
   function beginActivityEdit(id: string, accountId: string) {
     if (!activityScope) return;
@@ -1469,15 +1481,14 @@ function Transactions() {
     onChange: (direction: Direction) => setState((value) => ({ ...value, direction })),
   };
 
-  return (
-    <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
-      <View className="w-full max-w-[1272px] flex-1 self-center"
-        onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
-        <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 pb-3 pt-3 sm:pt-5">
-          <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className="min-w-0 max-w-full grow text-2xl font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 sm:text-3xl web:[overflow-wrap:anywhere]">
+  const header = (
+      <ScrollView ref={controls} testID="activity-controls" keyboardShouldPersistTaps="handled" nestedScrollEnabled
+        style={{ maxHeight: '75%', flexGrow: 0 }} alwaysBounceVertical={false}>
+        <View className={`flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
+          <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={`min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
             Transactions
           </Text>
-          <View className="ml-auto max-w-full flex-row flex-wrap items-center justify-end gap-2">
+          <View className={`ml-auto max-w-full flex-row flex-wrap items-center justify-end ${layout.compactRows ? 'gap-1' : 'gap-2'}`}>
             <Pressable accessibilityRole="button" accessibilityLabel="Refresh transactions"
               disabled={refreshDisabled} accessibilityState={{ disabled: refreshDisabled, busy: page.isRefetching }}
               onPress={refreshTransactions}
@@ -1494,7 +1505,7 @@ function Transactions() {
               <Pressable accessibilityRole="button" accessibilityLabel="Import transactions"
                 disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
                 onPress={(event) => openEntry('import', event.currentTarget)}
-                className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 py-2 hover:bg-ink-100 disabled:opacity-60 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS} ${CONTROL_FEEDBACK}`}>
+                className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white py-2 hover:bg-ink-100 disabled:opacity-60 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${layout.compactRows ? 'px-1.5' : 'px-2.5'} ${FOCUS} ${CONTROL_FEEDBACK}`}>
                 {layout.showControlLabels ? <Ionicons name="cloud-upload-outline" size={18} color={colors.textMuted} accessible={false} aria-hidden /> : null}
                 <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">
                   {layout.showControlLabels ? 'Import transactions' : 'Import'}
@@ -1504,8 +1515,8 @@ function Transactions() {
             <Pressable onPress={(event) => openEntry('add', event.currentTarget)}
               accessibilityRole="button" accessibilityLabel={addLabel}
               disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
-              className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] px-2.5 py-2 hover:bg-mint-800 disabled:opacity-60 ${FOCUS}`}>
-              <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden />
+              className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] py-2 hover:bg-mint-800 disabled:opacity-60 ${layout.compactRows ? 'px-2' : 'px-2.5'} ${FOCUS}`}>
+              {!layout.compactRows ? <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden /> : null}
               <Text className="min-w-0 shrink text-sm font-semibold text-white">{layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
             </Pressable>
           </View>
@@ -1900,6 +1911,15 @@ function Transactions() {
           </View>
         ) : null}
 
+      </ScrollView>
+  );
+
+  return (
+    <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+      <View className="w-full max-w-[1272px] flex-1 self-center"
+        onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
+        {/* Keep the ledger scrollable even with a long confirmation or enlarged text. */}
+        {header}
         <View testID="transaction-ledger" accessibilityState={{ busy: updatingLedger }} aria-busy={updatingLedger}
           className={filteredEmpty ? 'min-h-0 flex-1' : `min-h-0 flex-1 overflow-hidden border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${isWide
             ? 'mx-4 mb-3 rounded-2xl border' : 'border-t'}`}>

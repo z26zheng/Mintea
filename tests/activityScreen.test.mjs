@@ -1097,6 +1097,33 @@ test('compact Activity gives the save message a full row and keeps both actions 
   }
 });
 
+test('a new save reveals its confirmation without moving the transaction list or pinning filters to the top', () => {
+  const screen = activityScreen({ wide: false, width: 320, fontScale: 1.6, effects: true });
+  screen.render();
+  const panel = screen.find(({ props }) => props.testID === 'activity-controls');
+  assert.equal(panel.type, 'ScrollView');
+  assert.equal(panel.props.style.maxHeight, '75%');
+  assert.equal(panel.props.keyboardShouldPersistTaps, 'handled');
+  assert.equal([...elements(panel)].includes(screen.list()), false);
+  const scrolls = [];
+  panel.props.ref.current = { scrollTo: (position) => scrolls.push(position) };
+  screen.action('Add transaction').props.onPress({ currentTarget: {} });
+  screen.setFocused(false);
+  screen.deliverRecording(screen.opened[0].params.activityReturn, 'saved-transaction');
+  screen.render();
+  assert.deepEqual(scrolls, []);
+  screen.setFocused(true);
+  screen.render();
+  assert.deepEqual(scrolls, [{ y: 0, animated: false }]);
+  screen.action('Transaction filters').props.onPress();
+  screen.render();
+  screen.setFocused(false);
+  screen.render();
+  screen.setFocused(true);
+  screen.render();
+  assert.equal(scrolls.length, 1);
+});
+
 test('the first purchase returns with Activity filters and its exact receipt after the new account rotates access', () => {
   const access = { status: 'ready', revision: 0 };
   const initialScope = {};
