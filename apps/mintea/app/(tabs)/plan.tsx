@@ -18,7 +18,8 @@ import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { SavingsFundingEditor } from '../../components/planning/SavingsFundingEditor';
 import { SavingsGoals } from '../../components/planning/SavingsGoals';
 import { usePlanProfile } from '../../components/planning/usePlanAccounts';
-import { Button, Card, DecorativeIcon, ErrorNotice, IconBadge, IconButton, SegmentedControl, Skeleton } from '../../components/ui';
+import { Button, Card, DecorativeIcon, ErrorNotice, IconBadge, IconButton, PageHeader, SegmentedControl, Skeleton } from '../../components/ui';
+import { useBreakpoint } from '../../lib/breakpoints';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { retainedReview } from '../../lib/retainedReview';
 import { useTheme } from '../../lib/theme';
@@ -71,8 +72,15 @@ function PlanNavigation({ section, select, cashFlowTab }: {
 
 function PlanCalendar() {
   const focused = useIsFocused();
+  const { isCompact } = useBreakpoint();
   const { userId, profile } = usePlanProfile(focused);
-  return <HouseholdCalendar reader={userId} profile={profile}>{(calendar) => <Plan calendar={calendar} />}</HouseholdCalendar>;
+  return (
+    <HouseholdCalendar reader={userId} profile={profile} fallbackHeader={isCompact ? (
+      <PageHeader title="Plan" action={<ProfileShortcut placement="header" current="plan" />} />
+    ) : null}>
+      {(calendar) => <Plan calendar={calendar} />}
+    </HouseholdCalendar>
+  );
 }
 
 function Plan({ calendar }: { calendar: Calendar }) {

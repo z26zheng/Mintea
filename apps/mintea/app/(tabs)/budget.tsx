@@ -76,7 +76,7 @@ import { useBudgetDialogHandoff } from '../../components/budget/useBudgetDialogH
 import { BudgetWeeklyTarget } from '../../components/budget/BudgetWeeklyTarget';
 import { BudgetTagPlans } from '../../components/budget/BudgetTagPlans';
 import { BudgetSavingsPreview, type BudgetSavingsRoom } from '../../components/budget/BudgetSavingsPreview';
-import { Button, Card, EmptyState, ErrorNotice, Field, Money, SegmentedControl, Skeleton } from '../../components/ui';
+import { Button, Card, EmptyState, ErrorNotice, Field, Money, PageHeader, SegmentedControl, Skeleton } from '../../components/ui';
 
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-400';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -112,10 +112,17 @@ type IrregularEditor = { month: string; category: CategoryRow; target?: BudgetIr
 function BudgetCalendar() {
   const { client, session } = useAuth();
   const focused = useIsFocused();
+  const { isCompact } = useBreakpoint();
   const reader = session?.user.id;
   const profile = useQuery({ ...profileQuery(client), ...reportingProfileRefresh(focused),
     refetchOnMount: focused ? 'always' : true, enabled: Boolean(reader) });
-  return <HouseholdCalendar reader={reader} profile={profile}>{(calendar) => <Budget calendar={calendar} />}</HouseholdCalendar>;
+  return (
+    <HouseholdCalendar reader={reader} profile={profile} fallbackHeader={isCompact ? (
+      <PageHeader title="Budget" action={<ProfileShortcut placement="header" current="budget" />} />
+    ) : null}>
+      {(calendar) => <Budget calendar={calendar} />}
+    </HouseholdCalendar>
+  );
 }
 
 function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Calendar }) {

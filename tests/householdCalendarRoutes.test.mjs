@@ -24,6 +24,7 @@ const query = (name) => (...args) => ({ queryKey: [name, ...args] });
 
 function screen(name, limitStore) {
   let online = true;
+  let width = 800;
   let observedInstant = instant;
   let params = { section: 'cashflow' };
   const paramChanges = [];
@@ -54,7 +55,9 @@ function screen(name, limitStore) {
   let slot;
   const currentProfile = () => ({ error: null, refetch: noop, dataUpdatedAt: 1, ...profile });
   const ui = {
-    Screen: pass, Loading: ({ label }) => label, ErrorNotice: ({ message }) => message,
+    Screen: ({ header, children }) => React.createElement(React.Fragment, null, header, children),
+    PageHeader: ({ title, action }) => React.createElement('header', null, title, action),
+    Loading: ({ label }) => label, ErrorNotice: ({ message }) => message,
     Card: pass, Button: (props) => { limitControls.set(props.label, props); return null; },
     Field: (props) => { limitControls.set(props.label, props); return null; },
     IconButton: empty, IconBadge: empty, DecorativeIcon: empty, EmptyState: empty, Money: empty, SegmentedControl: empty, Skeleton: empty,
@@ -124,12 +127,13 @@ function screen(name, limitStore) {
       fetchBudgetSpending: (_, month, date, __, household) => spending.push({ month, date, household }),
     },
     '../../components/RequireAuth': { RequireAuth: pass },
-    '../../components/AppNavigation': { ProfileShortcut: empty },
+    '../../components/AppNavigation': { ProfileShortcut: ({ placement, current }) => width < 768 && viewer
+      ? React.createElement('a', { 'data-profile': current, 'data-placement': placement }, 'Profile') : null },
     '../../components/ui': ui,
     '../../lib/auth': { useAuth: () => ({ client: {}, session: viewer ? { user: { id: viewer } } : null, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/modalRouteFocus': { focusReturnedControl: ({ opener }) => { focusedControls.push(opener); } },
-    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 800 }) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: width < 768 }) },
     '../../lib/formKeyboard': { formKeyboardDismissMode: () => 'none', decimalFormAmount: (value) => value },
     '../../lib/useReportingDate': {
       reportingProfileRefresh: (active) => active ? { refetchOnReconnect: 'always', refetchOnWindowFocus: 'always' } : {},
@@ -227,6 +231,7 @@ function screen(name, limitStore) {
     setInstant(value) { observedInstant = new Date(value); },
     setBudgetResults(results) { budgetResults = results; },
     setOnline(value) { online = value; },
+    setWidth(value) { width = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
       slot = 0;
       limitControls.clear();
@@ -328,6 +333,35 @@ test('Plan mounts date-dependent workspaces only after verifying the household t
 
 
 for (const route of ['budget', 'plan']) {
+  test(`${route} keeps Profile visible while a phone checks or recovers its calendar`, () => {
+    const view = screen(route);
+    const title = route === 'budget' ? 'Budget' : 'Plan';
+    const profileLink = `<a data-profile="${route}" data-placement="header">Profile</a>`;
+    const pending = { isPending: true };
+    const opened = { isSuccess: true, data: reader };
+    const failedRefresh = { isError: true, isRefetchError: true, data: reader };
+    const fallbackHeader = `<header>${title}${profileLink}</header>`;
+
+    view.setWidth(390);
+    for (const result of [pending, { ...pending, isPaused: true }, { isError: true }]) {
+      const markup = view.render(result);
+      assert.ok(markup.includes(fallbackHeader));
+      assert.equal(markup.split(profileLink).length - 1, 1);
+    }
+    assert.doesNotMatch(view.render(pending, null), /data-profile/);
+
+    const ready = view.render(opened);
+    assert.equal(ready.includes(fallbackHeader), false);
+    assert.equal(ready.split(profileLink).length - 1, 1);
+    const covered = view.render(failedRefresh);
+    assert.ok(covered.includes('<div hidden="">'));
+    assert.ok(covered.includes(`</div>${fallbackHeader}`));
+
+    view.setWidth(1024);
+    assert.doesNotMatch(view.render(failedRefresh), /data-profile|<header>/);
+    assert.doesNotMatch(view.render(opened), /data-profile|<header>/);
+  });
+
   test(`${route} hides the same workspace on a failed refresh and restores its key after retry`, () => {
     const view = screen(route);
     const opened = { isSuccess: true, data: reader };
@@ -505,7 +539,11 @@ test('Budget stops offering removal when the latest shared limit has already bee
   const view = sharedLimitFixture();
   const { control, render, plan, writes } = view;
   view.changePlan(null);
-  await control('Remove limit').onPress();
+  control('Remove limit').onPress();
+  assert.match(render(), /The saved \$12\.00 amount will be removed/);
+  assert.deepEqual(writes, []);
+  control('Remove limit').onPress();
+  await setImmediate();
   assert.match(render(), /This shared limit changed/);
   control('Load latest limit').onPress();
   await setImmediate();

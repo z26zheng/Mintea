@@ -22,10 +22,11 @@ export function useRequireHouseholdCalendar() {
 }
 
 export function HouseholdCalendar({
-  reader, profile, children,
+  reader, profile, fallbackHeader, children,
 }: {
   reader?: string;
   profile: UseQueryResult<ProfileRow>;
+  fallbackHeader?: ReactNode;
   children: (calendar: Calendar) => ReactNode;
 }) {
   const current = profile.data;
@@ -64,7 +65,7 @@ export function HouseholdCalendar({
         </Activity>
       ) : null}
       {!ready ? (
-        <Screen className="p-4" maxWidth="6xl">
+        <Screen className="p-4" maxWidth="6xl" header={fallbackHeader}>
           {profile.isPending && !profile.isPaused ? <Loading label="Checking your household calendar…" />
             : <ErrorNotice message={profile.isPaused ? 'Reconnect to check your household calendar.' : 'Could not verify your household calendar.'}
               onRetry={() => { void profile.refetch(); }} />}
