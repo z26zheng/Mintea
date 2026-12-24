@@ -1428,9 +1428,15 @@ function Transactions() {
   const editedEntry = focused && scopedEdit?.result && editedAccountId && !editedReceipt.missing &&
     activityAccounts?.accounts.some(({ id }) => id === editedAccountId) ? { ...scopedEdit, result: scopedEdit.result, accountId: editedAccountId } : null;
   const canUndoEdit = Boolean(scopedEdit?.undo && editedEntry?.accountId === scopedEdit.accountId);
+  // Editing a just-recorded transaction should leave one place to reopen
+  // it. Keep the original balance shortcuts on the latest confirmation.
+  const combinedReceipt = Boolean(editedEntry && recordedEntry?.id === editedEntry.id);
+  const editViewLabel = editedEntry?.result === 'moved' ? 'View moved transaction'
+    : editedEntry?.result === 'undone' ? (recordedEntry && !combinedReceipt ? 'View restored transaction' : 'View transaction')
+    : 'View updated transaction';
   const latestReceiptEntries = useRef<{ recorded?: ConfirmedEntry; edited?: ConfirmedEntry }>({});
   latestReceiptEntries.current = focused ? {
-    recorded: recordedEntry && recordedAccount ? { id: recordedEntry.id, accountId: recordedAccount.id } : undefined,
+    recorded: !combinedReceipt && recordedEntry && recordedAccount ? { id: recordedEntry.id, accountId: recordedAccount.id } : undefined,
     edited: editedEntry ?? undefined,
   } : {};
   const excludedByFilters = '. Your current Activity filters don’t show it.';
@@ -1444,6 +1450,26 @@ function Transactions() {
   const confirmationActions = `min-w-0 max-w-full flex-row flex-wrap items-center gap-1 ${compactConfirmation ? '' : 'shrink'}`;
   const confirmationClose = `h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS} ${CONTROL_FEEDBACK} ${compactConfirmation
     ? 'absolute right-0 top-0' : ''}`;
+  const balanceNote = recordedAccount && (
+    <Text className="text-xs leading-4 text-mint-950 dark:text-mint-100">
+      {layout.compactRows && recordedAccount.is_manual && !recordedTransfer
+        ? recordedAccount.visibility === 'family' ? 'Shared balance unchanged.' : 'Balance unchanged.'
+        : recordedActivityBalanceNote(recordedAccount, recordedTransfer)}
+    </Text>
+  );
+  const balanceActions = reviewableBalances.map((account) => {
+    const name = activityAccounts?.labels.get(account.id) ?? account.name;
+    const label = recordedTransfer ? (account.id === recordedAccount?.id ? 'Source balance' : 'Destination balance') : 'Review balance';
+    return <BulkButton key={account.id} disabled={!focused || editUndo.isPending}
+      label={name === account.name ? label : `${label} · ${name}`}
+      accessibilityLabel={`Review balance for ${name}`} onPress={(event) => {
+        const latest = latestBalanceAccounts.current.find(({ id }) => id === account.id);
+        if (operationInFlight.current || !latest || !session || !entryAccessIsCurrent()) return;
+        const params = canConfirmManualAccountBalance(latest, session.user.id)
+          ? { id: latest.id, focus: 'balance' } : { id: latest.id };
+        openModal({ pathname: '/account/[id]', params }, event.currentTarget, () => heading.current);
+      }} />;
+  });
   const recordedToken = recordedEntry ? recordingReceiptToken : null;
   const updatedToken = editedEntry ? editedEntryToken : null;
   const revealed = useRef<{ recorded?: string; edited?: string }>({});
@@ -1639,7 +1665,7 @@ function Transactions() {
           </View>
         </View>
 
-        {recordedEntry && recordedAccount ? (
+        {recordedEntry && recordedAccount && !combinedReceipt ? (
           <View className={confirmationSurface}>
             <View className={confirmationMessage}>
               {showSavedMark ? <SavedMark small /> : null}
@@ -1647,9 +1673,7 @@ function Transactions() {
                 <Text role="status" accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-950 dark:text-mint-100">
                   {(recordedTransfer ? 'Transfer recorded' : 'Transaction recorded') + (recordedReceipt.outsideFilters ? excludedByFilters : '')}
                 </Text>
-                <Text className="text-xs leading-4 text-mint-950 dark:text-mint-100">
-                  {recordedActivityBalanceNote(recordedAccount, recordedTransfer)}
-                </Text>
+                {balanceNote}
               </View>
             </View>
             <View className={confirmationActions}>
@@ -1661,19 +1685,7 @@ function Transactions() {
                 openModal({ pathname: '/transaction/[id]', params: { id: recordedEntry.id, ...(activityEdit ? { activityEdit } : {}) } },
                   event.currentTarget, () => heading.current);
               }} />
-              {reviewableBalances.map((account) => {
-                const name = activityAccounts?.labels.get(account.id) ?? account.name;
-                const label = recordedTransfer ? (account.id === recordedAccount.id ? 'Source balance' : 'Destination balance') : 'Review balance';
-                return <BulkButton key={account.id} disabled={!focused}
-                  label={name === account.name ? label : `${label} · ${name}`}
-                  accessibilityLabel={`Review balance for ${name}`} onPress={(event) => {
-                    const latest = latestBalanceAccounts.current.find(({ id }) => id === account.id);
-                    if (!latest || !session || !entryAccessIsCurrent()) return;
-                    const params = canConfirmManualAccountBalance(latest, session.user.id)
-                      ? { id: latest.id, focus: 'balance' } : { id: latest.id };
-                    openModal({ pathname: '/account/[id]', params }, event.currentTarget, () => heading.current);
-                  }} />;
-              })}
+              {balanceActions}
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss confirmation"
               className={confirmationClose}
@@ -1697,16 +1709,19 @@ function Transactions() {
           <View className={confirmationSurface}>
             <View className={confirmationMessage}>
               {showSavedMark ? <SavedMark small /> : null}
-              <Text ref={editReceiptStatus} tabIndex={-1} role="status" accessibilityLiveRegion="polite"
-                className="min-w-0 flex-1 text-sm font-medium text-mint-950 dark:text-mint-100">
-                {editedEntry.undoProblem ? EDIT_UNDO_PROBLEMS[editedEntry.undoProblem]
-                  : EDIT_CONFIRMATIONS[editedEntry.result] + (editedReceipt.outsideFilters ? excludedByFilters : '')}
-              </Text>
+              <View className="min-w-0 flex-1">
+                <Text ref={editReceiptStatus} tabIndex={-1} role="status" accessibilityLiveRegion="polite"
+                  className="text-sm font-medium text-mint-950 dark:text-mint-100">
+                  {editedEntry.undoProblem ? EDIT_UNDO_PROBLEMS[editedEntry.undoProblem]
+                    : EDIT_CONFIRMATIONS[editedEntry.result] + (editedReceipt.outsideFilters ? excludedByFilters : '')}
+                </Text>
+                {combinedReceipt ? balanceNote : null}
+              </View>
             </View>
             <View className={confirmationActions}>
-              {canUndoEdit ? <BulkButton label={editUndo.isPending ? 'Undoing…' : 'Undo edit'}
+              {canUndoEdit ? <BulkButton outlined label={editUndo.isPending ? 'Undoing…' : 'Undo edit'}
                 disabled={!online || mutate.isPending || merchantMutation.isPending || editUndo.isPending} onPress={runEditUndo} /> : null}
-              <BulkButton primary label={editedEntry.result === 'moved' ? 'View moved transaction' : 'View updated transaction'} disabled={!online || editUndo.isPending} onPress={(event) => {
+              <BulkButton primary label={editViewLabel} disabled={!online || editUndo.isPending} onPress={(event) => {
                 const current = latestReceiptEntries.current.edited;
                 if (operationInFlight.current || !entryAccessIsCurrent() || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== scopedEdit ||
                     current?.id !== editedEntry.id || current.accountId !== editedEntry.accountId) return;
@@ -1714,6 +1729,7 @@ function Transactions() {
                 openModal({ pathname: '/transaction/[id]', params: { id: editedEntry.id, ...(activityEdit ? { activityEdit } : {}) } }, event.currentTarget,
                   () => (search ? searchField.current : null) ?? heading.current);
               }} />
+              {combinedReceipt ? balanceActions : null}
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss update confirmation"
               disabled={editUndo.isPending} className={confirmationClose}
@@ -2384,7 +2400,7 @@ function Transactions() {
   );
 }
 
-function BulkButton({ ref, label, accessibilityLabel, disabled, onPress, onMouseDown, primary = false }: {
+function BulkButton({ ref, label, accessibilityLabel, disabled, onPress, onMouseDown, primary = false, outlined = false }: {
   ref?: Ref<NativeView>;
   label: string;
   accessibilityLabel?: string;
@@ -2392,6 +2408,7 @@ function BulkButton({ ref, label, accessibilityLabel, disabled, onPress, onMouse
   onPress: (event: GestureResponderEvent) => void;
   onMouseDown?: (event: MouseEvent) => void;
   primary?: boolean;
+  outlined?: boolean;
 }) {
   return (
     <Pressable
@@ -2404,6 +2421,7 @@ function BulkButton({ ref, label, accessibilityLabel, disabled, onPress, onMouse
       accessibilityState={{ disabled }}
       className={`min-h-11 max-w-full justify-center rounded-lg px-2.5 disabled:opacity-50 ${FOCUS} ${primary
         ? 'bg-mint-700 hover:bg-mint-800'
+        : outlined ? 'border border-mint-700 bg-white hover:bg-mint-100 dark:border-mint-400 dark:bg-ink-900 dark:hover:bg-mint-900'
         : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
     >
       <Text className={`text-xs font-semibold sm:text-sm ${primary

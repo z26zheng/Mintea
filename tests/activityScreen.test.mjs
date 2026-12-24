@@ -1120,6 +1120,9 @@ test('compact Activity gives the save message a full row and keeps both actions 
       assert.equal(Boolean(message.props.children[0]), width / fontScale >= 480);
       assert.equal(actions.props.children[0], screen.action('View transaction'));
       assert.equal(actions.props.children[0].props.primary, true);
+      if (width / fontScale < 368) {
+        assert.ok(screen.find(({ props }) => props.children === 'Balance unchanged.'));
+      }
       assert.ok([...elements(actions)].includes(screen.action('Review balance for Checking')));
       assert.equal(surface.props.className.includes('flex-row'), width / fontScale >= 660);
       assert.equal(target.props.className.includes('absolute'), width / fontScale < 660);
@@ -1226,6 +1229,9 @@ test('manual recordings explain the unchanged balance and open the verified acco
     const { activityReturn } = screen.opened[0].params;
     assert.equal(screen.deliverRecording(activityReturn, 'saved-expense'), true);
     screen.render();
+    assert.ok(screen.find(({ props }) => props.children === 'Balance unchanged.'));
+    screen.measure(820);
+    screen.render();
     assert.ok(screen.find(({ props }) => props.children === 'Recording activity leaves your balance unchanged. Balances are updated separately.'));
     const review = screen.action('Review balance for Checking');
     const opener = {};
@@ -1306,6 +1312,9 @@ test('Activity offers balance information without an edit shortcut for bank or p
     screen.render();
     screen.action('Add transaction').props.onPress({ currentTarget: {} });
     screen.deliverRecording(screen.opened[0].params.activityReturn, 'recorded-income');
+    screen.render();
+    if (manual) assert.ok(screen.find(({ props }) => props.children === 'Shared balance unchanged.'));
+    screen.measure(820);
     screen.render();
     assert.ok(screen.find(({ props }) => props.children === (manual ? 'Recording activity leaves the shared balance unchanged. Balances are updated separately.'
       : 'Your bank updates the balance. Check for a duplicate when this account syncs.')));
@@ -1526,6 +1535,7 @@ test('Activity can undo the latest single edit after closing the transaction', a
   const originalFilters = screen.filters();
   screen.setEditorRead(async () => ({ data: { transaction: saved, context }, error: null }));
   screen.setRpcResult({ transaction: { ...saved, notes: null, updated_at: 'reverted' }, context });
+  assert.equal(screen.action('Undo edit').props.outlined, true);
   const undo = screen.action('Undo edit').props.onPress;
   undo();
   await finishActivityEditUndo(screen);
@@ -1538,6 +1548,8 @@ test('Activity can undo the latest single edit after closing the transaction', a
   screen.render();
   assert.equal(screen.action('Undo edit'), undefined);
   assert.ok(screen.find(({ props }) => props.role === 'status' && props.children === 'Last transaction edit undone'));
+  assert.ok(screen.action('View transaction'));
+  assert.equal(screen.action('View updated transaction'), undefined);
   assert.deepEqual(screen.filters(), originalFilters);
   undo();
   assert.equal(screen.rpcCalls.length, 2);
@@ -1722,7 +1734,11 @@ test('Activity checks receipt rows independently of pagination and restores the 
   open.props.onPress({ currentTarget: {} });
   screen.deliverEdit(screen.opened.at(-1).params.activityEdit, purchase, 'undone');
   screen.render();
-  const openEdited = screen.action('View updated transaction');
+  assert.equal(screen.action('Dismiss confirmation'), undefined, 'one notice per transaction');
+  assert.ok(screen.action('Dismiss update confirmation'));
+  assert.equal(screen.action('View updated transaction'), undefined);
+  const openEdited = screen.action('View transaction');
+  assert.notEqual(openEdited.props.onPress, open.props.onPress);
   assert.ok(openEdited);
 
   const signal = new AbortController().signal;
@@ -1736,7 +1752,7 @@ test('Activity checks receipt rows independently of pagination and restores the 
   Object.assign(detail, { isSuccess: false, isError: true });
   screen.render();
   assert.ok(screen.action('View transaction'));
-  assert.ok(screen.action('View updated transaction'));
+  assert.equal(screen.action('View updated transaction'), undefined);
 
   screen.setFetchReceipt(async () => { throw Object.assign(new Error('Zero rows'), { code: 'PGRST116' }); });
   screen.setDetail(await read.queryFn({ signal }), Date.now(), purchase.id);
@@ -1751,7 +1767,7 @@ test('Activity checks receipt rows independently of pagination and restores the 
   screen.setDetail(await read.queryFn({ signal }));
   screen.render();
   assert.ok(screen.action('View transaction'));
-  assert.ok(screen.action('View updated transaction'));
+  assert.equal(screen.action('View updated transaction'), undefined);
 });
 
 test('moving a newly recorded purchase offers the corrected balance and a direct link from its old filter', () => {
@@ -1773,6 +1789,8 @@ test('moving a newly recorded purchase offers the corrected balance and a direct
   const moved = { ...transaction, id: 'latest', account_id: wallet.id, household_id: 'household', is_hidden: false };
   screen.deliverEdit(activityEdit, moved, 'moved', accountId);
   screen.render();
+  assert.equal(screen.action('Dismiss confirmation'), undefined, 'the moved purchase has one confirmation');
+  assert.equal(screen.action('View transaction'), undefined);
   assert.equal(screen.action('Review balance for Checking'), undefined);
   oldBalance.props.onPress({ currentTarget: {} });
   oldView.props.onPress({ currentTarget: {} });
