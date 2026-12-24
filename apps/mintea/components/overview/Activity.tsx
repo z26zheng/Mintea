@@ -1,14 +1,13 @@
 import { useState, type ReactNode, type Ref } from 'react';
 import { Pressable, Text, useWindowDimensions, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { addBillDays, formatFullDate, formatMoney, formatShortDate, formatTransactionDate, recurringTotals } from '@mintea/core';
-import { ActivityGlyph } from '../ActivityGlyph';
 import { Card, Money } from '../ui';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const rowAction = `hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus}`;
-const titleText = 'text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]';
-const smallText = 'text-xs leading-4 web:[overflow-wrap:anywhere]';
-const detailText = `${smallText} text-ink-600 dark:text-ink-300`;
+const titleText = 'min-w-0 text-base font-semibold leading-6 text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]';
+const detailText = 'min-w-0 text-[13px] leading-[18px] text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
+const columns = 'flex-row flex-wrap items-start gap-x-4 gap-y-1';
 
 export function SectionTop({ title, action, onPress, heading, onLayout }: {
   title: string; action: string; onPress?: (event: GestureResponderEvent) => void;
@@ -59,69 +58,78 @@ function recentActivityItems(rows: RecentRow[]) {
 
 function rowLabel(entry: RecentRow, category: string, account?: string) {
   const { name, amountCents, currency, pending, date } = entry;
-  const amount = Number.isSafeInteger(amountCents) ? `${formatMoney(amountCents, { currency })} ${currency}` : 'Amount out of range';
-  return [name, category, account, amount, pending ? 'Pending' : null, formatFullDate(date)].filter(Boolean).join(', ');
+  const amount = Number.isSafeInteger(amountCents) ? formatMoney(amountCents, { currency, signDisplay: 'exceptZero' }) : null;
+  const spokenAmount = amount === null ? 'Amount out of range' : amount.includes(currency) ? amount : `${amount} ${currency}`;
+  return [name, category, account, spokenAmount, pending ? 'Pending' : null, formatFullDate(date)].filter(Boolean).join(', ');
 }
 
-function ActivityRow({ entry, compact, today, onRow }: {
-  entry: RecentRow; compact: boolean; today: string; onRow: OpenActivityRow;
+function ActivityAmount({ entry, stacked, transfer = false, children }: {
+  entry: RecentRow; stacked: boolean; transfer?: boolean; children?: ReactNode;
+}) {
+  const { amountCents, currency } = entry;
+  const valid = Number.isSafeInteger(amountCents);
+  const amount = valid ? formatMoney(amountCents, { currency, signDisplay: 'exceptZero' }) : 'Amount out of range';
+  const tone = valid && amountCents > 0 && !transfer
+    ? 'text-mint-800 dark:text-mint-300' : 'text-ink-950 dark:text-ink-50';
+  return (
+    <View className={`min-w-0 max-w-full gap-0.5 ${stacked ? 'items-start' : 'ml-auto items-end'}`}>
+      <Text className={`min-w-0 max-w-full text-lg font-semibold leading-6 tracking-tight tabular-nums web:[overflow-wrap:anywhere] ${tone} ${stacked ? '' : 'text-right'}`}>
+        {amount}
+        {valid && currency !== 'USD' && !amount.includes(currency) ? <Text className={`text-xs font-medium ${tone}`}> {currency}</Text> : null}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function PendingText() {
+  return <Text className="font-medium text-amber-800 dark:text-amber-300">Pending</Text>;
+}
+
+function ActivityRow({ entry, stacked, nameWidth, today, onRow }: {
+  entry: RecentRow; stacked: boolean; nameWidth: number; today: string; onRow: OpenActivityRow;
 }) {
   const category = entry.transferPairId && Number.isSafeInteger(entry.amountCents) && entry.amountCents !== 0
     ? entry.amountCents < 0 ? 'Transfer out' : 'Transfer in' : entry.category;
   return (
     <Pressable onPress={(event) => onRow(entry.id, event.currentTarget)} accessibilityRole="button"
       accessibilityLabel={rowLabel(entry, category, entry.account)}
-      className={`flex-row items-start gap-x-3 px-4 py-2.5 sm:px-6 ${rowAction}`}>
-      {!compact ? <ActivityGlyph name={entry.name} category={entry.category} compact /> : null}
-      <View className={`min-w-0 flex-1 gap-x-3 gap-y-1 ${compact ? '' : 'flex-row items-start'}`}>
-        <View className={`min-w-0 gap-0.5 ${compact ? '' : 'flex-1'}`}>
-          <Text className={titleText}>{entry.name}</Text>
-          {entry.account ? <Text className={detailText}>{entry.account}</Text> : null}
-          {!compact ? <Text className={detailText}>{category}</Text> : null}
-        </View>
-        <View className={compact ? 'min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'min-w-0 max-w-[40%] shrink items-end gap-1'}>
-          <Money cents={entry.amountCents} size="sm" currency={entry.currency} colorize="income-only" />
-          <Text className={`${detailText} ${compact ? 'max-w-full' : 'text-right'}`}>
-            {entry.pending ? 'Pending · ' : ''}{formatTransactionDate(entry.date, today)}
-            {compact ? ` · ${category}` : ''}
-          </Text>
-        </View>
+      className={`min-h-14 px-5 py-3 sm:px-6 ${stacked ? 'gap-2' : columns} ${rowAction}`}>
+      <View className={`max-w-full gap-0.5 ${stacked ? 'min-w-0' : 'grow basis-0'}`}
+        style={stacked ? undefined : { minWidth: nameWidth }}>
+        <Text className={titleText}>{entry.name}</Text>
+        <Text className={detailText}>{[entry.account, category].filter(Boolean).join(' · ')}</Text>
       </View>
+      <ActivityAmount entry={entry} stacked={stacked} transfer={Boolean(entry.transferPairId)}>
+        <Text className={`${detailText} ${stacked ? '' : 'text-right'}`}>
+          {entry.pending ? <><PendingText />{' · '}</> : null}{formatTransactionDate(entry.date, today)}
+        </Text>
+      </ActivityAmount>
     </Pressable>
   );
 }
 
-function ActivityTransfer({ transfer: [from, to], compact, today, onRow }: {
-  transfer: RecentTransfer; compact: boolean; today: string; onRow: OpenActivityRow;
+function ActivityTransfer({ transfer: [from, to], stacked, nameWidth, today, onRow }: {
+  transfer: RecentTransfer; stacked: boolean; nameWidth: number; today: string; onRow: OpenActivityRow;
 }) {
   return (
-    <View className="px-4 py-2.5 sm:px-6">
-      <View className="flex-row items-start gap-3">
-        {!compact ? <ActivityGlyph name={from.name} category="Transfer" compact /> : null}
-        <View className="min-w-0 flex-1 gap-0.5">
-          <Text className={titleText}>{from.name}</Text>
-          <Text className={detailText}>Transfer · {formatTransactionDate(from.date, today)}</Text>
-        </View>
+    <View className="pb-1 pt-3">
+      <View className="min-w-0 gap-0.5 px-5 pb-1 sm:px-6">
+        <Text className={titleText}>{from.name}</Text>
+        <Text className={detailText}>Transfer · {formatTransactionDate(from.date, today)}</Text>
       </View>
-      <View className={`mt-1 gap-0.5 ${compact ? '' : 'pl-12'}`}>
-        {([['From', from], ['To', to]] as const).map(([direction, entry]) => (
-          <Pressable key={entry.id} onPress={(event) => onRow(entry.id, event.currentTarget)} accessibilityRole="button"
-            accessibilityLabel={rowLabel(entry, `Transfer ${direction.toLowerCase()}`, entry.account)}
-            className={`min-h-11 justify-center rounded-lg px-2 py-1.5 ${rowAction}`}>
-            <View className={`min-w-0 gap-x-3 gap-y-0.5 ${compact ? 'flex-row flex-wrap items-baseline' : 'flex-row items-start justify-between'}`}>
-              <View className={`min-w-0 max-w-full ${compact ? 'w-full' : 'flex-1'}`}>
-                <Text className={`${smallText} font-medium text-mint-700 dark:text-mint-300`}>
-                  {direction} · <Text className="underline">{entry.account}</Text>
-                </Text>
-                {entry.pending ? <Text className={detailText}>Pending</Text> : null}
-              </View>
-              <View className={compact ? 'max-w-full' : 'min-w-0 max-w-[42%] shrink'}>
-                <Money cents={entry.amountCents} currency={entry.currency} size="sm" />
-              </View>
-            </View>
-          </Pressable>
-        ))}
-      </View>
+      {([['From', from], ['To', to]] as const).map(([direction, entry]) => (
+        <Pressable key={entry.id} onPress={(event) => onRow(entry.id, event.currentTarget)} accessibilityRole="button"
+          accessibilityLabel={rowLabel(entry, `Transfer ${direction.toLowerCase()}`, entry.account)}
+          className={`min-h-11 px-5 py-2 sm:px-6 ${stacked ? 'gap-1' : columns} ${rowAction}`}>
+          <View className={`max-w-full gap-0.5 ${stacked ? 'min-w-0' : 'grow basis-0'}`}
+            style={stacked ? undefined : { minWidth: nameWidth }}>
+            <Text className={`${detailText} font-medium`}>{direction} · {entry.account}</Text>
+            {entry.pending ? <Text className={detailText}><PendingText /></Text> : null}
+          </View>
+          <ActivityAmount entry={entry} stacked={stacked} transfer />
+        </Pressable>
+      ))}
     </View>
   );
 }
@@ -133,16 +141,19 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
 }) {
   const { width, fontScale } = useWindowDimensions();
   const [cardWidth, setCardWidth] = useState(0);
-  const compact = (cardWidth || width) / Math.max(1, fontScale) < 370;
+  const textScale = Math.max(1, fontScale);
+  const stacked = (cardWidth || width) / textScale < 265;
+  const nameWidth = 96 * textScale;
   return (
     <Card className="overflow-hidden pb-2">
       <SectionTop title="Recent activity" action="See all" onPress={onAll} heading={heading}
         onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)} />
       {children}
-      {fallback ?? recentActivityItems(rows).map(({ entry, transfer }, index) => (
-        <View key={entry.id} className={index ? 'border-t border-ink-100 dark:border-ink-800' : undefined}>
-          {transfer ? <ActivityTransfer transfer={transfer} compact={compact} today={today} onRow={onRow} />
-            : <ActivityRow entry={entry} compact={compact} today={today} onRow={onRow} />}
+      {fallback ?? recentActivityItems(rows).map(({ entry, transfer }) => (
+        <View key={entry.id}>
+          <View aria-hidden className="mx-5 border-t border-ink-100 dark:border-ink-800 sm:mx-6" />
+          {transfer ? <ActivityTransfer transfer={transfer} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} />
+            : <ActivityRow entry={entry} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} />}
         </View>
       ))}
     </Card>

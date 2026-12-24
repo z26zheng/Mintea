@@ -863,7 +863,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../reports/SavingsRateDetails': { SavingsRateDetails: () => 'Show savings rate' },
   });
   const actualActions = loadOverview('OverviewActions.tsx', shared);
-  const actualActivity = loadOverview('Activity.tsx', { ...shared, '../ActivityGlyph': { ActivityGlyph: empty } });
+  const actualActivity = loadOverview('Activity.tsx', shared);
   const incomeReview = loadOverview('../UncategorizedIncomeReview.tsx', {
     '@mintea/core': core, 'react-native': native, './SpendingTransactions': { SpendingTransactions: empty },
     './reports/savingsRatePresentation': savingsRates,
@@ -1647,7 +1647,7 @@ test('the recent activity card omits See all when it has no entries to open', ()
     'react-native': { Pressable: ({ children, onPress }) => { actions.push(onPress); return children; },
       Text: pass, View: pass, useWindowDimensions: () => ({ width: 375, fontScale: 1.8 }) },
     '@mintea/core': { formatFullDate: String, formatTransactionDate: String, fromIsoDate: String, formatMoney: String },
-    '../ActivityGlyph': { ActivityGlyph: empty }, '../ui': { Card: pass, Money: empty },
+    '../ui': { Card: pass, Money: empty },
   });
   const props = { today: '2026-12-21', onRow: (...target) => opened.push(target) };
   const noRows = renderToStaticMarkup(createElement(Activity, { ...props, rows: [], fallback: 'No transactions yet' }));
@@ -1662,32 +1662,54 @@ test('the recent activity card omits See all when it has no entries to open', ()
   assert.deepEqual(opened, [['groceries', opener]]);
 });
 
-test('recent activity uses the measured column and text scale for its row layout', () => {
+test('recent activity uses measured space for aligned, readable amounts and stacks narrow rows', () => {
   let cardWidth = 0;
   let fontScale = 1;
   let measure;
   const { Activity } = loadOverview('Activity.tsx', {
     react: { useState: () => [cardWidth, (value) => { cardWidth = value; }] },
-    'react-native': { Pressable: pass, Text: pass, View: ({ onLayout, children }) => {
-      if (onLayout) measure = onLayout;
-      return children;
-    }, useWindowDimensions: () => ({ width: 1280, fontScale }) },
-    '@mintea/core': { formatFullDate: String, formatTransactionDate: String, formatMoney: String },
-    '../ActivityGlyph': { ActivityGlyph: () => 'Transaction mark' }, '../ui': { Card: pass, Money: pass },
+    'react-native': {
+      Pressable: ({ children, className, accessibilityLabel }) => createElement('button', { className, 'aria-label': accessibilityLabel }, children),
+      Text: ({ children, className }) => createElement('span', { className }, children),
+      View: ({ onLayout, children, className, style }) => {
+        if (onLayout) measure = onLayout;
+        return createElement('div', { className, style }, children);
+      },
+      useWindowDimensions: () => ({ width: 1280, fontScale }),
+    },
+    '@mintea/core': { formatFullDate, formatTransactionDate: dates.formatTransactionDate, formatMoney },
+    '../ui': { Card: pass, Money: pass },
   });
   const today = '2026-12-21';
-  const rows = [{ id: 'groceries', name: 'Groceries', category: 'Food', amountCents: -1275, currency: 'USD', date: today,
-    account: 'Willow Checking · Account 2', accountId: 'willow' }];
-  const render = () => renderToStaticMarkup(createElement(Activity, { today, rows, onRow: empty }));
+  const rows = [
+    { id: 'groceries', name: 'Groceries', category: 'Food', amountCents: -1275, currency: 'USD', date: today,
+      account: 'Willow Checking · Account 2', accountId: 'willow' },
+    { id: 'refund', name: 'Market refund', category: 'Food', amountCents: 132, currency: 'CAD', date: today, pending: true },
+    { id: 'long', name: 'Ceramics and glaze supplies', category: 'Transfer', transferPairId: 'missing',
+      amountCents: -Number.MAX_SAFE_INTEGER, currency: 'CHF', date: today },
+    { id: 'unsafe', name: 'Unsupported amount', category: 'Food', amountCents: Number.MAX_SAFE_INTEGER + 1, currency: 'USD', date: today },
+  ];
+  const render = (fallback) => renderToStaticMarkup(createElement(Activity, { today, rows, onRow: empty, fallback }));
   render();
-  measure({ nativeEvent: { layout: { width: 359 } } });
-  assert.doesNotMatch(render(), /Transaction mark/);
-  assert.match(render(), /Groceries.*Willow Checking · Account 2.*Food/);
-  measure({ nativeEvent: { layout: { width: 510 } } });
-  assert.match(render(), /Transaction mark.*Groceries/);
-  fontScale = 1.5;
-  assert.doesNotMatch(render(), /Transaction mark/);
-  assert.match(render(), /Groceries.*Willow Checking · Account 2.*Food/);
+  for (const width of [288, 344, 358, 510]) {
+    measure({ nativeEvent: { layout: { width } } });
+    const regular = render();
+    assert.match(regular, /Groceries.*Willow Checking · Account 2 · Food/);
+    assert.equal(regular.match(/ml-auto items-end/g)?.length, rows.length);
+    assert.equal(regular.match(/text-lg font-semibold leading-6 tracking-tight tabular-nums/g)?.length, rows.length);
+    assert.match(regular, /Market refund.*\+CA\$1\.32.* CAD.*Pending.*Today/);
+    assert.match(regular, /Transfer out.*90,071,992,547,409\.91/);
+    assert.match(regular, /Amount out of range/);
+    assert.match(regular, /hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700/);
+  }
+  measure({ nativeEvent: { layout: { width: 344 } } });
+  fontScale = 1.8;
+  const stacked = render();
+  assert.doesNotMatch(stacked, /ml-auto items-end/);
+  assert.equal(stacked.match(/max-w-full gap-0\.5 items-start/g)?.length, rows.length);
+  assert.match(stacked, /Groceries.*Willow Checking · Account 2 · Food.*-\$12\.75/);
+  assert.match(stacked, /Ceramics and glaze supplies.*Transfer out.*90,071,992,547,409\.91/);
+  assert.doesNotMatch(render('Refresh to verify recent activity.'), /Groceries|Willow Checking|\$12\.75|Market refund/);
 });
 
 test('recent activity groups a verified transfer once, fills the preview, and opens either leg by its own target', () => {
@@ -1700,8 +1722,7 @@ test('recent activity groups a verified transfer once, fills the preview, and op
       return children;
     }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.6 }) },
     '@mintea/core': { formatFullDate, formatTransactionDate: dates.formatTransactionDate, formatMoney },
-    '../ActivityGlyph': { ActivityGlyph: empty },
-    '../ui': { Card: pass, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
+    '../ui': { Card: pass, Money: empty },
   });
   const today = '2026-12-22';
   const transfer = { name: 'Move the tea fund', category: 'Transfer', date: today, currency: 'USD' };
@@ -1773,7 +1794,7 @@ test('the 30-day bill card counts hidden preview rows by currency, withholds sta
       addBillDays, recurringTotals, formatFullDate: String, formatShortDate: String,
       formatMoney: (cents, { currency }) => `${currency} ${(cents / 100).toFixed(2)}`,
     },
-    '../ActivityGlyph': { ActivityGlyph: empty }, '../ui': { Card: pass, Money: empty },
+    '../ui': { Card: pass, Money: empty },
   });
   const entries = ['Cash', 'Light', 'Music', 'Holiday'].map((name, index) => ({
     date: index === 3 ? '2027-01-19' : `2026-12-2${index + 1}`, amountCents: index === 3 ? 1 : 200,
