@@ -2,10 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { SvgXml } from 'react-native-svg';
-import {
-  enrollAuthenticator, isAuthenticatorCode, listAuthenticators,
-  removeAuthenticator, verifyAuthenticator,
-} from '@mintea/core';
+import { isAuthenticatorCode } from '@mintea/core';
 
 import { RequireAuth } from '../../components/RequireAuth';
 import { AuthButton, AuthNotice, AuthTextButton } from '../../components/auth/AuthFrame';
@@ -15,8 +12,9 @@ import { createAuthenticatorSetup, discardAuthenticatorSetup } from '../../lib/a
 import { DeviceLockScene } from '../../lib/deviceLock';
 import { useDismiss } from '../../lib/useDismiss';
 
-type Authenticator = Awaited<ReturnType<typeof listAuthenticators>>[number];
-type Enrollment = Awaited<ReturnType<typeof enrollAuthenticator>>;
+type Settings = ReturnType<typeof useAuth>['authenticatorSettings'];
+type Authenticator = Awaited<ReturnType<Settings['list']>>[number];
+type Enrollment = Awaited<ReturnType<Settings['enroll']>>;
 type AuthenticatorSetup = ReturnType<typeof createAuthenticatorSetup>;
 
 export default function MfaSettingsRoute() {
@@ -58,9 +56,10 @@ function MfaSettingsSession() {
 }
 
 function MfaSettings({ setup }: { setup: AuthenticatorSetup }) {
-  const { client, recheckMfa } = useAuth();
+  const { authenticatorSettings, client, isCurrentSession, recheckMfa } = useAuth();
   const dismiss = useDismiss('/(tabs)/settings');
   const focused = useRef(false);
+  const latestRead = useRef(0);
   const activeRequest = useRef(false);
   const [factors, setFactors] = useState<Authenticator[] | null>(null);
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
@@ -74,19 +73,20 @@ function MfaSettings({ setup }: { setup: AuthenticatorSetup }) {
   const [notice, setNotice] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
+    const read = ++latestRead.current;
     try {
-      const items = await listAuthenticators(client);
-      if (focused.current) setFactors(items);
+      const items = await authenticatorSettings.list();
+      if (focused.current && read === latestRead.current) setFactors(items);
     } catch {
-      if (focused.current) setError('Could not load your authenticators. Try again.');
+      if (focused.current && read === latestRead.current) setError('Could not load your authenticators. Try again.');
     }
-  }, [client]);
+  }, [authenticatorSettings]);
 
   useFocusEffect(useCallback(() => {
     focused.current = true;
     setBusy(activeRequest.current);
     void reload();
-    return () => { focused.current = false; };
+    return () => { focused.current = false; latestRead.current++; };
   }, [reload]));
 
   async function run(task: () => Promise<void>) {
@@ -107,7 +107,7 @@ function MfaSettings({ setup }: { setup: AuthenticatorSetup }) {
 
   const add = () => run(async () => {
     if (!deviceName.trim()) return;
-    const next = await enrollAuthenticator(client, deviceName);
+    const next = await authenticatorSettings.enroll(deviceName);
     if (!setup.track(next.id)) return;
     setEnrollment(next);
     setShowQr(true);
@@ -118,19 +118,19 @@ function MfaSettings({ setup }: { setup: AuthenticatorSetup }) {
     setEnrollment(null);
     setCode('');
     setShowKey(false);
-    await reload();
+    if (focused.current) await reload();
   });
 
   const finishEnrollment = () => run(async () => {
     if (!isAuthenticatorCode(code)) return;
     try {
-      if (!await setup.verify((id) => verifyAuthenticator(client, id, code))) return;
+      if (!await setup.verify((id) => authenticatorSettings.verify(id, code))) return;
       setEnrollment(null);
       setCode('');
       setShowKey(false);
       setDeviceName('');
       setNotice('Authenticator added.');
-      await reload();
+      if (focused.current) await reload();
     } catch (caught) {
       setCode('');
       throw caught;
@@ -138,24 +138,27 @@ function MfaSettings({ setup }: { setup: AuthenticatorSetup }) {
   });
 
   const remove = (factor: Authenticator) => run(async () => {
-    await removeAuthenticator(client, factor.id);
+    await authenticatorSettings.remove(factor.id);
+    if (!isCurrentSession()) return;
     setRemoveId(null);
     setNotice(factor.status === 'verified' ? 'Authenticator removed.' : 'Unfinished setup discarded.');
     // GoTrue may downgrade the session that used a removed factor. Fetch
     // revised claims before the next visit to a financial screen.
     if (factor.status === 'verified') {
       const { error: refreshError } = await client.auth.refreshSession();
+      if (!isCurrentSession()) return;
       recheckMfa();
       if (refreshError) throw new Error('Authenticator removed. Sign in again to refresh this device.');
     }
-    await reload();
+    if (focused.current) await reload();
   });
 
   const verifiedCount = factors?.filter((factor) => factor.status === 'verified').length ?? 0;
 
   return (
     <Screen maxWidth="3xl">
-      <ModalHeader title="Authenticator app" onClose={() => { if (!busy) dismiss(); }} />
+      <ModalHeader title="Authenticator app" onClose={dismiss}
+        subtitle={busy ? 'You can close now. Reopen to check whether the change went through.' : undefined} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-12">
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
           Require a code from your authenticator app when you sign in on a new session.

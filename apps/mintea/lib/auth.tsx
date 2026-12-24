@@ -8,12 +8,12 @@ import { AppState, Platform } from 'react-native';
 import { onlineManager } from '@tanstack/react-query';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import {
-  authenticatorErrorMessage, getDeviceTimeZone, isAuthenticatorCode, parseAuthLink, readMfaStatus, type MfaStatus, type MinteaClient,
+  authenticatorErrorMessage, getDeviceTimeZone, isAuthenticatorCode, parseAuthLink, readMfaStatus, type MfaStatus, type MinteaClient, type enrollAuthenticator,
 } from '@mintea/core';
 
 import { nativeExitWarning, sessionStorage } from './sessionStorage';
 import { commitSessionExit } from './commitSessionExit';
-import { authSessionKey, sessionDataClient, withSignInEmailClient, withSignInMfaClient, withWebOAuthClient } from './supabase';
+import { authSessionKey, sessionDataClient, withSignInEmailClient, withSignInMfaClient, withWebOAuthClient, type MfaOperation } from './supabase';
 import { emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
 import {
   browserExitWarning, createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId,
@@ -87,6 +87,13 @@ type SignInRestore = {
   forget: () => Promise<void>;
 };
 
+type AuthenticatorSettings = {
+  list: () => Promise<NonNullable<Session['user']['factors']>>;
+  enroll: (name: string) => ReturnType<typeof enrollAuthenticator>;
+  verify: (id: string, code: string) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+};
+
 type AuthState = {
   client: MinteaClient;
   session: Session | null;
@@ -106,6 +113,7 @@ type AuthState = {
   retainingSession: boolean;
   queryViewer: string | null;
   recheckMfa: () => void;
+  authenticatorSettings: AuthenticatorSettings;
   listSignInAuthenticators: (signal: AbortSignal) => Promise<NonNullable<Session['user']['factors']>>;
   verifySignInAuthenticator: (factorId: string, code: string, signal: AbortSignal) => Promise<void>;
   authReturn: AuthReturnState | null;
@@ -1656,12 +1664,15 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     });
   }, [authTask, boundary, client, dataScope, mfaStatus, nativeReturns, pausedExit, retainingSession]);
 
-  const requestSignInMfa = useCallback(async <T,>(factorId: string | null, signal: AbortSignal,
+  const requestMfa = useCallback(async <T,>(purpose: 'sign-in' | 'settings', operation: MfaOperation, signal: AbortSignal,
     run: (auth: Pick<MinteaClient['auth'], 'getUser' | 'mfa'>, session: Session) => Promise<T>) => {
     const changed = () => new AuthActionError('Your sign-in changed. Check your sign-in again.');
     const sessionId = session && localSessionId(session);
-    if (!session || !sessionId || !authSessionKey || mfaStatus !== 'required' || signal.aborted) throw changed();
-    if (!onlineManager.isOnline()) throw new AuthActionError('Connect to the internet to verify your sign-in.');
+    const settings = purpose === 'settings';
+    const allowed = settings ? mfaStatus === 'ready' && !isRecoveringPassword : mfaStatus === 'required';
+    if (!session || !sessionId || !authSessionKey || !allowed || signal.aborted) throw changed();
+    if (!onlineManager.isOnline()) throw new AuthActionError(settings
+      ? 'Connect to the internet to manage your authenticators.' : 'Connect to the internet to verify your sign-in.');
     const epoch = callbackEpoch.current;
     const controller = new AbortController();
     const isSameSignIn = () => {
@@ -1678,14 +1689,15 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     try {
       const stopped = new Promise<never>((_, reject) => {
         controller.signal.addEventListener('abort', () => reject(signal.aborted ? changed()
-          : new AuthActionError('Verification timed out. Check your connection and try again.')), { once: true });
+          : new AuthActionError(settings ? 'The request timed out. Reopen Authenticator app to check for changes.'
+            : 'Verification timed out. Check your connection and try again.')), { once: true });
       });
       const read = async () => {
         if (!isCurrent()) throw changed();
         const raw = await sessionStorage.getItem(authSessionKey);
         if (!raw || !isCurrent() || !matchesStoredSession(raw, session) || storedAccessToken(raw) !== session.access_token) throw changed();
         const matches = (value: string | null) => isCurrent() && value === raw;
-        const result = await withSignInMfaClient(session, factorId, controller.signal,
+        const result = await withSignInMfaClient(session, operation, controller.signal,
           async () => matches(await sessionStorage.getItem(authSessionKey)), (auth) => run(auth, session));
         if (!matches(await sessionStorage.getItem(authSessionKey))) throw changed();
         return { result, matches, isSameSignIn, sessionId };
@@ -1693,25 +1705,27 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       return await Promise.race([read(), stopped]);
     } catch (error) {
       if (error instanceof AuthActionError) throw error;
-      throw new AuthActionError('Could not verify your sign-in. Try again.');
+      throw new AuthActionError(settings ? 'Could not confirm the change. Reopen Authenticator app to check.'
+        : 'Could not verify your sign-in. Try again.');
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
     }
   }, [boundary, dataScope, isRecoveringPassword, mfaStatus, session]);
 
-  const listSignInAuthenticators = useCallback(async (signal: AbortSignal) => {
-    const { result } = await requestSignInMfa(null, signal, async (auth, original) => {
+  const readAuthenticators = useCallback(async (purpose: 'sign-in' | 'settings', signal: AbortSignal) => {
+    const { result } = await requestMfa(purpose, null, signal, async (auth, original) => {
       const { data, error } = await auth.getUser(original.access_token);
       if (error || !data.user || data.user.id !== original.user.id) throw new AuthActionError('Could not load your authenticators.');
-      return (data.user.factors ?? []).filter((factor) => factor.factor_type === 'totp' && factor.status === 'verified');
+      return (data.user.factors ?? []).filter((factor) =>
+        factor.factor_type === 'totp' && (purpose === 'settings' || factor.status === 'verified'));
     });
     return result;
-  }, [requestSignInMfa]);
+  }, [requestMfa]);
 
-  const verifySignInAuthenticator = useCallback(async (factorId: string, code: string, signal: AbortSignal) => {
+  const verifyAuthenticator = useCallback(async (purpose: 'sign-in' | 'settings', factorId: string, code: string, signal: AbortSignal) => {
     if (!isAuthenticatorCode(code)) throw new AuthActionError('Enter the six-digit code from your authenticator app.');
-    const { result, matches, isSameSignIn, sessionId } = await requestSignInMfa(factorId, signal, async (auth, original) => {
+    const { result, matches, isSameSignIn, sessionId } = await requestMfa(purpose, factorId, signal, async (auth, original) => {
       const { data, error } = await auth.mfa.challengeAndVerify({ factorId, code });
       if (error) throw new AuthActionError(authenticatorErrorMessage(error.code));
       if (!data?.access_token || !data.refresh_token || data.token_type !== 'bearer' || !Number.isFinite(data.expires_in) ||
@@ -1728,7 +1742,35 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (isSameSignIn()) receiveSession.current?.('MFA_CHALLENGE_VERIFIED', result);
       }).catch(() => { throw new AuthActionError('Could not save the verified sign-in on this device. Try again.'); });
     if (!published) throw new AuthActionError('Your sign-in changed. Check your sign-in again.');
-  }, [requestSignInMfa]);
+  }, [requestMfa]);
+
+  const listSignInAuthenticators = useCallback((signal: AbortSignal) =>
+    readAuthenticators('sign-in', signal), [readAuthenticators]);
+  const verifySignInAuthenticator = useCallback((id: string, code: string, signal: AbortSignal) =>
+    verifyAuthenticator('sign-in', id, code, signal), [verifyAuthenticator]);
+
+  // Closing settings doesn't undo a submitted change. Let the request finish
+  // for its owner, but never let it read or update a replacement sign-in.
+  const authenticatorSettings = useMemo<AuthenticatorSettings>(() => ({
+    list: () => readAuthenticators('settings', new AbortController().signal),
+    verify: (id, code) => verifyAuthenticator('settings', id, code, new AbortController().signal),
+    async enroll(input) {
+      const name = input.trim();
+      if (!name) throw new AuthActionError('Enter an authenticator name.');
+      const { result } = await requestMfa('settings', { kind: 'enroll', name }, new AbortController().signal, async (auth) => {
+        const { data, error } = await auth.mfa.enroll({ factorType: 'totp', issuer: 'Mintea', friendlyName: name });
+        if (error) throw new AuthActionError(authenticatorErrorMessage(error.code));
+        return data;
+      });
+      return result;
+    },
+    async remove(id) {
+      await requestMfa('settings', { kind: 'remove', id }, new AbortController().signal, async (auth) => {
+        const { error } = await auth.mfa.unenroll({ factorId: id });
+        if (error) throw new AuthActionError(authenticatorErrorMessage(error.code));
+      });
+    },
+  }), [readAuthenticators, requestMfa, verifyAuthenticator]);
 
   const signOutOtherSessions = useCallback(() => {
     const changed = () => new AuthActionError('Your sign-in changed. Open this review again.');
@@ -1860,6 +1902,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     retainingSession,
     queryViewer,
     recheckMfa,
+    authenticatorSettings,
     listSignInAuthenticators,
     verifySignInAuthenticator,
     authReturn,
@@ -2288,7 +2331,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
       }
     },
-  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, closing, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, listSignInAuthenticators, mfaStatus, nativeReturns, passwordResetDraft, passwordWriteScope, pausedExit, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, sendConfirmation, session, signInRestore, signOutOtherSessions, verifySignInAuthenticator]);
+  }), [authenticatorSettings, authReturn, authTask, boundary, canChangeSignInEmail, client, closing, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, listSignInAuthenticators, mfaStatus, nativeReturns, passwordResetDraft, passwordWriteScope, pausedExit, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, sendConfirmation, session, signInRestore, signOutOtherSessions, verifySignInAuthenticator]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -479,13 +479,21 @@ async function run() {
     const confirmation = await verifyEmail(await captureEmail(user.email));
     const initial = await enrollment.client.auth.exchangeCodeForSession(confirmation.searchParams.get('code'));
     check(!initial.error && initial.data.session, 'The local MFA account should be confirmed.');
-    const enrolled = await enrollment.client.auth.mfa.enroll({ factorType: 'totp', issuer: 'Mintea fixture' });
-    check(!enrolled.error && enrolled.data?.totp?.secret, 'The isolated fixture must enable TOTP enrollment.');
+    const setup = mountProvider({ ...enrollment, storageKey, href: base + '/security/mfa', makeSdk, env });
+    const settings = await untilState(setup, (state) => state.mfaStatus === 'ready', 'The confirmed account should open settings.');
+    const incomplete = await settings.authenticatorSettings.enroll('Temporary');
+    const pending = await settings.authenticatorSettings.list();
+    check(pending.length === 1 && pending[0].status === 'unverified' && pending[0].id === incomplete.id,
+      'The original account should see an unfinished setup.');
+    await settings.authenticatorSettings.remove(incomplete.id);
+    check((await settings.authenticatorSettings.list()).length === 0, 'Discarding setup should remove only that unfinished factor.');
+    const enrolled = await settings.authenticatorSettings.enroll('Mintea fixture');
+    check(enrolled.totp?.secret, 'The isolated fixture must enable TOTP enrollment.');
 
     // Use only the secret issued to this new, disposable fixture account. Keep
     // enrollment data and one-time codes in process memory and out of logs.
     function fixtureCode() {
-      const bits = Array.from(enrolled.data.totp.secret.toUpperCase().replace(/=+$/, ''), (symbol) => {
+      const bits = Array.from(enrolled.totp.secret.toUpperCase().replace(/=+$/, ''), (symbol) => {
         const value = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(symbol);
         check(value !== -1, 'The local enrollment must return a valid Base32 secret.');
         return value.toString(2).padStart(5, '0');
@@ -496,9 +504,14 @@ async function run() {
       const digest = createHmac('sha1', secret).update(counter).digest();
       return String((digest.readUInt32BE(digest.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0');
     }
-    const factorId = enrolled.data.id;
-    const confirmed = await enrollment.client.auth.mfa.challengeAndVerify({ factorId, code: fixtureCode() });
-    check(!confirmed.error, 'The isolated fixture must enable TOTP verification.');
+    const factorId = enrolled.id;
+    await settings.authenticatorSettings.verify(factorId, fixtureCode());
+    const configured = await untilState(setup, (state) => state.mfaStatus === 'ready' &&
+      state.session?.access_token !== settings.session.access_token, 'The updated settings credential must pass an assurance check.');
+    const linked = await configured.authenticatorSettings.list();
+    check(linked.length === 1 && linked[0].status === 'verified' && linked[0].id === factorId,
+      'Settings must show the confirmed authenticator for its original reader.');
+    setup.dispose();
 
     const runtime = createDevice();
     const login = await runtime.client.auth.signInWithPassword(user);
@@ -566,7 +579,7 @@ async function run() {
       release.resolve();
       delayed.dispose();
     }
-    process.stdout.write('Passed local GoTrue TOTP enrollment, verified sign-in, session renewal, and sign-out during a delayed challenge.\n');
+    process.stdout.write('Passed local GoTrue TOTP setup, discard, verification, sign-in, session renewal, and sign-out during a delayed challenge.\n');
     return;
   }
 

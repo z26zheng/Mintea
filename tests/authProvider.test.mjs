@@ -5162,3 +5162,96 @@ test('verification keeps a password recovery session isolated until password res
     assert.equal(view.render().isRecoveringPassword, false);
   }
 });
+
+async function readyAuthenticatorSettings(options) {
+  const first = knownSession('reader');
+  const view = authProvider('/security/mfa', first, null, options);
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const state = view.render();
+  assert.equal(state.mfaStatus, 'ready');
+  return { view, state, first };
+}
+
+test('settings lists incomplete TOTP setups and permits changes only after sign-in verification', async () => {
+  const outstanding = { id: verifiedFactor, factor_type: 'totp', status: 'unverified' };
+  const operations = [];
+  const { view, state, first } = await readyAuthenticatorSettings({
+    mfaClient: async (original, operation, signal, current, run) => {
+      assert.equal(original.access_token, first.access_token);
+      assert.ok(await current());
+      operations.push(operation);
+      return run({
+        getUser: async () => ({ data: { user: { ...first.user, factors: [outstanding, { ...outstanding, factor_type: 'phone' }] } } }),
+        mfa: {
+          enroll: async (body) => {
+            assert.deepEqual(body, { factorType: 'totp', issuer: 'Mintea', friendlyName: 'Phone' });
+            return { data: { id: verifiedFactor } };
+          },
+          unenroll: async ({ factorId }) => { assert.equal(factorId, verifiedFactor); return { error: null }; },
+          challengeAndVerify: async () => ({ data: elevated('reader') }),
+        },
+      });
+    },
+  });
+  const settings = state.authenticatorSettings;
+  await assert.rejects(settings.enroll('  '), /name/);
+  assert.deepEqual(await settings.list(), [outstanding]);
+  await settings.remove(verifiedFactor);
+  assert.equal((await settings.enroll(' Phone ')).id, verifiedFactor);
+  await settings.verify(verifiedFactor, '123456');
+  assert.deepEqual(operations, [null, { kind: 'remove', id: verifiedFactor }, { kind: 'enroll', name: 'Phone' }, verifiedFactor]);
+  assert.equal(view.render().session.access_token, elevated('reader').access_token);
+  assert.equal(view.render().queryViewer, null);
+  await assert.rejects(settings.list(), /sign-in changed/);
+  const challenge = await startChallenge();
+  await assert.rejects(challenge.state.authenticatorSettings.list(), /sign-in changed/);
+  await assert.rejects(challenge.state.authenticatorSettings.remove(verifiedFactor), /sign-in changed/);
+  await assert.rejects(challenge.state.authenticatorSettings.enroll('Home'), /sign-in changed/);
+  await assert.rejects(challenge.state.authenticatorSettings.verify(verifiedFactor, '123456'), /sign-in changed/);
+});
+
+test('stalled authenticator settings never hold up sign-out or replace a newer login', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const operation of ['list', 'enroll', 'verify', 'remove']) {
+      const started = Promise.withResolvers();
+      const late = Promise.withResolvers();
+      const { view, state } = await readyAuthenticatorSettings({
+        platform, mfaClient: async (_session, _operation, _signal, current) => {
+          started.resolve(current);
+          return late.promise;
+        },
+      });
+      const action = state.authenticatorSettings[operation](verifiedFactor, '123456');
+      const current = await started.promise;
+      assert.ok(await current());
+      await state.signOut();
+      const replacement = knownSession('another');
+      view.signIn(replacement);
+      assert.equal(await current(), false);
+      late.resolve(elevated('reader'));
+      await assert.rejects(action, /sign-in changed/);
+      assert.equal(view.render().session.access_token, replacement.access_token);
+      assert.equal(view.items.get(view.key), JSON.stringify(replacement));
+    }
+  }
+});
+
+test('authenticator settings stop waiting for an unresponsive transport and reject its late disclosure', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const late = Promise.withResolvers();
+  let transport;
+  const { view, state, first } = await readyAuthenticatorSettings({
+    mfaClient: async (_session, _operation, signal) => { transport = signal; return late.promise; },
+  });
+  const result = state.authenticatorSettings.verify(verifiedFactor, '123456');
+  await tick();
+  t.mock.timers.tick(15_000);
+  await assert.rejects(result, /timed out.*Reopen/);
+  assert.ok(transport.aborted);
+  late.resolve(elevated('reader'));
+  await tick();
+  assert.equal(view.render().session.access_token, first.access_token);
+});

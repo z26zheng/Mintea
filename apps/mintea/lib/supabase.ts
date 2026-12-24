@@ -128,13 +128,16 @@ export async function withSignInEmailClient<T>(session: Session, isCurrent: () =
   }
 }
 
+export type MfaOperation = string | null | { kind: 'enroll'; name: string } | { kind: 'remove'; id: string };
+
 /**
- * An MFA challenge and its verification must belong to the same sign-in.
- * The SDK normally rereads and updates its shared session between requests.
- * Give it a short-lived private store instead. Only AuthProvider may publish.
+ * Factor management and sign-in challenges must stay with their original login.
+ * A private client keeps a stalled request out of the main SDK's session lock.
+ * Only AuthProvider may publish the session returned by a verification.
  */
-export async function withSignInMfaClient<T>(session: Session, factorId: string | null, signal: AbortSignal,
+export async function withSignInMfaClient<T>(session: Session, operation: MfaOperation, signal: AbortSignal,
   isCurrent: () => Promise<boolean>, run: (auth: Pick<MinteaClient['auth'], 'getUser' | 'mfa'>) => Promise<T>): Promise<T> {
+  const factorId = typeof operation === 'string' ? operation : operation?.kind === 'remove' ? operation.id : null;
   if (signal.aborted || (factorId !== null && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(factorId))) {
     throw new Error('This verification is unavailable.');
   }
@@ -145,7 +148,9 @@ export async function withSignInMfaClient<T>(session: Session, factorId: string 
   const values = new Map([[storageKey, JSON.stringify({
     access_token: session.access_token, expires_at: session.expires_at, refresh_token: '', user: { id: session.user.id },
   })]]);
-  const endpoints = factorId === null ? [`${authUrl}/user`]
+  const method = operation === null ? 'GET' : typeof operation === 'object' && operation.kind === 'remove' ? 'DELETE' : 'POST';
+  const endpoints = operation === null ? [`${authUrl}/user`]
+    : typeof operation === 'object' ? [operation.kind === 'enroll' ? `${authUrl}/factors` : `${authUrl}/factors/${operation.id}`]
     : [`${authUrl}/factors/${factorId}/challenge`, `${authUrl}/factors/${factorId}/verify`];
   const auth = new AuthClient({
     url: authUrl,
@@ -164,9 +169,15 @@ export async function withSignInMfaClient<T>(session: Session, factorId: string 
       const target = new URL(input.toString());
       // The SDK may attempt a refresh near expiry. Only the primary client
       // can rotate a live refresh token, even for a still-current sign-in.
-      if (signal.aborted || target.href !== endpoints.shift() || init?.method !== (factorId === null ? 'GET' : 'POST') ||
+      if (signal.aborted || target.href !== endpoints.shift() || init?.method !== method ||
           new Headers(init.headers).get('Authorization') !== `Bearer ${session.access_token}` ||
           !await isCurrent() || signal.aborted) throw new Error('Your session changed. Try again.');
+      if (operation && typeof operation === 'object' && operation.kind === 'enroll') {
+        const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
+        if (body?.factor_type !== 'totp' || body.issuer !== 'Mintea' || body.friendly_name !== operation.name) {
+          throw new Error('This setup changed. Try again.');
+        }
+      }
       return globalThis.fetch(input, { ...init, signal, credentials: 'omit', redirect: 'error' });
     },
   });

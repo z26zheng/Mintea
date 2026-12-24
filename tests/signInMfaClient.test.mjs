@@ -90,3 +90,31 @@ test('only the original factor endpoint and bearer can reach the local transport
   await assert.rejects(request(session, '../user', new AbortController().signal, async () => true, () => {}), /unavailable/);
   assert.equal(sends, 0);
 });
+
+test('settings enrollment and removal each authorize one specific request with the original reader', async () => {
+  const methods = [];
+  const request = mfaClient(async (target, init) => {
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + session.access_token);
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.redirect, 'error');
+    methods.push([init.method, target]);
+    if (init.method === 'POST') {
+      assert.deepEqual(JSON.parse(init.body), { friendly_name: 'Personal', factor_type: 'totp', issuer: 'Mintea' });
+      return Response.json({ id: factor, type: 'totp', totp: { qr_code: '<svg />' } });
+    }
+    return Response.json({ id: factor });
+  });
+  const signal = new AbortController().signal;
+  const enroll = { kind: 'enroll', name: 'Personal' };
+  const begin = (name) => (auth) => auth.mfa.enroll({ factorType: 'totp', friendlyName: name, issuer: 'Mintea' });
+  const remove = { kind: 'remove', id: factor };
+  const discard = (id) => (auth) => auth.mfa.unenroll({ factorId: id });
+  assert.ok((await request(session, enroll, signal, async () => true, begin('Different'))).error);
+  assert.ok((await request(session, remove, signal, async () => true, discard(randomUUID()))).error);
+  assert.ok((await request(session, remove, signal, async () => false, discard(factor))).error);
+  assert.ok((await request(session, enroll, signal, async () => false, begin('Personal'))).error);
+  assert.deepEqual(methods, []);
+  assert.equal((await request(session, enroll, signal, async () => true, begin('Personal'))).data.id, factor);
+  assert.equal((await request(session, remove, signal, async () => true, discard(factor))).data.id, factor);
+  assert.deepEqual(methods, [['POST', root + '/factors'], ['DELETE', root + '/factors/' + factor]]);
+});

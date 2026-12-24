@@ -19,6 +19,16 @@ function screen() {
   const auth = { session: session('original-token'), sessionScope: {}, client: {}, recheckMfa() {} };
   const discarded = [];
   const verified = [];
+  let dismissed = 0;
+  auth.isCurrentSession = () => true;
+  auth.authenticatorSettings = {
+    list: async () => [],
+    enroll: async (name) => {
+      assert.equal(name, 'My phone');
+      return { id: firstFactor, totp: { qr_code: '<svg />', secret: 'fixture-setup-key' } };
+    },
+    verify: async (id, code) => { verified.push([id, code]); },
+  };
   const jsx = (type, props, key) => ({ type, props, key });
   const frame = () => ({ slots: [], mounted: false, focus: null, cleanup: null, key: null });
   let current;
@@ -36,12 +46,7 @@ function screen() {
     'expo-router': { useFocusEffect: (fn) => { current.focus = fn; } },
     'react-native-svg': { SvgXml: 'SvgXml' },
     '@mintea/core': {
-      listAuthenticators: async () => [], isAuthenticatorCode: (code) => /^\d{6}$/.test(code),
-      enrollAuthenticator: async (_client, name) => {
-        assert.equal(name, 'My phone');
-        return { id: firstFactor, totp: { qr_code: '<svg />', secret: 'fixture-setup-key' } };
-      },
-      verifyAuthenticator: async (_client, id, code) => { verified.push([id, code]); },
+      isAuthenticatorCode: (code) => /^\d{6}$/.test(code),
     },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/auth/AuthFrame': { AuthButton: 'Button', AuthTextButton: 'Button', AuthNotice: 'Notice' },
@@ -52,7 +57,7 @@ function screen() {
       async discardAuthenticatorSetup(...args) { discarded.push(args); },
     },
     '../../lib/deviceLock': { DeviceLockScene: 'DeviceLockScene' },
-    '../../lib/useDismiss': { useDismiss: () => () => {} },
+    '../../lib/useDismiss': { useDismiss: () => () => { dismissed++; } },
   };
   const exports = {};
   new Function('require', 'exports', outputText)((id) => modules[id], exports);
@@ -78,7 +83,7 @@ function screen() {
   let owner = frame();
   let editor = frame();
   return {
-    auth, discarded, verified,
+    auth, discarded, verified, get dismissed() { return dismissed; },
     render({ covered = false } = {}) {
       const outer = render(root, exports.default);
       if (!outer) {
@@ -236,4 +241,68 @@ test('cleanup authenticates as the original reader and deletes only the exact un
     ['https://auth.example.test/auth/v1/user', 'GET', 'Bearer original-token'],
     ['https://auth.example.test/auth/v1/factors/factor-first', 'DELETE', 'Bearer original-token'],
   ]);
+});
+
+test('Close works during enrollment and discards only the late, unfinished setup', async () => {
+  const view = screen();
+  const enrollment = Promise.withResolvers();
+  view.auth.authenticatorSettings.enroll = () => enrollment.promise;
+  view.render();
+  await tick();
+  labelled(view.render(), 'Authenticator name').onChangeText('My phone');
+  labelled(view.render(), 'Add authenticator').onPress();
+  const header = view.render().find(({ type }) => type === 'Header').props;
+  assert.match(header.subtitle, /close now/i);
+  header.onClose();
+  assert.equal(view.dismissed, 1);
+  view.leave();
+  enrollment.resolve({ id: firstFactor, totp: { qr_code: '<svg />', secret: 'fixture-setup-key' } });
+  await tick();
+  assert.deepEqual(view.discarded, [[subject, 'original-token', firstFactor]]);
+});
+
+test('leaving a pending verification keeps the confirmed authenticator and avoids a stale list read', async () => {
+  const view = screen();
+  const verified = Promise.withResolvers();
+  let reads = 0;
+  view.auth.authenticatorSettings.list = async () => { reads++; return []; };
+  view.auth.authenticatorSettings.verify = () => verified.promise;
+  view.render();
+  await tick();
+  labelled(view.render(), 'Authenticator name').onChangeText('My phone');
+  labelled(view.render(), 'Add authenticator').onPress();
+  await tick();
+  labelled(view.render(), 'Authenticator code').onChangeText('123456');
+  labelled(view.render(), 'Verify and add authenticator').onPress();
+  view.render().find(({ type }) => type === 'Header').props.onClose();
+  assert.equal(view.dismissed, 1);
+  view.leave();
+  verified.resolve();
+  await tick();
+  assert.equal(reads, 1);
+  assert.deepEqual(view.discarded, []);
+});
+
+test('closing during removal cannot refresh or recheck a replacement session', async () => {
+  const view = screen();
+  const removal = Promise.withResolvers();
+  let refreshes = 0;
+  let rechecks = 0;
+  let current = true;
+  view.auth.isCurrentSession = () => current;
+  view.auth.client.auth = { refreshSession: async () => { refreshes++; return {}; } };
+  view.auth.recheckMfa = () => { rechecks++; };
+  view.auth.authenticatorSettings.list = async () => [{ id: firstFactor, status: 'verified', friendly_name: 'Home' }];
+  view.auth.authenticatorSettings.remove = () => removal.promise;
+  view.render();
+  await tick();
+  labelled(view.render(), 'Remove authenticator').onPress();
+  labelled(view.render(), 'Confirm removal').onPress();
+  view.render().find(({ type }) => type === 'Header').props.onClose();
+  assert.equal(view.dismissed, 1);
+  view.leave();
+  current = false;
+  removal.resolve();
+  await tick();
+  assert.deepEqual([refreshes, rechecks], [0, 0]);
 });
