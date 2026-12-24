@@ -647,6 +647,7 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
   for (const platform of ['web', 'ios']) {
     const actions = new Map();
     const modals = [];
+    const setupRoutes = [];
     const navigation = [];
     const slots = [];
     let slot = 0;
@@ -699,7 +700,9 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
       './PlaidLinkFailure': loadOverview('../PlaidLinkFailure.tsx', modules),
     });
     const alternatives = { manualHref, importCsv: true };
-    const beforeLink = createElement('div', null, 'Add manual account', 'Import CSV');
+    const setupActions = [['Add manual account', manualHref], ['Import CSV', '/import']];
+    const beforeLink = createElement('div', null, setupActions.map(([label, href]) =>
+      createElement(modules['./ui'].Button, { key: label, label, onPress: () => setupRoutes.push(href) })));
     const render = (props) => {
       slot = 0;
       actions.clear();
@@ -709,11 +712,16 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
     assert.match(render({ beforeLink }), /Add manual account.*Import CSV.*Connect an account/);
     hook.failToOpen();
     const failed = render({ beforeLink });
-    assert.match(failed, /Plaid Link could not open.*You can continue without a bank connection.*Add manual account.*Import CSV/);
+    assert.match(failed, /Add manual account.*Import CSV.*Connect an account.*Plaid Link could not open.*You can continue without a bank connection/);
     assert.doesNotMatch(failed, /Review bank connections/);
     assert.equal(failed.match(/Add manual account/g)?.length, 1);
     assert.equal(failed.match(/Import CSV/g)?.length, 1);
-    for (const [label, href] of [['Add manual account', manualHref], ['Import CSV', '/import']]) {
+    for (const [label] of setupActions) actions.get(label).onPress();
+    assert.deepEqual(setupRoutes, [manualHref, '/import']);
+    assert.deepEqual(modals, []);
+
+    assert.match(render({}), /Plaid Link could not open.*You can continue without a bank connection.*Add manual account.*Import CSV/);
+    for (const [label, href] of setupActions) {
       const opener = {};
       actions.get(label).onPress({ currentTarget: opener });
       const [destination, target, fallback] = modals.pop();
@@ -724,7 +732,10 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
     assert.doesNotMatch(render({ itemId: 'existing-bank' }), /Add manual account|Import CSV|Review bank connections/);
 
     assert.equal(await hook.complete('test-public-token'), null);
-    assert.match(render({ beforeLink }), /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection.*Add manual account.*Import CSV/);
+    const unconfirmed = render({ beforeLink });
+    assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection.*Add manual account.*Import CSV/);
+    assert.equal(unconfirmed.match(/Add manual account/g)?.length, 1);
+    assert.equal(unconfirmed.match(/Import CSV/g)?.length, 1);
     const accounts = render({ alternatives: undefined });
     assert.match(accounts, /Review bank connections.*Check for a saved connection/);
     assert.doesNotMatch(accounts, /Add manual account|Import CSV/);
@@ -742,7 +753,7 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
     if (platform === 'ios') {
       hook.reset();
       phase = 'restart';
-      assert.match(render({ beforeLink }), /Restart Mintea to connect a bank.*Add manual account.*Import CSV/);
+      assert.match(render({ beforeLink }), /Add manual account.*Import CSV.*Connect an account.*Restart Mintea to connect a bank/);
       assert.equal(actions.get('Connect an account').disabled, true);
     }
   }

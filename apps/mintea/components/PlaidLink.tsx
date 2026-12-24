@@ -105,6 +105,7 @@ export function LinkAccountButton({
 
   const failure = !isBusy && phase === 'idle' ? error : null;
   const message = phase === 'restart' ? PLAID_RESTART_REQUIRED : failure;
+  const showSetupActions = Boolean(beforeLink) && !(message && reviewConnections);
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
       <Button
@@ -119,12 +120,13 @@ export function LinkAccountButton({
         <Button label="Cancel bank connection attempt" variant="ghost" onPress={() => { setShowRecovery(false); plaid.cancel(); }} />
       ) : null}
       {message && itemId ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{message}</Text> : null}
-      {message && !itemId ? <PlaidLinkFailure message={message} alternatives={alternatives} reviewConnections={reviewConnections} /> : null}
+      {message && !itemId ? <PlaidLinkFailure message={message} alternatives={alternatives} reviewConnections={reviewConnections}
+        showAlternativeActions={!showSetupActions} /> : null}
       {!message && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}
       {itemId && notice ? (
         <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-700 dark:text-ink-200">{notice.message}</Text>
       ) : null}
     </View>
   );
-  return beforeLink ? <View className="gap-3">{message ? null : beforeLink}{link}</View> : link;
+  return beforeLink ? <View className="gap-3">{showSetupActions ? beforeLink : null}{link}</View> : link;
 }

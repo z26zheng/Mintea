@@ -8,8 +8,8 @@ import { Button } from './ui';
 
 export type BankLinkAlternatives = { manualHref: Href; importCsv?: boolean };
 
-export function PlaidLinkFailure({ message, alternatives, reviewConnections }: {
-  message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean;
+export function PlaidLinkFailure({ message, alternatives, reviewConnections, showAlternativeActions = true }: {
+  message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; showAlternativeActions?: boolean;
 }) {
   const open = useRouteModal();
   const router = useRouter();
@@ -34,7 +34,7 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections }: {
             : 'You can continue without a bank connection.'}
         </Text>
       ) : null}
-      {alternatives ? (
+      {alternatives && showAlternativeActions ? (
         <View className="flex-row flex-wrap gap-2">
           <Button label="Add manual account" variant={reviewConnections ? 'ghost' : 'secondary'}
             onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} />
