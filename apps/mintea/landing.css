@@ -102,6 +102,13 @@
 }
 .mt-topbar nav a:hover, .mt-foot nav a:hover, .mt-plain:hover { color: var(--green); }
 .mt-account { gap: clamp(18px, 2.1vw, 32px); }
+.mt-exit-notice {
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: #fff1d3;
+  color: #603800;
+  line-height: 1.5;
+}
 .mt-plain, .mt-story-link { min-height: 44px; gap: 9px; font-size: 17px; font-weight: 570; }
 .mintea-landing .mt-pill {
   justify-content: center;

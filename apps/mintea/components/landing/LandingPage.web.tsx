@@ -227,7 +227,9 @@ function ClosingScene({ primary, label }: { primary: Href; label: string }) {
   );
 }
 
-export function LandingPage({ configured = true, isAuthenticated = false }: { configured?: boolean; isAuthenticated?: boolean }) {
+export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false }: {
+  configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean;
+}) {
   const previewOpener = useRef<HTMLAnchorElement | null>(null);
   useFocusEffect(useCallback(() => {
     const target = previewOpener.current;
@@ -246,8 +248,9 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
     target?.scrollIntoView({ behavior: 'instant', block: 'start' });
   }, []);
   const signedIn = configured && isAuthenticated;
+  const resumeExit = signedIn && interruptedSignOut;
   const primary = !configured ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
-  const label = !configured ? 'Open demo' : signedIn ? 'Open app' : 'Start free';
+  const label = !configured ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Start free';
   return (
     <div className="mintea-landing" onClick={(event) => {
       // Expo handles same-tab navigation before the click bubbles here.
@@ -264,7 +267,7 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
           <a href="#questions">FAQ</a>
         </nav>
         <div className="mt-account">
-          {signedIn ? (
+          {resumeExit ? null : signedIn ? (
             <LandingLink href={profileIdentityHref} aria-label="Profile. Switch account or sign out." className="mt-plain">
               Profile
             </LandingLink>
@@ -277,6 +280,11 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
         </div>
       </header>
       <main id="main-content" tabIndex={-1}>
+        {resumeExit ? (
+          <p className="mt-shell mt-exit-notice" role="alert">
+            <strong>You’re still signed in.</strong> Finish signing out before sharing this browser.
+          </p>
+        ) : null}
         <section className="mt-shell mt-hero" aria-labelledby="headline">
           <div className="mt-intro">
             <h1 id="headline">Your money,<br /><em>in focus.</em></h1>
@@ -285,7 +293,7 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
               : 'See what’s left to spend, plan for bills, and save for a trip. This preview uses a fictional household.'}</p>
             <div className="mt-actions">
               <LandingLink href={signedIn ? primary : '/preview'} className="mt-pill mt-green">
-                {signedIn ? 'Open app' : 'Try the demo'}<Arrow />
+                {signedIn ? label : 'Try the demo'}<Arrow />
               </LandingLink>
               {configured ? (
                 <LandingLink href={signedIn ? '/preview' : primary} className="mt-plain">
@@ -319,7 +327,7 @@ export function LandingPage({ configured = true, isAuthenticated = false }: { co
           <LandingLink href="/privacy">Privacy</LandingLink>
           <LandingLink href="/delete-account">Delete account</LandingLink>
           {configured ? (
-            <LandingLink href={signedIn ? '/dashboard' : '/sign-in'}>{signedIn ? 'Overview' : 'Sign in'}</LandingLink>
+            <LandingLink href={signedIn ? primary : '/sign-in'}>{resumeExit ? label : signedIn ? 'Overview' : 'Sign in'}</LandingLink>
           ) : null}
         </nav>
       </footer>

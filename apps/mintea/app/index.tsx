@@ -24,7 +24,7 @@ export default function Index() {
 }
 
 function AuthGate() {
-  const { session, isLoading, isRecoveringPassword, linkError, mfaStatus, authTask, authReturn } = useAuth();
+  const { session, isLoading, isRecoveringPassword, linkError, mfaStatus, authTask, authReturn, verificationExit } = useAuth();
 
   useFocusEffect(useCallback(() => {
     if (Platform.OS === 'web' && !isLoading && !session) authTask.abandon();
@@ -52,5 +52,5 @@ function AuthGate() {
     }
   }
 
-  return <LandingPage isAuthenticated={Boolean(session)} />;
+  return <LandingPage isAuthenticated={Boolean(session)} interruptedSignOut={verificationExit === 'failed'} />;
 }

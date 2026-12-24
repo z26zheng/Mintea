@@ -1547,6 +1547,34 @@ test('the signed-in web welcome header links directly to Profile and keeps the d
   }
 });
 
+test('Home keeps an interrupted browser sign-out visible and sends the reader back to the gated app', () => {
+  const LandingPage = loadLanding();
+  const auth = { session: {}, verificationExit: 'failed' };
+  const { default: Home } = loadRoute('app/index.tsx', {
+    '../components/auth/VerificationExit': { PendingVerification: unexpected },
+    'expo-router': { Redirect: unexpected, useFocusEffect: empty },
+    'react-native': { Platform: { OS: 'web' } },
+    '../lib/supabase': { isSupabaseConfigured: true },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: unexpected },
+    '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
+    '../components/SetupScreen': { SetupScreen: unexpected },
+    '../components/landing/LandingPage': { LandingPage },
+  });
+  const page = () => renderToStaticMarkup(createElement(Home));
+  const paused = page();
+  assert.match(paused, /role="alert".*You’re still signed in/);
+  assert.match(paused, /href="\/dashboard"[^>]*>Finish signing out/);
+  assert.match(paused, /href="\/preview"[^>]*>Try the demo/);
+  assert.doesNotMatch(paused, /Open app|task=identity|href="\/sign-in/);
+  auth.verificationExit = null;
+  assert.match(page(), /Open app/);
+  assert.doesNotMatch(page(), /Finish signing out|still signed in/);
+  auth.session = null;
+  auth.verificationExit = 'failed';
+  assert.match(page(), /Start free/);
+  assert.doesNotMatch(page(), /Finish signing out|still signed in/);
+});
+
 test('returning from the preview restores the exact homepage link once', () => {
   let onFocus;
   const restored = [];
