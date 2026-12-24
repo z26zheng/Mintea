@@ -7,6 +7,35 @@ export type SessionStorage = {
   removeItem(key: string): Promise<void>;
 };
 
+// A locked keystore may reject the very first sign-out write. Keep a warning
+// in independent app storage so restarting cannot silently reopen that login.
+// Only a session UUID or a generic warning may leave the keystore. The marker
+// cannot authorize a read, a write, or a deletion.
+export function createNativeExitWarning(store: SessionStorage, sessionKey: string) {
+  const key = sessionKey + '.session-v2.exit';
+  const unknown = 'pending';
+  const identifier = (id: string | null) => id && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) ? id : unknown;
+  let marker: string | null = null;
+  let initialized = false;
+  let pending = store.getItem(key).then((saved) => {
+    if (!initialized) marker = saved === null ? null : identifier(saved);
+  }, () => { if (!initialized) marker = unknown; });
+  function write(value: string | null) {
+    initialized = true;
+    marker = value;
+    // Finish an earlier dismissal before recording another exit. If the
+    // warning store is unavailable, still attempt the real credential removal.
+    pending = pending.then(() => value === null ? store.removeItem(key) : store.setItem(key, value)).catch(() => {});
+    return pending;
+  }
+  return {
+    get ready() { return pending; },
+    matches(id: string | null) { return marker === unknown || marker === identifier(id); },
+    mark(id: string | null) { return write(identifier(id)); },
+    clear() { return marker === null ? pending : write(null); },
+  };
+}
+
 // Allow nearly 96 KiB of session data while bounding keystore operations and
 // allocations, including reads of the old numeric manifests.
 const MAX_CHUNKS = 64;
@@ -369,6 +398,18 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
   };
   return {
     ...storage,
+    // The public read deliberately hides a credential after a failed removal.
+    // Only a deliberate resume of the same durable login can lift that fence.
+    reopenIfCurrent(key: string, matches: (raw: string) => boolean) {
+      const fence = removalFences.get(key);
+      return inOrder(key, async () => {
+        const prior = await secure.getItem(key);
+        const raw = await readDurable(key, parseManifest(prior));
+        if (!raw || removalFences.get(key) !== fence || !matches(raw)) return false;
+        removalFences.delete(key);
+        return true;
+      });
+    },
     updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
       updates: readonly AuthStorageEntry[], expected: readonly AuthStorageEntry[] = [], onCommit?: () => void) {
       return inOrder(key, async () => {

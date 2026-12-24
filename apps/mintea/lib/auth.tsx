@@ -19,7 +19,7 @@ import {
 } from '@mintea/core';
 
 import { sessionDataClient, supabase } from './supabase';
-import { authSessionKey, sessionStorage } from './sessionStorage';
+import { authSessionKey, nativeExitWarning, sessionStorage } from './sessionStorage';
 import { createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession } from './authSession';
 import { revokeCurrentDeviceSession, type SignInStatus } from './authFlow';
 import { applySessionEvent, initialSessionState, interruptedExit, observeBrowserSession, rememberExit, storedIdentity } from './sessionState';
@@ -201,7 +201,9 @@ export function AuthProvider({
       }
       latest = applySessionEvent(latest, event, next, status, scope !== prior.scope);
       if (prior.scope !== scope || event === 'INITIAL_SESSION') {
-        const paused = browser && interruptedExit(authSessionKey, next && localSessionId(next));
+        const paused = browser ? interruptedExit(authSessionKey, next && localSessionId(next))
+          : next && nativeExitWarning?.matches(localSessionId(next));
+        if (next && !paused) void nativeExitWarning?.clear();
         setExit(paused ? { status: 'signed-out', pending: false } : null);
       }
       setDataScope(scope);
@@ -215,7 +217,13 @@ export function AuthProvider({
     }
 
     // The subscription also restores the initial session from storage.
-    const { data } = client.auth.onAuthStateChange(receive);
+    let active = true;
+    const { data } = client.auth.onAuthStateChange((event, next) => {
+      if (!nativeExitWarning) return receive(event, next);
+      // Check the previous process's warning before unmounting the loading
+      // screen, even when the SDK restores or renews its token immediately.
+      return nativeExitWarning.ready.then(() => { if (active) receive(event, next); });
+    });
     committedExit.current = (status) => receive('SIGNED_OUT', null, status);
     const stop = browser && observeBrowserSession(browser, authSessionKey,
       () => latest.session,
@@ -223,6 +231,7 @@ export function AuthProvider({
       receive,
     );
     return () => {
+      active = false;
       committedExit.current = null;
       stop?.();
       data.subscription.unsubscribe();
@@ -240,10 +249,15 @@ export function AuthProvider({
         const expected = sessionState.session;
         if (!expected || !exit || exit.pending || boundary.snapshot().scope !== dataScope) return;
         const { data, error } = await client.auth.getUser(expected.access_token);
-        const stored = await sessionStorage.getItem(authSessionKey);
-        if (error || data.user?.id !== expected.user.id || !matchesStoredSession(stored, expected) ||
-            boundary.snapshot().scope !== dataScope) throw new Error('Check your sign-in again.');
+        const current = () => boundary.snapshot().scope === dataScope;
+        if (error || data.user?.id !== expected.user.id || !current()) throw new Error('Check your sign-in again.');
+        const matches = (raw: string | null) => current() && matchesStoredSession(raw, expected);
+        const saved = 'reopenIfCurrent' in sessionStorage
+          ? await sessionStorage.reopenIfCurrent(authSessionKey, matches)
+          : matches(await sessionStorage.getItem(authSessionKey));
+        if (!saved || !current()) throw new Error('Check your sign-in again.');
         if (Platform.OS === 'web') rememberExit(authSessionKey, null);
+        else void nativeExitWarning?.clear();
         setExit((current) => current === exit ? null : current);
       },
       isLoading,
@@ -308,9 +322,14 @@ export function AuthProvider({
         const attempt = { status, pending: true };
         setExit(attempt);
         try {
+          if (nativeExitWarning) await nativeExitWarning.mark(localSessionId(sessionState.session));
           const removed = await forgetLocalSession(sessionStorage, authSessionKey,
             sessionState.session, [authSessionKey + '-user'], current,
-            () => { if (current()) committedExit.current?.(status); });
+            () => {
+              if (!current()) return;
+              void nativeExitWarning?.clear();
+              committedExit.current?.(status);
+            });
           if (!removed) throw changed();
           if (removed.accessToken) void revokeCurrentDeviceSession(client, removed.accessToken);
         } catch (error) {
