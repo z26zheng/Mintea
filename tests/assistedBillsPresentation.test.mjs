@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as concierge from '../packages/core/src/domain/assistedBills.ts';
 import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 
@@ -19,13 +20,15 @@ const ready = {
   result: quote, resolution: null, history: [{ revision: 4, action: 'quote', occurred_at: time }],
 };
 
-function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null } = {}) {
+function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
+  resolveOutcome, readRequest } = {}) {
   const state = [];
   const refs = [];
   let index = 0;
   let refIndex = 0;
   let mounted = false;
-  const calls = { submits: [], writes: [], copies: [], saves: [], links: [], view: [] };
+  const calls = { submits: [], writes: [], reads: [], copies: [], saves: [], links: [], view: [] };
+  const detailCache = new Map();
   const node = (type, props) => ({ type, props });
   const refetch = async () => undefined;
   const modules = {
@@ -46,8 +49,12 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       Linking: { openURL: async (url) => { calls.links.push(url); } } },
     '@tanstack/react-query': {
       useQuery: ({ queryKey }) => ({ data: queryKey[0] === 'assisted-bill-detail'
-        ? detailCase : { providers, openRequestId }, isSuccess: true, refetch }),
+        ? detailCache.get(queryKey[2]) ?? detailCase : { providers, openRequestId }, isSuccess: true, refetch }),
       useInfiniteQuery: () => ({ data: { pages: [cases] }, isSuccess: true, refetch }),
+      useQueryClient: () => ({
+        cancelQueries: async () => {},
+        setQueryData: (key, update) => detailCache.set(key[2], update(detailCache.get(key[2]))),
+      }),
     },
     'expo-crypto': { randomUUID: () => 'fixture-request-id' },
     '@mintea/core': {
@@ -57,9 +64,18 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       formatFullDate,
       isValidIsoDate,
       submitAssistedBill: async (_client, ...args) => { calls.submits.push(args); return 'new-case'; },
-      resolveAssistedBill: async (_client, ...args) => { calls.writes.push(args); },
+      resolveAssistedBill: async (_client, ...args) => {
+        assert.ok(args.at(-1) instanceof AbortSignal);
+        calls.writes.push(args.slice(0, -1));
+        await resolveOutcome?.(...args);
+      },
+      assistedBillRequestDetail: async (_client, id, signal) => {
+        calls.reads.push(id);
+        return readRequest?.(id, signal);
+      },
     },
     '../lib/auth': { useAuth: () => ({ client: {}, session: {}, queryViewer: 'private-user' }) },
+    '../lib/requestDeadline': { withRequestDeadline },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
     '../lib/saveFile': { saveTextFile: async (...args) => { calls.saves.push(args.slice(0, 3)); return true; } },
@@ -245,6 +261,13 @@ test('closing a private bill request confirms that no provider outcome was recor
   await flush();
   assert.deepEqual(fixture.calls.writes, [[ready, 'fixture-request-id', 'closed_without_change', null]]);
   assert.match(screen().text, /Request closed without recording a provider outcome\./);
+  assert.match(screen().text, /Your change is saved/);
+  assert.doesNotMatch(screen().text, /permission ends at|Could not confirm/);
+  assert.equal(screen().get('Button', 'Withdraw permission'), undefined);
+  screen().get('Button', 'Check status').onPress();
+  await flush();
+  assert.equal(fixture.calls.writes.length, 1);
+  assert.deepEqual(fixture.calls.reads, [ready.id, ready.id]);
 });
 
 test('web and native copy or save only the generated request and private evidence checklist', async () => {
@@ -300,6 +323,119 @@ test('offer review includes total cost and material terms without accepting or s
     await flush();
     assert.deepEqual(fixture.calls.writes.map(([, , action, date]) => [action, date]), [['confirmed_offer', time.slice(0, 10)]]);
   }
+});
+
+const resolutionCases = [
+  ['confirmed_cancelled', 'cancel', 'I have cancellation confirmation', 'Record confirmed cancellation', time.slice(0, 10), 'Request outcome recorded.'],
+  ['confirmed_offer', 'negotiate', 'I accepted with the provider', 'Record offer acceptance', time.slice(0, 10), 'Request outcome recorded.'],
+  ['withdrawn', 'negotiate', 'Withdraw permission', 'Confirm withdrawal', null, 'Permission withdrawn.'],
+  ['closed_without_change', 'negotiate', 'Close without a provider outcome', 'Confirm close request', null, 'Request closed without recording a provider outcome.'],
+];
+
+for (const [action, kind, start, confirm, date, feedback] of resolutionCases) {
+  test(`a lost ${action} response uses the exact recorded outcome`, async () => {
+    const item = { ...ready, kind, result: kind === 'cancel' ? null : quote };
+    let saved = item;
+    const fixture = harness('AssistedBillHistory', {
+      cases: [item],
+      resolveOutcome: (_item, _key, recordedAction, recordedDate) => {
+        saved = { ...item, revision: item.revision + 1, status: action === 'withdrawn' ? 'withdrawn' : 'closed',
+          resolution: { action: recordedAction, date: recordedDate } };
+        throw new Error('Could not confirm this update. Try again to safely check the same update.');
+      },
+      readRequest: () => saved,
+    });
+    const screen = () => fixture.render('AssistedBillHistory', {
+      initialId: item.id, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+    });
+    screen().get('Button', start).onPress();
+    if (date) {
+      screen().get('BillDateInput').onChange(date);
+      screen().get('Pressable', 'checkbox').onPress();
+    }
+    screen().get('Button', confirm).onPress();
+    await flush();
+    const result = screen();
+    assert.ok(result.text.includes(feedback));
+    assert.match(result.text, action === 'withdrawn' ? /Withdrawn/ : /Closed/);
+    assert.equal(result.get('Button', 'Check status'), undefined);
+    assert.equal(result.get('Button', start), undefined);
+    assert.equal(result.get('ErrorNotice'), undefined);
+    assert.deepEqual(fixture.calls.writes.map(([, , outcome, effectiveDate]) => [outcome, effectiveDate]), [[action, date]]);
+    assert.deepEqual(fixture.calls.reads, [item.id]);
+  });
+}
+
+test('the status button reads without resending, ignores another case and distinguishes a different recorded date', async () => {
+  const date = time.slice(0, 10);
+  const changed = { ...ready, revision: ready.revision + 1, status: 'closed',
+    resolution: { action: 'confirmed_offer', date: '2000-01-01' } };
+  let latest;
+  const fixture = harness('AssistedBillHistory', {
+    detailCase: ready,
+    cases: [],
+    resolveOutcome: () => { throw new Error('Connection lost'); },
+    readRequest() {
+      if (!latest) throw new Error('Still offline');
+      return latest;
+    },
+  });
+  const screen = () => fixture.render('AssistedBillHistory', {
+    initialId: ready.id, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  screen().get('Button', 'I accepted with the provider').onPress();
+  screen().get('BillDateInput').onChange(date);
+  screen().get('Pressable', 'checkbox').onPress();
+  screen().get('Button', 'Record offer acceptance').onPress();
+  await flush();
+  assert.match(screen().text, /Could not confirm your update/);
+  assert.equal(screen().get('Button', 'I accepted with the provider'), undefined);
+
+  latest = { ...changed, id: 'another-case', resolution: { action: 'confirmed_offer', date } };
+  screen().get('Button', 'Check status').onPress();
+  await flush();
+  assert.match(screen().text, /Could not confirm your update/);
+  assert.doesNotMatch(screen().text, /Request outcome recorded/);
+
+  latest = ready;
+  screen().get('Button', 'Check status').onPress();
+  await flush();
+  assert.match(screen().text, /The request is still open/);
+  assert.ok(screen().get('Button', 'I accepted with the provider'));
+
+  latest = changed;
+  screen().get('Button', 'Check status').onPress();
+  await flush();
+  assert.match(screen().get('ErrorNotice').message, /different recorded outcome/);
+  assert.match(screen().text, /Closed/);
+  assert.doesNotMatch(screen().text, /Request outcome recorded/);
+  assert.equal(screen().get('Button', 'Check status'), undefined);
+  assert.equal(screen().get('Button', 'I accepted with the provider'), undefined);
+  assert.equal(fixture.calls.writes.length, 1);
+  assert.deepEqual(fixture.calls.reads, Array(4).fill(ready.id));
+});
+
+test('a later history refresh can confirm the outcome when the direct check fails', async () => {
+  const cases = [ready];
+  const fixture = harness('AssistedBillHistory', { cases,
+    resolveOutcome: () => { throw new Error('Connection lost'); },
+    readRequest: () => { throw new Error('Could not load this private request'); },
+  });
+  const screen = () => fixture.render('AssistedBillHistory', {
+    initialId: ready.id, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  screen().get('Button', 'Close without a provider outcome').onPress();
+  screen().get('Button', 'Confirm close request').onPress();
+  await flush();
+  assert.ok(screen().get('Button', 'Check status'));
+
+  cases[0] = { ...ready, revision: ready.revision + 1, status: 'closed',
+    resolution: { action: 'closed_without_change', date: null } };
+  const verified = screen();
+  assert.match(verified.text, /Request closed without recording a provider outcome/);
+  assert.equal(verified.get('Button', 'Check status'), undefined);
+  assert.equal(fixture.calls.writes.length, 1);
+  assert.deepEqual(fixture.calls.reads, [ready.id]);
 });
 
 test('offer total uses the exact service period and keeps the baseline out of unlike comparisons', () => {

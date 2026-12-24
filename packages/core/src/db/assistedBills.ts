@@ -47,12 +47,13 @@ export async function submitAssistedBill(client: MinteaClient, target: AssistedB
 }
 
 export async function resolveAssistedBill(client: MinteaClient, item: Pick<AssistedBillCase, 'id' | 'revision'>,
-  requestId: string, action: AssistedBillResolution, date: string | null) {
-  const { data, error } = await client.rpc('assisted_bill_resolve', {
+  requestId: string, action: AssistedBillResolution, date: string | null, signal?: RequestSignal) {
+  const request = client.rpc('assisted_bill_resolve', {
     p_case_id: item.id, p_revision: item.revision, p_request_id: requestId, p_action: action, p_confirmation_date: date,
   });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error?.code === '40001') throw new Error('This request changed. Review the latest status and try again.');
   if (error?.code === '22023') throw new Error('Check the provider-confirmed date and the request status.');
-  if (error || !data) throw new Error('Could not confirm this update. Try again to safely check the same update.');
+  if (error || data !== item.id) throw new Error('Could not confirm this update. Check the request status.');
   return data;
 }

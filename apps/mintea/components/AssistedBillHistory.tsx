@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, Text, View } from 'react-native';
@@ -21,6 +21,7 @@ import {
 
 import { useAuth } from '../lib/auth';
 import { copyBillRequest } from '../lib/copyBillRequest';
+import { withRequestDeadline } from '../lib/requestDeadline';
 import { useTheme } from '../lib/theme';
 import { BillDateInput } from './BillDateInput';
 import { BudgetDialog } from './budget/BudgetDialog';
@@ -174,7 +175,11 @@ function CaseSummary({ summary }: { summary: RequestSummary }) {
 }
 
 type Confirmation = { caseId: string; revision: number; action: AssistedBillResolution };
+type OutcomeAttempt = Confirmation & { date: string | null; viewer: string; acknowledged: boolean };
 const confirmsWithDate = (action: AssistedBillResolution) => action === 'confirmed_cancelled' || action === 'confirmed_offer';
+const isTerminal = (item: AssistedBillCase) => item.status === 'closed' || item.status === 'withdrawn';
+const recordedMessage = (action: AssistedBillResolution) => action === 'withdrawn' ? 'Permission withdrawn.'
+  : action === 'closed_without_change' ? 'Request closed without recording a provider outcome.' : 'Request outcome recorded.';
 
 export function AssistedBillHistory({ initialId, close, titleFor, canReviewSchedule, reviewSchedule, visible = true, backLabel, notice, browseBills }: {
   initialId?: string | undefined;
@@ -189,14 +194,14 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
 }) {
   const { client, session, queryViewer } = useAuth();
   const { colors } = useTheme();
+  const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState(initialId);
   const [returnId, setReturnId] = useState<string | undefined>();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [date, setDate] = useState('');
   const [ack, setAck] = useState(false);
   const [updating, setUpdating] = useState(false);
-  const [error, setError] = useState('');
-  const [feedback, setFeedback] = useState('');
+  const [outcomeCheck, setOutcomeCheck] = useState<{ attempt: OutcomeAttempt; stillOpen: boolean } | null>(null);
   const pending = useRef(false);
   const requestRow = useRef<View>(null);
   const active = useRef(false);
@@ -230,11 +235,19 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
     refetchInterval: unlisted ? 30_000 : false,
     refetchOnWindowFocus: 'always',
   });
-  const item = listed?.entry ?? detailQuery.data;
-  const selectedSummary = item && (listed?.summary ?? caseSummary(item, item.bill_id ? titleFor(item.bill_id) : undefined, summaryTime));
+  const checkedDetail = detailQuery.data?.id === selectedId ? detailQuery.data : null;
+  const item = checkedDetail && (!listed || checkedDetail.revision > listed.entry.revision) ? checkedDetail : listed?.entry;
+  const selectedSummary = item && (item === listed?.entry ? listed.summary : caseSummary(item, item.bill_id ? titleFor(item.bill_id) : undefined, summaryTime));
   const detailError = unlisted && detailQuery.isError;
-  const currentConfirmation = item && confirmation?.caseId === item.id &&
+  const terminal = item ? isTerminal(item) : false;
+  const currentConfirmation = item && !terminal && confirmation?.caseId === item.id &&
     (confirmation.action === 'withdrawn' || confirmation.revision === item.revision) ? confirmation : null;
+  const currentCheck = outcomeCheck?.attempt.caseId === selectedId && outcomeCheck?.attempt.viewer === queryViewer ? outcomeCheck : null;
+  const verifiedTerminal = currentCheck && item && terminal && item.revision > currentCheck.attempt.revision;
+  const matchesAttempt = verifiedTerminal && item.resolution?.action === currentCheck.attempt.action &&
+    item.resolution.date === currentCheck.attempt.date;
+  const awaitingHistory = Boolean(currentCheck?.attempt.acknowledged && !verifiedTerminal);
+  const outcomeFeedback = currentCheck && (matchesAttempt || awaitingHistory) ? recordedMessage(currentCheck.attempt.action) : '';
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!visible || !item) return;
@@ -244,7 +257,6 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
   }, [visible, item?.id]);
   const today = new Date(now).toISOString().slice(0, 10);
   const permissionCurrent = Boolean(item?.authorized && Date.parse(item.expires_at) > now);
-  const terminal = item?.status === 'closed' || item?.status === 'withdrawn';
   const quote = item?.result?.type === 'quote' ? item.result : null;
   const published = item?.history.find(({ action }) => action === 'quote')?.occurred_at.slice(0, 10);
   const validDate = currentConfirmation?.action === 'confirmed_cancelled'
@@ -252,46 +264,77 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
     : isValidIsoDate(date) && Boolean(published && quote && date >= published && date <= today && date <= quote.expires_on);
 
   function openCase(id?: string) {
+    if (pending.current) return;
     setReturnId(id ?? selectedId);
     setSelectedId(id);
     setConfirmation(null);
-    setError('');
-    setFeedback('');
+    if (id && id !== outcomeCheck?.attempt.caseId) setOutcomeCheck(null);
   }
 
   function ask(action: AssistedBillResolution) {
-    if (!item) return;
+    if (!item || pending.current || (currentCheck && !currentCheck.stillOpen)) return;
     setDate('');
     setAck(false);
-    setError('');
-    setFeedback('');
     setConfirmation({ caseId: item.id, revision: item.revision, action });
   }
 
+  async function verifyOutcome(attempt: OutcomeAttempt) {
+    // Read the exact case even when it is outside the loaded pages. A direct
+    // lookup can fail promptly while a list refresh is waiting for connectivity.
+    let latest: AssistedBillCase | null = null;
+    try {
+      const result = await withRequestDeadline((signal) => assistedBillRequestDetail(client, attempt.caseId, signal),
+        'Could not refresh this private request.', 10_000);
+      if (result?.id === attempt.caseId) latest = result;
+    } catch { /* A failed read leaves this attempt unconfirmed. */ }
+    if (!active.current) return;
+    if (latest) {
+      const verified = latest;
+      const key = ['assisted-bill-detail', attempt.viewer, attempt.caseId] as const;
+      await queryClient.cancelQueries({ queryKey: key, exact: true });
+      if (!active.current) return;
+      queryClient.setQueryData<AssistedBillCase | null>(key, (previous) =>
+        previous && previous.revision > verified.revision ? previous : verified);
+    }
+    void history.refetch();
+    setOutcomeCheck({ attempt, stillOpen: !attempt.acknowledged && Boolean(latest && latest.revision >= attempt.revision && !isTerminal(latest)) });
+  }
+
+  async function checkStatus() {
+    if (!currentCheck || verifiedTerminal || !visible || !session || pending.current) return;
+    pending.current = true;
+    setUpdating(true);
+    try {
+      await verifyOutcome(currentCheck.attempt);
+    } finally {
+      pending.current = false;
+      if (active.current) setUpdating(false);
+    }
+  }
+
   async function confirm() {
-    if (!item || !currentConfirmation || pending.current || terminal) return;
+    if (!visible || !session || !queryViewer || !item || !currentConfirmation || pending.current) return;
     const { action } = currentConfirmation;
     if (confirmsWithDate(action) && (!validDate || !ack)) return;
     const confirmationDate = confirmsWithDate(action) ? date : null;
     const input = JSON.stringify([item.id, item.revision, action, confirmationDate]);
     if (intent.current?.input !== input) intent.current = { input, key: randomUUID() };
     pending.current = true;
-    setError('');
-    setFeedback('');
+    setOutcomeCheck(null);
     setUpdating(true);
+    const key = intent.current.key;
     try {
-      await resolveAssistedBill(client, item, intent.current.key, action, confirmationDate);
-      await Promise.all([history.refetch(), ...(unlisted ? [detailQuery.refetch()] : [])]);
+      let acknowledged = false;
+      try {
+        await withRequestDeadline((signal) => resolveAssistedBill(client, item, key, action, confirmationDate, signal),
+          'Could not confirm this update.');
+        acknowledged = true;
+      } catch { /* The write may have succeeded. Inspect its outcome before allowing another. */ }
       if (!active.current) return;
+      const attempt = { viewer: queryViewer, caseId: item.id, revision: item.revision, action, date: confirmationDate, acknowledged };
       setConfirmation(null);
-      setFeedback(action === 'withdrawn' ? 'Permission withdrawn.'
-        : action === 'closed_without_change' ? 'Request closed without recording a provider outcome.' : 'Request outcome recorded.');
-    } catch (failure) {
-      if (active.current) {
-        setError(failure instanceof Error ? failure.message : 'Could not confirm this update.');
-        void history.refetch();
-        if (unlisted) void detailQuery.refetch();
-      }
+      setOutcomeCheck({ attempt, stillOpen: false });
+      await verifyOutcome(attempt);
     } finally {
       pending.current = false;
       if (active.current) setUpdating(false);
@@ -307,8 +350,21 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
       {history.isError && !unlisted ? <ErrorNotice message="Could not refresh your private requests." onRetry={() => void history.refetch()} /> : null}
       {detailError ? <ErrorNotice message="Could not refresh this private request." onRetry={() => void detailQuery.refetch()} /> : null}
       {notice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={strong}>{notice}</Text> : null}
-      {feedback ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={strong}>{feedback}</Text> : null}
-      {error ? <ErrorNotice message={error} /> : null}
+      {outcomeFeedback ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={strong}>{outcomeFeedback}</Text> : null}
+      {verifiedTerminal && !matchesAttempt ? <ErrorNotice message="This request has a different recorded outcome. Review its details below." /> : null}
+      {currentCheck && !verifiedTerminal && !currentConfirmation ? (
+        <View className={`${panel} items-start`}>
+          <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
+            {updating ? 'Checking the request status…' : awaitingHistory
+              ? 'Your change is saved. Check the status to see the updated history.'
+              : currentCheck.stillOpen
+              ? 'The request is still open. Your update has not been confirmed.'
+              : 'Could not confirm your update. Check the request status before starting another update.'}
+          </Text>
+          <Button label="Check status" variant="secondary" loading={updating} onPress={() => void checkStatus()} />
+          {awaitingHistory && item ? <Button label="Back to all requests" variant="ghost" disabled={updating} onPress={() => openCase()} /> : null}
+        </View>
+      ) : null}
       {!item && selectedId && !detailQuery.isPending ? (
         <View className="items-start gap-2">
           {detailQuery.isSuccess ? <Text className={detail}>This request is unavailable.</Text> : null}
@@ -359,13 +415,13 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
             ? 'This stops concierge work for this request. Any steps already taken with the provider stay in place.'
             : 'This closes the request and ends concierge permission. Any provider actions are handled with the provider.'}</Text>}
           <View className="flex-row flex-wrap gap-2">
-            <Button label="Back to request" variant="secondary" disabled={updating} onPress={() => { setConfirmation(null); setError(''); }} />
+            <Button label="Back to request" variant="secondary" disabled={updating} onPress={() => setConfirmation(null)} />
             <Button label={actionLabels[currentConfirmation.action]} variant={currentConfirmation.action === 'withdrawn' ? 'danger' : 'primary'}
               loading={updating} disabled={confirmsWithDate(currentConfirmation.action) && (!validDate || !ack)} onPress={() => void confirm()} />
           </View>
         </>
       ) : null}
-      {item && !currentConfirmation ? (
+      {item && !currentConfirmation && !awaitingHistory ? (
         <>
           {selectedSummary ? <CaseSummary summary={selectedSummary} /> : null}
           {!terminal ? (
@@ -381,9 +437,10 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
           {item.result?.type === 'cancellation_steps' ? <Text className={detail}>{handoffs[item.result.next_step]}</Text> : null}
           {item.result?.type === 'unavailable' ? <Text className={detail}>{resultLabels[item.result.reason]}</Text> : null}
           {item.status === 'ready' && (!quote || quote.expires_on >= today) ? <ProviderHandoff key={item.id} item={item} authorized={permissionCurrent &&
+            !updating && (!currentCheck || currentCheck.stillOpen) &&
             !(unlisted ? detailQuery.isError || detailQuery.isPaused : history.isError || history.isPaused)} /> : null}
           {!terminal && item.result ? <Text className={detail}>{assistedBillEvidenceGuide(item.kind)}</Text> : null}
-          {!terminal ? (
+          {!terminal && !updating && (!currentCheck || currentCheck.stillOpen) ? (
             <View className="flex-row flex-wrap gap-2">
               {item.kind === 'cancel' ? <Button label="I have cancellation confirmation" variant="secondary" onPress={() => ask('confirmed_cancelled')} /> : null}
               {quote ? <Button label="I accepted with the provider" variant="secondary" onPress={() => ask('confirmed_offer')} /> : null}
@@ -404,13 +461,14 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
             ))}
           </View>
           <View className="flex-row flex-wrap gap-2">
-            <Button label="Back to all requests" variant="secondary" onPress={() => openCase()} />
-            <Button label="Refresh request" variant="ghost" disabled={unlisted ? detailQuery.isFetching : history.isFetching}
-              onPress={() => { if (unlisted) void detailQuery.refetch(); else void history.refetch(); }} />
+            <Button label="Back to all requests" variant="secondary" disabled={updating} onPress={() => openCase()} />
+            {!currentCheck || verifiedTerminal ? <Button label="Refresh request" variant="ghost"
+              disabled={unlisted ? detailQuery.isFetching : history.isFetching}
+              onPress={() => { if (unlisted) void detailQuery.refetch(); else void history.refetch(); }} /> : null}
           </View>
         </>
       ) : null}
-      {backLabel && !currentConfirmation ? <Button label={backLabel} variant="secondary" className="self-start" onPress={close} /> : null}
+      {backLabel && !currentConfirmation ? <Button label={backLabel} variant="secondary" className="self-start" disabled={updating} onPress={close} /> : null}
     </BudgetDialog>
   );
 }
