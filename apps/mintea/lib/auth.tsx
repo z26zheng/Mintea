@@ -185,11 +185,8 @@ async function readFlowStorage(key: string): Promise<string | null> {
 async function readStoredSignIn(): Promise<RestoreIssue | null> {
   if (!authSessionKey) return null;
   try {
-    let raw = await sessionStorage.getItem(authSessionKey);
-    if (raw === null && Platform.OS !== 'web') {
-      // Public SecureStore reads can mask an unavailable keystore as null.
-      await sessionStorage.updateIfCurrent(authSessionKey, (current) => { raw = current; return false; }, []);
-    }
+    const raw = 'inspectStoredSession' in sessionStorage ? await sessionStorage.inspectStoredSession(authSessionKey)
+      : await sessionStorage.getItem(authSessionKey);
     if (raw === null) return null;
     let session: Session | null = null;
     try {
@@ -1234,7 +1231,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         // A delayed SDK notification cannot sign out a newer credential.
         const { scope } = boundary.snapshot();
         pendingExit = readStoredSignIn().then((stored) => {
-          if (active && stored === null && scope === boundary.snapshot().scope) onSession(event, null);
+          if (!active || scope !== boundary.snapshot().scope) return;
+          if (stored === null) onSession(event, null);
+          else if (Platform.OS !== 'web' && !restoreIssue && (stored === 'unavailable' || !stored.session)) {
+            // Hide private data until storage can confirm what happened.
+            showRestore('unavailable', false);
+            onSession(event, null);
+          }
         });
       } else onSession(event, next);
     });

@@ -435,6 +435,18 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
   };
   return {
     ...storage,
+    // Inspect durable state under the credential lock. A public read can
+    // hide a failed removal, and an incomplete record cannot prove absence.
+    inspectStoredSession(key: string) {
+      return inOrder(key, async () => {
+        const active = parseManifest(await secure.getItem(key));
+        const raw = await readDurable(key, active);
+        if (active.kind === 'invalid' || (raw === null && (active.kind === 'bank' || active.kind === 'legacy'))) {
+          throw new Error('Saved sign-in storage is unavailable.');
+        }
+        return raw;
+      });
+    },
     // The public read deliberately hides a credential after a failed removal.
     // Only a deliberate resume of the same durable login can lift that fence.
     reopenIfCurrent(key: string, matches: (raw: string) => boolean) {

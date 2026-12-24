@@ -14,6 +14,7 @@ import * as signInEmail from '../apps/mintea/lib/signInEmailChange.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
 import { authenticatorErrorMessage, isAuthenticatorCode, readMfaStatus } from '../packages/core/src/domain/mfa.ts';
+import { chunkKey } from '../packages/core/src/domain/secureChunks.ts';
 
 const nativeStorageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
 const chunksUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
@@ -2533,6 +2534,67 @@ test('a native keystore that cannot be read keeps private access closed until re
   assert.equal(await storage.getItem(key), null);
   assert.equal(view.render().signInRestore, null);
   assert.equal(view.render().session, null);
+});
+
+test('native SDK sign-out hides unreadable storage without retiring a recoverable login', async () => {
+  for (const fault of ['malformed manifest', 'missing chunk', 'malformed credential']) {
+    const key = 'sb-project-auth-token';
+    const values = new Map();
+    const storage = {
+      getItem: async (name) => values.get(name) ?? null,
+      setItem: async (name, value) => { values.set(name, value); },
+      removeItem: async (name) => { values.delete(name); },
+    };
+    const legacy = new Map();
+    const nativeStorage = createNativeSessionStorage(storage, {
+      getItem: async (name) => legacy.get(name) ?? null,
+      setItem: async (name, value) => { legacy.set(name, value); },
+      removeItem: async (name) => { legacy.delete(name); },
+    });
+    const original = knownSession('reader');
+    await nativeStorage.setItem(key, JSON.stringify(original));
+    const view = authProvider('/settings', null, null, { platform: 'ios', nativeStorage });
+    view.render();
+    await tick();
+    view.render();
+    await tick();
+    const reviewed = view.render();
+    assert.equal(reviewed.queryViewer, 'reader');
+
+    const affected = fault === 'malformed manifest' ? key : chunkKey(`${key}.session-v2.${values.get(key).split(':')[1]}`, 0);
+    const saved = values.get(affected);
+    if (fault === 'missing chunk') values.delete(affected);
+    else values.set(affected, 'unreadable storage');
+    view.notify('SIGNED_OUT', null);
+    await tick();
+    const covered = view.render();
+    assert.equal(covered.queryViewer, null, fault);
+    assert.equal(covered.signInRestore?.canForget, false, fault);
+    await assert.rejects(reviewed.client.accessToken(), /session changed/i);
+
+    values.set(affected, saved);
+    await covered.signInRestore.retry();
+    view.render();
+    await tick();
+    assert.equal(view.render().signInRestore, null, fault);
+    assert.equal(view.render().queryViewer, 'reader', fault);
+
+    const replacement = knownSession('replacement');
+    await nativeStorage.setItem(key, JSON.stringify(replacement));
+    view.notify('SIGNED_IN', replacement);
+    view.notify('SIGNED_OUT', null);
+    view.render();
+    await tick();
+    assert.equal(view.render().queryViewer, 'replacement', fault);
+    assert.equal(view.render().signInRestore, null, fault);
+
+    await nativeStorage.removeItem(key);
+    view.notify('SIGNED_OUT', null);
+    await tick();
+    assert.equal(view.render().session, null, fault);
+    assert.equal(view.render().queryViewer, null, fault);
+    assert.equal(view.render().signInRestore, null, fault);
+  }
 });
 
 test('a failed native forget keeps the recovery gate until the durable deletion can be retried', async () => {

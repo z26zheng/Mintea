@@ -3,7 +3,7 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
 import { forgetLocalSession, guardSessionWrites, localSessionId, matchesStoredSession } from '../apps/mintea/lib/authSession.ts';
-import { MAX_SECURE_CHUNK_BYTES, splitIntoChunks, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
+import { chunkKey, MAX_SECURE_CHUNK_BYTES, splitIntoChunks, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
 
 const storageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
 const helpersUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
@@ -62,6 +62,35 @@ function deferred() {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+test('native sign-in inspection confirms absence only with a missing credential or durable removal', async () => {
+  const { secure, legacy, storage } = fixture();
+  assert.equal(await storage.inspectStoredSession(key), null);
+  legacy.data.set(key, oldValue);
+  assert.equal(await storage.inspectStoredSession(key), oldValue);
+
+  await storage.setItem(key, newValue);
+  assert.equal(await storage.inspectStoredSession(key), newValue);
+  const pointer = secure.data.get(key);
+  const first = chunkKey(bankPrefix(pointer.split(':')[1]), 0);
+  const chunk = secure.data.get(first);
+  secure.data.delete(first);
+  await assert.rejects(storage.inspectStoredSession(key), /storage is unavailable/);
+  secure.data.set(first, chunk);
+
+  secure.data.set(key, 'invalid manifest');
+  await assert.rejects(storage.inspectStoredSession(key), /storage is unavailable/);
+  secure.data.set(key, pointer);
+  secure.before = async (action, name) => {
+    if (action === 'get' && name === key) throw new Error('Keystore locked');
+  };
+  assert.equal(await storage.getItem(key), null);
+  await assert.rejects(storage.inspectStoredSession(key), /Keystore locked/);
+  secure.before = async () => {};
+
+  await storage.removeItem(key);
+  assert.equal(await storage.inspectStoredSession(key), null);
+});
 
 for (const scenario of ['replacement session', 'verifier removal fails']) {
   test(`SDK revocation with conditional cleanup (${scenario})`, { timeout: 5000 }, async (t) => {
