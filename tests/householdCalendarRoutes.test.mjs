@@ -13,6 +13,7 @@ import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { budgetMonthFromLink } from '../apps/mintea/lib/authFlow.ts';
 import { showBudgetStarter } from '../apps/mintea/components/budget/budgetStarter.ts';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
 const require = createRequire(import.meta.url);
 const { QueryClient, QueryObserver } = require('@tanstack/react-query');
@@ -124,17 +125,23 @@ function screen(name, limitStore) {
       ...budget, profileQuery: () => query('profile')(),
       budgetPlansQuery: (_, month, household) => query('plans')(month, household),
       budgetMonthCapQuery: query('cap'), budgetIrregularTargetsQuery: query('targets'),
-      categoryTreeQuery: query('categories'), queryKeys: { budgetSpending: (month) => ['spending', month], budgetPlans: (month) => ['plans', month] },
+      categoryTreeQuery: () => ({ queryKey: ['categories', 'tree'] }), queryKeys: { categories: ['categories'], budgetSpending: (month) => ['spending', month], budgetPlans: (month) => ['plans', month] },
       formatMoney, formatShortDate: (date) => date,
       saveBudgetPlan: (_, input) => limitStore.save(input),
       deleteBudgetPlan: (_, id, revision) => limitStore.remove(id, revision),
+      updateCategory: (_, id, patch, revision, signal) => limitStore.saveCarry(id, patch, revision, signal),
       fetchBudgetSpending: (_, month, date, __, household) => spending.push({ month, date, household }),
     },
     '../../components/RequireAuth': { RequireAuth: pass },
     '../../components/AppNavigation': { ProfileShortcut: ({ placement, current }) => width < 768 && viewer
       ? React.createElement('a', { 'data-profile': current, 'data-placement': placement }, 'Profile') : null },
     '../../components/ui': ui,
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: viewer ? { user: { id: viewer } } : null, mfaStatus: 'ready' }) },
+    '../../lib/auth': { useAuth: () => {
+      const expected = viewer;
+      return { client: {}, session: viewer ? { user: { id: viewer } } : null, mfaStatus: 'ready',
+        isCurrentSession: () => expected === viewer };
+    } },
+    '../../lib/requestDeadline': { withRequestDeadline },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/modalRouteFocus': { focusReturnedControl: ({ opener }) => { focusedControls.push(opener); } },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: width < 768 }) },
@@ -151,7 +158,12 @@ function screen(name, limitStore) {
       BudgetMonthNavigation: (props) => { limitControls.set('month navigation', props); return `Budget month ${props.month}`; },
       budgetMonthLabel: (month) => month,
     },
-    '../../components/budget/BudgetSummary': { BudgetSummary: empty },
+    '../../components/budget/BudgetSummary': {
+      BudgetSummary: (props) => { limitControls.set('budget summary', props); return null; },
+    },
+    '../../components/budget/BudgetCategoryPicker': {
+      BudgetCategoryPicker: (props) => { limitControls.set('category picker', props); return null; },
+    },
     '../../components/budget/BudgetPlanToolbar': { BudgetPlanToolbar: empty },
     '../../components/budget/BudgetTools': {
       BudgetTools: (props) => { purchasePreviews.push(props); return null; },
@@ -167,7 +179,7 @@ function screen(name, limitStore) {
     '../../components/DialogFocusReturn': { DialogFocusReturn: empty },
     '../../components/budget/budgetStarter': { showBudgetStarter },
     '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff: (props) => reminders.push(props) },
-    '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({}) },
+    '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({ handoff: (_, open) => open() }) },
     '../../components/planning/usePlanAccounts': {
       usePlanProfile: () => ({ userId: viewer, profile: currentProfile() }),
     },
@@ -487,27 +499,54 @@ test('current Budget reads reverify even a fresh cache after reconnect or scene 
   client.clear();
 });
 
-function sharedLimitFixture() {
+function sharedLimitFixture({ newLimit = false } = {}) {
   const month = '2026-11-01';
-  const category = { id: 'groceries', name: 'Groceries', system_key: null, exclude_from_budget: false };
+  const category = { id: 'groceries', name: 'Groceries', system_key: null, exclude_from_budget: false,
+    household_id: reader.household_id, rollover_enabled: false, updated_at: 'original-category' };
   const plan = { id: 'plan', month, household_id: reader.household_id, category_id: category.id,
     planned_cents: 1200, bucket_type: 'flexible', updated_at: 'original' };
   const changed = () => new Error('This limit changed. Close the editor and open the latest plan.');
   const writes = [];
+  const carryWrites = [];
   const reads = [];
   const invalidations = [];
-  let current = plan;
+  let current = newLimit ? null : plan;
+  let currentCategory = category;
+  const categoryTree = (item) => [{ id: 'food', name: 'Food', household_id: reader.household_id, type: 'expense', categories: [item] }];
   let readError = false;
+  let loseCarryReply = false;
+  const results = {
+    plans: { data: newLimit ? [] : [plan] },
+    budget: { data: new Map() },
+    categories: { data: categoryTree(category) },
+  };
   const view = screen('budget', {
     async invalidateQueries({ queryKey }) { invalidations.push(queryKey); },
     async fetchQuery({ queryKey }) {
       reads.push(queryKey);
       if (readError) throw new Error('Network unavailable');
+      if (queryKey[0] === 'categories') {
+        const tree = categoryTree(currentCategory);
+        results.categories = { data: tree };
+        return tree;
+      }
       return current ? [current] : [];
     },
     async save(input) {
       writes.push(input);
       if (input.expectedPlan?.updated_at !== current?.updated_at) throw changed();
+    },
+    setQueryData(key, update) {
+      assert.deepEqual(key, ['categories', 'tree']);
+      results.categories = { data: update(results.categories.data) };
+    },
+    async saveCarry(id, patch, revision, signal) {
+      assert.equal(signal.aborted, false);
+      carryWrites.push({ id, patch, revision });
+      if (revision !== currentCategory.updated_at) throw changed();
+      currentCategory = { ...currentCategory, ...patch, updated_at: 'saved-category' };
+      if (loseCarryReply) throw new Error('Lost response');
+      return currentCategory;
     },
     async remove(id, revision) {
       writes.push({ id, revision });
@@ -516,19 +555,21 @@ function sharedLimitFixture() {
   });
   const control = (label) => view.limitControls.get(label);
   const render = () => view.render({ isSuccess: true, data: reader });
-  view.setBudgetResults({
-    plans: { data: [plan] },
-    budget: { data: new Map() },
-    categories: { data: [{ id: 'food', name: 'Food', household_id: reader.household_id, type: 'expense', categories: [category] }] },
-  });
+  view.setBudgetResults(results);
   render();
   control('month navigation').onPick(month);
   render();
-  control(category.name).onEdit();
+  if (newLimit) {
+    control('budget summary').onAdd();
+    render();
+    control('category picker').select(category);
+  } else control(category.name).onEdit();
   render();
-  return { month, plan, writes, reads, invalidations, control, render, view,
+  return { month, plan, writes, carryWrites, reads, invalidations, control, render, view,
     changePlan(value) { current = value; },
+    changeCategory(patch) { currentCategory = { ...currentCategory, ...patch }; },
     failReads(value) { readError = value; },
+    loseCarryReply() { loseCarryReply = true; },
   };
 }
 
@@ -569,6 +610,102 @@ test('Budget keeps a historical limit draft and requires a fresh revision after 
   assert.deepEqual(writes.map(({ expectedPlan, plannedCents, bucketType }) => [expectedPlan.updated_at, plannedCents, bucketType]), [
     ['original', 1852, 'flexible'], ['partner-edit', 1852, 'fixed'],
   ]);
+});
+
+test('leaving a carry-forward review does not change a category or save an abandoned new limit', () => {
+  const { control, render, writes, carryWrites } = sharedLimitFixture({ newLimit: true });
+  control('Monthly limit (USD)').onChangeText('25.50');
+  render();
+  control('Review carry-forward').onPress();
+  assert.match(render(), /Turn on carry-forward for Groceries/);
+  assert.equal(control('Save limit').disabled, true);
+  control('Monthly limit (USD)').onSubmitEditing();
+  assert.deepEqual(writes, []);
+  assert.deepEqual(carryWrites, []);
+  const staleConfirmation = control('Save carry-forward preference').onPress;
+  control('Close preference review').onPress();
+  staleConfirmation();
+  render();
+  assert.equal(control('Monthly limit (USD)').value, '25.50');
+  assert.match(render(), /Carry-forward is off/);
+
+  control('Review carry-forward').onPress();
+  render();
+  control('dialog').close();
+  assert.match(render(), /Your unsaved budget changes will be cleared/);
+  control('Discard changes').onPress();
+  render();
+  assert.equal(control('Monthly limit (USD)'), undefined);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(carryWrites, []);
+});
+
+test('confirming carry-forward saves only the reviewed category preference and keeps the limit draft', async () => {
+  const { control, render, writes, carryWrites, invalidations } = sharedLimitFixture();
+  control('Monthly limit (USD)').onChangeText('19.17');
+  render();
+  control('Review carry-forward').onPress();
+  render();
+  const confirm = control('Save carry-forward preference').onPress;
+  confirm();
+  confirm();
+  await setImmediate();
+  assert.match(render(), /Carry-forward is on/);
+  assert.equal(control('Monthly limit (USD)').value, '19.17');
+  assert.deepEqual(carryWrites, [{ id: 'groceries', patch: { rollover_enabled: true }, revision: 'original-category' }]);
+  assert.deepEqual(invalidations, [['categories']]);
+  assert.deepEqual(writes, []);
+  control('Save limit').onPress();
+  await setImmediate();
+  assert.match(render(), /Limit saved/);
+  assert.equal(writes[0].plannedCents, 1917);
+});
+
+test('a lost carry-forward reply can be checked without repeating the category write', async () => {
+  const fixture = sharedLimitFixture();
+  const { control, render, writes, carryWrites, reads } = fixture;
+  fixture.loseCarryReply();
+  control('Review carry-forward').onPress();
+  render();
+  control('Save carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Could not confirm the preference/);
+  assert.equal(control('Save carry-forward preference'), undefined);
+  control('Check carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Carry-forward is on/);
+  assert.deepEqual(reads, [['categories', 'tree']]);
+  assert.equal(carryWrites.length, 1);
+  assert.deepEqual(writes, []);
+});
+
+test('a shared category update stops a stale preference save and keeps the limit draft', async () => {
+  const fixture = sharedLimitFixture();
+  const { control, render, writes, carryWrites } = fixture;
+  control('Monthly limit (USD)').onChangeText('31.42');
+  render();
+  control('Review carry-forward').onPress();
+  render();
+  fixture.changeCategory({ name: 'Food and groceries', rollover_enabled: true, updated_at: 'other-reader' });
+  control('Save carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Could not confirm the preference/);
+  assert.equal(control('Monthly limit (USD)').value, '31.42');
+  control('Check carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Carry-forward is on/);
+  assert.equal(control('dialog').title, 'Food and groceries limit');
+  assert.equal(control('Monthly limit (USD)').value, '31.42');
+  assert.deepEqual(writes, []);
+
+  control('Review carry-forward').onPress();
+  assert.match(render(), /Turn off carry-forward for Food and groceries/);
+  control('Save carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Carry-forward is off/);
+  assert.deepEqual(carryWrites.map(({ revision, patch }) => [revision, patch.rollover_enabled]),
+    [['original-category', true], ['other-reader', false]]);
+  assert.equal(control('Monthly limit (USD)').value, '31.42');
 });
 
 test('Budget stops offering removal when the latest shared limit has already been removed', async () => {

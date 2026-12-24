@@ -20,6 +20,7 @@ import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFun
 import { decimalFormAmount, formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as billAlertHandoff from '../apps/mintea/lib/billAlertHandoff.ts';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import { enterPickerResults, movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
@@ -3168,6 +3169,7 @@ function categoryPlanView({ deleteBudgetPlan = () => assert.fail('unexpected bud
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: true }) },
     '../../lib/budgetPurchaseHandoff': {},
     '../../lib/choiceKeyboard': {},
+    '../../lib/requestDeadline': { withRequestDeadline },
     '../../lib/householdCalendar': {
       HouseholdCalendar: ({ profile, children }) => children({ profile, ready: true }),
       useHouseholdCalendarReady: () => true, useRequireHouseholdCalendar: () => () => {},
