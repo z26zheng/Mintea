@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import * as accounts from '../packages/core/src/domain/accounts.ts';
 import { filterAccountsForList } from '../packages/core/src/domain/accountList.ts';
+import { visibleCreditCards } from '../packages/core/src/domain/cardUsage.ts';
 import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
 import * as overview from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
@@ -21,7 +22,7 @@ function account(id, currency = 'USD', overrides = {}) {
   };
 }
 
-function accountsPage(rows) {
+function accountsPage(rows, width = 390) {
   const states = [];
   const visits = [];
   const scrolls = [];
@@ -40,7 +41,7 @@ function accountsPage(rows) {
   const navigation = { setParams: (patch) => { visits.push(patch); params = { ...params, ...patch }; } };
   const modules = {
     react: {
-      useCallback: (fn) => fn, useRef: (current) => ({ current }),
+      Fragment: 'Fragment', useCallback: (fn) => fn, useRef: (current) => ({ current }),
       useLayoutEffect: (effect) => layoutEffects.push(effect),
       useSyncExternalStore: (_subscribe, read) => read(),
       useState(initial) {
@@ -65,7 +66,7 @@ function accountsPage(rows) {
       onlineManager: { isOnline: () => online },
     },
     '@mintea/core': {
-      ...accounts, filterAccountsForList, reportCurrencyCode, isValidTimeZone: () => true, visibleCreditCards: () => [],
+      ...accounts, filterAccountsForList, reportCurrencyCode, isValidTimeZone: () => true, visibleCreditCards,
       attachInstitutions: (rows) => rows.map((row) => ({ ...row, institution: null })),
       accountsQuery: query('accounts'), profileQuery: query('profile'), propertiesQuery: query('properties'), plaidItemsQuery: query('institutions'),
     },
@@ -73,7 +74,7 @@ function accountsPage(rows) {
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 390, isCompact: true }) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: width < 768 }) },
     '../../lib/bankConnectionLabels': { bankConnectionLabels: () => new Map() },
     '../../lib/bankConnectionNavigation': {},
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },
@@ -87,6 +88,8 @@ function accountsPage(rows) {
     '../../components/AccountRefresh': { ...types('RefreshFeedback'), useAccountRefresh: () => ({}) },
     '../../components/RecentManualAccountRecovery': types('RecentManualAccountRecovery'),
     '../../components/accounts/AccountOutcomeNotice': types('AccountOutcomeNotice'),
+    '../../components/accounts/CardUsageSummary': types('CardUsageSummary'),
+    '../../components/AccountRow': types('AccountRow'),
     '../../components/overview/Welcome': types('Welcome'),
   };
   const loaded = {};
@@ -102,6 +105,7 @@ function accountsPage(rows) {
     if (scrollRef) scrollRef.current = { scrollTo: (offset) => scrolls.push(offset) };
     for (const effect of layoutEffects.splice(0)) effect();
     return {
+      tree,
       profile: tree.find(({ type }) => type === 'PageHeader')?.props.action,
       rows: tree.filter(({ props }) => props.account && props.label).map(({ props }) => props),
       input: tree.find(({ type }) => type === 'TextInput')?.props,
@@ -141,6 +145,34 @@ test('phone Accounts offers Profile during setup, loading, recovery and everyday
   check(page.render().welcome.headerAction);
   page.data.accounts = [account('restored')];
   check(page.render().profile);
+});
+
+test('compact Accounts puts its searchable balances before the credit tools and keeps the Credit center reachable', () => {
+  const cash = account('Everyday checking', 'USD', { current_balance_cents: 300_000 });
+  const card = account('Everyday card', 'USD', { type: 'credit', is_asset: false, limit_cents: 450_000 });
+  for (const width of [320, 390, 768, 1280]) {
+    const page = accountsPage([cash, card], width);
+    const { tree, summary, rows, input } = page.render();
+    const search = tree.findIndex(({ props }) => props === input);
+    const firstAccount = tree.findIndex(({ type }) => type === 'AccountRow');
+    const creditCenters = tree.filter(({ type }) => type?.name === 'CreditCenterLink');
+    const cardUsage = tree.findIndex(({ type }) => type === 'CardUsageSummary');
+    const creditCenter = tree.indexOf(creditCenters[0]);
+    assert.equal(creditCenters.length, 1, 'one link is exposed to touch and keyboard readers');
+    assert.ok(search < firstAccount);
+    assert.equal(rows[0].account.id, cash.id);
+    assert.equal(rows[0].account.current_balance_cents, 300_000);
+    assert.equal(summary.currency, 'USD');
+    assert.deepEqual(tree[cardUsage].props.cards.map(({ id }) => id), [card.id]);
+    if (width < 768) {
+      assert.ok(firstAccount < creditCenter && creditCenter < cardUsage);
+    } else {
+      assert.ok(cardUsage < search, 'the wide layout keeps the card usage summary above the list');
+      assert.ok(width >= 1160 ? firstAccount < creditCenter : creditCenter < cardUsage);
+    }
+    creditCenters[0].props.onPress();
+    assert.deepEqual(page.visits, ['/credit']);
+  }
 });
 
 test('empty Accounts renders recovery only for the current verified reader and household', () => {
