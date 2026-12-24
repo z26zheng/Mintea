@@ -173,8 +173,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
           reset() { mutations[index] = {}; },
           mutate(request) {
             saves.push(request);
-            saveRequest = async ({ error, committed = !error } = {}) => {
-              if (committed) latest = { ...latest, transaction: { ...latest.transaction, ...request.patch, updated_at: `edited-${saves.length}` } };
+            saveRequest = async ({ error, committed = !error, savedFields } = {}) => {
+              if (committed) latest = { ...latest, transaction: { ...latest.transaction, ...request.patch,
+                ...savedFields, updated_at: `edited-${saves.length}` } };
               if (error) {
                 mutations[index] = { error };
                 await options.onError?.(error, request);
@@ -579,21 +580,83 @@ test('an uncertain edit checks saved values without replaying or inferring succe
   assert.equal(screen.saves.length, 1);
 });
 
-test('a save creating a merchant or tag offers no Activity Undo', async () => {
-  for (const catalog of ['merchant', 'tag']) {
+test('saving merchants or tags with catalog or automation side effects offers no Undo', async () => {
+  for (const change of ['new merchant', 'merchant from another account', 'new tag', 'existing tag']) {
     const screen = transactionScreen({ activityEdit: 'activity-origin', record: { household_id: 'home' } });
     screen.render();
     const view = screen.render();
-    if (catalog === 'merchant') view('MerchantPicker').onSelect({ id: null, name: 'New merchant' });
+    if (change === 'new merchant') view('MerchantPicker').onSelect({ id: null, name: 'New merchant' });
+    else if (change === 'merchant from another account') view('MerchantPicker').onSelect({ id: 'shared-merchant' });
     else {
       const picker = view('TagPicker');
-      picker.onChange([picker.onStageTag('New tag')]);
+      picker.onChange([change === 'new tag' ? picker.onStageTag('New tag') : 'existing-tag']);
     }
+    screen.render()('TransactionFormHeader').onSave();
+    await screen.finishSave(change === 'merchant from another account' ? { savedFields: { merchant_id: 'local-merchant' } } : undefined);
+    assert.equal(screen.editDeliveries[0].result, 'updated');
+    assert.equal(screen.editDeliveries[0].undo, undefined, change);
+    assert.equal(screen.render()('Button', 'Undo last save'), undefined, change);
+  }
+});
+
+test('visibility, review, and rule changes have no single-edit Undo', async () => {
+  for (const change of ['Hide from reports', 'Needs review', 'enable rule']) {
+    const screen = transactionScreen({ activityEdit: 'activity-origin', visibility: 'family',
+      record: { household_id: 'home', needs_review: true, plaid_transaction_id: 'bank', original_description: 'BANK PURCHASE', category_id: 'food' } });
+    screen.render();
+    screen.render()('SegmentedControl').onChange('actions');
+    const view = screen.render();
+    if (change === 'enable rule') view('TransactionAutomationCard').onToggle(true);
+    else view('SettingRow', change).right.props.onValueChange(change === 'Hide from reports');
     screen.render()('TransactionFormHeader').onSave();
     await screen.finishSave();
     assert.equal(screen.editDeliveries[0].result, 'updated');
-    assert.equal(screen.editDeliveries[0].undo, undefined);
+    assert.equal(screen.editDeliveries[0].undo, undefined, change);
+    assert.equal(screen.render()('Button', 'Undo last save'), undefined, change);
   }
+});
+
+test('selecting an existing account merchant remains reversible', async () => {
+  const screen = transactionScreen({ activityEdit: 'activity-origin', record: { household_id: 'home',
+    merchant_id: 'previous-merchant', merchant_overridden: false } });
+  screen.render();
+  screen.render()('MerchantPicker').onSelect({ id: 'local-merchant' });
+  screen.render()('TransactionFormHeader').onSave();
+  await screen.finishSave();
+  const inverse = { merchant_id: 'previous-merchant', merchant_overridden: false };
+  assert.deepEqual(screen.editDeliveries[0].undo.patch, inverse);
+  screen.render()('Button', 'Undo last save').onPress();
+  assert.deepEqual(screen.saves[1].patch, inverse);
+});
+
+test('a coordinated transfer date can be undone when the original dates matched', async () => {
+  for (const datesMatched of [true, false]) {
+    const screen = transactionScreen({
+      record: { household_id: 'home', transfer_pair_id: 'paired', date_overridden: false },
+      context: { manually_recorded_pair: true, counterpart_updated_at: 'reviewed-pair' },
+      pair: { transaction: { id: 'paired', date: datesMatched ? '2026-12-21' : '2026-12-20', updated_at: 'reviewed-pair' } },
+    });
+    screen.render();
+    screen.render()('BillDateInput', 'Transaction date').onChange('2026-12-22');
+    screen.render()('TransactionFormHeader').onSave();
+    await screen.finishSave();
+    const undo = screen.render()('Button', 'Undo last save');
+    assert.equal(Boolean(undo), datesMatched);
+    if (undo) {
+      undo.onPress();
+      assert.deepEqual(screen.saves[1].patch, { date: '2026-12-21', date_overridden: false });
+    }
+  }
+});
+
+test('a legacy description the save endpoint would trim is not advertised as reversible', async () => {
+  const screen = transactionScreen({ activityEdit: 'activity-origin', record: { household_id: 'home', description: ' Bank description ' } });
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('New description');
+  screen.render()('TransactionFormHeader').onSave();
+  await screen.finishSave();
+  assert.equal(screen.editDeliveries[0].undo, undefined);
+  assert.equal(screen.render()('Button', 'Undo last save'), undefined);
 });
 
 test('a failed read-back keeps the check available and an unchanged revision keeps the draft', async () => {

@@ -139,6 +139,11 @@ function isProviderTransfer({ plaid_category: category }: Baseline['transaction'
     (category.primary === 'TRANSFER_IN' || category.primary === 'TRANSFER_OUT');
 }
 
+function canRestoreEditorText(value: string | null, limit: number) {
+  // The save RPC trims spaces and stores empty notes as null.
+  return value === null || (value.length > 0 && !value.startsWith(' ') && !value.endsWith(' ') && Array.from(value).length <= limit);
+}
+
 function reviewDraft({ baseline, draft }: EditorForm, newTags: TagRow[]) {
   const { transaction: current, context: original } = baseline;
   const lockedAmount = Boolean(current.has_splits || current.parent_id || (current.transfer_pair_id && !original.counterpart_updated_at));
@@ -607,17 +612,26 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         return;
       }
       setStatus(request.reverse ? 'Previous transaction values restored.' : 'Transaction saved.');
-      const exactUndo = canUndoTransactionDateEdit(request.baseline.transaction, request.baseline.context, request.patch, paired.data);
-      const undoRequest: SaveRequest | null = request.reverse || request.patch.rule || request.allowUnlink || !exactUndo ? null : {
+      const { baseline, patch } = request;
+      const previous = baseline.transaction;
+      // Some saves also change automation, tag suppression, Family assignments, or the catalog.
+      const changesRelatedState = patch.rule !== undefined || patch.tag_ids !== undefined || patch.new_tag_names !== undefined ||
+        patch.is_hidden !== undefined || patch.needs_review !== undefined || patch.merchant_name !== undefined ||
+        (patch.merchant_id !== undefined && patch.merchant_id !== result.transaction.merchant_id);
+      const canRestoreValues = (patch.description === undefined || canRestoreEditorText(previous.description, 500)) &&
+        (patch.notes === undefined || canRestoreEditorText(previous.notes, 4000)) &&
+        (patch.amount_cents === undefined || Number.isSafeInteger(previous.amount_cents)) &&
+        (patch.date === undefined || (isValidIsoDate(previous.date) && previous.date >= '1900-01-01'));
+      const canReverse = !request.reverse && !request.allowUnlink && !changesRelatedState && canRestoreValues &&
+        canUndoTransactionDateEdit(previous, baseline.context, patch, paired.data);
+      const undoRequest: SaveRequest | null = canReverse ? {
         baseline: result,
-        patch: inverseTransactionEdit(request.baseline.transaction, request.baseline.context.tag_ids, request.patch),
+        patch: inverseTransactionEdit(previous, baseline.context.tag_ids, patch),
         reader: request.reader, accessRevision: request.accessRevision,
         reverse: true,
-      };
+      } : null;
       setUndo(undoRequest);
-      // A transaction inverse does not remove any catalog entries the save created.
-      const activityUndo = undoRequest && !request.patch.merchant_name && !request.patch.new_tag_names?.length
-        ? { updatedAt: result.transaction.updated_at, context: result.context, patch: undoRequest.patch } : undefined;
+      const activityUndo = undoRequest ? { updatedAt: result.transaction.updated_at, context: result.context, patch: undoRequest.patch } : undefined;
       reportActivityEdit(result.transaction, request.reverse ? 'undone' : 'updated', undefined, activityUndo);
       scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
       await queryClient.invalidateQueries();
