@@ -1189,6 +1189,60 @@ test('a storage failure after the password changed keeps recovery guarded on res
   await assert.rejects(restarted.render().client.accessToken(), /session changed/);
 });
 
+test('the recovery credential keeps cold startup private without its side record', async () => {
+  const original = knownSession('reader');
+  for (const platform of ['web', 'ios']) {
+    for (const metadata of ['missing', 'corrupt', 'unreadable']) {
+      const view = authProvider('/dashboard', { ...original, mintea_password_recovery: true }, null, {
+        platform,
+        stored: metadata === 'missing' ? [] : [['mintea.auth-recovery', 'unreadable reset information']],
+        afterStorageRead(key) {
+          if (metadata === 'unreadable' && key === 'mintea.auth-recovery') throw new Error('Related storage is unavailable.');
+        },
+      });
+      view.render();
+      await tick();
+      const recovering = view.render();
+      assert.equal(recovering.session?.user.id, original.user.id, `${platform} ${metadata}`);
+      assert.equal(recovering.isRecoveringPassword, true, `${platform} ${metadata}`);
+      assert.equal(recovering.queryViewer, null, `${platform} ${metadata}`);
+      await assert.rejects(recovering.client.accessToken(), /session changed/);
+      if (metadata !== 'unreadable') {
+        await view.render().updatePassword('Fictional recovery only');
+        assert.equal(boundaries.storedPasswordRecovery(view.items.get(view.key)), false);
+        assert.equal(view.render().isRecoveringPassword, false);
+        assert.equal(await view.render().client.accessToken(), original.access_token);
+      }
+    }
+  }
+});
+
+test('a sibling tab sees a credential-only reset start and complete without an SDK event', async () => {
+  const original = knownSession('reader');
+  const view = authProvider('/dashboard', original);
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const active = view.render();
+  assert.equal(await active.client.accessToken(), original.access_token);
+
+  const saved = view.items.get(view.key);
+  const guarded = boundaries.withPasswordRecovery(saved, true);
+  view.items.set(view.key, guarded);
+  await assert.rejects(active.client.accessToken(), /session changed/);
+  view.storageChanged({ oldValue: saved });
+  assert.equal(view.render().isRecoveringPassword, true);
+  assert.equal(view.items.has('mintea.auth-recovery'), false);
+
+  view.items.set(view.key, saved);
+  view.storageChanged({ oldValue: guarded });
+  view.render();
+  await tick();
+  assert.equal(view.render().isRecoveringPassword, false);
+  assert.equal(await view.render().client.accessToken(), original.access_token);
+});
+
 test('signing out a recovery session blocks a save from a previously mounted form', async () => {
   const original = knownSession('reader');
   const exit = Promise.withResolvers();
@@ -3126,7 +3180,7 @@ test('a second tab opening at the first recovery credential write cannot read fi
   const sharedItems = new class extends Map {
     set(item, value) {
       super.set(item, value);
-      if (item === key && value === JSON.stringify(recovered)) firstVisible ??= new Map(this);
+      if (item === key && JSON.parse(value).access_token === recovered.access_token) firstVisible ??= new Map(this);
       return this;
     }
   }([['mintea.auth-signed-in-reset', reset.record], [key + '-code-verifier', reset.verifier]]);
@@ -3134,6 +3188,8 @@ test('a second tab opening at the first recovery credential write cannot read fi
   initiator.render();
   await tick();
   assert.ok(firstVisible);
+  assert.equal(boundaries.storedPasswordRecovery(firstVisible.get(key)), true);
+  firstVisible.delete('mintea.auth-recovery');
   const reopened = authProvider('/dashboard', null, null, { sharedItems: firstVisible });
   reopened.render();
   await tick();
@@ -3271,7 +3327,7 @@ test('another reset cannot replace the recovery protecting an unfinished session
   view.render();
   await tick();
   assert.equal(view.items.get('mintea.auth-recovery'), guard);
-  assert.deepEqual(JSON.parse(view.items.get(view.key)), previous);
+  assert.deepEqual(JSON.parse(view.items.get(view.key)), { ...previous, mintea_password_recovery: true });
   assert.equal(view.render().isRecoveringPassword, true);
   assert.equal(view.render().queryViewer, null);
 });
@@ -3366,7 +3422,7 @@ test('a running browser reset cannot publish after a newer reset reserves its ow
   assert.equal(oldTab.render().authReturn.outcome, 'failed');
   newExchange.resolve();
   await tick();
-  assert.deepEqual(JSON.parse(sharedItems.get(newTab.key)), newerSession);
+  assert.deepEqual(JSON.parse(sharedItems.get(newTab.key)), { ...newerSession, mintea_password_recovery: true });
   assert.equal(newTab.render().isRecoveringPassword, true);
 });
 
@@ -3423,7 +3479,7 @@ test('a native recovery return accepts a refreshed reader and rejects a differen
     const auth = view.render();
     assert.equal(auth.isRecoveringPassword, sameReader);
     assert.deepEqual(auth.session, sameReader ? returned : refreshed);
-    assert.deepEqual(JSON.parse(view.items.get(view.key)), auth.session);
+    assert.deepEqual(JSON.parse(view.items.get(view.key)), sameReader ? { ...returned, mintea_password_recovery: true } : refreshed);
   }
 });
 
@@ -4356,17 +4412,23 @@ for (const exit of ['Back', 'sign-out', 'account switching']) {
 
 test('verification keeps a password recovery session isolated until password reset completes', async () => {
   const marker = JSON.stringify({ userId: 'reader', sessionId: 'reader-session', expiresAt: Date.now() + 60_000 });
-  const { view, state } = await startChallenge({ stored: [['mintea.auth-recovery', marker]],
-    mfaClient: async () => elevated('reader') });
-  assert.equal(state.isRecoveringPassword, true);
-  await state.verifySignInAuthenticator(verifiedFactor, '123456', new AbortController().signal);
-  view.render();
-  await tick();
-  const ready = view.render();
-  assert.equal(ready.mfaStatus, 'ready');
-  assert.equal(ready.isRecoveringPassword, true);
-  assert.equal(ready.queryViewer, null);
-  assert.equal(ready.sessionScope, state.sessionScope);
-  assert.equal(view.items.get('mintea.auth-recovery'), marker);
-  await assert.rejects(ready.client.accessToken(), /session changed/);
+  for (const platform of ['web', 'ios']) {
+    const { view, state } = await startChallenge({ platform, stored: [['mintea.auth-recovery', marker]],
+      mfaClient: async () => elevated('reader') });
+    assert.equal(state.isRecoveringPassword, true);
+    await state.verifySignInAuthenticator(verifiedFactor, '123456', new AbortController().signal);
+    view.render();
+    await tick();
+    const ready = view.render();
+    assert.equal(ready.mfaStatus, 'ready');
+    assert.equal(ready.isRecoveringPassword, true);
+    assert.equal(ready.queryViewer, null);
+    assert.equal(ready.sessionScope, state.sessionScope);
+    assert.equal(view.items.get('mintea.auth-recovery'), marker);
+    assert.equal(boundaries.storedPasswordRecovery(view.items.get(view.key)), true);
+    await assert.rejects(ready.client.accessToken(), /session changed/);
+    await ready.updatePassword('Fictional recovery only');
+    assert.equal(boundaries.storedPasswordRecovery(view.items.get(view.key)), false);
+    assert.equal(view.render().isRecoveringPassword, false);
+  }
 });

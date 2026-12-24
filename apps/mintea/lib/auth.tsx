@@ -15,7 +15,10 @@ import { nativeExitWarning, sessionStorage } from './sessionStorage';
 import { commitSessionExit } from './commitSessionExit';
 import { authSessionKey, sessionDataClient, withSignInEmailClient, withSignInMfaClient, withWebOAuthClient } from './supabase';
 import { emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
-import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, storedAccessToken, webExchangeKey, type AuthStorageEntry } from './authSession';
+import {
+  createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId,
+  sessionRequiresPasswordRecovery, storedAccessToken, storedPasswordRecovery, webExchangeKey, withPasswordRecovery, type AuthStorageEntry,
+} from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
   createNativeLinkQueue, createNativeReturnScopes, initialNativeUrl, isNativeOAuthPath, NATIVE_OAUTH_CALLBACK, NATIVE_OAUTH_TTL_MS,
@@ -515,16 +518,32 @@ function writeRecovery<T>(save: () => Promise<T>) {
   return request;
 }
 
-async function restoreRecovery(client: MinteaClient, session: Session | null) {
+const recoveryWithoutContinuation = { invite: null, destination: null };
+
+function pendingRecovery(credential: string | null, metadata: string | null, session: Session) {
+  if (credential && !matchesStoredSession(credential, session)) return null;
+  const continuation = readRecoveryRecord(metadata, session.user.id, localSessionId(session), Date.now());
+  return continuation ?? ((credential ? storedPasswordRecovery(credential) : sessionRequiresPasswordRecovery(session))
+    ? recoveryWithoutContinuation : null);
+}
+
+async function restoreRecovery(session: Session | null) {
   if (!session) return null;
   try {
     await recoveryStorage;
-    const raw = await readFlowStorage(RECOVERY_KEY);
-    if (raw) return readRecoveryRecord(raw, session.user.id, await authSessionId(client, session), Date.now());
+    const [credential, metadata] = await Promise.all([readFlowStorage(authSessionKey), readFlowStorage(RECOVERY_KEY)]);
+    const recovery = pendingRecovery(credential, metadata, session);
+    if (recovery && metadata && credential && !storedPasswordRecovery(credential)) {
+      // Adopt a valid legacy guard without changing its invitation or path.
+      void writeRecovery(() => sessionStorage.updateIfCurrent(authSessionKey,
+        (raw) => matchesStoredSession(raw, session),
+        (raw) => storedPasswordRecovery(raw) ? [] : [[authSessionKey, withPasswordRecovery(raw!, true)]],
+        [[RECOVERY_KEY, metadata]])).catch(() => {});
+    }
+    return recovery;
   } catch {
-    // Stale or unreadable local state cannot restore a recovery screen.
+    return sessionRequiresPasswordRecovery(session) ? recoveryWithoutContinuation : null;
   }
-  return null;
 }
 
 function rememberRecovery(client: MinteaClient, session: Session, invite: string | null,
@@ -533,12 +552,17 @@ function rememberRecovery(client: MinteaClient, session: Session, invite: string
     if (!isCurrent()) return;
     const sessionId = await authSessionId(client, session);
     if (!sessionId || !isCurrent()) return;
-    const raw = await sessionStorage.getItem(RECOVERY_KEY);
-    if (completedRecoveryRecord(raw, session.user.id, sessionId)) return;
-    if (!invite && !destination && readRecoveryRecord(raw, session.user.id, sessionId, Date.now())) return;
+    const metadata = await sessionStorage.getItem(RECOVERY_KEY);
+    if (completedRecoveryRecord(metadata, session.user.id, sessionId)) return;
+    const legacy = readRecoveryRecord(metadata, session.user.id, sessionId, Date.now());
     // A delayed notification must not overwrite a newer tab’s recovery.
-    await sessionStorage.updateIfCurrent(authSessionKey, (stored) => isCurrent() && matchesStoredSession(stored, session),
-      [[RECOVERY_KEY, recoveryRecord(session.user.id, sessionId, invite, destination)]], [[RECOVERY_KEY, raw]]);
+    await sessionStorage.updateIfCurrent(authSessionKey, (stored) => isCurrent() && matchesStoredSession(stored, session), (stored) => {
+      const marked = storedPasswordRecovery(stored);
+      const updates: AuthStorageEntry[] = [];
+      if (invite || destination || (!legacy && !marked)) updates.push([RECOVERY_KEY, recoveryRecord(session.user.id, sessionId, invite, destination)]);
+      if (!marked) updates.push([authSessionKey, withPasswordRecovery(stored!, true)]);
+      return updates;
+    }, [[RECOVERY_KEY, metadata]]);
   }).catch(() => {});
 }
 
@@ -620,10 +644,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
     const { data, error } = await client.auth.getSession();
     if (error) throw error;
+    if (sessionRequiresPasswordRecovery(data.session)) throw new AuthActionError('Your session changed. Try again.');
     if (data.session && Platform.OS === 'web' && 'readSessionSnapshot' in sessionStorage) {
       const saved = sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY);
       if (!saved || storedAccessToken(saved.session) !== data.session.access_token ||
-        readRecoveryRecord(saved.recovery, data.session.user.id, localSessionId(data.session), Date.now())) {
+          saved.recoveryUnavailable || pendingRecovery(saved.session, saved.recovery, data.session)) {
         throw new AuthActionError('Your session changed. Try again.');
       }
     }
@@ -718,15 +743,17 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const previous = await sessionStorage.getItem(RECOVERY_KEY);
         // A second callback must not replace the guard on a recovery already
         // in progress. Otherwise a failed credential write could unlock it.
-        if (expected && readRecoveryRecord(previous, expected.user.id, localSessionId(expected), Date.now())) return null;
+        if (expected && (sessionRequiresPasswordRecovery(expected) ||
+            readRecoveryRecord(previous, expected.user.id, localSessionId(expected), Date.now()))) return null;
         checks.push([RECOVERY_KEY, previous]);
         // A tab can open (or a native process can restart) as soon as the
         // credential is visible. Publish its session-bound guard first.
         updates.push([RECOVERY_KEY, recoveryRecord(accepted.user.id, sessionId, null, null)]);
       }
       if (emailRecord !== undefined) updates.push([EMAIL_LINK_KEY, null]);
-      updates.push([authSessionKey, JSON.stringify(accepted)]);
-      const committed = await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, checks, () => {
+      updates.push([authSessionKey, withPasswordRecovery(JSON.stringify(accepted), recovery)]);
+      const committed = await sessionStorage.updateIfCurrent(authSessionKey,
+        (raw) => matches(raw) && !(recovery && storedPasswordRecovery(raw)), updates, checks, () => {
         onNativeOAuthCommit?.();
         receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted);
       });
@@ -771,7 +798,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (info.flow === 'recovery' && nextSession) {
       setRecoveryScope(start.scope);
       await rememberRecovery(client, nextSession, invite, restored && typeof path === 'string' ? path : null,
-        () => boundary.snapshot().scope === start.scope);
+        () => boundary.snapshot().scope === start.scope && boundary.snapshot().recovering);
     }
   }, [authTask, boundary, client]);
 
@@ -916,23 +943,28 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // has handed an invitation to the signed-out screen. The first exit
       // still has to invalidate a pending startup read, even without a user.
       if (event === 'SIGNED_OUT' && signedOut && !previous.session) return;
+      let credentialMarked = sessionRequiresPasswordRecovery(next);
+      let needsRecovery = credentialMarked;
       if (next && Platform.OS === 'web') {
         // A broadcast can arrive after another tab has replaced the login.
         // Even explicit recovery must still match the stored credential.
         const stored = 'readSessionSnapshot' in sessionStorage
           ? sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY) : null;
-        if (!stored?.session || storedAccessToken(stored.session) !== next.access_token) return;
+        if (!stored?.session || storedAccessToken(stored.session) !== next.access_token ||
+            (stored.recoveryUnavailable && !storedPasswordRecovery(stored.session))) return;
         next = withStoredEmail(next, stored.session);
         const id = localSessionId(next);
-        if (event === 'PASSWORD_RECOVERY' && completedRecoveryRecord(stored.recovery, next.user.id, id)) {
+        credentialMarked = storedPasswordRecovery(stored.session);
+        needsRecovery = Boolean(pendingRecovery(stored.session, stored.recovery, next));
+        if (event === 'PASSWORD_RECOVERY' && !needsRecovery && completedRecoveryRecord(stored.recovery, next.user.id, id)) {
           event = 'TOKEN_REFRESHED';
         }
-        // Older tabs can announce a reset without writing a recovery marker.
-        if (event !== 'PASSWORD_RECOVERY' && readRecoveryRecord(stored.recovery, next.user.id, id, Date.now())) {
-          const sameReset = previous.recovering && previous.session?.user.id === next.user.id &&
-            localSessionId(previous.session) === id;
-          event = sameReset ? 'TOKEN_REFRESHED' : 'PASSWORD_RECOVERY';
-        }
+      }
+      if (next && event !== 'PASSWORD_RECOVERY' && needsRecovery) {
+        const sameReset = previous.recovering && previous.session?.user.id === next.user.id &&
+          localSessionId(previous.session) === localSessionId(next);
+        if (!sameReset) event = 'PASSWORD_RECOVERY';
+        else if (event === 'SIGNED_IN') event = 'TOKEN_REFRESHED';
       }
       if (previous.session) {
         const previousId = localSessionId(previous.session);
@@ -984,7 +1016,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (event === 'PASSWORD_RECOVERY' && next) {
         if (Platform.OS === 'web') authTask.discardPublicTask();
         setRecoveryScope(scope);
-        void rememberRecovery(client, next, null, null, () => boundary.snapshot().scope === scope);
+        if (!credentialMarked) {
+          void rememberRecovery(client, next, null, null, () => boundary.snapshot().scope === scope && boundary.snapshot().recovering);
+        }
       }
     };
     function finishRestore(event: AuthChangeEvent, next: Session | null, recovery?: Awaited<ReturnType<typeof restoreRecovery>>) {
@@ -1007,7 +1041,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     }
 
     async function receiveRestoredSession(event: AuthChangeEvent, next: Session, expected: RestoreIssue) {
-      const recovery = await restoreRecovery(client, next);
+      const recovery = await restoreRecovery(next);
       const raw = await sessionStorage.getItem(authSessionKey);
       if (active && restoreIssue === expected && !forgetting && !boundary.wasRetired(next) &&
           raw && storedAccessToken(raw) === next.access_token) {
@@ -1129,7 +1163,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         // them. Retire the visible workspace from the live storage snapshot
         // before waiting for the replacement sign-in or SDK broadcast.
         const stored = sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY);
-        if (!stored) {
+        if (!stored || (stored.recoveryUnavailable && !storedPasswordRecovery(stored.session))) {
           // Storage denial while this page was hidden gives us no evidence
           // that the earlier reader is still the one sharing this browser.
           commitSessionExit(() => {
@@ -1145,13 +1179,22 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           const prior = boundary.snapshot();
           const id = localSessionId(current);
           const { user: { id: userId } } = current;
-          const recovering = readRecoveryRecord(stored.recovery, userId, id, Date.now());
+          const marked = storedPasswordRecovery(stored.session);
+          const recovering = pendingRecovery(stored.session, stored.recovery, current);
           const removedByOlderTab = event && 'key' in event && event.key === RECOVERY_KEY && stored.recovery === null &&
             readRecoveryRecord(event.oldValue, userId, id, Date.now());
-          if (recovering && !prior.recovering) {
+          const finishedInOtherTab = event && 'key' in event && event.key === authSessionKey && event.oldValue &&
+            storedPasswordRecovery(event.oldValue) && withPasswordRecovery(event.oldValue, false) === stored.session;
+          if (finishedInOtherTab && recovering && id) {
+            // A client that stores only the credential flag can finish the
+            // same login without touching our continuation record.
+            void sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === stored.session,
+              [[RECOVERY_KEY, JSON.stringify({ completed: { userId, sessionId: id } })]], [[RECOVERY_KEY, stored.recovery]])
+              .then((saved) => { if (saved && active) reconcileBrowserSession(); }).catch(() => {});
+          } else if (recovering && !prior.recovering) {
             onSession('PASSWORD_RECOVERY', current);
-          } else if (prior.recovering && !recovering &&
-              (completedRecoveryRecord(stored.recovery, userId, id) || removedByOlderTab)) {
+          } else if (prior.recovering && !marked && !recovering &&
+              (completedRecoveryRecord(stored.recovery, userId, id) || removedByOlderTab || finishedInOtherTab)) {
             boundary.completeRecovery(prior.scope);
             setRecoveryScope((scope) => scope === prior.scope ? null : scope);
             setAuthReturn((currentReturn) => currentReturn?.flow === 'recovery' && currentReturn.userId === userId
@@ -1188,7 +1231,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           const { data, error } = await client.auth.getSession();
           const next = data.session;
           if (error || !next) return;
-          const recovering = await restoreRecovery(client, next);
+          const recovering = await restoreRecovery(next);
           const stored = storedAccessToken(await sessionStorage.getItem(authSessionKey));
           if (active && revision === reconcileRevision && stored === next.access_token &&
             next.access_token !== boundary.snapshot().session?.access_token) {
@@ -1331,14 +1374,15 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
       const next = sessionEvent === undefined ? data.session : sessionEvent;
       const readScope = boundary.snapshot().scope;
-      const recovery = await restoreRecovery(client, next);
+      const recovery = await restoreRecovery(next);
       if (!active || bootstrapRetired) return;
       let current = boundary.snapshot().session;
       if (current && Platform.OS === 'web' && 'readSessionSnapshot' in sessionStorage) {
         // A different tab can switch users while we await recovery storage,
         // before either a storage event or SDK broadcast reaches this tab.
         const snapshot = sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY);
-        if (!snapshot || !matchesStoredSession(snapshot.session, current)) {
+        if (!snapshot || (snapshot.recoveryUnavailable && !storedPasswordRecovery(snapshot.session)) ||
+            !matchesStoredSession(snapshot.session, current)) {
           onSession('SIGNED_OUT', null);
           current = null;
           if (snapshot?.session) reconcileBrowserSession();
@@ -1561,7 +1605,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     });
     if (localSessionId(result) !== sessionId) throw new AuthActionError('Your sign-in changed. Check your sign-in again.');
     const published = await sessionStorage.updateIfCurrent(authSessionKey, matches,
-      [[authSessionKey, JSON.stringify(result)]], [], () => {
+      (raw) => [[authSessionKey, withPasswordRecovery(JSON.stringify(result), storedPasswordRecovery(raw))]], [], () => {
         // SecureStore can finish the commit after the verification screen closes.
         // Reconcile the saved credentials if the original sign-in is still active.
         if (isSameSignIn()) receiveSession.current?.('MFA_CHALLENGE_VERIFIED', result);
@@ -2024,12 +2068,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       try {
         await runAuthCommand(async () => {
           await recoveryStorage;
-          const marker = await sessionStorage.getItem(RECOVERY_KEY);
+          const marker = await readFlowStorage(RECOVERY_KEY);
           const raw = await sessionStorage.getItem(authSessionKey);
           const recovery = boundary.snapshot().session;
           const sessionId = recovery && localSessionId(recovery);
-          if (!isCurrent() || !recovery || recovery.access_token !== storedAccessToken(raw) ||
-              !readRecoveryRecord(marker, recovery.user.id, sessionId, Date.now())) {
+          if (!isCurrent() || !recovery || !sessionId || recovery.access_token !== storedAccessToken(raw) ||
+              !pendingRecovery(raw, marker, recovery)) {
             throw new AuthActionError(changed);
           }
           await updateRecoveryPassword(recovery, password);
@@ -2041,10 +2085,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             // Link processing may have added an invitation or destination in
             // the meantime. Only the recovery login must still match.
             const pending = await sessionStorage.getItem(RECOVERY_KEY);
-            if (!readRecoveryRecord(pending, userId, sessionId, Date.now())) return false;
             return sessionStorage.updateIfCurrent(authSessionKey,
-              (current) => isCurrent() && matchesStoredSession(current, recovery),
-              [[RECOVERY_KEY, JSON.stringify({ completed: { userId, sessionId } })]], [[RECOVERY_KEY, pending]]);
+              (current) => isCurrent() && matchesStoredSession(current, recovery) && Boolean(pendingRecovery(current, pending, recovery)),
+              (current) => {
+                const updates: AuthStorageEntry[] = [[RECOVERY_KEY, JSON.stringify({ completed: { userId, sessionId } })]];
+                if (storedPasswordRecovery(current)) updates.push([authSessionKey, withPasswordRecovery(current!, false)]);
+                return updates;
+              }, [[RECOVERY_KEY, pending]]);
           }).catch(() => {
             throw new AuthActionError('Your password was saved. Sign out and sign in with your new password to finish.');
           });

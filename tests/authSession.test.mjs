@@ -3,7 +3,10 @@ import test from 'node:test';
 import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
 import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 
-import { createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, guardSessionWrites, recoverySessionId } from '../apps/mintea/lib/authSession.ts';
+import {
+  createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, guardSessionWrites, recoverySessionId,
+  storedPasswordRecovery, withPasswordRecovery,
+} from '../apps/mintea/lib/authSession.ts';
 
 const session = (userId, token) => ({ user: { id: userId }, access_token: token });
 
@@ -54,6 +57,38 @@ test('recovery records can be tied to a session across refresh without retaining
   assert.equal(read(token('reader', 'new-sign-in', 3)), 'new-sign-in');
   assert.equal(read(token('other-reader', 'reset-session', 1)), null);
   assert.equal(read('invalid'), null);
+});
+
+test('SDK refreshes and same-login updates preserve the current credential recovery guard', async () => {
+  const key = 'fixture-session';
+  const forLogin = (login, rotation) => ({
+    ...session('reader', `header.${Buffer.from(JSON.stringify({ sub: 'reader', session_id: login, iat: rotation })).toString('base64url')}.signature`),
+    refresh_token: `${login}-${rotation}`,
+  });
+  const original = forLogin('recovery', 1);
+  const refreshed = forLogin('recovery', 2);
+  const memory = new Map([[key, withPasswordRecovery(JSON.stringify(original), true)]]);
+  const storage = createWebAuthStorage(() => ({
+    getItem: (item) => memory.get(item) ?? null,
+    setItem: (item, value) => { memory.set(item, value); },
+  }), async (write) => write());
+  const sdk = guardSessionWrites(storage, key, () => Error('stale'), async () => Response.json(refreshed));
+
+  await sdk.getItem(key);
+  await sdk.fetch('https://example.test/auth/v1/token?grant_type=refresh_token', {
+    method: 'POST', body: JSON.stringify({ refresh_token: original.refresh_token }),
+  });
+  await sdk.setItem(key, JSON.stringify(refreshed));
+  assert.equal(storedPasswordRecovery(memory.get(key)), true);
+
+  const verified = JSON.stringify(forLogin('recovery', 3));
+  await sdk.setItem(key, verified);
+  assert.equal(storedPasswordRecovery(memory.get(key)), true);
+  memory.set(key, verified);
+  await sdk.setItem(key, withPasswordRecovery(verified, true));
+  assert.equal(storedPasswordRecovery(memory.get(key)), false);
+  await sdk.setItem(key, JSON.stringify(forLogin('replacement', 1)));
+  assert.equal(storedPasswordRecovery(memory.get(key)), false);
 });
 
 test('offline sign-out forgets the old credential and PKCE verifier without removing another session', async () => {

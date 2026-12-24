@@ -1,4 +1,4 @@
-import type { AuthStorageEntry } from './authSession';
+import type { AuthStorageEntry, AuthStorageUpdates, AuthStorageValue } from './authSession';
 
 type BrowserStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type Write = <T>(operation: () => T) => Promise<T>;
@@ -108,25 +108,32 @@ export function createWebAuthStorage(
     readSessionSnapshot(sessionKey: string, recoveryKey: string) {
       try {
         const store = readStore();
-        return { session: store.getItem(sessionKey), recovery: store.getItem(recoveryKey) };
+        const session = store.getItem(sessionKey);
+        try {
+          return { session, recovery: store.getItem(recoveryKey) };
+        } catch {
+          return { session, recovery: null, recoveryUnavailable: true };
+        }
       } catch {
         return null;
       }
     },
     getItem: (key: string) => accessStorage(() => readStore().getItem(key)),
     setItem: (key: string, value: string) => write(() => readStore().setItem(key, value)),
-    setIfCurrent: (key: string, value: string, matches: (raw: string | null) => boolean) => write(() => {
+    setIfCurrent: (key: string, value: AuthStorageValue, matches: (raw: string | null) => boolean) => write(() => {
       const storage = readStore();
-      if (!matches(storage.getItem(key))) return false;
-      storage.setItem(key, value);
+      const raw = storage.getItem(key);
+      if (!matches(raw)) return false;
+      storage.setItem(key, typeof value === 'string' ? value : value(raw));
       return true;
     }),
     removeItem: (key: string) => write(() => readStore().removeItem(key)),
     updateIfCurrent: (key: string, matches: (raw: string | null) => boolean,
-      updates: readonly AuthStorageEntry[], expected: readonly AuthStorageEntry[] = [], onCommit?: () => void) => write(() => {
+      updates: AuthStorageUpdates, expected: readonly AuthStorageEntry[] = [], onCommit?: () => void) => write(() => {
       const storage = readStore();
-      if (!matches(storage.getItem(key)) || expected.some(([name, value]) => storage.getItem(name) !== value)) return false;
-      for (const [name, value] of updates) {
+      const raw = storage.getItem(key);
+      if (!matches(raw) || expected.some(([name, value]) => storage.getItem(name) !== value)) return false;
+      for (const [name, value] of typeof updates === 'function' ? updates(raw) : updates) {
         if (value === null) storage.removeItem(name);
         else storage.setItem(name, value);
       }

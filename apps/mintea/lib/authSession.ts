@@ -2,6 +2,8 @@ import { toByteArray } from 'base64-js';
 
 type Session = { access_token: string; user: { id: string } };
 export type AuthStorageEntry = readonly [key: string, value: string | null];
+export type AuthStorageValue = string | ((raw: string | null) => string);
+export type AuthStorageUpdates = readonly AuthStorageEntry[] | ((raw: string | null) => readonly AuthStorageEntry[]);
 
 export function createAuthSessionBoundary<S extends Session = Session>(sessionId: (value: S) => string | null = () => null) {
   let session: S | null = null;
@@ -76,8 +78,8 @@ type LocalStorage = {
   setItem(key: string, value: string): Promise<void>;
   removeItem(key: string): Promise<void>;
   updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
-    updates: readonly AuthStorageEntry[], expected?: readonly AuthStorageEntry[]): Promise<boolean>;
-  setIfCurrent(key: string, value: string, matches: (raw: string | null) => boolean): Promise<boolean>;
+    updates: AuthStorageUpdates, expected?: readonly AuthStorageEntry[]): Promise<boolean>;
+  setIfCurrent(key: string, value: AuthStorageValue, matches: (raw: string | null) => boolean): Promise<boolean>;
   removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[], onCommit?: () => void): Promise<boolean>;
 };
 
@@ -101,6 +103,26 @@ export function matchesStoredSession(raw: string | null, expected: Session | nul
   } catch {
     return false;
   }
+}
+
+// This field is published with the credential and cannot grant access. It
+// uses the same format as the focused account-controls release.
+export function sessionRequiresPasswordRecovery(session: unknown): boolean {
+  return Boolean(session && typeof session === 'object' && 'mintea_password_recovery' in session &&
+    session.mintea_password_recovery === true);
+}
+
+export function storedPasswordRecovery(raw: string | null): boolean {
+  try { return sessionRequiresPasswordRecovery(JSON.parse(raw ?? 'null')); }
+  catch { return false; }
+}
+
+export function withPasswordRecovery(value: string, recovering: boolean): string {
+  if (storedPasswordRecovery(value) === recovering) return value;
+  const credential = JSON.parse(value);
+  if (recovering) credential.mintea_password_recovery = true;
+  else delete credential.mintea_password_recovery;
+  return JSON.stringify(credential);
 }
 
 /** A retryable auth error can leave a session on disk. Forget only the attempted session. */
@@ -247,15 +269,20 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     },
     async setItem(key: string, value: string) {
       const id = key === sessionKey ? sessionId(value) : null;
+      let committed = value;
       if (key === sessionKey && rotated && storedAccessToken(value) === rotated.token) {
         const { original } = rotated;
         rotated = null;
-        if (!original || !await storage.setIfCurrent(key, value, (raw) => raw === original)) throw staleWrite();
+        committed = withPasswordRecovery(value, storedPasswordRecovery(original));
+        if (!original || !await storage.setIfCurrent(key, committed, (raw) => raw === original)) throw staleWrite();
       } else if (id && observed.has(id)) {
         // Other updates (e.g. MFA) must still belong to the current login.
-        if (!await storage.setIfCurrent(key, value, (raw) => sessionId(raw) === id)) throw staleWrite();
+        if (!await storage.setIfCurrent(key, (raw) => {
+          committed = withPasswordRecovery(value, storedPasswordRecovery(raw));
+          return committed;
+        }, (raw) => sessionId(raw) === id)) throw staleWrite();
       } else await storage.setItem(key, value);
-      if (key === sessionKey) lastRead = value;
+      if (key === sessionKey) lastRead = committed;
     },
     async removeItem(key: string) {
       // _removeSession asks for all three keys in order. Only the session
