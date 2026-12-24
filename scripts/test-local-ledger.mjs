@@ -182,6 +182,85 @@ async function checkContributionReceipts({ client, readers, householdId, signal 
   console.log('Passed private contribution Undo after lost replies, concurrent Undo, journal retention and same-amount replacement.');
 }
 
+async function checkReviewedBillPayments({ client, readers, householdId, account, expense, shareAccount, signal }) {
+  const { fetchBillTracking, fetchReviewedBillPaymentCandidates, fetchReviewedBillPaymentMatches,
+    saveBillPlan, saveReviewedBillPaymentMatch } = await import(new URL('db/recurring.ts', core));
+  const { fetchTransaction } = await import(new URL('db/transactions.ts', core));
+  const owner = client(readers.owner);
+  const member = client(readers.member);
+  const scope = { householdId, userId: readers.owner.id };
+  const memberScope = { householdId, userId: readers.member.id };
+  const funding = await account(owner, householdId, 'Private bill fixture checking', 'private');
+  const date = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const debitIds = [];
+  for (const description of ['Fixture posted debit A', 'Fixture posted debit B']) {
+    const { transaction_id } = await expense(owner, funding, description, undefined, date);
+    debitIds.push(transaction_id);
+  }
+  const ledger = () => Promise.all(debitIds.map((id) => fetchTransaction(owner, id, signal)));
+  const before = await ledger();
+  const billId = randomUUID();
+  await saveBillPlan(owner, scope, {
+    name: 'Fixture reviewed bill', amount_cents: -before[0].amount_cents, currency: 'USD', cadence: 'once',
+    anchor_date: date, state: 'tracked', account_id: funding.id, source_payment_id: null, evidence_ids: [],
+  }, undefined, undefined, billId, signal);
+  const candidates = (reader = owner, planScope = scope) =>
+    fetchReviewedBillPaymentCandidates(reader, planScope, billId, date, signal);
+  const matches = (reader = owner, planScope = scope) => fetchReviewedBillPaymentMatches(reader, planScope, signal);
+  const save = (reader, planScope, review, remove = false) =>
+    saveReviewedBillPaymentMatch(reader, planScope, review, randomUUID(), remove, signal);
+
+  const reviews = await candidates();
+  assert.deepEqual(reviews.map(({ payment_id }) => payment_id).sort(), debitIds.toSorted());
+  assert.deepEqual(await matches(), []);
+  assert.deepEqual(await candidates(member, memberScope), []);
+  await assert.rejects(save(member, memberScope, reviews[0]), stale);
+
+  // Competing tabs each choose a different debit for the same due date. Drop
+  // whichever reply succeeds, then check the effect from a fresh reader.
+  const lostReplies = reviews.map(() => loseReply('save_reviewed_bill_payment_match'));
+  const attempts = await Promise.allSettled(reviews.map((review, index) =>
+    save(client(readers.owner, lostReplies[index].adapt), scope, review)));
+  const winner = lostReplies.findIndex(({ committed }) => committed);
+  assert.equal(lostReplies.filter(({ committed }) => committed).length, 1);
+  for (const [index, attempt] of attempts.entries()) {
+    assert.equal(attempt.status, 'rejected');
+    if (index === winner) assert.match(attempt.reason.message, /Simulated lost reply/);
+    else assert.equal(attempt.reason.code, stale.code);
+  }
+  const fresh = client(readers.owner);
+  const tracking = await fetchBillTracking(fresh, scope, signal);
+  assert.equal(tracking.reviewedPaymentMatches?.length, 1);
+  const [verified] = tracking.reviewedPaymentMatches;
+  assert.equal(verified.bill_id, billId);
+  assert.equal(verified.nominal_date, date);
+  assert.equal(verified.payment_id, reviews[winner].payment_id);
+  assert.notEqual(verified.plan_revision, reviews[winner].plan_revision);
+  assert.deepEqual(tracking.overrides, []);
+  assert.deepEqual(await matches(member, memberScope), []);
+  await assert.rejects(save(member, memberScope, verified, true), stale);
+  assert.deepEqual(await matches(), [verified]);
+
+  await save(fresh, scope, verified, true);
+  const reopened = await fetchBillTracking(client(readers.owner), scope, signal);
+  assert.deepEqual(reopened.reviewedPaymentMatches, []);
+  assert.deepEqual(reopened.overrides.map(({ bill_id, nominal_date, status, ignored_payment_ids }) =>
+    ({ bill_id, nominal_date, status, ignored_payment_ids })), [
+    { bill_id: billId, nominal_date: date, status: 'expected', ignored_payment_ids: [verified.payment_id] },
+  ]);
+  const remaining = await candidates();
+  assert.deepEqual(remaining.map(({ payment_id }) => payment_id), debitIds.filter((id) => id !== verified.payment_id));
+  assert.deepEqual(await ledger(), before);
+
+  await shareAccount(funding.id);
+  await assert.rejects(save(owner, scope, remaining[0]), stale);
+  assert.deepEqual(await candidates(), []);
+  const shared = await fetchBillTracking(fresh, scope, signal);
+  assert.deepEqual(shared.reviewedPaymentMatches, []);
+  assert.deepEqual(shared.overrides, reopened.overrides);
+  console.log('Passed competing private bill payment choices, read-only verification after a lost reply, unmatching, and Family visibility checks.');
+}
+
 async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const source = (path) => import(new URL(`db/${path}.ts`, core));
   const { unwrap } = await source('client');
@@ -231,8 +310,8 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const choice = { id: after.id, name: after.name, system_key: after.system_key, exclude_from_budget: after.exclude_from_budget,
     group_id: group.id, group_name: group.name, group_type: group.type };
   const date = new Date().toISOString().slice(0, 10);
-  const expense = (who, account, description, categoryId) => captureManualTransaction(who, {
-    householdId, requestId: randomUUID(), accountId: account.id, accountVisibility: account.visibility, kind: 'expense', currency: 'USD', date,
+  const expense = (who, account, description, categoryId, postedDate = date) => captureManualTransaction(who, {
+    householdId, requestId: randomUUID(), accountId: account.id, accountVisibility: account.visibility, kind: 'expense', currency: 'USD', date: postedDate,
     amountCents: 1234, description, categoryId,
   });
   const { transaction_id: first } = await expense(member, shared, 'Fixture original description', before.id);
@@ -524,6 +603,12 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   assert.deepEqual((await readEditor(owner, editedId)).transaction, reversed.transaction);
   console.log('Passed reviewed editor audience changes on join, ordinary Save and Undo, lost replies, stale retries and Family access loss.');
   await checkContributionReceipts({ client, readers, householdId, signal });
+  const shareAccount = async (accountId) => {
+    const review = await previewFamilyVisibility(owner, householdId, [{ accountId, visibility: 'family' }]);
+    const changed = await applyFamilyVisibility(owner, review);
+    assert.deepEqual(changed.map(({ account_id, visibility }) => [account_id, visibility]), [[accountId, 'family']]);
+  };
+  await checkReviewedBillPayments({ client, readers, householdId, account, expense, shareAccount, signal });
 }
 
 if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {
