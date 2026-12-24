@@ -165,11 +165,19 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
   }
 
   const question = switching ? 'Switch accounts?' : 'Sign out of Mintea?';
-  const draftWarning = hasDrafts ? 'You’ll lose unsaved settings drafts and scenarios on this device.'
+  const exitScope = Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out.' : 'You’ll sign out on this device.';
+  const nextSignIn = switching ? ' Then sign in to another Mintea account.' : '';
+  const deviceDraftWarning = hasDrafts ? 'You’ll lose unsaved settings drafts and scenarios on this device.'
     : 'Unsaved scenarios on this device will close.';
+  const draftWarning = Platform.OS === 'web' ? 'Unsaved drafts and scenarios will be lost.' : deviceDraftWarning;
+  const reassurance = 'Other devices stay signed in. Banks stay connected.';
+  const invitationDetails = invitationSwitch
+    ? 'Mintea will keep this invitation so you can review it after signing in.'
+      + (invitationSwitch.mayNeedRepaste ? ' If you use Google or follow an email link, paste it again after signing in.' : '')
+    : '';
   const warning = Platform.OS === 'web'
     ? { describedBy: warningId }
-    : { accessibilityHint: `Signs out on this device. ${draftWarning}` };
+    : { accessibilityHint: `${exitScope}${nextSignIn} ${draftWarning} ${reassurance}${invitationDetails ? ` ${invitationDetails}` : ''}` };
   const webFailure = Platform.OS === 'web' && leave.isError;
   const explanation = action ? (
     <>
@@ -193,12 +201,11 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
       ) : (
         <Text nativeID={Platform.OS === 'web' ? warningId : undefined}
           className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          {switching ? 'You’ll sign out here, then sign in to another Mintea account.\n' : ''}
-          {invitationSwitch ? 'Mintea will keep this invitation so you can review it after signing in. ' : ''}
-          {invitationSwitch?.mayNeedRepaste ? 'If you use Google or follow an email link, paste it again after signing in. ' : ''}
-          {Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out. Unsaved drafts and scenarios will be lost.'
-            : draftWarning}
-          {' Other devices stay signed in. Banks stay connected.'}
+          <Text className="font-semibold text-ink-900 dark:text-ink-50">{exitScope}</Text>
+          {nextSignIn}{'\n'}
+          <Text className="font-semibold text-ink-900 dark:text-ink-50">{draftWarning}</Text>
+          {'\n'}{reassurance}
+          {invitationDetails ? `\n${invitationDetails}` : ''}
         </Text>
       )}
       {leave.isError && !webFailure ? <ErrorNotice message="Couldn’t sign out on this device. Unlock your device and try again." /> : null}

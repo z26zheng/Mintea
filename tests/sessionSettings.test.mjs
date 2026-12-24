@@ -63,7 +63,7 @@ function setup(platform = 'web') {
         if (props.accessibilityRole === 'header' && props['aria-level'] === 3 && props.ref) {
           props.ref.current = { label: props.children, tabIndex: props.tabIndex, focus() { screen.confirmationFocused = true; } };
         }
-        if (props.nativeID) screen.messages.set(props.nativeID, renderToStaticMarkup(createElement(pass, null, props.children)));
+        if (props.nativeID) screen.messages.set(props.nativeID, props);
         return props.children;
       },
       useWindowDimensions: () => ({ width: screen.width, height: screen.height ?? 812, fontScale: screen.fontScale }),
@@ -470,7 +470,7 @@ test('Access can sign out during a pending password reset without sending anothe
   ui.render({ access: true, topic: 'session' });
   assert.equal(ui.buttons.get('Sign out').disabled, false);
   ui.press('Sign out');
-  assert.match(ui.render({ access: true, topic: 'session' }), /All Mintea tabs in this browser will sign out\. Unsaved drafts and scenarios will be lost\./);
+  assert.match(ui.render({ access: true, topic: 'session' }), /All Mintea tabs in this browser will sign out\.\s+Unsaved drafts and scenarios will be lost\./);
   ui.press('Sign out');
   await ui.settled();
   assert.deepEqual(ui.events, ['taylor@example.test', 'exit', 'clear']);
@@ -621,13 +621,18 @@ test('the final switch and sign-out buttons describe the local consequences befo
         assert.equal(ui.buttons.get('Cancel').describedBy, undefined);
         if (platform === 'web') {
           assert.ok(confirm.describedBy);
-          const message = ui.screen.messages.get(confirm.describedBy);
-          assert.match(message, /All Mintea tabs in this browser will sign out/);
-          assert.match(message, /Unsaved drafts and scenarios will be lost/);
-          assert.match(message, /Other devices stay signed in. Banks stay connected/);
+          const disclosure = ui.screen.messages.get(confirm.describedBy);
+          const message = renderToStaticMarkup(createElement(pass, null, disclosure.children));
+          const emphasized = disclosure.children.filter(isValidElement).map(({ props }) => props);
+          assert.deepEqual(emphasized.map(({ children }) => children), [
+            'All Mintea tabs in this browser will sign out.', 'Unsaved drafts and scenarios will be lost.',
+          ]);
+          assert.ok(emphasized.every(({ className }) => className.includes('font-semibold')));
+          assert.match(message, /will sign out\..*\nUnsaved drafts and scenarios will be lost\.\nOther devices stay signed in\. Banks stay connected\./);
+          assert.equal(message.includes('Then sign in to another Mintea account.'), action === 'Switch account');
         } else {
-          assert.match(confirm.accessibilityHint, /this device/);
-          assert.match(confirm.accessibilityHint, /unsaved settings drafts/);
+          assert.match(confirm.accessibilityHint, /You’ll sign out on this device\..*unsaved settings drafts and scenarios.*Other devices stay signed in\. Banks stay connected\./);
+          assert.equal(confirm.accessibilityHint.includes('Then sign in to another Mintea account.'), action === 'Switch account');
           assert.doesNotMatch(confirm.accessibilityHint, /browser|@example/);
         }
         assert.deepEqual(ui.events, []);
@@ -641,7 +646,7 @@ test('Profile keeps the account identity through review when it fits and priorit
     const ui = setup(platform);
     for (const action of ['Switch account', 'Sign out']) {
       for (const [width, height, fontScale, showIdentity] of [[390, 812, 1, true], [1240, 860, 1, true],
-        [320, 510, 1, false], [720, 350, 1, false], [390, 820, 2, false]]) {
+        [320, 510, 1, false], [568, 320, 1, false], [720, 350, 1, false], [390, 820, 2, false]]) {
         Object.assign(ui.screen, { width, height, fontScale });
         ui.remount();
         assert.match(ui.render(), /Taylor.*taylor@example\.test.*Switch account.*Sign out/);
@@ -678,12 +683,12 @@ test('the decision identifies the signed-in account once in Profile and Access a
           assert.ok(decision.includes(address), `${platform} ${width} ${action}`);
           assert.equal(markup.split(address).length, 2);
           if (action === 'Switch account') {
-            assert.match(decision, /You’ll sign out here, then sign in to another Mintea account\.\n/);
+            assert.match(decision, /Then sign in to another Mintea account\.\n/);
           } else {
             assert.doesNotMatch(decision, /another Mintea account/);
           }
           assert.match(decision, /Other devices stay signed in\. Banks stay connected\./);
-          assert.match(decision, platform === 'web' ? /All Mintea tabs in this browser will sign out\. Unsaved drafts and scenarios will be lost\./
+          assert.match(decision, platform === 'web' ? /All Mintea tabs in this browser will sign out\..*\nUnsaved drafts and scenarios will be lost\./
             : hasDrafts ? /unsaved settings drafts and scenarios on this device/ : /Unsaved scenarios on this device will close/);
           for (const label of ['Cancel', action]) {
             assert.ok(ui.buttons.has(label));
@@ -809,7 +814,7 @@ test('Profile and Access share the same single-submit exit with safe retry and t
       assert.doesNotMatch(failed, /private details/);
       assert.doesNotMatch(failed, /Still signed in as/);
       assert.equal(Boolean(ui.buttons.get('Cancel').disabled), false);
-      assert.match(ui.screen.messages.get(ui.buttons.get(name).describedBy), /Close other Mintea tabs/);
+      assert.match(ui.screen.messages.get(ui.buttons.get(name).describedBy).children, /Close other Mintea tabs/);
       assert.equal(ui.authTask.signInStatus(), null);
       assert.deepEqual(ui.events, ['exit']);
       ui.buttons.get(name).ref({});
