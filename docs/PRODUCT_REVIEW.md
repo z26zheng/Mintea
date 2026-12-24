@@ -49,7 +49,7 @@ external traffic. The rows below describe separate checks.
 | Find and correct a purchase | A delayed access check preserved a search for more than six seconds without adding it to the URL. Dropping a request before the save and dropping a response after the save both allowed a read-only check. A corrected transaction remained reachable after it left the filter. |
 | Review a bill | A moved occurrence kept its original $15.01 amount after the next charge became $10.01. Opening its alert selected the matching bill among two on the same day. A settled reminder could not trigger a second payment record. |
 
-Additional component and provider tests covered three related cases.
+Additional component and provider tests covered these cases.
 
 - Opening a tab with unreadable shared storage hid the previous reader’s
   workspace immediately. After access returned, Retry used the current
@@ -62,6 +62,20 @@ Additional component and provider tests covered three related cases.
   left both exits available. A submitted bank change paused confirmation
   only while the write was pending. These checks used simulated bank
   operations.
+- A simulated keystore failure kept the phone’s sign-out warning across
+  a provider restart. Resuming required the same stored login and a new
+  security check. The separate warning store accepts a login UUID or a
+  generic flag. Neither can authorize access. If both stores refuse
+  writes, a restart can lose the warning.
+- Adding an account from filtered Activity previously lost the link to
+  the first recorded expense. Tests checked the original filter, search
+  and **View transaction** link after a verified account addition.
+- Activity rows kept a long signed amount and included a date in the
+  accessible name. The split editor opened from an allocation and kept
+  its draft on return. An intervening edit blocked a stale save.
+- Missing historical readings no longer hide **Update balance** for an
+  eligible manual account. A stale or mismatched account list still
+  blocks the shortcut. Unverified totals remain marked on the chart.
 
 Separate runs used a disposable GoTrue instance with local mail capture.
 Password and confirmation flows, link replacement, PKCE recovery in two

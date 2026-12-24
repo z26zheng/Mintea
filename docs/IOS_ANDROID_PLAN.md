@@ -21,6 +21,16 @@ action and never requests a bank login.
   keyboard open. Repeat through **More → Profile**. In Search try
   “switch account” and “log out of this phone”. Repeat in Settings search.
   Opening a search result should show the controls and wait for a decision.
+- Interrupt a confirmed sign-out with a failed keystore write. Restart
+  with the same login. Check that **Try signing out again** is available
+  before any household data appears. **Continue sign-in** must check the
+  stored login and require fresh verification. Repeat with another login.
+  If both app storage and the keystore reject writes, the warning can
+  survive only in memory. Confirm sign-out before sharing the phone.
+- From **Money in**, add the first account and record an expense. Check
+  the saved entry without clearing the filter. Open a split allocation,
+  choose **Open split editor** and return with the system Back action.
+  Increase text size and check the currency, sign and cents in Activity.
 - Hold a password reply, choose **Cancel sign-in** and check that the
   password is empty. Hold the following security check and choose
   **Cancel and sign out**. During slow initial household verification,

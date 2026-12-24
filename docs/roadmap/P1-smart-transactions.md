@@ -29,6 +29,17 @@ filters. When a verified save, edit or Undo falls outside those filters,
 Activity explains why the entry is missing. A pending search or a partial
 page alone cannot establish that a filter excludes the entry.
 
+The first-account path keeps the original Activity search and filters in
+memory while access to the new account is verified. For example, record an
+expense from **Money in** and choose **Done**. The filter stays selected.
+Choose **View transaction** to open the expense. A change of login,
+household or unrelated account access ends this handoff.
+
+From a split allocation, **Open split editor** takes you to the original
+transaction. Back returns to the part you were reviewing. If the split has
+changed, reload the part before saving. **Remove original transaction**
+removes all parts. To correct the allocation, use the split editor.
+
 In Overview, Recent activity groups the two sides of a verified transfer
 when both are available. Choose **From** or **To** to open the corresponding
 entry. Unmatched rows keep their own links.
