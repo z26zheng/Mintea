@@ -450,9 +450,12 @@ test('a populated main database upgrades through every branch migration', async 
       assert.equal(previous.goal_id, goal.id);
       assert.equal(previous.amount_cents, 215);
       assert.match(previous.id, /^[a-f0-9-]{36}$/);
+      const check = () => rows(db, 'select check_savings_contribution($1,$2,$3,$4) as id',
+        [ids.household, goal.id, contributionRequest, 215]);
       await asRole(db, 'authenticated', ids.owner, async () => {
         const receipts = () => rows(db, 'select * from list_unread_savings_contributions($1)', [ids.household]);
         assert.deepEqual(await receipts(), [], 'Earlier contributions do not acquire new unread receipts.');
+        assert.deepEqual(await check(), [{ id: previous.id }]);
         assert.deepEqual(await rows(db, 'select saved_cents from record_savings_goal_contribution($1,$2,$3)',
           [goal.id, 215, contributionRequest]), [{ saved_cents: 715 }]);
         assert.deepEqual(await rows(db, 'select saved_cents from record_reviewed_savings_contribution($1,$2,$3,$4,$5)',
@@ -461,6 +464,7 @@ test('a populated main database upgrades through every branch migration', async 
         assert.deepEqual(await history(), [previous]);
       });
       assert.deepEqual(await asRole(db, 'authenticated', ids.member, history), []);
+      assert.deepEqual(await asRole(db, 'authenticated', ids.member, check), [{ id: null }]);
     });
 
     await t.test('unconsented queued mail is suppressed and completed delivery history is retained', async () => {

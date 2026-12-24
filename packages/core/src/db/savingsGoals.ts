@@ -148,6 +148,27 @@ export async function recordReviewedSavingsContribution(
   return syncedGoal(row);
 }
 
+export async function checkSavingsContribution(
+  client: MinteaClient,
+  scope: { householdId: string; id: string },
+  amountCents: number,
+  requestId: string,
+  signal: RequestSignal,
+): Promise<string | null> {
+  const result = await client.rpc('check_savings_contribution', {
+    p_household_id: scope.householdId,
+    p_goal_id: scope.id,
+    p_request_id: requestId,
+    p_amount_cents: amountCents,
+  }).abortSignal(signal);
+  if (!result.error && result.data === null) return null;
+  const id = unwrap(result);
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+    throw new Error('Could not verify the contribution status.');
+  }
+  return id;
+}
+
 export async function listUnreadSavingsContributions(
   client: MinteaClient, householdId: string, signal: RequestSignal,
 ): Promise<SavingsContributionRow[]> {

@@ -10,7 +10,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 } });
 const { recordedSavingsForBudget, savingsBudgetAllocation, savingsBudgetMonthOffset, savingsBudgetTotals } = await import(source);
 const {
-  acknowledgeSavingsContribution, fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals,
+  acknowledgeSavingsContribution, checkSavingsContribution, fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals,
   listUnreadSavingsContributions, recordReviewedSavingsContribution,
 } = await import(savingsDb);
 hooks.deregister();
@@ -77,6 +77,23 @@ test('Savings refuses inconsistent receipts and malformed write responses', asyn
   await assert.rejects(recordReviewedSavingsContribution(client, { householdId: 'home', id: 'goal', revision: 1 },
     1250, 'original-request'), /verify the updated goal/);
   assert.equal(await acknowledgeSavingsContribution(client, 'home', 'goal', 'one'), false);
+});
+
+test('Savings looks up a specific contribution request and validates the scalar response', async () => {
+  const signal = new AbortController().signal;
+  const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const scope = { householdId: 'home', id: 'goal' };
+  const request = 'contribution-original-request';
+  const client = (result) => ({ rpc(name, args) {
+    assert.equal(name, 'check_savings_contribution');
+    assert.deepEqual(args, { p_household_id: 'home', p_goal_id: 'goal', p_request_id: request, p_amount_cents: 1250 });
+    return { abortSignal(actual) { assert.equal(actual, signal); return result; } };
+  } });
+  const check = (data, error = null) => checkSavingsContribution(client({ data, error }), scope, 1250, request, signal);
+  assert.equal(await check(id), id);
+  assert.equal(await check(null), null);
+  await assert.rejects(check('unverified'), /verify the contribution status/);
+  await assert.rejects(check(null, { code: '42501', message: 'No access' }), { code: '42501' });
 });
 
 test('the reviewed Savings writer never falls back when its RPC is missing', async () => {

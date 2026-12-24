@@ -1837,6 +1837,10 @@ export type Database = {
         Args: { p_household_id: string };
         Returns: SavingsContributionRow[];
       };
+      check_savings_contribution: {
+        Args: { p_household_id: string; p_goal_id: string; p_request_id: string; p_amount_cents: number };
+        Returns: string | null;
+      };
       acknowledge_savings_contribution: {
         Args: { p_household_id: string; p_goal_id: string; p_contribution_id: string };
         Returns: boolean;
