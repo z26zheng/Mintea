@@ -476,23 +476,24 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
     add: () => clicks.push('add'), weekly: () => clicks.push('week'), review: null,
     queue: () => clicks.push('queue'), issue: null, retry() {}, ...options,
   }));
-  for (const width of [288, 328, 358, 384]) {
+  for (const width of [288, 328, 343, 358, 384, 398]) {
     const html = render(width);
-    assert.match(html, /justify-between gap-\[8px\].*>Add<\/button>.*>Week recap<\/button><\/div><div data-tools="true"/);
+    assert.match(html, /justify-between gap-\[8px\].*>Add transaction<\/button>.*>Weekly review<\/button><\/div><div data-tools="true"/);
     const add = buttons.get('Add transaction');
-    const weekly = buttons.get('Week recap, weekly review');
+    const weekly = buttons.get('Weekly review');
     assert.ok([add, weekly].every(({ className }) => className.includes('min-h-[44px]')));
-    assert.ok(weekly.style.width >= 84, 'reserve 74 points for the label plus padding and border');
+    assert.ok(weekly.style.width >= 60);
     const text = weekly.children[1].props;
-    assert.equal(text.children, 'Week recap');
+    assert.equal(text.children, 'Weekly review');
     assert.match(text.className, /text-xs/);
     assert.equal(text.style?.width, weekly.style.width - 10, 'the text fills the space inside the border and padding');
-    assert.ok(add.style.width >= 44);
-    assert.equal(Boolean(add.children[0]), width >= 306);
+    assert.ok(add.style.width >= 76);
+    assert.equal(add.children[1].props.children, 'Add transaction');
+    assert.equal(Boolean(add.children[0]), width >= 379);
     assert.ok(add.style.width + weekly.style.width + 3 * 44 + 2 * 4 + 4 + 8 <= width);
   }
   buttons.get('Add transaction').onPress();
-  buttons.get('Week recap, weekly review').onPress();
+  buttons.get('Weekly review').onPress();
   const review = render(288, { review: { count: 2, more: false } });
   assert.match(review, /data-tools="true".*<button aria-label="2 transactions to review"/);
   buttons.get('2 transactions to review').onPress();
@@ -502,9 +503,9 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
   // Neither state should leave the label to the native intrinsic measurement.
   for (const badge of [null, { count: 3, more: false }, null]) {
     render(384, { review: badge, fontScale: 1.25 });
-    const weekly = buttons.get('Week recap, weekly review');
-    assert.equal(weekly.style.width, 110);
-    assert.equal(weekly.children[1].props.style?.width, 100);
+    const weekly = buttons.get('Weekly review');
+    assert.equal(weekly.style.width, 75);
+    assert.equal(weekly.children[1].props.style?.width, 65);
   }
   const large = render(328, { fontScale: 1.8 });
   assert.doesNotMatch(large, /justify-between/);
@@ -1223,12 +1224,12 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.ok(!actions.has('Add your first transaction'));
   width = 320;
   const small = render();
-  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*AddWeek recap.*Hide overview details.*Edit overview.*Refresh overview/);
+  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add transactionWeekly review.*Hide overview details.*Edit overview.*Refresh overview/);
   assert.equal(small.match(/class="min-h-\[44px\] min-w-\[44px\] max-h-\[44px\] max-w-\[44px\] !border-transparent/g)?.length, 3);
   actions.get('Hide overview details')();
   const privateOverview = render();
   assert.match(privateOverview, /Search icon<\/button>.*Profile<\/a>.*Show overview details.*Edit overview.*Refresh overview/);
-  assert.doesNotMatch(privateOverview, /AddWeek recap|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
+  assert.doesNotMatch(privateOverview, /Add transactionWeekly review|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
   assert.equal(focused.at(-1), 'Show overview details');
   await context.test('a privacy destination reveals and focuses the live control without changing visibility', () => {
     function nextFrame() {
@@ -2048,7 +2049,7 @@ test('Overview shows one amount before and after the first balance date, with ra
     '../ui': { Card: pass, ErrorNotice: empty, Money: ({ cents, currency }) => cents === null ? 'Out of range' : formatMoney(cents, { currency }) },
     '../FinancialChart': { FinancialChart: ({ headlineCents }) => createElement('div', { 'data-chart': true }, formatMoney(headlineCents)),
       balancePointStatus: () => null },
-    './TrendControls': { TrendControls: empty },
+    './TrendControls': { TrendControls: ({ balanceAction }) => balanceAction },
   });
   let opens = 0;
   let earlier = 0;
@@ -2127,7 +2128,10 @@ test('Overview shows one amount before and after the first balance date, with ra
     netWorth: { ...firstObservation.balanceCoverage.netWorth, lastRecordedDate: nextDate },
   } };
   const afterTwoDays = recorded([firstObservation, nextObservation], { balanceDetails: () => 'Account changes', updateBalance });
-  assert.match(afterTwoDays, /data-chart="true">\$4,330\.00.*Account changes.*View accounts.*Update balance/);
+  assert.match(afterTwoDays, /Update balance.*data-chart="true">\$4,330\.00.*Account changes.*View accounts/);
+  assert.equal(afterTwoDays.match(/Update balance/g)?.length, 1);
+  actions.get('Update balance')();
+  assert.equal(updates, 2);
   assert.doesNotMatch(afterTwoDays, /A second balance date starts the trend|Add earlier balances/);
 
   const debt = recorded([firstObservation], { currency: 'CAD', currencies: ['USD', 'CAD'],

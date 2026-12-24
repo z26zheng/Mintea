@@ -36,15 +36,16 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   const queueLabel = `${visibleCount} ${count === 1 && !review?.more ? 'transaction to review' : 'transactions to review'}`;
   const scale = Math.max(1, fontScale);
   const readableWidth = width / scale;
-  // Reserve room for “Week recap” including the border and padding. At the
-  // narrowest width drop only the decorative plus, keeping both labels.
+  // Keep the two primary tasks named. A narrow phone has room for two
+  // short lines per button alongside three immediately accessible controls.
   const controlsAndGaps = 3 * 44 + 2 * 4 + 4 + 8;
-  const toolbarWeeklyWidth = Math.ceil(88 * scale);
-  const withPlus = Math.ceil(66 * scale);
-  const roomForPlus = width >= controlsAndGaps + withPlus + toolbarWeeklyWidth;
-  const toolbarAddWidth = roomForPlus ? withPlus : Math.ceil(48 * scale);
-  const toolbarWidth = toolbarAddWidth + toolbarWeeklyWidth + controlsAndGaps;
-  const inlineControls = !!controls && !needsAccount && !firstTransaction && width >= toolbarWidth;
+  const available = width - controlsAndGaps;
+  const inlineControls = !!controls && !needsAccount && !firstTransaction &&
+    available >= Math.ceil(76 * scale) + Math.ceil(60 * scale);
+  const singleLine = available >= Math.ceil(109 * scale) + Math.ceil(96 * scale);
+  const roomForPlus = available >= Math.ceil(109 * scale) + Math.ceil(96 * scale) + 22;
+  const toolbarAddWidth = Math.ceil((singleLine ? 109 : 76) * scale) + (roomForPlus ? 22 : 0);
+  const toolbarWeeklyWidth = Math.ceil((singleLine ? 96 : 60) * scale);
   const stacked = readableWidth < 272;
   const short = !stacked && readableWidth < (hasReview ? 588 : 368);
   const target = controls ? 'min-h-[44px]' : 'min-h-11';
@@ -63,7 +64,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   const weeklyLabelWidth = inlineControls ? toolbarWeeklyWidth - 10
     : short ? Math.min(Math.ceil(74 * scale), weeklyWidth - (icon ? 32 : 10)) : undefined;
   const addLabel = needsAccount ? 'Add manual account' : firstTransaction ? 'Add your first transaction' : 'Add transaction';
-  const brief = short || inlineControls;
+  const brief = short && !inlineControls;
   const weeklyLabels = brief ? weeklyReviewLabels.compact : weeklyReviewLabels.full;
   const primaryActions = (
     <>
@@ -71,14 +72,15 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
         style={inlineControls ? { width: toolbarAddWidth } : short ? { width: addWidth } : undefined}
         className={`${action} ${target} ${size} ${inlineControls ? 'gap-1' : 'gap-1.5'} bg-mint-600 hover:bg-mint-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
         {!inlineControls || roomForPlus ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
-        <Text className={`${label} text-sm text-white`}>{brief && needsAccount ? 'Add account' : brief && !firstTransaction ? 'Add' : addLabel}</Text>
+        <Text style={inlineControls ? { width: toolbarAddWidth - (roomForPlus ? 30 : 8) } : undefined}
+          className={`${label} ${inlineControls ? 'text-xs leading-[14px]' : 'text-sm'} text-white`}>{brief && needsAccount ? 'Add account' : brief && !firstTransaction ? 'Add' : addLabel}</Text>
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={weeklyLabels.accessibilityLabel} onPress={weekly}
         style={inlineControls ? { width: toolbarWeeklyWidth } : short ? { width: weeklyWidth } : undefined}
         className={`${action} ${target} ${size} gap-1.5 border border-ink-200 bg-white hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${focus}`}>
         {icon ? <Ionicons name="calendar-outline" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
         <Text style={weeklyLabelWidth !== undefined ? { width: weeklyLabelWidth } : undefined}
-          className={`${label} ${brief ? 'text-xs' : 'text-sm'} text-ink-900 dark:text-ink-50`}>{weeklyLabels.label}</Text>
+          className={`${label} ${inlineControls ? 'text-xs leading-[14px]' : brief ? 'text-xs' : 'text-sm'} text-ink-900 dark:text-ink-50`}>{weeklyLabels.label}</Text>
       </Pressable>
     </>
   );

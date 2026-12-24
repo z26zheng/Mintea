@@ -37,7 +37,7 @@ export function CombinedBalanceLink({ onPress }: { onPress: () => void }) {
 }
 
 export function TrendControls({
-  display, onDisplay, currency, currencies, onCurrency, onCombined, onWidth, ranges,
+  display, onDisplay, currency, currencies, onCurrency, onCombined, onWidth, ranges, balanceAction,
 }: {
   display: TrendDisplay;
   onDisplay: (next: TrendDisplay) => void;
@@ -47,6 +47,7 @@ export function TrendControls({
   onCombined?: () => void;
   onWidth: (width: number) => void;
   ranges?: ReactNode;
+  balanceAction?: ReactNode;
 }) {
   const { colors } = useTheme();
   const { metric, chart } = display;
@@ -92,21 +93,23 @@ export function TrendControls({
           <Text className="min-w-0 shrink text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{definition.label}</Text>
           <Ionicons name={panel === 'metric' ? 'chevron-up' : 'chevron-down'} color={colors.textMuted} size={16} accessible={false} />
         </Pressable>
-        <View className="flex-row items-center gap-1.5 sm:gap-3">
-          {multiple ? (
-            <Pressable ref={currencyTrigger} accessibilityRole="button" accessibilityLabel={`Overview currency, ${currency}`}
-              aria-controls={panel === 'currency' ? id : undefined}
-              accessibilityState={{ expanded: panel === 'currency' }} aria-expanded={panel === 'currency'}
-              onPress={() => toggle('currency')} className={`min-h-11 items-center justify-center rounded-full ${focus}`}>
-              <View className={`flex-row items-center gap-1 rounded-full px-2.5 py-2 ${panel === 'currency' ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-50 hover:bg-ink-100 dark:bg-ink-800 dark:hover:bg-ink-700'}`}>
-                <Text className="text-xs font-semibold text-ink-700 dark:text-ink-100">{currency}</Text>
-                <Ionicons name={panel === 'currency' ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textMuted} accessible={false} />
-              </View>
-            </Pressable>
-          ) : currency !== 'USD' ? (
-            <Text className="text-sm font-semibold text-ink-600 dark:text-ink-300">{currency}</Text>
-          ) : null}
-        </View>
+        {balanceAction ?? (
+          <View className="flex-row items-center gap-1.5 sm:gap-3">
+            {multiple ? (
+              <Pressable ref={currencyTrigger} accessibilityRole="button" accessibilityLabel={`Overview currency, ${currency}`}
+                aria-controls={panel === 'currency' ? id : undefined}
+                accessibilityState={{ expanded: panel === 'currency' }} aria-expanded={panel === 'currency'}
+                onPress={() => toggle('currency')} className={`min-h-11 items-center justify-center rounded-full ${focus}`}>
+                <View className={`flex-row items-center gap-1 rounded-full px-2.5 py-2 ${panel === 'currency' ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-50 hover:bg-ink-100 dark:bg-ink-800 dark:hover:bg-ink-700'}`}>
+                  <Text className="text-xs font-semibold text-ink-700 dark:text-ink-100">{currency}</Text>
+                  <Ionicons name={panel === 'currency' ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textMuted} accessible={false} />
+                </View>
+              </Pressable>
+            ) : currency !== 'USD' ? (
+              <Text className="text-sm font-semibold text-ink-600 dark:text-ink-300">{currency}</Text>
+            ) : null}
+          </View>
+        )}
         {ranges ? <View className="ml-auto max-w-full">{ranges}</View> : null}
       </View>
       {panel === 'metric' ? (

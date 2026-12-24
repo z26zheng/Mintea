@@ -252,6 +252,19 @@ export function TrendPanel({
   const ongoingAction = metric === 'netWorth' && !error && !balancesStale && !noBalanceScope &&
     !startingHistory && !todayBalance
     ? updateBalance : undefined;
+  // On a phone the chart and its explanation can push a routine update
+  // below the first screen. Use the open space beside the metric while
+  // preserving the currency selector and the first-balance workflow.
+  const updateInHeading = Boolean(ongoingAction && !compactBalance && windowWidth < 768 &&
+    currency === 'USD' && currencies.length === 1 && !inlineRanges && readableWidth >= 250);
+  const balanceButton = ongoingAction ? (
+    <Pressable ref={ongoingAction.trigger} accessibilityRole="button" onPress={ongoingAction.open}
+      className={`min-h-[44px] android:min-h-[48px] max-w-full self-start justify-center rounded-lg px-2 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+      <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">
+        {ongoingAction.label}
+      </Text>
+    </Pressable>
+  ) : null;
   const accountLabel = !summary || currencies.length > 1 ? `View accounts in ${currency}` : 'View accounts';
   const totals = accountTotals ? [
     { label: 'Assets', cents: accountTotals.assetsCents },
@@ -263,12 +276,12 @@ export function TrendPanel({
     Math.max(1, ...totals.map(({ amount }) => (amount ?? 'Out of range').length)),
     accountLabel.length * 8 + 24 + (ongoingAction ? ongoingAction.label.length * 8 + 24 : 0),
   );
-  const inlineUpdate = ongoingAction && (!accountTotals || inlineActions);
+  const inlineUpdate = ongoingAction && !updateInHeading && (!accountTotals || inlineActions);
   const inlineAccounts = accountTotals ? inlineActions : !small;
 
   return (
     <Card className="grow overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
-      <TrendControls display={{ metric, chart }} onWidth={setPanelWidth} ranges={inlineRanges ? selector : null}
+      <TrendControls balanceAction={updateInHeading ? balanceButton : null} display={{ metric, chart }} onWidth={setPanelWidth} ranges={inlineRanges ? selector : null}
         onDisplay={(next) => { changeView(next, preset); setDisplay(next); }}
         currency={currency} currencies={currencies} onCurrency={(next) => {
           if (currency !== next) pendingTransition.current = null;
@@ -380,14 +393,7 @@ export function TrendPanel({
               <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
             </View>
           </Pressable>
-          {ongoingAction ? (
-            <Pressable ref={ongoingAction.trigger} accessibilityRole="button" onPress={ongoingAction.open}
-              className={`min-h-11 max-w-full self-start justify-center rounded-lg px-2 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
-              <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">
-                {ongoingAction.label}
-              </Text>
-            </Pressable>
-          ) : null}
+          {updateInHeading ? null : balanceButton}
         </View>
       ) : null}
     </Card>
