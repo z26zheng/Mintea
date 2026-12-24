@@ -124,7 +124,7 @@ type AuthState = {
   canChangeSignInEmail: boolean;
   checkSignInEmail: () => Promise<SignInEmailStatus>;
   requestSignInEmailChange: (email: string, reviewed: SignInEmailStatus) => Promise<SignInEmailStatus>;
-  requestPasswordReset: (email: string, invite?: string | null) => Promise<void>;
+  requestPasswordReset: (email: string, invite?: string | null, signal?: AbortSignal) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
   passwordResetDraft: string;
   setPasswordResetDraft: (email: string) => void;
@@ -296,8 +296,10 @@ function clearWebOAuthAttempt(id?: string) {
   } catch { /* Storage may be unavailable. */ }
 }
 
-function writeAuthTaskIntent(intent: AuthTaskIntent | null) {
-  taskStorage = taskStorage.then(() => writeTaskStorage(intent && JSON.stringify(intent)));
+function writeAuthTaskIntent(intent: AuthTaskIntent | null, isCurrent = () => true) {
+  taskStorage = taskStorage.then(() => {
+    if (isCurrent()) return writeTaskStorage(intent && JSON.stringify(intent));
+  });
   return taskStorage;
 }
 
@@ -1933,53 +1935,75 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     checkSignInEmail: () => readOrChangeEmail(),
     requestSignInEmailChange: readOrChangeEmail,
 
-    requestPasswordReset: async (email, invite) => {
+    requestPasswordReset: async (email, invite, signal) => {
       const changed = () => new AuthActionError('Your session changed. Open password reset again.');
       const address = normalizeEmail(email);
       const expectedCallback = callbackEpoch.current;
-      const matches = (raw: string | null) => callbackEpoch.current === expectedCallback &&
-        boundary.snapshot().scope === dataScope && matchesStoredSession(raw, session);
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      if (signal?.aborted) stop();
+      else signal?.addEventListener('abort', stop, { once: true });
+      const isCurrent = () => !controller.signal.aborted && callbackEpoch.current === expectedCallback && boundary.snapshot().scope === dataScope;
+      const matches = (raw: string | null) => isCurrent() && matchesStoredSession(raw, session);
       async function verifyReader() {
         if (!authSessionKey || !matches(await sessionStorage.getItem(authSessionKey))) throw changed();
       }
-      await verifyReader();
-      const keys = [NATIVE_VERIFIER_KEY, EMAIL_LINK_KEY, INTENT_KEY];
-      keys.push(Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY);
-      const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
-      let resetSessionId: string | undefined;
-      if (session) {
-        if (mfaStatus !== 'ready' || isRecoveringPassword || !session.user.email || normalizeEmail(session.user.email) !== address) {
-          throw new AuthActionError('Verify your session and use the email address on your Mintea account.');
+      async function send() {
+        await verifyReader();
+        const returnKey = Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY;
+        const keys = [NATIVE_VERIFIER_KEY, EMAIL_LINK_KEY, INTENT_KEY, returnKey];
+        const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
+        let resetSessionId: string | undefined;
+        if (session) {
+          if (mfaStatus !== 'ready' || isRecoveringPassword || !session.user.email || normalizeEmail(session.user.email) !== address) {
+            throw new AuthActionError('Verify your session and use the email address on your Mintea account.');
+          }
+          resetSessionId = await authSessionId(client, session) ?? undefined;
+          if (!resetSessionId) throw new AuthActionError('Could not verify your session. Try again.');
         }
-        resetSessionId = await authSessionId(client, session) ?? undefined;
-        if (!resetSessionId) throw new AuthActionError('Could not verify your session. Try again.');
+        if (!isCurrent()) throw changed();
+        const { redirectTo, emailRecord, inviteRecord, taskIntent } = prepareAuthRedirect(
+          'recovery', session ? null : invite ?? null, authTask, { resetSessionId });
+        let published: string | null = null;
+        try {
+          // The isolated client awaits the local verifier write before sending
+          // the email. Only the local preparation needs the auth command lock.
+          const { error } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
+            (verifier) => runAuthCommand(async () => {
+              const updates = [[returnKey, null], [NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord],
+                [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]] as const;
+              if (!isCurrent() || !await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, expected)) throw changed();
+              published = verifier;
+              await verifyReader();
+              if (!isCurrent()) throw changed();
+              if (Platform.OS === 'web') {
+                clearWebOAuthAttempt();
+                authTask.discardPublicTask();
+              } else nativeReturns.cancel();
+              await writeAuthTaskIntent(taskIntent, isCurrent);
+              if (!isCurrent()) throw changed();
+            }), controller.signal);
+          if (error) throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
+        } catch (error) {
+          // A request that stopped waiting may already have sent its email.
+          // Keep that verifier. A failed response can clear only its exact record.
+          if (published && isCurrent()) await sessionStorage.updateIfCurrent(authSessionKey, matches,
+            [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null]],
+            [[NATIVE_VERIFIER_KEY, published], [EMAIL_LINK_KEY, emailRecord]]).catch(() => {});
+          throw error;
+        }
+        await verifyReader();
+        return true;
       }
-      const { redirectTo, emailRecord, inviteRecord, taskIntent } = prepareAuthRedirect(
-        'recovery', session ? null : invite ?? null, authTask, { resetSessionId });
-      let published: string | null = null;
       try {
-        // The isolated client awaits the local verifier write before sending
-        // the email. Only the local preparation needs the auth command lock.
-        const { error } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
-          (verifier) => runAuthCommand(async () => {
-            const updates = [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord], [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]] as const;
-            const entries = [[Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY, null] as const, ...updates];
-            if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, entries, expected)) throw changed();
-            published = verifier;
-            await verifyReader();
-            if (Platform.OS === 'web') {
-              clearWebOAuthAttempt();
-              authTask.discardPublicTask();
-            } else nativeReturns.cancel();
-            await writeAuthTaskIntent(taskIntent);
-          }));
-        if (error) throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
-      } catch (error) {
-        if (published) await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null]],
-          [[NATIVE_VERIFIER_KEY, published], [EMAIL_LINK_KEY, emailRecord]]).catch(() => {});
-        throw error;
+        if (!await waitForPrivateAuth(send, controller.signal)) {
+          throw new AuthActionError(signal?.aborted ? 'Stopped waiting for the reset link.'
+            : 'Couldn’t confirm the reset email. Check your inbox and spam before requesting another link.');
+        }
+      } finally {
+        stop();
+        signal?.removeEventListener('abort', stop);
       }
-      await verifyReader();
     },
 
     updatePassword: async (password) => {

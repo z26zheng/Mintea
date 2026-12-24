@@ -223,7 +223,7 @@ function authProvider(path, first, callback, {
       withSignInEmailClient: emailChange?.client,
       withSignInMfaClient: mfaClient,
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
-      withWebOAuthClient: (verifier, run, publishVerifier) => run({
+      withWebOAuthClient: (verifier, run, publishVerifier, signal) => run({
         signInWithPassword: passwordResponse,
         signUp: ({ email, options }) => sendConfirmation(email, options, publishVerifier, signupSession),
         resend: ({ email, options }) => sendConfirmation(email, options, publishVerifier),
@@ -251,7 +251,7 @@ function authProvider(path, first, callback, {
           verifier = resetVerifier;
           await publishVerifier?.(verifier);
           calls.push([email, options.redirectTo]);
-          return resetRequest ? resetRequest() : { error: null };
+          return resetRequest ? resetRequest(signal) : { error: null };
         },
       }, () => verifier),
     },
@@ -2405,6 +2405,63 @@ test('a pending reset across tabs cannot replace a newer reset or clear its veri
     assert.equal(sharedItems.get('mintea.auth-signed-in-reset'), newerReset);
     assert.equal(sharedItems.get(`${newView.key}-code-verifier`), 'newer-verifier');
     assert.equal(oldView.calls.length, waitingFor === 'verifier' ? 0 : 1);
+  }
+});
+
+test('stalled reset mail stops waiting on timeout and leaves its issued link usable', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const view = authProvider('/forgot-password', null, null, {
+    resetRequest(signal) { started.resolve(signal); return reply.promise; },
+  });
+  view.render();
+  await tick();
+  const sending = assert.rejects(view.render().requestPasswordReset('reader@example.test'), /confirm the reset email.*check your inbox/i);
+  const signal = await started.promise;
+  const record = view.items.get('mintea.auth-signed-in-reset');
+  assert.ok(record);
+  assert.equal(signal.aborted, false);
+  t.mock.timers.tick(20_000);
+  await sending;
+  assert.equal(signal.aborted, true);
+  reply.resolve({ error: { message: 'Late failure' } });
+  await tick();
+  assert.equal(view.items.get('mintea.auth-signed-in-reset'), record);
+  assert.equal(view.items.get(`${view.key}-code-verifier`), 'recovery-verifier');
+  assert.deepEqual(view.revocations, []);
+});
+
+test('going back stops reset mail before a late verifier or reply can replace a new attempt', async () => {
+  for (const waitingFor of ['verifier', 'response']) {
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const sharedItems = new Map();
+    const old = authProvider('/forgot-password', null, null, {
+      sharedItems, resetVerifier: 'abandoned-verifier',
+      beforeResetVerifier: waitingFor === 'verifier' ? () => { started.resolve(); return release.promise; } : undefined,
+      resetRequest: waitingFor === 'response' ? (signal) => { started.resolve(signal); return release.promise; } : undefined,
+    });
+    const next = authProvider('/forgot-password', null, null, { sharedItems, resetVerifier: 'new-verifier' });
+    old.render();
+    next.render();
+    await tick();
+    const back = new AbortController();
+    const sending = assert.rejects(old.render().requestPasswordReset('previous@example.test', null, back.signal), /stopped waiting/i);
+    const transport = await started.promise;
+    back.abort();
+    await sending;
+    if (transport) assert.equal(transport.aborted, true);
+
+    await next.render().requestPasswordReset('next@example.test');
+    const record = sharedItems.get('mintea.auth-signed-in-reset');
+    assert.ok(record);
+    release.resolve({ error: { message: 'Late failure' } });
+    await tick();
+    assert.equal(sharedItems.get('mintea.auth-signed-in-reset'), record);
+    assert.equal(sharedItems.get(`${old.key}-code-verifier`), 'new-verifier');
+    assert.equal(old.calls.length, waitingFor === 'verifier' ? 0 : 1);
+    assert.deepEqual(old.revocations, []);
   }
 });
 

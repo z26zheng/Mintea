@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { Platform, Text, TextInput, View } from 'react-native';
+import { BackHandler, Platform, Text, TextInput, View } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { useAuth } from '../../lib/auth';
@@ -7,6 +7,7 @@ import { PendingVerification } from '../../components/auth/VerificationExit';
 import { FAMILY_SWITCH_RESUME, familySwitchDestination, normalizeSignInStatus, validateAuthEmail } from '../../lib/authFlow';
 import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
 import { SignedInAccountHelp } from '../../components/auth/SignedInAccountHelp';
+import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
 import { Field, Loading } from '../../components/ui';
 
@@ -32,7 +33,7 @@ function ResetRequest() {
   const status = normalizeSignInStatus(statusParam);
   const invite = reviewFamily || resume === 'family' ? resumedInvite : null;
   const input = useRef<TextInput>(null);
-  const submitting = useRef(false);
+  const request = useRef<AbortController>(null);
   const [email, setEmail] = useState(passwordResetDraft);
   const [touched, setTouched] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -51,7 +52,19 @@ function ResetRequest() {
     setPasswordResetDraft('');
   }, [passwordResetDraft, setPasswordResetDraft]));
 
-  function backToSignIn() {
+  const stopWaiting = useCallback(() => {
+    const pending = request.current;
+    if (!pending) return;
+    request.current = null;
+    pending.abort();
+    setBusy(false);
+  }, []);
+
+  useClearOnLeave(stopWaiting);
+
+  const backToSignIn = useCallback(() => {
+    stopWaiting();
+    dismissNativeAuthKeyboard();
     router.dismissTo(reviewFamily ? familySwitchDestination('/(auth)/sign-in') : {
       pathname: '/(auth)/sign-in',
       ...(invite || status ? { params: {
@@ -59,31 +72,44 @@ function ResetRequest() {
         ...(status ? { status } : {}),
       } } : {}),
     });
-  }
+  }, [invite, reviewFamily, router, status, stopWaiting]);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      backToSignIn();
+      return true;
+    });
+    return () => back.remove();
+  }, [backToSignIn]));
 
   async function submit() {
-    if (submitting.current || (sentTo && !cooldown.canResend())) return;
+    if (request.current || (sentTo && !cooldown.canResend())) return;
     setTouched(true);
     const address = sentTo ?? email.trim();
     if (validateAuthEmail(address)) {
       input.current?.focus();
       return;
     }
-    submitting.current = true;
+    const pending = new AbortController();
+    request.current = pending;
     setError(null);
     setNotice(null);
     setBusy(true);
     dismissNativeAuthKeyboard();
     try {
-      await requestPasswordReset(address, invite);
+      await requestPasswordReset(address, invite, pending.signal);
+      if (request.current !== pending) return;
       setSentTo(address);
       if (sentTo) setNotice('If a Mintea account uses this address, a new link is on its way.');
       cooldown.start();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not send a reset link. Try again.');
+      if (request.current === pending) setError(caught instanceof Error ? caught.message : 'Could not send a reset link. Try again.');
     } finally {
-      submitting.current = false;
-      setBusy(false);
+      if (request.current === pending) {
+        request.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -107,7 +133,7 @@ function ResetRequest() {
             disabled={busy}
             onPress={() => { setSentTo(null); setEmail(''); setTouched(false); setError(null); setNotice(null); cooldown.clear(); }}
           />
-          <AuthTextButton label="Back to sign in" onPress={backToSignIn} disabled={busy} />
+          <AuthTextButton label="Back to sign in" onPress={backToSignIn} />
         </View>
         <AuthResourceLinks disabled={busy} />
       </AuthFrame>
@@ -144,7 +170,7 @@ function ResetRequest() {
       {error ? <AuthNotice error>{error}</AuthNotice> : null}
       <AuthButton label="Send reset link" onPress={submit} loading={busy} />
       <View className="items-center">
-        <AuthTextButton label="Back to sign in" onPress={backToSignIn} disabled={busy} />
+        <AuthTextButton label="Back to sign in" onPress={backToSignIn} />
       </View>
       <AuthResourceLinks disabled={busy} />
     </AuthFrame>

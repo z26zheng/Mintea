@@ -235,7 +235,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     );
     return exports;
   }
-  if (path === 'app/(auth)/sign-in.tsx' || path === 'app/(auth)/reset-password.tsx') {
+  if (['app/(auth)/sign-in.tsx', 'app/(auth)/forgot-password.tsx', 'app/(auth)/reset-password.tsx'].includes(path)) {
     module['../../components/auth/useClearOnLeave'] = load('components/auth/useClearOnLeave.ts');
   }
   if (path.startsWith('app/(auth)/')) {
@@ -739,7 +739,7 @@ test('Android password help keeps its heading and form spacing with the soft key
   screen.render();
   assert.deepEqual(screen.headingLabels, ['Reset your password']);
   assert.ok(screen.classes.includes('w-full max-w-[410px] grow self-center justify-center py-8'));
-  assert.equal(screen.actions.get('Back to sign in').disabled, false);
+  assert.ok(!screen.actions.get('Back to sign in').disabled);
 });
 
 test('iOS clears a retained email and password when the sign-in route receives an account switch', () => {
@@ -1412,11 +1412,48 @@ test('a signed-out recovery retains email entry, invitation context, public guid
   form.render();
   await form.fields.get('Email address').onSubmitEditing();
   assert.match(form.render(), /Check your inbox/);
-  assert.deepEqual(calls, [invite, ['reader@example.test', invite]]);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].slice(0, 2), ['reader@example.test', invite]);
+  assert.ok(calls[1][2] instanceof AbortSignal);
   assertAuthResources(form);
   form.actions.get('Back to sign in').onPress();
   assert.deepEqual(form.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { resume: 'family' } }]]);
 });
+
+for (const platform of ['ios', 'android']) {
+  test(`${platform} can leave an unfinished reset-mail request without applying its late reply`, async () => {
+    const reply = Promise.withResolvers();
+    const invite = 'f'.repeat(64);
+    let signal;
+    const form = view('app/(auth)/forgot-password.tsx', {
+      platform, params: { resume: 'family', status: 'switch-account' },
+      auth: { resumedInvite: invite, passwordResetDraft: '', requestPasswordReset: (email, currentInvite, requestSignal) => {
+        assert.equal(email, 'reader@example.test');
+        assert.equal(currentInvite, invite);
+        signal = requestSignal;
+        return reply.promise;
+      } },
+    });
+    form.render();
+    form.focusCurrentRoute();
+    form.fields.get('Email address').onChangeText('reader@example.test');
+    form.render();
+    const sending = form.actions.get('Send reset link').onPress();
+    form.render();
+    assert.ok(!form.actions.get('Back to sign in').disabled);
+    assert.equal(signal.aborted, false);
+    if (platform === 'android') {
+      const [back] = form.listeners.get('hardwareBackPress');
+      assert.equal(back(), true);
+    } else form.actions.get('Back to sign in').onPress();
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(form.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { status: 'switch-account', resume: 'family' } }]]);
+    form.blurCurrentRoute();
+    reply.resolve();
+    await sending;
+    assert.doesNotMatch(form.render(), /Check your inbox/);
+  });
+}
 
 for (const [platform, label, status] of [
   ['web', 'Switch account', 'switch-account'],
@@ -1969,7 +2006,8 @@ test('an email-only phone can set a Mintea password for an existing web account 
     assert.deepEqual([...request.fields.keys()], ['Email address']);
     assert.equal(calls.some(([name]) => name === 'reset'), false);
     await request.actions.get('Send reset link').onPress();
-    assert.deepEqual(calls.at(-1), ['reset', 'web@example.test', invite]);
+    assert.deepEqual(calls.at(-1).slice(0, 3), ['reset', 'web@example.test', invite]);
+    assert.ok(calls.at(-1)[3] instanceof AbortSignal);
     assert.match(request.render(), /Check your inbox.*If a Mintea account uses.*on this device/);
     assertAuthResources(request);
   }
