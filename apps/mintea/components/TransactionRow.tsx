@@ -1,6 +1,6 @@
 import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { TransactionView } from '@mintea/core';
+import { formatFullDate, type TransactionView } from '@mintea/core';
 
 import { useTheme } from '../lib/theme';
 import { TransactionAmount } from './TransactionAmount';
@@ -63,44 +63,48 @@ export function TransactionRow({
           name,
           description,
           formatTransactionAmount(transaction.amount_cents, transaction.currency),
+          formatFullDate(transaction.date),
           transaction.transfer_pair_id ? 'Matched transfer' : category,
           accountLabel,
           transaction.tags.length ? `Tags · ${transaction.tags.map((tag) => tag.name).join(', ')}` : null,
           ...statuses,
         ].filter(Boolean).join(', ')}
-        className={`min-h-[62px] min-w-0 flex-1 flex-row items-center gap-2.5 px-3 py-2.5 hover:bg-ink-50/80 active:bg-ink-100 dark:hover:bg-ink-800/70 dark:active:bg-ink-800 sm:px-4 ${FOCUS}`}
+        className={`min-h-[62px] min-w-0 flex-1 flex-row items-center gap-x-2.5 gap-y-1 px-3 py-2.5 hover:bg-ink-50/80 active:bg-ink-100 dark:hover:bg-ink-800/70 dark:active:bg-ink-800 sm:px-4 ${FOCUS} ${ledgerColumns ? '' : 'flex-wrap'}`}
       >
-        {selectionMode ? (
-          <View className="h-9 w-9 shrink-0 items-center justify-center">
-            <View className={`h-5 w-5 items-center justify-center rounded-md border ${selected
-              ? 'border-mint-700 bg-mint-700'
-              : 'border-ink-400 bg-white dark:border-ink-600 dark:bg-ink-900'}`}>
-              {selected ? <Ionicons name="checkmark" color="#fff" size={14} /> : null}
+        {/* Reserve half the compact row for its label. A wider amount moves below it. */}
+        <View className={`flex-1 flex-row items-center gap-2.5 ${ledgerColumns ? 'min-w-0' : 'min-w-[50%]'}`}>
+          {selectionMode ? (
+            <View className="h-9 w-9 shrink-0 items-center justify-center">
+              <View className={`h-5 w-5 items-center justify-center rounded-md border ${selected
+                ? 'border-mint-700 bg-mint-700'
+                : 'border-ink-400 bg-white dark:border-ink-600 dark:bg-ink-900'}`}>
+                {selected ? <Ionicons name="checkmark" color="#fff" size={14} /> : null}
+              </View>
             </View>
-          </View>
-        ) : !compactLedger ? (
-          <ActivityGlyph name={name} category={category} compact />
-        ) : null}
+          ) : !compactLedger ? (
+            <ActivityGlyph name={name} category={category} compact />
+          ) : null}
 
-        <View className="min-w-0 flex-1">
-          <Text numberOfLines={2} className="text-sm font-semibold leading-5 text-ink-900 dark:text-ink-50 sm:text-base">
-            {name}
-          </Text>
-          {description ? (
-            <Text numberOfLines={1} className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400">
-              {description}
+          <View className="min-w-0 flex-1">
+            <Text numberOfLines={2} className="text-sm font-semibold leading-5 text-ink-900 dark:text-ink-50 sm:text-base">
+              {name}
             </Text>
-          ) : null}
-          {!ledgerColumns ? (
-            <Text className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]">
-              {accountLabel ? `${category} · ${accountLabel}` : category}
-            </Text>
-          ) : null}
-          {transaction.tags.length > 0 ? (
-            <View className="mt-1">
-              <TagList tags={transaction.tags} max={ledgerColumns ? 3 : 2} />
-            </View>
-          ) : null}
+            {description ? (
+              <Text numberOfLines={1} className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400">
+                {description}
+              </Text>
+            ) : null}
+            {!ledgerColumns ? (
+              <Text className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]">
+                {accountLabel ? `${category} · ${accountLabel}` : category}
+              </Text>
+            ) : null}
+            {transaction.tags.length > 0 ? (
+              <View className="mt-1">
+                <TagList tags={transaction.tags} max={ledgerColumns ? 3 : 2} />
+              </View>
+            ) : null}
+          </View>
         </View>
 
         {ledgerColumns ? (
@@ -115,12 +119,13 @@ export function TransactionRow({
         ) : null}
 
         <View style={ledgerColumns ? { width: ledgerColumnWidths.amount } : undefined}
-          className={`items-end ${ledgerColumns ? '' : compactLedger ? 'max-w-[42%] shrink-0' : 'max-w-[37%] shrink-0'}`}>
+          className={`min-w-0 items-end ${ledgerColumns ? '' : 'ml-auto max-w-full shrink-0'}`}>
           <TransactionAmount
             cents={transaction.amount_cents}
             currency={transaction.currency}
             size={compactLedger ? 'sm' : 'base'}
             accent={!transaction.transfer_pair_id}
+            alignRight
           />
           {statuses.length > 0 ? (
             <Text numberOfLines={2} className={`mt-0.5 text-right text-xs leading-4 ${reviewOriginal || transaction.needs_review

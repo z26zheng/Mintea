@@ -296,22 +296,31 @@ function assertAccountSetupRoute(route) {
   return route.params.activityReturn;
 }
 
-test('Activity distinguishes both transfer accounts on phone and desktop and omits stale account labels', () => {
-  const file = new URL('../apps/mintea/components/TransactionRow.tsx', import.meta.url);
-  const { outputText: rowCode } = ts.transpileModule(readFileSync(file, 'utf8'), {
-    fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
-  });
+function transactionComponents() {
   const modules = {
     'react-native': { Pressable: 'Pressable', View: 'View', Text: 'Text' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '@mintea/core': core,
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     './TransactionAmount': { TransactionAmount: 'Money' },
     './ActivityGlyph': { ActivityGlyph: 'ActivityGlyph' },
     './TagChip': { TagList: 'TagList' },
     './transactionPresentation': presentation,
   };
-  const exports = {};
-  new Function('require', 'exports', rowCode)((name) => modules[name] ?? require(name), exports);
+  function load(name) {
+    const file = new URL(`../apps/mintea/components/${name}.tsx`, import.meta.url);
+    const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+      fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+    });
+    const exports = {};
+    new Function('require', 'exports', outputText)((specifier) => modules[specifier] ?? require(specifier), exports);
+    return exports[name];
+  }
+  return { TransactionRow: load('TransactionRow'), TransactionAmount: load('TransactionAmount') };
+}
+
+test('Activity distinguishes both transfer accounts on phone and desktop and omits stale account labels', () => {
+  const { TransactionRow } = transactionComponents();
 
   const twinId = 'ca0c0f55-0347-44d8-a652-70060c0d8392';
   for (const [platform, width] of [['web', 1040], ['ios', 320]]) {
@@ -331,7 +340,7 @@ test('Activity distinguishes both transfer accounts on phone and desktop and omi
     for (const [index, row] of rows.entries()) {
       const item = list.renderItem({ item: row }).props.children;
       assert.equal(item.props.ledgerColumns, platform === 'web');
-      const display = exports.TransactionRow(item.props);
+      const display = TransactionRow(item.props);
       const accountLabel = `Willow Checking · Account ${index + 1}`;
       assert.ok(renderedText(display).includes(accountLabel));
       const accessible = [...elements(display)].find(({ type }) => type === 'Pressable').props.accessibilityLabel;
@@ -343,13 +352,68 @@ test('Activity distinguishes both transfer accounts on phone and desktop and omi
     screen.render();
     const pending = screen.list().props.renderItem({ item: rows[0] }).props.children;
     assert.equal(pending.props.accountLabel, undefined);
-    assert.doesNotMatch(renderedText(exports.TransactionRow(pending.props)), /Willow Checking|Stale account name/);
+    assert.doesNotMatch(renderedText(TransactionRow(pending.props)), /Willow Checking|Stale account name/);
     screen.accountCatalog.isFetching = false;
     screen.accountCatalog.data = [{ ...checking, deleted_at: day }, { ...checking, id: twinId }];
     screen.render();
     assert.equal(screen.list().props.renderItem({ item: rows[0] }).props.children.props.accountLabel, undefined);
     assert.equal(screen.list().props.renderItem({ item: rows[1] }).props.children.props.accountLabel, 'Willow Checking');
   }
+});
+
+test('Activity gives an exact amount room to wrap without shrinking or displacing the merchant', () => {
+  const { TransactionRow, TransactionAmount } = transactionComponents();
+  const purchase = { ...transaction, household_id: 'household', is_hidden: false,
+    description: 'Willow ceramics and pottery supplies', amount_cents: -Number.MAX_SAFE_INTEGER, currency: 'CAD' };
+  const exact = '-CA$90,071,992,547,409.91';
+  for (const [platform, width, fontScale] of [['web', 320, 1], ['ios', 390, 2], ['web', 1040, 1]]) {
+    const wide = width >= 800;
+    const screen = activityScreen({ platform, width, fontScale, wide });
+    screen.render();
+    screen.measure(width);
+    screen.render();
+    const item = screen.list().props.renderItem({ item: purchase }).props.children;
+    assert.equal(item.props.ledgerColumns, wide);
+    const row = TransactionRow(item.props).props.children[0];
+    const merchant = row.props.children[0];
+    const amount = row.props.children.at(-1);
+
+    assert.ok(renderedText(merchant).includes(purchase.description));
+    assert.ok(row.props.accessibilityLabel.includes(exact));
+    if (wide) {
+      assert.doesNotMatch(row.props.className, /\bflex-wrap\b/);
+      assert.equal(amount.props.style.width, presentation.ledgerColumnWidths.amount);
+    } else {
+      assert.match(row.props.className, /\bflex-wrap\b/);
+      assert.match(merchant.props.className, /min-w-\[50%\]/);
+      assert.match(amount.props.className, /\bmax-w-full\b/);
+    }
+    const money = TransactionAmount(amount.props.children[0].props);
+    assert.equal(renderedText(money), exact);
+    assert.equal(money.props.accessibilityLabel, exact);
+    assert.equal(money.props.numberOfLines, undefined);
+    assert.equal(money.props.adjustsFontSizeToFit, undefined);
+    assert.match(money.props.className, /\btext-right\b/);
+  }
+});
+
+test('Activity names identical charges by their own date when focusing the rows', () => {
+  const { TransactionRow } = transactionComponents();
+  const screen = activityScreen({ width: 320, wide: false });
+  const charge = { ...transaction, household_id: 'household', account_id: accountId, is_hidden: false,
+    description: 'Willow monthly dues', amount_cents: -2995 };
+  const charges = [charge, { ...charge, id: 'earlier-charge', date: '2026-11-21' }];
+  screen.page.data.pages[0].transactions = charges;
+  screen.render();
+  const list = screen.list().props;
+  const labels = list.sections.flatMap((section) => section.data).map((item) => {
+    const row = TransactionRow(list.renderItem({ item }).props.children.props);
+    return [...elements(row)].find(({ type }) => type === 'Pressable').props.accessibilityLabel;
+  });
+  assert.deepEqual(labels, [
+    'Willow monthly dues, -$29.95, December 21, 2026, Uncategorized, Checking',
+    'Willow monthly dues, -$29.95, November 21, 2026, Uncategorized, Checking',
+  ]);
 });
 
 test('Activity account filters and merchant search use the same qualified labels and keep filters keyed by ID', () => {
