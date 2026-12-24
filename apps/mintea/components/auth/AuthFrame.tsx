@@ -76,7 +76,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
               <View className="flex-row flex-wrap items-center justify-between gap-3">
                 <MinteaLockup compact />
                 {!isNative || nativeHome ? (
-                  <Link href="/" dismissTo={isNative} asChild>
+                  <Link href="/" dismissTo asChild>
                     <Pressable
                       {...(isNative && nativeHome?.onPress ? { onPress: nativeHome.onPress } : {})}
                       accessibilityRole="link"

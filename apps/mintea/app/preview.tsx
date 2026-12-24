@@ -308,7 +308,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
       <View className="border-b border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900">
         <View className="w-full max-w-[1232px] flex-row flex-wrap items-center justify-between gap-2 self-center px-4 py-3 sm:px-8">
           {isSupabaseConfigured ? (
-            <Link href="/" replace asChild>
+            <Link href="/" dismissTo asChild>
               <Pressable accessibilityRole="link" onPress={discardOnExitLink}
                 className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-xl px-2 ${focus}`}>
                 <Ionicons name="arrow-back" size={18} color={colors.text} accessible={false} aria-hidden />

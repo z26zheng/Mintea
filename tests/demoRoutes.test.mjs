@@ -2058,9 +2058,10 @@ test('landing what-if results expose the same cents and goal dates that the samp
 
 let previewKey = 0;
 
-function webPreview(section, width = 320, { configured = true, signedIn = false, auth = {}, fontScale = 1, limit } = {}) {
+function webPreview(section, width = 320, { configured = true, signedIn = false, auth = {}, fontScale = 1, limit, fromLanding = false } = {}) {
   const params = section ? { section, ...(limit ? { limit } : {}) } : {};
   const entries = [{ name: 'preview', key: `preview-${++previewKey}`, params, slots: [], controls: new Map() }];
+  if (fromLanding) entries.unshift({ name: 'index', key: 'landing', params: {}, slots: [], controls: new Map() });
   const actions = new Map();
   const links = new Map();
   const fields = new Map();
@@ -2068,7 +2069,7 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
   const focused = [];
   const frames = [];
   const document = { activeElement: null, visibilityState: 'visible', querySelectorAll: () => [] };
-  let index = 0;
+  let index = entries.length - 1;
   let lastPanel;
   let onFocus;
   let keyboard;
@@ -2097,8 +2098,10 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
     back: () => move(index - 1),
     dismissTo(href) {
       assert.equal(href, '/');
+      const landing = entries.slice(0, index + 1).findLastIndex(({ name }) => name === 'index');
+      if (landing >= 0) move(landing);
       // With no previous welcome route, Expo replaces only the top entry.
-      entries[index] = { name: 'index', key: 'index', params: {}, slots: [], controls: new Map() };
+      else entries[index] = { name: 'index', key: 'index', params: {}, slots: [], controls: new Map() };
     },
     setParams,
   };
@@ -2179,11 +2182,11 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
     react, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty }, 'react-native-safe-area-context': { SafeAreaView: pass },
     'react-native': native,
     'expo-router': {
-      Link: ({ href, children, onPress }) => {
+      Link: ({ href, children, onPress, dismissTo, replace }) => {
         const path = typeof href === 'string' ? href : `${href.pathname}?${new URLSearchParams(href.params)}`;
         // A Link-level onPress overrides the handler injected into RN Web Pressable.
         assert.equal(onPress, undefined);
-        links.set(path, children.props.onPress);
+        links.set(path, { onPress: children.props.onPress, dismissTo, replace });
         return createElement('a', { href: path }, children);
       },
       useFocusEffect: (effect) => onFocus.push(effect),
@@ -2214,7 +2217,14 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
     params: () => current().params,
     back: () => move(index - 1), forward: () => move(index + 1),
     pressLink(href, options = {}) {
-      links.get(href)({ button: 0, currentTarget: { target: '' }, ...options });
+      links.get(href).onPress({ button: 0, currentTarget: { target: '' }, ...options });
+    },
+    followExit() {
+      const exit = links.get('/');
+      assert.equal(exit.dismissTo, true);
+      assert.equal(exit.replace, undefined);
+      exit.onPress({ button: 0, currentTarget: { target: '' } });
+      router.dismissTo('/');
     },
     press(label, input = 'keyboard') {
       const target = control(label);
@@ -2517,6 +2527,20 @@ test('configured web demos visibly offer Exit demo to return home on small and w
       assert.equal(screen.actions.get('Exit demo').accessibilityRole, 'link');
     }
   }
+});
+
+test('Exit demo returns to the landing entry and Back does not reopen a prior sample panel', () => {
+  const screen = webPreview('overview', 320, { fromLanding: true });
+  screen.render();
+  screen.press('Check bills');
+  screen.render();
+  screen.press('Paid, Radio Wave');
+  assert.match(screen.render(), /\$1,920\.99/);
+
+  screen.followExit();
+  assert.equal(screen.routeName(), 'index');
+  screen.back();
+  assert.equal(screen.routeName(), 'index');
 });
 
 test('the web demo stays interactive and offers Exit while a saved sign-in is restoring', () => {

@@ -592,7 +592,7 @@ test('invitation, failed-auth and web forms retain their existing navigation', (
     assert.equal(screen.actions.has('Explore a sample household'), false);
     assertAuthResources(screen);
     if (options.platform === 'web') {
-      assert.deepEqual(screen.links.find(({ href }) => href === '/'), { href: '/', dismissTo: false, asChild: true });
+      assert.deepEqual(screen.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
     } else {
       assert.equal(screen.actions.has('Home'), false);
     }
@@ -610,6 +610,19 @@ test('native sign-in and signup offer an accessible link back to welcome', () =>
       assert.equal(home.accessibilityState.disabled, false);
     }
   }
+});
+
+test('web signup Home dismisses the account form even after showing the email confirmation', async () => {
+  const screen = view('app/(auth)/sign-in.tsx', {
+    platform: 'web', params: { mode: 'sign-up' }, auth: { signUp: async () => ({ status: 'confirmation-required' }) },
+  });
+  screen.render();
+  screen.fields.get('Email address').onChangeText('new@example.test');
+  screen.fields.get('Create password').onChangeText('fixture-password');
+  screen.render();
+  await screen.actions.get('Create account').onPress();
+  assert.match(screen.render(), /Check your inbox.*new@example\.test/);
+  assert.deepEqual(screen.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
 });
 
 test('native Home returns to welcome after sign-in opened for a protected link', () => {
