@@ -1,19 +1,19 @@
 # Automated savings transfers
 
-A private, synced goal can schedule transfers from the owner's verified USD
-checking account into the verified USD savings account linked to that goal.
-Open **Plan → Savings** or search for **Test savings transfers**.
-Mintea shows setup in **Test savings transfers** after the workspace,
-both accounts and a worker are enrolled. The local simulator and Dwolla Sandbox
-adapters use synthetic test accounts. A production household or an ordinary
-Plaid connection cannot enable transfers. Goals without eligible accounts or
-transfer activity hide setup. An enrolled goal can still prompt the owner to
-link an eligible savings account.
-
-For ordinary savings, search for **Plan recurring savings**. Manage actual
-transfers at your bank, record contributions to a manually tracked goal, or
-review posted transfer receipts for a linked goal.
+Use **Plan recurring savings** in Search for everyday savings. Set up,
+change or stop real transfers in your bank's app or website. On a manually
+tracked goal, set contribution due dates and record money you've already
+set aside. On a linked goal, use **Transfer receipts** to review eligible
+posted transfers. The linked balance already reflects those deposits.
 [Recurring contribution plans](roadmap/P5-goals.md#recurring-contribution-plans)
+
+Open **Plan → Savings** or search for **Test savings transfers**. Setting up
+a test transfer schedule requires an enrolled test workspace, a healthy
+worker and two verified USD accounts. The schedule runs from the owner’s
+enrolled checking account to the enrolled savings account linked to their
+private, synced goal. An enrolled owner may be prompted to link an eligible
+savings account. The local simulator and Dwolla Sandbox use synthetic
+accounts. No real funds move.
 
 ## What the owner reviews
 

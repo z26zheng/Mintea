@@ -1,19 +1,22 @@
 # Credit center
 
-Open **Credit center** from the sidebar, **More** on a phone, **Accounts**,
-or Search. Try “credit score” or “credit bureau”. Your score history and review dates are private to your Mintea identity, including in a shared household. You can use the journal and official links without linking a bank or enrolling with a provider.
+## Get a free U.S. credit report
 
-## Everyday use
+Open Help and look for **Where can I get a free U.S. credit report?** You can open that article while signed out. In workspace Search, choose **Get a free credit report**. You can request a report from Equifax, Experian and TransUnion each week. Enter identity details and request your report directly on the official site. Credit scores are separate. [AnnualCreditReport.com](https://www.annualcreditreport.com/)
+
+## Private score history and review dates
+
+Sign in and open **Credit center** from the sidebar, **More** on a phone, **Accounts**, or Search. Try “credit score” or “credit bureau”. Your manual scores and review dates are private to your Mintea identity, including in a shared household. The journal and official links work without a linked bank or provider enrollment.
 
 - Enter the date, bureau, scoring model and whole score shown by your source. Mintea accepts 300–850, groups scores by bureau and model, and compares consecutive entries within one group. Edit a prior entry to correct it. Changing the date, bureau or model can move a point to another history.
 - Download your manual scores and review dates from Credit center as `mintea-credit-history.json`. Mintea checks for edits since you opened the page before saving the file. Keep that file private. Account and transaction exports are separate.
-- Use [AnnualCreditReport.com](https://www.annualcreditreport.com/) for free U.S. credit reports. Scores are separate. Open Equifax, Experian or TransUnion in Mintea for official dispute, freeze and fraud alert instructions. Enter identifying details only on the official site. **I reviewed it today** records a date you can clear.
+- Open Equifax, Experian or TransUnion in Credit center for official dispute, freeze and fraud alert instructions. After reviewing a report, choose **I reviewed it today** to record a date you can clear.
 
 The [journal rules](../packages/core/src/domain/creditJournal.ts) and [database checks](../supabase/migrations/20261222120000_private_credit_journal.sql) allow up to 600 manual entries. Each bureau, model and date can have one score. On a conflicting edit, refresh before deciding which entry to keep. The current features do not provide live monitoring, automatic updates or lending decisions.
 
 ## Test reports
 
-The test module starts disabled. It supports the local simulator and [Spinwheel Sandbox](https://docs.spinwheel.io/reference/api-environments). Both require a time-limited tester entry, an active Sandbox household, a current second-factor session and a verified authenticator. The simulator works only against a local development server. The Edge adapter accepts only the Sandbox provider origin.
+An approved tester can open the fictional report flow from Credit center. It starts disabled. The local simulator and Spinwheel Sandbox both require a time-limited tester entry, an active Sandbox household, a current second-factor session and a verified authenticator. The simulator works only against a local development server. The Edge adapter accepts only the Sandbox provider origin. [Spinwheel Sandbox](https://docs.spinwheel.io/reference/api-environments)
 
 | Step | Expected behavior |
 | --- | --- |
@@ -55,7 +58,7 @@ deno run --no-lock --node-modules-dir=none \
 - The command reports aggregate counts. One pass checks up to 20 eligible connections and honors retry delays. Arrange regular cleanup and monitor outstanding work before enabling any provider tests. A missed run delays deletion. No recurring infrastructure is created by the command.
 - Exit 1 means the pass could not be verified. Exit 2 means a case needs provider evidence. Decide from `open`, `retryScheduled` and `awaitingProviderEvidence` whether more work remains. A successful HTTP response alone does not clear the backlog.
 - An authorized operator can inspect `credit_report_cleanup_review()` privately. A lost creation response or an isolated 404 cannot prove a connection never existed. Obtain affirmative provider evidence that creation cannot complete later before using `confirm_credit_report_provider_absence` with the matching owner, consent and unique evidence reference. Keep original evidence in an approved private system. Never manually clear a deletion hold.
-- Each pass [prunes resolved consent metadata](../supabase/migrations/20261222120200_credit_report_recovery.sql) older than 30 days after removal and minimizes expired, unresolved records older than 30 days from authorization. It retains the minimum information needed to finish outstanding cleanup. The service processes up to 200 records of each type per pass. Manual scores and review dates follow the user's edits and account deletion.
+- Resolved consent metadata becomes eligible for deletion in a cleanup run once removal is more than 30 days old. Expired, unresolved records become eligible for minimization once the authorization is more than 30 days old. Cleanup retains the information needed to resolve outstanding work and processes up to 200 records of each type per pass. Manual scores and review dates follow the user's edits and account deletion. [Retention rules](../supabase/migrations/20261222120200_credit_report_recovery.sql)
 
 ## Verification and launch gates
 

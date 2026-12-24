@@ -1,16 +1,28 @@
 # Assisted bill cancellation and negotiation
 
-Open **Cancellation options** from a tracked subscription to find the right
-biller, get official instructions, and record an effective date after the
-biller confirms it. In **Compare prices**, choose **Prepare to negotiate**
-for official billing links, a script and a price target when enough terms
-are available. Both paths offer a private request template you can select,
-copy or save as text. It omits account details and includes a checklist for
-saving the biller’s evidence privately. [Compare prices](roadmap/P4-recurring-bills.md#compare-prices-and-savings)
+Choose **Open cancellation guide** in Bills → Subscriptions or **Open
+negotiation guide** in Bills → Manage. Both buttons also appear if bill
+schedules are unavailable. You can open the guides in Help while signed
+out under **Can Mintea cancel a subscription for me?** and **How do I ask
+for a lower bill?**
 
-Choose **Check concierge availability** to see whether the optional free
-concierge covers your biller. Requests need a separate authorization and
-appear under **Bill requests**.
+Use the searchable provider directory and copy or save a request template
+without tracking a bill. The templates leave account details for you to
+provide directly to the biller and include a checklist for saving written
+confirmation or quotes privately. Use the provider or app store on your
+receipt and confirm changes directly with them.
+
+For an eligible tracked subscription, open **Cancellation options** and
+record the effective date after the biller confirms it. For a tracked bill,
+open **Compare prices → Prepare to negotiate** for official billing links,
+a script and a price target when enough terms are available. These tracked
+flows also offer request templates. [Compare prices](roadmap/P4-recurring-bills.md#compare-prices-and-savings)
+
+Use **Check concierge availability** from the tracked bill’s cancellation
+or negotiation flow to check coverage. The optional free concierge starts
+disabled. Intake requires a verified, enabled provider and an on-duty
+concierge. Each request requires separate authorization and appears under
+**Bill requests**.
 
 The concierge works through the provider’s verified billing channel. In a provider-supported process, a concierge can initiate a handoff for the owner to verify and finish directly. If the provider requires the customer to begin, the concierge supplies the verified next steps. For negotiation, the concierge asks for a nonbinding quote in the schedule’s currency and reports the full terms. The owner decides and confirms any change directly with the provider.
 
@@ -24,7 +36,7 @@ ends permission and leaves the recurring bill as scheduled.
 
 ## Self-service provider directory
 
-Cancellation options, negotiation preparation, and the concierge fallback link to a searchable directory for common US billers. Start with the company or store on the receipt. Guide selection uses the biller you choose and is independent of concierge coverage. When a provider is missing, use the billing channel on the receipt.
+Public Help, cancellation options, negotiation preparation, and the concierge fallback offer a searchable directory for common U.S. billers. Guide selection uses the biller you choose and is independent of concierge coverage. When a provider is missing, use the billing channel on the receipt.
 
 The [guide catalog](../packages/core/src/domain/billProviderGuides.ts) covers direct streaming subscriptions, app stores, internet and TV, wireless, and other subscriptions including software, gaming and memberships. Each entry links to the biller’s own public instructions or billing help. Sources were checked on December 22, 2026 via unauthenticated HTTPS document requests and visible article titles. When updating entries, verify the canonical destination and its guidance. Keep customer details, query parameters, sign-in destinations, direct action endpoints, and provider messaging links out of the catalog.
 

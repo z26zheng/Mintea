@@ -161,13 +161,16 @@ changes cannot be reconstructed from the current amount alone.
 
 ### Record a cancellation
 
+Choose **Open cancellation guide** under Bills → Subscriptions for the
+provider directory and a private request template. You can also open it
+in Help while signed out. Use the biller or app store on your receipt and
+ask for written confirmation of when access ends and any final charge.
+
 Expand an eligible tracked subscription in Upcoming, Calendar or Manage and
 open **Cancellation options**. Subscription Review offers the same flow.
-Start with the biller on the receipt. Use its official guide, open
-Subscriptions in the app store that billed you, or copy the private
-**Cancellation request template**. Ask when access ends, what the final
-charge will be, and for the effective date in writing. After the biller
-confirms, choose **I have confirmation** to record that date in Mintea.
+You can use the official guide or copy the private **Cancellation request
+template** from there as well. After the biller confirms, choose **I have
+confirmation** to record the effective date in Mintea.
 The remaining dates before it can still appear
 in the total, be moved within that period, or prompt a price or renewal review.
 Bills, new reminder exports, and forecasts stop projecting charges from the
@@ -243,6 +246,11 @@ You can reject a match or mark payment yourself.
 
 ## Compare prices and savings
 
+Choose **Open negotiation guide** under Bills → Manage for the provider's
+official billing channel and a private lower-price request template. The
+guide is also in Help while signed out. Ask the biller for a written quote
+and confirm any change directly with them.
+
 **Compare prices** models a tracked recurring bill against terms you
 enter. Check **Next charge on current plan** and **First charge under offer**
 separately. Both fields start with the tracked next date when available.
@@ -288,9 +296,11 @@ accounts unchanged.
 
 ## Advisory concierge
 
-The branch implements private requests, a staff desk and owner withdrawal.
-Intake and desk work start disabled. A maintainer must verify each provider’s
-authorized billing channel and handoff, provision staff with MFA, and test
+Intake and desk work start disabled. **Check concierge availability** checks
+coverage for an eligible tracked bill. Intake requires an enabled, verified
+provider and staff on duty with verified MFA. The owner authorizes each
+private request and can withdraw it from **Bill requests**. A maintainer
+verifies each provider’s authorized billing channel and handoff and tests
 scope changes before opening intake. The owner confirms cancellations or
 accepts quotes with the provider and reviews any schedule change separately.
 [Assisted bills](../ASSISTED_BILLS.md)
