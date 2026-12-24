@@ -6,16 +6,25 @@ Updated December 24, 2026
 
 The existing **Settings → Session** controls are easy to miss below the
 organization tools. The focused update puts **Profile** on Dashboard even
-while accounts are loading or unavailable. It opens Settings at the current
-email with **Switch account** and **Sign out** together. Each action asks for
+while accounts are loading or unavailable. Every main screen also has a
+**Profile** tab on phones and short windows, or **Profile & settings** in
+the sidebar. Both routes open Settings at the current email with
+**Switch account** and **Sign out** together. Each action asks for
 confirmation. Banks remain connected and other devices stay signed in.
 
 For the release check, open two browser tabs with one fictional account.
-Scroll Settings down, return to Dashboard and open Profile. Check the email,
+Scroll Settings down. Return through the Profile tab from Activity and
+then through Dashboard’s Profile button. In a short window, verify that
+the bottom bar and both actions are in reach. Check the email,
 cancel once and switch to a second account. Check both tabs, Back and reload.
 Repeat with browser messaging unavailable and with a failed storage removal.
 The earlier account’s balances, forms and transactions must stay out of the
-new session. After a failed local sign-out, keep the old workspace covered.
+new session. Delay a save or Family invitation response until the new reader
+has opened a different screen. The reply must leave that screen in place.
+On an email-only native build, someone who used Google on the web can choose
+**Set a Mintea password** and use the original email for recovery.
+
+After a failed local sign-out, keep the old workspace covered.
 Choose **Retry account switch** or **Try signing out again**. The saved
 credential cannot reopen the old workspace from this screen. Wait for
 sign-in before handing over the device. With site storage available,

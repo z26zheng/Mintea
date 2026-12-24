@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter, type Href } from "expo-router";
+import type { BottomTabNavigationProp } from "expo-router/js-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -104,6 +105,12 @@ export default function Settings() {
   const { section } = useLocalSearchParams<{ section?: string }>();
   const scroll = useRef<ScrollView>(null);
   const viewport = useRef(0);
+  const navigation = useNavigation<BottomTabNavigationProp<{ settings: { section?: string } | undefined }>>();
+  // Explicit tab presses return to Profile. Closing a Settings subpage with
+  // Back still preserves the scroll position in the rest of Settings.
+  useEffect(() => navigation.addListener("tabPress", () => {
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }), [navigation]);
   useFocusEffect(useCallback(() => {
     // A previously visited tab may still be scrolled down to a connected bank.
     if (section === "profile") scroll.current?.scrollTo({ y: 0, animated: false });

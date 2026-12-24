@@ -55,6 +55,7 @@ function hooks() {
 }
 
 function settingsScreen(user = 'reader') {
+  let tabPress;
   const client = { user };
   const session = { user: { id: user, email: `${user}@example.test` } };
   const signOutCalls = [];
@@ -80,8 +81,14 @@ function settingsScreen(user = 'reader') {
   };
   const native = { View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView' };
   const { default: Settings } = loadSettings({
-    react: settingsHooks, 'react/jsx-runtime': { jsx, jsxs }, 'react-native': native,
-    'expo-router': { useFocusEffect() {}, useLocalSearchParams: () => ({ section: 'profile' }), useRouter: () => ({}) },
+    react: { ...settingsHooks, useEffect: (run) => run() }, 'react/jsx-runtime': { jsx, jsxs }, 'react-native': native,
+    'expo-router': { useFocusEffect() {}, useNavigation: () => ({
+      addListener(name, listener) {
+        assert.equal(name, 'tabPress');
+        tabPress = listener;
+        return () => { tabPress = null; };
+      },
+    }), useLocalSearchParams: () => ({ section: 'profile' }), useRouter: () => ({}) },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '@tanstack/react-query': {
       useQuery: (options) => ({ data: options }),
@@ -116,6 +123,13 @@ function settingsScreen(user = 'reader') {
     type === 'Pressable' && props.children?.props?.children === label);
   return {
     client, writes, write, refetch, signOutCalls, queryClient,
+    selectProfileTab() {
+      const [{ props }] = settingsHooks.render(Settings);
+      const scrolls = [];
+      props.ref.current = { scrollTo: (target) => scrolls.push(target) };
+      tabPress();
+      return scrolls;
+    },
     get refetches() { return refetches; },
     get mutation() { return mutation; },
     control(label) { return findLabel(settingsHooks.render(Settings), label).props; },
@@ -218,3 +232,41 @@ test('account deletion, bank disconnection and password saving explain why exits
   assert.deepEqual(deleting.signOutCalls, ['signed-out']);
   assertExitsAvailable(disconnecting);
 });
+
+test('selecting the Profile tab reveals the current identity after scrolling to a bank', () => {
+  const screen = settingsScreen();
+  assert.deepEqual(screen.selectProfileTab(), [{ y: 0, animated: false }]);
+  assertExitsAvailable(screen);
+  assert.deepEqual(screen.signOutCalls, []);
+});
+
+const loadTabs = loadScreen('../apps/mintea/app/(tabs)/_layout.tsx');
+
+for (const [width, height, position] of [[320, 568, 'bottom'], [980, 344, 'bottom'], [1024, 768, 'left']]) {
+  test(`all primary tabs expose Profile and both exits at ${width} × ${height}`, () => {
+    const { default: Layout } = loadTabs({
+      'react/jsx-runtime': { jsx, jsxs },
+      'react-native': { StyleSheet: {}, View: 'View', Text: 'Text', useWindowDimensions: () => ({ width, height, fontScale: 1 }) },
+      'expo-router': { Tabs: Object.assign(() => {}, { Screen: 'Screen' }) },
+      '@expo/vector-icons': { Ionicons: 'Icon' },
+      'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+      '@tanstack/react-query': { useQuery: () => ({}) },
+      '@mintea/core': { notificationsQuery: () => ({}), countUnreadNotifications: () => 0 },
+      '../../lib/auth': { useAuth: () => ({ session: {} }), useClient: () => ({}) },
+      '../../lib/theme': { useTheme: () => ({ colors: {} }), palette: { mint: {}, ink: {} } },
+      '../../lib/breakpoints': { useBreakpoint: () => ({ isCompact: width < 768, width }) },
+      '../../lib/useAdoptDeviceTimezone': { useAdoptDeviceTimezone() {} },
+      '../../components/BrandMark': { MinteaLockup: 'Mark' },
+    });
+    const { screenOptions, children } = Layout().props;
+    assert.equal(screenOptions.tabBarPosition, position);
+    const { options } = children.find(({ props }) => props.name === 'settings').props;
+    assert.match(options.tabBarAccessibilityLabel, /profile.*settings.*switch account.*sign out/i);
+    if (position === 'bottom') assert.equal(options.tabBarLabel, 'Profile');
+    else {
+      const label = options.tabBarLabel({ color: 'black' });
+      assert.deepEqual(label.props.children.map(({ props }) => props.children),
+        ['Profile & settings', 'Switch account or sign out']);
+    }
+  });
+}
