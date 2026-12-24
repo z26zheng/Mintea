@@ -87,6 +87,11 @@ export type ForecastEvent = {
 };
 
 export type EnteredPaycheck = { date: string; amountCents: number };
+export type PaycheckEstimate = Pick<ForecastEvent, 'id' | 'date' | 'name' | 'amountCents'>;
+export type ForecastPaycheckChange = { id: string } & (
+  | { deposit: EnteredPaycheck; estimate?: PaycheckEstimate }
+  | { deposit: null; estimate: PaycheckEstimate }
+);
 export type ForecastCushion = { date: string; amountCents: number };
 export type EnteredPaycheckScope = {
   today: string;
@@ -276,6 +281,51 @@ export function forecastPaychecksWithEntry(inferred: readonly ForecastEvent[], e
     return inferred.filter(({ date }) => date >= scope.today && date <= scope.end);
   }
   return [{ ...entered, id: 'entered-paycheck', kind: 'paycheck', paycheckSource: 'entered', name: 'Paycheck' }];
+}
+
+export function forecastPaycheckChangeIssue(change: ForecastPaycheckChange, changes: readonly ForecastPaycheckChange[],
+  inferred: readonly ForecastEvent[], scope: EnteredPaycheckScope) {
+  const { deposit, estimate } = change;
+  if (estimate && !inferred.some(({ id, date, amountCents }) =>
+    id === estimate.id && date === estimate.date && amountCents === estimate.amountCents)) return 'stale';
+  const others = changes.filter(({ id }) => id !== change.id);
+  if (estimate && others.some((other) => other.estimate?.id === estimate.id)) return 'estimate';
+  if (!deposit) return null;
+  const issue = enteredPaycheckIssue(deposit, scope);
+  if (issue) return issue;
+  const similar = ({ date, amountCents }: EnteredPaycheck) =>
+    Math.abs(forecastDaysBetween(date, deposit.date)) <= 2 &&
+    Math.abs(amountCents - deposit.amountCents) <= Math.max(1, Math.round(amountCents * 0.1));
+  if (inferred.some((event) => event.id !== estimate?.id && similar(event))) return 'estimate';
+  if (others.some((other) => other.deposit && other.deposit.date > scope.today && similar(other.deposit))) return 'entered';
+  return null;
+}
+
+/** Apply reviewed assumptions against the full supported horizon before clipping to the selected range. */
+export function reviewForecastPaychecks(inferred: readonly ForecastEvent[], changes: readonly ForecastPaycheckChange[],
+  scope: EnteredPaycheckScope, end: string) {
+  const removed = new Set<string>();
+  const entered: ForecastEvent[] = [];
+  const issues = new Map<string, NonNullable<ReturnType<typeof forecastPaycheckChangeIssue>>>();
+  for (const change of changes) {
+    const { deposit, estimate } = change;
+    // If an earlier replacement date has arrived or its deposit already posted,
+    // keep the original occurrence omitted while it still matches the reviewed one.
+    const adjusted = estimate && deposit && (deposit.date <= scope.today || enteredPaycheckIssue(deposit, scope) === 'posted')
+      ? { ...change, deposit: null, estimate } : change;
+    const issue = forecastPaycheckChangeIssue(adjusted, changes, inferred, scope);
+    if (issue) {
+      issues.set(change.id, issue);
+      continue;
+    }
+    if (estimate) removed.add(estimate.id);
+    if (adjusted.deposit) entered.push({
+      ...adjusted.deposit, id: `entered-paycheck:${change.id}`, name: 'Paycheck', kind: 'paycheck', paycheckSource: 'entered',
+    });
+  }
+  const events = [...inferred.filter(({ id }) => !removed.has(id)), ...entered]
+    .filter(({ date }) => date >= scope.today && date <= end);
+  return { events, issues, omitted: removed };
 }
 
 export function reviewMissedPaychecks(history: CashActivity[], today: string, visibleAccountIds: ReadonlySet<string>) {

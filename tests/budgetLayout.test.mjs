@@ -2296,12 +2296,12 @@ test('portfolio results update payoff savings when the budget changes and keep t
   assert.doesNotMatch(stalled, /Compared with minimums/);
 });
 
-test('entered paycheck edits validate native cents and a future date, then change or remove the forecast assumption', async () => {
+test('forecast paycheck editor applies and removes multiple assumptions without publishing a draft', async () => {
   const forecastUrl = new URL('../packages/core/src/domain/cashForecast.ts', import.meta.url).href;
   const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
     return nextResolve(context.parentURL === forecastUrl && specifier === './planning' ? './planning.ts' : specifier, context);
   } });
-  const { enteredPaycheckIssue, shiftForecastDate } = await import(forecastUrl).finally(() => hooks.deregister());
+  const { forecastPaycheckChangeIssue, reviewForecastPaychecks, shiftForecastDate } = await import(forecastUrl).finally(() => hooks.deregister());
   let view;
   const requested = [];
   const field = (props) => { view.fields.set(props.label, props); return props.error ?? null; };
@@ -2310,43 +2310,87 @@ test('entered paycheck edits validate native cents and a future date, then chang
     '../../lib/formKeyboard': frenchKeyboard, '../ui': {},
   }[name] ?? require(name)));
   view = budgetView('ForecastPaycheckEntry', {
-    '@mintea/core': { enteredPaycheckIssue, shiftForecastDate, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney },
+    '@mintea/core': { forecastPaycheckChangeIssue, shiftForecastDate, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: () => undefined, request: (key) => requested.push(key) }), inlineEscape: () => ({}) },
     '../DateInput': { DateInput: field }, './fields': { MoneyField: field, readPlanMoney },
   }, 'ForecastPaycheckEntry', planningComponents);
-  let value = null;
-  const changes = [];
-  const scope = { today: '2026-12-21', end: '2027-01-19', currency: 'CAD', accountIds: new Set(['checking']), activity: [] };
-  const render = (props) => view.render({ scope, value, canEdit: true, showValue: true, accountName: 'Checking',
-    onChange: (entry) => { changes.push(entry); value = entry; }, ...props });
+  let changes = [];
+  const scope = { today: '2026-12-21', end: '2027-03-20', currency: 'CAD', accountIds: new Set(['checking']), activity: [] };
+  const estimate = { id: 'estimated', date: '2027-01-05', kind: 'paycheck', name: 'Payroll', amountCents: 140000 };
+  const inferred = [estimate];
+  const render = (props) => view.render({ scope, scopeId: 'checking', changes, inferred, through: '2027-01-19',
+    review: reviewForecastPaychecks(inferred, changes, scope, '2027-01-19'),
+    canEdit: true, accountName: 'Checking', onChange: (entry) => {
+      const rest = changes.filter(({ id }) => id !== entry.id);
+      changes = entry.remove ? rest : [...rest, entry];
+      return true;
+    }, ...props });
+  const add = () => { render(); view.buttons.get('Add expected paycheck').onPress(); render(); };
+  const amount = (value) => view.fields.get('Paycheck amount (CAD)').onChange(value);
+  const date = (value) => view.fields.get('Expected deposit date').onChange(value);
+  const apply = () => { render(); view.buttons.get('Use in forecast').onPress(); };
   render({ canEdit: false });
-  assert.equal(view.buttons.has('Enter expected paycheck'), false);
-  render();
-  view.buttons.get('Enter expected paycheck').onPress();
-  assert.match(render(), /Checking.*clears on the deposit date/);
-  view.fields.get('Paycheck amount (CAD)').onChange('1234,56');
-  view.fields.get('Expected deposit date').onChange(scope.today);
-  render();
-  view.buttons.get('Use in forecast').onPress();
+  assert.equal(view.buttons.has('Add expected paycheck'), false);
+
+  add();
+  assert.match(render(), /Checking.*this session/);
+  amount('1234,56');
+  date(scope.today);
+  apply();
   assert.deepEqual(changes, []);
   assert.match(render(), /Choose a date from December 22, 2026/);
-  view.fields.get('Expected deposit date').onChange('2026-12-23');
-  render();
+  date('2026-12-23');
+  apply();
+  assert.deepEqual(changes.map(({ deposit }) => deposit), [{ date: '2026-12-23', amountCents: 123456 }]);
+
+  add();
+  amount('1200,01');
+  date('2026-12-29');
+  render({ scopeId: 'changed' });
   view.buttons.get('Use in forecast').onPress();
-  assert.deepEqual(changes, [{ date: '2026-12-23', amountCents: 123456 }]);
+  assert.equal(changes.length, 1);
+  assert.match(render({ scopeId: 'changed' }), /cash accounts changed/);
+  view.buttons.get('Cancel draft').onPress();
+  assert.equal(changes.length, 1);
+  add();
+  amount('1200,01');
+  date('2026-12-29');
+  apply();
+  assert.equal(changes.length, 2);
 
   render();
-  view.buttons.get('Edit paycheck').onPress();
+  view.buttons.get(`Edit ${formatMoney(123456, { currency: 'CAD' })} paycheck for December 23, 2026`).onPress();
   render();
   assert.equal(view.fields.get('Paycheck amount (CAD)').value, '1234.56');
-  view.fields.get('Paycheck amount (CAD)').onChange('1200,01');
+  amount('1300,01');
+  apply();
+  assert.equal(changes.find(({ deposit }) => deposit.date === '2026-12-23').deposit.amountCents, 130001);
   render();
-  view.buttons.get('Use in forecast').onPress();
-  assert.deepEqual(value, { date: '2026-12-23', amountCents: 120001 });
+  view.buttons.get(`Remove ${formatMoney(120001, { currency: 'CAD' })} paycheck for December 29, 2026`).onPress();
+  assert.equal(changes.length, 1);
+  assert.equal(requested.at(-1), 'add');
+
   render();
-  view.buttons.get('Remove entered paycheck').onPress();
-  assert.equal(value, null);
-  assert.equal(requested.at(-1), 'trigger');
+  view.buttons.get('Review estimates').onPress();
+  render();
+  view.buttons.get('Adjust estimate for Payroll on January 5, 2027').onPress();
+  assert.match(render(), /Adjust the .* estimate for Payroll on January 5, 2027/);
+  date('2027-01-06');
+  amount('1401,50');
+  render();
+  view.buttons.get('Replace estimate').onPress();
+  assert.match(render(), /Replaces the estimate on January 5, 2027/);
+  assert.equal(changes.length, 2);
+  assert.equal(changes.at(-1).estimate.id, estimate.id);
+  assert.deepEqual(changes.at(-1).deposit, { date: '2027-01-06', amountCents: 140150 });
+  view.buttons.get(`Edit ${formatMoney(140150, { currency: 'CAD' })} paycheck for January 6, 2027`).onPress();
+  render();
+  view.buttons.get('Omit estimate').onPress();
+  assert.match(render(), /Omitted estimate.*Estimate omitted for January 5, 2027/);
+  view.buttons.get('Remove estimate adjustment for January 5, 2027').onPress();
+  render();
+  assert.equal(changes.length, 1);
+  assert.equal(view.buttons.has('Adjust estimate for Payroll on January 5, 2027'), true);
 });
 
 test('forecast day links distinguish two bills scheduled for the same date', () => {

@@ -105,6 +105,9 @@ test('before payday levels its headings and opens the right details for estimate
   buttons.get('Review payday details')();
   assert.match(render(enteredSummary), /<h4>December 25, 2026<\/h4>.*entered for this forecast/);
   assert.equal(buttons.has('Show observed deposits'), false);
+  const mixed = { ...enteredSummary, payday: day(entered.date, 69900, [paycheck, { ...entered, id: 'entered' }]),
+    depositCents: 72000, deposits: [paycheck, entered] };
+  assert.match(render(mixed), /Entered and estimated paychecks.*720\.00.*Show observed deposits.*entered for this forecast/);
 });
 
 test('the cash shortfall alert does not add a page heading', () => {

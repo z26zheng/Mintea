@@ -15,14 +15,12 @@ import {
   collectBillPayments,
   collectForecastBills,
   dailyScenarioSpendingIssue,
-  enteredPaycheckIssue,
   estimateEverydayOutflow,
   fetchForecastTransferCredits,
   forecastDebtExtras,
   forecastPortfolioDebtExtras,
   forecastDaysBetween,
   forecastPaychecks,
-  forecastPaychecksWithEntry,
   formatFullDate,
   formatMoney,
   formatShortDate,
@@ -33,20 +31,22 @@ import {
   projectCashFlow,
   reportCurrencyCode,
   recurringBillsQuery,
+  reviewForecastPaychecks,
   reviewPartialStatementPayments,
   fetchReportPeriod,
   shiftForecastDate,
   summarizeBeforePayday,
   toIsoDateInTimeZone,
   type CashDebtForecastPlan,
-  type EnteredPaycheck,
   type ForecastCushion,
   type ForecastDay,
+  type ForecastPaycheckChange,
   type RecurringBill,
   type SavedCashFlowScenario,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useTheme } from '../../lib/theme';
 import { FinancialChart } from '../FinancialChart';
 import { ChoiceSheet } from '../FilterSheet';
@@ -74,6 +74,7 @@ const PAGE_SIZE = 7;
 const DAY_VIEWS = [{ value: 'key', label: 'Key dates' }, { value: 'all', label: 'All days' }] as const;
 const DETAIL = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const MUTED = 'text-xs leading-5 text-ink-600 dark:text-ink-300';
+const NO_PAYCHECK_CHANGES: readonly ForecastPaycheckChange[] = [];
 
 type ProfileScope = { userId: string; householdId: string; today: string; timezone: string; currency: string };
 type CashChoice = { id: string; name: string; currency: string; cents: number | null; mask?: string | null };
@@ -190,6 +191,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   scope: ProfileScope; scenarios: readonly SavedCashFlowScenario[]; active: boolean; refreshCalendar: () => Promise<unknown>;
 }) {
   const { client } = useAuth();
+  const accessRevision = useAccountAccess()?.revision;
   const router = useRouter();
   const { colors } = useTheme();
   const [range, setRange] = useState<Range>('30');
@@ -204,7 +206,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const { today, householdId, userId } = scope;
   const calendarScope = JSON.stringify([today, scope.timezone]);
   const [storedCash, setStoredCash] = useState(() => forecastCashDrafts(calendarScope));
-  const [enteredPaycheck, setEnteredPaycheck] = useState<{ scope: string; value: EnteredPaycheck } | null>(null);
+  const [paycheckChanges, setPaycheckChanges] = useState<Record<string, ForecastPaycheckChange[]>>({});
   const [editingCash, setEditingCash] = useState(false);
   const startingCashInput = useRef<TextInput>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -213,9 +215,6 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   useEffect(() => {
     setStoredCash((current) => forecastCashDrafts(calendarScope, current));
   }, [calendarScope]);
-  useEffect(() => {
-    setEnteredPaycheck((current) => current && current.value.date <= today ? null : current);
-  }, [today]);
   const portfolio = debtPlan && isPortfolioDebtForecast(debtPlan) ? debtPlan : null;
   const debtAccountIds = useMemo(() => {
     if (!debtPlan) return [];
@@ -441,22 +440,25 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const draftCurrency = accountId
     ? accountData.data?.cashAccounts.find(({ id }) => id === accountId)?.currency ?? currency
     : currency;
-  const paycheckScope = JSON.stringify([scope.timezone, accountId, currency, cashAccountKey]);
-  const scopedPaycheck = enteredPaycheck?.scope === paycheckScope && enteredPaycheck.value.date > today ? enteredPaycheck.value : null;
-  const enteredScope = useMemo(() => ({ today, end: lastDay, currency, accountIds: scopedCashIds, activity: scopedActivity }),
-    [today, lastDay, currency, scopedCashIds, scopedActivity]);
+  const paycheckScope = JSON.stringify([scope.timezone, accessRevision, accountId, currency, cashAccountKey]);
+  const storedPaychecks = paycheckChanges[paycheckScope];
+  const scopedPaychecks = useMemo(() => storedPaychecks?.filter(({ deposit, estimate }) =>
+    (deposit && deposit.date > today) || (estimate && estimate.date >= today)) ?? NO_PAYCHECK_CHANGES, [storedPaychecks, today]);
+  const enteredScope = useMemo(() => ({ today, end: lastSupportedDay, currency, accountIds: scopedCashIds, activity: scopedActivity }),
+    [today, lastSupportedDay, currency, scopedCashIds, scopedActivity]);
   const canEnterPaycheck = active && accountsChecked && !pending && !accountUnavailable && !partialHistory &&
-    (!historyEnabled || history.isSuccess) && inferredPaychecks.length === 0;
-  const paychecks = useMemo(() => forecastPaychecksWithEntry(inferredPaychecks, canEnterPaycheck ? scopedPaycheck : null, enteredScope),
-    [inferredPaychecks, canEnterPaycheck, scopedPaycheck, enteredScope]);
-  const includeEnteredPaycheck = paychecks.some(({ paycheckSource }) => paycheckSource === 'entered');
-  const pausedPaycheckMessage = scopedPaycheck && !includeEnteredPaycheck ? (
-    paychecks.length ? 'The forecast now uses estimated paychecks. Your entry is paused.'
-      : inferredPaychecks.length ? 'Your entry is paused because an estimated paycheck falls outside these forecast dates.'
-      : !canEnterPaycheck ? 'Your entry is paused while account activity is unavailable.'
-        : enteredPaycheckIssue(scopedPaycheck, enteredScope) === 'posted' ? 'Your entry is paused because a similar deposit posted near this date.'
-          : 'Your entered paycheck is outside the dates shown.'
-  ) : undefined;
+    (cashAccounts.length > 0 ? historyEnabled && history.isSuccess : useEnteredCash);
+  const paycheckReview = useMemo(() => reviewForecastPaychecks(inferredPaychecks,
+    canEnterPaycheck ? scopedPaychecks : NO_PAYCHECK_CHANGES, enteredScope, lastDay),
+  [canEnterPaycheck, enteredScope, inferredPaychecks, lastDay, scopedPaychecks]);
+  const paychecks = paycheckReview.events;
+  const enteredPaycheckCount = paychecks.filter(({ paycheckSource }) => paycheckSource === 'entered').length;
+  const estimatedPaycheckCount = paychecks.length - enteredPaycheckCount;
+  const adjustedPaycheckCount = inferredPaychecks.filter(({ id, date }) => date <= lastDay && paycheckReview.omitted.has(id)).length;
+  const paycheckAssumption = [
+    enteredPaycheckCount ? `Includes ${enteredPaycheckCount} entered ${enteredPaycheckCount === 1 ? 'paycheck' : 'paychecks'}.` : '',
+    adjustedPaycheckCount ? `${adjustedPaycheckCount} original paycheck ${adjustedPaycheckCount === 1 ? 'estimate is' : 'estimates are'} left out after review.` : '',
+  ].filter(Boolean).join(' ');
   const modeledEverydayCents = includeEveryday ? everydayCents ?? 0 : 0;
   const scenarioIssue = useMemo(() => {
     if (!chosenScenario) return null;
@@ -504,7 +506,6 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
   const series = useMemo(() => result?.days.map((day) => ({ date: day.date, valueCents: day.balanceCents })) ?? [], [result]);
   const trackedCount = forecastInputs.events.filter(({ kind }) => kind === 'tracked-bill').length;
   const estimatedCount = forecastInputs.events.filter(({ kind }) => kind === 'estimated-bill').length;
-  const paycheckCount = paychecks.length;
   const hasAmbiguousPayments = forecastInputs.ambiguousPaymentDates.length > 0;
   const hasAmbiguousBills = forecastInputs.ambiguousBillDates.length > 0;
   const hasLateEstimates = forecastInputs.lateEstimatedDates.length > 0;
@@ -524,6 +525,12 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     incompleteDebt: debtSelected && (!debtInputsReady || !fundingInScope ||
       Boolean(debtComparison && 'issue' in debtComparison) || Boolean(appliedDebt?.withheld.length)),
   });
+  if (scopedPaychecks.some(({ id, deposit, estimate }) => {
+    const issue = paycheckReview.issues.get(id);
+    return issue && issue !== 'posted' && ((deposit && deposit.date <= lastDay) || (estimate && estimate.date <= lastDay));
+  })) {
+    limitations.push('A paycheck assumption changed. Review Expected paychecks to include it in this forecast.');
+  }
   const incomplete = missingEveryday || limitations.length > 0;
   const purchaseScope = active && accountsChecked && !accountUnavailable
     ? JSON.stringify([userId, householdId, scope.timezone, today, accountId, currency, cashAccounts.map(({ id }) => id).sort()])
@@ -545,6 +552,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     !includeEveryday ? 'Scheduled cash only. Everyday spending is off.' : '',
     !includeDetected ? 'Estimated bills are off.' : '',
     scenario || hasDebtEvents ? 'Uses the current forecast preview.' : '',
+    paycheckAssumption,
     activeCushion && beforePayday && activeCushion.date <= beforePayday.payday.date ? cushionAssumption : '',
   ].filter(Boolean).join(' ');
   const purchaseUnavailable = !active || pending ? 'Checking the current forecast.'
@@ -556,7 +564,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     : limitations[0] ?? (showSpendingHistory ? undefined : 'Review the forecast inputs before testing a purchase.');
   const purchaseAssumptions = [
     'Balances are estimated at the end of each day.',
-    includeEnteredPaycheck ? 'Includes the paycheck you entered for this forecast.' : '',
+    paycheckAssumption,
     cushionAssumption,
     scenario ? 'Monthly scenario changes are applied on the first day of each future month.' : '',
     !includeEveryday ? 'Scheduled cash only. Everyday spending is turned off.' : '',
@@ -644,11 +652,24 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
           currency={currency} onReview={evidenceActions.openBill} /> : null}
         {beforePayday ? <ForecastBeforePayday key={`${cushionScope}:${beforePayday.payday.date}`} summary={beforePayday}
           currency={currency} assumptions={paydayAssumptions} actions={evidenceActions} /> : null}
-        <ForecastPaycheckEntry key={JSON.stringify([calendarScope, accountId, draftCurrency])} value={accountUnavailable ? null : scopedPaycheck} scope={enteredScope}
-          canEdit={canEnterPaycheck} showValue={!beforePayday || !includeEnteredPaycheck}
-          pausedMessage={pausedPaycheckMessage} accountName={account?.name}
+        <ForecastPaycheckEntry key={JSON.stringify([scope.timezone, accessRevision, accountId, draftCurrency])}
+          changes={scopedPaychecks} inferred={inferredPaychecks} review={paycheckReview}
+          scope={enteredScope} scopeId={paycheckScope} through={lastDay} canEdit={canEnterPaycheck} accountName={account?.name}
           scenarioIncome={Boolean(scenario && scenario.assumptions.incomeChangeCents > 0)}
-          onChange={(value) => setEnteredPaycheck(value ? { scope: paycheckScope, value } : null)} />
+          onChange={(change) => {
+            const removing = 'remove' in change;
+            if (!removing && !canEnterPaycheck) return false;
+            const rest = scopedPaychecks.filter(({ id }) => id !== change.id);
+            const next = removing ? rest : [...rest, change];
+            if (!removing) {
+              const preview = reviewForecastPaychecks(inferredPaychecks, next, enteredScope, lastDay);
+              if (preview.issues.has(change.id)) return false;
+              if (models && !projectDailyCash({ ...models.adjusted, cushion: activeCushion ?? undefined,
+                events: [...forecastInputs.events, ...(appliedDebt?.events ?? []), ...preview.events] })) return false;
+            }
+            setPaycheckChanges((current) => ({ ...current, [paycheckScope]: next }));
+            return true;
+          }} />
         {!accountUnavailable ? (
           <View className="gap-2 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
             <Pressable accessibilityRole="button" onPress={() => setEditingCash(!editingCash)}
@@ -837,10 +858,14 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
         ) : null}
         {!pending && !accountUnavailable ? (
           <View className="gap-1">
-            <Text className={DETAIL}>{trackedCount} tracked {trackedCount === 1 ? 'bill' : 'bills'} · {includeEnteredPaycheck
-              ? '1 entered paycheck' : `${paycheckCount} estimated ${paycheckCount === 1 ? 'paycheck' : 'paychecks'}`}</Text>
-            {paycheckCount === 0 ? <Text className={MUTED}>{inferredPaychecks.length
-              ? 'The next estimated paycheck is outside these dates.'
+            <Text className={DETAIL}>{[
+              `${trackedCount} tracked ${trackedCount === 1 ? 'bill' : 'bills'}`,
+              `${estimatedPaycheckCount} estimated ${estimatedPaycheckCount === 1 ? 'paycheck' : 'paychecks'}`,
+              enteredPaycheckCount ? `${enteredPaycheckCount} entered ${enteredPaycheckCount === 1 ? 'paycheck' : 'paychecks'}` : '',
+            ].filter(Boolean).join(' · ')}</Text>
+            {paychecks.length === 0 ? <Text className={MUTED}>{adjustedPaycheckCount
+              ? 'Reviewed paycheck estimates are omitted from these dates.'
+              : inferredPaychecks.length ? 'The next estimated paycheck is outside these dates.'
               : 'A paycheck estimate needs a consistent pattern of posted deposits categorized as pay.'}</Text> : null}
             {forecastInputs.excludedTrackedCount || forecastInputs.overdue.length ? (
               <Text className={MUTED}>{account ? 'Review overdue or excluded payments in Bills.' : 'Bills outside the modeled cash accounts and overdue bills can be reviewed in Bills.'}</Text>

@@ -16,7 +16,11 @@ export function ForecastBeforePayday({ summary, currency, assumptions, actions }
   actions: ForecastEvidenceActions;
 }) {
   const { payday, deposits, depositCents, lowest, firstShortfall, hasPaydayOutflow } = summary;
-  const entered = deposits.some((deposit) => deposit.paycheckSource === 'entered');
+  const entered = deposits.filter(({ paycheckSource }) => paycheckSource === 'entered').length;
+  const paydayLabel = entered === deposits.length
+    ? entered === 1 ? 'Entered paycheck' : `${entered} entered paychecks`
+    : entered ? 'Entered and estimated paychecks'
+      : deposits.length === 1 ? 'Estimated paycheck' : `${deposits.length} estimated paychecks`;
   const [openDate, setOpenDate] = useState<string | null>(null);
   const focus = useInlineFocus<'day'>();
   const detailDay = [payday, lowest, firstShortfall].find((day) => day?.date === openDate);
@@ -34,7 +38,7 @@ export function ForecastBeforePayday({ summary, currency, assumptions, actions }
       <Text accessibilityRole="header" aria-level={3} className={TITLE}>Before payday</Text>
       <View className="flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <View className="min-w-[140px] flex-1">
-          <Text className={DETAIL}>{entered ? 'Entered paycheck' : deposits.length === 1 ? 'Estimated paycheck' : `${deposits.length} estimated paychecks`}</Text>
+          <Text className={DETAIL}>{paydayLabel}</Text>
           <Text className={TITLE}>{formatFullDate(payday.date)}</Text>
         </View>
         <Money cents={depositCents} currency={currency} size="base" className="max-w-full" />

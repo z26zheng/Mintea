@@ -24,6 +24,7 @@ const {
   collectForecastBills,
   compareForecastPurchase,
   enteredPaycheckIssue,
+  forecastPaycheckChangeIssue,
   estimateEverydayOutflow,
   forecastPaychecks,
   forecastPaychecksWithEntry,
@@ -32,6 +33,7 @@ const {
   partialStatementCandidates,
   projectDailyCash,
   reviewPartialStatementPayments,
+  reviewForecastPaychecks,
   reviewMissedPaychecks,
   shiftForecastDate,
   summarizeBeforePayday,
@@ -910,6 +912,51 @@ test('a single entered paycheck fills the forecast until payday or an estimate t
   const estimated = forecastPaychecks(observed, scope.today, scope.end);
   assert.deepEqual(forecastPaychecksWithEntry(estimated, entry, scope), estimated);
   assert.deepEqual(forecastPaychecksWithEntry(estimated, entry, { ...scope, end: entry.date }), []);
+});
+
+test('several entered paychecks and inferred pay use one set of cash events across forecast ranges', () => {
+  const scope = { today: '2026-12-21', end: '2027-03-20', currency: 'USD', accountIds: new Set(['cash']), activity: [] };
+  const estimate = (id, date, amountCents = 100000) => ({ id, date, amountCents, kind: 'paycheck', name: 'Payroll' });
+  const inferred = [estimate('dec', '2026-12-28'), estimate('jan', '2027-01-11'), estimate('feb', '2027-02-08')];
+  const changes = [
+    { id: 'first', deposit: { date: '2026-12-23', amountCents: 21345 } },
+    { id: 'second', deposit: { date: '2027-02-28', amountCents: 24000 } },
+    { id: 'replace', estimate: inferred[0], deposit: { date: '2026-12-26', amountCents: 104000 } },
+    { id: 'omit', estimate: inferred[1], deposit: null },
+  ];
+  const short = reviewForecastPaychecks(inferred, changes, scope, '2027-01-19');
+  assert.deepEqual([...short.omitted], ['dec', 'jan']);
+  assert.equal(short.issues.size, 0);
+  assert.deepEqual(short.events.map(({ id }) => id), ['entered-paycheck:first', 'entered-paycheck:replace']);
+  const long = reviewForecastPaychecks(inferred, changes, scope, scope.end);
+  assert.deepEqual(long.events.map(({ id }) => id), ['feb', 'entered-paycheck:first', 'entered-paycheck:second', 'entered-paycheck:replace']);
+  const inputs = { today: scope.today, horizon: 90, startingCents: 100, everydayCents: 0, events: long.events };
+  const projection = projectDailyCash(inputs);
+  assert.equal(projection.endingCents, 249445);
+  assert.equal(summarizeBeforePayday(projection.days).depositCents, 21345);
+  assert.equal(projection.days.find(({ date }) => date === inferred[0].date).events.length, 0);
+  assert.equal(reviewForecastPaychecks(inferred, changes.slice(0, 2), scope, scope.end).events.length, 5);
+});
+
+test('forecast-only paycheck edits pause on duplicate evidence and never substitute a changed estimate', () => {
+  const scope = { today: '2026-12-21', end: '2027-03-20', currency: 'USD', accountIds: new Set(['cash']), activity: [] };
+  const estimate = { id: 'original', date: '2026-12-25', amountCents: 100000, kind: 'paycheck', name: 'Payroll' };
+  const inferred = [estimate];
+  const deposit = { id: 'duplicate', deposit: { date: '2026-12-23', amountCents: 99900 } };
+  assert.equal(forecastPaycheckChangeIssue(deposit, [], inferred, scope), 'estimate');
+  const entered = { id: 'entered', deposit: { ...deposit.deposit, amountCents: 20000 } };
+  assert.equal(forecastPaycheckChangeIssue({ ...entered, id: 'another' }, [entered], inferred, scope), 'entered');
+  assert.equal(forecastPaycheckChangeIssue(entered, [entered], inferred, scope), null);
+  const replacement = { ...deposit, estimate };
+  const changed = reviewForecastPaychecks([{ ...estimate, amountCents: 110000 }], [replacement], scope, scope.end);
+  assert.equal(changed.issues.get(replacement.id), 'stale');
+  assert.deepEqual(changed.events.map(({ amountCents }) => amountCents), [110000]);
+  const activity = [payroll('2026-12-21', { accountId: 'cash', amountCents: 99800 })];
+  assert.equal(forecastPaycheckChangeIssue(deposit, [], [], { ...scope, activity }), 'posted');
+  const settled = reviewForecastPaychecks(inferred, [replacement], { ...scope, activity }, scope.end);
+  assert.deepEqual(settled.events, []);
+  assert.equal(settled.omitted.has(estimate.id), true);
+  assert.deepEqual(reviewForecastPaychecks(inferred, [replacement], { ...scope, today: '2026-12-23' }, scope.end).events, []);
 });
 
 test('entered pay withholds a matching early deposit only within its currency and account scope', () => {
