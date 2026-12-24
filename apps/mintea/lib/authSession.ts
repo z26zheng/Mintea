@@ -3,6 +3,9 @@ import { toByteArray } from 'base64-js';
 
 type Session = { access_token: string; user: { id: string } };
 export type AuthStorageEntry = readonly [key: string, value: string | null];
+export type AuthStorageUpdates = readonly AuthStorageEntry[] |
+  ((current: string | null) => readonly AuthStorageEntry[]);
+export type AuthStorageValue = string | ((current: string | null) => string);
 
 export function createAuthSessionBoundary<S extends Session = Session>(sessionId: (value: S) => string | null = () => null) {
   let session: S | null = null;
@@ -77,12 +80,18 @@ type LocalStorage = {
   setItem(key: string, value: string): Promise<void>;
   removeItem(key: string): Promise<void>;
   updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
-    updates: readonly AuthStorageEntry[], expected?: readonly AuthStorageEntry[], onCommit?: () => void): Promise<boolean>;
-  setIfCurrent(key: string, value: string, matches: (raw: string | null) => boolean): Promise<boolean>;
+    updates: AuthStorageUpdates, expected?: readonly AuthStorageEntry[], onCommit?: () => void): Promise<boolean>;
+  setIfCurrent(key: string, value: AuthStorageValue, matches: (raw: string | null) => boolean): Promise<boolean>;
   removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[], onCommit?: () => void): Promise<boolean>;
 };
 
-type AuthReturn = { claim: string; previousLogin: string | null; verifier?: string; acceptToken?: (token: string) => void };
+type AuthReturn = {
+  claim: string;
+  previousLogin: string | null;
+  verifier?: string;
+  recovering: boolean;
+  acceptToken?: (token: string) => void;
+};
 // A native HTTP request lives only as long as this process. The keystore's
 // conditional update rechecks the claim before publishing the active pointer.
 const nativeReturns = new WeakMap<LocalStorage['removeIfCurrent'], AuthReturn>();
@@ -109,6 +118,32 @@ export function matchesStoredSession(raw: string | null, expected: Session | nul
   }
 }
 
+// Store the pending flag in the credential record. Publishing the native
+// pointer or the web storage value makes both visible in the same write.
+const recoveryField = 'mintea_password_recovery';
+export function storedPasswordRecovery(raw: string | null): boolean {
+  try {
+    return JSON.parse(raw ?? 'null')?.[recoveryField] === true;
+  } catch {
+    return false;
+  }
+}
+
+function withPasswordRecovery(value: string, recovering: boolean): string {
+  if (storedPasswordRecovery(value) === recovering) return value;
+  const credential = JSON.parse(value);
+  if (recovering) credential[recoveryField] = true;
+  else delete credential[recoveryField];
+  return JSON.stringify(credential);
+}
+
+export function completeStoredPasswordRecovery(
+  storage: Pick<LocalStorage, 'setIfCurrent'>, key: string, expected: Session, isCurrent: () => boolean,
+) {
+  return storage.setIfCurrent(key, (raw) => withPasswordRecovery(raw ?? '', false),
+    (raw) => isCurrent() && matchesStoredSession(raw, expected));
+}
+
 /** A retryable auth error can leave a session on disk. Forget only the attempted session. */
 export async function forgetLocalSession(
   storage: Pick<LocalStorage, 'removeIfCurrent'>, key: string, expected: Session | null,
@@ -129,6 +164,35 @@ export async function forgetLocalSession(
 
 export const webExchangeKey = (sessionKey: string) => `${sessionKey}-pending-return`;
 
+/** Stop a stalled callback before the SDK can install a late reply. */
+async function sendAuthRequest(send: typeof fetch, input: RequestInfo | URL, init: RequestInit) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => controller.abort();
+  const stopped = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(new Error('Sign-in took too long. Try again.')), { once: true });
+    timer = setTimeout(cancel, 20_000);
+  });
+  if (init.signal?.aborted) cancel();
+  else init.signal?.addEventListener('abort', cancel, { once: true });
+  async function read() {
+    if (controller.signal.aborted) throw new Error('Sign-in was canceled.');
+    const response = await send(input, { ...init, signal: controller.signal });
+    // Fetch can resolve on headers alone. Include the auth response body in
+    // the deadline as the SDK needs the complete JSON to finish startup.
+    if (!controller.signal.aborted) await response.clone().text();
+    return response;
+  }
+  try {
+    // Some native transports keep running after abort. The late response
+    // cannot pass this point and create a credential write.
+    return await Promise.race([stopped, read()]);
+  } finally {
+    clearTimeout(timer);
+    init.signal?.removeEventListener('abort', cancel);
+  }
+}
+
 /** Give the SDK its own view of shared storage, separate from app reads and sign-out. */
 export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKey: string,
   staleWrite: () => Error, send: typeof fetch = globalThis.fetch) {
@@ -141,6 +205,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   const browser = 'readSessionSnapshot' in storage;
   const returnKey = webExchangeKey(sessionKey);
   const returns = new Map<string, AuthReturn>();
+  const recoveryCodes = new Set<string>();
   const tokenLinks = new Map<string, TokenLink>();
   const browserExit: AuthStorageEntry[] = browser ? [[returnKey, null]] : [];
   let lastRead: string | null = null;
@@ -195,7 +260,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     const token = storedAccessToken(raw);
     const matches = token && new Headers(init.headers).get('Authorization') === `Bearer ${token}`;
     const priorVerifier = matches ? await storage.getItem(verifierKey) : null;
-    const response = await send(input, init);
+    const response = await sendAuthRequest(send, input, init);
     if (!response.ok && !isRetryableStatus(response.status)) {
       try {
         const error = await response.clone().json();
@@ -217,8 +282,8 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     if (expected !== null) await storage.removeIfCurrent(verifierKey, (raw) => raw === expected, []);
   }
 
-  async function beginReturn(expectedVerifier?: string): Promise<AuthReturn> {
-    const attempt: AuthReturn = { claim: '', previousLogin: null, verifier: expectedVerifier };
+  async function beginReturn(recovering: boolean, expectedVerifier?: string): Promise<AuthReturn> {
+    const attempt: AuthReturn = { claim: '', previousLogin: null, verifier: expectedVerifier, recovering };
     if (!browser) {
       nativeReturns.set(storage.removeIfCurrent, attempt);
       attempt.previousLogin = loginId(await storage.getItem(sessionKey));
@@ -254,22 +319,26 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
 
   async function sendSignIn(input: RequestInfo | URL, init: RequestInit, kind: 'pkce' | 'password' | 'signup') {
     let submittedVerifier: string | undefined;
+    let recovering = false;
     // Match the verifier in the SDK's actual request. Its prior storage read
     // can already be stale by the time fetch starts.
     if (kind === 'pkce') {
       const raw = await storage.getItem(verifierKey);
-      const codeVerifier = raw && JSON.parse(raw)?.split('/')[0];
-      if (!raw || !codeVerifier || codeVerifier !== JSON.parse(String(init.body)).code_verifier) throw staleWrite();
+      const savedVerifier = raw && JSON.parse(raw);
+      const [codeVerifier, redirectType] = typeof savedVerifier === 'string' ? savedVerifier.split('/') : [];
+      const request = JSON.parse(String(init.body));
+      if (!raw || !codeVerifier || codeVerifier !== request.code_verifier) throw staleWrite();
       submittedVerifier = raw;
+      recovering = redirectType === 'recovery' || recoveryCodes.has(request.auth_code);
     }
 
     const signupVerifier = kind === 'signup' ? verifier : null;
-    const attempt = await beginReturn(submittedVerifier);
+    const attempt = await beginReturn(recovering, submittedVerifier);
 
     let response: Response | undefined;
     let expectsSave = false;
     try {
-      response = await send(input, init);
+      response = await sendAuthRequest(send, input, init);
       if (response.ok) {
         const data = await response.clone().json();
         if (typeof data?.access_token === 'string' && data.access_token && data.refresh_token && data.expires_in &&
@@ -296,7 +365,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     const expected = verifier;
     let response: Response | undefined;
     try {
-      response = await send(input, init);
+      response = await sendAuthRequest(send, input, init);
       return response;
     } finally {
       if (!response?.ok) await removeVerifier(expected);
@@ -305,7 +374,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
 
   async function saveReturn(value: string, token: string, attempt: AuthReturn) {
     const expected: AuthStorageEntry[] = attempt.verifier ? [[verifierKey, attempt.verifier]] : [];
-    const updates: AuthStorageEntry[] = [[sessionKey, value]];
+    const updates: AuthStorageEntry[] = [];
     const isCurrent = (raw: string | null) => loginId(raw) === attempt.previousLogin &&
       (browser || nativeReturns.get(storage.removeIfCurrent) === attempt);
     if (browser) {
@@ -316,8 +385,15 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     const { acceptToken } = attempt;
     // A startup read can see the published credential before cleanup finishes.
     const onCommit = acceptToken && (() => acceptToken(token));
+    let committed = value;
     try {
-      if (!await storage.updateIfCurrent(sessionKey, isCurrent, updates, expected, onCommit)) throw staleWrite();
+      const installedLogin = loginId(value);
+      const saved = await storage.updateIfCurrent(sessionKey, isCurrent, (raw) => {
+        committed = withPasswordRecovery(value, attempt.recovering ||
+          (installedLogin === loginId(raw) && storedPasswordRecovery(raw)));
+        return [...updates, [sessionKey, committed]];
+      }, expected, onCommit);
+      if (!saved) throw staleWrite();
     } catch (error) {
       await retireReturn(attempt, false);
       throw error;
@@ -326,6 +402,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       // The session is already durable. A cleanup failure cannot undo it.
       await retireReturn(attempt, true).catch(() => {});
     }
+    return committed;
   }
 
   // Supabase coalesces refreshes per client. Its final read after a rejection
@@ -348,7 +425,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     rotated = null;
     const attempt = original ?? await captureRefresh(init.body);
     try {
-      const response = await send(input, init);
+      const response = await sendAuthRequest(send, input, init);
       if (isRetryableStatus(response.status)) {
         allowRetry(attempt);
       } else if (!response.ok) {
@@ -377,8 +454,16 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   return {
     ...storage,
     fetch: guardedFetch,
+    async withRecoveryCode<T>(code: string, exchange: () => Promise<T>): Promise<T> {
+      if (recoveryCodes.has(code)) throw staleWrite();
+      recoveryCodes.add(code);
+      try { return await exchange(); }
+      finally { recoveryCodes.delete(code); }
+    },
     async withTokenReturn(accessToken: string, refreshToken: string, install: () => Promise<AuthResponse>,
-      onAcceptedAccessToken?: (token: string) => void): Promise<AuthResponse> {
+      { recovering = false, onAcceptedAccessToken }: {
+        recovering?: boolean; onAcceptedAccessToken?: (token: string) => void;
+      } = {}): Promise<AuthResponse> {
       // A native token link can install its original access token or the token
       // the SDK obtains by refreshing the link's credentials.
       if (tokenLinks.has(refreshToken) || Array.from(tokenLinks.values()).some((link) => link.accessToken === accessToken)) {
@@ -387,7 +472,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       const link: TokenLink = { accessToken };
       tokenLinks.set(refreshToken, link);
       try {
-        const attempt = link.attempt = await beginReturn();
+        const attempt = link.attempt = await beginReturn(recovering);
         let acceptedToken: string | undefined;
         attempt.acceptToken = (token) => {
           acceptedToken = token;
@@ -428,20 +513,32 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       const rotation = token && rotated?.token === token ? rotated : null;
       if (rotation) rotated = null;
       const returning = rotation?.returning ?? (token ? returns.get(token) : undefined);
+      let committed = value;
+      function preserveRecovery(raw: string | null) {
+        committed = withPasswordRecovery(value, storedPasswordRecovery(raw));
+        return committed;
+      }
       if (returning && token) {
         if (returns.get(token) === returning) returns.delete(token);
-        await saveReturn(value, token, returning);
+        committed = await saveReturn(value, token, returning);
         // Browser initialization saves the callback twice. Its second write
         // must still match the login that was just committed.
         if (id) observed.add(id);
       } else if (rotation) {
         const { original } = rotation;
-        if (!original || !await storage.setIfCurrent(key, value, (raw) => raw === original)) throw staleWrite();
+        // The password can be verified as a refresh is in flight. Carry the
+        // current flag forward only if the credential itself still matches.
+        const unchanged = (raw: string | null) => raw !== null && original !== null &&
+          withPasswordRecovery(raw, false) === withPasswordRecovery(original, false);
+        if (!original || !await storage.setIfCurrent(key, preserveRecovery, unchanged)) throw staleWrite();
       } else if (id && observed.has(id)) {
         // Other updates (e.g. MFA) must still belong to the current login.
-        if (!await storage.setIfCurrent(key, value, (raw) => loginId(raw) === id)) throw staleWrite();
-      } else await storage.setItem(key, value);
-      if (key === sessionKey) lastRead = value;
+        if (!await storage.setIfCurrent(key, preserveRecovery, (raw) => loginId(raw) === id)) throw staleWrite();
+      } else {
+        if (key === sessionKey) committed = withPasswordRecovery(value, false);
+        await storage.setItem(key, committed);
+      }
+      if (key === sessionKey) lastRead = committed;
       if (key === verifierKey) verifier = value;
     },
     async removeItem(key: string) {

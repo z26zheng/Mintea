@@ -19,13 +19,15 @@ type Props = {
   fromDashboard: boolean;
   busy: boolean;
   revealReview: (y: number, height: number) => void;
+  recovery?: boolean;
+  onReviewChange?: (active: boolean) => void;
 };
 
-export function ProfileAccess({ name, fromDashboard, busy, revealReview }: Props) {
+export function ProfileAccess({ name, fromDashboard, busy, revealReview, recovery = false, onReviewChange }: Props) {
   const { session, signOut } = useAuth();
   const focused = useIsFocused();
   const { width, fontScale } = useWindowDimensions();
-  const inline = width >= 960 && fontScale < 1.4;
+  const inline = !recovery && width >= 960 && fontScale < 1.4;
   const [choice, setChoice] = useState<SignInStatus | null>(null);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -36,6 +38,7 @@ export function ProfileAccess({ name, fromDashboard, busy, revealReview }: Props
   const previous = useRef<SignInStatus | null>(null);
   const switching = choice === 'switch-account';
   const web = Platform.OS === 'web';
+  useEffect(() => { onReviewChange?.(Boolean(choice)); }, [choice, onReviewChange]);
 
   function cancel() {
     if (submitting.current) return;
@@ -104,14 +107,14 @@ export function ProfileAccess({ name, fromDashboard, busy, revealReview }: Props
       onLayout={({ nativeEvent: { layout } }) => {
         if (focused && choice) revealReview(layout.y, layout.height);
       }}
-      className={`mx-4 mb-6 gap-4 rounded-2xl border border-mint-200 bg-mint-50 p-4 dark:border-mint-800 dark:bg-mint-950 ${inline && !choice ? 'flex-row items-center' : ''}`}>
+      className={`gap-4 rounded-2xl border border-mint-200 bg-mint-50 p-4 dark:border-mint-800 dark:bg-mint-950 ${recovery ? 'mt-6' : 'mx-4 mb-6'} ${inline && !choice ? 'flex-row items-center' : ''}`}>
       <View className={`flex-row items-center gap-3 ${inline && !choice ? 'min-w-0 flex-1' : ''}`}>
         <IconBadge name="person-outline" size={40} />
         <View className="min-w-0 flex-1 gap-1">
           <Text ref={heading} tabIndex={-1} accessibilityRole="header"
             className="text-lg font-semibold tracking-tight text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]">
             {choice ? (switching ? 'Switch Mintea accounts?' : 'Sign out of Mintea?')
-              : name?.trim() || 'Your profile'}
+              : recovery ? 'Resetting password for' : name?.trim() || 'Your profile'}
           </Text>
           <Text selectable className="text-sm text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">
             {session?.user.email || 'Your Mintea account'}
@@ -122,7 +125,9 @@ export function ProfileAccess({ name, fromDashboard, busy, revealReview }: Props
         <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
           {web ? 'All Mintea tabs in this browser will sign out.' : 'Mintea will sign out on this device.'}
           {switching ? ' You can then sign in to another account.' : ''}
-          {' Unsaved changes will be lost. Other devices stay signed in and banks stay connected.'}
+          {recovery
+            ? ' Leaving will discard anything you entered here. Request a new reset link to start again.'
+            : ' Unsaved changes will be lost. Other devices stay signed in and banks stay connected.'}
         </Text>
       ) : null}
       {failed ? (

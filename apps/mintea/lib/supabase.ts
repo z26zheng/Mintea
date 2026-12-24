@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createMinteaClient, type Database, type MinteaClient } from '@mintea/core';
 
 import { sdkSessionStorage } from './sessionStorage';
+import { takeWebAuthReturn } from './webAuthStartup';
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
@@ -24,11 +25,22 @@ export const supabase: MinteaClient | null = isSupabaseConfigured
       anonKey,
       storage: sdkSessionStorage,
       fetch: sdkSessionStorage.fetch,
-      // Only the web build receives the session in a URL fragment. Native gets
-      // it through the `mintea://` deep link, which `AuthProvider` consumes.
-      detectSessionInUrl: Platform.OS === 'web',
+      detectSessionInUrl: false,
     })
   : null;
+
+function openWebReturn(client: MinteaClient) {
+  const callback = takeWebAuthReturn();
+  if (!callback) return null;
+  const failed = 'This sign-in link is unavailable. Request a new link and open it in the same browser.';
+  const { code, recovery } = callback;
+  if (!code) return Promise.resolve(failed);
+  const exchange = () => client.auth.exchangeCodeForSession(code);
+  return (recovery ? sdkSessionStorage.withRecoveryCode(code, exchange) : exchange())
+    .then(({ error }) => error ? failed : null, () => failed);
+}
+
+export const initialWebExchange = supabase && Platform.OS === 'web' ? openWebReturn(supabase) : null;
 
 /** A delayed financial request must never adopt a replacement login. */
 export function sessionDataClient(client: MinteaClient, accessToken: () => Promise<string | null>): MinteaClient {

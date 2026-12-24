@@ -6,14 +6,17 @@ import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import * as authSession from '../apps/mintea/lib/authSession.ts';
 import * as sessionState from '../apps/mintea/lib/sessionState.ts';
+import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 
 // Load the real provider with native services replaced by in-process fixtures.
 const { outputText } = ts.transpileModule(readFileSync(new URL('../apps/mintea/lib/auth.tsx', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
 });
-const loadProvider = new Function('require', 'exports', 'process', 'globalThis', outputText);
+const loadProvider = new Function('require', 'exports', 'process', 'globalThis', 'window', outputText);
 
-function mount(send) {
+const authSessionKey = 'fixture-auth-token';
+
+function mount(send, { platform = 'ios', values = new Map(), launch = () => Promise.resolve(null) } = {}) {
   const hooks = [];
   const effects = [];
   let cursor = 0;
@@ -44,12 +47,32 @@ function mount(send) {
 
   let onLink;
   let onAuthEvent;
-  let saved = null;
-  const accepted = new Map();
+  const handlers = new Map();
+  const localStorage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  const storage = createWebAuthStorage(() => localStorage, async (write) => write());
+  let inspectRemoval = () => Promise.resolve(!values.has(authSessionKey));
+  storage.confirmedAbsent = (key) => inspectRemoval(key);
+  const browser = {
+    localStorage,
+    addEventListener: (event, handler) => handlers.set(event, handler),
+    removeEventListener: (event) => handlers.delete(event),
+  };
+  const recoveryReturns = new Map();
   const replies = new Map();
   const requests = [];
-  async function emit(event, next) {
-    saved = next;
+  const saved = () => JSON.parse(localStorage.getItem(authSessionKey));
+  function save(next, recovering = false) {
+    if (next) localStorage.setItem(authSessionKey, JSON.stringify({
+      ...next, ...(recovering ? { mintea_password_recovery: true } : {}),
+    }));
+    else localStorage.removeItem(authSessionKey);
+  }
+  async function emit(event, next, recovering = event === 'PASSWORD_RECOVERY') {
+    save(next, recovering);
     await onAuthEvent(event, next);
   }
   const client = { auth: {
@@ -57,14 +80,14 @@ function mount(send) {
       onAuthEvent = callback;
       return { data: { subscription: { unsubscribe() {} } } };
     },
-    getSession: async () => ({ data: { session: saved }, error: null }),
+    getSession: async () => ({ data: { session: saved() }, error: null }),
     async setSession({ access_token }) {
       assert.ok(replies.has(access_token));
       const reply = await replies.get(access_token);
       if (!reply.error) {
-        accepted.get(access_token)?.(reply.session.access_token);
-        if (reply.initial) await emit('INITIAL_SESSION', reply.session);
-        await emit(reply.event, reply.session);
+        const recovering = recoveryReturns.get(access_token);
+        if (reply.initial) await emit('INITIAL_SESSION', reply.session, recovering);
+        await emit(reply.event, reply.session, recovering);
       }
       return { error: reply.error ?? null, data: { session: reply.session ?? null } };
     },
@@ -77,21 +100,22 @@ function mount(send) {
     'react/jsx-runtime': { jsx: (_component, props) => props.value },
     'expo-constants': { expoConfig: { scheme: 'mintea' } },
     'expo-linking': {
-      getInitialURL: async () => null,
+      getInitialURL: launch,
       addEventListener(_event, callback) { onLink = callback; return { remove() {} }; },
     },
-    'react-native': { Platform: { OS: 'ios' } },
+    'react-native': { Platform: { OS: platform } },
     '@mintea/core': { parseAuthLink },
     './supabase': { supabase: null, sessionDataClient: (_client, readToken) => ({ readToken }) },
     './sessionStorage': {
-      authSessionKey: 'fixture-auth-token',
-      sessionStorage: { getItem: async () => saved && JSON.stringify(saved) },
-      nativeExitWarning: { ready: Promise.resolve(), matches: () => false, clear: async () => {} },
+      authSessionKey,
+      sessionStorage: storage,
+      nativeExitWarning: platform === 'web' ? null
+        : { ready: Promise.resolve(), matches: () => false, clear: async () => {}, mark: async () => {} },
       sdkSessionStorage: {
-        async withTokenReturn(token, _refresh, install, onAccepted) {
-          accepted.set(token, onAccepted);
+        async withTokenReturn(token, _refresh, install, { recovering }) {
+          recoveryReturns.set(token, recovering);
           try { return await install(); }
-          finally { accepted.delete(token); }
+          finally { recoveryReturns.delete(token); }
         },
       },
     },
@@ -106,9 +130,9 @@ function mount(send) {
   }, exports, { env: { EXPO_PUBLIC_SUPABASE_URL: 'https://fixture.invalid', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'anonymous-fixture' } }, {
     fetch: async (url, options) => {
       requests.push({ url, options });
-      return send ? send() : Response.json({ id: saved.user.id });
+      return send ? send() : Response.json({ id: saved().user.id });
     },
-  });
+  }, platform === 'web' ? browser : undefined);
   function state() {
     cursor = 0;
     return exports.AuthProvider({ client, children: null });
@@ -119,12 +143,19 @@ function mount(send) {
     state,
     emit,
     requests,
-    save(next) { saved = next; },
+    save,
+    blockCompletion: () => { storage.setIfCurrent = async () => { throw new Error('Locked'); }; },
+    inspectRemoval: (inspect) => { inspectRemoval = inspect; },
+    storageChanged: () => handlers.get('storage')({ key: authSessionKey }),
+    restore: () => onAuthEvent('INITIAL_SESSION', saved()),
+    persistedRecovery: () => authSession.storedPasswordRecovery(localStorage.getItem(authSessionKey)),
     notify: (event, next) => onAuthEvent(event, next),
     openLink(incoming, reply, type = 'recovery') {
       replies.set(incoming.access_token, reply);
       const fragment = new URLSearchParams({ access_token: incoming.access_token, refresh_token: incoming.refresh_token, type });
-      onLink({ url: `mintea:///#${fragment}` });
+      const url = `mintea:///#${fragment}`;
+      onLink({ url });
+      return url;
     },
   };
 }
@@ -135,6 +166,75 @@ function session(userId, sessionId = userId, generation = 'initial') {
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a delayed native SIGNED_OUT cannot retire the replacement login that survived SDK cleanup', async () => {
+  const app = mount();
+  await app.emit('SIGNED_IN', session('previous'));
+  const next = session('next');
+  await app.emit('SIGNED_IN', next);
+  const reader = app.state().client;
+  await app.notify('SIGNED_OUT', null);
+  assert.equal(app.state().session, next);
+  assert.equal(await reader.readToken(), next.access_token);
+  await app.emit('SIGNED_OUT', null);
+  assert.equal(app.state().session, null);
+});
+
+test('a replacement wins while checking a native exit and a storage error cannot confirm it', async () => {
+  const app = mount();
+  await app.emit('SIGNED_IN', session('first'));
+  const inspected = Promise.withResolvers();
+  app.inspectRemoval(() => inspected.promise);
+  const previous = app.notify('SIGNED_OUT', null);
+  const next = session('next');
+  await app.emit('SIGNED_IN', next);
+  inspected.resolve(true);
+  await previous;
+  assert.equal(app.state().session, next);
+  app.inspectRemoval(async () => { throw new Error('Phone locked'); });
+  await app.notify('SIGNED_OUT', null);
+  assert.equal(app.state().session, next);
+});
+
+test('a slow launch and a duplicate Android callback keep the previous account hidden during recovery', async () => {
+  const launch = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const app = mount(undefined, { platform: 'android', launch: () => launch.promise });
+  await app.emit('INITIAL_SESSION', session('previous'));
+  assert.equal(app.state().isLoading, true);
+  const next = session('next');
+  launch.resolve(app.openLink(next, reply.promise));
+  await settle();
+  assert.equal(app.state().isLoading, true);
+  reply.resolve({ session: next, event: 'SIGNED_IN' });
+  await settle();
+  assert.equal(app.state().isLoading, false);
+  assert.equal(app.state().isRecoveringPassword, true);
+  assert.equal(app.state().session, next);
+});
+
+test('a stalled launch intent cannot replace a later sign-in when the OS finally replies', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const launch = Promise.withResolvers();
+  const app = mount(undefined, { launch: () => launch.promise });
+  await app.emit('INITIAL_SESSION', null);
+  t.mock.timers.tick(4_001);
+  await settle();
+  assert.equal(app.state().isLoading, false);
+  await app.emit('SIGNED_IN', session('current'));
+  launch.resolve('mintea:///reset-password?error=otp_expired');
+  await settle();
+  assert.equal(app.state().linkError, null);
+  assert.equal(app.state().session.user.id, 'current');
+});
+
+test('a rejected launch URL lookup shows help without trapping a signed-out reader on a spinner', async () => {
+  const app = mount(undefined, { launch: async () => { throw new Error('OS lookup unavailable'); } });
+  await app.emit('INITIAL_SESSION', null);
+  await settle();
+  assert.equal(app.state().isLoading, false);
+  assert.match(app.state().linkError, /opening it again/);
+});
 
 test('a native recovery token replaces the signed-in account and blocks financial requests', async () => {
   const app = mount();
@@ -256,6 +356,9 @@ test('a password write uses the reviewed credential and leaves a newer recovery 
     pending.then(() => assert.fail('Password write did not reach the endpoint')),
   ]);
   assert.equal(app.requests.length, 1);
+  assert.equal(app.state().isUpdatingPassword, true);
+  await assert.rejects(app.state().signOut(), /password finishes saving/i);
+  await assert.rejects(app.state().updatePassword('duplicate password'), /password finishes saving/i);
   const [{ url, options }] = app.requests;
   assert.equal(url, 'https://fixture.invalid/auth/v1/user');
   assert.equal(options.method, 'PUT');
@@ -264,12 +367,26 @@ test('a password write uses the reviewed credential and leaves a newer recovery 
 
   const next = session('next');
   await app.emit('PASSWORD_RECOVERY', next);
+  assert.equal(app.state().isUpdatingPassword, false);
   response.resolve(Response.json({ id: recovery.user.id }));
   await assert.rejects(pending, /session changed/i);
 
   assert.equal(app.state().session, next);
   assert.equal(app.state().isRecoveringPassword, true);
+  assert.equal(app.persistedRecovery(), true);
   await assert.rejects(app.state().client.readToken(), /session changed/i);
+});
+
+test('a confirmed password save followed by a storage failure stays private and explains how to finish', async () => {
+  const app = mount();
+  await app.emit('PASSWORD_RECOVERY', session('reader'));
+  app.blockCompletion();
+  await assert.rejects(app.state().updatePassword('fixture password'), /password was saved.*Sign out/);
+  assert.equal(app.requests.length, 1);
+  assert.equal(app.state().isRecoveringPassword, true);
+  assert.equal(app.state().isUpdatingPassword, false);
+  await app.state().signOut();
+  assert.equal(app.state().session, null);
 });
 
 test('a rejected password change keeps recovery active and preserves the validation message', async () => {
@@ -278,4 +395,95 @@ test('a rejected password change keeps recovery active and preserves the validat
 
   await assert.rejects(app.state().updatePassword('short'), /Password is too short/i);
   assert.equal(app.state().isRecoveringPassword, true);
+});
+
+test('restarting a native recovery keeps requests blocked until saved password confirmation', async () => {
+  const values = new Map();
+  const original = mount(undefined, { values });
+  const recovery = session('reader');
+  original.openLink(recovery, { session: recovery, event: 'SIGNED_IN' });
+  await settle();
+
+  const restarted = mount(undefined, { values });
+  await restarted.restore();
+  assert.equal(restarted.state().isRecoveringPassword, true);
+  await assert.rejects(restarted.state().client.readToken(), /session changed/i);
+  await restarted.state().updatePassword('fixture password');
+
+  const later = mount(undefined, { values });
+  await later.restore();
+  assert.equal(later.state().isRecoveringPassword, false);
+  assert.equal(await later.state().client.readToken(), recovery.access_token);
+});
+
+test('browser tabs gate recovery and reconcile completion without a token change or SDK broadcast', async () => {
+  const values = new Map();
+  const first = mount(undefined, { values, platform: 'web' });
+  const recovery = session('reader');
+  await first.emit('INITIAL_SESSION', recovery);
+  const reader = first.state().client;
+
+  // The committed recovery can be observed in the credential before the app
+  // receives the SDK or localStorage event.
+  first.save(recovery, true);
+  await assert.rejects(reader.readToken(), /session changed/i);
+  first.storageChanged();
+  assert.equal(first.state().isRecoveringPassword, true);
+  const second = mount(undefined, { values, platform: 'web' });
+  await second.restore();
+  assert.equal(second.state().isRecoveringPassword, true);
+  await assert.rejects(second.state().client.readToken(), /session changed/i);
+
+  await second.state().updatePassword('fixture password');
+  first.storageChanged();
+  await first.notify('PASSWORD_RECOVERY', recovery);
+  assert.equal(first.state().isRecoveringPassword, false);
+  assert.equal(await first.state().client.readToken(), recovery.access_token);
+  await assert.rejects(reader.readToken(), /session changed/i);
+});
+
+test('successful recovery completion clears the marker on a renewed credential', async () => {
+  const reply = Promise.withResolvers();
+  const app = mount(() => reply.promise);
+  const recovery = session('reader');
+  const refreshed = session('reader', 'reader', 'refreshed');
+  await app.emit('PASSWORD_RECOVERY', recovery);
+  const saving = app.state().updatePassword('fixture password');
+  await settle();
+
+  await app.emit('TOKEN_REFRESHED', refreshed, true);
+  assert.equal(app.state().isUpdatingPassword, true);
+  reply.resolve(Response.json({ id: recovery.user.id }));
+  await saving;
+  assert.equal(app.state().isRecoveringPassword, false);
+  assert.equal(app.state().isUpdatingPassword, false);
+  assert.equal(app.persistedRecovery(), false);
+  assert.equal(await app.state().client.readToken(), refreshed.access_token);
+});
+
+test('a delayed password response cannot clear a replacement recovery already saved by another tab', async (t) => {
+  const reply = Promise.withResolvers();
+  t.after(() => reply.resolve(Response.json(null, { status: 500 })));
+  const app = mount(() => reply.promise, { platform: 'web' });
+  const recovery = session('reader');
+  await app.emit('PASSWORD_RECOVERY', recovery);
+  const saving = app.state().updatePassword('fixture password');
+  await settle();
+  assert.equal(app.requests.length, 1);
+
+  app.save(session('reader', 'different-login'), true);
+  reply.resolve(Response.json({ id: recovery.user.id }));
+  await assert.rejects(saving, /session changed/i);
+  assert.equal(app.persistedRecovery(), true);
+});
+
+test('signing out of recovery removes its stored session and pending marker', async () => {
+  const values = new Map();
+  const app = mount(undefined, { values });
+  await app.emit('PASSWORD_RECOVERY', session('reader'));
+
+  await app.state().signOut();
+  assert.equal(values.has(authSessionKey), false);
+  assert.equal(app.state().isRecoveringPassword, false);
+  assert.equal(app.state().session, null);
 });

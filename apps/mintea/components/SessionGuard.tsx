@@ -11,8 +11,11 @@ export function SessionGuard({ name, children }: { name: string; children: React
   const { isLoading, session, exit, signOutStatus, isRecoveringPassword } = useAuth();
   if (isLoading) return <Loading />;
   if (exit) return <ExitCover />;
-  if (isRecoveringPassword && name !== '(auth)') return <Redirect href="/(auth)/reset-password" />;
-  if (!session && name !== 'index' && name !== '(auth)' && name !== 'family/accept') {
+  if (isRecoveringPassword && name !== '(auth)' && name !== '(auth)/reset-password') {
+    return <Redirect href="/(auth)/reset-password" />;
+  }
+  const isAuthRoute = name === '(auth)' || name.startsWith('(auth)/');
+  if (!session && !isAuthRoute && name !== 'index' && name !== 'family/accept') {
     return <Redirect href={signOutStatus
       ? { pathname: '/(auth)/sign-in', params: { status: signOutStatus } }
       : '/(auth)/sign-in'} />;

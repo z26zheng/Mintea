@@ -87,7 +87,12 @@ export function observeBrowserSession(
     const saved = snapshot();
     const active = current();
     if (active && active.user.id !== saved?.user.id) receive('SIGNED_OUT', null);
-    if (!saved || saved.access_token === active?.access_token) return;
+    if (!saved) return;
+    if (active && saved.access_token === active.access_token) {
+      // Recovery can complete without rotating the credential.
+      receive('TOKEN_REFRESHED', active);
+      return;
+    }
 
     // An SDK broadcast may never arrive. Ask the SDK for the replacement
     // outside its auth event callback and discard superseded reads.

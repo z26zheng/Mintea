@@ -32,6 +32,20 @@ must stay blocked during recovery. Replace the login before submitting,
 then again while the response is in flight. The earlier form must never
 change the new account’s password or dismiss its recovery screen.
 
+The reset form identifies the account and offers **Switch account** and
+**Sign out**. Cancel must keep the draft. Confirming, changing accounts or
+leaving the screen must clear it. A password save temporarily disables both
+exits. A fresh link should open the form without leaving a code in browser
+history. Refresh the page, open a second tab, and restart the app while a
+reset is pending. All three must keep financial records hidden until the
+reset is complete or the login changes. Test an expired link, a stalled
+exchange and a verified save followed by a storage error. Credentials saved
+by earlier builds without recovery information cannot be classified retroactively.
+
+If the server rejects a request for an older login, the phone must keep
+the replacement signed in. A failed cleanup of a single reset verifier
+must not stop the other records from being cleared after a confirmed exit.
+
 On iPhone and Android, check that the Settings label and tap target clear
 the device’s navigation controls. Restart after switching and after sign-out.
 Repeat with a failed keystore write. The interrupted exit warning uses a

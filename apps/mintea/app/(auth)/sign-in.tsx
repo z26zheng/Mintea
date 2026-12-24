@@ -24,7 +24,7 @@ type Mode = 'sign-in' | 'sign-up';
 const MIN_PASSWORD_LENGTH = 8;
 
 export default function SignIn() {
-  const { session, signIn, signUp, signInWithGoogle, linkError, clearLinkError } =
+  const { session, signIn, signUp, signInWithGoogle, signOutStatus, linkError, clearLinkError } =
     useAuth();
   const router = useRouter();
   const { mode: requestedMode, status: requestedStatus, invite: requestedInvite } =
@@ -39,7 +39,7 @@ export default function SignIn() {
   const startsInSignUpMode = Array.isArray(requestedMode)
     ? requestedMode[0] === 'sign-up'
     : requestedMode === 'sign-up';
-  const status = normalizeSignInStatus(requestedStatus);
+  const status = signOutStatus ?? normalizeSignInStatus(requestedStatus);
   const statusCopy = signInStatusCopy(status, Platform.OS === 'web');
 
   const [mode, setMode] = useState<Mode>(

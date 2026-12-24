@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
-import { forgetLocalSession, guardSessionWrites, localSessionId, matchesStoredSession } from '../apps/mintea/lib/authSession.ts';
+import { forgetLocalSession, guardSessionWrites, localSessionId, matchesStoredSession, storedPasswordRecovery } from '../apps/mintea/lib/authSession.ts';
 import { MAX_SECURE_CHUNK_BYTES, splitIntoChunks, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
 
 const storageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
@@ -62,6 +62,73 @@ function deferred() {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+for (const scenario of ['replacement session', 'verifier removal fails']) {
+  test(`SDK revocation with conditional cleanup (${scenario})`, { timeout: 5000 }, async (t) => {
+    const { secure, storage, open } = fixture();
+    const verifier = key + '-code-verifier';
+    const user = key + '-user';
+    const first = { ...session('first', 'first'), refresh_token: 'first', expires_at: Math.floor(Date.now() / 1000) + 3600 };
+    const next = { ...first, ...session('second', 'next'), refresh_token: 'second' };
+    await storage.setItem(key, JSON.stringify(first));
+    await storage.setItem(user, 'previous user');
+    await storage.setItem(verifier, 'previous verifier');
+    const entered = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409),
+      async (url, init) => {
+        assert.equal(new URL(url).pathname, '/auth/v1/user');
+        assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer ' + first.access_token);
+        entered.resolve();
+        return reply.promise;
+      });
+    const auth = new AuthClient({ url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
+      autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true, fetch: guarded.fetch });
+    t.after(() => auth.dispose());
+    const events = [];
+    auth.onAuthStateChange((event) => { events.push(event); });
+    const check = auth.getUser(first.access_token);
+    await entered.promise;
+    if (scenario === 'replacement session') {
+      await storage.setItem(key, JSON.stringify(next));
+    } else {
+      secure.before = async (action, name) => {
+        if (name === verifier && action !== 'get') throw new Error('Verifier is locked');
+      };
+    }
+    reply.resolve(Response.json({ code: 'session_not_found', message: 'Expired' },
+      { status: 401, headers: { 'X-Supabase-Api-Version': '2024-01-01' } }));
+    assert.equal((await check).error?.name, 'AuthSessionMissingError');
+    assert.ok(events.includes('SIGNED_OUT'), 'The SDK emits even when the original credential was replaced');
+    if (scenario === 'replacement session') {
+      assert.equal(await open().getItem(key), JSON.stringify(next));
+      assert.equal(await storage.getItem(verifier), 'previous verifier');
+    } else {
+      assert.equal(await open().getItem(key), null);
+      assert.equal(await open().getItem(user), null);
+      assert.equal(await storage.getItem(verifier), null);
+    }
+  });
+}
+
+test('confirming native removal requires a durable absence, including old storage and locked devices', async () => {
+  const { storage, legacy, secure } = fixture();
+  assert.equal(await storage.confirmedAbsent(key), true);
+  legacy.data.set(key, 'old login');
+  assert.equal(await storage.confirmedAbsent(key), false);
+  await storage.setItem(key, 'new login');
+  assert.equal(await storage.confirmedAbsent(key), false);
+  secure.before = async (_action, name) => {
+    if (name === key) throw new Error('Locked');
+  };
+  assert.equal(await storage.getItem(key), null);
+  await assert.rejects(storage.confirmedAbsent(key), /Locked/);
+  secure.before = async () => {};
+  await storage.removeItem(key);
+  assert.equal(await storage.confirmedAbsent(key), true);
+  secure.data.set(key, 'corrupt manifest');
+  assert.equal(await storage.confirmedAbsent(key), false);
+});
 
 test('a native startup refresh retry leaves a newly published recovery verifier intact', async () => {
   const { storage, open } = fixture();
@@ -170,31 +237,37 @@ for (const grant of ['pkce', 'password']) {
   });
 }
 
-test('a fresh native recovery callback saves a login and consumes only its verifier', async (t) => {
-  const { storage } = fixture();
-  const verifier = key + '-code-verifier';
-  const previous = session('old', 'signed-out');
-  await storage.setItem(key, JSON.stringify(previous));
-  assert.ok(await forgetLocalSession(storage, key, previous));
-  await storage.setItem(verifier, JSON.stringify('fresh-verifier/recovery'));
-  const fresh = { ...session('fresh', 'callback'), refresh_token: 'fixture-refresh', expires_in: 3600 };
-  const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409), async (url, options) => {
-    assert.equal(new URL(url).searchParams.get('grant_type'), 'pkce');
-    assert.equal(JSON.parse(options.body).code_verifier, 'fresh-verifier');
-    return Response.json(fresh);
+for (const recognition of ['the SDK verifier', 'the reset link']) {
+  test(`a native recovery callback records its login from ${recognition}`, async (t) => {
+    const { storage, open } = fixture();
+    const verifier = key + '-code-verifier';
+    const previous = session('old', 'signed-out');
+    await storage.setItem(key, JSON.stringify(previous));
+    assert.ok(await forgetLocalSession(storage, key, previous));
+    const sdkRecovery = recognition === 'the SDK verifier';
+    await storage.setItem(verifier, JSON.stringify(sdkRecovery ? 'fresh-verifier/recovery' : 'fresh-verifier'));
+    const fresh = { ...session('fresh', 'callback'), refresh_token: 'fixture-refresh', expires_in: 3600 };
+    const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409), async (url, options) => {
+      assert.equal(new URL(url).searchParams.get('grant_type'), 'pkce');
+      assert.equal(JSON.parse(options.body).code_verifier, 'fresh-verifier');
+      return Response.json(fresh);
+    });
+    const auth = new AuthClient({
+      url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
+      autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true,
+      flowType: 'pkce', fetch: guarded.fetch,
+    });
+    t.after(() => auth.dispose());
+    const exchange = () => auth.exchangeCodeForSession('fixture');
+    const result = await (sdkRecovery ? exchange() : guarded.withRecoveryCode('fixture', exchange));
+    assert.ifError(result.error);
+    assert.equal(result.data.redirectType, sdkRecovery ? 'recovery' : null);
+    const restarted = open();
+    assert.equal(JSON.parse(await restarted.getItem(key)).user.id, 'fresh');
+    assert.equal(storedPasswordRecovery(await restarted.getItem(key)), true);
+    assert.equal(await restarted.getItem(verifier), null);
   });
-  const auth = new AuthClient({
-    url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
-    autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true,
-    flowType: 'pkce', fetch: guarded.fetch,
-  });
-  t.after(() => auth.dispose());
-  const result = await auth.exchangeCodeForSession('fixture');
-  assert.ifError(result.error);
-  assert.equal(result.data.redirectType, 'recovery');
-  assert.equal(JSON.parse(await storage.getItem(key)).user.id, 'fresh');
-  assert.equal(await storage.getItem(verifier), null);
-});
+}
 
 for (const leaving of [false, true]) {
   test(`a native token link ${leaving ? 'cannot restore access after sign-out' : 'establishes a fresh login'}`,
@@ -223,7 +296,7 @@ for (const leaving of [false, true]) {
       const attempt = guarded.withTokenReturn(token, 'fixture-refresh', () => auth.setSession({
         access_token: token,
         refresh_token: 'fixture-refresh',
-      }), (accessToken) => accepted.push(accessToken));
+      }), { onAcceptedAccessToken: (accessToken) => accepted.push(accessToken) });
       await started.promise;
       if (leaving) assert.ok(await forgetLocalSession(storage, key, old));
       response.resolve(Response.json({ id: 'fresh' }));
@@ -274,16 +347,17 @@ test('an expired native token link saves the SDK rotation before announcing the 
   auth.onAuthStateChange((event, next) => {
     if (event === 'TOKEN_REFRESHED') events.push([event, next.access_token]);
   });
-  const result = await guarded.withTokenReturn(expired.access_token, expired.refresh_token, () => auth.setSession(expired), (token) => {
+  const result = await guarded.withTokenReturn(expired.access_token, expired.refresh_token, () => auth.setSession(expired), { recovering: true, onAcceptedAccessToken: (token) => {
     assert.match(secure.data.get(key), /^session-v2:/);
     assert.ok(secure.data.has(stagedKey), 'accepts the token at pointer activation before cleanup');
     events.push(['accepted', token]);
-  });
+  } });
 
   assert.ifError(result.error);
   assert.equal(calls, 2);
   assert.equal(result.data.session.access_token, refreshed.access_token);
   assert.equal(JSON.parse(await open().getItem(key)).refresh_token, refreshed.refresh_token);
+  assert.equal(storedPasswordRecovery(await open().getItem(key)), true);
   assert.deepEqual(events, [['accepted', refreshed.access_token], ['TOKEN_REFRESHED', refreshed.access_token]]);
 });
 
@@ -305,7 +379,7 @@ for (const signedOut of [false, true]) {
       });
       const accepted = [];
       const attempt = guarded.withTokenReturn(expired.access_token, expired.refresh_token, () => auth.setSession(expired),
-        (token) => accepted.push(token));
+        { recovering: true, onAcceptedAccessToken: (token) => accepted.push(token) });
       await started.promise;
 
       // The SDK started with an empty slot, so its own storage check alone
@@ -342,7 +416,7 @@ test('a token link does not inherit the result of an unrelated in-flight SDK ref
   const attempt = guarded.withTokenReturn(expired.access_token, expired.refresh_token, () => {
     installing.resolve();
     return auth.setSession(expired);
-  }, () => assert.fail('An unrelated refresh must not accept the token link'));
+  }, { recovering: true, onAcceptedAccessToken: () => assert.fail('An unrelated refresh must not accept the token link') });
   await installing.promise;
   reply.resolve(Response.json(rotated));
 

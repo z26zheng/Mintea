@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
-import { forgetLocalSession, guardSessionWrites, webExchangeKey } from '../apps/mintea/lib/authSession.ts';
+import { completeStoredPasswordRecovery, forgetLocalSession, guardSessionWrites, storedPasswordRecovery, webExchangeKey } from '../apps/mintea/lib/authSession.ts';
 import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 
 const key = 'test-session';
@@ -42,6 +42,29 @@ function fixture(t, entries = []) {
   }
   return { values, open, storage: storage() };
 }
+
+test('a stalled PKCE callback aborts before a late reply can install a recovery session', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const env = fixture(t, [[key, JSON.stringify(original)], [verifierKey, verifier]]);
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const old = env.open(async (_input, init) => {
+    started.resolve(init.signal);
+    return reply.promise;
+  });
+  const request = old.exchangeCodeForSession('fixture');
+  const signal = await started.promise;
+  t.mock.timers.tick(20_001);
+  assert.equal(signal.aborted, true);
+  assert.match((await request).error?.message, /too long/i);
+  assert.equal(env.values.has(claimKey), false);
+  assert.equal(env.values.has(verifierKey), false);
+  const arriving = env.open(async () => Response.json(next));
+  assert.ifError((await arriving.signInWithPassword(credentials)).error);
+  reply.resolve(Response.json(pending));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(JSON.parse(env.values.get(key)).user.id, next.user.id);
+});
 
 for (const kind of ['pkce', 'password']) {
   for (const replacement of ['signed out', 'switched accounts']) {
@@ -167,7 +190,45 @@ test('a fresh PKCE recovery saves the session and consumes only its verifier', a
   assert.ifError(error);
   assert.equal(data.redirectType, 'recovery');
   assert.equal(JSON.parse(env.values.get(key)).user.id, next.user.id);
+  assert.equal(storedPasswordRecovery(env.values.get(key)), true);
   assert.deepEqual([...env.values.keys()], [key]);
+
+  const refreshed = { ...next, access_token: 'renewed', refresh_token: 'renewed-refresh' };
+  const distinctLogin = { ...next, access_token: 'replacement-login' };
+  const restarted = env.open(async (url) => Response.json(
+    new URL(url).searchParams.get('grant_type') === 'refresh_token' ? refreshed : distinctLogin));
+  assert.equal((await restarted.getSession()).data.session.access_token, next.access_token);
+  assert.ifError((await restarted.refreshSession()).error);
+  assert.equal(JSON.parse(env.values.get(key)).access_token, refreshed.access_token);
+  assert.equal(storedPasswordRecovery(env.values.get(key)), true);
+
+  assert.ifError((await restarted.signInWithPassword(credentials)).error);
+  assert.equal(JSON.parse(env.values.get(key)).access_token, distinctLogin.access_token);
+  assert.equal(storedPasswordRecovery(env.values.get(key)), false);
+});
+
+test('an in-flight SDK renewal cannot restore completed recovery', async (t) => {
+  const env = fixture(t, [[verifierKey, verifier]]);
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const callback = env.open(async () => Response.json(next));
+  assert.ifError((await callback.exchangeCodeForSession('fixture')).error);
+
+  const refreshing = env.open(async () => {
+    started.resolve();
+    return reply.promise;
+  });
+  const renewed = { ...next, access_token: 'renewed', refresh_token: 'renewed-refresh' };
+  const refresh = refreshing.refreshSession();
+  try {
+    await started.promise;
+    assert.equal(await completeStoredPasswordRecovery(env.storage, key, next, () => true), true);
+  } finally {
+    reply.resolve(Response.json(renewed));
+  }
+  assert.ifError((await refresh).error);
+  assert.equal(JSON.parse(env.values.get(key)).access_token, renewed.access_token);
+  assert.equal(storedPasswordRecovery(env.values.get(key)), false);
 });
 
 test('an unsuccessful PKCE callback cleans up its own verifier and claim', async (t) => {
@@ -184,6 +245,7 @@ for (const replace of [false, true]) {
       location: { href: 'https://fixture.invalid/reset-password?code=fixture' },
       history: {
         replaceState() {
+          assert.equal(storedPasswordRecovery(env.values.get(key)), true);
           if (replace) env.values.set(key, JSON.stringify(next));
         },
       },
@@ -202,6 +264,7 @@ for (const replace of [false, true]) {
     if (replace) assert.match(error?.message, /Session changed/);
     else assert.ifError(error);
     assert.equal(JSON.parse(env.values.get(key)).user.id, replace ? next.user.id : pending.user.id);
+    assert.equal(storedPasswordRecovery(env.values.get(key)), !replace);
     assert.deepEqual([...env.values.keys()], [key]);
   });
 }

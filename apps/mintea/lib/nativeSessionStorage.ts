@@ -1,5 +1,5 @@
 import { chunkKey, joinChunks, parseChunkCount, splitIntoChunks } from '@mintea/core';
-import type { AuthStorageEntry } from './authSession';
+import type { AuthStorageEntry, AuthStorageUpdates, AuthStorageValue } from './authSession';
 
 export type SessionStorage = {
   getItem(key: string): Promise<string | null>;
@@ -382,7 +382,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       });
     },
 
-    setIfCurrent(key: string, value: string, matches: (raw: string | null) => boolean) {
+    setIfCurrent(key: string, value: AuthStorageValue, matches: (raw: string | null) => boolean) {
       const fence = removalFences.get(key);
       return inOrder(key, async () => {
         if (fence || removalFences.get(key) !== fence) return false;
@@ -391,7 +391,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
         const raw = await readDurable(key, previous);
         const canPublish = () => removalFences.get(key) === fence && matches(raw);
         if (!canPublish()) return false;
-        return commit(key, value, previous, canPublish, { previousPointer });
+        return commit(key, typeof value === 'string' ? value : value(raw), previous, canPublish, { previousPointer });
       });
     },
 
@@ -425,6 +425,16 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
   };
   return {
     ...storage,
+    // A masked read, a corrupt manifest or a locked phone does not prove a
+    // sign-out. Check the durable pointer in order with credential changes.
+    confirmedAbsent(key: string) {
+      return inOrder(key, async () => {
+        const pointer = parseManifest(await secure.getItem(key));
+        if (pointer.kind === 'removed') return true;
+        if (pointer.kind !== 'missing') return false;
+        return await readDurable(key, pointer) === null;
+      });
+    },
     // The public read deliberately hides a credential after a failed removal.
     // Only a deliberate resume of the same durable login can lift that fence.
     reopenIfCurrent(key: string, matches: (raw: string) => boolean) {
@@ -438,26 +448,27 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       });
     },
     updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
-      updates: readonly AuthStorageEntry[], expected: readonly AuthStorageEntry[] = [], onCommit?: () => void) {
+      makeUpdates: AuthStorageUpdates, expected: readonly AuthStorageEntry[] = [], onCommit?: () => void) {
       return inOrder(key, async () => {
         const previousPointer = await secure.getItem(key);
         const previous = parseManifest(previousPointer);
+        const raw = await readDurable(key, previous);
+        if (!matches(raw)) return false;
+        const updates = typeof makeUpdates === 'function' ? makeUpdates(raw) : makeUpdates;
         const cleanupValues = updates.some(([name, value]) => name === key && value === null)
           ? new Map<string, string | null | undefined>() : null;
         for (const [name, value] of expected) {
-          const actual = name === key ? await readDurable(key, previous) : await readRelated(name);
-          if (actual !== value) return false;
+          if ((name === key ? raw : await readRelated(name)) !== value) return false;
           cleanupValues?.set(name, value);
         }
-        const raw = await readDurable(key, previous);
-        if (!matches(raw)) return false;
         // Keep the values checked before staging. Related keys can be updated
         // by a new password reset or sign-up while the session pointer commits.
+        const related: RelatedRemoval[] = [];
         if (cleanupValues) {
           for (const [name, value] of updates) {
-            if (name !== key && value === null && !cleanupValues.has(name)) {
-              cleanupValues.set(name, await readRelated(name).catch(() => undefined));
-            }
+            if (name === key || value !== null) continue;
+            if (!cleanupValues.has(name)) cleanupValues.set(name, await readRelated(name).catch(() => undefined));
+            related.push([name, cleanupValues.get(name)]);
           }
         }
         const fence = removalFences.get(key);
@@ -473,10 +484,12 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
               },
             })) return false;
           } else if (name === key) {
-            if (!await removeChecked(key, previousPointer, previous, raw, canPublish)) return false;
+            // Once the credential is gone, finishRemoval attempts all matching
+            // records independently. One failed deletion must not suppress the
+            // SDK's sign-out event or prevent the next record from clearing.
+            if (!await removeChecked(key, previousPointer, previous, raw, canPublish, related)) return false;
           } else if (value === null) {
-            if (cleanupValues) await removeRelated([name, cleanupValues.get(name)]);
-            else await storage.removeItem(name);
+            if (!cleanupValues) await storage.removeItem(name);
           } else await storage.setItem(name, value);
         }
         return true;

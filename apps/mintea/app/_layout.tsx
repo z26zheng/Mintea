@@ -47,7 +47,9 @@ function MinteaStack({ sessionVersion = 0 }: { sessionVersion?: number }) {
       }}
       // Remount drafts and query observers while preserving the active route
       // and its deep-link parameters in the root navigator.
-      screenLayout={({ children, route }) => (
+      // Keep the auth navigator mounted, or leaving password recovery can
+      // reset it to an unrelated route and lose the chosen exit destination.
+      screenLayout={({ children, route }) => route.name === '(auth)' ? children : (
         <Fragment key={sessionVersion}>
           {supabase ? <SessionGuard name={route.name}>{children}</SessionGuard> : children}
         </Fragment>

@@ -18,9 +18,16 @@ import {
   type MinteaClient,
 } from '@mintea/core';
 
-import { sessionDataClient, supabase } from './supabase';
+import { initialWebExchange, sessionDataClient, supabase } from './supabase';
 import { authSessionKey, nativeExitWarning, sdkSessionStorage, sessionStorage } from './sessionStorage';
-import { createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession } from './authSession';
+import {
+  completeStoredPasswordRecovery,
+  createAuthSessionBoundary,
+  forgetLocalSession,
+  localSessionId,
+  matchesStoredSession,
+  storedPasswordRecovery,
+} from './authSession';
 import { revokeCurrentDeviceSession, type SignInStatus } from './authFlow';
 import { applySessionEvent, initialSessionState, interruptedExit, observeBrowserSession, rememberExit, storedIdentity } from './sessionState';
 
@@ -47,6 +54,7 @@ type AuthState = {
    * dashboard and never be asked for a new password.
    */
   isRecoveringPassword: boolean;
+  isUpdatingPassword: boolean;
   /**
    * Why the last email or OAuth link failed, if it did. Set from outside any
    * screen — the link can arrive while the app shows anything at all — so the
@@ -100,12 +108,22 @@ export function AuthProvider({
   }));
   const [exit, setExit] = useState<Exit | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [checkingLaunch, setCheckingLaunch] = useState(Platform.OS !== 'web' || Boolean(initialWebExchange));
   const [linkError, setLinkError] = useState<string | null>(null);
-  const recoveryTokens = useRef(new Set<string>());
+  const passwordWrite = useRef<object | null>(null);
+  const [passwordWriteScope, setPasswordWriteScope] = useState<object | null>(null);
+  const exitInProgress = useRef<object | null>(null);
   const committedExit = useRef<((status?: SignInStatus) => void) | null>(null);
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
     const { data, error } = await client.auth.getSession();
     if (error) throw error;
+    if (data.session && Platform.OS === 'web') {
+      // Check durable recovery even before this tab receives its notification.
+      const raw = await sessionStorage.getItem(authSessionKey);
+      if (storedIdentity(() => raw)?.access_token !== data.session.access_token || storedPasswordRecovery(raw)) {
+        throw new Error('Your session changed. Try again.');
+      }
+    }
     return data.session;
   })), [boundary, client, dataScope]);
 
@@ -136,52 +154,72 @@ export function AuthProvider({
       }
 
       const { scope: startedScope } = boundary.snapshot();
-      let recoveryToken: string | undefined;
       try {
         const { error } = link.kind === 'code'
-          ? await client.auth.exchangeCodeForSession(link.code)
+          ? await (link.isRecovery
+            ? sdkSessionStorage.withRecoveryCode(link.code, () => client.auth.exchangeCodeForSession(link.code))
+            : client.auth.exchangeCodeForSession(link.code))
           : await sdkSessionStorage.withTokenReturn(link.accessToken, link.refreshToken, () => client.auth.setSession({
             access_token: link.accessToken,
             refresh_token: link.refreshToken,
-          }), (acceptedToken) => {
-            // setSession emits SIGNED_IN or TOKEN_REFRESHED before resolving.
-            // Bind recovery to the token committed by this particular return.
-            if (link.isRecovery) {
-              recoveryToken = acceptedToken;
-              recoveryTokens.current.add(acceptedToken);
-            }
-          });
+          }), { recovering: link.isRecovery });
         if (error) throw error;
         setLinkError(null);
       } catch (error) {
         if (boundary.snapshot().scope !== startedScope) return;
         setLinkError(error instanceof Error ? friendlyAuthError(error.message) : 'Could not check this sign-in link.');
         setIsLoading(false);
-      } finally {
-        if (recoveryToken) recoveryTokens.current.delete(recoveryToken);
       }
     },
     [boundary, client],
   );
 
-  // Native only: on web Supabase reads the URL itself via detectSessionInUrl.
   useEffect(() => {
-    if (Platform.OS === 'web') return;
-
     let active = true;
+    if (Platform.OS === 'web') {
+      void initialWebExchange?.then((error) => {
+        if (!active) return;
+        setLinkError(error);
+        setCheckingLaunch(false);
+      });
+      return () => { active = false; };
+    }
 
-    // Cold start: the link that launched the app.
-    Linking.getInitialURL().then((url) => {
-      if (active) void handleAuthLink(url);
-    });
-
-    // Running app, foreground or background.
+    let waitingForUrl = true;
+    const pending = new Map<string, Promise<void>>();
+    function receive(url: string) {
+      const inFlight = pending.get(url);
+      if (inFlight) return inFlight;
+      const task = handleAuthLink(url).finally(() => pending.delete(url));
+      pending.set(url, task);
+      return task;
+    }
+    // Android can deliver the same launch twice. Wait for the first exchange
+    // before letting INITIAL_SESSION expose a previously saved account.
     const subscription = Linking.addEventListener('url', ({ url }) => {
-      void handleAuthLink(url);
+      void receive(url);
+    });
+    function finishLaunch() {
+      waitingForUrl = false;
+      void Promise.allSettled([...pending.values()]).then(() => {
+        if (active) setCheckingLaunch(false);
+      });
+    }
+    // A stalled OS lookup must not prevent a normal launch. Ignore its late
+    // result after we have allowed someone to sign in.
+    const timer = setTimeout(finishLaunch, 4_000);
+    void Linking.getInitialURL().then((url) => {
+      if (active && waitingForUrl && url) void receive(url);
+    }).catch(() => {
+      if (active && waitingForUrl) setLinkError('Could not read the sign-in link. Try opening it again.');
+    }).finally(() => {
+      clearTimeout(timer);
+      if (active && waitingForUrl) finishLaunch();
     });
 
     return () => {
       active = false;
+      clearTimeout(timer);
       subscription.remove();
     };
   }, [handleAuthLink]);
@@ -189,24 +227,31 @@ export function AuthProvider({
   useEffect(() => {
     const browser = Platform.OS === 'web' && typeof window !== 'undefined' ? window : null;
     let latest = initialSessionState;
-    function receive(event: AuthChangeEvent, next: Session | null, status?: SignInStatus) {
+    function receive(event: AuthChangeEvent, next: Session | null, status?: SignInStatus, nativeRaw: string | null = null) {
       if (event === 'INITIAL_SESSION' && latest.hasReceivedEvent) return;
       if (event === 'SIGNED_OUT' && latest.hasReceivedEvent && !latest.session) return;
       if (next && boundary.wasRetired(next)) return;
-      // Do not let a delayed tab notification replace a newer sign-in.
-      if (browser && event !== 'INITIAL_SESSION') {
-        const saved = storedIdentity(() => browser.localStorage.getItem(authSessionKey));
-        if (next && next.access_token !== saved?.access_token) return;
-        if (!next && saved && latest.session?.access_token === saved.access_token) return;
+      let raw = nativeRaw;
+      if (browser) {
+        try { raw = browser.localStorage.getItem(authSessionKey); }
+        catch { raw = null; }
       }
+      const saved = storedIdentity(() => raw);
+      // A delayed notification can arrive after a different login commits.
+      if (next && (next.access_token !== saved?.access_token || next.user.id !== saved.user.id)) {
+        if (!latest.hasReceivedEvent) setIsLoading(false);
+        return;
+      }
+      if (browser && !next && saved && latest.session?.access_token === saved.access_token) return;
       const prior = boundary.snapshot();
       const priorId = prior.session && localSessionId(prior.session);
       const sameLogin = prior.session && next && prior.session.user.id === next.user.id &&
         (prior.session.access_token === next.access_token || (priorId && priorId === localSessionId(next)));
-      if (next && recoveryTokens.current.delete(next.access_token)) {
-        event = 'PASSWORD_RECOVERY';
-      }
-      const scope = boundary.record(sameLogin && event === 'SIGNED_IN' ? 'TOKEN_REFRESHED' : event, next);
+      const recovering = next && storedPasswordRecovery(raw);
+      if (recovering && (!sameLogin || !prior.recovering)) event = 'PASSWORD_RECOVERY';
+      else if (event === 'PASSWORD_RECOVERY' || (sameLogin && event === 'SIGNED_IN')) event = 'TOKEN_REFRESHED';
+      const scope = boundary.record(event, next);
+      if (!recovering) boundary.completeRecovery(scope);
       if (prior.session && !sameLogin && prior.scope !== scope) {
         boundary.retire(prior.session);
       }
@@ -224,10 +269,19 @@ export function AuthProvider({
     // The subscription also restores the initial session from storage.
     let active = true;
     const { data } = client.auth.onAuthStateChange((event, next) => {
-      if (!nativeExitWarning) return receive(event, next);
-      // Check the previous process's warning before unmounting the loading
-      // screen, even when the SDK restores or renews its token immediately.
-      return nativeExitWarning.ready.then(() => { if (active) receive(event, next); });
+      if (browser) return receive(event, next);
+      if (event === 'SIGNED_OUT' && 'confirmedAbsent' in sessionStorage) {
+        // Supabase emits SIGNED_OUT even if its conditional cleanup correctly
+        // skipped a replacement login. Ignore that earlier login's exit.
+        const { scope } = boundary.snapshot();
+        return sessionStorage.confirmedAbsent(authSessionKey).then((gone) => {
+          if (active && gone && boundary.snapshot().scope === scope) receive(event, null);
+        }, () => { /* A locked keystore cannot confirm an exit. */ });
+      }
+      // Resolve durable recovery and any interrupted exit before publishing
+      // a restored native session, including one the SDK refreshed at startup.
+      return Promise.all([nativeExitWarning?.ready, next ? sessionStorage.getItem(authSessionKey) : null])
+        .then(([, raw]) => { if (active) receive(event, next, undefined, raw); });
     });
     committedExit.current = (status) => receive('SIGNED_OUT', null, status);
     const stop = browser && observeBrowserSession(browser, authSessionKey,
@@ -265,8 +319,9 @@ export function AuthProvider({
         else void nativeExitWarning?.clear();
         setExit((current) => current === exit ? null : current);
       },
-      isLoading,
+      isLoading: isLoading || checkingLaunch,
       isRecoveringPassword,
+      isUpdatingPassword: passwordWriteScope === dataScope,
       linkError,
       clearLinkError: () => setLinkError(null),
 
@@ -319,7 +374,9 @@ export function AuthProvider({
       signOut: async (status = 'signed-out') => {
         const current = () => boundary.snapshot().scope === dataScope && !!committedExit.current;
         const changed = () => new Error('Check the current account before signing out.');
-        if (!current() || !sessionState.session) throw changed();
+        if (!current() || !sessionState.session || exitInProgress.current === dataScope) throw changed();
+        if (passwordWrite.current === dataScope) throw new Error('Wait until your password finishes saving.');
+        exitInProgress.current = dataScope;
         // Remove the reviewed login under the same lock as token refreshes.
         // The SDK's ordinary signOut waits for the network before deleting
         // shared storage, which can already contain another person's login.
@@ -340,6 +397,8 @@ export function AuthProvider({
         } catch (error) {
           if (current()) setExit((prior) => prior === attempt ? { status, pending: false } : prior);
           throw error;
+        } finally {
+          if (exitInProgress.current === dataScope) exitInProgress.current = null;
         }
       },
 
@@ -367,23 +426,37 @@ export function AuthProvider({
           }
           return recovery;
         }
-        async function withVerifiedRecovery<T>(perform: (recovery: Session) => T) {
-          currentRecovery();
+        currentRecovery();
+        if (passwordWrite.current === dataScope) throw new Error('Wait until your password finishes saving.');
+        if (exitInProgress.current === dataScope) throw changed();
+        passwordWrite.current = dataScope;
+        setPasswordWriteScope(dataScope);
+        try {
           const raw = await sessionStorage.getItem(authSessionKey);
-          const saved = storedIdentity(() => raw);
           const recovery = currentRecovery();
-          if (saved?.user.id !== recovery.user.id || saved.access_token !== recovery.access_token) throw changed();
-          return perform(recovery);
-        }
+          const saved = storedIdentity(() => raw);
+          if (!storedPasswordRecovery(raw) || saved?.user.id !== recovery.user.id ||
+              saved.access_token !== recovery.access_token) throw changed();
 
-        await withVerifiedRecovery((recovery) => updateRecoveryPassword(recovery, password));
-        await withVerifiedRecovery(() => {
+          await updateRecoveryPassword(recovery, password);
+          const current = () => !!committedExit.current && boundary.snapshot().scope === dataScope;
+          const completed = await completeStoredPasswordRecovery(sessionStorage, authSessionKey, recovery, current)
+            .catch(() => {
+              if (!current()) throw changed();
+              throw new Error('Your password was saved. Sign out, then sign in with your new password to finish.');
+            });
+          if (!completed || !current()) throw changed();
           boundary.completeRecovery(dataScope);
-          publishSession((current) => current.dataScope === dataScope ? { ...current, isRecoveringPassword: false } : current);
-        });
+          publishSession((state) => state.dataScope === dataScope ? { ...state, isRecoveringPassword: false } : state);
+        } finally {
+          if (passwordWrite.current === dataScope) {
+            passwordWrite.current = null;
+            setPasswordWriteScope(null);
+          }
+        }
       },
     }),
-    [boundary, client, dataClient, dataScope, exit, sessionState, isLoading, isRecoveringPassword, linkError],
+    [boundary, client, dataClient, dataScope, exit, sessionState, isLoading, checkingLaunch, isRecoveringPassword, passwordWriteScope, linkError],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

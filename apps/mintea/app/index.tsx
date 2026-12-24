@@ -17,13 +17,14 @@ export default function Index() {
 }
 
 function AuthGate() {
-  const { session, isLoading, isRecoveringPassword } = useAuth();
+  const { session, isLoading, isRecoveringPassword, linkError } = useAuth();
 
   if (isLoading) return <Loading />;
 
   // A recovery link produces a valid session, so this check has to come before
   // the session check or the user sails past the password form.
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
+  if (!session && linkError) return <Redirect href="/(auth)/sign-in" />;
 
   if (Platform.OS !== 'web') {
     return session ? (
