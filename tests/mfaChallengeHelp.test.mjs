@@ -219,7 +219,12 @@ test('a failed verification exit stays visible on return with retry and an expli
     view.auth.verificationExit = 'failed';
     view.setFocused(true);
     const failed = view.render();
-    assert.ok(failed.some(({ props }) => props.children === 'Could not sign out. You’re still signed in.'));
+    const warning = failed.find(({ type }) => type === 'AuthFrame')?.props;
+    assert.equal(warning.title, 'You’re still signed in');
+    assert.match(warning.description, /Your details are hidden.*Close other Mintea tabs/);
+    assert.equal(warning.announceDescription, true);
+    assert.ok(warning.webFocus);
+    assert.equal(warning.webFocus, button('Try signing out again').ref);
     assert.equal(failed.some(({ type }) => type === 'Loading'), false);
     for (const { props } of failed) {
       const { title, description, label, accessibilityLabel, href, children } = props;

@@ -10,6 +10,13 @@ import { AuthButton, AuthFrame, AuthNotice, AuthResourceLink, AuthTextButton } f
 export type VerificationAction = RefObject<AbortController | 'cancel' | null>;
 export type Cancellation = { action: VerificationAction; cancelling: boolean; onCancelChange: (busy: boolean) => void };
 
+export const interruptedSignOut = {
+  title: 'You’re still signed in',
+  description: Platform.OS === 'web'
+    ? 'Your details are hidden. Close other Mintea tabs and allow site data, then try again.'
+    : 'Your details are hidden. Unlock this device and try again.',
+};
+
 // The first assurance check usually finishes without a second step.
 // Stay on the original route so a password reset, invitation or deep link
 // follows its own continuation when the answer arrives.
@@ -39,14 +46,13 @@ function SlowVerification({ invite, reviewFamily }: { invite: string | null; rev
   const retry = useRef<View>(null);
   const [cancelling, setCancelling] = useState(false);
   const browser = Platform.OS === 'web';
-  const description = verificationExit === 'failed'
-    ? browser ? 'Your details are hidden here. Close other Mintea tabs and allow site data, then try again.'
-      : 'Your details are hidden. Unlock this device and try again.'
+  const failed = verificationExit === 'failed';
+  const description = failed ? interruptedSignOut.description
     : browser ? 'Your details are hidden. Cancelling signs you out of Mintea in all tabs in this browser.'
       : 'Your details are hidden. Cancelling signs you out of Mintea on this device.';
   return (
-    <AuthFrame title={verificationExit ? 'Sign-in paused' : 'Checking your sign-in'} glyph="lock-closed-outline"
-      description={description} webFocus={verificationExit === 'failed' && !cancelling ? retry : undefined}>
+    <AuthFrame title={failed ? interruptedSignOut.title : verificationExit ? 'Signing out…' : 'Checking your sign-in'} glyph="lock-closed-outline"
+      description={description} announceDescription={failed} compact={failed} webFocus={failed && !cancelling ? retry : undefined}>
       <CancelVerification invite={invite} reviewFamily={reviewFamily} action={action} retry={retry}
         cancelling={cancelling} onCancelChange={setCancelling} />
       <AuthResourceLink href="/help" label="Sign-in help" disabled={cancelling || verificationExit === 'pending'} />
@@ -120,8 +126,7 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
 
   return (
     <View className="gap-2">
-      {error ? <AuthNotice error>{error}</AuthNotice>
-        : failed ? <AuthNotice error>Could not sign out. You’re still signed in.</AuthNotice> : null}
+      {error ? <AuthNotice error>{error}</AuthNotice> : null}
       {failed ? <AuthButton ref={retry} label="Try signing out again" disabled={busy || resuming} onPress={() => { void cancel(); }} />
         : <AuthTextButton label={busy ? 'Signing out…' : 'Cancel and sign out'}
           disabled={busy} onPress={() => { void cancel(); }} />}

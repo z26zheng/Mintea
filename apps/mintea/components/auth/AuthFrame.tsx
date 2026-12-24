@@ -24,10 +24,11 @@ export function dismissNativeAuthKeyboard() {
   if (Platform.OS !== 'web') Keyboard.dismiss();
 }
 
-export function AuthFrame({ title, headingNotice, description, glyph, nativeHome, compact = false, layoutHeight, webFocus, children }: {
+export function AuthFrame({ title, headingNotice, description, announceDescription, glyph, nativeHome, compact = false, layoutHeight, webFocus, children }: {
   title: string;
   headingNotice?: string | null;
   description?: string | undefined;
+  announceDescription?: boolean;
   glyph?: Icon;
   nativeHome?: NativeAuthHome | undefined;
   compact?: boolean;
@@ -104,7 +105,8 @@ export function AuthFrame({ title, headingNotice, description, glyph, nativeHome
                   </Text>
                 </View>
                 {description ? (
-                  <Text className="mt-2 text-base leading-6 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
+                  <Text {...(announceDescription ? { accessibilityRole: 'alert' as const, accessibilityLabel: `${title}. ${description}` } : {})}
+                    className="mt-2 text-base leading-6 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
                     {description}
                   </Text>
                 ) : null}

@@ -5,7 +5,7 @@ import type { Session } from '@supabase/supabase-js';
 import { isAuthenticatorCode } from '@mintea/core';
 
 import { AuthButton, AuthFrame, AuthNotice, AuthResourceLink, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
-import { CancelVerification, type VerificationAction, type Cancellation } from '../../components/auth/VerificationExit';
+import { CancelVerification, interruptedSignOut, type VerificationAction, type Cancellation } from '../../components/auth/VerificationExit';
 import { FinishSignIn } from '../../components/auth/FinishSignIn';
 import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { Field, Loading } from '../../components/ui';
@@ -35,14 +35,16 @@ function VerificationSession() {
     authReturn?.invite ?? resumedInvite;
 
   if (isLoading || mfaStatus === 'checking') {
+    const failed = verificationExit === 'failed';
     return (
-      <AuthFrame title={verificationExit ? 'Sign-in paused' : 'Checking your sign-in'} glyph="lock-closed-outline"
-        webFocus={verificationExit === 'failed' && !cancelling ? retry : undefined}>
+      <AuthFrame title={failed ? interruptedSignOut.title : verificationExit ? 'Signing out…' : 'Checking your sign-in'}
+        glyph="lock-closed-outline" description={failed ? interruptedSignOut.description : undefined}
+        compact={failed} announceDescription={failed} webFocus={failed && !cancelling ? retry : undefined}>
         {!verificationExit ? <Loading /> : null}
-        <AuthenticatorHelp disabled={cancelling || verificationExit === 'pending'} />
         {!isLoading && session ? (
           <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} retry={retry} {...cancellation} />
         ) : null}
+        <AuthenticatorHelp disabled={cancelling || verificationExit === 'pending'} />
       </AuthFrame>
     );
   }
