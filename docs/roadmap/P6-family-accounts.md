@@ -15,6 +15,12 @@ sign-in and two-factor verification. On the web, Google or an email link may
 require pasting it again. **Check invitation** previews a change. Joining
 requires a separate confirmation.
 
+If the connection fails before joining, reconnect and check the invitation
+again. If the reply is lost after confirmation, choose **Check join
+status**. This reads the invitation without sending another join request.
+A completed join shows the family name. A late reply can refresh membership
+for the original login but cannot move a different reader to the dashboard.
+
 Verified non-owners can leave when they have no dependent records. Moving
 financial history between households remains planned.
 

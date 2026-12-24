@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Platform, ScrollView, Text, View } from 'react-native';
 import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -10,6 +10,7 @@ import {
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { useDismiss } from '../../lib/useDismiss';
 import { useAuth, useClient } from '../../lib/auth';
+import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { PendingVerification } from '../../components/auth/VerificationExit';
 import { FAMILY_SWITCH_RESUME, familyInviteDestination, familyInviteFromFragment, familySwitchDestination, normalizeInviteToken, readFamilyInvitationInput } from '../../lib/authFlow';
 import { SessionSettings } from '../../components/settings/SessionSettings';
@@ -58,20 +59,41 @@ function invitationToken(input: string) {
 }
 
 type PreviewRequest = { token: string; isCurrent: () => boolean };
-type JoinRequest = PreviewRequest & { review: FamilyInvitationReview; userId: string };
+type JoinRequest = PreviewRequest & {
+  review: FamilyInvitationReview;
+  userId: string;
+  sameSession: () => boolean;
+  sameReview: () => boolean;
+};
+
+class JoinUnconfirmed extends Error {
+  constructor() {
+    super('Couldn’t confirm whether you joined. Choose Check join status before trying again.');
+  }
+}
+
+function invitationError(error: unknown): string | undefined {
+  const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  if (code === '22023') return 'This invitation is unavailable. Use the invited email or ask the sender for a new link.';
+  if (code === '42501') return 'Verify your sign-in and check the invitation again.';
+  if (code === '40001') return 'Your join review changed. Check the invitation again before joining.';
+}
 
 function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   initialToken: string; switchReview: boolean; pastedHandoff: boolean;
 }) {
   const client = useClient();
   const router = useRouter();
+  const navigation = useNavigation();
   const dismiss = useDismiss('/(tabs)/dashboard');
   const focused = useIsFocused();
   const queryClient = useQueryClient();
-  const { session, sessionScope, switchFamilyAccount } = useAuth();
+  const monitor = useAccountAccess()?.monitor;
+  const { authTask, session, sessionScope, switchFamilyAccount } = useAuth();
   const [token, setToken] = useState(initialToken);
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<FamilyInvitationReview | null>(null);
+  const [checkStatus, setCheckStatus] = useState(false);
   const [inputRevision, setInputRevision] = useState(0);
   const [leaving, setLeaving] = useState(false);
   const reviewed = useRef<FamilyInvitationReview | null>(null);
@@ -83,8 +105,13 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   const validToken = invitationToken(token);
   const original = normalizeInviteToken(initialToken);
   const pasted = pastedHandoff || validToken !== original;
-  const isActiveSession = () => active.current !== null && latestSession.current === sessionScope;
+  const isActiveSession = () => navigation.isFocused() && active.current !== null && latestSession.current === sessionScope;
   const isCurrent = () => isActiveSession() && latestInputRevision.current === inputRevision;
+
+  function bindSession(userId: string) {
+    const epoch = authTask.getEpoch();
+    return () => latestSession.current === sessionScope && authTask.isUser(userId) && authTask.getEpoch() === epoch;
+  }
 
   const preview = useMutation({
     mutationFn: (request: PreviewRequest) => {
@@ -96,9 +123,13 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
       if (pendingPreview.current !== request || !request.isCurrent()) return;
       reviewed.current = result;
       setReview(result);
+      setCheckStatus(false);
+      if (result.status === 'joined') void monitor?.verifyAfterReturn();
     },
     onError: (caught, request) => {
-      if (pendingPreview.current === request && request.isCurrent()) setError(caught.message);
+      if (pendingPreview.current !== request || !request.isCurrent()) return;
+      setError(!onlineManager.isOnline() ? 'Reconnect to check the invitation.'
+        : invitationError(caught) ?? 'Couldn’t check the invitation. Check your connection and try again.');
     },
     onSettled: (_data, _error, request) => {
       if (pendingPreview.current === request) pendingPreview.current = null;
@@ -129,40 +160,68 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
       const requireCurrentReview = () => {
         if (!request.isCurrent()) throw new Error('Review the invitation before joining.');
       };
+      const requireConnection = () => {
+        if (!onlineManager.isOnline()) throw new Error('Reconnect, then check the invitation again before joining.');
+      };
       const { review: decision, token: invite, userId } = request;
       if (decision.status !== 'ready' || !decision.revision) {
         throw new Error('Review the invitation before joining.');
       }
       requireCurrentReview();
-      const profile = await fetchProfile(client);
+      requireConnection();
+      const profile = await fetchProfile(client).catch(() => null);
       requireCurrentReview();
+      requireConnection();
+      if (!profile) throw new Error('Couldn’t verify your current Family. Check the invitation again.');
       if (profile.id !== userId || profile.household_id !== decision.source_household_id) {
         throw new Error('Your current family changed. Review the invitation again.');
       }
-      const restorePlanning = await preparePlanningForFamilyJoin(queryClient, profile.id, profile.household_id);
+      // Convert any device plans still stored under the original household
+      // before moving. The access monitor retains the current in-memory plans.
+      await preparePlanningForFamilyJoin(queryClient, profile.id, profile.household_id).catch(() => {
+        throw new Error('Couldn’t prepare your saved plans. Open Plan to check them, then review the invitation again.');
+      });
       requireCurrentReview();
-      await acceptReviewedFamilyInvitation(client, invite, decision.revision);
-      return restorePlanning;
+      requireConnection();
+      try {
+        await acceptReviewedFamilyInvitation(client, invite, decision.revision);
+      } catch (error) {
+        const rejected = invitationError(error);
+        if (rejected) throw new Error(rejected);
+        throw new JoinUnconfirmed();
+      }
     },
-    onSuccess: (restorePlanning) => {
-      queryClient.clear();
-      restorePlanning();
-      router.replace('/(tabs)/dashboard');
+    onSuccess: (_, request) => {
+      // Membership can change after the reader leaves this route. Verify the
+      // originating workspace, preserving its current personal plans.
+      if (request.sameSession()) void monitor?.verifyAfterReturn();
+      const openDashboard = request.isCurrent();
+      if (request.sameReview()) {
+        reviewed.current = null;
+        setReview(null);
+      }
+      if (openDashboard) router.replace('/(tabs)/dashboard');
     },
     onError: (caught, request) => {
-      if (!request.isCurrent()) return;
+      const unconfirmed = caught instanceof JoinUnconfirmed;
+      if (unconfirmed && request.sameSession()) void monitor?.verifyAfterReturn();
+      if (!request.sameReview()) return;
       reviewed.current = null;
       setReview(null);
+      setCheckStatus(unconfirmed);
       setError(caught.message);
     },
     onSettled: () => { submitting.current = false; },
+    networkMode: 'always',
+    retry: false,
     gcTime: 0,
   });
   const busy = preview.isPending || accept.isPending || leaving;
 
   function inspect() {
-    if (!validToken || !isCurrent() || submitting.current || pendingPreview.current) return;
-    const request = { token: validToken, isCurrent };
+    if (!session || !validToken || !isCurrent() || submitting.current || pendingPreview.current) return;
+    const sameSession = bindSession(session.user.id);
+    const request = { token: validToken, isCurrent: () => isCurrent() && sameSession() };
     pendingPreview.current = request;
     reviewed.current = null;
     setReview(null);
@@ -185,6 +244,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
     retirePreview();
     reviewed.current = null;
     setReview(null);
+    setCheckStatus(false);
     setError(null);
     setLeaving(true);
     try {
@@ -226,6 +286,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
                 setToken(value);
                 setInputRevision(latestInputRevision.current);
                 setReview(null);
+                setCheckStatus(false);
                 setError(null);
                 reviewed.current = null;
               }}
@@ -240,7 +301,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
             />
 
             <View className="mt-4 flex-row flex-wrap items-start gap-3">
-              <Button label={preview.isPending ? 'Checking invitation…' : review ? 'Check again' : 'Check invitation'}
+              <Button label={preview.isPending ? 'Checking invitation…' : checkStatus ? 'Check join status' : review ? 'Check again' : 'Check invitation'}
                 variant={review ? 'ghost' : 'primary'} onPress={inspect} loading={preview.isPending} disabled={!validToken || busy} />
               <SessionSettings key={inputRevision} hasDrafts={false}
                 invitationSwitch={{ enabled: Boolean(validToken) && !accept.isPending && !leaving, mayNeedRepaste: Platform.OS === 'web' && pasted,
@@ -299,11 +360,14 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
                         onPress={() => {
                           if (!validToken || !isCurrent() || submitting.current || pendingPreview.current || reviewed.current !== review) return;
                           const focus = active.current;
+                          const userId = session.user.id;
+                          const sameSession = bindSession(userId);
+                          const sameReview = () => sameSession() && latestInputRevision.current === inputRevision && reviewed.current === review;
                           submitting.current = true;
                           setError(null);
                           accept.mutate({
-                            token: validToken, userId: session.user.id, review,
-                            isCurrent: () => isCurrent() && active.current === focus && reviewed.current === review,
+                            token: validToken, userId, review, sameSession, sameReview,
+                            isCurrent: () => isActiveSession() && active.current === focus && sameReview(),
                           });
                         }} />
                     ) : null}

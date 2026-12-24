@@ -149,7 +149,8 @@ test('closing an invitation returns to Family, with Overview as the fallback for
   for (const hasBack of [true, false]) {
     const actions = [];
     const router = { canGoBack: () => hasBack, back: () => actions.push('back'), replace: (href) => actions.push(href) };
-    const expo = { useRouter: () => router, useLocalSearchParams: () => ({}), useIsFocused: () => true };
+    const expo = { useRouter: () => router, useLocalSearchParams: () => ({}), useIsFocused: () => true,
+      useNavigation: () => ({ isFocused: () => true }) };
     const auth = { session: { user: { id: 'viewer', email: 'viewer@example.test' } }, sessionScope: {}, mfaStatus: 'ready' };
     let close;
     const { default: Route } = loadRoute('app/family/accept.tsx', {
@@ -159,7 +160,8 @@ test('closing an invitation returns to Family, with Overview as the fallback for
       '@tanstack/react-query': { useQueryClient: empty, useMutation: () => ({ mutate: unexpected }) },
       '@mintea/core': {},
       '../../lib/auth': { useAuth: () => auth, useClient: empty },
-      '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': {},
+      '../../lib/authFlow': authFlow, '../../lib/accountAccessBoundary': { useAccountAccess: empty },
+      '../../lib/usePlanningWorkspace': {},
       '../../lib/useDismiss': loadRoute('lib/useDismiss.ts', { 'expo-router': expo }),
       '../../lib/supabase': { isSupabaseConfigured: true },
       '../../components/settings/SessionSettings': { SessionSettings: empty },
@@ -185,7 +187,7 @@ test('a second Family link on an existing route starts a new review without expo
     'expo-router': { useLocalSearchParams: () => ({ token, '#': fragment }) },
     'react-native': {}, '@tanstack/react-query': {}, '@mintea/core': {},
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: userId } }, sessionScope, mfaStatus: 'ready' }) },
-    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': {}, '../../lib/useDismiss': {},
+    '../../lib/authFlow': authFlow, '../../lib/accountAccessBoundary': {}, '../../lib/usePlanningWorkspace': {}, '../../lib/useDismiss': {},
     '../../components/settings/SessionSettings': {},
     '../../lib/supabase': { isSupabaseConfigured: true }, '../../components/ui': {},
   });
@@ -229,7 +231,7 @@ test('a confirmed pasted invitation uses a tokenless switch route and a new link
     'expo-router': { Redirect, useLocalSearchParams: () => ({ '#': fragment }) },
     'react-native': { Platform: { OS: 'web' } }, '@tanstack/react-query': {}, '@mintea/core': {},
     '../../lib/auth': { useAuth: () => ({ session: null, mfaStatus: 'ready', familySwitch: { token: saved, pasted: true, from: null } }) },
-    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': {}, '../../lib/useDismiss': {},
+    '../../lib/authFlow': authFlow, '../../lib/accountAccessBoundary': {}, '../../lib/usePlanningWorkspace': {}, '../../lib/useDismiss': {},
     '../../components/settings/SessionSettings': {}, '../../lib/supabase': { isSupabaseConfigured: true }, '../../components/ui': {},
   });
   const Gate = Route().type;
@@ -246,10 +248,15 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
   const switches = [];
   const joins = [];
   const dismissals = [];
+  const destinations = [];
+  const checks = [];
+  const monitor = { verifyAfterReturn: () => { checks.push('membership'); return Promise.resolve(); } };
   const queryClient = new QueryClient();
   let focused = true;
   let index = 0;
-  const auth = { session: { user: { id: 'reader', email: 'reader@example.test' } }, sessionScope: {}, mfaStatus: 'ready' };
+  const authTask = authFlow.createAuthTask();
+  authTask.setUser('reader');
+  const auth = { session: { user: { id: 'reader', email: 'reader@example.test' } }, sessionScope: {}, authTask, mfaStatus: 'ready' };
   function useState(initial) {
     const slot = index++;
     if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial;
@@ -279,7 +286,8 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
         slots[slot] = { deps, cleanup: effect() };
       },
     },
-    'expo-router': { useRouter: () => ({ replace: empty }), useLocalSearchParams: () => ({ token }), useIsFocused: () => focused },
+    'expo-router': { useRouter: () => ({ replace: (href) => destinations.push(href) }), useLocalSearchParams: () => ({ token }),
+      useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }) },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, ScrollView: pass },
     '@tanstack/react-query': {
       onlineManager, useQueryClient: () => queryClient,
@@ -308,7 +316,8 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
       switches.push({ ...request, invitation, isActive });
       return request.promise;
     } }), useClient: empty },
-    '../../lib/authFlow': authFlow, '../../lib/usePlanningWorkspace': { preparePlanningForFamilyJoin },
+    '../../lib/authFlow': authFlow, '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor }) },
+    '../../lib/usePlanningWorkspace': { preparePlanningForFamilyJoin },
     '../../lib/useDismiss': { useDismiss: () => () => dismissals.push('closed') }, '../../lib/supabase': { isSupabaseConfigured: true },
     '../../components/settings/SessionSettings': { SessionSettings },
     '../../components/ui': { Screen: pass, Card: pass, Button, Field, IconBadge: empty, ModalHeader, ErrorNotice },
@@ -316,7 +325,7 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
   const invitation = Route().type();
   slots.length = 0;
   return {
-    token, previews, switches, joins, auth, dismissals,
+    token, previews, switches, joins, auth, dismissals, destinations, checks,
     setFocused(value) { focused = value; },
     render() {
       index = 0;
@@ -419,6 +428,94 @@ test('a new invitation or account review retires a join waiting on its profile o
   }
 });
 
+test('a dispatched Family join refreshes only its original login and never redirects a departed screen', async () => {
+  for (const outcome of ['current', 'blur', 'reopened', 'replacement', 'same-user replacement']) {
+    const screen = invitationScreen();
+    screen.render().button('Check invitation').onPress();
+    await settleInvitation();
+    screen.previews[0].resolve(joinableInvitation);
+    await settleInvitation();
+    screen.render().button('Join family').onPress();
+    await settleInvitation();
+    assert.equal(screen.joins.length, 1);
+
+    if (outcome === 'blur' || outcome === 'reopened') screen.setFocused(false);
+    if (outcome === 'reopened') {
+      screen.render();
+      screen.setFocused(true);
+      screen.render();
+    }
+    // A replacement can be known to the auth provider before this route rerenders.
+    if (outcome === 'replacement') screen.auth.authTask.setUser('replacement');
+    if (outcome === 'same-user replacement') screen.auth.authTask.suppress();
+    screen.joins[0].resolve();
+    await settleInvitation();
+    assert.deepEqual(screen.checks, outcome.includes('replacement') ? [] : ['membership'], outcome);
+    assert.deepEqual(screen.destinations, outcome === 'current' ? ['/(tabs)/dashboard'] : [], outcome);
+    if (outcome === 'reopened') assert.equal(screen.render().button('Join family'), undefined);
+  }
+});
+
+test('an offline Family join settles without queuing and reconnecting requires a fresh review', async () => {
+  const wasOnline = onlineManager.isOnline();
+  for (const offlineAt of ['confirmation', 'profile response']) {
+    const profile = Promise.withResolvers();
+    const reads = [];
+    const screen = invitationScreen({ fetchProfile: () => { reads.push('profile'); return profile.promise; } });
+    try {
+      onlineManager.setOnline(true);
+      screen.render().button('Check invitation').onPress();
+      await settleInvitation();
+      screen.previews[0].resolve(joinableInvitation);
+      await settleInvitation();
+      if (offlineAt === 'confirmation') onlineManager.setOnline(false);
+      screen.render().button('Join family').onPress();
+      await settleInvitation();
+      onlineManager.setOnline(false);
+      profile.resolve({ id: 'reader', household_id: 'current' });
+      await settleInvitation();
+      assert.deepEqual(reads, offlineAt === 'confirmation' ? [] : ['profile']);
+      assert.deepEqual(screen.joins, []);
+      assert.match(screen.render().error, /Reconnect, then check the invitation again/);
+      onlineManager.setOnline(true);
+      await settleInvitation();
+      assert.deepEqual(screen.joins, []);
+      assert.equal(screen.render().button('Join family'), undefined);
+      assert.equal(screen.render().button('Check invitation').disabled, false);
+    } finally {
+      onlineManager.setOnline(wasOnline);
+    }
+  }
+});
+
+test('a lost Family join confirmation offers a read-only status check and recovers an already joined Family', async () => {
+  const screen = invitationScreen();
+  screen.render().button('Check invitation').onPress();
+  await settleInvitation();
+  screen.previews[0].resolve(joinableInvitation);
+  await settleInvitation();
+  const confirm = screen.render().button('Join family').onPress;
+  confirm();
+  await settleInvitation();
+  screen.joins[0].reject(new Error('TypeError: Network request failed'));
+  await settleInvitation();
+  assert.match(screen.render().error, /confirm whether you joined/);
+  assert.deepEqual(screen.checks, ['membership']);
+  assert.deepEqual(screen.destinations, []);
+  assert.equal(screen.render().button('Join family'), undefined);
+  confirm();
+  screen.render().button('Check join status').onPress();
+  await settleInvitation();
+  assert.equal(screen.joins.length, 1);
+  assert.equal(screen.previews[1].token, screen.token);
+  screen.previews[1].resolve({ ...joinableInvitation, status: 'joined', revision: null });
+  await settleInvitation();
+  assert.equal(screen.render().button('Join family'), undefined);
+  assert.deepEqual(screen.destinations, []);
+  screen.render().button('Go to dashboard').onPress();
+  assert.deepEqual(screen.destinations, ['/(tabs)/dashboard']);
+});
+
 test('confirming a switch retires a stalled preview, and a failed switch allows a fresh review', async () => {
   for (const outcome of ['resolve', 'reject']) {
     const screen = invitationScreen();
@@ -515,7 +612,7 @@ test('joining excludes confirm, and a retired preview cannot launch a join from 
   screen.joins[0].reject(new Error('Join failed'));
   await settleInvitation();
 
-  screen.render().button('Check invitation').onPress();
+  screen.render().button('Check join status').onPress();
   await settleInvitation();
   screen.previews[1].resolve(joinableInvitation);
   await settleInvitation();
