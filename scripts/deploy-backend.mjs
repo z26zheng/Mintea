@@ -228,7 +228,38 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    ) as transaction_edit_guard
+    ) as transaction_edit_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224060000'
+    ) and not exists (
+      select 1
+      from (values
+        ('public.list_savings_contribution_activity(uuid,uuid,integer,uuid)',
+          array['p_household_id', 'p_after_id', 'p_limit', 'p_goal_id', 'id', 'goal_id', 'amount_cents', 'created_at', 'reversed_at', 'can_reverse'],
+          's', 'record'::regtype,
+          array['i', 'i', 'i', 'i', 't', 't', 't', 't', 't', 't']::"char"[],
+          array['uuid', 'uuid', 'bigint', 'timestamptz', 'timestamptz', 'boolean']::regtype[]),
+        ('public.reverse_reviewed_savings_contribution(uuid,uuid,integer,uuid,bigint)',
+          array['p_household_id', 'p_goal_id', 'p_revision', 'p_contribution_id', 'p_amount_cents'],
+          'v', 'boolean'::regtype, null, null)
+      ) as correction(signature, argument_names, volatility, result_type, argument_modes, output_types)
+      left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(correction.signature)
+      where rpc.oid is null or rpc.prokind <> 'f' or not rpc.prosecdef
+        or rpc.provolatile::text <> correction.volatility or rpc.prorettype <> correction.result_type
+        or rpc.proretset <> (correction.output_types is not null)
+        or rpc.proargnames is distinct from correction.argument_names
+        or rpc.proargmodes is distinct from correction.argument_modes
+        or rpc.proallargtypes[rpc.pronargs + 1:]::regtype[] is distinct from correction.output_types
+        or rpc.pronargdefaults <> 0 or rpc.provariadic <> 0
+        or ('search_path=""' = any(rpc.proconfig)) is distinct from true
+        or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        or has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        or exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    ) as private_goal_correction_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -267,6 +298,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].transaction_edit_guard !== true) {
     throw new Error('Could not verify the transaction editing migration and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].private_goal_correction_guard !== true) {
+    throw new Error('Could not verify the private savings correction migration and RPCs. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
