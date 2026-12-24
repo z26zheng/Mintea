@@ -9,6 +9,7 @@ import {
   accountsQuery,
   ACTIVITY_SETUP_HELP,
   BUDGET_CURRENCY,
+  canConfirmManualAccountBalance,
   canReviewManualActivityBalance,
   captureManualTransaction,
   categoryTreeQuery,
@@ -458,9 +459,9 @@ function NewTransaction() {
   const recorded = savedFrom && (savedInput?.kind !== 'transfer' || savedTo) ? create.data?.transaction_id : undefined;
   const addReceipt = completed?.openReceipt;
   const balanceActionsReady = Boolean(recorded && !checking && monitor.verifiedScope() && monitor.getSnapshot().revision === revision);
-  const latestBalanceAccounts = useRef<string[]>([]);
+  const latestBalanceAccounts = useRef<AccountRow[]>([]);
   latestBalanceAccounts.current = balanceActionsReady
-    ? [savedFrom, savedTo].filter((account) => canReviewManualActivityBalance(account, completed?.viewerId)).map(({ id }) => id) : [];
+    ? [savedFrom, savedTo].filter((account) => canReviewManualActivityBalance(account, completed?.viewerId)) : [];
 
   useEffect(() => {
     if (!recorded || !completed || !focused || completedExit.current || balanceReturn.current ||
@@ -493,7 +494,7 @@ function NewTransaction() {
     }
     if (!returningBalance.departed || checking) return;
     balanceReturn.current = null;
-    const trigger = latestBalanceAccounts.current.includes(returningBalance.id) ? returningBalance.trigger.current : null;
+    const trigger = latestBalanceAccounts.current.some(({ id }) => id === returningBalance.id) ? returningBalance.trigger.current : null;
     const target = trigger ?? recordedHeading.current;
     if (native && target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
   }, [checking, focused, native]);
@@ -511,13 +512,17 @@ function NewTransaction() {
   }
 
   function reviewBalanceAction(account: AccountRow | undefined, label: string, trigger: RefObject<View | null>) {
-    if (!canReviewManualActivityBalance(account, completed?.viewerId)) return null;
+    const viewerId = completed?.viewerId;
+    if (!viewerId || !canReviewManualActivityBalance(account, viewerId)) return null;
     return <Button ref={trigger} label={label} variant="ghost" disabled={!balanceActionsReady}
       accessibilityLabel={`Review balance for ${accountChoiceLabel(account, accountQualifiers)}`} onPress={(event) => {
-        if (!focused || completedExit.current || balanceReturn.current || !latestBalanceAccounts.current.includes(account.id) ||
+        const latest = latestBalanceAccounts.current.find(({ id }) => id === account.id);
+        if (!latest || !focused || completedExit.current || balanceReturn.current ||
           !onlineManager.isOnline() || !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision) return;
         balanceReturn.current = { id: account.id, trigger, departed: false };
-        openModal({ pathname: '/account/[id]', params: { id: account.id } }, event.currentTarget, () => recordedHeading.current);
+        const params = canConfirmManualAccountBalance(latest, viewerId)
+          ? { id: latest.id, focus: 'balance' } : { id: latest.id };
+        openModal({ pathname: '/account/[id]', params }, event.currentTarget, () => recordedHeading.current);
       }} />;
   }
 

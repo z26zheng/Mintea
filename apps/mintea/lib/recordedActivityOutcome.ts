@@ -62,10 +62,10 @@ export function recordDuringAccountSetup(
 }
 
 export function recordedActivityBalanceNote(account: Pick<AccountRow, 'is_manual' | 'visibility'>, transfer: boolean) {
-  if (transfer) return 'No money moved in Mintea. The account balances stay as they were.';
+  if (transfer) return 'No money moved in Mintea. Each account balance is updated separately.';
   if (!account.is_manual) return 'Your bank updates the balance. Check for a duplicate when this account syncs.';
-  return account.visibility === 'family' ? 'This entry leaves the shared balance unchanged.'
-    : 'This entry leaves your balance unchanged.';
+  return account.visibility === 'family' ? 'Recording activity leaves the shared balance unchanged. Balances are updated separately.'
+    : 'Recording activity leaves your balance unchanged. Balances are updated separately.';
 }
 
 // The route carries only the token. The originating list and composer share its in-memory cache entry.

@@ -1617,13 +1617,16 @@ test('the balance shortcut waits for a fresh read and records an unchanged balan
   assert.deepEqual(editor.writes, []);
 });
 
-test('the balance shortcut saves a changed amount once and waits for Done', async () => {
-  const editor = manualCardEditor('viewer', {}, 'ios', [], undefined, {
+test('the balance shortcut names the exact account, saves a changed amount once and waits for Done', async () => {
+  const duplicate = { id: 'twin', household_id: 'home', owner_user_id: 'viewer', name: 'Card', type: 'credit', currency: 'CAD', is_manual: true };
+  const editor = manualCardEditor('viewer', {}, 'ios', [duplicate], undefined, {
     focus: 'balance', initialSnapshot: { balanceCents: -1100, currency: 'CAD' },
   });
   const clean = editor.render();
+  assert.equal(clean('Card · Account 1').accessibilityRole, 'header');
   assert.ok(clean('Balance confirmed for 2026-12-23.'));
   assert.equal(clean('Done').disabled, false);
+  assert.deepEqual(editor.writes, []);
   const field = 'Amount owed or credit (CAD)';
   clean(field).onChangeText('12.345');
   const invalid = editor.render();
@@ -1653,6 +1656,7 @@ test('the balance shortcut saves a changed amount once and waits for Done', asyn
   saved('Done').onPress();
   assert.equal(editor.dismissed, 1);
   assert.equal(editor.writes.length, 1);
+  assert.equal(editor.writes[0].basis.id, 'card');
   assert.equal(editor.writes[0].basis.updated_at, 'revision');
   assert.deepEqual(editor.writes[0].patch, { balanceCents: 0 });
   assert.deepEqual(editor.confirmations, []);

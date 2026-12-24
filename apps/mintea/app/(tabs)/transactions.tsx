@@ -31,6 +31,7 @@ import {
   applyReversibleLedgerBulkAction,
   BUDGET_CURRENCY,
   canBulkChangeVisibility,
+  canConfirmManualAccountBalance,
   canReviewManualActivityBalance,
   categoryTreeQuery,
   checkLedgerCategoryUpdate,
@@ -52,6 +53,7 @@ import {
   undoLedgerBulkChange,
   transactionsQuery,
   undoLedgerMerchantChange,
+  type AccountRow,
   type BulkMerchantChange,
   type ActivitySearchSettings,
   type DateRange,
@@ -1322,8 +1324,8 @@ function Transactions() {
     (!recordedReceipt.row || recordedReceipt.row.transfer_pair_id));
   const recordedDestination = recordedTransfer ? entryAccounts?.eligible.find(({ id }) => id === recordedEntry?.destinationAccountId) : undefined;
   const reviewableBalances = [recordedAccount, recordedDestination].filter((account) => canReviewManualActivityBalance(account, session?.user.id));
-  const latestBalanceAccounts = useRef<string[]>([]);
-  latestBalanceAccounts.current = focused ? reviewableBalances.map(({ id }) => id) : [];
+  const latestBalanceAccounts = useRef<AccountRow[]>([]);
+  latestBalanceAccounts.current = focused ? reviewableBalances : [];
   const editedAccountId = editedReceipt.row?.account_id ?? scopedEdit?.accountId;
   const editedEntry = focused && scopedEdit?.result && editedAccountId && !editedReceipt.missing &&
     activityAccounts?.accounts.some(({ id }) => id === editedAccountId) ? { ...scopedEdit, result: scopedEdit.result, accountId: editedAccountId } : null;
@@ -1550,15 +1552,19 @@ function Transactions() {
                 openModal({ pathname: '/transaction/[id]', params: { id: recordedEntry.id, ...(activityEdit ? { activityEdit } : {}) } },
                   event.currentTarget, () => heading.current);
               }} />
-              {reviewableBalances.map((account) => (
-                <BulkButton key={account.id} disabled={!focused}
-                  label={recordedTransfer ? (account.id === recordedAccount.id ? 'Source balance' : 'Destination balance') : 'Review balance'}
-                  accessibilityLabel={`Review balance for ${activityAccounts?.labels.get(account.id) ?? account.name}`}
-                  onPress={(event) => {
-                    if (!entryAccessIsCurrent() || !latestBalanceAccounts.current.includes(account.id)) return;
-                    openModal({ pathname: '/account/[id]', params: { id: account.id } }, event.currentTarget, () => heading.current);
-                  }} />
-              ))}
+              {reviewableBalances.map((account) => {
+                const name = activityAccounts?.labels.get(account.id) ?? account.name;
+                const label = recordedTransfer ? (account.id === recordedAccount.id ? 'Source balance' : 'Destination balance') : 'Review balance';
+                return <BulkButton key={account.id} disabled={!focused}
+                  label={name === account.name ? label : `${label} · ${name}`}
+                  accessibilityLabel={`Review balance for ${name}`} onPress={(event) => {
+                    const latest = latestBalanceAccounts.current.find(({ id }) => id === account.id);
+                    if (!latest || !session || !entryAccessIsCurrent()) return;
+                    const params = canConfirmManualAccountBalance(latest, session.user.id)
+                      ? { id: latest.id, focus: 'balance' } : { id: latest.id };
+                    openModal({ pathname: '/account/[id]', params }, event.currentTarget, () => heading.current);
+                  }} />;
+              })}
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss confirmation"
               className={confirmationClose}

@@ -1184,7 +1184,7 @@ test('manual recordings explain the unchanged balance and open the verified acco
   for (const platform of ['web', 'ios', 'android']) {
     const screen = activityScreen({ params: { accountId, review: '1' }, platform });
     Object.assign(screen.accountCatalog.data[0], {
-      owner_user_id: 'reader', visibility: 'private', is_manual: true, type: 'depository', current_balance_cents: 2500,
+      owner_user_id: 'reader', visibility: 'private', is_manual: true, is_asset: true, type: 'depository', current_balance_cents: 2500,
     });
     screen.render();
     const filters = screen.filters();
@@ -1192,11 +1192,11 @@ test('manual recordings explain the unchanged balance and open the verified acco
     const { activityReturn } = screen.opened[0].params;
     assert.equal(screen.deliverRecording(activityReturn, 'saved-expense'), true);
     screen.render();
-    assert.ok(screen.find(({ props }) => props.children === 'This entry leaves your balance unchanged.'));
+    assert.ok(screen.find(({ props }) => props.children === 'Recording activity leaves your balance unchanged. Balances are updated separately.'));
     const review = screen.action('Review balance for Checking');
     const opener = {};
     review.props.onPress({ currentTarget: opener });
-    assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id: accountId } });
+    assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id: accountId, focus: 'balance' } });
     assert.equal(screen.openDetails.at(-1).opener, opener);
     assert.deepEqual(screen.filters(), filters);
 
@@ -1208,22 +1208,24 @@ test('manual recordings explain the unchanged balance and open the verified acco
   }
 });
 
-test('manual transfer balance shortcuts follow the exact source and destination', () => {
+test('manual transfer balance shortcuts show same-name qualifiers and open the exact balance editors', () => {
   const screen = activityScreen({ platform: 'android' });
   const source = Object.assign(screen.accountCatalog.data[0], {
-    owner_user_id: 'reader', visibility: 'private', is_manual: true, type: 'depository', current_balance_cents: 2500,
+    owner_user_id: 'reader', visibility: 'private', is_manual: true, is_asset: true, type: 'depository', current_balance_cents: 2500,
   });
-  screen.accountCatalog.data.push({ ...source, id: 'savings', name: 'Savings' });
+  screen.accountCatalog.data.push({ ...source, id: 'savings' });
   screen.render();
   screen.action('Add transaction').props.onPress({ currentTarget: {} });
   screen.deliverRecording(screen.opened[0].params.activityReturn, 'transfer', 'savings');
   screen.render();
   assert.ok(screen.action('View transfer'));
-  assert.ok(screen.find(({ props }) => props.children === 'No money moved in Mintea. The account balances stay as they were.'));
-  screen.action('Review balance for Savings').props.onPress({ currentTarget: {} });
-  assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id: 'savings' } });
-  screen.action('Review balance for Checking').props.onPress({ currentTarget: {} });
-  assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id: accountId } });
+  assert.ok(screen.find(({ props }) => props.children === 'No money moved in Mintea. Each account balance is updated separately.'));
+  for (const [id, leg, number] of [['savings', 'Destination', 2], [accountId, 'Source', 1]]) {
+    const action = screen.action(`Review balance for Checking · Account ${number}`);
+    assert.equal(action.props.label, `${leg} balance · Checking · Account ${number}`);
+    action.props.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id, focus: 'balance' } });
+  }
 });
 
 test('a purchase moved to another account remains reachable from its original Activity filter', () => {
@@ -1271,7 +1273,7 @@ test('Activity offers balance information without an edit shortcut for bank or p
     screen.action('Add transaction').props.onPress({ currentTarget: {} });
     screen.deliverRecording(screen.opened[0].params.activityReturn, 'recorded-income');
     screen.render();
-    assert.ok(screen.find(({ props }) => props.children === (manual ? 'This entry leaves the shared balance unchanged.'
+    assert.ok(screen.find(({ props }) => props.children === (manual ? 'Recording activity leaves the shared balance unchanged. Balances are updated separately.'
       : 'Your bank updates the balance. Check for a duplicate when this account syncs.')));
     assert.equal(screen.action('Review balance for Checking'), undefined);
   }
@@ -1593,7 +1595,7 @@ test('Activity checks receipt rows independently of pagination and restores the 
 test('moving a newly recorded purchase offers the corrected balance and a direct link from its old filter', () => {
   const screen = activityScreen({ params: { accountId }, width: 320, effects: true });
   const source = Object.assign(screen.accountCatalog.data[0], {
-    owner_user_id: 'reader', visibility: 'private', is_manual: true, type: 'depository', current_balance_cents: 2500,
+    owner_user_id: 'reader', visibility: 'private', is_manual: true, is_asset: true, type: 'depository', current_balance_cents: 2500,
   });
   const wallet = { ...source, id: 'wallet', name: 'Wallet' };
   screen.accountCatalog.data.push(wallet);
@@ -1614,7 +1616,7 @@ test('moving a newly recorded purchase offers the corrected balance and a direct
   oldView.props.onPress({ currentTarget: {} });
   assert.equal(screen.opened.length, 2);
   screen.action('Review balance for Wallet').props.onPress({ currentTarget: {} });
-  assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id: wallet.id } });
+  assert.deepEqual(screen.opened.at(-1), { pathname: '/account/[id]', params: { id: wallet.id, focus: 'balance' } });
   screen.action('View moved transaction').props.onPress({ currentTarget: {} });
   assert.equal(screen.opened.at(-1).params.id, moved.id);
   assert.deepEqual(screen.filters(), filters);

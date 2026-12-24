@@ -1478,7 +1478,7 @@ test('recording without a live originating list offers Done or the exact saved e
   assert.equal(summary.label, 'Expense');
   assert.equal(summary.amount, '-$12.50');
   assert.deepEqual(summary.details, [['Account', 'checking'], ['Date', 'December 21, 2026']]);
-  assert.match(summary.note, /leaves your balance unchanged/);
+  assert.match(summary.note, /leaves your balance unchanged. Balances are updated separately/);
   assert.equal(get('Field', 'Description'), undefined);
   assert.equal(get('LedgerActionDialog'), undefined);
   assert.equal(screen.guarded, false);
@@ -1493,8 +1493,10 @@ test('recording without a live originating list offers Done or the exact saved e
   ]);
 });
 
-test('recorded manual activity opens its exact account for review only while verified', async () => {
-  const screen = draftScreen('web', { link: 'checking' });
+test('recording in the only eligible account opens its focused balance editor after verification', async () => {
+  const screen = draftScreen('web');
+  screen.catalog.data = [{ ...screen.catalog.data[0], is_asset: true }];
+  assert.equal(screen.render()('PickerField', 'Account').value, 'checking');
   fillRecording(screen)('Header').onSave();
   await screen.saved();
   let get = screen.render();
@@ -1514,10 +1516,20 @@ test('recorded manual activity opens its exact account for review only while ver
   get('Button', 'Review balance').onPress({ currentTarget: pressed });
   get('Button', 'Review balance').onPress({ currentTarget: pressed });
   assert.deepEqual(screen.commands.filter(([action]) => action === 'push'), [
-    ['push', { pathname: '/account/[id]', params: { id: 'checking' } }],
+    ['push', { pathname: '/account/[id]', params: { id: 'checking', focus: 'balance' } }],
   ]);
   assert.equal(screen.modalOpeners.at(-1).opener, pressed);
   assert.equal(screen.modalOpeners.at(-1).fallback(), heading);
+  assert.equal(screen.requests.length, 1);
+});
+
+test('recording in a manual investment keeps its editable account details reachable', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  Object.assign(screen.catalog.data[0], { type: 'investment', is_asset: true });
+  fillRecording(screen)('Header').onSave();
+  await screen.saved();
+  screen.render()('Button', 'Review balance').onPress({ currentTarget: {} });
+  assert.deepEqual(screen.commands.at(-1), ['push', { pathname: '/account/[id]', params: { id: 'checking' } }]);
   assert.equal(screen.requests.length, 1);
 });
 
@@ -1528,13 +1540,14 @@ test('Family purchase receipts offer balance review only to the account owner', 
     fillRecording(screen)('Header').onSave();
     await screen.saved();
     const get = screen.render();
-    assert.equal(get('SaveSummary').note, 'This entry leaves the shared balance unchanged.');
+    assert.equal(get('SaveSummary').note, 'Recording activity leaves the shared balance unchanged. Balances are updated separately.');
     assert.equal(Boolean(get('Button', 'Review balance')), owner === 'reader');
   }
 });
 
 test('a transfer reviews either verified account and restores native reader focus to the opener', async () => {
   const screen = draftScreen('ios', { link: 'checking' });
+  for (const account of screen.catalog.data) Object.assign(account, { name: 'Everyday', is_asset: true });
   screen.render()('SegmentedControl').onChange('transfer');
   screen.render()('PickerField', 'To account').onPress();
   const picker = screen.render()('AccountPicker');
@@ -1544,12 +1557,14 @@ test('a transfer reviews either verified account and restores native reader focu
   screen.render()('Header').onSave();
   await screen.saved();
   let get = screen.render();
-  for (const [label, id] of [['Review destination balance', 'savings'], ['Review source balance', 'checking']]) {
+  assert.deepEqual(get('SaveSummary').details.slice(0, 2), [['From', 'Everyday · Account 1'], ['To', 'Everyday · Account 2']]);
+  for (const [label, id, number] of [['Review destination balance', 'savings', 2], ['Review source balance', 'checking', 1]]) {
     const review = get('Button', label);
+    assert.equal(review.accessibilityLabel, `Review balance for Everyday · Account ${number}`);
     const target = { id };
     review.ref.current = target;
     review.onPress({ currentTarget: target });
-    assert.deepEqual(screen.commands.at(-1), ['push', { pathname: '/account/[id]', params: { id } }]);
+    assert.deepEqual(screen.commands.at(-1), ['push', { pathname: '/account/[id]', params: { id, focus: 'balance' } }]);
     screen.focus(false);
     screen.render();
     screen.focus(true);
