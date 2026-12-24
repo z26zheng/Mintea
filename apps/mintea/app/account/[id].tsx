@@ -441,7 +441,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
             {!balanceSaved ? accountError : null}
             {accounts.isError ? <ErrorNotice message="The latest balance couldn’t load." onRetry={() => void accounts.refetch()} />
               : accounts.isPaused ? <ErrorNotice message="Reconnect to review this balance." /> : null}
-            <ConfirmManualBalance key={account.id} account={account} client={client} viewerId={session.user.id}
+            <ConfirmManualBalance key={account.id} account={account} client={client} viewerId={session.user.id} reader={sessionScope}
               disabled={settingsBusy || balanceReviewBlocked || draft?.updatedAt !== account.updated_at}
               edit={{ value: balance, changedCents: parsedBalance, invalid: invalidBalance, onChange: setBalance,
                 onSaved: () => setBalanceSaved(true) }}
@@ -494,7 +494,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
           : 'Enter a positive amount owed or a negative credit.'}
       </Text>
       {canConfirmBalance && session ? (
-        <ConfirmManualBalance key={account.id} account={account} client={client} viewerId={session.user.id}
+        <ConfirmManualBalance key={account.id} account={account} client={client} viewerId={session.user.id} reader={sessionScope}
           disabled={settingsBusy || editing || accounts.isFetching || accounts.isError || accounts.isPaused || draft?.updatedAt !== account.updated_at}
           onBusy={setConfirmationBusy} refreshAccount={accounts.refetch} onDone={exit.close} />
       ) : null}

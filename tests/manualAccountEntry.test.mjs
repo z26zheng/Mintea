@@ -1128,13 +1128,15 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
 });
 
 function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility,
-  { focus, accountRead = {}, initialSnapshot = null, removeManual } = {}) {
+  { focus, accountRead = {}, initialSnapshot = null, removeManual, balanceTransport = (commit) => commit(),
+    balanceDeadline = withRequestDeadline, refreshBarrier } = {}) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
     is_hidden: false, include_in_net_worth: true, ...initial,
   };
   const slots = [];
+  const setters = [];
   const effects = [];
   const writes = [];
   const confirmations = [];
@@ -1160,10 +1162,12 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   const noop = () => {};
   const hosts = new Proxy({}, { get: (_, name) => name });
   const viewer = { session: { user: { id: 'viewer' } }, queryViewer: 'viewer', sessionScope: {} };
+  const client = {};
   const profile = { data: { id: 'viewer', household_id: 'home', timezone: 'UTC' }, isSuccess: true, isFetchedAfterMount: true };
+  profile.refetch = async () => profile;
   const roster = { isSuccess: true, isFetchedAfterMount: true, ...accountRead };
   const today = '2026-12-23';
-  const balanceRead = { data: initialSnapshot, isSuccess: true, refetch: async () => {} };
+  const balanceRead = { data: initialSnapshot, isSuccess: true, refetch: async () => balanceRead };
   const accountLabels = load('lib/useAccountDisambiguation.ts', {
     react: { useMemo: (read) => read() },
     '@tanstack/react-query': { useQuery: () => ({}) },
@@ -1176,17 +1180,28 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       useState(initialValue) {
         const index = position++;
         if (!(index in slots)) slots[index] = initialValue;
-        return [slots[index], (value) => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }];
+        setters[index] ??= (value) => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; };
+        return [slots[index], setters[index]];
       },
       useRef(initialValue) { return slots[position++] ??= { current: initialValue }; },
+      useMemo(factory, dependencies) {
+        const index = position++;
+        const previous = slots[index];
+        if (previous && dependencies.every((value, offset) => Object.is(value, previous.dependencies[offset]))) return previous.value;
+        const value = factory();
+        slots[index] = { dependencies, value };
+        return value;
+      },
       useEffect: (effect) => effects.push(effect),
       useCallback: (callback) => callback,
       useId: () => 'account-detail',
-      useLayoutEffect(effect) {
+      useLayoutEffect(effect, dependencies) {
         const index = position++;
+        const previous = slots[index];
+        if (previous && dependencies?.every((dependency, offset) => Object.is(dependency, previous.dependencies?.[offset]))) return;
         effects.push(() => {
-          slots[index]?.();
-          slots[index] = effect();
+          previous?.cleanup?.();
+          slots[index] = { dependencies, cleanup: effect() };
         });
       },
     },
@@ -1206,7 +1221,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
-      useQueryClient: () => ({ invalidateQueries: () => { removalEvents.push('invalidate'); } }),
+      useQueryClient: () => ({ invalidateQueries: async () => { removalEvents.push('invalidate'); await refreshBarrier; } }),
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile
         : queryKey[0] === 'today-balance' ? balanceRead
         : { ...roster, data: [account, ...siblings], refetch: async () => ({ data: [account, ...siblings] }) },
@@ -1260,9 +1275,11 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
         writes.push({ legacy: true, basis, patch });
         if (focus !== 'balance') return;
         if (balanceFailure) throw balanceFailure;
-        account = { ...account, updated_at: 'saved-revision', current_balance_cents: manualAccountContribution(patch.balanceCents, basis.is_asset) };
-        balanceRead.data = { balanceCents: account.current_balance_cents, currency: account.currency };
-        return account;
+        return balanceTransport(() => {
+          account = { ...account, updated_at: 'saved-revision', current_balance_cents: manualAccountContribution(patch.balanceCents, basis.is_asset) };
+          balanceRead.data = { balanceCents: account.current_balance_cents, currency: account.currency };
+          return account;
+        });
       },
       updateAccount: (_, id, patch, expectedUpdatedAt) => {
         switchWrites.push({ id, patch, expectedUpdatedAt });
@@ -1290,7 +1307,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': accountLabels,
-    '../../lib/auth': { useAuth: () => viewer, useClient: () => ({}) },
+    '../../lib/auth': { useAuth: () => viewer, useClient: () => client },
     '../../lib/useDismiss': { useDismiss: () => () => { dismissed++; } },
     '../../lib/routeModal': { useRememberRemovedAccountFocus: () => (receipt) => removalEvents.push(receipt),
       useRouteModal: () => (href) => opened.push(href) },
@@ -1303,19 +1320,22 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       ...modules,
       '../ui': hosts,
       '../../lib/useReportingDate': { useReportingDate: () => today },
+      '../../lib/requestDeadline': { withRequestDeadline: balanceDeadline },
       '../../lib/useInlineFocus': { useInlineFocus: () => ({
         captureOrigin: () => null, request: (name) => balanceFocus.push(name), target: noop,
       }) },
       '@mintea/core': {
-        ...modules['@mintea/core'], formatExactMoney, formatFullDate: (date) => date,
+        ...modules['@mintea/core'], formatExactMoney, formatFullDate: (date) => date, manualAccountContribution,
         accountBalanceHistoryKey: ['account-balance-history'], historicalCurrencyBalancesKey: ['historical-balances'],
         cardUsageBalancesKey: ['accounts', 'card-usage'], syncedSavingsGoalsKey: () => ['accounts', 'synced-savings-goals'],
         currentManualBalanceQuery: () => ({ queryKey: ['today-balance'] }),
         async confirmManualAccountBalance(_, reviewed, date, snapshot) {
           confirmations.push({ reviewed, date, snapshot });
           if (balanceFailure) throw balanceFailure;
-          balanceRead.data = { balanceCents: reviewed.current_balance_cents, currency: reviewed.currency };
-          return { confirmed_on: today };
+          return balanceTransport(() => {
+            balanceRead.data = { balanceCents: reviewed.current_balance_cents, currency: reviewed.currency };
+            return { confirmed_on: today };
+          });
         },
       },
     });
@@ -1695,6 +1715,113 @@ test('the balance shortcut rejects invalid account access and stale revisions', 
   }
 });
 
+test('a stalled balance save unlocks Close and checks the committed balance without another write', async () => {
+  for (const changed of [false, true]) {
+    const deadlines = [];
+    let deliver;
+    const editor = manualCardEditor('viewer', {}, 'ios', [], undefined, {
+      focus: 'balance',
+      balanceTransport(commit) {
+        const result = commit();
+        return new Promise((resolve) => { deliver = () => resolve(result); });
+      },
+      balanceDeadline(run, message, milliseconds, controller) {
+        deadlines.push(controller);
+        return withRequestDeadline(run, message, milliseconds, controller);
+      },
+      refreshBarrier: new Promise(() => {}),
+    });
+    if (changed) editor.render()('Amount owed or credit (CAD)').onChangeText('15.25');
+    const action = changed ? 'Save balance change' : 'Record today’s balance';
+    const form = editor.render();
+    form(action).onPress();
+    assert.equal(editor.render()('ModalHeader').closeDisabled, true);
+    deadlines[0].abort();
+    await flushReceiptReads();
+    form(action).onPress();
+    assert.equal(editor.writes.length + editor.confirmations.length, 1);
+
+    const waiting = editor.render();
+    assert.equal(waiting('ModalHeader').closeDisabled, false);
+    assert.equal(waiting(action), undefined);
+    assert.equal(waiting('Done'), undefined);
+    const check = waiting('Check saved balance');
+    assert.ok(check);
+    check.onPress();
+    check.onPress();
+    await flushReceiptReads();
+    assert.equal(deadlines.length, 2);
+
+    const checked = editor.render();
+    assert.ok(checked(changed ? 'Balance updated to CA$15.25 owed.' : 'Balance recorded for 2026-12-23.'));
+    assert.equal(checked('ModalHeader').closeDisabled, false);
+    assert.equal(checked('Check saved balance'), undefined);
+    assert.equal(checked('Done').disabled, false);
+    deliver();
+    await flushReceiptReads();
+    assert.equal(editor.writes.length, Number(changed));
+    assert.equal(editor.confirmations.length, Number(!changed));
+    assert.deepEqual(editor.balanceFocus, ['check', 'done']);
+  }
+});
+
+test('checking a stalled write leaves an unchanged balance available for an explicit retry', async () => {
+  const deadlines = [];
+  let attempts = 0;
+  const editor = manualCardEditor('viewer', {}, 'ios', [], undefined, {
+    focus: 'balance',
+    balanceTransport(commit) {
+      if (attempts++ === 0) return new Promise(() => {});
+      return commit();
+    },
+    balanceDeadline(run, message, milliseconds, controller) {
+      deadlines.push(controller);
+      return withRequestDeadline(run, message, milliseconds, controller);
+    },
+    refreshBarrier: new Promise(() => {}),
+  });
+  editor.render()('Record today’s balance').onPress();
+  deadlines[0].abort();
+  await flushReceiptReads();
+  editor.render()('Check saved balance').onPress();
+  await flushReceiptReads();
+  const checked = editor.render();
+  assert.ok(checked('The saved balance and today’s history are unchanged. You can try again.'));
+  assert.equal(checked('Done'), undefined);
+  assert.equal(editor.confirmations.length, 1);
+  checked('Record today’s balance').onPress();
+  await flushReceiptReads();
+  const saved = editor.render();
+  assert.equal(saved('Done').disabled, false);
+  assert.equal(saved('ModalHeader').closeDisabled, false);
+  assert.equal(editor.confirmations.length, 2);
+  assert.deepEqual(editor.confirmations[0], editor.confirmations[1]);
+});
+
+test('a delayed balance write cannot publish or retry after replacing the sign-in', async () => {
+  let deliver;
+  const editor = manualCardEditor('viewer', {}, 'ios', [], undefined, {
+    focus: 'balance',
+    balanceTransport() {
+      return new Promise((resolve) => { deliver = () => resolve({ confirmed_on: '2026-12-23' }); });
+    },
+  });
+  const old = editor.render()('Record today’s balance');
+  old.onPress();
+  assert.equal(editor.render()('ModalHeader').closeDisabled, true);
+  editor.viewer.sessionScope = {};
+  editor.render();
+  await flushReceiptReads();
+  old.onPress();
+  deliver();
+  await flushReceiptReads();
+  assert.equal(editor.render()('Check saved balance'), undefined);
+  assert.equal(editor.render()('Done'), undefined);
+  assert.equal(editor.render()('ModalHeader').closeDisabled, false);
+  assert.deepEqual(editor.balanceFocus, []);
+  assert.equal(editor.confirmations.length, 1);
+});
+
 test('balance confirmation handles older backends, duplicate taps and a changed observation', async () => {
   const snapshot = { balanceCents: 270000, currency: 'USD' };
   let account = { id: 'cash', household_id: 'home', updated_at: 'revision', type: 'depository',
@@ -1708,13 +1835,18 @@ test('balance confirmation handles older backends, duplicate taps and a changed 
   const busy = [];
   const done = [];
   const focus = [];
+  const reader = {};
+  const scope = {};
+  const client = {};
   const jsx = (type, props) => ({ type, props });
   const { ConfirmManualBalance } = load('components/accounts/ConfirmManualBalance.tsx', {
-    react: { useRef: (value) => ({ current: value }) },
+    react: { useRef: (value) => ({ current: value }), useState: (value) => [value, () => {}],
+      useMemo: () => scope, useLayoutEffect: (effect) => effect() },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native': { Text: 'Text', View: 'View' },
     '../ui': { Button: 'Button', ErrorNotice: 'ErrorNotice' },
     '../../lib/useReportingDate': { useReportingDate: () => day },
+    '../../lib/requestDeadline': { withRequestDeadline },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({
       captureOrigin: () => 'confirmation opener', request: (...args) => focus.push(args), target: () => undefined,
     }) },
@@ -1759,7 +1891,7 @@ test('balance confirmation handles older backends, duplicate taps and a changed 
       nodes.push(node.props);
       visit(node.props.children);
     }
-    visit(ConfirmManualBalance({ account, client: {}, viewerId: 'viewer', disabled: false,
+    visit(ConfirmManualBalance({ account, client, viewerId: 'viewer', reader, disabled: false,
       onBusy: (value) => busy.push(value), refreshAccount: async () => {}, onDone: () => done.push(true) }));
     return nodes;
   }
