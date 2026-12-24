@@ -14,7 +14,7 @@ function Recovery({ actions, root = false }: { actions: Action[]; root?: boolean
     <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
         <View className="w-full max-w-md gap-4 self-center">
-          <Text accessibilityRole="header" className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
+          <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
             {root ? 'Mintea couldn’t open' : 'This screen couldn’t open'}
           </Text>
           <Text accessibilityRole="alert" className="text-base leading-6 text-ink-600 dark:text-ink-300">
