@@ -117,8 +117,8 @@ type AuthState = {
   clearLinkError: () => void;
   cancelWebSignIn: () => void;
   signIn: (email: string, password: string, reviewFamily?: boolean, webPasswordForm?: object, signal?: AbortSignal) => Promise<void>;
-  signUp: (email: string, password: string, invite?: string | null, reviewFamily?: boolean) => Promise<SignUpResult>;
-  resendConfirmation: (email: string, invite?: string | null) => Promise<void>;
+  signUp: (email: string, password: string, invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => Promise<SignUpResult>;
+  resendConfirmation: (email: string, invite?: string | null, signal?: AbortSignal) => Promise<void>;
   providers: readonly SocialProvider[];
   signInWithProvider: (provider: SocialProvider, invite: string | null, switching: boolean,
     reviewFamily?: boolean, signal?: AbortSignal) => Promise<void | false>;
@@ -398,50 +398,90 @@ async function requestNativePasswordSignIn(credentials: { email: string; passwor
 // Keep signup and resend writes private until we can publish the new request
 // and its verifier together. An SDK error must not clear another tab's link.
 async function requestConfirmation(email: string, password: string | null, invite: string | null,
-  task: ReturnType<typeof createAuthTask>, signedIn: (next: Session) => void) {
+  task: ReturnType<typeof createAuthTask>, signedIn: (next: Session) => void, isCurrent: () => boolean, signal?: AbortSignal) {
   const { redirectTo, emailRecord, inviteRecord, taskIntent } = prepareAuthRedirect('signup', invite, task);
   const changed = () => new AuthActionError('Your session changed. Try again.');
-  const keys = [EMAIL_LINK_KEY, NATIVE_VERIFIER_KEY];
-  if (Platform.OS === 'web') keys.push(WEB_EXCHANGE_KEY);
-  const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
-  const retiredBrowserReturn: AuthStorageEntry[] = Platform.OS === 'web' ? [[WEB_EXCHANGE_KEY, null]] : [];
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  const current = () => !controller.signal.aborted && isCurrent();
+  const vacant = (raw: string | null) => raw === null && current();
+  if (!authSessionKey || !current()) throw changed();
+  const web = Platform.OS === 'web';
+  const returnKey = web ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY;
+  const keys = [EMAIL_LINK_KEY, NATIVE_VERIFIER_KEY, INTENT_KEY, returnKey];
+  const reservation: AuthStorageEntry[] = web ? [[returnKey, Crypto.randomUUID()]] : [];
+  const retireReturn: AuthStorageEntry[] = web ? [[returnKey, null]] : [];
+  let reserved = false;
   let published: string | undefined;
-  const publish = async (verifier: string) => {
-    // A pending Google chooser or exchange must give way to this email link.
-    // Compare its reservation so a newer browser flow can keep its own return.
-    if (!await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null,
-      [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord], [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier],
-        ...retiredBrowserReturn],
-      expected)) throw changed();
-    published = verifier;
-    await writeAuthTaskIntent(taskIntent);
-  };
-  const matches = (): AuthStorageEntry[] => [[EMAIL_LINK_KEY, emailRecord], [NATIVE_VERIFIER_KEY, published ?? null]];
-  try {
-    return await withWebOAuthClient(null, async (auth): Promise<SignUpResult> => {
-      if (password === null) {
-        const { error } = await auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } });
-        if (error) throw friendlyAuthError(error, 'Could not send the confirmation link. Try again.');
-      } else {
-        const { data, error } = await auth.signUp({
-          email, password, options: { emailRedirectTo: redirectTo, data: { timezone: getDeviceTimeZone() } },
-        });
-        // Keep signup indistinguishable for existing and newly invited users.
-        if (error && error.code !== 'user_already_exists') throw friendlyAuthError(error, 'Could not create your account. Try again.');
-        if (data.session) {
-          const next = data.session;
-          if (!published || !await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null,
-            [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null], [INTENT_KEY, null], [authSessionKey, JSON.stringify(next)]],
-            [...matches(), ...retiredBrowserReturn], () => signedIn(next))) throw changed();
-          return { status: 'signed-in' };
-        }
+  let committed = false;
+  const matches = (): AuthStorageEntry[] => [[EMAIL_LINK_KEY, emailRecord], [NATIVE_VERIFIER_KEY, published ?? null], ...reservation];
+  async function send() {
+    const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
+    const publishExpected = web ? [...expected.filter(([key]) => key !== returnKey), ...reservation] : expected;
+    // Reserve the blank browser before generating a verifier. It can become
+    // blank again after another tab signs in and signs out during that work.
+    if (!await sessionStorage.updateIfCurrent(authSessionKey, vacant, reservation, expected)) throw changed();
+    reserved = web;
+    const publish = async (verifier: string) => {
+      if (!await sessionStorage.updateIfCurrent(authSessionKey, vacant,
+        [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord], [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier],
+          ...(web ? [] : [[returnKey, null]] as const)], publishExpected)) throw changed();
+      published = verifier;
+      await writeAuthTaskIntent(taskIntent, current);
+      if (!current()) throw changed();
+    };
+    if (!current()) {
+      if (reserved) void sessionStorage.updateIfCurrent(authSessionKey, () => true, retireReturn, reservation).catch(() => {});
+      throw changed();
+    }
+    let superseded = false;
+    async function verifyBeforeSend() {
+      // The SDK derives the PKCE challenge after storing its verifier.
+      if (!published || !await sessionStorage.updateIfCurrent(authSessionKey, vacant, [], matches())) {
+        superseded = true;
+        throw changed();
       }
+    }
+    return withWebOAuthClient(null, async (auth): Promise<SignUpResult> => {
+      const message = password === null ? 'Could not send the confirmation link. Try again.' : 'Could not create your account. Try again.';
+      const { data, error } = password === null
+        ? await auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } })
+        : await auth.signUp({ email, password, options: { emailRedirectTo: redirectTo, data: { timezone: getDeviceTimeZone() } } });
+      if (superseded) throw changed();
+      // Keep signup indistinguishable for existing and newly invited users.
+      if (error && (password === null || error.code !== 'user_already_exists')) {
+        // An ambiguous or abandoned request may already have sent its email.
+        if (error.status && error.status >= 400 && error.status < 500 && error.status !== 408 && published &&
+            await sessionStorage.updateIfCurrent(authSessionKey, vacant,
+              [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null], [INTENT_KEY, null]], matches()).catch(() => false)) {
+          await writeAuthTaskIntent(null, current);
+        }
+        throw friendlyAuthError(error, message);
+      }
+      if (data.session) {
+        const next = data.session;
+        if (!published || !await sessionStorage.updateIfCurrent(authSessionKey, vacant,
+          [[authSessionKey, JSON.stringify(next)], [NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null], [INTENT_KEY, null], ...retireReturn],
+          matches(), () => { committed = true; signedIn(next); })) throw changed();
+        return { status: 'signed-in' };
+      }
+      if (!published || !await sessionStorage.updateIfCurrent(authSessionKey, vacant, retireReturn, matches())) throw changed();
       return { status: 'confirmation-required' };
-    }, publish);
-  } catch (error) {
-    if (published) await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null,
-      [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null]], matches()).catch(() => {});
-    throw error;
+    }, publish, controller.signal, verifyBeforeSend);
+  }
+  signal?.addEventListener('abort', stop, { once: true });
+  try {
+    const result = await waitForPrivateAuth(send, controller.signal);
+    if (!result) {
+      if (committed) return { status: 'signed-in' } as const;
+      stop();
+      if (signal?.aborted) throw changed();
+      throw new AuthActionError('Couldn’t confirm the email request. Check your inbox and spam before trying again.');
+    }
+    return result;
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    if (reserved) void sessionStorage.updateIfCurrent(authSessionKey, () => true, retireReturn, reservation).catch(() => {});
   }
 }
 
@@ -636,10 +676,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       location: initialWebLocation ?? window.location, storage: () => window.sessionStorage, newId: Crypto.randomUUID,
     } : undefined));
   const runSignInCommand = useCallback(<T,>(command: (canClaimPasswordTask: boolean) => Promise<T>, reviewFamily = false,
-    passwordAttempt?: WebPasswordAttempt) => {
+    passwordAttempt?: WebPasswordAttempt, currentConfirmation?: () => boolean) => {
     if (Platform.OS === 'web') clearWebSignInRecovery();
     return runAuthCommand(async () => {
-      if (passwordAttempt && !passwordAttempt.isCurrent()) throw new AuthActionError('Your sign-in changed. Try again.');
+      if ((passwordAttempt && !passwordAttempt.isCurrent()) || (currentConfirmation && !currentConfirmation())) {
+        throw new AuthActionError('Your sign-in changed. Try again.');
+      }
       clearWebOAuthAttempt();
       if (Platform.OS !== 'web') nativeReturns.cancel();
       const finishPassword = passwordAttempt?.form && !reviewFamily
@@ -649,7 +691,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       try { return await command(Boolean(finishPassword)); }
       catch (error) {
         cancel?.();
-        if (cancel || finishPassword) void writeAuthTaskIntent(null);
+        if (!currentConfirmation && (cancel || finishPassword)) void writeAuthTaskIntent(null);
         throw error;
       } finally {
         if (finishPassword && passwordAttempt) finishPassword(passwordAttempt.outcome, window.location);
@@ -657,6 +699,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
     });
   }, [authTask, nativeReturns, runAuthCommand]);
+  const sendConfirmation = useCallback((email: string, password: string | null, invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => {
+    const epoch = callbackEpoch.current;
+    const location = Platform.OS === 'web' ? window.location.href : null;
+    const current = () => !signal?.aborted && receiveSession.current !== null && callbackEpoch.current === epoch &&
+      boundary.snapshot().scope === dataScope && (location === null || location === window.location.href);
+    return runSignInCommand(() => requestConfirmation(normalizeEmail(email), password, invite ?? null, authTask,
+      (next) => receiveSession.current?.('SIGNED_IN', next), current, signal), reviewFamily, undefined, current);
+  }, [authTask, boundary, dataScope, runSignInCommand]);
   const [assurance, setAssurance] = useState<Assurance | null>(null);
   const [mfaCheck, setMfaCheck] = useState(0);
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
@@ -1826,17 +1876,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }, reviewFamily, attempt);
     },
 
-    signUp: (email, password, invite, reviewFamily) => runSignInCommand(async () => {
-      await clearNativeOAuth();
-      return requestConfirmation(normalizeEmail(email), password, invite ?? null, authTask,
-        (next) => receiveSession.current?.('SIGNED_IN', next));
-    }, reviewFamily),
-
-    resendConfirmation: (email, invite) => runSignInCommand(async () => {
-      await clearNativeOAuth();
-      await requestConfirmation(normalizeEmail(email), null, invite ?? null, authTask,
-        (next) => receiveSession.current?.('SIGNED_IN', next));
-    }),
+    signUp: sendConfirmation,
+    resendConfirmation: async (email, invite, signal) => { await sendConfirmation(email, null, invite, false, signal); },
 
     providers: PROVIDERS,
     signInWithProvider: async (provider, invite, switching, reviewFamily, signal) => {
@@ -2175,7 +2216,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
       }
     },
-  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, closing, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, listSignInAuthenticators, mfaStatus, nativeReturns, passwordResetDraft, passwordWriteScope, pausedExit, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, session, signInRestore, signOutOtherSessions, verifySignInAuthenticator]);
+  }), [authReturn, authTask, boundary, canChangeSignInEmail, client, closing, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, listSignInAuthenticators, mfaStatus, nativeReturns, passwordResetDraft, passwordWriteScope, pausedExit, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, sendConfirmation, session, signInRestore, signOutOtherSessions, verifySignInAuthenticator]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

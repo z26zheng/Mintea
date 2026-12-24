@@ -45,7 +45,7 @@ function loadWebAuthStartup(browser) {
 }
 
 function authProvider(path, first, callback, {
-  signupSession = null, afterConfirmationRequest,
+  signupSession = null, afterConfirmationRequest, beforeConfirmationVerifier, beforeConfirmationSend, confirmationHttp,
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
@@ -99,11 +99,28 @@ function authProvider(path, first, callback, {
     });
     return { data: { url: `https://example.test/auth/v1/authorize?${params}` }, error: null };
   }
-  async function sendConfirmation(email, options, publishVerifier, session = null) {
+  async function sendConfirmation(email, options, publishVerifier, signal, beforeRequest, session = null) {
+    await beforeConfirmationVerifier?.();
     await publishVerifier('confirmation-verifier');
+    await beforeConfirmationSend?.();
+    await beforeRequest?.();
     calls.push([email, options.emailRedirectTo]);
-    await afterConfirmationRequest?.();
+    await afterConfirmationRequest?.(signal);
     return { error: null, data: { session } };
+  }
+  async function sendSdkConfirmation(method, credentials, publishVerifier, signal, beforeRequest) {
+    const storageKey = randomUUID();
+    const auth = new AuthClient({ url: 'https://example.test/auth/v1', storageKey, flowType: 'pkce',
+      persistSession: true, autoRefreshToken: false, skipAutoInitialize: true,
+      storage: { getItem: () => null, removeItem() {}, setItem: (name, value) => {
+        if (name === `${storageKey}-code-verifier`) return publishVerifier(value);
+      } },
+      fetch: async (url, init) => {
+        await beforeRequest();
+        return confirmationHttp(url, init, signal);
+      } });
+    try { return await auth[method](credentials); }
+    finally { await auth.dispose(); }
   }
   async function passwordResponse() {
     const session = passwordSession;
@@ -202,6 +219,7 @@ function authProvider(path, first, callback, {
     'expo-constants': { __esModule: true, default: { expoConfig: { scheme: 'mintea', extra: { nativeSignIn: flags } } } },
     'expo-linking': {
       getLinkingURL: () => cachedUrl, getInitialURL: async () => null,
+      createURL: (route, { queryParams }) => `mintea:///${route}?${new URLSearchParams(queryParams)}`,
       addEventListener(_event, listener) { linkingListener = listener; return { remove() {} }; },
     },
     'expo-crypto': { randomUUID, CryptoDigestAlgorithm: { SHA256: 'sha256' },
@@ -233,10 +251,12 @@ function authProvider(path, first, callback, {
       withSignInEmailClient: emailChange?.client,
       withSignInMfaClient: mfaClient,
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
-      withWebOAuthClient: (verifier, run, publishVerifier, signal) => run({
+      withWebOAuthClient: (verifier, run, publishVerifier, signal, beforeRequest) => run({
         signInWithPassword: passwordResponse,
-        signUp: ({ email, options }) => sendConfirmation(email, options, publishVerifier, signupSession),
-        resend: ({ email, options }) => sendConfirmation(email, options, publishVerifier),
+        signUp: (credentials) => confirmationHttp ? sendSdkConfirmation('signUp', credentials, publishVerifier, signal, beforeRequest)
+          : sendConfirmation(credentials.email, credentials.options, publishVerifier, signal, beforeRequest, signupSession),
+        resend: (credentials) => confirmationHttp ? sendSdkConfirmation('resend', credentials, publishVerifier, signal, beforeRequest)
+          : sendConfirmation(credentials.email, credentials.options, publishVerifier, signal, beforeRequest),
         signInWithOAuth: async (credentials) => {
           await beforeOAuthAuthorize?.();
           verifier = randomUUID();
@@ -4234,7 +4254,7 @@ for (const newer of ['Google chooser', 'password reset']) {
   });
 }
 
-for (const replacement of [null, 'Google chooser', 'password login for the same account']) {
+for (const replacement of [null, 'Google chooser', 'password login for the same account', 'completed sign-in and sign-out in another tab']) {
   test(`immediate signup respects ${replacement ?? 'its own browser state'}`, async () => {
     const sharedItems = new Map();
     const ready = Promise.withResolvers();
@@ -4251,13 +4271,14 @@ for (const replacement of [null, 'Google chooser', 'password login for the same 
     const signup = request.render().signUp('reader@example.test', 'Fictional password');
     const result = replacement ? assert.rejects(signup, /session changed/i) : signup;
     await ready.promise;
-    assert.equal(sharedItems.has(boundaries.webExchangeKey(request.key)), false);
+    assert.ok(sharedItems.has(boundaries.webExchangeKey(request.key)), 'signup keeps its own reservation until it settles');
 
     const passwordSession = knownSession('reader', 1, 'password-session');
     if (replacement === 'Google chooser') await other.render().signInWithProvider('google');
     else if (replacement) {
       other.setPasswordSession(passwordSession);
       await other.render().signIn('reader@example.test', 'Fictional password');
+      if (replacement === 'completed sign-in and sign-out in another tab') await other.render().signOut();
     }
     release.resolve();
     if (!replacement) {
@@ -4274,10 +4295,143 @@ for (const replacement of [null, 'Google chooser', 'password login for the same 
         current.render();
         await tick();
         assert.equal(current.render().session?.user.id, 'new-google');
+      } else if (replacement === 'completed sign-in and sign-out in another tab') {
+        assert.equal(sharedItems.has(request.key), false);
       } else {
         assert.deepEqual(JSON.parse(sharedItems.get(request.key)), passwordSession);
       }
     }
+  });
+}
+
+for (const action of ['signup', 'resend']) {
+  test(`${action} refuses to send after a second tab signs in and out during PKCE preparation`, async () => {
+    const sharedItems = new Map();
+    const ready = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const request = authProvider('/sign-in', null, null, {
+      sharedItems, beforeConfirmationVerifier() { ready.resolve(); return release.promise; },
+    });
+    const other = authProvider('/sign-in', null, null, { sharedItems });
+    request.render();
+    other.render();
+    await tick();
+    const auth = request.render();
+    const pending = assert.rejects(action === 'signup' ? auth.signUp('mail@example.test', 'Fictional password')
+      : auth.resendConfirmation('mail@example.test'), /session changed/i);
+    await ready.promise;
+    other.setPasswordSession(knownSession('different-reader'));
+    await other.render().signIn('other@example.test', 'Fictional password');
+    await other.render().signOut();
+    const snapshot = new Map(sharedItems);
+    release.resolve();
+    await pending;
+    assert.deepEqual(request.calls, []);
+    assert.deepEqual(sharedItems, snapshot);
+    assert.equal(request.render().session, null);
+  });
+}
+
+test('an older resend cannot send after a new confirmation replaces its published verifier', async () => {
+  const sharedItems = new Map();
+  const ready = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const request = authProvider('/sign-in', null, null, {
+    sharedItems, beforeConfirmationSend() { ready.resolve(); return release.promise; },
+  });
+  const latest = authProvider('/sign-in', null, null, { sharedItems });
+  request.render();
+  latest.render();
+  await tick();
+  const abandoned = assert.rejects(request.render().resendConfirmation('reader@example.test'), /session changed/i);
+  await ready.promise;
+  await latest.render().resendConfirmation('reader@example.test', 'a'.repeat(64));
+  const snapshot = new Map(sharedItems);
+  release.resolve();
+  await abandoned;
+  assert.deepEqual(request.calls, []);
+  assert.deepEqual(sharedItems, snapshot);
+  const confirmed = authProvider(mailReturn(latest, 'valid-confirmation'), null, knownSession('latest-reader'), { sharedItems });
+  confirmed.render();
+  await tick();
+  assert.equal(confirmed.render().session?.user.id, 'latest-reader');
+  assert.equal(confirmed.render().authReturn?.invite, 'a'.repeat(64));
+});
+
+test('real SDK signup and resend both send PKCE only while the matching verifier is published', async () => {
+  const requests = [];
+  const sharedItems = new Map();
+  const request = authProvider('/sign-in', null, null, {
+    sharedItems,
+    confirmationHttp(url, options, signal) {
+      const endpoint = new URL(url);
+      const body = JSON.parse(options.body);
+      assert.equal(signal.aborted, false);
+      assert.equal(options.method, 'POST');
+      assert.equal(body.code_challenge_method, 's256');
+      const verifier = sharedItems.get('sb-project-auth-token-code-verifier');
+      assert.equal(body.code_challenge, createHash('sha256').update(JSON.parse(verifier)).digest('base64url'));
+      assert.ok(sharedItems.has(boundaries.webExchangeKey('sb-project-auth-token')));
+      requests.push({ path: endpoint.pathname, verifier });
+      return Response.json({ id: 'fictional-reader', email: 'reader@example.test' });
+    },
+  });
+  request.render();
+  await tick();
+  const auth = request.render();
+  assert.deepEqual(await auth.signUp('reader@example.test', 'Fictional password'), { status: 'confirmation-required' });
+  await auth.resendConfirmation('reader@example.test');
+  assert.deepEqual(requests.map(({ path }) => path), ['/auth/v1/signup', '/auth/v1/resend']);
+  assert.notEqual(requests[0].verifier, requests[1].verifier);
+  assert.equal(sharedItems.get('sb-project-auth-token-code-verifier'), requests[1].verifier);
+  assert.equal(sharedItems.has(boundaries.webExchangeKey('sb-project-auth-token')), false);
+});
+
+test('a stalled signup releases the auth command queue while keeping its pending email', async (t) => {
+  const ready = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const request = authProvider('/sign-in', null, null, {
+    signupSession: knownSession('late-signup'), afterConfirmationRequest(signal) { ready.resolve(signal); return release.promise; },
+  });
+  request.render();
+  await tick();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const timedOut = assert.rejects(request.render().signUp('reader@example.test', 'Fictional password'), /check your inbox/i);
+  const signal = await ready.promise;
+  t.mock.timers.tick(20_000);
+  await timedOut;
+  assert.equal(signal.aborted, true);
+  assert.equal(request.items.get(`${request.key}-code-verifier`), 'confirmation-verifier');
+  const replacement = knownSession('replacement');
+  request.setPasswordSession(replacement);
+  await request.render().signIn('replacement@example.test', 'Fictional password');
+  release.resolve();
+  await tick();
+  assert.deepEqual(request.render().session, replacement);
+});
+
+for (const platform of ['web', 'android']) {
+  test(`abandoning a pending ${platform} signup cannot install a late session`, async () => {
+    const ready = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const request = authProvider('/sign-in', null, null, {
+      platform, signupSession: knownSession('late-signup'),
+      afterConfirmationRequest(signal) { ready.resolve(signal); return release.promise; },
+    });
+    request.render();
+    await tick();
+    const controller = new AbortController();
+    const pending = assert.rejects(request.render().signUp('mail@example.test', 'Fictional password', null, false, controller.signal),
+      /session changed/i);
+    const sentSignal = await ready.promise;
+    controller.abort();
+    await pending;
+    assert.equal(sentSignal.aborted, true);
+    assert.equal(request.items.get(`${request.key}-code-verifier`), 'confirmation-verifier');
+    release.resolve();
+    await tick();
+    assert.equal(request.render().session, null);
+    assert.equal(request.items.has(request.key), false);
   });
 }
 

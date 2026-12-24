@@ -255,9 +255,11 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     module['../../components/auth/AuthPasswordField'] = { AuthPasswordField: isolated('password field', AuthPasswordField) };
   }
   if (['app/(auth)/sign-in.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
-    module['../../components/auth/RequestConfirmationLink'] = load('components/auth/RequestConfirmationLink.tsx', {
+    const { RequestConfirmationLink } = load('components/auth/RequestConfirmationLink.tsx', {
       ...module, './AuthFrame': module['../../components/auth/AuthFrame'], '../ui': module['../../components/ui'],
+      './useClearOnLeave': load('components/auth/useClearOnLeave.ts'),
     });
+    module['../../components/auth/RequestConfirmationLink'] = { RequestConfirmationLink: isolated('confirmation request', RequestConfirmationLink) };
   }
   if (['app/(auth)/forgot-password.tsx', 'app/(auth)/reset-password.tsx', 'app/(auth)/auth/callback.tsx'].includes(path)) {
     module['../../components/auth/SignedInAccountHelp'] = load('components/auth/SignedInAccountHelp.tsx', {
@@ -1186,6 +1188,33 @@ test('native Home is disabled while submitting signup and returns on email confi
   assertAuthResources(screen);
 });
 
+test('stopping signup or leaving the form retires the request and clears the password', async () => {
+  for (const departure of ['stop', 'blur']) {
+    const response = Promise.withResolvers();
+    let signal;
+    const screen = view('app/(auth)/sign-in.tsx', { params: { mode: 'sign-up' }, auth: {
+      signUp: (_email, _password, _invite, _familyReview, current) => { signal = current; return response.promise; },
+    } });
+    screen.render();
+    screen.focusCurrentRoute();
+    screen.fields.get('Email address').onChangeText('new@example.test');
+    screen.fields.get('Create password').onChangeText('fictional password');
+    screen.render();
+    const submission = screen.actions.get('Create account').onPress();
+    screen.render();
+    if (departure === 'stop') screen.actions.get('Stop waiting').onPress();
+    else screen.blurCurrentRoute();
+    assert.equal(signal.aborted, true, departure);
+    screen.render();
+    assert.equal(screen.fields.get('Email address').value, 'new@example.test');
+    assert.equal(screen.fields.get('Create password').value, '');
+    assert.equal(screen.fields.get('Create password').editable, true);
+    response.resolve({ status: 'confirmation-required' });
+    await submission;
+    assert.doesNotMatch(screen.render(), /Check your inbox/);
+  }
+});
+
 test('native shortcut sign-in names the action and Home cancels exactly that tap', () => {
   for (const [platform, action, title] of [
     ['ios', 'add-transaction', 'Sign in to add a transaction'],
@@ -1247,9 +1276,10 @@ test('fresh signed-out readers can resend a missing confirmation on web, Android
     const sending = submit();
     await submit();
     screen.render();
-    assert.equal(screen.actions.get('Back to sign in').disabled, true, platform);
+    assert.notEqual(screen.actions.get('Back to sign in').disabled, true, platform);
     assertAuthResources(screen, false);
-    assert.deepEqual(calls, [['reader@example.test', null]], platform);
+    assert.deepEqual(calls.map((args) => args.slice(0, 2)), [['reader@example.test', null]], platform);
+    assert.equal(calls[0][2].aborted, false, platform);
     delivered.resolve();
     await sending;
     const notice = screen.render();
@@ -1288,7 +1318,34 @@ test('resending from sign-in preserves a delivered invitation and keeps a pasted
     assert.equal(screen.render().includes('paste your invitation again'), !expectedInvite);
     assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
     await screen.actions.get('Send confirmation email').onPress();
-    assert.deepEqual(calls, [['reader@example.test', expectedInvite]]);
+    assert.deepEqual(calls.map((args) => args.slice(0, 2)), [['reader@example.test', expectedInvite]]);
+  }
+});
+
+test('leaving a confirmation resend stops waiting and ignores a late delivery notice', async () => {
+  for (const departure of ['return', 'blur']) {
+    const sent = Promise.withResolvers();
+    let signal;
+    let cooldownStarts = 0;
+    const cooldown = { seconds: 0, canResend: () => true, start: () => { cooldownStarts++; }, clear() {} };
+    const screen = view('app/(auth)/sign-in.tsx', { emailCooldown: cooldown, auth: {
+      resendConfirmation: (_address, _invite, current) => { signal = current; return sent.promise; },
+    } });
+    screen.render();
+    screen.actions.get('Resend confirmation').onPress();
+    screen.render();
+    screen.focusCurrentRoute();
+    screen.fields.get('Email address').onChangeText('new@example.test');
+    screen.render();
+    const request = screen.actions.get('Send confirmation email').onPress();
+    screen.render();
+    if (departure === 'return') screen.actions.get('Back to sign in').onPress();
+    else screen.blurCurrentRoute();
+    assert.equal(signal.aborted, true, departure);
+    sent.resolve();
+    await request;
+    assert.doesNotMatch(screen.render(), /Check your inbox/);
+    assert.equal(cooldownStarts, 0);
   }
 });
 
@@ -1335,9 +1392,9 @@ test('an expired signup link can be resent by email with its family invitation i
   await submit();
   screen.render();
   assert.equal(screen.fields.get('Email address').editable, false);
-  assert.equal(screen.actions.get('Go to sign in').disabled, true);
+  assert.notEqual(screen.actions.get('Go to sign in').disabled, true);
   assertAuthResources(screen, false);
-  assert.deepEqual(requests, [['reader@example.test', invite]]);
+  assert.deepEqual(requests.map((args) => args.slice(0, 2)), [['reader@example.test', invite]]);
   pending.resolve();
   await request;
 
@@ -1351,7 +1408,7 @@ test('an expired signup link can be resent by email with its family invitation i
   emailCooldown.seconds = 0;
   screen.render();
   await screen.actions.get('Resend confirmation email').onPress();
-  assert.deepEqual(requests, [['reader@example.test', invite], ['reader@example.test', invite]]);
+  assert.deepEqual(requests.map((args) => args.slice(0, 2)), [['reader@example.test', invite], ['reader@example.test', invite]]);
   screen.render();
   screen.actions.get('Go to sign in').onPress();
   assert.deepEqual(signInActions, ['clear link error', invite]);

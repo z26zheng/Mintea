@@ -44,7 +44,8 @@ export const supabase: MinteaClient | null = isSupabaseConfigured
 /** Run an auth operation without giving the SDK write access to the live session. */
 export async function withWebOAuthClient<T>(verifier: string | null,
   run: (auth: Pick<MinteaClient['auth'], 'signInWithPassword' | 'signInWithOAuth' | 'exchangeCodeForSession' | 'resetPasswordForEmail' | 'signUp' | 'resend' | 'refreshSession' | 'mfa'>,
-    readVerifier: () => string | null) => Promise<T>, publishVerifier?: (value: string) => Promise<void>, signal?: AbortSignal): Promise<T> {
+    readVerifier: () => string | null) => Promise<T>, publishVerifier?: (value: string) => Promise<void>, signal?: AbortSignal,
+  beforeRequest?: () => Promise<void>): Promise<T> {
   const storageKey = `${authSessionKey}-web-oauth-${Crypto.randomUUID()}`;
   const verifierKey = `${storageKey}-code-verifier`;
   const auth = new AuthClient({
@@ -56,7 +57,10 @@ export async function withWebOAuthClient<T>(verifier: string | null,
     skipAutoInitialize: true,
     persistSession: true,
     storageKey,
-    ...(signal ? { fetch: (input, init) => globalThis.fetch(input, { ...init, signal }) } : {}),
+    ...(signal || beforeRequest ? { fetch: async (input, init) => {
+      if (beforeRequest) await beforeRequest();
+      return globalThis.fetch(input, { ...init, signal });
+    } } : {}),
     storage: {
       getItem: (key) => key === verifierKey ? verifier : null,
       setItem: (key, value) => {

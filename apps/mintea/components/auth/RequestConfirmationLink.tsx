@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Platform, Text, TextInput, View } from 'react-native';
 
 import { AuthActionError } from '../../lib/auth';
 import { validateAuthEmail } from '../../lib/authFlow';
 import { Field } from '../ui';
 import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard, type NativeAuthHome } from './AuthFrame';
+import { useClearOnLeave } from './useClearOnLeave';
 import type { useEmailCooldown } from './useEmailCooldown';
 
 export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHome, familyPaste, cooldown,
@@ -15,21 +16,24 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
   familyPaste?: boolean;
   cooldown: ReturnType<typeof useEmailCooldown>;
   backLabel?: string;
-  onSend: (email: string) => Promise<void>;
+  onSend: (email: string, signal: AbortSignal) => Promise<void>;
   goToSignIn: () => void;
 }) {
   const input = useRef<TextInput>(null);
-  const submitting = useRef(false);
+  const submitting = useRef<AbortController | null>(null);
   const [email, setEmail] = useState(initialEmail);
   const [touched, setTouched] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const mounted = useRef(false);
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+  function stopWaiting() {
+    const pending = submitting.current;
+    if (!pending) return;
+    submitting.current = null;
+    pending.abort();
+    setBusy(false);
+  }
+  useClearOnLeave(stopWaiting);
   const emailError = touched ? validateAuthEmail(email) : undefined;
   const noticeError = error ?? (sent ? null : linkError);
   const success = `If this address still needs confirmation, a new link is on its way. Open it ${Platform.OS === 'web' ? 'in this browser' : 'in Mintea on this device'}.`;
@@ -44,22 +48,25 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
       input.current?.focus();
       return;
     }
-    submitting.current = true;
+    const pending = new AbortController();
+    submitting.current = pending;
     setBusy(true);
     setError(null);
     setSent(false);
     dismissNativeAuthKeyboard();
     try {
-      await onSend(email.trim());
-      if (mounted.current) {
+      await onSend(email.trim(), pending.signal);
+      if (submitting.current === pending) {
         cooldown.start();
         setSent(true);
       }
     } catch (caught) {
-      if (mounted.current) setError(caught instanceof AuthActionError ? caught.message : 'Could not send the confirmation email. Try again.');
+      if (submitting.current === pending) setError(caught instanceof AuthActionError ? caught.message : 'Could not send the confirmation email. Try again.');
     } finally {
-      submitting.current = false;
-      if (mounted.current) setBusy(false);
+      if (submitting.current === pending) {
+        submitting.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -92,7 +99,7 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
       {sent ? <AuthNotice readWithHeading={Boolean(headingNotice)}>{success}</AuthNotice> : null}
       <AuthButton label={sendLabel} onPress={send} loading={busy} disabled={cooldown.seconds > 0} />
       <View className="items-center">
-        <AuthTextButton label={backLabel} onPress={goToSignIn} disabled={busy} />
+        <AuthTextButton label={backLabel} onPress={() => { stopWaiting(); goToSignIn(); }} />
       </View>
       <AuthResourceLinks disabled={busy} />
     </AuthFrame>

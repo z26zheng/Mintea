@@ -225,7 +225,7 @@ export default function SignIn() {
   function start(kind: Action) {
     if (activeAction.current) return null;
     focusAfterPasswordCancel.current = false;
-    const canCancel = (kind === 'password' && !isSignUp) ||
+    const canCancel = kind === 'password' || kind === 'resend' ||
       (Platform.OS !== 'web' && (kind === 'google' || kind === 'apple'));
     const action = { kind, cancellation: canCancel ? new AbortController() : undefined };
     activeAction.current = action;
@@ -248,8 +248,8 @@ export default function SignIn() {
     if (action?.kind !== 'password' || !action.cancellation) return;
     abortActiveAction();
     clearPassword();
-    focusAfterPasswordCancel.current = Platform.OS === 'web' || Platform.OS === 'android';
-    setNotice('Sign-in canceled.');
+    focusAfterPasswordCancel.current = !isSignUp && (Platform.OS === 'web' || Platform.OS === 'android');
+    setNotice(isSignUp ? 'Stopped waiting for account setup. If a confirmation email arrives, open it to continue.' : 'Sign-in canceled.');
   }
 
   function openPasswordHelp(setup = false) {
@@ -306,7 +306,7 @@ export default function SignIn() {
 
     try {
       if (isSignUp) {
-        const result = await signUp(email, password, externalInvite, reviewFamily);
+        const result = await signUp(email, password, externalInvite, reviewFamily, action.cancellation?.signal);
         if (activeAction.current !== action) return;
         if (result.status === 'confirmation-required') showConfirmation(true);
         else clearPassword();
@@ -329,7 +329,7 @@ export default function SignIn() {
     const action = start('resend');
     if (!action) return;
     try {
-      await resendConfirmation(confirmation.email, externalInvite);
+      await resendConfirmation(confirmation.email, externalInvite, action.cancellation?.signal);
       if (activeAction.current !== action) return;
       setConfirmation({ ...confirmation, sent: true });
       cooldown.start();
@@ -375,7 +375,7 @@ export default function SignIn() {
 
   if (requestingConfirmation) return (
     <RequestConfirmationLink initialEmail={email} nativeHome={nativeHome} familyPaste={pastedWebInvite}
-      cooldown={cooldown} onSend={(address) => resendConfirmation(address, externalInvite)}
+      cooldown={cooldown} onSend={(address, signal) => resendConfirmation(address, externalInvite, signal)}
       backLabel="Back to sign in" goToSignIn={() => setRequestingConfirmation(false)} />
   );
 
@@ -493,7 +493,7 @@ export default function SignIn() {
         loading={busy === 'password'}
         disabled={Boolean(busy && busy !== 'password')}
       />
-      {!isSignUp && busy === 'password' ? <AuthButton label="Cancel sign-in" secondary onPress={cancelPasswordSignIn} /> : null}
+      {busy === 'password' ? <AuthButton label={isSignUp ? 'Stop waiting' : 'Cancel sign-in'} secondary onPress={cancelPasswordSignIn} /> : null}
       {!isSignUp ? (
         <View className="flex-row flex-wrap justify-center gap-x-1">
           <AuthTextButton label="Forgot your password?" onPress={() => openPasswordHelp()} disabled={Boolean(busy)} />

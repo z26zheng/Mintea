@@ -45,7 +45,7 @@ export default function AuthCallback() {
       <RequestConfirmationLink
         linkError={linkError}
         cooldown={cooldown}
-        onSend={(email) => resendConfirmation(email, invite)}
+        onSend={(email, signal) => resendConfirmation(email, invite, signal)}
         goToSignIn={goToSignIn}
       />
     );
