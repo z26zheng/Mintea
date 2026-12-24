@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { FunctionRegion } from '@supabase/supabase-js';
-import { checkRegions, confirmRevision, deployBackend, edgeRegions, readUpgradeState } from '../scripts/deploy-backend.mjs';
+import { checkRegions, confirmRevision, deployBackend, edgeRegions, readUpgradeState, releasedSchemaSql } from '../scripts/deploy-backend.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, origin, ready, release, releaseRevision, waitForRelease } from '../scripts/verify-production-readiness.mjs';
 import { scenario, asUser, owner, rows } from './support/household.mjs';
 
@@ -12,6 +12,12 @@ const revision = '01234567'.repeat(5);
 const version = release + '@' + revision;
 const env = { GITHUB_SHA: revision, EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture' };
 const clientHeaders = { 'X-Mintea-Release': version };
+const savingsRpcs = [
+  'public.record_reviewed_savings_contribution(uuid,uuid,integer,bigint,text)',
+  'public.list_unread_savings_contributions(uuid)',
+  'public.acknowledge_savings_contribution(uuid,uuid,uuid)',
+  'public.check_savings_contribution(uuid,uuid,text,bigint)',
+];
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
   const observed = [];
@@ -126,6 +132,8 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       return stdout([{ revision }]);
     }
     if (capture && args.at(-1).includes('mintea_release_version() as contract')) {
+      order.push('verify-schema');
+      assert.equal(args.at(-1), releasedSchemaSql);
       assert.match(args.at(-1), /recurring_bill_account_guard/);
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261222154500'/);
       assert.match(args.at(-1), /finish_account_deletion\(uuid\)/);
@@ -134,7 +142,8 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
       return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
-        capture_guard: fail !== 'missing-capture-guard' }]);
+        capture_guard: fail !== 'missing-capture-guard',
+        savings_guard: fail === 'missing-savings-result' ? undefined : fail !== 'missing-savings-guard' }]);
     }
     if (capture) return stdout([{ populated, upgraded, compatible, protected: upgraded && hook }]);
     let command = args.slice(0, 2).join(' ');
@@ -188,15 +197,15 @@ test('initial populated rollout verifies maintenance before and after the drain,
   const rehearsal = harness();
   await rehearsal.run();
   assert.deepEqual(rehearsal.order, ['link', 'dry-run', 'pause', 'verify-pause', 420000,
-    'verify-pause', 'hold', 'db push', 'functions deploy', 'verify-release', 'confirm-revision']);
+    'verify-pause', 'hold', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
   assert.equal(rehearsal.clean(), true);
   const fresh = harness({ populated: false });
   await fresh.run();
-  assert.deepEqual(fresh.order, ['link', 'dry-run', 'db push', 'functions deploy', 'verify-release', 'confirm-revision']);
+  assert.deepEqual(fresh.order, ['link', 'dry-run', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
   for (const agentEnvelope of [false, true]) {
     const routine = harness({ upgraded: true, agentEnvelope });
     await routine.run();
-    assert.deepEqual(routine.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'functions deploy', 'verify-release', 'confirm-revision']);
+    assert.deepEqual(routine.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
   }
 });
 
@@ -218,7 +227,12 @@ test('failures and unclear remote state stop before the next deployment step', a
   for (const fail of ['incomplete', 'held', 'missing-bill-guard', 'missing-deletion-guard', 'missing-capture-guard']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /expected Mintea schema/);
-    assert.equal(interrupted.order.at(-1), 'db push');
+    assert.equal(interrupted.order.at(-1), 'verify-schema');
+  }
+  for (const fail of ['missing-savings-guard', 'missing-savings-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the savings contribution migrations and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   const unclearedRevision = harness({ upgraded: true, fail: 'invalidate-revision' });
   await assert.rejects(unclearedRevision.run(), /prior backend revision/);
@@ -259,8 +273,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     finally { await db.exec('reset role'); }
     await directWrite(); // Migration role remains usable.
     const milestones = [];
+    await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
     await applyRemaining(async (path) => {
       const step = path.slice(0, 14);
+      await db.query('insert into supabase_migrations.schema_migrations (version) values ($1)', [step]);
       if (step === '20261223013000') {
         assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step }]);
         await db.query('update mintea_deploy.backend set revision = $1', [revision]);
@@ -422,6 +438,38 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     await db.exec('set role anon');
     try { assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: release }]); }
     finally { await db.exec('reset role'); }
+    const expectedSchema = {
+      contract: release, released: true, bill_guard: true, deletion_guard: true, capture_guard: true, savings_guard: true,
+    };
+    assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
+    const checks = [
+      ...['20261224020000', '20261224030000'].map((step) =>
+        `delete from supabase_migrations.schema_migrations where version = '${step}'`),
+      ...savingsRpcs.flatMap((rpc) => [
+        `drop function ${rpc}`,
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to service_role`,
+      ]),
+      'grant execute on function public.check_savings_contribution(uuid,uuid,text,bigint) to public',
+      `create function public.check_savings_contribution(uuid,uuid,text,integer) returns uuid
+        language sql as $$ select null::uuid $$`,
+      `drop function public.check_savings_contribution(uuid,uuid,text,bigint);
+        create function public.check_savings_contribution(p_household_id uuid, p_goal_id uuid, p_other_request_id text, p_amount_cents bigint)
+          returns uuid language sql as $$ select null::uuid $$;
+        revoke all on function public.check_savings_contribution(uuid,uuid,text,bigint) from public;
+        grant execute on function public.check_savings_contribution(uuid,uuid,text,bigint) to authenticated`,
+    ];
+    for (const drift of checks) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
     await assert.rejects(db.exec(hold), /already completed/);
     await asUser(db, owner, () => assert.rejects(
       db.exec("update mintea_deploy.backend set revision = repeat('a',40)"), (error) => error.code === '42501'));

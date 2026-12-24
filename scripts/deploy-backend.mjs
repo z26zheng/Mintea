@@ -133,6 +133,61 @@ export function confirmRevision(run, env) {
   }
 }
 
+// The release marker can exist even if an applied migration or RPC has drifted.
+export const releasedSchemaSql = `
+  select public.mintea_release_version() as contract,
+    to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
+    exists (
+      select 1 from pg_catalog.pg_trigger
+      where tgrelid = 'public.recurring_bill_plans'::regclass
+        and tgname = 'recurring_bill_account_guard'
+        and tgfoid = to_regprocedure('public.lock_recurring_bill_evidence_account()')
+        and tgenabled in ('O', 'A')
+    ) as bill_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261222154500'
+    ) and has_function_privilege('service_role', 'public.finish_account_deletion(uuid)', 'EXECUTE')
+      and not has_function_privilege('anon', 'public.finish_account_deletion(uuid)', 'EXECUTE')
+      and not has_function_privilege('authenticated', 'public.finish_account_deletion(uuid)', 'EXECUTE')
+      as deletion_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261223014000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261223015000'
+    ) and to_regprocedure('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid)') is null
+      and has_function_privilege('authenticated', capture.rpc, 'EXECUTE')
+      and not has_function_privilege('anon', capture.rpc, 'EXECUTE')
+      and not has_function_privilege('service_role', capture.rpc, 'EXECUTE')
+      as capture_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224020000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224030000'
+    ) and not exists (
+      select 1
+      from (values
+        ('public.record_reviewed_savings_contribution(uuid,uuid,integer,bigint,text)',
+          array['p_household_id', 'p_goal_id', 'p_revision', 'p_amount_cents', 'p_request_id']),
+        ('public.list_unread_savings_contributions(uuid)', array['p_household_id']),
+        ('public.acknowledge_savings_contribution(uuid,uuid,uuid)',
+          array['p_household_id', 'p_goal_id', 'p_contribution_id']),
+        ('public.check_savings_contribution(uuid,uuid,text,bigint)',
+          array['p_household_id', 'p_goal_id', 'p_request_id', 'p_amount_cents'])
+      ) as savings(signature, argument_names)
+      left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(savings.signature)
+      where rpc.oid is null or rpc.prokind <> 'f'
+        or rpc.proargnames[1:rpc.pronargs] is distinct from savings.argument_names
+        or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        or has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        or exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    ) as savings_guard
+  from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
+`;
+
 export async function deployBackend({ run = cli, check = checkRegions, wait = delay, env = process.env } = {}) {
   const expected = release + '@' + releaseRevision(env);
   const deploy = ['functions', 'deploy', '--project-ref', project.projectRef, '--use-api'];
@@ -155,38 +210,13 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (state.upgraded) invalidateRevision(run);
   run(['db', 'push', '--linked', '--yes']);
   if (!readUpgradeState(run).upgraded) throw new Error('The release migration did not finish.');
-  // A migration can be missing from a checkout even when db push succeeded.
-  // The deployment table exists at an intermediate compatibility milestone.
-  const schema = linkedQueryRows(run, `
-    select public.mintea_release_version() as contract,
-      to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
-      exists (
-        select 1 from pg_catalog.pg_trigger
-        where tgrelid = 'public.recurring_bill_plans'::regclass
-          and tgname = 'recurring_bill_account_guard'
-          and tgfoid = to_regprocedure('public.lock_recurring_bill_evidence_account()')
-          and tgenabled in ('O', 'A')
-      ) as bill_guard,
-      exists (
-        select 1 from supabase_migrations.schema_migrations where version = '20261222154500'
-      ) and has_function_privilege('service_role', 'public.finish_account_deletion(uuid)', 'EXECUTE')
-        and not has_function_privilege('anon', 'public.finish_account_deletion(uuid)', 'EXECUTE')
-        and not has_function_privilege('authenticated', 'public.finish_account_deletion(uuid)', 'EXECUTE')
-        as deletion_guard,
-      exists (
-        select 1 from supabase_migrations.schema_migrations where version = '20261223014000'
-      ) and exists (
-        select 1 from supabase_migrations.schema_migrations where version = '20261223015000'
-      ) and to_regprocedure('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid)') is null
-        and has_function_privilege('authenticated', capture.rpc, 'EXECUTE')
-        and not has_function_privilege('anon', capture.rpc, 'EXECUTE')
-        and not has_function_privilege('service_role', capture.rpc, 'EXECUTE')
-        as capture_guard
-    from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
-  `);
+  const schema = linkedQueryRows(run, releasedSchemaSql);
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
       || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
     throw new Error('The expected Mintea schema was not released. Keep the current workers in place.');
+  }
+  if (schema[0].savings_guard !== true) {
+    throw new Error('Could not verify the savings contribution migrations and RPCs. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
