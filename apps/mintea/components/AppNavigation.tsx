@@ -227,18 +227,18 @@ export function AppNavigation({ current }: { current?: string }) {
 
   const rail = width < 1060;
   const usableHeight = height - insets.top - insets.bottom;
-  const compactHeight = usableHeight < 964;
-  // On a short tablet Home already opens Overview. Use the space of the
-  // duplicate logo link to keep the four everyday destinations together.
-  const compactRail = Platform.OS === 'web' && rail && usableHeight < 480;
-  // Keep Profile visible while the header and appearance controls join the scroll on short windows.
-  const fixedSidebar = Platform.OS === 'web' && !rail && usableHeight / Math.max(1, fontScale) >= 480;
-  // Rail labels sit below their icons. Use compact spacing early enough
-  // to keep the last Help link clear of the pinned Profile shortcut.
-  const short = usableHeight < (rail ? 936 : 852);
+  // Allow for every destination plus the footer before introducing more
+  // spacing. A taller window must not push Settings or Help back out of view.
+  const readableHeight = usableHeight / Math.max(1, fontScale);
+  const compactHeight = readableHeight < (rail ? 1090 : 1020);
+  const short = readableHeight < (rail ? 936 : 900);
+  // On short tablets Home already opens Overview. Give the duplicate logo
+  // space to the navigation links and keep the Profile button pinned.
+  const compactRail = Platform.OS === 'web' && rail && readableHeight < 820;
+  const fixedSidebar = Platform.OS === 'web' && !rail && readableHeight >= 480;
   const rowGap = short ? 'gap-0' : compactHeight ? 'gap-0.5' : 'gap-1';
   const sideItem = rail
-    ? `justify-center ${short ? 'min-h-11 gap-0.5 py-1' : compactHeight ? 'min-h-12 gap-1 py-1' : 'min-h-12 gap-1 py-2'}`
+    ? `justify-center ${compactRail ? 'min-h-11 gap-0.5 py-0.5' : short ? 'min-h-11 gap-0.5 py-1' : compactHeight ? 'min-h-12 gap-1 py-1' : 'min-h-12 gap-1 py-2'}`
     : `flex-row gap-3 px-3.5 ${compactHeight ? 'min-h-11 py-2' : 'min-h-12 py-3'}`;
   function item(dest: Destination) {
     const href = destinationHref(dest);

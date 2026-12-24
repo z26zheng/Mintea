@@ -123,9 +123,9 @@ test('signed-in sidebars place Profile outside the destinations at ordinary lapt
 });
 
 test('tablet and desktop navigation keeps Help and Profile reachable', () => {
-  for (const [width, height] of [[900, 720], [900, 890], [1280, 720], [1440, 1000]]) {
+  for (const [width, height] of [[900, 820], [900, 890], [900, 970], [900, 1100], [1280, 720], [1280, 852], [1280, 900], [1440, 1000], [1440, 1070]]) {
     const rail = width === 900;
-    const short = height < (rail ? 936 : 852);
+    const short = height < (rail ? 936 : 900);
     const side = keyboardNavigation('web', false, { width, height, session: { user: { id: 'reader' } } });
     const tree = side.render();
     const children = tree.props.children.filter(Boolean);
@@ -174,7 +174,7 @@ test('tablet and desktop navigation keeps Help and Profile reachable', () => {
     const credit = items.find(({ props }) => props.href === '/credit');
     assert.equal(credit?.props.children.props.accessibilityLabel, rail ? 'Credit' : 'Credit center');
     assert.deepEqual(items.at(rail ? -2 : -1).props.href, { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } });
-    assert.ok(items.every(({ props }) => props.children.props.className.includes(short ? 'min-h-11' : 'min-h-12')));
+    assert.ok(items.every(({ props }) => props.children.props.className.includes(height < (rail ? 936 : 1020) ? 'min-h-11' : 'min-h-12')));
     const help = rail ? items.at(-1) : pinnedHelp;
     assert.deepEqual(links(tree).filter(({ props }) => props.href === '/help'), [help]);
     assert.equal(help.props.asChild, true);
@@ -212,7 +212,7 @@ test('very short windows and large text keep Profile visible while the other sid
 });
 
 test('a short tablet keeps Search and the four daily destinations ahead of a compact Profile', () => {
-  for (const [width, height] of [[850, 402], [980, 344]]) {
+  for (const [width, height] of [[850, 402], [980, 344], [820, 720], [900, 800]]) {
     const nav = keyboardNavigation('web', false, { width, height, session: { user: { id: 'reader' } } });
     const children = nav.render().props.children.filter(Boolean);
     const [scroll] = nav.pages(children).props.children;
