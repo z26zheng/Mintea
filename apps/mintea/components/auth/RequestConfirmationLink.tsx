@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
-import { Platform, Text, TextInput, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { BackHandler, Platform, Text, TextInput, View } from 'react-native';
 
 import { AuthActionError } from '../../lib/auth';
 import { validateAuthEmail } from '../../lib/authFlow';
@@ -26,14 +27,29 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  function stopWaiting() {
+  const stopWaiting = useCallback(() => {
     const pending = submitting.current;
     if (!pending) return;
     submitting.current = null;
     pending.abort();
     setBusy(false);
-  }
+  }, []);
   useClearOnLeave(stopWaiting);
+
+  const backToSignIn = useCallback(() => {
+    stopWaiting();
+    dismissNativeAuthKeyboard();
+    goToSignIn();
+  }, [goToSignIn, stopWaiting]);
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      backToSignIn();
+      return true;
+    });
+    return () => back.remove();
+  }, [backToSignIn]));
+
   const emailError = touched ? validateAuthEmail(email) : undefined;
   const noticeError = error ?? (sent ? null : linkError);
   const success = `If this address still needs confirmation, a new link is on its way. Open it ${Platform.OS === 'web' ? 'in this browser' : 'in Mintea on this device'}.`;
@@ -99,7 +115,7 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
       {sent ? <AuthNotice readWithHeading={Boolean(headingNotice)}>{success}</AuthNotice> : null}
       <AuthButton label={sendLabel} onPress={send} loading={busy} disabled={cooldown.seconds > 0} />
       <View className="items-center">
-        <AuthTextButton label={backLabel} onPress={() => { stopWaiting(); goToSignIn(); }} />
+        <AuthTextButton label={backLabel} onPress={backToSignIn} />
       </View>
       <AuthResourceLinks disabled={busy} />
     </AuthFrame>

@@ -1372,14 +1372,18 @@ test('resending from sign-in preserves a delivered invitation and keeps a pasted
 });
 
 test('leaving a confirmation resend stops waiting and ignores a late delivery notice', async () => {
-  for (const departure of ['return', 'blur']) {
+  for (const departure of ['return', 'blur', 'android-back']) {
     const sent = Promise.withResolvers();
     let signal;
     let cooldownStarts = 0;
     const cooldown = { seconds: 0, canResend: () => true, start: () => { cooldownStarts++; }, clear() {} };
-    const screen = view('app/(auth)/sign-in.tsx', { emailCooldown: cooldown, auth: {
-      resendConfirmation: (_address, _invite, current) => { signal = current; return sent.promise; },
-    } });
+    const screen = view('app/(auth)/sign-in.tsx', {
+      platform: departure === 'android-back' ? 'android' : 'ios',
+      params: { status: 'switch-account' },
+      emailCooldown: cooldown, auth: {
+        resendConfirmation: (_address, _invite, current) => { signal = current; return sent.promise; },
+      },
+    });
     screen.render();
     screen.actions.get('Resend confirmation').onPress();
     screen.render();
@@ -1389,7 +1393,16 @@ test('leaving a confirmation resend stops waiting and ignores a late delivery no
     const request = screen.actions.get('Send confirmation email').onPress();
     screen.render();
     if (departure === 'return') screen.actions.get('Back to sign in').onPress();
-    else screen.blurCurrentRoute();
+    else if (departure === 'android-back') {
+      const listeners = [...screen.listeners.get('hardwareBackPress')].reverse();
+      assert.ok(listeners.some((back) => back()), 'Back should return from the resend form before leaving sign-in');
+      assert.deepEqual(screen.calls, []);
+      assert.match(screen.render(), /Sign in to Mintea.*You’re signed out of Mintea on this device/);
+      assert.ok(screen.actions.has('Sign in'));
+      screen.blurCurrentRoute();
+      screen.focusCurrentRoute();
+      assert.ok([...screen.listeners.get('hardwareBackPress')].every((back) => !back()), 'Let the next Back leave sign-in');
+    } else screen.blurCurrentRoute();
     assert.equal(signal.aborted, true, departure);
     sent.resolve();
     await request;
