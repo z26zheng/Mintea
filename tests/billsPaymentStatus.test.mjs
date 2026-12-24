@@ -91,13 +91,14 @@ function billDevice() {
 }
 
 function workspace({ historyStatus = 'checking', bills = [], events = [], initialFocus = true, canSaveFiles = false,
-  width = 393, fontScale = 1, platform = 'android', storage = billDevice(), random, storageWait } = {}) {
+  width = 393, fontScale = 1, platform = 'android', storage = billDevice(), random, storageWait, saveTextFile } = {}) {
   const slots = [];
   const data = { today, defaultCurrency: 'USD', bills, events, tracked: bills, upcoming: events, accounts: [],
     overdue: [], overdueEstimates: [], suggestions: [], hidden: [], movedDates: [] };
   let cursor;
   let effects;
   let focused = initialFocus;
+  let currentSession = true;
   let retries = 0;
   const trackingRefreshes = [];
   const focusEvents = [];
@@ -172,7 +173,9 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     'expo-crypto': random ?? { randomUUID: () => `b1111111-0000-4000-8000-${String(++creationId).padStart(12, '0')}` },
     'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => searchParams, useRouter: () => router },
     'react-native-safe-area-context': elements('SafeAreaView'),
-    '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false, upcomingBillReminderEvents },
+    '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false, upcomingBillReminderEvents,
+      billCalendarFile: () => 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n' },
+    '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => currentSession }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width }) },
     '../../lib/billAlertHandoff': billAlertHandoff,
     '../../lib/billCreationStore': billCreationStore,
@@ -183,7 +186,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../lib/recurringBills': { useRecurringBills: () => result },
     '../../lib/requestDeadline': { withRequestDeadline: (run, message, ms) => withRequestDeadline(run, message, storageWait ?? ms) },
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => guideOpens.push({ href, opener, fallback }) },
-    '../../lib/saveFile': { canSaveFiles },
+    '../../lib/saveFile': { canSaveFiles, saveTextFile },
     '../../lib/sessionStorage': { sessionStorage: storage },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../components/RecurringBills': elements('BillEvents', 'BillScheduleRows', 'BillSummary'),
@@ -219,6 +222,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     searchParams,
     flushFrames() { for (const callback of frames.values()) callback(); frames.clear(); },
     focus(value) { focused = value; },
+    endSession() { currentSession = false; },
     get retries() { return retries; },
     render() {
       cursor = 0;
@@ -1541,6 +1545,32 @@ test('rendered focus starts tracking refreshes and a blur cancels calendar expor
   assert.deepEqual(ui.trackingRefreshes, [{ cancelRefetch: false }, { cancelRefetch: false }]);
   assert.equal(returning.find('Button', 'Cancel calendar preparation'), undefined);
   assert.doesNotMatch(returning.text, /There are no eligible unpaid reminders/);
+});
+
+test('a prepared calendar cannot be handed off after its sign-in ends while Bills is still focused', async () => {
+  const prepared = Promise.withResolvers();
+  const handoff = Promise.withResolvers();
+  const saved = [];
+  const ui = workspace({ platform: 'web', canSaveFiles: true, async saveTextFile(filename, _contents, mime, isCurrent) {
+    prepared.resolve({ mime, isCurrent });
+    await handoff.promise;
+    if (!isCurrent()) return false;
+    saved.push(filename);
+    return true;
+  } });
+  ui.result.prepareCalendar = async () => ({ today, excluded: 0, events: [{}] });
+  ui.render().find('Pressable', 'Calendar').onPress();
+  ui.render().all('Pressable').find(({ children }) =>
+    Array.isArray(children) && children.some((item) => item?.props?.children === 'Calendar reminders')).onPress();
+  ui.render().find('Button', 'Save calendar file').onPress();
+  const { mime, isCurrent } = await prepared.promise;
+  assert.equal(mime, 'text/calendar');
+  assert.equal(isCurrent(), true);
+  ui.endSession();
+  handoff.resolve();
+  await new Promise(setImmediate);
+  assert.equal(isCurrent(), false);
+  assert.deepEqual(saved, []);
 });
 
 test('direct cancellation from bill rows requires the current owned subscription and restores the keyboard opener on close', () => {

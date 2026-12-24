@@ -32,6 +32,7 @@ import {
   type SubscriptionReviewPatch,
 } from '@mintea/core';
 
+import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { createBillCreationStore, newBillCreationId } from '../../lib/billCreationStore';
 import { takeBillAlert } from '../../lib/billAlertHandoff';
@@ -154,6 +155,7 @@ function EmptyMessage({ children }: Pick<ViewProps, 'children'>) {
 }
 
 export default function Bills() {
+  const { isCurrentSession } = useAuth();
   const router = useRouter();
   const openRouteModal = useRouteModal();
   const focused = useIsFocused();
@@ -1134,7 +1136,7 @@ export default function Bills() {
       saving = true;
       setCalendarPhase('saving');
       const handedOff = await saveTextFile(`mintea-bill-reminders-${calendar.today}.ics`, contents, 'text/calendar',
-        () => calendarExport.current === controller && !controller.signal.aborted);
+        () => calendarExport.current === controller && !controller.signal.aborted && isCurrentSession());
       if (handedOff && calendarExport.current === controller) {
         setCalendarStatus('Calendar file prepared. Import it into your calendar to add the reminders.' + omitted);
       }

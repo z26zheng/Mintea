@@ -6,6 +6,7 @@ import {
   type BusinessCategory, type BusinessStatementData, type TransactionView,
 } from '@mintea/core';
 
+import { useAuth } from '../../lib/auth';
 import { saveTextFile } from '../../lib/saveFile';
 import { useTheme } from '../../lib/theme';
 import { SpendingTransactions } from '../SpendingTransactions';
@@ -75,6 +76,7 @@ export function BusinessStatement({ statement, currency, filename, canExport, ve
   canExport: boolean;
   verifyExport: (signal: AbortSignal) => Promise<BusinessStatementData | null>;
 }) {
+  const { isCurrentSession } = useAuth();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigation = useNavigation();
@@ -94,7 +96,7 @@ export function BusinessStatement({ statement, currency, filename, canExport, ve
   async function exportCsv() {
     if (pendingExport.current || !canExport || !navigation.isFocused()) return;
     const controller = new AbortController();
-    const isCurrent = () => !controller.signal.aborted && navigation.isFocused();
+    const isCurrent = () => !controller.signal.aborted && navigation.isFocused() && isCurrentSession();
     const unsubscribe = navigation.addListener('blur', () => controller.abort());
     pendingExport.current = controller;
     setSaving(true);

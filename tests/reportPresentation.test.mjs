@@ -622,6 +622,7 @@ test('business monthly totals disclose contributing transactions and count uncat
   const { render } = reportComponent('../apps/mintea/components/reports/BusinessStatement.tsx', 'BusinessStatement', {
     '@mintea/core': { formatMoney, formatMonthLabel: (date) => date },
     'expo-router': { useNavigation: () => ({}) },
+    '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => true }) },
     '../../lib/saveFile': {},
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
   }, { expand: ['CategorySection'] });
@@ -659,9 +660,10 @@ test('business monthly totals disclose contributing transactions and count uncat
   assert.deepEqual(screen.find('ActivityDisclosure', 'Bank split amount adjustments').transactions, [adjustment]);
 });
 
-test('business CSV handoff stops when the native Reports visit ends', async () => {
-  for (const platform of ['ios', 'android']) {
+test('business CSV handoff stops when the Reports visit or sign-in ends', async () => {
+  for (const platform of ['ios', 'android', 'web']) {
     let focused = true;
+    let currentSession = true;
     let blur;
     const begin = Promise.withResolvers();
     const availability = Promise.withResolvers();
@@ -677,6 +679,7 @@ test('business CSV handoff stops when the native Reports visit ends', async () =
           return () => { blur = undefined; };
         },
       }) },
+      '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => currentSession }) },
       '../../lib/theme': { useTheme: () => ({ colors: {} }) },
       '../../lib/saveFile': {
         async saveTextFile(filename, csv, _mime, isCurrent) {
@@ -698,10 +701,12 @@ test('business CSV handoff stops when the native Reports visit ends', async () =
     });
     screen.find('Button', 'Export statement CSV').onPress();
     await begin.promise;
-    focused = false;
-    blur?.();
-    // A return to Reports must not revive a request from the prior visit.
-    focused = true;
+    if (platform === 'web') currentSession = false;
+    else {
+      focused = false;
+      blur?.();
+      focused = true;
+    }
     availability.resolve();
     await completed.promise;
     assert.deepEqual(shared, [], platform);

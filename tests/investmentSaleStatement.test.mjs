@@ -93,16 +93,25 @@ test('unverified rows fail closed and a correction invalidates the reviewed CSV'
   assert.notEqual(before, investmentSaleStatementCsv(buildInvestmentSaleStatement([{ ...current, voided_at: '2026-07-01' }], scope)));
 });
 
-function statementPanel(readLatest) {
+function statementPanel(readLatest, beforeSave = async () => {}) {
   const file = new URL('../apps/mintea/components/holdings/AnnualSaleStatement.tsx', import.meta.url);
   const source = ts.transpileModule(readFileSync(file, 'utf8'), { fileName: file.pathname,
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   let records = [sale('reviewed')];
+  let currentSession = true;
   let cleanup;
   let slot = 0;
   const state = [];
   const saves = [];
   const jsx = (type, props) => ({ type, props });
+  const adapter = new URL('../apps/mintea/components/holdings/saveInvestmentStatement.web.ts', import.meta.url);
+  const adapterSource = ts.transpileModule(readFileSync(adapter, 'utf8'), { fileName: adapter.pathname,
+    compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const webSave = {};
+  new Function('require', 'exports', adapterSource)(() => ({ async saveTextFile(file, csv, _mime, current) {
+    await beforeSave();
+    if (current?.() ?? true) saves.push([file, csv]);
+  } }), webSave);
   const modules = {
     react: {
       useState(value) { const i = slot++; state[i] ??= value; return [state[i], (next) => { state[i] = next; }]; },
@@ -114,8 +123,9 @@ function statementPanel(readLatest) {
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@tanstack/react-query': { onlineManager: { isOnline: () => true } },
     '@mintea/core': { ...model, fetchInvestmentDisposals: readLatest },
+    '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => currentSession }) },
     '../ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice', Field: 'Field' },
-    './saveInvestmentStatement': { async saveInvestmentStatement(file, csv, current) { if (current()) saves.push([file, csv]); } },
+    './saveInvestmentStatement': webSave,
   };
   const exports = {};
   new Function('require', 'exports', source)((name) => modules[name], exports);
@@ -131,7 +141,7 @@ function statementPanel(readLatest) {
     }
     return visit(tree);
   }
-  return { find, saves, unmount: () => cleanup?.() };
+  return { find, saves, unmount: () => cleanup?.(), endSession() { currentSession = false; } };
 }
 
 test('export requires a new review when a sale changes and cancels when the panel closes', async () => {
@@ -164,4 +174,19 @@ test('export requires a new review when a sale changes and cancels when the pane
   complete([corrected]);
   await new Promise(setImmediate);
   assert.equal(panel.saves.length, 1);
+});
+
+test('web investment statement checks the sign-in again when the download can start', async () => {
+  const prepared = Promise.withResolvers();
+  const handoff = Promise.withResolvers();
+  const panel = statementPanel(async () => [sale('reviewed')], () => {
+    prepared.resolve();
+    return handoff.promise;
+  });
+  panel.find('Button', 'Export statement CSV').onPress();
+  await prepared.promise;
+  panel.endSession();
+  handoff.resolve();
+  await new Promise(setImmediate);
+  assert.deepEqual(panel.saves, []);
 });

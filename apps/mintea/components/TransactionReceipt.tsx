@@ -148,7 +148,7 @@ function Preview({ receipt, file, onBack, backDisabled, busy, sharing, scanning,
 export function TransactionReceipt({ transactionId, initiallyAdding = false, canAttach = true, scanTarget, onClose }: {
   transactionId: string; initiallyAdding?: boolean; canAttach?: boolean; scanTarget?: ReceiptScanTarget; onClose: () => void;
 }) {
-  const { client, session, sessionScope } = useAuth();
+  const { client, session, sessionScope, isCurrentSession } = useAuth();
   const navigation = useNavigation();
   const focused = useIsFocused();
   const { monitor, revision: accessRevision, status: accessStatus } = useAccountAccess() ?? {};
@@ -365,7 +365,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       if (latestPreview.current !== preview) return;
       const { receipt } = preview;
       const { isCurrent: isRequestCurrent, signal } = startFileRequest();
-      const isCurrent = () => isRequestCurrent() &&
+      const isCurrent = () => isRequestCurrent() && isCurrentSession() &&
         latestPreview.current === preview;
       if (!isCurrent()) return;
       try {

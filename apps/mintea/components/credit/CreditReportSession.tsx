@@ -39,7 +39,7 @@ function Summary({ report }: { report: Report }) {
 }
 
 export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal: (element: Text | null) => void }) {
-  const { client } = useAuth();
+  const { client, isCurrentSession } = useAuth();
   const [status, setStatus] = useState<CreditStatus | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
   const [consent, setConsent] = useState(false);
@@ -189,7 +189,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
           const check = await read(signal);
           if (!current() || !sameReport(status, check, Date.now())) throw new Error('Unavailable');
           await saveReceiptFile('mintea-test-credit.pdf', result.data, 'application/pdf', () =>
-            fresh() && accessDeadline(check) > Date.now());
+            fresh() && accessDeadline(check) > Date.now() && isCurrentSession());
         } else if (!(result.data instanceof Blob)) {
           fetched = result.data.report ?? null;
           progress = result.data.reportState;

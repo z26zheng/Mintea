@@ -164,7 +164,10 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
         return list?.(id, signal) ?? Promise.resolve(query.data);
       },
     },
-    '../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'reader' } }, sessionScope }) },
+    '../lib/auth': { useAuth: () => {
+      const expected = sessionScope;
+      return { client, session: { user: { id: 'reader' } }, sessionScope, isCurrentSession: () => expected === sessionScope };
+    } },
     '../lib/requestDeadline': { withQueryDeadline },
     '../lib/deviceLock': { ProtectOlderAndroid: 'ProtectOlderAndroid' },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...access, monitor }) },
@@ -1072,16 +1075,18 @@ test('a receipt request from before suspension cannot open a preview or share af
   }
 });
 
-test('a downloaded receipt cannot be shared after the account access revision changes', async () => {
-  const receipt = { ...savedReceipt, id: 'fixture' };
-  const download = Promise.withResolvers();
-  let reads = 0;
-  const view = gallery({ items: [receipt], download: () => reads++ === 0 ? Promise.resolve(new Blob(['receipt'])) : download.promise });
-  (await openSavedPreview(view, undefined, receipt))('Button', 'Save or share receipt').onPress();
-  view.access.revision++;
-  download.resolve(new Blob(['receipt']));
-  await flush();
-  assert.deepEqual(view.calls, [['download', receipt.id], ['download', receipt.id]]);
+test('a downloaded receipt cannot be shared after account access or sign-in changes', async () => {
+  for (const change of [(view) => view.access.revision++, (view) => view.replaceSession()]) {
+    const receipt = { ...savedReceipt, id: 'fixture' };
+    const download = Promise.withResolvers();
+    let reads = 0;
+    const view = gallery({ items: [receipt], download: () => reads++ === 0 ? Promise.resolve(new Blob(['receipt'])) : download.promise });
+    (await openSavedPreview(view, undefined, receipt))('Button', 'Save or share receipt').onPress();
+    change(view);
+    download.resolve(new Blob(['receipt']));
+    await flush();
+    assert.deepEqual(view.calls, [['download', receipt.id], ['download', receipt.id]]);
+  }
 });
 
 test('only the most recent open request can choose the receipt preview', async () => {

@@ -4,6 +4,7 @@ import { onlineManager, useQueryClient, type QueryKey } from '@tanstack/react-qu
 import { formatMoney, type DateRange, type PeriodSummary } from '@mintea/core';
 import { SvgXml, type Svg } from 'react-native-svg';
 
+import { useAuth } from '../../lib/auth';
 import { saveReportImage } from '../../lib/saveReportImage';
 import { LedgerActionDialog } from '../LedgerActionDialog';
 import { usePickerReturnFocus } from '../PickerModal';
@@ -27,9 +28,10 @@ export function ReportImageAction({ range, currency, filtered, summary, hasIncom
   compact: boolean;
   sources: readonly { queryKey: QueryKey; data: unknown }[];
 }) {
+  const { isCurrentSession } = useAuth();
   const client = useQueryClient();
   const subscribe = useCallback((render: () => void) => client.getQueryCache().subscribe(render), [client]);
-  const isCurrent = () => onlineManager.isOnline() &&
+  const isCurrent = () => onlineManager.isOnline() && isCurrentSession() &&
     sources.every(({ queryKey, data }) => reportImageSourceIsCurrent(client.getQueryState(queryKey), data));
   const current = useSyncExternalStore(subscribe, isCurrent, () => false);
 

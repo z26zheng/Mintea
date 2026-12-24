@@ -23,7 +23,7 @@ import { useDismiss } from '../lib/useDismiss';
 type CreditNavigation = { y: number; expanded: CreditBureau | null; choice: string; limit: number };
 
 function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: CreditNavigation }) {
-  const { client } = useAuth();
+  const { client, isCurrentSession } = useAuth();
   const dismiss = useDismiss('/(tabs)/accounts');
   const { width, fontScale } = useBreakpoint();
   const twoColumns = width / Math.max(1, fontScale) >= 930;
@@ -138,7 +138,8 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
           throw new Error('Your history changed. Check the updated entries and export again.');
         }
         if (!active.current) return;
-        await saveTextFile('mintea-credit-history.json', creditJournalExport(current), 'application/json', () => active.current);
+        await saveTextFile('mintea-credit-history.json', creditJournalExport(current), 'application/json',
+          () => active.current && isCurrentSession());
       }
     } finally {
       writing.current = false;

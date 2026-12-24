@@ -6,6 +6,7 @@ import {
   investmentSaleStatementCsv, investmentSaleStatementYears, type InvestmentDisposalRow, type InvestmentSaleStatement, type MinteaClient,
 } from '@mintea/core';
 
+import { useAuth } from '../../lib/auth';
 import { Button, Card, ErrorNotice, Field } from '../ui';
 import { saveInvestmentStatement } from './saveInvestmentStatement';
 
@@ -61,6 +62,7 @@ export function AnnualSaleStatement({ client, ownerId, householdId, accountId, r
   back: () => void;
   updateRecords: (rows: InvestmentDisposalRow[]) => void;
 }) {
+  const { isCurrentSession } = useAuth();
   const years = useMemo(() => investmentSaleStatementYears(records), [records]);
   const [year, setYear] = useState(preferredYear ?? years[0] ?? today.slice(0, 4));
   const [saving, setSaving] = useState(false);
@@ -87,7 +89,7 @@ export function AnnualSaleStatement({ client, ownerId, householdId, accountId, r
     if (!review?.statement?.saleCount || !ready || pending.current) return;
     if (!onlineManager.isOnline()) { setError('Connect to verify your recorded sales before exporting.'); return; }
     const controller = new AbortController();
-    const isCurrent = () => !controller.signal.aborted && onlineManager.isOnline();
+    const isCurrent = () => !controller.signal.aborted && onlineManager.isOnline() && isCurrentSession();
     pending.current = controller;
     setSaving(true);
     setError('');
