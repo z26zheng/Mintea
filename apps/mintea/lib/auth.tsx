@@ -119,6 +119,13 @@ export function AuthProvider({
   const committedExit = useRef<((status?: SignInStatus) => void) | null>(null);
   const committedRecoveryRefresh = useRef<((next: Session, raw: string) => void) | null>(null);
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
+    function checkExit() {
+      const { session } = boundary.snapshot();
+      if (exitInProgress.current === dataScope || (session && nativeExitWarning?.matches(localSessionId(session)))) {
+        throw new Error('Your session changed. Try again.');
+      }
+    }
+    checkExit();
     const { data, error } = await client.auth.getSession();
     if (error) throw error;
     if (data.session && Platform.OS === 'web') {
@@ -130,6 +137,9 @@ export function AuthProvider({
         throw new Error('Your session changed. Try again.');
       }
     }
+    // An interrupted native exit can leave a readable credential while the
+    // workspace is covered. Do not let a waiting request use that credential.
+    checkExit();
     return data.session;
   })), [boundary, client, dataScope]);
 

@@ -17,7 +17,8 @@ const loadProvider = new Function('require', 'exports', 'process', 'globalThis',
 
 const authSessionKey = 'fixture-auth-token';
 
-function mount(send, { platform = 'ios', values = new Map(), launch = () => Promise.resolve(null), refresh, registration } = {}) {
+function mount(send, { platform = 'ios', values = new Map(), launch = () => Promise.resolve(null), refresh, registration,
+  beforeSessionRead, beforeSignOut, nativeExitWarning } = {}) {
   const hooks = [];
   const effects = [];
   let cursor = 0;
@@ -61,6 +62,10 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
     removeItem: (key) => tabValues.delete(key),
   };
   const storage = createWebAuthStorage(() => localStorage, async (write) => write());
+  if (beforeSignOut) {
+    const remove = storage.removeIfCurrent;
+    storage.removeIfCurrent = async (...args) => { await beforeSignOut(); return remove(...args); };
+  }
   let inspectRemoval = () => Promise.resolve(!values.has(authSessionKey));
   storage.confirmedAbsent = (key) => inspectRemoval(key);
   const browser = {
@@ -91,7 +96,10 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
       onAuthEvent = callback;
       return { data: { subscription: { unsubscribe() {} } } };
     },
-    getSession: async () => ({ data: { session: saved() }, error: null }),
+    async getSession() {
+      if (beforeSessionRead) await beforeSessionRead();
+      return { data: { session: saved() }, error: null };
+    },
     async setSession({ access_token }) {
       assert.ok(replies.has(access_token));
       const reply = await replies.get(access_token);
@@ -121,8 +129,8 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
     './sessionStorage': {
       authSessionKey,
       sessionStorage: storage,
-      nativeExitWarning: platform === 'web' ? null
-        : { ready: Promise.resolve(), matches: () => false, switching: () => false, clear: async () => {}, mark: async () => {} },
+      nativeExitWarning: platform === 'web' ? null : nativeExitWarning ??
+        { ready: Promise.resolve(), matches: () => false, switching: () => false, clear: async () => {}, mark: async () => {} },
       sdkSessionStorage: {
         withRegistration: registration?.withRegistration,
         async withTokenReturn(token, _refresh, install, { recovering }) {
@@ -469,6 +477,54 @@ test('another tab’s failed switch covers this login through renewal and can on
     assert.equal(app.saved(), null);
     assert.equal(warning.read(), null);
     assert.equal(app.state().signOutStatus, 'switch-account');
+  }
+});
+
+test('native data requests stay covered during a failed switch and a stale retry cannot sign out the replacement', async () => {
+  for (const platform of ['ios', 'android']) {
+    const blockedExit = Promise.withResolvers();
+    const delayedRead = Promise.withResolvers();
+    let holdRead = false;
+    let marked;
+    const first = session('reader', '137e10ba-2729-4c32-bb08-7bdca3e5eb02');
+    const app = mount(undefined, {
+      platform,
+      beforeSignOut: () => blockedExit.promise,
+      beforeSessionRead() {
+        if (!holdRead) return;
+        holdRead = false;
+        return delayedRead.promise;
+      },
+      nativeExitWarning: {
+        ready: Promise.resolve(), matches: (login) => marked === login, switching: (login) => marked === login,
+        async mark(login) { marked = login; }, async clear() { marked = undefined; },
+      },
+    });
+    await app.emit('INITIAL_SESSION', first);
+    const original = app.state();
+    assert.equal(await original.client.readToken(), first.access_token, platform);
+    holdRead = true;
+    const inFlight = original.client.readToken().catch((error) => error);
+    const exiting = assert.rejects(original.signOut('switch-account'), /Locked/);
+    await settle();
+    assert.deepEqual(app.state().exit, { status: 'switch-account', pending: true }, platform);
+    const duringExit = app.state().client.readToken().catch((error) => error);
+    delayedRead.resolve();
+    blockedExit.reject(new Error('Locked before credential removal'));
+    await exiting;
+    assert.match((await inFlight)?.message ?? '', /session changed/i, platform);
+    assert.match((await duringExit)?.message ?? '', /session changed/i, platform);
+    const failed = app.state();
+    assert.deepEqual(failed.exit, { status: 'switch-account', pending: false }, platform);
+    assert.equal(app.saved().access_token, first.access_token, platform);
+    await assert.rejects(failed.client.readToken(), /session changed/i);
+
+    const replacement = session('reader', '5701bb0f-1e80-49c8-a116-068e1ed5d5cd');
+    await app.emit('SIGNED_IN', replacement);
+    assert.equal(app.state().exit, null, platform);
+    await assert.rejects(failed.signOut('switch-account'), /current account/i);
+    assert.equal(await app.state().client.readToken(), replacement.access_token, platform);
+    assert.equal(app.saved().access_token, replacement.access_token, platform);
   }
 });
 

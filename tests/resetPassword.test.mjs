@@ -156,6 +156,30 @@ test('recovery intercepts other auth screens and private browser history', () =>
   assert.equal(screen('sign-in'), children);
 });
 
+test('an interrupted account switch covers auth and private routes and explains how to finish', () => {
+  for (const os of ['ios', 'android', 'web']) {
+    const { auth, SessionGuard, mount, statuses } = fixture(os);
+    const render = mount();
+    const children = jsx('PrivateProfile', { children: 'Account balance' });
+    auth.exit = { status: 'switch-account', pending: true };
+    assert.equal(render(SessionGuard({ name: '(tabs)', children })).props.label, 'Signing out…');
+
+    auth.exit = { status: 'switch-account', pending: false };
+    for (const name of ['(tabs)', '(auth)/reset-password', 'transaction/[id]']) {
+      const covered = render(SessionGuard({ name, children }));
+      assert.equal(find(covered, (element) => element.type === 'PrivateProfile'), undefined);
+      const notice = find(covered, (element) => element.props.accessibilityRole === 'alert');
+      assert.match(notice.props.children.join(''), /Wait for the sign-in screen before sharing this device/);
+      assert.match(notice.props.children.join(''), os === 'web' ? /allow site data, then try again/ : /Unlock your device and try again/);
+      assert.ok(control(covered, 'Retry account switch'));
+      assert.equal(control(covered, 'Stay signed in'), undefined);
+    }
+    const cover = render(SessionGuard({ name: '(tabs)', children }));
+    control(cover, 'Retry account switch').props.onPress();
+    assert.deepEqual(statuses, ['switch-account']);
+  }
+});
+
 test('reset links require active recovery and preserve the sign-out destination', () => {
   const { auth, reset } = fixture();
   auth.isLoading = true;
