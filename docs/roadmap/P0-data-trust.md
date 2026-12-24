@@ -89,7 +89,12 @@ amount, currency and limit. It also leaves activity intact.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261224060000`. On a private savings goal, race two corrections to the
+`20261224070000`. Check that a [reviewed bill match](P4-recurring-bills.md#confirm-a-posted-payment)
+uses one eligible debit once. Change the charge or share the account from
+a second session. The old review must lose its authority, and the account
+balance and transaction must stay unchanged.
+
+On a private savings goal, race two corrections to the
 same contribution. Verify one balance change and one retained history row.
 Replay the original contribution request and expect `MT410`. Check that
 the correction never clears a different unread receipt.

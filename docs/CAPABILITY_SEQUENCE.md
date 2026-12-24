@@ -14,7 +14,7 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261224060000` and verify the matching Edge revision before publishing a client |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261224070000` and verify the matching Edge revision before publishing a client |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | Correct a saved transaction | Keep one confirmation per entry, offer Undo only for reversible edits and verify who can see both sides of a transfer before saving. [Editor checks](roadmap/P1-smart-transactions.md) |
 | A useful first visit | Product preview, account setup, working auth return and correct empty/error states |
@@ -89,7 +89,7 @@ Recurring estimates can use existing authorized history. Proactive delivery has 
 | 32 | Email digests | Partial — opt-in email opens the authenticated weekly review. Hosted delivery remains unverified | 28 |
 | 33 | Recurring stream detection | Implemented — posted recurring estimates | Eligible payment history |
 | 34 | Upcoming bills list and calendar | Implemented — 7-, 14- and 30-day windows, estimates, fixed-day and month-end schedules, private statement payments and calendar. Weekly review includes currencies of unlinked bills | 33 |
-| 35 | Expected-vs-actual matching, amount-change alerts | Partial — payment evidence, due and renewal reviews, dated first-year previews and rolling 12-month costs, potential savings, reversible duplicate checks across accounts, cancellation records, dated price reviews and first-year offer comparisons | Proactive delivery needs 28 |
+| 35 | Expected-vs-actual matching, amount-change alerts | Partial — [confirm or remove an exact private payment](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), due and renewal reviews, dated first-year previews and rolling 12-month costs, potential savings, reversible duplicate checks across accounts, cancellation records, dated price reviews and first-year offer comparisons | Proactive delivery needs 28 |
 
 See [P4](roadmap/P4-recurring-bills.md) for matching rules and correction options.
 

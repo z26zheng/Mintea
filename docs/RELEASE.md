@@ -299,6 +299,12 @@ same counts and balance sum. The local ledger tests also discarded a
 successful correction reply and raced two owner sessions. The recorded
 balance changed once, and a later deposit of the same amount remained
 independent.
+A fourth populated run reached 227 migrations and `20261224070000`.
+All 61 API scenarios passed with seven accounts, 303 transactions,
+2,708 observations and an unchanged sum of balances. Fifteen deliberate
+changes to grants, restrictive policies and triggers each closed the
+private bill payment check. Each change was rolled back locally.
+Check the exact hosted revision and reminder worker separately.
 [Current results](PRODUCT_REVIEW.md#everyday-checks-december-24)
 
 In the previous rehearsal, all 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST

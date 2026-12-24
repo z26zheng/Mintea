@@ -112,9 +112,16 @@ and Undo paths recheck the reviewed transaction, tags, transfer counterpart
 and audience under locks. A changed audience requires a fresh decision.
 Never request a new audience while submitting the previous draft.
 
-The release gate requires schema contract `20261224060000` and the matching
+For [private bill payments](roadmap/P4-recurring-bills.md#confirm-a-posted-payment),
+bind the account, original schedule date, current due date, posted debit
+and reviewed revisions to the same reader. Recheck evidence before saving.
+Keep a payment out of competing dates and preserve the verified payee for
+duplicate subscription review. On a lost reply, read the saved association
+without repeating the write.
+
+The release gate requires schema contract `20261224070000` and the matching
 published Edge revision. All 61 local API scenarios passed. A populated
-upgrade from 209 to 226 migrations preserved the account, transaction and
+upgrade from 209 to 227 migrations preserved the account, transaction and
 observation counts and the sum of balances. Hosted verification, provider
 connections and signed store review remain pending.
 [Database verification](PRODUCT_REVIEW.md#everyday-checks-december-24) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
