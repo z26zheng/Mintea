@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "../lib/auth";
 import { supabase } from "../lib/supabase";
 import { ThemeProvider, useTheme } from "../lib/theme";
+import { SessionGuard } from "../components/SessionGuard";
 
 function makeQueryClient() {
   return new QueryClient({
@@ -46,8 +47,10 @@ function MinteaStack({ sessionVersion = 0 }: { sessionVersion?: number }) {
       }}
       // Remount drafts and query observers while preserving the active route
       // and its deep-link parameters in the root navigator.
-      screenLayout={({ children }) => (
-        <Fragment key={sessionVersion}>{children}</Fragment>
+      screenLayout={({ children, route }) => (
+        <Fragment key={sessionVersion}>
+          {supabase ? <SessionGuard name={route.name}>{children}</SessionGuard> : children}
+        </Fragment>
       )}
     >
       <Stack.Screen name="index" />

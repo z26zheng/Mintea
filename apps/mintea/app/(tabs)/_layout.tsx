@@ -1,4 +1,4 @@
-import { Redirect, Tabs } from 'expo-router';
+import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, View, type ColorValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,7 +9,6 @@ import { useAuth, useClient } from '../../lib/auth';
 import { palette, useTheme } from '../../lib/theme';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useAdoptDeviceTimezone } from '../../lib/useAdoptDeviceTimezone';
-import { Loading } from '../../components/ui';
 import { MinteaLockup } from '../../components/BrandMark';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -33,7 +32,7 @@ const icon =
   );
 
 export default function TabsLayout() {
-  const { session, isLoading, signOutStatus } = useAuth();
+  const { session } = useAuth();
   const client = useClient();
   const { colors, isDark } = useTheme();
   const { isCompact, width } = useBreakpoint();
@@ -44,16 +43,7 @@ export default function TabsLayout() {
   });
   const unreadCount = countUnreadNotifications(notifications.data ?? []);
 
-  // Before the gates below: hooks cannot sit after an early return.
   useAdoptDeviceTimezone();
-
-  if (isLoading) return <Loading />;
-  if (!session) {
-    // One redirect for both local exits and a session ending in another tab.
-    return <Redirect href={signOutStatus
-      ? { pathname: '/(auth)/sign-in', params: { status: signOutStatus } }
-      : '/(auth)/sign-in'} />;
-  }
 
   return (
     <Tabs

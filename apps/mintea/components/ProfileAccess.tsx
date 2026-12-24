@@ -77,7 +77,7 @@ export function ProfileAccess({ name, fromDashboard, busy, revealReview }: Props
     setPending(true);
     setFailed(false);
     try {
-      // The tabs guard redirects only after the session actually ends.
+      // The root guard redirects only after the session actually ends.
       await signOut(choice);
     } catch {
       submitting.current = false;

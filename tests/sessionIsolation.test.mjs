@@ -1,15 +1,106 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { AuthClient } from '@supabase/supabase-js';
+import { revokeCurrentDeviceSession } from '../apps/mintea/lib/authFlow.ts';
+import { forgetLocalSession } from '../apps/mintea/lib/authSession.ts';
+import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 
 import {
   applySessionEvent,
   initialSessionState,
+  interruptedExit,
   observeBrowserSession,
+  rememberExit,
   storedIdentity,
 } from '../apps/mintea/lib/sessionState.ts';
 
 const firstSession = { user: { id: 'first-user' } };
 const secondSession = { user: { id: 'second-user' } };
+
+test('the interrupted-exit marker remembers one login only and carries no credentials', (t) => {
+  const items = new Map();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'window', original);
+    else delete globalThis.window;
+  });
+  globalThis.window = { sessionStorage: {
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => items.set(key, value),
+    removeItem: (key) => items.delete(key),
+  } };
+  rememberExit('key', 'login-id');
+  assert.deepEqual([...items], [['key-interrupted-exit', 'login-id']]);
+  assert.ok(interruptedExit('key', 'login-id'));
+  assert.equal(interruptedExit('key', 'new-login'), false);
+  assert.equal(items.size, 0);
+  rememberExit('key', 'login-id');
+  rememberExit('key', null);
+  assert.equal(interruptedExit('key', 'login-id'), false);
+  Object.defineProperty(window, 'sessionStorage', { get() { throw new Error('Blocked'); } });
+  assert.doesNotThrow(() => rememberExit('key', 'login-id'));
+  assert.equal(interruptedExit('key', 'login-id'), false);
+});
+
+test('local exit precedes revocation and a delayed SDK response cannot erase the next login',
+  { timeout: 5000 }, async () => {
+    const key = 'fixture-session';
+    const first = { ...firstSession, access_token: 'old', refresh_token: 'expired', expires_at: 1 };
+    const second = { ...secondSession, access_token: 'new', refresh_token: 'active',
+      expires_at: Math.floor(Date.now() / 1000) + 3600, expires_in: 3600 };
+    const map = new Map([[key, JSON.stringify(first)]]);
+    const store = createWebAuthStorage(() => ({
+      getItem: (name) => map.get(name) ?? null,
+      setItem: (name, value) => map.set(name, value),
+      removeItem: (name) => map.delete(name),
+    }), async (write) => write());
+    const client = (fetch) => new AuthClient({ url: 'https://example.test/auth/v1',
+      storage: store, storageKey: key, autoRefreshToken: false,
+      detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true, fetch });
+    const started = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const requests = [];
+    const exiting = client(async (url, options) => {
+      requests.push([new URL(url).searchParams.get('scope'), new Headers(options.headers).get('Authorization')]);
+      started.resolve();
+      return reply.promise;
+    });
+    const arriving = client(async () => Response.json(second));
+    try {
+      let removed = false;
+      const saved = await forgetLocalSession(store, key, first, [], () => true, () => {
+        removed = true;
+        assert.equal(map.has(key), false);
+      });
+      assert.equal(removed, true);
+      const sending = revokeCurrentDeviceSession({ auth: exiting }, saved.accessToken);
+      await started.promise;
+      assert.deepEqual(requests, [['local', 'Bearer old']]);
+      assert.ifError((await arriving.signInWithPassword({ email: 'fictional@example.invalid', password: 'fixture' })).error);
+      reply.resolve(new Response(null, { status: 204 }));
+      await sending;
+      assert.equal(JSON.parse(map.get(key)).user.id, second.user.id);
+    } finally {
+      reply.resolve(new Response(null, { status: 204 }));
+      await Promise.all([exiting.dispose(), arriving.dispose()]);
+    }
+  });
+
+test('a failed verifier removal never leaves local exit half-committed', async () => {
+  const key = 'fixture-session';
+  const saved = { ...firstSession, access_token: 'original' };
+  const map = new Map([[key, JSON.stringify(saved)]]);
+  const store = createWebAuthStorage(() => ({
+    getItem: (name) => map.get(name) ?? null,
+    removeItem(name) {
+      if (name.endsWith('-code-verifier')) throw new Error('Storage unavailable');
+      map.delete(name);
+    },
+  }), async (write) => write());
+  await assert.rejects(forgetLocalSession(store, key, saved, [], () => true,
+    () => assert.fail('Exit committed despite storage failure')), /sign-in storage/);
+  assert.deepEqual(JSON.parse(map.get(key)), saved);
+});
 
 test('the initial stored session uses the empty cache and keeps the first screen mount', () => {
   const restored = applySessionEvent(
@@ -43,6 +134,20 @@ test('events for a different user replace the identity immediately', () => {
     assert.notEqual(switched.version, signedIn.version);
     assert.equal(switched.signOutStatus, null);
   }
+});
+
+test('a new login by the same user retires the previous screen and drafts', () => {
+  const previous = applySessionEvent(initialSessionState, 'SIGNED_IN', firstSession);
+  const next = applySessionEvent(previous, 'SIGNED_IN', firstSession, undefined, true);
+  assert.notEqual(previous.version, next.version);
+});
+
+test('duplicate exits keep the sign-in form mounted', () => {
+  const signedIn = applySessionEvent(initialSessionState, 'SIGNED_IN', firstSession);
+  const first = applySessionEvent(signedIn, 'SIGNED_OUT', null, 'switch-account');
+  const repeated = applySessionEvent(first, 'SIGNED_OUT', null);
+  assert.equal(repeated.version, first.version);
+  assert.equal(repeated.signOutStatus, 'switch-account');
 });
 
 test('a late initial session cannot replace a newer auth event', () => {

@@ -159,12 +159,9 @@ export default function Settings() {
     mutationFn: () => deleteAccount(client),
     onMutate: () => setDeleteError(null),
     onSuccess: async () => {
-      await signOut().catch(() => {});
-      queryClient.clear();
-      router.replace({
-        pathname: "/(auth)/sign-in",
-        params: { status: "signed-out" },
-      });
+      // A failed local exit stays covered. Never replace a newer reader's
+      // route if the server finishes deleting the old account after a switch.
+      await signOut("signed-out").catch(() => {});
     },
     onError: (caught) => {
       setDeleteError(

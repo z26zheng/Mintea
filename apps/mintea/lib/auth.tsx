@@ -18,9 +18,11 @@ import {
   type MinteaClient,
 } from '@mintea/core';
 
-import { authSessionKey, supabase } from './supabase';
-import { signOutCurrentDevice, type SignInStatus } from './authFlow';
-import { applySessionEvent, initialSessionState, observeBrowserSession, storedIdentity } from './sessionState';
+import { sessionDataClient, supabase } from './supabase';
+import { authSessionKey, sessionStorage } from './sessionStorage';
+import { createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession } from './authSession';
+import { revokeCurrentDeviceSession, type SignInStatus } from './authFlow';
+import { applySessionEvent, initialSessionState, interruptedExit, observeBrowserSession, rememberExit, storedIdentity } from './sessionState';
 
 export type SignUpResult =
   /** Supabase returned a session — email confirmation is off, user is in. */
@@ -28,11 +30,15 @@ export type SignUpResult =
   /** No session yet; the user must click the link in their inbox. */
   | { status: 'confirmation-required' };
 
+type Exit = { status: SignInStatus; pending: boolean };
+
 type AuthState = {
   client: MinteaClient;
   session: Session | null;
   sessionVersion: number;
   signOutStatus: SignInStatus | null;
+  exit: Exit | null;
+  resumeSession: () => Promise<void>;
   /** True until the persisted session has been read from storage. */
   isLoading: boolean;
   /**
@@ -87,10 +93,18 @@ export function AuthProvider({
   children: ReactNode;
 }) {
   const [sessionState, setSessionState] = useState(initialSessionState);
+  const [exit, setExit] = useState<Exit | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
-  const pendingSignOut = useRef<{ status?: SignInStatus } | null>(null);
+  const boundary = useMemo(() => createAuthSessionBoundary<Session>(localSessionId), []);
+  const [dataScope, setDataScope] = useState(() => boundary.snapshot().scope);
+  const committedExit = useRef<((status?: SignInStatus) => void) | null>(null);
+  const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
+    const { data, error } = await client.auth.getSession();
+    if (error) throw error;
+    return data.session;
+  })), [boundary, client, dataScope]);
 
   /**
    * URLs already handled. A cold start delivers the launch URL through
@@ -168,41 +182,70 @@ export function AuthProvider({
   useEffect(() => {
     const browser = Platform.OS === 'web' && typeof window !== 'undefined' ? window : null;
     let latest = initialSessionState;
-    function receive(event: AuthChangeEvent, next: Session | null) {
+    function receive(event: AuthChangeEvent, next: Session | null, status?: SignInStatus) {
+      if (event === 'INITIAL_SESSION' && latest.hasReceivedEvent) return;
+      if (event === 'SIGNED_OUT' && latest.hasReceivedEvent && !latest.session) return;
+      if (next && boundary.wasRetired(next)) return;
       // Do not let a delayed tab notification replace a newer sign-in.
       if (browser && event !== 'INITIAL_SESSION') {
         const saved = storedIdentity(() => browser.localStorage.getItem(authSessionKey));
         if (next && next.access_token !== saved?.access_token) return;
         if (!next && saved && latest.session?.access_token === saved.access_token) return;
       }
-      const status = event === 'SIGNED_OUT' ? pendingSignOut.current?.status : undefined;
-      latest = applySessionEvent(latest, event, next, status);
+      const prior = boundary.snapshot();
+      const priorId = prior.session && localSessionId(prior.session);
+      const sameLogin = priorId && next && prior.session?.user.id === next.user.id && priorId === localSessionId(next);
+      const scope = boundary.record(sameLogin && event === 'SIGNED_IN' ? 'TOKEN_REFRESHED' : event, next);
+      if (prior.session && !sameLogin && prior.scope !== scope && event !== 'PASSWORD_RECOVERY') {
+        boundary.retire(prior.session);
+      }
+      latest = applySessionEvent(latest, event, next, status, scope !== prior.scope);
+      if (prior.scope !== scope || event === 'INITIAL_SESSION') {
+        const paused = browser && interruptedExit(authSessionKey, next && localSessionId(next));
+        setExit(paused ? { status: 'signed-out', pending: false } : null);
+      }
+      setDataScope(scope);
       setSessionState(latest);
       setIsLoading(false);
 
       if (event === 'PASSWORD_RECOVERY') setIsRecoveringPassword(true);
-      if (event === 'SIGNED_OUT') setIsRecoveringPassword(false);
+      else if (event === 'SIGNED_OUT' || (prior.session && prior.scope !== scope)) {
+        setIsRecoveringPassword(false);
+      }
     }
 
     // The subscription also restores the initial session from storage.
     const { data } = client.auth.onAuthStateChange(receive);
+    committedExit.current = (status) => receive('SIGNED_OUT', null, status);
     const stop = browser && observeBrowserSession(browser, authSessionKey,
       () => latest.session,
       async () => (await client.auth.getSession()).data.session,
       receive,
     );
     return () => {
+      committedExit.current = null;
       stop?.();
       data.subscription.unsubscribe();
     };
-  }, [client]);
+  }, [boundary, client]);
 
   const value = useMemo<AuthState>(
     () => ({
-      client,
+      client: dataClient,
       session: sessionState.session,
       sessionVersion: sessionState.version,
       signOutStatus: sessionState.signOutStatus,
+      exit,
+      resumeSession: async () => {
+        const expected = sessionState.session;
+        if (!expected || !exit || exit.pending || boundary.snapshot().scope !== dataScope) return;
+        const { data, error } = await client.auth.getUser(expected.access_token);
+        const stored = await sessionStorage.getItem(authSessionKey);
+        if (error || data.user?.id !== expected.user.id || !matchesStoredSession(stored, expected) ||
+            boundary.snapshot().scope !== dataScope) throw new Error('Check your sign-in again.');
+        if (Platform.OS === 'web') rememberExit(authSessionKey, null);
+        setExit((current) => current === exit ? null : current);
+      },
       isLoading,
       isRecoveringPassword,
       linkError,
@@ -254,21 +297,25 @@ export function AuthProvider({
         if (error) throw new Error(friendlyAuthError(error.message));
       },
 
-      signOut: async (status) => {
-        if (Platform.OS === 'web' && sessionState.session) {
-          const saved = storedIdentity(() => window.localStorage.getItem(authSessionKey));
-          if (saved && saved.user.id !== sessionState.session.user.id) {
-            throw new Error('The account changed. Check the current email before signing out.');
-          }
-        }
-        const request = { status };
-        pendingSignOut.current = request;
+      signOut: async (status = 'signed-out') => {
+        const current = () => boundary.snapshot().scope === dataScope && !!committedExit.current;
+        const changed = () => new Error('Check the current account before signing out.');
+        if (!current() || !sessionState.session) throw changed();
+        // Remove the reviewed login under the same lock as token refreshes.
+        // The SDK's ordinary signOut waits for the network before deleting
+        // shared storage, which can already contain another person's login.
+        if (Platform.OS === 'web') rememberExit(authSessionKey, localSessionId(sessionState.session));
+        const attempt = { status, pending: true };
+        setExit(attempt);
         try {
-          // The SDK may still end the local session when server revocation
-          // fails. Only SIGNED_OUT can set the destination in that case.
-          await signOutCurrentDevice(client);
-        } finally {
-          if (pendingSignOut.current === request) pendingSignOut.current = null;
+          const removed = await forgetLocalSession(sessionStorage, authSessionKey,
+            sessionState.session, [authSessionKey + '-user'], current,
+            () => { if (current()) committedExit.current?.(status); });
+          if (!removed) throw changed();
+          if (removed.accessToken) void revokeCurrentDeviceSession(client, removed.accessToken);
+        } catch (error) {
+          if (current()) setExit((prior) => prior === attempt ? { status, pending: false } : prior);
+          throw error;
         }
       },
 
@@ -283,10 +330,12 @@ export function AuthProvider({
       updatePassword: async (password) => {
         const { error } = await client.auth.updateUser({ password });
         if (error) throw new Error(friendlyAuthError(error.message));
+        if (boundary.snapshot().scope !== dataScope) return;
+        boundary.completeRecovery(dataScope);
         setIsRecoveringPassword(false);
       },
     }),
-    [client, sessionState, isLoading, isRecoveringPassword, linkError],
+    [boundary, client, dataClient, dataScope, exit, sessionState, isLoading, isRecoveringPassword, linkError],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

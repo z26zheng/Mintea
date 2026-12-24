@@ -15,7 +15,12 @@ Scroll Settings down, return to Dashboard and open Profile. Check the email,
 cancel once and switch to a second account. Check both tabs, Back and reload.
 Repeat with browser messaging unavailable and with a failed storage removal.
 The earlier account’s balances, forms and transactions must stay out of the
-new session. If sign-out fails, show the warning and let the user retry.
+new session. After a failed local sign-out, keep the old workspace covered.
+Try **Continue sign-in** only after verifying the same login again. When tab
+storage is available, a reload preserves this warning for that login.
+Repeat with an expired login while offline. Local sign-out should finish
+without waiting for server revocation. A delayed response must leave the
+next login intact.
 Repeat on iPhone and Android, including a restart after sign-out. Check that
 the Settings label and tap target clear the device’s navigation controls.
 

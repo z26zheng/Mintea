@@ -15,11 +15,30 @@ export const initialSessionState: SessionState = {
   signOutStatus: null,
 };
 
+// Store only an opaque login ID in this tab. A reload can interrupt a local
+// exit before the underlying browser lock or device storage becomes available.
+export function rememberExit(key: string, login: string | null) {
+  try {
+    if (login) window.sessionStorage.setItem(key + '-interrupted-exit', login);
+    else window.sessionStorage.removeItem(key + '-interrupted-exit');
+  } catch { /* The in-memory cover still works without tab storage. */ }
+}
+
+export function interruptedExit(key: string, login: string | null): boolean {
+  try {
+    const pending = window.sessionStorage.getItem(key + '-interrupted-exit');
+    if (pending && pending === login) return true;
+    if (pending) rememberExit(key, null);
+  } catch { /* A denied storage read cannot establish a match. */ }
+  return false;
+}
+
 export function applySessionEvent(
   current: SessionState,
   event: AuthChangeEvent,
   session: Session | null,
   requestedSignOutStatus?: SignInStatus,
+  replacedLogin = false,
 ): SessionState {
   // A storage read may finish after a sign-in or sign-out from another tab.
   if (event === 'INITIAL_SESSION' && current.hasReceivedEvent) return current;
@@ -27,7 +46,7 @@ export function applySessionEvent(
   // The first event establishes the identity for an empty cache. Keep that
   // screen mount so the navigator can finish opening a cold deep link.
   const changedAccount =
-    current.hasReceivedEvent && current.session?.user.id !== session?.user.id;
+    current.hasReceivedEvent && (replacedLogin || current.session?.user.id !== session?.user.id);
   return {
     session,
     // Count transitions so a sign-out followed by a sign-in as the same user
