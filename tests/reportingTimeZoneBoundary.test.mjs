@@ -206,6 +206,7 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
     '../../lib/manualAccountEntry': { normalizeOpeningBalance: (value) => value },
     '../../lib/sessionStorage': { sessionStorage: {} },
     '../../lib/accountCreationRecovery': { createAccountRecoveryStore: () => ({}) },
+    '../../lib/useAccountSaveFocus': { useAccountSaveFocus: () => ({ request() {} }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': load('lib/useAccountDisambiguation.ts', {
       react: { useMemo: (read) => read() }, '@tanstack/react-query': { useQuery: () => ({}) },

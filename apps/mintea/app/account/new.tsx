@@ -31,6 +31,7 @@ import { confirmActivityAccountSetup } from '../../lib/recordedActivityOutcome';
 import { useTheme } from '../../lib/theme';
 import { sessionStorage } from '../../lib/sessionStorage';
 import { withRequestDeadline } from '../../lib/requestDeadline';
+import { useAccountSaveFocus } from '../../lib/useAccountSaveFocus';
 import {
   createAccountRecoveryStore, findAccountCreation, newAccountCreationAttempt, waitForAccountRecoveryStorage,
   type AccountCreationAttempt,
@@ -257,6 +258,8 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const checkStatus = review && review.attempt.requestId === earlier?.requestId &&
     (review.status !== 'checking' || checkRequest.current) ? review.status : undefined;
   const earlierAttempt = create.error instanceof EarlierAccountPending;
+  const saveFocus = useAccountSaveFocus(focused, earlier && !completed && !create.isPending && checkStatus !== 'checking'
+    ? checkStatus ?? 'unconfirmed' : undefined);
   const conflicted = create.error?.code === '23505' && create.variables?.recovery.requestId === earlier?.requestId;
   const inactiveConflict = checkStatus === 'missing' && conflicted;
   const storageUnavailable = recovery.isError || create.error instanceof AccountRecoveryUnavailable;
@@ -395,6 +398,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
 
   function send(next: AccountAttempt) {
     saving.current = true;
+    saveFocus.request();
     setConnectionError(null);
     Keyboard.dismiss();
     create.mutate(next);
@@ -471,6 +475,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     checkRequest.current = controller;
     const current = () => liveCreation.current === reviewedScope && checkRequest.current === controller && verifiedAccess();
     const review = { key: reviewedScope.key, session: sessionScope, attempt: earlier };
+    saveFocus.request();
     setSaveCheck({ ...review, status: 'checking' });
     try {
       const account = await findAccountCreation(client, 'manual-account', creationScope, earlier, controller.signal);
@@ -593,7 +598,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
       <ModalHeader title="Add manual account" closeDisabled={create.isPending}
         onClose={() => { if (!saving.current) exit.close(); }} />
       {exit.confirmation}
-      <ScrollView contentContainerClassName="gap-3 p-4 pb-16" keyboardShouldPersistTaps="handled"
+      <ScrollView ref={saveFocus.scroll} contentContainerClassName="gap-3 p-4 pb-16" keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}>
         {setupError || setupPaused ? (
@@ -605,12 +610,12 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
           Checking for an earlier account save…
         </Text> : null}
         {earlier && !completed ? <Card className="items-start gap-2 p-4">
-          <Text accessibilityLiveRegion="polite" className="text-sm text-ink-700 dark:text-ink-200">
+          <Text ref={saveFocus.message} tabIndex={-1} accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
             {checkStatus === 'saved' ? 'An account from the earlier request was already added.'
               : inactiveConflict ? 'The earlier request can’t be reused. No active account was found for it.'
                 : checkStatus === 'missing' ? 'No active account was found for this attempt. Adding uses the same request to avoid adding it twice.'
                 : checkStatus === 'failed' ? 'Could not check the earlier account save. Try checking again.'
-                  : 'Check whether the earlier account save reached Accounts.'}
+                  : 'This account may already be saved. Check before adding it again.'}
           </Text>
           {checkStatus === 'saved' ? <Button label="Done" onPress={finishRecoveredAccount} />
             : <Button label="Check account save" variant="secondary" disabled={create.isPending || forgetting || checkStatus === 'checking'}

@@ -34,6 +34,7 @@ import { useAccountFormReceipt } from '../../lib/accountAccessBoundary';
 import { useDismiss } from '../../lib/useDismiss';
 import { sessionStorage } from '../../lib/sessionStorage';
 import { withRequestDeadline } from '../../lib/requestDeadline';
+import { useAccountSaveFocus } from '../../lib/useAccountSaveFocus';
 import {
   createAccountRecoveryStore, findAccountCreation, newAccountCreationAttempt, waitForAccountRecoveryStorage,
   type AccountCreationAttempt, type AccountCreationScope,
@@ -176,6 +177,8 @@ function NewProperty() {
   const checked = pending && check && check.requestId === pending.requestId && check.session === sessionScope && check.scopeKey === scopeKey &&
     (check.status !== 'checking' || checkRequest.current !== null) ? check.status : undefined;
   const earlierAttempt = create.error instanceof EarlierPropertyPending;
+  const saveFocus = useAccountSaveFocus(focused, pending && !completed && !create.isPending && checked !== 'checking'
+    ? checked ?? 'unconfirmed' : undefined);
   const inactiveConflict = checked === 'missing' && create.error?.code === '23505' && create.variables?.attempt.requestId === pending?.requestId;
   const recoveryUnavailable = recovery.isError || create.error instanceof RecoveryStorageUnavailable;
   const waitingForRecovery = !pending && recovery.isPending && !recoveryUnavailable;
@@ -257,6 +260,7 @@ function NewProperty() {
     checkRequest.current = controller;
     const current = () => liveScope.current === reviewedScope && checkRequest.current === controller;
     const review = { session: sessionScope, scopeKey: reviewedScope.key, requestId: pending.requestId };
+    saveFocus.request();
     setCheck({ ...review, status: 'checking' });
     try {
       const account = await findAccountCreation(client, 'property', scope, pending, controller.signal);
@@ -319,6 +323,7 @@ function NewProperty() {
     }
     setConnectionError('');
     saving.current = true;
+    saveFocus.request();
     Keyboard.dismiss();
     setShowLookup(false);
     const previous = create.variables?.scope;
@@ -352,7 +357,7 @@ function NewProperty() {
     <Screen maxWidth="5xl">
       <ModalHeader title="Add property" subtitle="US real estate" closeDisabled={busy} onClose={exit.close} />
       {exit.confirmation}
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-16"
+      <ScrollView ref={saveFocus.scroll} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-16"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}>
         {!today ? profile.isPaused ? <ErrorNotice message="Reconnect to check the household calendar." onRetry={() => void profile.refetch()} />
           : profile.isError || (profile.isFetchedAfterMount && !profile.isFetching)
@@ -365,16 +370,16 @@ function NewProperty() {
         {pending ? <Card className="items-start gap-2 p-4">
           {checked === 'saved' ? (
             <>
-              <Text accessibilityLiveRegion="polite" className="text-sm text-ink-700 dark:text-ink-200">A property from the earlier request was already added.</Text>
+              <Text ref={saveFocus.message} tabIndex={-1} accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">A property from the earlier request was already added.</Text>
               <Button label="Done" onPress={() => void finishPropertyCheck(true)} loading={forgetting} />
             </>
           ) : (
             <>
-              <Text accessibilityLiveRegion="polite" className="text-sm text-ink-700 dark:text-ink-200">
+              <Text ref={saveFocus.message} tabIndex={-1} accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
                 {inactiveConflict ? 'The earlier request can’t be reused. No active property was found for it.'
                   : checked === 'missing' ? 'No active property was found for this attempt. Saving uses the same request to avoid adding it twice.'
                   : checked === 'failed' ? 'Could not check the earlier property save. Try checking again.'
-                    : 'Check whether the earlier property save reached Accounts.'}
+                    : 'This property may already be saved. Check before adding it again.'}
               </Text>
               <Button label="Check property save" variant="secondary" disabled={busy || checked === 'checking'} loading={checked === 'checking'}
                 onPress={() => void checkProperty()} />

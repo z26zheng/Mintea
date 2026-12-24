@@ -136,6 +136,7 @@ function propertyForm(disk, { capture, read, invalidateQueries } = {}) {
     },
     '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: viewer } }, queryViewer: viewer, sessionScope: session }) },
     '../../lib/accountCreationRecovery': recovery,
+    '../../lib/useAccountSaveFocus': { useAccountSaveFocus: () => ({ request: empty }) },
     '../../lib/requestDeadline': { withRequestDeadline },
     '../../lib/sessionStorage': { sessionStorage: disk },
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-24' },

@@ -27,14 +27,15 @@ import { Button, ErrorNotice, Field } from './ui';
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 const BUTTON_SURFACE = 'min-h-11 justify-center rounded-lg border border-ink-300 bg-white px-3 dark:border-ink-700 dark:bg-ink-900';
 
-export function BillDialog({ title, onClose, children, visible = true, busy = false }: {
+export function BillDialog({ title, onClose, children, visible = true, busy = false, focusKey }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   visible?: boolean;
   busy?: boolean;
+  focusKey?: string | undefined;
 }) {
-  return <BudgetDialog title={title} close={onClose} visible={visible} busy={busy} headingLevel={2}>{children}</BudgetDialog>;
+  return <BudgetDialog title={title} close={onClose} visible={visible} busy={busy} focusKey={focusKey} headingLevel={2}>{children}</BudgetDialog>;
 }
 
 export type BillCreationCheck =
@@ -147,7 +148,8 @@ export function BillEditor({
   );
 
   return (
-    <BillDialog title={title} onClose={() => { if (dirty) setDiscardAsked(true); else onClose(); }} visible={visible} busy={saving || checkingCreation}>
+    <BillDialog title={title} onClose={() => { if (dirty) setDiscardAsked(true); else onClose(); }} visible={visible} busy={saving || checkingCreation}
+      focusKey={creationCheck?.status}>
       {mustCheckCreation ? (
         <View className="gap-2">
           <ErrorNotice message={creationCheck.status === 'unconfirmed' && creationCheck.error

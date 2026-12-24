@@ -1613,11 +1613,13 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
 
 test('checking an uncertain manual bill save preserves edited amount and date for an explicit next action', () => {
   const actions = [];
+  const focus = [];
   let view;
   view = budgetView('BillEditor', {
     '@mintea/core': { isCalendarBillCadence, isValidIsoDate, parseMoney, formatMoney, formatFullDate, previewBillSchedule },
     '../lib/formKeyboard': frenchKeyboard,
-    './AccountPicker': { AccountPicker: empty }, './budget/BudgetDialog': { BudgetDialog: pass },
+    './AccountPicker': { AccountPicker: empty },
+    './budget/BudgetDialog': { BudgetDialog: ({ focusKey, children }) => { focus.push(focusKey); return children; } },
     './BillDateInput': { BillDateInput: (props) => { view.fields.set(props.label, props); return null; } },
     './RecurringBills': { useCompactBillRows: () => false, BILL_CADENCE_LABELS: { monthly: 'Monthly' } },
     './ui': { Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
@@ -1630,6 +1632,7 @@ test('checking an uncertain manual bill save preserves edited amount and date fo
   view.fields.get('Expected amount').onChangeText('30.00');
   view.fields.get('First due date').onChange('2026-12-26');
   view.render({ ...props, creationCheck: { status: 'unconfirmed' } });
+  assert.equal(focus.at(-1), 'unconfirmed');
   assert.equal(view.buttons.has('Save bill'), false);
   view.buttons.get('Check latest').onPress();
   assert.match(view.render({ ...props, creationCheck: { status: 'unconfirmed', error: true } }), /Could not check the latest schedule/);
@@ -1637,6 +1640,7 @@ test('checking an uncertain manual bill save preserves edited amount and date fo
 
   assert.match(view.render({ ...props, creationCheck: { status: 'found', plan } }),
     /Schedule already saved.*Internet.*\$20\.00.*Monthly.*December 24, 2026/);
+  assert.equal(focus.at(-1), 'found');
   assert.equal(view.fields.get('Expected amount').value, '30.00');
   assert.equal(view.fields.get('First due date').value, '2026-12-26');
   assert.equal(view.buttons.has('Save bill'), false);
