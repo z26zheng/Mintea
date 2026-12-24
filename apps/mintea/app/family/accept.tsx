@@ -387,7 +387,7 @@ export default function AcceptFamilyInvitationRoute() {
 }
 
 function InvitationGate() {
-  const { session, sessionScope, familySwitch, isLoading, isRecoveringPassword, mfaStatus } = useAuth();
+  const { session, sessionScope, familySwitch, resumedInvite, authTask, isLoading, isRecoveringPassword, mfaStatus } = useAuth();
   const { token, '#': fragment, resume } = useLocalSearchParams<{ token?: string | string[]; '#'?: string; resume?: string }>();
   const switchReview = resume === FAMILY_SWITCH_RESUME;
   const from = familyInviteFromFragment(fragment) ?? firstParam(token);
@@ -400,8 +400,14 @@ function InvitationGate() {
     return null;
   }
   if (isLoading) return <Loading />;
-  if (mfaStatus === 'checking') return <PendingVerification invite={normalizeInviteToken(incoming)} reviewFamily={switchReview} />;
+  if (mfaStatus === 'checking') {
+    const invite = normalizeInviteToken(incoming);
+    return <PendingVerification invite={invite} switchInvite={invite} reviewFamily={switchReview} />;
+  }
   if (!session) {
+    if (resumedInvite && resumedInvite === incoming && authTask.signInStatus() === 'switch-account') {
+      return <Redirect href={{ pathname: '/(auth)/sign-in', params: { resume: 'family', status: 'switch-account' } }} />;
+    }
     return <Redirect href={switchReview || (familySwitch && familySwitch.from === normalizeInviteToken(from)) ? familySwitchDestination('/(auth)/sign-in')
       : familyInviteDestination('/(auth)/sign-in', normalizeInviteToken(incoming), Platform.OS === 'web')} />;
   }

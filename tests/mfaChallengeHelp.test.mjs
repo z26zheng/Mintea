@@ -194,6 +194,32 @@ test('retrying a failed account switch restores the chooser unless another login
   }
 });
 
+test('the Family verification switch retry accepts only a focused invitation', async () => {
+  const view = screen('web', true);
+  const nextInvite = 'b'.repeat(64);
+  const task = flow.createAuthTask();
+  task.setUser('reader');
+  view.auth.authTask = task;
+  view.auth.mfaStatus = 'checking';
+  view.auth.verificationExit = 'failed';
+  view.auth.retryingAccountSwitch = true;
+  const pending = Promise.withResolvers();
+  const attempts = [];
+  view.auth.retryAccountSwitchWithInvite = (token, isActive) => { attempts.push({ token, isActive }); return pending.promise; };
+  view.fixture.params = { invite, switchInvite: invite };
+  const button = () => view.render().find(({ props }) => props.label === 'Try signing out again').props;
+  button().onPress();
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].token, invite);
+  assert.equal(attempts[0].isActive(), true);
+  view.fixture.params = { invite: nextInvite, switchInvite: nextInvite };
+  view.render();
+  assert.equal(attempts[0].isActive(), false);
+  pending.resolve();
+  await tick();
+  assert.deepEqual(view.fixture.replaced, []);
+});
+
 test('a slow first security check offers a scoped exit without navigating away or exposing the invitation', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const platform of ['web', 'ios', 'android']) {

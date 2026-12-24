@@ -252,6 +252,34 @@ test('a confirmed pasted invitation uses a tokenless switch route and a new link
   assert.equal(Gate().props.href, `/(auth)/sign-in#token=${next}`);
 });
 
+test('retrying a switch from a Family invitation forwards only its owned in-memory handoff', async () => {
+  const token = 'a'.repeat(64);
+  let fragment = `token=${token}`;
+  let source;
+  const task = authFlow.createAuthTask();
+  task.setUser('reader');
+  const auth = { session: { user: { id: 'reader' } }, sessionScope: {}, mfaStatus: 'checking', authTask: task };
+  const PendingVerification = () => null;
+  const { default: Route } = loadRoute('app/family/accept.tsx', {
+    '../../components/auth/VerificationExit': { PendingVerification },
+    react: { useState: (initial) => [source ??= initial, (value) => { source = value; }] },
+    'expo-router': { Redirect: empty, useLocalSearchParams: () => ({ '#': fragment }) },
+    'react-native': { Platform: { OS: 'web' } }, '@tanstack/react-query': {}, '@mintea/core': {},
+    '../../lib/auth': { useAuth: () => auth }, '../../lib/authFlow': authFlow, '../../lib/accountAccessBoundary': {},
+    '../../lib/usePlanningWorkspace': {}, '../../lib/useDismiss': {}, '../../components/settings/SessionSettings': {},
+    '../../lib/supabase': { isSupabaseConfigured: true }, '../../components/ui': {},
+  });
+  const Gate = Route().type;
+  assert.equal(Gate().type, PendingVerification);
+  assert.equal(Gate().props.switchInvite, token);
+  await task.endSession('switch-account', async () => { task.setUser(null); });
+  Object.assign(auth, { session: null, sessionScope: {}, mfaStatus: 'ready', resumedInvite: token });
+  assert.deepEqual((Gate() ?? Gate()).props.href, { pathname: '/(auth)/sign-in', params: { resume: 'family', status: 'switch-account' } });
+  const newer = 'b'.repeat(64);
+  fragment = `token=${newer}`;
+  assert.equal((Gate() ?? Gate()).props.href, `/(auth)/sign-in#token=${newer}`);
+});
+
 function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => ({ id: 'reader', household_id: 'current' }),
   preparePlanningForFamilyJoin = async () => empty } = {}) {
   const slots = [];

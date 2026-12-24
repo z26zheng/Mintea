@@ -1711,16 +1711,17 @@ test('a late recovery exit cannot redirect or hand its invitation to a replaceme
 });
 
 test('returning from password help keeps account switching and the provider picker', async () => {
-  for (const platform of ['web', 'android', 'ios']) {
+  for (const platform of ['web', 'android', 'ios']) for (const invitation of [null, 'a'.repeat(64)]) {
     const providerCalls = [];
     const auth = {
       providers: platform === 'ios' ? ['google', 'apple'] : ['google'],
+      resumedInvite: invitation,
       cancelWebSignIn: empty,
       resumeInvite: empty,
       setPasswordResetDraft: empty,
       signInWithProvider: async (...args) => { providerCalls.push(args); return false; },
     };
-    const params = { status: 'switch-account' };
+    const params = { status: 'switch-account', ...(invitation ? { resume: 'family' } : {}) };
     const form = view('app/(auth)/sign-in.tsx', { platform, params, auth });
     form.render();
     form.actions.get('Forgot your password?').onPress();
@@ -1731,12 +1732,14 @@ test('returning from password help keeps account switching and the provider pick
     assert.deepEqual(request.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params }]]);
 
     const returned = view('app/(auth)/sign-in.tsx', { platform, params: request.calls[0][1].params, auth });
-    assert.match(returned.render(), /You’re signed out of Mintea/);
+    const text = returned.render();
+    assert.match(text, /You’re signed out of Mintea/);
+    if (invitation) assert.match(text, /Use the email address your family invitation was sent to/);
     assert.ok(returned.actions.has('Choose a Google account'));
     await returned.actions.get(platform === 'ios' ? 'Sign in with Apple' : 'Choose a Google account').onPress();
     assert.equal(providerCalls.length, 1);
     const [provider, invite, switching, review, signal] = providerCalls[0];
-    assert.deepEqual([provider, invite, switching, review], [platform === 'ios' ? 'apple' : 'google', null, true, undefined]);
+    assert.deepEqual([provider, invite, switching, review], [platform === 'ios' ? 'apple' : 'google', invitation, true, undefined]);
     if (platform === 'web') assert.equal(signal, undefined);
     else {
       assert.ok(signal instanceof AbortSignal);

@@ -2928,6 +2928,48 @@ test('an invitation switch publishes only an in-memory handoff after local sign-
   }
 });
 
+test('a retried switch retains only the invitation that still owns the local exit', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const outcome of ['finished', 'left', 'replaced']) {
+      const ready = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const invite = 'a'.repeat(64);
+      const original = knownSession('reader');
+      let active = true;
+      let fault = false;
+      let pause = false;
+      const view = authProvider('/family/accept', original, null, {
+        platform,
+        async beforeStorageWrite() {
+          if (fault) throw new Error('Sign-in storage denied');
+          if (pause) { ready.resolve(); await release.promise; }
+        },
+      });
+      view.render();
+      await tick();
+      const initial = view.render();
+      fault = true;
+      await assert.rejects(initial.authTask.endSession('switch-account', initial.signOut));
+      fault = false;
+      pause = true;
+      const retry = view.render();
+      assert.equal(retry.retryingAccountSwitch, true);
+      const exit = retry.retryAccountSwitchWithInvite(invite, () => active);
+      const settled = outcome === 'finished' ? exit : assert.rejects(exit, /session changed/i);
+      await ready.promise;
+      if (outcome === 'left') active = false;
+      if (outcome === 'replaced') view.signIn(knownSession('replacement'));
+      release.resolve();
+      await settled;
+      const state = view.render();
+      assert.equal(state.resumedInvite, outcome === 'finished' ? invite : null);
+      assert.equal(state.session?.user.id ?? null, { finished: null, left: 'reader', replaced: 'replacement' }[outcome]);
+      assert.equal(state.authTask.signInStatus(), outcome === 'finished' ? 'switch-account' : null);
+      assert.equal([...view.items.values(), ...view.tabItems.values()].some((value) => value.includes(invite)), false);
+    }
+  }
+});
+
 test('a duplicate SDK exit cannot retire a confirmed invitation or interrupt the next sign-in', async () => {
   for (const platform of ['web', 'ios', 'android']) {
     const invite = { token: 'a'.repeat(64), pasted: true, from: null };

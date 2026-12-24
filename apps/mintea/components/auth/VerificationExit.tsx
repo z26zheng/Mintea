@@ -20,9 +20,10 @@ export const interruptedSignOut = {
 // The first assurance check usually finishes without a second step.
 // Stay on the original route so a password reset, invitation or deep link
 // follows its own continuation when the answer arrives.
-export function PendingVerification({ label, invite, reviewFamily = false }: {
+export function PendingVerification({ label, invite, switchInvite, reviewFamily = false }: {
   label?: string;
   invite?: string | null;
+  switchInvite?: string | null;
   reviewFamily?: boolean;
 }) {
   const { isLoading, session, credentialScope, sessionScope, mfaStatus, retainingSession, authReturn, resumedInvite, verificationExit } = useAuth();
@@ -37,10 +38,10 @@ export function PendingVerification({ label, invite, reviewFamily = false }: {
   }, [scope, verificationExit]);
   if (!scope || (!verificationExit && waiting !== scope)) return <Loading label={label} />;
   return <SlowVerification invite={reviewFamily ? null : invite ?? authReturn?.invite ?? resumedInvite ?? null}
-    reviewFamily={reviewFamily} />;
+    switchInvite={reviewFamily ? null : switchInvite ?? null} reviewFamily={reviewFamily} />;
 }
 
-function SlowVerification({ invite, reviewFamily }: { invite: string | null; reviewFamily: boolean }) {
+function SlowVerification({ invite, switchInvite, reviewFamily }: { invite: string | null; switchInvite: string | null; reviewFamily: boolean }) {
   const { verificationExit } = useAuth();
   const action = useRef<VerificationAction['current']>(null);
   const retry = useRef<View>(null);
@@ -53,7 +54,7 @@ function SlowVerification({ invite, reviewFamily }: { invite: string | null; rev
   return (
     <AuthFrame title={failed ? interruptedSignOut.title : verificationExit ? 'Signing out…' : 'Checking your sign-in'} glyph="lock-closed-outline"
       description={description} announceDescription={failed} compact={failed} webFocus={failed && !cancelling ? retry : undefined}>
-      <CancelVerification invite={invite} reviewFamily={reviewFamily} action={action} retry={retry}
+      <CancelVerification invite={invite} switchInvite={switchInvite} reviewFamily={reviewFamily} action={action} retry={retry}
         cancelling={cancelling} onCancelChange={setCancelling} />
       <AuthResourceLink href={{ pathname: '/help', params: { topic: 'sign-in', from: 'verification' } }}
         label="Sign-in help" disabled={cancelling || verificationExit === 'pending'} />
@@ -61,22 +62,28 @@ function SlowVerification({ invite, reviewFamily }: { invite: string | null; rev
   );
 }
 
-export function CancelVerification({ invite, reviewFamily, action, cancelling, onCancelChange, retry }: Cancellation & {
+export function CancelVerification({ invite, switchInvite, reviewFamily, action, cancelling, onCancelChange, retry }: Cancellation & {
   invite: string | null;
+  switchInvite?: string | null;
   reviewFamily: boolean;
   retry?: RefObject<View | null>;
 }) {
   const { signOut, resumeInvite, familySwitch, switchFamilyAccount, mfaStatus, verificationExit,
-    resumeVerification, authTask, retryingAccountSwitch } = useAuth();
+    resumeVerification, authTask, retryingAccountSwitch, retryAccountSwitchWithInvite } = useAuth();
   const busy = cancelling || verificationExit === 'pending';
   const failed = verificationExit === 'failed';
   const focused = useIsFocused();
   const pending = reviewFamily ? familySwitch : null;
   const activeSwitch = useRef<typeof pending | undefined>(undefined);
+  const activeInvite = useRef<string | null>(null);
   useEffect(() => {
     activeSwitch.current = focused ? pending : undefined;
-    return () => { activeSwitch.current = undefined; };
-  }, [focused, pending]);
+    activeInvite.current = focused ? switchInvite ?? null : null;
+    return () => {
+      activeSwitch.current = undefined;
+      activeInvite.current = null;
+    };
+  }, [focused, pending, switchInvite]);
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
@@ -113,6 +120,12 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
         return;
       }
       if (failed && retryingAccountSwitch) {
+        if (switchInvite) {
+          // The invitation's route reads its own handoff after sign-out and
+          // chooses the next screen, even if this panel has unmounted.
+          await retryAccountSwitchWithInvite(switchInvite, () => activeInvite.current === switchInvite);
+          return;
+        }
         await authTask.endSession('switch-account', signOut);
         if (authTask.signInStatus() === 'switch-account') {
           router.replace({ pathname: '/(auth)/sign-in', params: { status: 'switch-account' } });

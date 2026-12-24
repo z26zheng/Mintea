@@ -24,15 +24,15 @@ export default function VerifyMfaRoute() {
 }
 
 function VerificationSession() {
-  const { session, isLoading, isRecoveringPassword, mfaStatus, recheckMfa, authReturn, familySwitch, resumedInvite, verificationExit } = useAuth();
+  const { session, isLoading, isRecoveringPassword, mfaStatus, recheckMfa, authReturn, authTask, familySwitch, resumedInvite, verificationExit } = useAuth();
   const action = useRef<VerificationAction['current']>(null);
   const retry = useRef<View>(null);
   const [cancelling, setCancelling] = useState(false);
   const cancellation = { action, cancelling, onCancelChange: setCancelling };
   const params = useLocalSearchParams<{ invite?: string | string[]; '#'?: string; resume?: string }>();
   const reviewFamily = params.resume === FAMILY_SWITCH_RESUME;
-  const invite = familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite) ?? (reviewFamily ? familySwitch?.token : null) ??
-    authReturn?.invite ?? resumedInvite;
+  const routeInvite = familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite);
+  const invite = routeInvite ?? (reviewFamily ? familySwitch?.token : null) ?? authReturn?.invite ?? resumedInvite;
 
   if (isLoading || mfaStatus === 'checking') {
     const failed = verificationExit === 'failed';
@@ -42,14 +42,20 @@ function VerificationSession() {
         compact={failed} announceDescription={failed} webFocus={failed && !cancelling ? retry : undefined}>
         {!verificationExit ? <Loading /> : null}
         {!isLoading && session ? (
-          <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} retry={retry} {...cancellation} />
+          <CancelVerification invite={reviewFamily ? null : invite} switchInvite={reviewFamily ? null : routeInvite}
+            reviewFamily={reviewFamily} retry={retry} {...cancellation} />
         ) : null}
         <AuthenticatorHelp disabled={cancelling || verificationExit === 'pending'} />
       </AuthFrame>
     );
   }
-  if (!session) return <Redirect href={reviewFamily ? familySwitchDestination('/(auth)/sign-in')
-    : familyInviteDestination('/(auth)/sign-in', invite, Platform.OS === 'web')} />;
+  if (!session) {
+    if (resumedInvite && resumedInvite === routeInvite && authTask.signInStatus() === 'switch-account') {
+      return <Redirect href={{ pathname: '/(auth)/sign-in', params: { resume: 'family', status: 'switch-account' } }} />;
+    }
+    return <Redirect href={reviewFamily ? familySwitchDestination('/(auth)/sign-in')
+      : familyInviteDestination('/(auth)/sign-in', invite, Platform.OS === 'web')} />;
+  }
   if (mfaStatus === 'ready') {
     if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
     return <FinishSignIn invite={invite} reviewFamily={reviewFamily} />;

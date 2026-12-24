@@ -114,6 +114,7 @@ type AuthState = {
   resumeInvite: (invite: string | null) => void;
   familySwitch: FamilySwitch | null;
   switchFamilyAccount: (invite: FamilySwitch, isActive: () => boolean) => Promise<void>;
+  retryAccountSwitchWithInvite: (invite: string, isActive: () => boolean) => Promise<void>;
   linkError: string | null;
   clearLinkError: () => void;
   cancelWebSignIn: () => void;
@@ -1536,11 +1537,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     };
   }, [authTask, boundary, client, exchangeStoredCode, finishLink, handleNativeLink, nativeReturns, receiveNativeLink, runAuthCommand]);
 
-  const leaveSession = useCallback((keepInvite?: FamilySwitch, isActive: () => boolean = () => true) => {
+  const leaveSession = useCallback((keepInvite?: FamilySwitch, isActive: () => boolean = () => true, retryInvite?: string) => {
     const changed = () => new AuthActionError('Your session changed. Try again.');
     const initial = boundary.snapshot();
-    if (initial.scope !== dataScope || keepInvite && (!initial.session || !isActive())) {
-      return initial.session || keepInvite ? Promise.reject(changed()) : Promise.resolve();
+    const preservingInvite = Boolean(keepInvite || retryInvite);
+    if (initial.scope !== dataScope || preservingInvite && (!initial.session || !isActive())) {
+      return initial.session || preservingInvite ? Promise.reject(changed()) : Promise.resolve();
     }
     if (passwordWrite.current === dataScope) {
       return Promise.reject(new AuthActionError('Wait until your password finishes saving.'));
@@ -1569,21 +1571,25 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (initial.session) {
           // The invitation may lose focus while SecureStore acknowledges the
           // commit. The active-input check belongs before that commit.
+          const resumed = retryInvite && isActive() ? retryInvite : null;
           receiveSession.current?.('SIGNED_OUT', null);
-          if (keepInvite && !boundary.snapshot().session) setFamilySwitch(keepInvite);
+          if (!boundary.snapshot().session) {
+            if (keepInvite) setFamilySwitch(keepInvite);
+            if (resumed) setResumedInvite(resumed);
+          }
         }
       };
       const removed = authSessionKey ? await forgetLocalSession(sessionStorage, authSessionKey, initial.session, related,
         () => isCurrent() && isActive(), onCommit) : null;
       if (!removed) {
-        abandoned = Boolean(keepInvite);
+        abandoned = preservingInvite;
         throw changed();
       }
       if (removed.accessToken && onlineManager.isOnline()) void revokeCurrentDeviceSession(client, removed.accessToken);
     };
     // A Family handoff must keep verifying its focused invitation up to the
     // storage commit. Ordinary exits can cover all financial scenes immediately.
-    const cover = initial.session && !keepInvite ? { scope: dataScope } : null;
+    const cover = initial.session && !preservingInvite ? { scope: dataScope } : null;
     if (cover) setClosing(cover);
     const switching = !keepInvite && authTask.switchingAccount();
     const cancelCheck: VerificationExit | null = initial.session && mfaStatus === 'checking' && !retainingSession
@@ -1603,7 +1609,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     }
     const leaving = Platform.OS === 'web' ? endSession() : homeShortcutInbox.duringSignOut(endSession);
     return leaving.catch((error) => {
-      if (keepInvite && (!isCurrent() || !isActive())) abandoned = true;
+      if (preservingInvite && (!isCurrent() || !isActive())) abandoned = true;
       throw error;
     }).finally(() => {
       if (warningAttempt && pendingExitWarning.current === warningAttempt) {
@@ -1855,6 +1861,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     switchFamilyAccount: (invite, isActive) => {
       if (!normalizeInviteToken(invite.token)) return Promise.reject(new AuthActionError('Enter a valid family invitation.'));
       return authTask.endSession('switch-account', () => leaveSession(invite, isActive));
+    },
+    retryAccountSwitchWithInvite: async (invite, isActive) => {
+      const token = normalizeInviteToken(invite);
+      if (!token) throw new AuthActionError('Enter a valid family invitation.');
+      await authTask.endSession('switch-account', () => leaveSession(undefined, isActive, token));
     },
     passwordResetDraft,
     setPasswordResetDraft,
