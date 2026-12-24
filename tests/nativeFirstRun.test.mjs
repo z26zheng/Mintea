@@ -926,6 +926,52 @@ test('the account switch form releases provider and password actions after brows
   assert.equal(starts[0][4]?.aborted, false);
 });
 
+test('a stalled Google or Apple launch can be canceled in the native form before the callback loads', async () => {
+  for (const [platform, oldLabel] of [['ios', 'Sign in with Apple'], ['android', 'Continue with Google']]) {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const requests = [first, second];
+    const signals = [];
+    const authTask = authFlow.createAuthTask();
+    authTask.receiveNative('mintea://bills', true);
+    const screen = view('app/(auth)/sign-in.tsx', { platform, auth: {
+      authTask,
+      providers: platform === 'ios' ? ['google', 'apple'] : ['google'],
+      signInWithProvider: (_provider, _invite, _switching, _review, signal) => {
+        signals.push(signal);
+        return requests.shift().promise;
+      },
+    } });
+    screen.render();
+    screen.fields.get('Email address').onChangeText('reader@example.test');
+    const stranded = screen.actions.get(oldLabel).onPress();
+    screen.render();
+    assert.equal(screen.actions.get('Sign in').disabled, true);
+    const cancel = screen.actions.get('Cancel sign-in').onPress;
+    cancel();
+    assert.equal(signals[0].aborted, true);
+    assert.match(screen.render(), /Sign-in canceled/);
+    assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
+    assert.equal(screen.fields.get('Email address').editable, true);
+    assert.equal(screen.actions.get('Sign in').disabled, false);
+    assert.equal(authTask.peek(), '/bills');
+    assert.deepEqual(screen.calls, []);
+
+    const replacement = screen.actions.get('Continue with Google').onPress();
+    cancel();
+    assert.equal(signals[1].aborted, false);
+    first.reject(new AuthActionError('Abandoned provider response'));
+    await stranded;
+    assert.doesNotMatch(screen.render(), /Abandoned provider response/);
+    assert.equal(screen.actions.get('Sign in').disabled, true);
+    second.resolve();
+    await replacement;
+    screen.render();
+    assert.equal(screen.actions.get('Cancel sign-in'), undefined);
+    assert.equal(screen.actions.get('Sign in').disabled, false);
+  }
+});
+
 test('native provider sign-in aborts on route departure without interrupting a later choice', async () => {
   for (const platform of ['ios', 'android']) {
     const first = Promise.withResolvers();

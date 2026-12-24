@@ -186,16 +186,21 @@ export default function SignIn() {
     return () => window.removeEventListener('pageshow', cancelGoogle);
   }, [cancelGoogle]);
 
-  if (Platform.OS !== 'web' && isLoading && !session && (busy === 'google' || busy === 'apple')) {
+  const nativeProvider = Platform.OS !== 'web' && !session && (busy === 'google' || busy === 'apple')
+    ? activeAction.current : null;
+
+  function cancelNativeProvider() {
+    if (!nativeProvider?.cancellation || activeAction.current !== nativeProvider) return false;
+    abortActiveAction();
+    return true;
+  }
+
+  if (isLoading && nativeProvider) {
     return (
       <AuthFrame title="Finishing sign-in" layoutHeight={layoutHeight}>
         <Loading label="Opening Mintea…" />
         <AuthButton label="Cancel sign-in" secondary onPress={() => {
-          const action = activeAction.current;
-          if (!action?.cancellation) return;
-          activeAction.current = null;
-          action.cancellation.abort();
-          setBusy(null);
+          if (!cancelNativeProvider()) return;
           authTask.abandon();
           if (shortcut) homeShortcutInbox.abandon(shortcut.id);
           router.dismissTo('/');
@@ -433,6 +438,9 @@ export default function SignIn() {
           icon={provider === 'google' ? 'logo-google' : 'logo-apple'} onPress={() => continueWithProvider(provider)}
           secondary loading={busy === provider} disabled={Boolean(busy && busy !== provider)} />
       ))}
+      {nativeProvider ? <AuthButton label="Cancel sign-in" secondary onPress={() => {
+        if (cancelNativeProvider()) setNotice('Sign-in canceled. Choose how to sign in.');
+      }} /> : null}
     </View>
   ) : null;
 

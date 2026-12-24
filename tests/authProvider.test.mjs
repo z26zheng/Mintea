@@ -50,7 +50,7 @@ function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
-  resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp, openBrowser,
+  resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp, openBrowser, dismissBrowser,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = sharedItems ?? new Map(stored);
@@ -173,10 +173,7 @@ function authProvider(path, first, callback, {
       passwordUpdates.push([JSON.parse(items.get(key)).user.id, password]);
       return { error: null };
     },
-    signInWithOAuth: async (credentials) => {
-      items.set(`${key}-code-verifier`, 'fixture-verifier');
-      return authorize(credentials);
-    },
+    signInWithOAuth: async () => assert.fail('Provider authorization must not write through the live client.'),
     admin: { signOut: (token, scope) => { revocations.push([token, scope]); return revokeSession(token, scope); } },
     signOut: async () => assert.fail('Sign-out must target the departing credential explicitly.'),
     startAutoRefresh: async () => {},
@@ -232,7 +229,7 @@ function authProvider(path, first, callback, {
     },
     'expo-crypto': { randomUUID, CryptoDigestAlgorithm: { SHA256: 'sha256' },
       digestStringAsync: async (algorithm, input) => createHash(algorithm).update(input).digest('hex') },
-    'expo-web-browser': { openAuthSessionAsync: (...args) => {
+    'expo-web-browser': { dismissAuthSession: dismissBrowser, openAuthSessionAsync: (...args) => {
       assert.match(args[0], /^https:\/\/example\.test\/auth\/v1\/authorize\?/);
       assert.equal(args[1], native.NATIVE_OAUTH_CALLBACK);
       browserOpen.options = args[2];
@@ -267,7 +264,7 @@ function authProvider(path, first, callback, {
           : sendConfirmation(credentials.email, credentials.options, publishVerifier, signal, beforeRequest),
         signInWithOAuth: async (credentials) => {
           await beforeOAuthAuthorize?.();
-          verifier = randomUUID();
+          verifier = platform === 'web' ? randomUUID() : 'fixture-verifier';
           return authorize(credentials);
         },
         exchangeCodeForSession: async (code) => {
@@ -4147,9 +4144,7 @@ test('a committed iOS provider return retains its MFA invitation when the auth r
   assert.equal(options.queryParams, undefined);
   assert.doesNotMatch(options.redirectTo, new RegExp(invite));
   assert.equal(view.browserOpen.options.preferEphemeralSession, true);
-  // The stub SDK writes the verifier to its map. Mirror the native SDK's
-  // live session-storage write for this test using an actual native adapter.
-  await storage.setItem(`${view.key}-code-verifier`, 'fixture-verifier');
+  assert.equal(await storage.getItem(`${view.key}-code-verifier`), 'fixture-verifier');
   view.browserOpen.resolve({ type: 'success', url: `${options.redirectTo}&code=fixture-apple` });
   await Promise.race([committed.promise, opened.then(() => assert.fail('The returned credential did not reach its commit.'))]);
   try {
@@ -4442,6 +4437,113 @@ test('failed cold Apple returns distinguish account switches from ordinary sign-
     assert.equal(auth.authReturn.retryAccountSwitch, switching ? true : undefined);
     assert.match(auth.linkError, /Could not finish Apple sign-in/);
     assert.doesNotMatch(auth.linkError, /Google/);
+  }
+});
+
+test('canceling a stalled native provider preparation releases password sign-in and preserves an unrelated continuation', async () => {
+  for (const [configuration, provider] of [[ios, 'apple'], [android, 'google']]) {
+    const prepare = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const priorVerifier = ['sb-project-auth-token-code-verifier', 'email-verifier'];
+    const view = authProvider('/sign-in', null, null, { ...configuration, stored: [priorVerifier],
+      beforeOAuthAuthorize() { entered.resolve(); return prepare.promise; },
+      openBrowser() { assert.fail('A canceled preparation must not open the browser.'); },
+    });
+    view.render();
+    await tick();
+    const form = new AbortController();
+    const opening = view.render().signInWithProvider(provider, null, true, undefined, form.signal);
+    await entered.promise;
+    assert.equal(view.render().isLoading, false);
+    try {
+      form.abort();
+      assert.equal(await Promise.race([opening.then(() => true), tick().then(() => false)]), true);
+      assert.equal(view.items.get(priorVerifier[0]), priorVerifier[1]);
+      const replacement = knownSession('password-reader');
+      view.setPasswordSession(replacement);
+      await view.render().signIn('password-reader@example.test', 'fixture-password');
+      assert.equal(view.render().session?.user.id, 'password-reader');
+      view.items.set(priorVerifier[0], 'newer-email-verifier');
+    } finally { prepare.resolve(); }
+    await tick();
+    assert.equal(view.render().session?.user.id, 'password-reader');
+    assert.equal(view.items.get(priorVerifier[0]), 'newer-email-verifier');
+    assert.equal(view.items.has(`${view.key}-native-oauth`), false);
+    assert.equal(view.render().linkError, null);
+  }
+});
+
+test('native provider setup cannot replace a sign-in or verifier published while it was preparing', async () => {
+  for (const replacement of ['credential', 'email']) {
+    const prepare = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const view = authProvider('/sign-in', null, null, { ...ios,
+      beforeOAuthAuthorize() { entered.resolve(); return prepare.promise; },
+      openBrowser() { assert.fail('A superseded preparation must not open the browser.'); },
+    });
+    view.render();
+    await tick();
+    const opening = view.render().signInWithProvider('apple', null, false);
+    const refused = assert.rejects(opening, /session changed/);
+    await entered.promise;
+    const next = replacement === 'credential' ? knownSession('new-reader') : null;
+    if (next) view.signIn(next);
+    view.items.set(`${view.key}-code-verifier`, 'replacement-verifier');
+    prepare.resolve();
+    await refused;
+    assert.equal(view.items.has(`${view.key}-native-oauth`), false);
+    assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-verifier');
+    assert.equal(view.render().session?.user.id ?? null, next?.user.id ?? null);
+  }
+});
+
+test('a canceled native browser result never consumes another attempt or its verifier', async () => {
+  for (const [configuration, provider] of [[ios, 'apple'], [android, 'google']]) {
+    const old = Promise.withResolvers();
+    const next = Promise.withResolvers();
+    const waiting = [old, next];
+    let dismissals = 0;
+    const view = authProvider('/sign-in', null, knownSession('provider-reader'), { ...configuration,
+      openBrowser: () => waiting.shift().promise,
+      dismissBrowser: () => { dismissals++; },
+    });
+    view.render();
+    await tick();
+    const form = new AbortController();
+    const opening = view.render().signInWithProvider(provider, null, true, undefined, form.signal);
+    await tick();
+    const [first] = view.authorizations;
+    const lateUrl = `${first.options.redirectTo}&code=abandoned`;
+    if (provider === 'apple') view.items.set(`${view.key}-code-verifier`, 'new-email-verifier');
+    form.abort();
+    try {
+      assert.equal(await Promise.race([opening.then(() => true), tick().then(() => false)]), true);
+      assert.equal(dismissals, configuration.platform === 'ios' ? 1 : 0);
+      assert.equal(view.items.has(`${view.key}-native-oauth`), false);
+      assert.equal(view.items.get(`${view.key}-code-verifier`), provider === 'apple' ? 'new-email-verifier' : undefined);
+
+      const retry = view.render().signInWithProvider('google', null, false);
+      await tick();
+      const [, latest] = view.authorizations;
+      const currentAttempt = view.items.get(`${view.key}-native-oauth`);
+      const currentVerifier = view.items.get(`${view.key}-code-verifier`);
+      assert.ok(currentAttempt);
+      assert.ok(currentVerifier);
+      old.resolve({ type: 'success', url: lateUrl });
+      view.link(lateUrl);
+      await tick();
+      assert.deepEqual(view.calls, []);
+      assert.equal(view.items.get(`${view.key}-native-oauth`), currentAttempt);
+      assert.equal(view.items.get(`${view.key}-code-verifier`), currentVerifier);
+      assert.equal(view.render().session, null);
+      next.resolve({ type: 'success', url: `${latest.options.redirectTo}&code=accepted` });
+      await retry;
+      assert.equal(view.render().session?.user.id, 'provider-reader');
+      assert.deepEqual(view.calls.map(([code]) => code), ['accepted']);
+    } finally {
+      old.resolve({ type: 'cancel' });
+      next.resolve({ type: 'cancel' });
+    }
   }
 });
 
