@@ -229,7 +229,9 @@ stays in view on short windows while the other links scroll. The identity
 card shows **Switch account** and **Sign out**. Both are also available
 from **Settings → Access**. Searching for “log out” or “switch
 user” opens the controls for review. Check the email and the warning about
-unsaved work. **Cancel** keeps the workspace. Switching ends this sign-in
+unsaved work. **Cancel** keeps the workspace before confirmation.
+Once you confirm, wait for sign-in before handing over the device.
+Switching ends this sign-in
 and opens an empty sign-in form. Browser tabs sharing this login sign out
 together. Other devices and linked banks stay connected.
 
@@ -267,8 +269,10 @@ new tab or one restored from history. A replacement sign-in has a
 different ID. The warning contains no password, token, email, invitation
 or financial data. A separate tab warning protects the initiating tab
 if the shared write fails. If both stores reject writes, only the open
-page can keep its warning. A failed exit leaves the session active
-until local removal succeeds.
+page can keep its warning. That page also stops financial requests from
+using the old login, including a request still waiting to read it.
+A failed exit leaves the saved session on the device until local removal
+succeeds. Retry the exit. Reloading or closing the page cannot confirm it.
 
 Web downloads check the starting login and screen again under the
 credential lock just before the browser takes the file. Preparing the

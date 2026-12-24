@@ -235,9 +235,9 @@ export function RecordedInvestmentSales({
             <Field label="Quantity sold" value={draft.quantity} onChangeText={(quantity) => setDraft({ ...draft, quantity })}
               keyboardType="decimal-pad" maxLength={30} error={draftErrors?.quantity} />
             <View className="gap-3 sm:flex-row">
-              <View className="flex-1"><Field label={`Gross proceeds (${draft.currency})`} value={draft.gross}
+              <View className="min-w-0 sm:flex-1"><Field label={`Gross proceeds (${draft.currency})`} value={draft.gross}
                 onChangeText={(gross) => setDraft({ ...draft, gross })} keyboardType="decimal-pad" maxLength={30} error={draftErrors?.gross} /></View>
-              <View className="flex-1"><Field label={`Selling fees (${draft.currency}, optional)`} value={draft.fees}
+              <View className="min-w-0 sm:flex-1"><Field label={`Selling fees (${draft.currency}, optional)`} value={draft.fees}
                 onChangeText={(fees) => setDraft({ ...draft, fees })} keyboardType="decimal-pad" maxLength={30} error={draftErrors?.fees} /></View>
             </View>
             <Field label={`Cost basis of units sold (${draft.currency}, if known)`} value={draft.basis}

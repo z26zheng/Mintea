@@ -2027,6 +2027,26 @@ test('a newly opened account and review link withholds the old wider ledger unti
   assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true });
 });
 
+test('the composer Activity link clears the previous account, review, date and search filters', () => {
+  const params = { accountId, review: '1', startDate: '2026-10-01', endDate: '2026-10-31' };
+  const screen = activityScreen({ params, effects: true });
+  screen.render();
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'unrelated search' } });
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true, accountIds: [accountId], needsReview: true,
+    startDate: '2026-10-01', endDate: '2026-10-31', search: 'unrelated search' });
+
+  // Dismissing to Activity replaces the linked params with the reset request.
+  for (const key of Object.keys(params)) delete params[key];
+  params.resetFilters = '1';
+  screen.render({ flushEffects: false });
+  assert.equal(screen.queryEnabled(), false);
+  screen.flushEffects();
+  screen.render();
+  assert.deepEqual(screen.filters(), { includeRowReferences: true });
+  assert.equal(screen.action('Search transactions').props.value, '');
+});
+
 test('a short empty ledger offers one visible filter reset when the toolbar is collapsed', () => {
   for (const platform of ['web', 'ios', 'android']) {
     const screen = activityScreen({ params: { accountId }, platform, wide: false, width: 320, effects: true });
