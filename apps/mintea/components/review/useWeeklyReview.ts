@@ -126,6 +126,7 @@ export function useWeeklyReview(client: MinteaClient, userId: string, requestedC
   const bills = useMemo(() => accessReady && accounts && currency.chosen && readablePlans && (paymentHistory || !hasAccounts) ? weeklyBills({
     dates, userId, householdId, accounts, currency: currency.chosen, plans: readablePlans.plans,
     overrides: readablePlans.overrides, statementPayments: readablePlans.statementPayments,
+    reviewedPaymentMatches: readablePlans.reviewedPaymentMatches,
     detected: paymentHistory?.bills ?? [], ledger: paymentHistory?.payments ?? [],
   }) : null, [accessReady, accounts, currency.chosen, readablePlans, paymentHistory, hasAccounts, dates, userId, householdId]);
 

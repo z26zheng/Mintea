@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addBillDays, annualSubscriptionReviewKey, billScheduleDates, buildRecurringWorkspace, collectBillPayments, previewBillSchedule, reviewOverdueBills, subscriptionAmountEvidence, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
+import { addBillDays, annualSubscriptionReviewKey, billScheduleDates, buildRecurringWorkspace, canReviewBillPaymentMatch, collectBillPayments, previewBillSchedule, reviewOverdueBills, subscriptionAmountEvidence, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
 import { billCalendarFile, calendarReminders } from '../packages/core/src/domain/billCalendar.ts';
 import { buildBillDueAlerts } from '../packages/core/src/domain/notifications.ts';
 import { toIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
@@ -34,6 +34,63 @@ function workspace(overrides = {}) {
     accounts: [{ id: 'checking', name: 'Checking' }], today: TODAY, ...overrides,
   });
 }
+
+const billRevision = '2026-12-21T12:00:00Z';
+const privateChecking = {
+  id: 'checking', name: 'Checking', visibility: 'private', owner_user_id: 'member', household_id: 'family', currency: 'USD',
+};
+const reviewedPayment = {
+  bill_id: 'private-plan', nominal_date: '2026-12-23', payment_id: 'posted-payment', payment_date: TODAY,
+  amount_cents: 1500, plan_revision: billRevision, occurrence_revision: null, payment_revision: billRevision,
+  payment_description: 'Payment', review_token: 'review-proof',
+};
+
+test('one explicit payment settles its reviewed occurrence before inference, even without heuristic history', () => {
+  const first = plan({ name: 'Reviewed bill', updated_at: billRevision, cadence: 'once' });
+  const other = plan({ id: 'automatic-bill', updated_at: billRevision, cadence: 'once' });
+  const inferred = suggested({ name: 'A separate estimate', payments: [payment()] });
+  for (const ledger of [[], [payment()]]) {
+    const current = workspace({ plans: [first, other], accounts: [privateChecking], ledger, detected: [inferred],
+      reviewedPaymentMatches: [reviewedPayment] });
+    const settled = current.events.find(({ paymentId }) => paymentId === reviewedPayment.payment_id);
+    assert.equal(settled.bill.id, first.id);
+    assert.equal(settled.status, 'posted');
+    assert.equal(settled.nominalDate, reviewedPayment.nominal_date);
+    assert.equal(settled.date, TODAY);
+    assert.equal(settled.reviewedPaymentMatch, reviewedPayment);
+    assert.equal(canReviewBillPaymentMatch(settled, privateChecking), true);
+    assert.equal(current.events.filter(({ paymentId }) => paymentId === reviewedPayment.payment_id).length, 1);
+    assert.ok(current.upcoming.some(({ bill }) => bill.id === other.id));
+    assert.ok(!current.upcoming.some(({ bill }) => bill.id === first.id));
+    assert.ok(!calendarReminders(current.events, TODAY, '2026-12-25').some(({ bill }) => bill.id === first.id));
+  }
+});
+
+test('changed evidence cannot settle a reviewed due date and a removed match stays ignored', () => {
+  const plans = [plan({ updated_at: billRevision, cadence: 'once' })];
+  const baseline = { plans, accounts: [privateChecking], reviewedPaymentMatches: [reviewedPayment] };
+  for (const changes of [
+    { accounts: [{ ...privateChecking, visibility: 'family' }] },
+    { accounts: [{ ...privateChecking, owner_user_id: 'another-member' }] },
+    { plans: [{ ...plans[0], updated_at: '2026-12-21T13:00:00Z' }] },
+    { plans: [{ ...plans[0], classification: 'subscription', source_payment_id: 'detected-origin' }] },
+    { reviewedPaymentMatches: [{ ...reviewedPayment, payment_date: '2026-12-14' }] },
+    { ledger: [payment({ normalizedName: 'different vendor', amountCents: 1200 })] },
+  ]) {
+    const current = workspace({ ...baseline, ...changes });
+    assert.ok(current.upcoming.some(({ nominalDate }) => nominalDate === reviewedPayment.nominal_date));
+    assert.ok(!current.events.some(({ reviewedPaymentMatch }) => reviewedPaymentMatch));
+  }
+  const removed = workspace({ ...baseline, reviewedPaymentMatches: [], ledger: [payment()], overrides: [{
+    bill_id: plans[0].id, nominal_date: reviewedPayment.nominal_date, status: 'expected', moved_date: null,
+    ignored_payment_ids: [reviewedPayment.payment_id], updated_at: billRevision,
+  }] });
+  assert.equal(removed.events[0].status, 'expected');
+  assert.equal(canReviewBillPaymentMatch(removed.events[0], privateChecking), true);
+  assert.equal(removed.events[0].paymentId, undefined);
+  assert.equal(canReviewBillPaymentMatch({ ...removed.events[0], bill: { ...removed.events[0].bill,
+    plan: { ...plans[0], classification: 'subscription', source_payment_id: 'detected-origin' } } }, privateChecking), false);
+});
 
 test('a manual schedule supports one-time and annual dates, including leap-day anchors', () => {
   assert.deepEqual(billScheduleDates(plan({ cadence: 'once' }), { start: '2026-12-21', end: '2028-01-01' }), ['2026-12-23']);

@@ -1028,6 +1028,19 @@ export type CardStatementPayment = {
   payment_date: string;
 };
 
+export type ReviewedBillPaymentMatch = {
+  bill_id: string;
+  nominal_date: string;
+  payment_id: string;
+  payment_date: string;
+  amount_cents: number;
+  plan_revision: string;
+  occurrence_revision: string | null;
+  payment_revision: string;
+  review_token: string;
+  payment_description: string;
+};
+
 export type BillOccurrenceRow = {
   bill_id: string;
   nominal_date: string;
@@ -1652,6 +1665,20 @@ export type Database = {
           p_statement_date: string; p_due_date: string; p_statement_cents: number; p_minimum_cents: number;
           p_planned_cents: number | null; p_plan_id: string | null; p_plan_revision: string | null };
         Returns: string;
+      };
+      list_reviewed_bill_payment_candidates: {
+        Args: { p_household_id: string; p_bill_id: string; p_nominal_date: string; p_limit: number };
+        Returns: ReviewedBillPaymentMatch[];
+      };
+      read_reviewed_bill_payment_matches: {
+        Args: { p_household_id: string };
+        Returns: ReviewedBillPaymentMatch[];
+      };
+      save_reviewed_bill_payment_match: {
+        Args: { p_household_id: string; p_bill_id: string; p_nominal_date: string;
+          p_plan_revision: string; p_occurrence_revision: string | null; p_payment_id: string;
+          p_payment_revision: string; p_review_token: string; p_remove: boolean; p_request_id: string };
+        Returns: ReviewedBillPaymentMatch[];
       };
       read_card_statement_payment_matches: {
         Args: { p_household_id: string };

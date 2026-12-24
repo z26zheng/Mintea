@@ -16,6 +16,7 @@ import {
   type DateRange,
   type LedgerBillPayment,
   type RecurringBill,
+  type ReviewedBillPaymentMatch,
   type ReportPeriodData,
   type TransactionView,
 } from '@mintea/core';
@@ -194,7 +195,7 @@ export function weeklyActivity({ report, previousReport, dates, householdId, acc
   };
 }
 
-export function weeklyBills({ dates, userId, householdId, accounts, currency, plans, overrides, statementPayments, detected, ledger }: {
+export function weeklyBills({ dates, userId, householdId, accounts, currency, plans, overrides, statementPayments, reviewedPaymentMatches, detected, ledger }: {
   dates: ReturnType<typeof reviewDates>;
   userId: string;
   householdId: string;
@@ -203,6 +204,7 @@ export function weeklyBills({ dates, userId, householdId, accounts, currency, pl
   plans: BillPlanRow[];
   overrides: BillOccurrenceRow[];
   statementPayments?: CardStatementPayment[];
+  reviewedPaymentMatches?: ReviewedBillPaymentMatch[] | undefined;
   detected: RecurringBill[];
   ledger: LedgerBillPayment[];
 }) {
@@ -216,6 +218,7 @@ export function weeklyBills({ dates, userId, householdId, accounts, currency, pl
     plans: scoped,
     overrides: overrides.filter(({ bill_id }) => planIds.has(bill_id)),
     statementPayments,
+    reviewedPaymentMatches,
     accounts,
     detected: detected.filter((bill) => ids.has(bill.accountId) && reportCurrencyCode(bill.currency) === currency).map((bill) => ({ ...bill, currency })),
     ledger: ledger.filter((payment) => ids.has(payment.accountId) && reportCurrencyCode(payment.currency) === currency),

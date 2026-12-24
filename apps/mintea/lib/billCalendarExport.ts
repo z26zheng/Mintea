@@ -1,11 +1,12 @@
 import type {
-  AccountRow, BillEvent, BillOccurrenceRow, BillPlanRow, CardStatementPayment, LedgerBillPayment, RecurringBill,
+  AccountRow, BillEvent, BillOccurrenceRow, BillPlanRow, CardStatementPayment, LedgerBillPayment, RecurringBill, ReviewedBillPaymentMatch,
 } from '@mintea/core';
 import { checkExportActive } from './exportCancellation';
 
 type BillScope = { userId: string; householdId: string };
 type Access = BillScope & { timezone: string; today: string; accounts: AccountRow[] };
-type Tracking = { plans: BillPlanRow[]; overrides: BillOccurrenceRow[]; statementPayments?: CardStatementPayment[] };
+type Tracking = { plans: BillPlanRow[]; overrides: BillOccurrenceRow[]; statementPayments?: CardStatementPayment[];
+  reviewedPaymentMatches?: ReviewedBillPaymentMatch[] | undefined };
 type History = { bills: RecurringBill[]; payments: LedgerBillPayment[] };
 type CalendarInputs = {
   scope: BillScope;
@@ -30,11 +31,12 @@ function accessSnapshot(access: Access, expected: BillScope) {
   return JSON.stringify([access.userId, access.householdId, access.timezone, access.today, accounts]);
 }
 
-function trackingSnapshot({ plans, overrides, statementPayments = [] }: Tracking) {
+function trackingSnapshot({ plans, overrides, statementPayments = [], reviewedPaymentMatches }: Tracking) {
   return JSON.stringify([
     plans.map(({ id, updated_at }) => [id, updated_at]).sort(),
     overrides.map(({ bill_id, nominal_date, updated_at }) => [bill_id, nominal_date, updated_at]).sort(),
     statementPayments.map(({ bill_id, payment_id, payment_date }) => [bill_id, payment_id, payment_date]).sort(),
+    reviewedPaymentMatches?.map(({ bill_id, nominal_date, payment_id, payment_revision }) => [bill_id, nominal_date, payment_id, payment_revision]).sort(),
   ]);
 }
 

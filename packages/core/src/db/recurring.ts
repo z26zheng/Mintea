@@ -4,10 +4,10 @@ import { fetchCategories, fetchCategoryGroups, fetchMerchants } from './categori
 import { unwrap, type MinteaClient } from './client';
 import type { IsoDate } from '../domain/dates';
 import { readExportPages } from '../domain/exportPages';
-import type { AccountRow, BillOccurrenceRow, BillPlanRow, CardStatementPayment } from '../types/database';
+import type { AccountRow, BillOccurrenceRow, BillPlanRow, CardStatementPayment, ReviewedBillPaymentMatch } from '../types/database';
 import type { CardStatementPlan } from '../domain/cardStatements';
 import { CASH_HISTORY_DAYS, isPaycheckCategory, type CashActivity } from '../domain/cashForecast';
-import { toIsoDateInTimeZone } from '../domain/dates';
+import { isValidIsoDate, toIsoDateInTimeZone } from '../domain/dates';
 import { reportCurrencyCode } from '../domain/reports';
 import {
   addBillDays,
@@ -254,7 +254,84 @@ export function billPlansQuery(client: MinteaClient, scope: PlanScope) {
   return queryOptions({
     queryKey: ['recurring-bill-plans', scope.userId, scope.householdId],
     queryFn: ({ signal }) => fetchBillTracking(client, scope, signal),
+    refetchOnWindowFocus: 'always',
   });
+}
+
+function checkReviewedBillPayment(row: ReviewedBillPaymentMatch) {
+  if (!row || typeof row.bill_id !== 'string' || !row.bill_id.trim() || typeof row.payment_id !== 'string' || !row.payment_id.trim() ||
+      !isValidIsoDate(row.nominal_date) || !isValidIsoDate(row.payment_date) ||
+      !Number.isSafeInteger(row.amount_cents) || row.amount_cents <= 0 ||
+      typeof row.plan_revision !== 'string' || !Number.isFinite(Date.parse(row.plan_revision)) ||
+      typeof row.payment_revision !== 'string' || !Number.isFinite(Date.parse(row.payment_revision)) ||
+      (row.occurrence_revision !== null && (typeof row.occurrence_revision !== 'string' || !Number.isFinite(Date.parse(row.occurrence_revision)))) ||
+      typeof row.review_token !== 'string' || !row.review_token.trim() || typeof row.payment_description !== 'string') {
+    throw new Error('Could not verify the reviewed payment. Refresh Bills and try again.');
+  }
+}
+
+export async function fetchReviewedBillPaymentCandidates(client: MinteaClient, scope: PlanScope,
+  billId: string, nominalDate: string, signal?: RequestSignal,
+): Promise<ReviewedBillPaymentMatch[]> {
+  const query = client.rpc('list_reviewed_bill_payment_candidates', {
+    p_household_id: scope.householdId, p_bill_id: billId, p_nominal_date: nominalDate, p_limit: 25,
+  });
+  const rows = unwrap(await (signal ? query.abortSignal(signal) : query));
+  const seen = new Set<string>();
+  for (const row of rows) {
+    checkReviewedBillPayment(row);
+    if (row.bill_id !== billId || row.nominal_date !== nominalDate || seen.has(row.payment_id)) {
+      throw new Error('Could not verify these payment choices. Refresh Bills and try again.');
+    }
+    seen.add(row.payment_id);
+  }
+  return rows;
+}
+
+export async function saveReviewedBillPaymentMatch(client: MinteaClient, scope: PlanScope,
+  review: ReviewedBillPaymentMatch, requestId: string, remove: boolean, signal?: RequestSignal,
+): Promise<ReviewedBillPaymentMatch> {
+  const query = client.rpc('save_reviewed_bill_payment_match', {
+    p_household_id: scope.householdId, p_bill_id: review.bill_id, p_nominal_date: review.nominal_date,
+    p_plan_revision: review.plan_revision, p_occurrence_revision: review.occurrence_revision,
+    p_payment_id: review.payment_id, p_payment_revision: review.payment_revision,
+    p_review_token: review.review_token, p_remove: remove, p_request_id: requestId,
+  });
+  const row = unwrap(await (signal ? query.abortSignal(signal) : query).single());
+  checkReviewedBillPayment(row);
+  if (row.bill_id !== review.bill_id || row.nominal_date !== review.nominal_date || row.payment_id !== review.payment_id ||
+      row.payment_date !== review.payment_date || row.amount_cents !== review.amount_cents) {
+    throw new Error('Could not verify the saved payment choice. Check the due date before trying again.');
+  }
+  return row;
+}
+
+export async function fetchReviewedBillPaymentMatches(client: MinteaClient, scope: PlanScope, signal?: RequestSignal,
+): Promise<ReviewedBillPaymentMatch[] | undefined> {
+  const rows: ReviewedBillPaymentMatch[] = [];
+  const seen = new Set<string>();
+  let cursor: ReviewedBillPaymentMatch | undefined;
+  for (;;) {
+    let query = client.rpc('read_reviewed_bill_payment_matches', { p_household_id: scope.householdId })
+      .order('bill_id').order('nominal_date').limit(PAGE_SIZE);
+    if (cursor) query = query.or(`bill_id.gt.${cursor.bill_id},and(bill_id.eq.${cursor.bill_id},nominal_date.gt.${cursor.nominal_date})`);
+    const result = await (signal ? query.abortSignal(signal) : query);
+    const { error } = result;
+    if (!cursor && !signal?.aborted && (error?.code === 'PGRST202' || (error?.code === '42883' &&
+        /^function (?:public\.)?read_reviewed_bill_payment_matches\(/.test(error.message)))) return undefined;
+    const page: ReviewedBillPaymentMatch[] = unwrap(result);
+    if (!page.length) return rows;
+    for (const row of page) {
+      checkReviewedBillPayment(row);
+      if (seen.has(row.payment_id) || (cursor && (row.bill_id < cursor.bill_id ||
+          row.bill_id === cursor.bill_id && row.nominal_date <= cursor.nominal_date))) {
+        throw new Error('Could not read a complete set of bill payment matches. Refresh and try again.');
+      }
+      seen.add(row.payment_id);
+      rows.push(row);
+      cursor = row;
+    }
+  }
 }
 
 export async function fetchBillTracking(client: MinteaClient, scope: PlanScope, signal?: RequestSignal) {
@@ -296,7 +373,17 @@ export async function fetchBillTracking(client: MinteaClient, scope: PlanScope, 
       if (signal) request = request.abortSignal(signal);
       return unwrap(await request).map((item) => ({ ...item, id: item.bill_id }));
     }) : [];
-  return { plans, overrides, statementPayments };
+  const reviewedPaymentMatches = plans.some(({ state, account_id, card_account_id }) => state === 'tracked' && account_id && !card_account_id)
+    ? await fetchReviewedBillPaymentMatches(client, scope, signal) : undefined;
+  if (reviewedPaymentMatches?.length) {
+    const revisions = new Map(plans.map(({ id, updated_at }) => [id, updated_at]));
+    const occurrenceRevisions = new Map(overrides.map(({ bill_id, nominal_date, updated_at }) => [`${bill_id}/${nominal_date}`, updated_at]));
+    if (reviewedPaymentMatches.some((match) => revisions.get(match.bill_id) !== match.plan_revision ||
+        (occurrenceRevisions.get(`${match.bill_id}/${match.nominal_date}`) ?? null) !== match.occurrence_revision)) {
+      throw new Error('Bill schedules changed while checking their payment matches. Refresh and try again.');
+    }
+  }
+  return { plans, overrides, statementPayments, reviewedPaymentMatches };
 }
 
 export async function fetchBillPlan(client: MinteaClient, scope: PlanScope, id: string, signal?: RequestSignal): Promise<BillPlanRow | null> {
