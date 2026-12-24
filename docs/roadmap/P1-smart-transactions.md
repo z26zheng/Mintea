@@ -610,6 +610,12 @@ is needed. Never repeat an uncertain restore automatically.
 
 ### Editing saved activity
 
+**Reset form** opens a confirmation. **Keep editing**, Back or Escape
+preserves the draft, including staged tags. **Discard edits and reset**
+shows saved values in the open editor without writing a transaction.
+If the saved record changed, Mintea checks the latest version first.
+A failed check leaves the draft available.
+
 Saving an edit updates the transaction, its merchant, tags and any selected
 automation change together. A stale transaction, set of tags, split, or rule
 requires a fresh review before saving. The review switch and report visibility

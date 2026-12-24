@@ -38,7 +38,18 @@ action and never requests a bank login.
   session and cached data are absent. Start with a short display and the
   keyboard open. Repeat through **More → Profile**. In Search try
   “switch account” and “log out of this phone”. Repeat in Settings search.
+  Check Profile on Accounts, Activity, Budget, Bills, Plan, Alerts and Reports.
+  Try a stalled calendar check. Leave a scrolled Settings screen, then return
+  through a different tab and verify the email is still in view.
   Opening a search result should show the controls and wait for a decision.
+- In **Settings → Access → Two-factor sign-in**, close a pending change.
+  Return to check whether it completed. Repeat while switching accounts.
+  Only the original sign-in can receive a verification result. Never include
+  QR codes, setup keys or one-time codes in screenshots.
+- Start a transaction edit. Choose **Reset form**, then Back or **Keep
+  editing**. Verify the values and staged tags remain. Confirm a reset,
+  check the editor stays open and compare the saved record. Repeat the
+  cancellation check on a saved budget limit and monthly cap.
 - Interrupt a confirmed sign-out with a failed keystore write. Restart
   with the same login. Check that **Try signing out again** is available
   before any household data appears. Check that the saved login cannot
@@ -233,19 +244,26 @@ key does not verify a hosted login.
 ### Shared-device recovery on December 24
 
 Local Release builds on an iPhone simulator and an Android API 36
-emulator switched between two fictional households. Cancel kept the
-first sign-in. The next sign-in form was blank. After a restart, only
+emulator switched between two fictional households. On both platforms the
+first user opened Profile from Budget and the second from Activity.
+Each saw their own email, **Switch account** and **Sign out**. Cancel kept
+the first sign-in. The next sign-in form was blank. After a restart, only
 the second household appeared. A second restart after sign-out showed
 neither household.
 
 With the app stopped, the test harness set the interrupted-exit marker
 for a test login. This simulates the saved state of an interrupted exit.
-Both platforms kept the name, email and balance out of the accessibility
-tree on launch. The earlier build offered **Continue sign-in**. The
-current release requires finishing the exit and signing in again.
-Retrying an interrupted switch opened the other-account prompt with
-empty fields. Android also handled Back on the confirmation and returned
-typing to the password field after a delayed sign-in was canceled.
+Earlier builds on both platforms hid the name, email and balance on
+launch but offered **Continue sign-in**. The current iPhone simulator run
+confirmed that the old sign-in stays covered. **Try signing out again**
+returned to sign-in, including on a second restart. **Retry account switch**
+opened the other-account prompt with empty fields. Android Back dismissed
+the confirmation without ending the session.
+
+On Android, canceling a stalled password sign-in previously left the
+keyboard on the Home link. The corrected Release build cleared the
+password, kept the email and accepted three new characters in the masked
+field. After the original reply arrived, restarting still showed sign-in.
 
 The notification controller now ties enrollment errors to the sign-in that
 started setup. During the device check, interrupt enrollment and switch

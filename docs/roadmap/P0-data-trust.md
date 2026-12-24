@@ -22,6 +22,12 @@ an overdraft. On a new account, Return checks the opening balance and
 moves focus to the selected sharing choice. The initial choice is **Only me**.
 Review the net worth contribution before choosing **Add account**.
 
+When recording today’s balances from Overview, the account picker shows
+**Needs balance** first and labels entries already **Recorded today**.
+These statuses use the household reporting date. A failed status check
+leaves eligible accounts selectable without guessing which balances are
+missing. Selecting an account opens the editor for review.
+
 **Confirm today’s balance** records the displayed amount on the household
 day for a visible, owner-managed manual deposit account. First check the
 amount and currency. If today’s saved amount differs, review both amounts

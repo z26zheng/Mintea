@@ -46,6 +46,17 @@ the household and its reporting time zone when you return.
   flexible limits apply, Budget uses the smaller allowance after remaining
   fixed and irregular commitments. When only fixed limits apply, the
   headline shows what remains in those categories.
+- **Reuse last month’s cap.** If the selected month has no cap, open
+  **Set cap**. When the previous month has a verified cap, its amount and
+  month appear together. Selecting that amount fills the draft. Edit it or
+  close without saving. **Save cap** changes only the selected month.
+  Copying category limits is a separate action.
+- **Remove a cap or category limit.** Check the month and saved amount in
+  the confirmation, including for an inactive category. **Cancel**, **Keep
+  editing** or Back returns to the editor. With unsaved edits, **Discard
+  changes and remove** explicitly drops those edits. A changed saved
+  revision requires another review. Removing a limit leaves transactions
+  and other months in place.
 - **Daily room.** In the current month, positive flexible room is spread
   from today through month end. The comparison uses the same month's
   original plan, including saved carry, before posted activity. Both

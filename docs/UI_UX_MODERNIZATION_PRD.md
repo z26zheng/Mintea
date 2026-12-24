@@ -16,6 +16,13 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 - Keep Profile labeled beside Search on a 320-pixel phone. With larger
   text, allow the shortcuts to move below the title. Keep Help beside
   Appearance in the fixed desktop footer and return focus to Help on close.
+- Give the five phone tabs a labeled **Profile** entry. Keep it on Bills,
+  Plan, Alerts and Reports. Preserve access during setup, loading and errors.
+  On mobile web, announce **More** as the current section when the open page
+  is a child of More. Only the exact destination is the current page.
+- On every return to Profile, show the email above **Switch account** and
+  **Sign out**. Move focus to Switch account without scrolling the identity
+  out of view. Never show account details in a locked or unverified state.
 - When the sidebar is too short to show every page, offer a visible
   control to reach the links below and a way back to the top. Keep
   Profile in place. Hide the extra control when every link fits. In a short
@@ -53,9 +60,14 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   bank connections** before suggesting another way to add the account.
 - Keep the account picker open through a reading pause. Returning from
   first-day setup should land on Overview when its original action disappears.
-- Keep Week recap and the three Overview controls together at standard
-  phone sizes. When text grows, move the group as a unit. Reserve prominent
-  recovery actions for verified removals. A new user should see setup first.
+- Label **Add transaction** and **Weekly review** on phones. Keep visibility,
+  layout and refresh controls together. Reflow the actions when text grows.
+  Show setup first for a new household. Keep the balance action above the
+  chart when eligible. Label accounts that still need today’s balance.
+- Ask before removing a saved budget limit or resetting a transaction draft.
+  Make **Keep editing** and Escape work as soon as the confirmation opens.
+  Animate the transaction confirmation surface independently of keyboard
+  handling and honor reduced motion.
 
 See the [WebKit and session checks](PRODUCT_REVIEW.md#everyday-checks-december-24).
 
