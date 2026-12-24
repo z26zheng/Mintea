@@ -124,6 +124,7 @@ function screen(name, limitStore) {
       fetchBudgetSpending: (_, month, date, __, household) => spending.push({ month, date, household }),
     },
     '../../components/RequireAuth': { RequireAuth: pass },
+    '../../components/AppNavigation': { ProfileShortcut: empty },
     '../../components/ui': ui,
     '../../lib/auth': { useAuth: () => ({ client: {}, session: viewer ? { user: { id: viewer } } : null, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },

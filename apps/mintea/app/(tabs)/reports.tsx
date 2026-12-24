@@ -1,3 +1,4 @@
+import { ProfileShortcut } from '../../components/AppNavigation';
 import { reportingProfileRefresh, useReportingDate } from '../../lib/useReportingDate';
 import { Activity, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
@@ -121,9 +122,12 @@ function ReportOpening({ error, retry }: { error?: string; retry?: () => void })
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <View className="w-full max-w-[1272px] gap-4 self-center px-4 pt-4 sm:px-7 sm:pt-9 lg:px-9">
-        <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
-          Reports
-        </Text>
+        <View className="flex-row flex-wrap items-center justify-between gap-3">
+          <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+            Reports
+          </Text>
+          <ProfileShortcut placement="header" current="reports" />
+        </View>
         {error ? <ErrorNotice message={error} onRetry={retry} /> : (
           <View className="gap-4">
             <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">Checking report dates…</Text>
@@ -140,7 +144,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const { client, mfaStatus } = useAuth();
   const router = useRouter();
   const { colors } = useTheme();
-  const { width, fontScale = 1 } = useBreakpoint();
+  const { width, isCompact, fontScale = 1 } = useBreakpoint();
   const params = useLocalSearchParams<{ currency?: string; fromOverview?: string; reportStart?: string; reportEnd?: string }>();
   const navigation = useNavigation<{ setParams(next: Partial<typeof params>): void }>();
   const { fromOverview, reportStart, reportEnd } = params;
@@ -584,8 +588,8 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-4 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
           onLayout={({ nativeEvent }) => setReportWidth(nativeEvent.layout.width)}>
           <View className="gap-3 sm:gap-4">
-            <View className={`flex-row items-center justify-between gap-3 ${native || (viewingFamily && compact) ? 'flex-wrap' : ''}`}>
-              <View className={`${viewingFamily && compact ? 'w-full' : 'flex-1'} ${native ? 'min-w-[134px]' : 'min-w-0'}`}>
+            <View className={`flex-row items-center justify-between gap-3 ${isCompact || native || (viewingFamily && compact) ? 'flex-wrap' : ''}`}>
+              <View className={`${viewingFamily && compact && !isCompact ? 'w-full' : 'flex-1'} ${isCompact || native ? 'min-w-[134px]' : 'min-w-0'}`}>
                 <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
                   {viewingFamily ? showFamilyHeading ? family.data?.name ?? 'Family report' : 'Family report' : 'Reports'}
                 </Text>
@@ -593,6 +597,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                   {viewingFamily ? `Family view · ${visibleIds.size} ${visibleIds.size === 1 ? 'account' : 'accounts'} · ` : ''}{reportRangeLabel(bounds.current)} · {currency}
                 </Text> : null}
               </View>
+              <ProfileShortcut placement="header" current="reports" />
               {viewingFamily ? <Button ref={closeFamilyAction} label="Close Family view" variant="secondary" onPress={closeFamilyReport} />
                 : enabled ? (
                 <View className="flex-row items-center gap-2">

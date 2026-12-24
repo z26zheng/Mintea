@@ -23,6 +23,7 @@ import {
   type NotificationStateScope,
 } from '@mintea/core';
 
+import { ProfileShortcut } from '../../components/AppNavigation';
 import { useAuth } from '../../lib/auth';
 import { stageBillAlert } from '../../lib/billAlertHandoff';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
@@ -209,7 +210,7 @@ export default function Notifications() {
   return (
     <Screen scroll maxWidth="3xl">
       <View className="gap-3 px-4 pb-4 pt-4 sm:gap-4 sm:pt-6">
-        <View className="min-h-11 flex-row items-center justify-between gap-3">
+        <View className="min-h-11 flex-row flex-wrap items-center justify-between gap-3">
           <View className="min-w-0 flex-1">
             <Title ref={heading}>Alerts</Title>
             {pane === 'inbox' && unread > 0 ? <Text accessibilityLiveRegion="polite"
@@ -219,6 +220,7 @@ export default function Notifications() {
             <IconButton name="refresh-outline" label={refresh.isPending ? 'Refreshing alerts' : 'Refresh alerts'} disabled={refresh.isPending}
               onPress={() => refresh.mutate()} />
           ) : null}
+          <ProfileShortcut placement="header" current="notifications" />
         </View>
         <SegmentedControl options={PANES} value={pane} onChange={(next) => {
           if (next !== pane) openRequest.current += 1;

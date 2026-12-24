@@ -1,3 +1,4 @@
+import { ProfileShortcut } from '../../components/AppNavigation';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent, type Ref } from 'react';
@@ -307,7 +308,7 @@ function Transactions() {
   const revealFilters = useRef(false);
   const { colors } = useTheme();
   const motionAllowed = useMotionAllowed();
-  const { isWide } = useBreakpoint();
+  const { isWide, isCompact } = useBreakpoint();
   const { width, height, fontScale } = useWindowDimensions();
   const [contentWidth, setContentWidth] = useState(0);
   const layout = activityLayout(contentWidth || (isWide ? 0 : width), fontScale);
@@ -1500,7 +1501,8 @@ function Transactions() {
           <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={`min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
             Transactions
           </Text>
-          <View className={`ml-auto max-w-full flex-row flex-wrap items-center justify-end ${layout.compactRows ? 'gap-1' : 'gap-2'}`}>
+          <ProfileShortcut placement="header" current="transactions" />
+          <View className={`${isCompact ? 'w-full' : 'ml-auto justify-end'} max-w-full flex-row flex-wrap items-center ${layout.compactRows ? 'gap-1' : 'gap-2'}`}>
             <Pressable accessibilityRole="button" accessibilityLabel="Refresh transactions"
               disabled={refreshDisabled} accessibilityState={{ disabled: refreshDisabled, busy: page.isRefetching }}
               onPress={refreshTransactions}
@@ -1529,7 +1531,7 @@ function Transactions() {
               disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
               className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] py-2 hover:bg-mint-800 disabled:opacity-60 ${layout.compactRows ? 'px-2' : 'px-2.5'} ${FOCUS}`}>
               {!layout.compactRows ? <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden /> : null}
-              <Text className="min-w-0 shrink text-sm font-semibold text-white">{layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
+              <Text className="min-w-0 shrink text-sm font-semibold text-white">{isCompact || layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
             </Pressable>
           </View>
         </View>

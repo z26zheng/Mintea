@@ -206,6 +206,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/MissedBillReview': { ...elements('MissedBillReview'), billReviewKey: (event) => event.bill.id },
     '../../components/SubscriptionReview': elements('SubscriptionReview'),
     '../../components/subscriptionSavingsComparison': subscriptions,
+    '../../components/AppNavigation': elements('ProfileShortcut'),
     '../../components/ui': elements('Button', 'Card', 'DecorativeIcon', 'ErrorNotice', 'Field', 'IconButton', 'Loading'),
   };
   const exports = {};

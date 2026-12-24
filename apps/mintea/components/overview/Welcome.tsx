@@ -9,11 +9,12 @@ import { PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { FirstBankAction } from './FirstBankAction';
 import { WelcomeIllustration } from './WelcomeIllustration';
 
-export function Welcome({ householdId, page, nextFocus, recovery, firstAccount = true, showSetup = true, children }: {
+export function Welcome({ householdId, page, nextFocus, recovery, headerAction, firstAccount = true, showSetup = true, children }: {
   householdId: string;
   page: 'Overview' | 'Accounts';
   nextFocus?: RefObject<Text | null>;
   recovery?: ReactNode;
+  headerAction?: ReactNode;
   firstAccount?: boolean;
   showSetup?: boolean;
   children?: ReactNode;
@@ -23,11 +24,14 @@ export function Welcome({ householdId, page, nextFocus, recovery, firstAccount =
     <SafeAreaView edges={['left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <Screen scroll maxWidth="6xl">
         <View className="w-full max-w-5xl self-center px-4 pb-6 pt-4 sm:px-8 sm:pt-8">
-          <Text ref={nextFocus} tabIndex={nextFocus && Platform.OS === 'web' ? -1 : undefined}
-            accessibilityRole="header" aria-level={1}
-            className="mb-3 text-base font-semibold text-ink-700 dark:text-ink-200 sm:mb-4">
-            {page}
-          </Text>
+          <View className="mb-3 flex-row flex-wrap items-center justify-between gap-2 sm:mb-4">
+            <Text ref={nextFocus} tabIndex={nextFocus && Platform.OS === 'web' ? -1 : undefined}
+              accessibilityRole="header" aria-level={1}
+              className="max-w-full text-base font-semibold text-ink-700 dark:text-ink-200">
+              {page}
+            </Text>
+            {headerAction}
+          </View>
           <PlaidConnectionFeedback />
           {recovery}
           {showSetup ? <>

@@ -1,3 +1,4 @@
+import { ProfileShortcut } from '../../components/AppNavigation';
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
 import { useReportingDate } from '../../lib/useReportingDate';
@@ -263,7 +264,10 @@ function Plan({ calendar }: { calendar: Calendar }) {
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)} contentContainerClassName="pb-16">
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-4 px-4 pt-4 sm:gap-5 sm:px-7 sm:pt-7 lg:px-9">
           <View className="gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
-            <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Plan</Text>
+            <View className="max-w-full flex-row flex-wrap items-center justify-between gap-3">
+              <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Plan</Text>
+              <ProfileShortcut placement="header" current="plan" />
+            </View>
             <View className="w-full sm:max-w-[500px] lg:flex-1">
               <PlanNavigation section={section} cashFlowTab={cashFlowTab}
                 select={(next) => router.setParams({ section: next, task: undefined })} />

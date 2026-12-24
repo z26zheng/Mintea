@@ -355,6 +355,27 @@ test('Profile links to the signed-in identity panel and names both actions in th
   assert.equal(keyboardNavigation('ios', true, { session }).render().props.children.length, appDestinations.phone.length);
 });
 
+test('phone headings show one Profile shortcut to the same account controls as the sidebar', () => {
+  const session = { user: { id: 'private-reader', email: 'private@example.test' } };
+  for (const os of ['web', 'ios', 'android']) {
+    for (const width of [320, 375, 540, 767, 768, 1100]) {
+      const nav = keyboardNavigation(os, width < 768, { width, session });
+      const link = nav.profile('header');
+      if (width >= 768) {
+        assert.equal(link, null);
+        continue;
+      }
+      assert.equal(keyboardNavigation(os, true, { width }).profile('header'), null);
+      assert.deepEqual(link.props.href, appDestinations.profileIdentityHref);
+      const control = link.props.children.props;
+      assert.equal(control.accessibilityLabel, 'Profile. Switch account or sign out.');
+      assert.equal(control.children[1].props.children, 'Profile');
+      assert.doesNotMatch(JSON.stringify(link), /private-reader|private@example/);
+      assert.match(control.className, /min-h-\[44px\].*min-w-\[44px\]/);
+    }
+  }
+});
+
 test('phone Overview links directly to Profile without disclosing the signed-in reader', () => {
   const session = { user: { id: 'reader', email: 'taylor@example.test' } };
   for (const os of ['web', 'ios', 'android']) {

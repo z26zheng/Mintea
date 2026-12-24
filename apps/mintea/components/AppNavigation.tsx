@@ -84,15 +84,16 @@ export function useUnreadCount() {
 }
 
 export function ProfileShortcut({ placement, current, compact = false }: {
-  placement: 'sidebar' | 'rail' | 'more' | 'overview'; current?: string; compact?: boolean;
+  placement: 'sidebar' | 'rail' | 'more' | 'overview' | 'header'; current?: string; compact?: boolean;
 }) {
   const { session } = useAuth();
   const { colors } = useTheme();
   const preparePage = usePageIntent(current);
-  if (!session) return null;
+  const { isCompact } = useBreakpoint();
+  if (!session || (placement === 'header' && !isCompact)) return null;
 
   const profileLabel = 'Profile. Switch account or sign out.';
-  if (placement === 'overview') {
+  if (placement === 'overview' || placement === 'header') {
     return (
       <Link href={profileIdentityHref} asChild>
         <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}

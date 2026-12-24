@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ProfileShortcut } from '../../components/AppNavigation';
 import { Switch } from '../../components/Switch';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -590,6 +591,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
               <Text accessibilityRole="header" aria-level={1} className="text-[30px] font-semibold leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Budget</Text>
               <Text className={muted}>Posted spending · USD</Text>
             </View>
+            <ProfileShortcut placement="header" current="budget" />
             <BudgetMonthNavigation month={month} currentMonth={currentMonth} disabled={budgetBusy || profile.isPending}
               onPick={(next) => {
                 if (budgetBusy) return;

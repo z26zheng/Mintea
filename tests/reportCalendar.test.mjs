@@ -54,6 +54,7 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
         return tryToIsoDateInTimeZone(new Date('2027-01-01T02:05:00Z'), zone);
       },
     },
+    '../../components/AppNavigation': { ProfileShortcut: skip },
     '../../components/ui': {
       Card: wrap, Skeleton: () => 'Loading', Button: skip, IconButton: skip, EmptyState: ({ title }) => title,
       SegmentedControl: ({ options, columns }) => `Choose view (${columns ?? options.length} columns)`, ErrorNotice: ({ message }) => message,

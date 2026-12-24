@@ -73,7 +73,7 @@ function accountsPage(rows) {
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ width: 390, isCompact: true }) },
     '../../lib/bankConnectionLabels': { bankConnectionLabels: () => new Map() },
     '../../lib/bankConnectionNavigation': {},
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },
@@ -82,7 +82,8 @@ function accountsPage(rows) {
     '../../lib/accountAccessBoundary': { useAccountOutcome: () => receipt },
     '../../lib/routeModal': { useRouteModal: () => (route) => visits.push(route) },
     '../../lib/overview': overview,
-    '../../components/ui': types('Badge Button Card Divider ErrorNotice IconBadge IconButton Loading Money PageHeader Row'),
+    '../../components/AppNavigation': types('ProfileShortcut'),
+    '../../components/ui': types('Badge Button Card Divider ErrorNotice IconBadge IconButton Loading Money PageHeader Row Screen'),
     '../../components/AccountRefresh': { ...types('RefreshFeedback'), useAccountRefresh: () => ({}) },
     '../../components/RecentManualAccountRecovery': types('RecentManualAccountRecovery'),
     '../../components/accounts/AccountOutcomeNotice': types('AccountOutcomeNotice'),
@@ -101,6 +102,7 @@ function accountsPage(rows) {
     if (scrollRef) scrollRef.current = { scrollTo: (offset) => scrolls.push(offset) };
     for (const effect of layoutEffects.splice(0)) effect();
     return {
+      profile: tree.find(({ type }) => type === 'PageHeader')?.props.action,
       rows: tree.filter(({ props }) => props.account && props.label).map(({ props }) => props),
       input: tree.find(({ type }) => type === 'TextInput')?.props,
       summary: tree.find(({ type }) => type?.name === 'AccountsSummary')?.props,
@@ -122,6 +124,24 @@ function accountsPage(rows) {
     openFromOverview(currency) { params = { currency, fromOverview: '1' }; },
   };
 }
+
+test('phone Accounts offers Profile during setup, loading, recovery and everyday use', () => {
+  const page = accountsPage([]);
+  const check = (link) => {
+    assert.equal(link.type, 'ProfileShortcut');
+    assert.deepEqual(link.props, { placement: 'header', current: 'accounts' });
+  };
+  check(page.render().recovery.renderEmptyAccounts(null, true).props.headerAction);
+  for (const state of [{ isPending: true }, { isError: true }, { isPaused: true }]) {
+    page.reads.accounts = state;
+    check(page.render().profile);
+  }
+  page.reads.accounts = {};
+  page.confirm({ kind: 'recovery', accountId: 'restored', householdId: 'home', viewer: 'reader', revision: 4 }, 4);
+  check(page.render().welcome.headerAction);
+  page.data.accounts = [account('restored')];
+  check(page.render().profile);
+});
 
 test('empty Accounts renders recovery only for the current verified reader and household', () => {
   const page = accountsPage([]);

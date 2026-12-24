@@ -32,6 +32,7 @@ import {
   type SubscriptionReviewPatch,
 } from '@mintea/core';
 
+import { ProfileShortcut } from '../../components/AppNavigation';
 import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { createBillCreationStore, newBillCreationId } from '../../lib/billCreationStore';
@@ -1232,11 +1233,12 @@ export default function Bills() {
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-5 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
           onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
           <View className={stackHeader ? 'gap-2' : 'flex-row flex-wrap items-center justify-between gap-3'}>
-            <View className={stackHeader ? 'flex-row items-center justify-between gap-3' : 'min-w-0 max-w-full shrink'}>
+            <View className={stackHeader ? 'flex-row flex-wrap items-center justify-between gap-3' : 'min-w-0 max-w-full shrink flex-row flex-wrap items-center gap-3'}>
               <Text ref={billsHeading} tabIndex={-1} accessibilityRole="header" aria-level={1} className="min-w-0 max-w-full shrink text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
                 {width < 1024 ? 'Bills' : 'Bills & subscriptions'}
               </Text>
               {stackHeader ? refresh : null}
+              <ProfileShortcut placement="header" current="bills" />
             </View>
             <View className="max-w-full flex-row flex-wrap items-center gap-2">
               {recurring.hasScope ? <Button ref={requestsTrigger} label="Bill requests" variant="secondary" disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'}

@@ -186,7 +186,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     } },
     '../../lib/recordedActivityOutcome': recordingOutcome,
     '../../lib/editedActivityOutcome': editOutcome,
-    '../../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide }) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide, isCompact: !wide }) },
     '../../lib/useInlineFocus': { inlineEscape: (close) => ({ onKeyUp: ({ key }) => { if (key === 'Escape') close(); } }) },
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/formKeyboard': { ...formKeyboard, decimalFormAmount: (amount) => formKeyboard.decimalFormAmount(amount, locale) },
@@ -803,7 +803,10 @@ test('Transactions offers a named import action and keeps Add one click away on 
     const header = screen.find(({ props }) => Array.isArray(props.children) &&
       props.children.some((node) => node?.props?.children === 'Transactions'));
     assert.match(header.props.className, /flex-wrap/);
-    const actions = header.props.children[1];
+    const [, profile, actions] = header.props.children;
+    assert.equal(profile.type, 'ProfileShortcut');
+    assert.deepEqual(profile.props, { placement: 'header', current: 'transactions' });
+    assert.equal(renderedText(addAction), 'Add transaction');
     assert.match(actions.props.className, /flex-wrap/);
     assert.deepEqual(actions.props.children, [refreshAction, importAction, addAction]);
     const heading = header.props.children[0];

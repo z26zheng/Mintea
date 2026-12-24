@@ -10,6 +10,7 @@ import {
   reportCurrencyCode, summarizeNetWorth, visibleCreditCards, type AccountWithInstitution,
 } from '@mintea/core';
 
+import { ProfileShortcut } from '../../components/AppNavigation';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
@@ -23,7 +24,7 @@ import { verifiedOutcomeAccount, type AccountOutcome } from '../../lib/accountAc
 import { useAccountOutcome } from '../../lib/accountAccessBoundary';
 import { useRouteModal } from '../../lib/routeModal';
 import { accountCurrencies, activeCurrency } from '../../lib/overview';
-import { Badge, Button, Card, Divider, ErrorNotice, IconBadge, IconButton, Loading, Money, PageHeader, Row } from '../../components/ui';
+import { Badge, Button, Card, Divider, ErrorNotice, IconBadge, IconButton, Loading, Money, PageHeader, Row, Screen } from '../../components/ui';
 import { AccountRow } from '../../components/AccountRow';
 import { AccountOutcomeNotice } from '../../components/accounts/AccountOutcomeNotice';
 import { CombinedNetWorth } from '../../components/accounts/CombinedNetWorth';
@@ -149,7 +150,7 @@ export default function Accounts() {
   const accountRows = useRef(new Map<string, View>());
   const { currency: choice, fromOverview } = useLocalSearchParams<{ currency?: string; fromOverview?: string }>();
   const { colors } = useTheme();
-  const { width } = useBreakpoint();
+  const { width, isCompact } = useBreakpoint();
   const desktop = width >= 1160;
   const [hideZero, setHideZero] = useState(false);
   const [search, setSearch] = useState('');
@@ -199,10 +200,18 @@ export default function Accounts() {
     navigation.setParams({ fromOverview: undefined });
   }, [focused, fromOverview, navigation]);
 
+  const profileLink = isCompact ? <ProfileShortcut placement="header" current="accounts" /> : null;
+  const pendingAccounts = (contents: React.ReactNode) => (
+    <Screen scroll maxWidth="6xl">
+      <PageHeader title="Accounts" titleRef={heading} action={profileLink} />
+      {contents}
+    </Screen>
+  );
+
   if (recoveryCheck && householdId && !accounts.data?.length) {
     const showSetup = showSetupAfter === outcome;
     return (
-      <Welcome householdId={householdId} page="Accounts" nextFocus={heading} firstAccount={false} showSetup={showSetup}
+      <Welcome householdId={householdId} page="Accounts" nextFocus={heading} headerAction={profileLink} firstAccount={false} showSetup={showSetup}
         recovery={<AccountOutcomeNotice heading={heading} viewer={readerId} recoveryCheck={{
           ...recoveryCheck, setup: { expanded: showSetup, toggle: () => setShowSetupAfter(showSetup ? null : outcome) },
         }} />}>
@@ -212,20 +221,20 @@ export default function Accounts() {
   }
 
   if (accounts.isPaused && !accounts.data?.length) {
-    return <ErrorNotice message="Reconnect to load accounts." onRetry={() => accounts.refetch()} />;
+    return pendingAccounts(<ErrorNotice message="Reconnect to load accounts." onRetry={() => accounts.refetch()} />);
   }
-  if (accounts.isPending) return <Loading label="Loading accounts…" />;
+  if (accounts.isPending) return pendingAccounts(<Loading label="Loading accounts…" />);
   if ((accounts.isError && !accounts.data?.length) || !accounts.data) {
-    return <ErrorNotice message="Your accounts couldn’t load." onRetry={() => accounts.refetch()} />;
+    return pendingAccounts(<ErrorNotice message="Your accounts couldn’t load." onRetry={() => accounts.refetch()} />);
   }
   if (!accounts.data.length) {
-    if (profile.isPaused) return <ErrorNotice message="Reconnect to check household settings." onRetry={() => profile.refetch()} />;
-    if (profile.isPending) return <Loading label="Checking household settings…" />;
-    if (!readerId || !householdId) return <ErrorNotice message="Your household settings couldn’t be verified." onRetry={() => profile.refetch()} />;
+    if (profile.isPaused) return pendingAccounts(<ErrorNotice message="Reconnect to check household settings." onRetry={() => profile.refetch()} />);
+    if (profile.isPending) return pendingAccounts(<Loading label="Checking household settings…" />);
+    if (!readerId || !householdId) return pendingAccounts(<ErrorNotice message="Your household settings couldn’t be verified." onRetry={() => profile.refetch()} />);
     return (
       <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId}
         returnFocusRef={heading} renderEmptyAccounts={(recovery, firstAccount) => (
-          <Welcome householdId={householdId} page="Accounts" nextFocus={heading} recovery={recovery} firstAccount={firstAccount}>
+          <Welcome householdId={householdId} page="Accounts" nextFocus={heading} headerAction={profileLink} recovery={recovery} firstAccount={firstAccount}>
             <View className="mt-4"><CreditCenterLink link={creditLink} onPress={openCredit} /></View>
           </Welcome>
         )} />
@@ -302,18 +311,22 @@ export default function Accounts() {
       ))}
     </Card>
   );
+  const accountActions = (
+    <View className="max-w-full flex-row flex-wrap items-center gap-2">
+      {!desktop ? <Button label="Add account" variant={isCompact ? 'primary' : 'secondary'} expanded={adding}
+        className="px-3" onPress={() => setAdding((open) => !open)} /> : null}
+      <IconButton onPress={refresh} name="refresh" label="Refresh accounts" disabled={refreshing} />
+    </View>
+  );
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center sm:px-3 lg:px-5">
-          <PageHeader title="Accounts" titleRef={heading} action={
-            <View className="max-w-full flex-row flex-wrap items-center gap-2">
-              {!desktop ? <Button label="Add account" variant="secondary" expanded={adding} className="px-3"
-                onPress={() => setAdding((open) => !open)} /> : null}
-              <IconButton onPress={refresh} name="refresh" label="Refresh accounts" disabled={refreshing} />
-            </View>
-          } />
+          <PageHeader title="Accounts" titleRef={heading}
+            className={isCompact ? 'pb-2 pt-4' : ''}
+            action={profileLink ?? accountActions} />
+          {isCompact ? <View className="mx-4 mb-3">{accountActions}</View> : null}
           {adding && !desktop ? <View className="mx-4 mb-4"><AddAccounts /></View> : null}
           <View className="mx-4">
             <PendingMergeDisconnects />

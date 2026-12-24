@@ -2914,6 +2914,7 @@ function categoryPlanView() {
     '../../components/budget/budgetStarter': { showBudgetStarter: () => false },
     '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({}) },
     '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff() {} },
+    '../../components/AppNavigation': { ProfileShortcut: empty },
     '../../components/ui': {
       Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; }, Card: pass,
       ErrorNotice: ({ message }) => message,
@@ -3669,6 +3670,7 @@ test('Alerts opens only the newest verified action, remembers its return focus a
       idFor: (key) => key, remember: (key) => remembered.push(key), restoreAfterUpdate() {},
     }) },
     '../../components/AlertPreferences': { AlertPreferences: empty },
+    '../../components/AppNavigation': { ProfileShortcut: empty },
     '../../components/ui': { Screen: pass, Title: pass, EmptyState: empty, ErrorNotice: ({ message }) => message,
       IconButton: empty, Loading: empty, SegmentedControl: empty },
     '../../components/Notifications': { NotificationCard: ({ notification, onOpen }) => {
@@ -3757,6 +3759,7 @@ test('Alerts expands recurring reminders and keeps critical notices, per-bill ac
       idFor: (key) => key, remember: (key, fallback) => focus.push([key, fallback]),
     }) },
     '../../components/AlertPreferences': { AlertPreferences: empty },
+    '../../components/AppNavigation': { ProfileShortcut: empty },
     '../../components/ui': { Screen: pass, Title: pass, EmptyState: empty, ErrorNotice: empty,
       IconButton: empty, Loading: empty, SegmentedControl: empty },
     '../../components/Notifications': { NotificationGroupCard, NotificationCard: ({ notification, onOpen }) => {
