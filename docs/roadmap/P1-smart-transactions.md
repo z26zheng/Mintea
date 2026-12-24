@@ -13,6 +13,12 @@ locked in the open form. **Retry recording** reuses the same request ID,
 amount, date, account and receipt choice after checking the reader. A
 definitive rejection of the first request allows corrections.
 
+If a save or a retry takes longer than 15 seconds, Mintea offers **Retry
+recording** and **Close**. The original request may already have reached
+the ledger. For entries with a recovery key, **Activity → Check recording**
+looks up the receipt without recording another entry. A stalled lookup
+also ends after 15 seconds and can be retried.
+
 When recording an entry, Mintea checks that each account is still private
 or shared as shown on the form. If the [sharing check](../../supabase/migrations/20261223014000_review_recording_visibility.sql)
 fails, neither side of a transfer is saved. The draft stays open. Review

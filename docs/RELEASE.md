@@ -211,6 +211,10 @@ integration can start a production build before GitHub Actions finishes.
    the cleanup migration and service-only access to the completion function.
    The recording check requires the reviewed signature and its authenticated
    grant, with no earlier overload left available.
+   The savings check requires both contribution migrations, the expected
+   argument types and names for all four functions and one definition per
+   name. Only the authenticated role among the three API roles may execute
+   them. A missing or failed check stops the job before worker promotion.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
    integrations for email feedback and native dispatch require their own

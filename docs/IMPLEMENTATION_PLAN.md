@@ -28,6 +28,13 @@ leave the session, recover access, enter a balance and fix a mistake.
 Requests, recovery links and drafts belong to the original reader. If a
 save response is lost, check the original operation before offering a new one.
 
+Exercise a committed purchase whose reply never arrives. After the
+15-second wait, retry using the original request and check the ledger
+after reload. For savings, acknowledge a receipt in another tab and
+reload the first tab while its save is still pending. Check that recording
+the same amount again requires a separate confirmation. Keep the lookup
+scoped to the verified reader, household, goal and revision.
+
 The first-week review covers reloading sign-in, leaving a submitted entry
 without confirmation, distinguishing matching account names and undoing a
 bill status. Include searches in everyday language, a list emptied by

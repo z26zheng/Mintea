@@ -35,6 +35,13 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   for the same amount. If the balance changed, lead with **Check
   contribution status**. Show the updated balance and preserve the
   amount for review before enabling a new save.
+- If a new contribution matches an entry from the past 24 hours, show
+  the earlier time and amount. Require an explicit choice to record a
+  separate deposit. Pressing Enter twice in the amount field must leave
+  the recorded balance unchanged.
+- Keep the manual and CSV setup choices above the bank action when
+  linking cannot start. If linking may have succeeded, offer **Review
+  bank connections** before suggesting another way to add the account.
 - Keep the account picker open through a reading pause. Returning from
   first-day setup should land on Overview when its original action disappears.
 - Keep Week recap and the three Overview controls together at standard

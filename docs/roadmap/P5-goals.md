@@ -69,6 +69,14 @@ pending. [Automated savings](../AUTOMATED_SAVINGS.md)
   receipt. If a different entry changed the goal, check the pending
   contribution. Mintea shows the latest balance and keeps the amount
   for review. Choose **Cancel** to leave the balance alone.
+- **Implemented** — when a new entry on a private synced goal matches
+  a contribution recorded within 24 hours, Mintea shows the earlier time
+  in the household time zone. Choose **Cancel** if it was the same deposit.
+  For a separate deposit, explicitly choose **Record another** with the
+  amount shown. This also works after another device has acknowledged the
+  receipt. A failed history check keeps the amount editable and pauses the
+  save. If the server rejected a stale retry, **Review latest balance**
+  refreshes the goal while preserving the amount.
 - Open **Goal activity** or **Recorded contributions** on a synced
   goal to see its dated additions. The list omits the starting balance and direct
   corrections to the saved amount, so its sum may differ from current progress.
