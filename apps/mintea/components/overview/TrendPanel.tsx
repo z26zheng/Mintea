@@ -252,11 +252,11 @@ export function TrendPanel({
   const ongoingAction = metric === 'netWorth' && !error && !balancesStale && !noBalanceScope &&
     !startingHistory && !todayBalance
     ? updateBalance : undefined;
-  // On a phone the chart and its explanation can push a routine update
-  // below the first screen. Use the open space beside the metric while
-  // preserving the currency selector and the first-balance workflow.
-  const updateInHeading = Boolean(ongoingAction && !compactBalance && windowWidth < 768 &&
-    currency === 'USD' && currencies.length === 1 && !inlineRanges && readableWidth >= 250);
+  // Put routine updates before the plot on phones and narrow cards. The
+  // heading can wrap without giving up the currency or chart controls.
+  const updateInHeading = Boolean(ongoingAction && !compactBalance && !inlineRanges &&
+    (windowWidth < 768 || (panelWidth > 0 && small)));
+  const footerAction = updateInHeading ? undefined : ongoingAction;
   const balanceButton = ongoingAction ? (
     <Pressable ref={ongoingAction.trigger} accessibilityRole="button" onPress={ongoingAction.open}
       className={`min-h-[44px] android:min-h-[48px] max-w-full self-start justify-center rounded-lg px-2 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
@@ -274,9 +274,9 @@ export function TrendPanel({
   const { columns, inlineActions, fontSize } = overviewBalanceFooter(
     footerWidth || (panelWidth || windowWidth || 0) - 24, fontScale,
     Math.max(1, ...totals.map(({ amount }) => (amount ?? 'Out of range').length)),
-    accountLabel.length * 8 + 24 + (ongoingAction ? ongoingAction.label.length * 8 + 24 : 0),
+    accountLabel.length * 8 + 24 + (footerAction ? footerAction.label.length * 8 + 24 : 0),
   );
-  const inlineUpdate = ongoingAction && !updateInHeading && (!accountTotals || inlineActions);
+  const inlineUpdate = footerAction && (!accountTotals || inlineActions);
   const inlineAccounts = accountTotals ? inlineActions : !small;
 
   return (
@@ -393,7 +393,7 @@ export function TrendPanel({
               <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
             </View>
           </Pressable>
-          {updateInHeading ? null : balanceButton}
+          {footerAction ? balanceButton : null}
         </View>
       ) : null}
     </Card>

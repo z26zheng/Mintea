@@ -2139,6 +2139,98 @@ test('Overview shows one amount before and after the first balance date, with ra
   assert.match(debt, /Recorded December 21, 2026.*CA\$4,321\.98.*Current account totals.*Assets.*CA\$4,430\.00.*Liabilities.*CA\$100\.00.*View accounts in CAD/);
 });
 
+test('Overview keeps one balance update above the chart with several currencies or larger text', () => {
+  const actions = new Map();
+  const calls = [];
+  let window = { width: 390, fontScale: 1 };
+  let picker = null;
+  let currency = 'CAD';
+  let measureHeading;
+  let slot = 0;
+  const state = [];
+  const react = createRequire(import.meta.url)('react');
+  const modules = {
+    'react-native': { Platform: { OS: 'web' }, Text: pass, useWindowDimensions: () => window,
+      View: ({ className, children, onLayout }) => {
+        if (onLayout && className.startsWith('flex-row flex-wrap')) measureHeading = onLayout;
+        return createElement('div', { className }, children);
+      },
+      Pressable: ({ accessibilityLabel, accessibilityHint, children, onPress }) => {
+        const label = accessibilityLabel ?? accessibilityHint ?? (Array.isArray(children) ? children[0] : children)?.props?.children;
+        actions.set(label, onPress);
+        return createElement('button', { 'aria-label': accessibilityLabel }, children);
+      },
+    },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '6M'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty, movePickerFocus: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+    '../FinancialChart': { FinancialChart: () => createElement('div', { 'data-chart': true }), balancePointStatus: () => null },
+  };
+  const { TrendControls } = loadOverview('TrendControls.tsx', {
+    ...modules, react: { ...react, useState: () => [picker, (change) => {
+      picker = typeof change === 'function' ? change(picker) : change;
+    }] },
+  });
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    ...modules, './TrendControls': { TrendControls },
+    react: { ...react, useState(initial) {
+      const index = slot++;
+      if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+      return [state[index], (value) => { state[index] = value; }];
+    } },
+  });
+  const render = (currencies) => {
+    actions.clear();
+    slot = 0;
+    return renderToStaticMarkup(createElement(TrendPanel, {
+      data: [{ date: '2026-12-20', netCents: 1250 }, { date: '2026-12-21', netCents: 1300 }],
+      summary: { netCents: 1300, assetsCents: 1300, liabilitiesCents: 0 },
+      currency, currencies, onCurrency: (next) => { currency = next; }, preset: '1M', onPreset: empty,
+      openAccounts: () => calls.push(`accounts in ${currency}`), openCombined: () => calls.push('all currencies'),
+      updateBalance: { label: 'Update balance', trigger: null, open: () => calls.push(`update in ${currency}`) },
+    }));
+  };
+
+  const multiple = render(['USD', 'CAD']);
+  assert.match(multiple, /flex-wrap[^>]*>.*Chart options, Net worth.*Overview currency, CAD.*<button>Update balance<\/button>.*1M chart range.*data-chart="true".*View accounts in CAD/);
+  assert.equal(multiple.match(/Update balance/g)?.length, 1);
+  actions.get('Overview currency, CAD')();
+  assert.match(render(['USD', 'CAD']), /Choose a currency.*All currencies in Accounts/);
+  actions.get('All currencies in Accounts')();
+  render(['USD', 'CAD']);
+  actions.get('Overview currency, CAD')();
+  render(['USD', 'CAD']);
+  actions.get('USD')();
+  assert.match(render(['USD', 'CAD']), /Overview currency, USD.*Update balance.*View accounts in USD/);
+  actions.get('Update balance')();
+  actions.get('Open account balances in USD.')();
+  assert.deepEqual(calls, ['all currencies', 'update in USD', 'accounts in USD']);
+
+  window = { width: 320, fontScale: 1.8 };
+  const largeText = render(['USD']);
+  assert.match(largeText, /flex-wrap[^>]*>.*Chart options, Net worth.*<button>Update balance<\/button>.*data-chart="true".*View accounts/);
+  assert.equal(largeText.match(/Update balance/g)?.length, 1);
+  assert.doesNotMatch(largeText, /Overview currency/);
+
+  currency = 'CAD';
+  const singleNonUSD = render(['CAD']);
+  assert.match(singleNonUSD, /Chart options, Net worth.*CAD<button>Update balance<\/button>.*data-chart="true"/);
+  assert.doesNotMatch(singleNonUSD, /Overview currency/);
+
+  window = { width: 1200, fontScale: 1 };
+  measureHeading({ nativeEvent: { layout: { width: 720 } } });
+  const wide = render(['USD', 'CAD']);
+  assert.match(wide, /data-chart="true".*View accounts in CAD.*<button>Update balance<\/button>/);
+  assert.equal(wide.match(/Update balance/g)?.length, 1);
+
+  window.fontScale = 2;
+  const enlargedWide = render(['USD', 'CAD']);
+  assert.match(enlargedWide, /Overview currency, CAD.*<button>Update balance<\/button>.*1M chart range.*data-chart="true".*View accounts in CAD/);
+  assert.equal(enlargedWide.match(/Update balance/g)?.length, 1);
+});
+
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {
   const charts = [];
   const evidence = [];
