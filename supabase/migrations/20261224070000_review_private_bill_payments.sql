@@ -322,6 +322,7 @@ begin
     plan, occurrence, account, payment, p_nominal_date, viewer.membership_token, viewer.timezone, false
   ) proof
   where p_nominal_date between date '1900-01-01' and date '9999-12-31'
+    and coalesce(cardinality(occurrence.ignored_payment_ids), 0) < 20
     and not public.reviewed_bill_payment_other_claim(plan, payment, p_nominal_date)
     and not exists (select 1 from active claim where claim.payment_id = payment.id
       or (claim.bill_id = plan.id and claim.nominal_date = p_nominal_date))
@@ -473,6 +474,10 @@ begin
       plan, occurrence, account, payment, p_nominal_date, membership, reporting_timezone, true
     );
   else
+    -- Leave room to ignore this debit if the reader later removes the match.
+    if coalesce(cardinality(occurrence.ignored_payment_ids), 0) >= 20 then
+      raise exception 'This due date already ignores 20 payments. Review the current schedule before matching another payment.' using errcode = '22023';
+    end if;
     if public.reviewed_bill_payment_other_claim(plan, payment, p_nominal_date) or exists (
       select 1 from public.current_reviewed_bill_payment_evidence(p_household_id, null) active
       where active.payment_id = p_payment_id or (active.bill_id = p_bill_id and active.nominal_date = p_nominal_date)

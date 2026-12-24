@@ -117,6 +117,23 @@ const saveMatch = async (db, proof, remove, request) => (await db.query(`select 
   [household, proof.bill_id, proof.nominal_date, proof.plan_revision, proof.occurrence_revision, proof.payment_id,
     proof.payment_revision, proof.review_token, remove, request])).rows[0];
 
+async function internalMatchProof(db, billId, nominalDate, paymentId) {
+  const { rows: [candidate] } = await db.query(`select ${matchProjection} from (
+    select proof.*
+    from public.recurring_bill_plans plan
+    join public.accounts account on account.id = plan.account_id
+    join public.transactions payment on payment.id = $3
+    join public.households household on household.id = plan.household_id
+    join public.household_members member on member.household_id = household.id and member.user_id = plan.user_id
+    left join public.recurring_bill_occurrences occurrence on occurrence.bill_id = plan.id and occurrence.nominal_date = $2
+    cross join lateral public.reviewed_bill_payment_evidence(
+      plan, occurrence, account, payment, $2, member.membership_token, household.timezone, false
+    ) proof
+    where plan.id = $1
+  ) candidate`, [billId, nominalDate, paymentId]);
+  return candidate;
+}
+
 test('a reviewed private payment closes the exact due date and can be removed without changing the ledger', () => fixture(async (db) => {
   const { today, next_due: nextDue } = await reviewedFixture(db);
   await asUser(db, a);
@@ -215,6 +232,44 @@ test('reviewed matches require a private eligible debit and mask stale reference
   await assert.rejects(saveMatch(db, updated, false, uuid(433)), { code: '40001' });
 }));
 
+test('the ignore limit leaves room to remove the last match and restores its reminder', () => fixture(async (db) => {
+  const { today } = await reviewedFixture(db);
+  await asUser(db, a);
+  const plan = await matchingPlan(db, today, 'Ignore limit', privateAccount, 'once');
+  await db.query(`with ignored as (
+    insert into transactions (household_id, account_id, date, amount_cents, description)
+    select $1, $2, $3, -1, 'Previously ignored debit' from generate_series(1, 19) returning id
+  )
+  insert into recurring_bill_occurrences (bill_id, nominal_date, status, ignored_payment_ids)
+  select $4, $3, 'expected', array_agg(id) from ignored`, [household, privateAccount, today, plan.id]);
+  const [candidate] = await matchCandidates(db, plan.id, today);
+  assert.equal(candidate.payment_id, privatePayment);
+  const confirm = async ({ plan_revision, occurrence_revision }) => (await db.query(
+    'select * from confirm_bill_reminder_candidates($1)',
+    [JSON.stringify([{ plan_id: plan.id, nominal_date: today, due_date: today, reporting_date: today, plan_revision, occurrence_revision }])],
+  )).rows;
+  assert.equal((await confirm(candidate)).length, 1);
+  const saved = await saveMatch(db, candidate, false, uuid(820));
+  assert.deepEqual(await confirm(saved), []);
+  const removed = await saveMatch(db, saved, true, uuid(821));
+  assert.equal((await confirm(removed)).length, 1);
+  assert.deepEqual(await listMatches(db), []);
+  assert.deepEqual((await db.query('select cardinality(ignored_payment_ids) as ignored from recurring_bill_occurrences where bill_id=$1',
+    [plan.id])).rows, [{ ignored: 20 }]);
+
+  const extra = uuid(822);
+  await db.query(`insert into transactions (id, household_id, account_id, date, amount_cents, description)
+    values ($1, $2, $3, $4, -1500, 'Extra debit')`, [extra, household, privateAccount, today]);
+  assert.deepEqual(await matchCandidates(db, plan.id, today), []);
+  await db.exec('reset role');
+  const proof = await internalMatchProof(db, plan.id, today, extra);
+  assert.equal(proof.payment_id, extra);
+  await asUser(db, a);
+  await assert.rejects(saveMatch(db, proof, false, uuid(823)), { code: '22023' });
+  assert.equal((await confirm(removed)).length, 1);
+  assert.deepEqual(await listMatches(db), []);
+}));
+
 test('a weekly debit cannot be taken from the adjacent date it already explains', () => fixture(async (db) => {
   const { today, nearby } = await reviewedFixture(db);
   await asUser(db, a);
@@ -226,16 +281,7 @@ test('a weekly debit cannot be taken from the adjacent date it already explains'
   // Obtain the otherwise valid evidence as the fixture owner. The save must
   // repeat the adjacent-date check even if a client submits a matching proof.
   await db.exec('reset role');
-  const { rows: [adjacent] } = await db.query(`select ${matchProjection.split(', ').map((column) => 'proof.' + column).join(', ')}
-    from public.recurring_bill_plans plan
-    join public.accounts account on account.id = plan.account_id
-    join public.transactions payment on payment.id = $3
-    join public.households household on household.id = plan.household_id
-    join public.household_members member on member.household_id = household.id and member.user_id = plan.user_id
-    cross join lateral public.reviewed_bill_payment_evidence(
-      plan, null, account, payment, $2, member.membership_token, household.timezone, false
-    ) proof
-    where plan.id = $1`, [plan.id, today, privatePayment]);
+  const adjacent = await internalMatchProof(db, plan.id, today, privatePayment);
   assert.equal(adjacent.payment_id, privatePayment);
   await asUser(db, a);
   await assert.rejects(saveMatch(db, adjacent, false, uuid(434)), { code: '23505' });
