@@ -3,7 +3,7 @@ import { fetchAccounts, fetchPlaidItems } from './accounts';
 import { fetchCategories, fetchCategoryGroups, fetchMerchants } from './categories';
 import { unwrap, type MinteaClient } from './client';
 import type { IsoDate } from '../domain/dates';
-import { readExportPages } from '../domain/exportPages';
+import { ensurePageReadActive, readExportPages } from '../domain/exportPages';
 import type { AccountRow, BillOccurrenceRow, BillPlanRow, CardStatementPayment, ReviewedBillPaymentMatch } from '../types/database';
 import type { CardStatementPlan } from '../domain/cardStatements';
 import { CASH_HISTORY_DAYS, isPaycheckCategory, type CashActivity } from '../domain/cashForecast';
@@ -286,6 +286,69 @@ export async function fetchReviewedBillPaymentCandidates(client: MinteaClient, s
     seen.add(row.payment_id);
   }
   return rows;
+}
+
+type BillPaymentChoice = ReviewedBillPaymentMatch & { distinction?: string; indistinguishable?: boolean };
+
+function paymentChoiceText(text: string) {
+  return text.trim().replace(/\s+/g, ' ');
+}
+
+export async function fetchBillPaymentChoices(client: MinteaClient, scope: PlanScope, plan: BillPlanRow,
+  nominalDate: string, signal?: RequestSignal,
+): Promise<BillPaymentChoice[]> {
+  ensurePageReadActive(signal);
+  if (!plan.account_id || plan.household_id !== scope.householdId || plan.user_id !== scope.userId) return [];
+  const candidates = await fetchReviewedBillPaymentCandidates(client, scope, plan.id, nominalDate, signal);
+  ensurePageReadActive(signal);
+  const groups = new Map<string, ReviewedBillPaymentMatch[]>();
+  for (const candidate of candidates) {
+    const key = JSON.stringify([
+      paymentChoiceText(candidate.payment_description).toLowerCase(), candidate.amount_cents, candidate.payment_date,
+    ]);
+    const group = groups.get(key);
+    if (group) group.push(candidate);
+    else groups.set(key, [candidate]);
+  }
+  const duplicateGroups = [...groups.values()].filter((group) => group.length > 1);
+  if (!duplicateGroups.length) return candidates;
+  const duplicates = duplicateGroups.flat();
+
+  // The empty account embedding filters the current audience without returning account data.
+  const request = client.from('transactions')
+    .select('id,updated_at,notes,original_description,funding:accounts!transactions_account_id_fkey!inner()')
+    .in('id', duplicates.map(({ payment_id }) => payment_id))
+    .eq('household_id', scope.householdId).eq('account_id', plan.account_id)
+    .eq('funding.household_id', scope.householdId).eq('funding.owner_user_id', scope.userId)
+    .eq('funding.visibility', 'private').eq('funding.is_hidden', false)
+    .is('funding.deleted_at', null).is('funding.merged_into_account_id', null)
+    .is('deleted_at', null).eq('is_hidden', false).eq('is_pending', false)
+    .is('parent_id', null).is('transfer_pair_id', null).lt('amount_cents', 0);
+  const response = await (signal ? request.abortSignal(signal) : request);
+  ensurePageReadActive(signal);
+  const failure = 'Could not verify these payment choices. Refresh Bills and try again.';
+  if (response.error || !Array.isArray(response.data)) throw new Error(failure);
+  const details = new Map(response.data.map((row) => [row.id, row]));
+  if (response.data.length !== duplicates.length ||
+      duplicates.some((candidate) => details.get(candidate.payment_id)?.updated_at !== candidate.payment_revision)) {
+    throw new Error(failure);
+  }
+
+  const choices = new Map<string, BillPaymentChoice>();
+  for (const group of duplicateGroups) {
+    const labels = group.map(({ payment_id, payment_description }) => {
+      const { notes, original_description } = details.get(payment_id)!;
+      const description = paymentChoiceText(payment_description).toLowerCase();
+      return [notes, original_description].filter((value): value is string => typeof value === 'string')
+        .map(paymentChoiceText).filter((label) => label && label.toLowerCase() !== description);
+    });
+    for (const [index, candidate] of group.entries()) {
+      const distinction = labels[index]!.find((label) => labels.every((other, otherIndex) =>
+        otherIndex === index || other.every((value) => label.toLowerCase() !== value.toLowerCase())));
+      choices.set(candidate.payment_id, distinction ? { ...candidate, distinction } : { ...candidate, indistinguishable: true });
+    }
+  }
+  return candidates.map((candidate) => choices.get(candidate.payment_id) ?? candidate);
 }
 
 export async function saveReviewedBillPaymentMatch(client: MinteaClient, scope: PlanScope,
