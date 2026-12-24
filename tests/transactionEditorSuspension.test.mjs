@@ -56,7 +56,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     transaction: { id: 'transaction', account_id: 'checking', description: 'Original', date: '2026-12-21',
       currency: 'USD', amount_cents: -1200, notes: null, category_id: null, merchant_id: null, is_hidden: false,
       parent_id: null, is_pending: false, updated_at: 'reviewed-revision', ...record },
-    context: { tag_ids: [], rule_enabled: false, ...context },
+    context: { audience_stamp: 'a'.repeat(64), tag_ids: [], rule_enabled: false, ...context },
   };
   const useState = (initialValue) => {
     const index = hook++;
@@ -467,7 +467,7 @@ test('a manual correction returns the confirmed edit and its inverse to Activity
   assert.equal(receipt.entry.currency, 'CAD');
   assert.equal(receipt.entry.amount_cents, -1324);
   assert.equal(receipt.result, 'updated');
-  assert.deepEqual(receipt.undo, { updatedAt: 'edited-1', context: { tag_ids: [], rule_enabled: false },
+  assert.deepEqual(receipt.undo, { updatedAt: 'edited-1', context: { audience_stamp: 'a'.repeat(64), tag_ids: [], rule_enabled: false },
     patch: { amount_cents: -1200, amount_overridden: false } });
   screen.render()('Button', 'Undo last save').onPress();
   await screen.finishSave();
@@ -742,6 +742,52 @@ async function reviewLatestDraft(screen, label = 'Review latest changes') {
   await new Promise((resolve) => setImmediate(resolve));
   return screen.render();
 }
+
+test('a private draft cannot carry text or staged tags into a changed account audience', async () => {
+  const screen = transactionScreen();
+  screen.render();
+  screen.render()('Field', 'Memo').onChangeText('Private memo');
+  screen.render()('Field', 'Description').onChangeText('Private draft');
+  screen.render()('EditorChoice', 'Tags').onPress();
+  const stagedId = screen.render()('TagPicker').onStageTag('Gift');
+  screen.render()('TagPicker').onChange([stagedId]);
+  screen.render()('TagPicker').onClose();
+  screen.receiveContext({ audience_stamp: 'b'.repeat(64) });
+  const old = screen.render();
+  assert.equal(old('TransactionFormHeader').disabled, true);
+  old('TransactionFormHeader').onSave();
+  assert.equal(screen.saves.length, 0);
+  const first = await reviewLatestDraft(screen);
+  assert.ok(first('Text', ({ children }) => String(children).includes('Account access changed')));
+  assert.equal(first('Button', 'Use latest and keep edits'), undefined);
+  first('Button', 'Keep draft as is').onPress();
+  assert.equal(screen.render()('Field', 'Memo').value, 'Private memo');
+  const second = await reviewLatestDraft(screen);
+  second('Button', 'Use latest saved values').onPress();
+  const current = screen.render();
+  assert.equal(current('Field', 'Description').value, 'Original');
+  assert.equal(current('Field', 'Memo').value, '');
+  assert.deepEqual(current('TagPicker').selected, []);
+  assert.equal(screen.saves.length, 0);
+});
+
+test('a snapshot without reviewed access cannot save or reverse until it is refreshed', async () => {
+  const screen = transactionScreen({ context: { audience_stamp: undefined } });
+  screen.render();
+  const first = screen.render();
+  first('Field', 'Memo').onChangeText('Pending');
+  const blocked = screen.render();
+  assert.equal(blocked('TransactionFormHeader').disabled, true);
+  blocked('TransactionFormHeader').onSave();
+  assert.equal(screen.saves.length, 0);
+  screen.receiveContext({ audience_stamp: 'a'.repeat(64) });
+  const review = await reviewLatestDraft(screen);
+  review('Button', 'Use latest saved values').onPress();
+  screen.render()('Field', 'Memo').onChangeText('Reviewed');
+  screen.render()('TransactionFormHeader').onSave();
+  assert.equal(screen.saves.length, 1);
+  assert.deepEqual(screen.saves[0].patch, { notes: 'Reviewed' });
+});
 
 test('a stopped review leaves the draft intact and the old reply cannot dismiss a second review', async () => {
   for (const exit of ['stop', 'close', 'browser']) {

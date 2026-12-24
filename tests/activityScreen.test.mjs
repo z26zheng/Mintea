@@ -12,6 +12,7 @@ import * as bulkPicker from '../apps/mintea/lib/bulkPicker.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
+import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 
 const coreRoot = new URL('../packages/core/src/', import.meta.url);
@@ -90,7 +91,13 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     const response = Promise.resolve({ data: rpcResult, error: rpcError ?? null });
     return Object.assign(response, {
       single: () => response,
-      abortSignal: (signal) => ({ single: () => editorRead(signal) }),
+      abortSignal: (signal) => {
+        if (name === 'save_reviewed_transaction_edit') {
+          assert.equal(signal.aborted, false);
+          return response;
+        }
+        return { single: () => editorRead(signal) };
+      },
     });
   } };
   const opened = [];
@@ -195,6 +202,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
       openDetails.push({ opener, fallback });
     } },
     '../../lib/recordedActivityOutcome': recordingOutcome,
+    '../../lib/requestDeadline': deadlines,
     '../../lib/editedActivityOutcome': editOutcome,
     '../../lib/breakpoints': { useBreakpoint: () => ({ isWide: wide, isCompact: !wide }) },
     '../../lib/useInlineFocus': { inlineEscape: (close) => ({ onKeyUp: ({ key }) => { if (key === 'Escape') close(); } }) },
@@ -1482,9 +1490,9 @@ function activityEditForUndo() {
   const screen = activityScreen();
   const purchase = { ...transaction, account_id: accountId, household_id: 'household', is_hidden: false };
   const saved = { ...purchase, updated_at: 'edited', notes: 'Updated note' };
-  const context = { tag_ids: ['new-tag'], rule_id: null, rule_updated_at: null, rule_enabled: false,
+  const context = { audience_stamp: 'a'.repeat(64), tag_ids: ['new-tag'], rule_id: null, rule_updated_at: null, rule_enabled: false,
     counterpart_updated_at: null, manually_recorded_pair: false };
-  const patch = { notes: null, tag_ids: ['old-tag'] };
+  const patch = { notes: null };
   screen.page.data.pages[0].transactions = [purchase];
   screen.render();
   screen.list().props.renderItem({ item: purchase }).props.children.props.onPress({ currentTarget: {} });
@@ -1517,13 +1525,14 @@ test('Activity can undo the latest single edit after closing the transaction', a
   const { screen, saved, context, patch } = activityEditForUndo();
   const originalFilters = screen.filters();
   screen.setEditorRead(async () => ({ data: { transaction: saved, context }, error: null }));
-  screen.setRpcResult({ transaction: { ...saved, notes: null, updated_at: 'reverted' }, context: { ...context, tag_ids: patch.tag_ids } });
+  screen.setRpcResult({ transaction: { ...saved, notes: null, updated_at: 'reverted' }, context });
   const undo = screen.action('Undo edit').props.onPress;
   undo();
   await finishActivityEditUndo(screen);
   assert.deepEqual(screen.rpcCalls, [
-    { name: 'read_transaction_edit_snapshot', args: { p_transaction_id: saved.id } },
-    { name: 'save_transaction_edit', args: { p_transaction_id: saved.id, p_expected_updated_at: saved.updated_at,
+    { name: 'read_reviewed_transaction_edit_snapshot', args: { p_transaction_id: saved.id } },
+    { name: 'save_reviewed_transaction_edit', args: { p_transaction_id: saved.id, p_expected_updated_at: saved.updated_at,
+      p_expected_audience_stamp: context.audience_stamp, p_is_undo: true,
       p_expected_tag_ids: context.tag_ids, p_patch: patch, p_expected_counterpart_updated_at: undefined, p_allow_unlink: false } },
   ]);
   screen.render();
@@ -1535,7 +1544,7 @@ test('Activity can undo the latest single edit after closing the transaction', a
 });
 
 test('Activity Undo leaves newer values and sessions alone', async () => {
-  for (const change of ['revision', 'tags', 'authorization', 'access', 'dismissal']) {
+  for (const change of ['revision', 'tags', 'audience', 'authorization', 'access', 'dismissal']) {
     const { screen, saved, context } = activityEditForUndo();
     const undo = screen.action('Undo edit').props.onPress;
     if (change === 'dismissal') {
@@ -1545,7 +1554,8 @@ test('Activity Undo leaves newer values and sessions alone', async () => {
       continue;
     }
     const entry = change === 'revision' ? { ...saved, updated_at: 'newer' } : saved;
-    const currentContext = change === 'tags' ? { ...context, tag_ids: ['different-tag'] } : context;
+    const currentContext = change === 'tags' ? { ...context, tag_ids: ['different-tag'] }
+      : change === 'audience' ? { ...context, audience_stamp: 'b'.repeat(64) } : context;
     screen.setEditorRead(async () => {
       if (change === 'authorization') screen.revokeSession();
       if (change === 'access') screen.setAccess({ revision: 1 });
@@ -1553,9 +1563,9 @@ test('Activity Undo leaves newer values and sessions alone', async () => {
     });
     undo();
     await finishActivityEditUndo(screen);
-    assert.deepEqual(screen.rpcCalls.map(({ name }) => name), ['read_transaction_edit_snapshot'], change);
+    assert.deepEqual(screen.rpcCalls.map(({ name }) => name), ['read_reviewed_transaction_edit_snapshot'], change);
     screen.render();
-    if (change === 'revision' || change === 'tags') {
+    if (change === 'revision' || change === 'tags' || change === 'audience') {
       assert.equal(screen.action('Undo edit'), undefined);
       assert.ok(screen.find(({ props }) => props.role === 'status' && /^Undo is unavailable/.test(props.children)));
     }

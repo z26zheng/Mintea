@@ -69,6 +69,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { withRequestDeadline } from '../../lib/requestDeadline';
 import { activityAccountCatalog } from '../../lib/accountDisambiguation';
 import { categoryImpactContext } from '../../lib/categoryImpact';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
@@ -998,13 +999,15 @@ function Transactions() {
       const { receipt } = request;
       const { id, accountId, householdId, undo } = receipt;
       if (!undo || !editUndoCanRun(request)) throw new EditUndoError('retry');
-      if (access?.managed) await access.monitor.verifyAfterReturn();
-      if (!editUndoCanRun(request)) throw new EditUndoError('retry');
       const read = new AbortController();
       editUndoRead.current = read;
       let snapshot;
       try {
-        snapshot = await fetchTransactionEditorSnapshot(client, id, read.signal);
+        snapshot = await withRequestDeadline(async (signal) => {
+          if (access?.managed) await access.monitor.verifyAfterReturn();
+          if (signal.aborted || !editUndoCanRun(request)) throw new EditUndoError('retry');
+          return fetchTransactionEditorSnapshot(client, id, signal);
+        }, 'Could not verify this transaction.', 15_000, read);
       } catch (error) {
         const code = (error as { code?: string } | null)?.code;
         throw new EditUndoError(code === 'PGRST116' || code === '42501' ? 'unavailable' : 'retry');
@@ -1016,7 +1019,11 @@ function Transactions() {
         throw new EditUndoError('unavailable');
       }
       try {
-        return await saveTransactionEdit(client, snapshot.transaction, snapshot.context, undo.patch);
+        // Send the exact scope reviewed on the previous save. A new read
+        // never grants permission to restore text to a changed audience.
+        return await withRequestDeadline((signal) =>
+          saveTransactionEdit(client, snapshot.transaction, undo.context, undo.patch, false, true, signal),
+          'Could not confirm Undo.');
       } catch (error) {
         const code = (error as { code?: string } | null)?.code;
         throw new EditUndoError(code && DEFINITIVE_EDIT_UNDO_FAILURES.has(code) ? 'unavailable' : 'unconfirmed');
@@ -1027,7 +1034,7 @@ function Transactions() {
         deliverEditedActivity(queryClient, request.token, request.receipt, result.transaction, 'undone');
         returnBulkFocus('edit', operationFocus.current);
       }
-      await queryClient.invalidateQueries();
+      void queryClient.invalidateQueries();
     },
     onError: async (error, request) => {
       const problem = error instanceof EditUndoError ? error.problem : 'retry';
@@ -1037,7 +1044,7 @@ function Transactions() {
         });
         returnBulkFocus('edit', operationFocus.current);
       }
-      if (problem !== 'retry') await queryClient.invalidateQueries();
+      if (problem !== 'retry') void queryClient.invalidateQueries();
     },
     onSettled: () => {
       editUndoRead.current = null;

@@ -207,7 +207,8 @@ function mergeDraft(form: EditorForm, latest: Baseline, newTags: TagRow[]) {
   const changed: string[] = [];
   const { amountValid, signedAmount } = reviewDraft(form, newTags);
 
-  const identityChanged = before.account_id !== saved.account_id || before.household_id !== saved.household_id ||
+  const audienceChanged = baseline.context.audience_stamp !== latest.context.audience_stamp;
+  const identityChanged = audienceChanged || before.account_id !== saved.account_id || before.household_id !== saved.household_id ||
     before.currency !== saved.currency || before.plaid_transaction_id !== saved.plaid_transaction_id;
   const structureChanged = before.parent_id !== saved.parent_id || before.has_splits !== saved.has_splits ||
     before.plaid_split_adjustment !== saved.plaid_split_adjustment || before.transfer_pair_id !== saved.transfer_pair_id ||
@@ -227,7 +228,8 @@ function mergeDraft(form: EditorForm, latest: Baseline, newTags: TagRow[]) {
   const financialContextChanged = structureChanged || transferStatusChanged || postingChanged || visibilityChanged ||
     movementChanged || categoryChanged;
 
-  if (identityChanged) changed.push('Account or source');
+  if (audienceChanged) changed.push('Who can see this transaction');
+  else if (identityChanged) changed.push('Account or source');
   if (structureChanged || transferStatusChanged) changed.push('Transfer or split details');
   if (postingChanged) changed.push('Posting status');
 
@@ -270,7 +272,7 @@ function mergeDraft(form: EditorForm, latest: Baseline, newTags: TagRow[]) {
   reviewField('Automation', ['automation', 'updateRule'], ruleChanged, true);
 
   const stagedTags = newTags.filter((tag) => draft.tags.includes(tag.id));
-  return { draft, changed, kept, replaced, stagedTags };
+  return { draft, changed, kept, replaced, stagedTags, audienceChanged };
 }
 
 function EditorChoice({ label, value, onPress, disabled, buttonRef, children }: {
@@ -518,7 +520,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       setUpdateBlocked('Reconnect before updating this transaction.');
       return false;
     }
-    if (transaction.isError || !sameTransactionEditorSnapshot(baseline, queryClient.getQueryData(editorKey))) {
+    if (!baseline.context.audience_stamp || transaction.isError || !sameTransactionEditorSnapshot(baseline, queryClient.getQueryData(editorKey))) {
       setUpdateBlocked('The transaction changed. Review the latest details before saving.');
       return false;
     }
@@ -605,7 +607,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     networkMode: 'always',
     retry: false,
     meta: { refreshOnError: true },
-    mutationFn: (input: SaveRequest) => saveTransactionEdit(client, input.baseline.transaction, input.baseline.context, input.patch, input.allowUnlink),
+    mutationFn: (input: SaveRequest) => withRequestDeadline(
+      (signal) => saveTransactionEdit(client, input.baseline.transaction, input.baseline.context, input.patch,
+        input.allowUnlink, input.reverse, signal), 'Could not confirm this save.'),
     onSuccess: async (result, request) => {
       if (!(await publishSnapshot(result, request)) || !editorAccessIsCurrent(request)) {
         await queryClient.invalidateQueries();
@@ -634,7 +638,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       const activityUndo = undoRequest ? { updatedAt: result.transaction.updated_at, context: result.context, patch: undoRequest.patch } : undefined;
       reportActivityEdit(result.transaction, request.reverse ? 'undone' : 'updated', undefined, activityUndo);
       scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
-      await queryClient.invalidateQueries();
+      // A slow background refresh must not keep the editor or Close disabled
+      // after a confirmed write. The reviewed snapshot is already in cache.
+      void queryClient.invalidateQueries();
     },
     onError: (error, request) => {
       const code = (error as { code?: string } | null)?.code ?? '';
@@ -1346,6 +1352,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
             {currentReview.merge.changed.length ? `Changed in the saved transaction · ${currentReview.merge.changed.join(', ')}` :
               'A newer version of this transaction is saved.'}
           </Text>
+          {currentReview.merge.audienceChanged ? <Text className="text-sm font-medium text-ink-900 dark:text-ink-100">
+            Account access changed. Check who can see this transaction before entering your edits again.
+          </Text> : null}
           {currentReview.merge.kept.length ? <Text className="text-sm text-ink-700 dark:text-ink-200">
             {`Keep your edits to ${currentReview.merge.kept.join(', ')}.`}
           </Text> : null}
@@ -1506,7 +1515,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     : selectedTags.length ? selectedTags.map((tag) => tag.name).join(', ') : 'Add tags';
   const merchantLabel = draft.merchantName || merchants.data?.find((merchant) => merchant.id === draft.merchantId)?.name
     || (draft.merchantId ? 'Saved merchant' : 'No merchant');
-  const stale = Boolean(rejectedSave.current && editorScopeIsCurrent(rejectedSave.current));
+  // A specialized bank restore can return a legacy context. Its refetch
+  // must verify the account audience before another edit or an Undo.
+  const stale = !form.baseline.context.audience_stamp ||
+    Boolean(rejectedSave.current && editorScopeIsCurrent(rejectedSave.current));
   const staleAction = (action.error as (Error & { code?: string }) | null)?.code === '40001';
 
   function submit(allowUnlink = false) {
