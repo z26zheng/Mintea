@@ -16,6 +16,12 @@ Session**. In the development build, the compact shortcut reads **Profile
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device.
 
+**What if I left Mintea open somewhere else?** Search for **Sign out
+other devices** from a device you trust. Review the account and confirm.
+The current sign-in stays active. To finish here as well, choose **Sign out
+here too**, then review and confirm this sign-out separately. Access on
+other devices may continue until their current access expires.
+
 Before expanding a service, verify the following tasks on a phone and a
 laptop. Use two unrelated fictional households and start one of them empty.
 Repeat the [first-session checks](PRODUCT_REVIEW.md#profile-and-first-balance-december-23),
