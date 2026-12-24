@@ -18,6 +18,10 @@ const savingsRpcs = [
   'public.acknowledge_savings_contribution(uuid,uuid,uuid)',
   'public.check_savings_contribution(uuid,uuid,text,bigint)',
 ];
+const importRpcs = [
+  'public.import_reviewed_csv_transactions_v3(uuid,text,jsonb,integer[],integer[],integer[],integer[])',
+  'public.import_reviewed_csv_transactions_v4(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb)',
+];
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
   const observed = [];
@@ -54,7 +58,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     '20261222146000@' + revision, '20261222150000@' + revision, '20261222151000@' + revision,
     '20261222152000@' + revision, '20261222153000@' + revision, '20261222154000@' + revision, '20261222155000@' + revision,
     '20261222160000@' + revision, '20261222161000@' + revision, '20261223013000@' + revision, '20261223022000@' + revision,
-    '20261223033000@' + revision, '20261224020000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    '20261223033000@' + revision, '20261224020000@' + revision, '20261224030000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -143,6 +147,7 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
+        csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
         savings_guard: fail === 'missing-savings-result' ? undefined : fail !== 'missing-savings-guard' }]);
     }
     if (capture) return stdout([{ populated, upgraded, compatible, protected: upgraded && hook }]);
@@ -232,6 +237,11 @@ test('failures and unclear remote state stop before the next deployment step', a
   for (const fail of ['missing-savings-guard', 'missing-savings-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the savings contribution migrations and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-csv-guard', 'missing-csv-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the CSV import migration and RPCs/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   const unclearedRevision = harness({ upgraded: true, fail: 'invalidate-revision' });
@@ -343,7 +353,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= '20261224020000' ? '20261224020000'
+        const expected = step >= '20261224030000' ? '20261224030000'
+          : step >= '20261224020000' ? '20261224020000'
           : step >= '20261223033000' ? '20261223033000'
           : step >= '20261223022000' ? '20261223022000'
           : step >= '20261223013000' ? '20261223013000'
@@ -439,7 +450,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     try { assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: release }]); }
     finally { await db.exec('reset role'); }
     const expectedSchema = {
-      contract: release, released: true, bill_guard: true, deletion_guard: true, capture_guard: true, savings_guard: true,
+      contract: release, released: true, bill_guard: true, deletion_guard: true, capture_guard: true, savings_guard: true, csv_guard: true,
     };
     assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
     const checks = [
@@ -465,6 +476,25 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       try {
         await db.exec(drift);
         assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261224040000'",
+      ...importRpcs.flatMap((rpc) => [
+        `drop function ${rpc}`,
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to service_role`,
+        `alter function ${rpc} security definer`,
+      ]),
+      'create function public.import_reviewed_csv_transactions_v3(uuid,text,jsonb) returns boolean language sql as $$ select true $$',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, csv_guard: false }], drift);
       } finally {
         await db.exec('rollback');
       }

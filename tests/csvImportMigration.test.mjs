@@ -94,6 +94,12 @@ async function applyV2(db, data, { approved = null, possible = null, overrides =
   [account, 'CAD', JSON.stringify(data), approved, possible, overrides, pending])).rows[0];
 }
 
+async function applyV3(db, data, { approved = null, possible = null, overrides = null, pending = null } = {}) {
+  return (await db.query(`select * from public.import_reviewed_csv_transactions_v3(
+    $1, $2, $3::jsonb, $4::integer[], $5::integer[], $6::integer[], $7::integer[])`,
+  [account, 'CAD', JSON.stringify(data), approved, possible, overrides, pending])).rows[0];
+}
+
 const reviewedDestination = { name: 'CAD account', owner_user_id: owner, household_id: household, visibility: 'family', type: 'other' };
 const reviewedLines = { approved: [3, 5, 7], possible: [5, 6], pending: [4], overrides: [5] };
 const categoryGroup = id(600);
@@ -368,6 +374,104 @@ test('a possible match changing to an exact match invalidates the review before 
     inserted_count: 0, preview_changed: true,
   });
   assert.equal((await db.query("select count(*)::int as count from public.transactions where description = 'Different manual charge'")).rows[0].count, 0);
+}));
+
+test('a posted bank authorization is reviewed even when the posting is outside the file', () => withDb(async (db) => {
+  const posting = '2026-12-23';
+  await db.query(`insert into transactions
+    (household_id, account_id, date, authorized_date, currency, amount_cents, description, original_description, plaid_transaction_id)
+    values ($1, $2, $3, $4, 'CAD', -475, 'Bank display', '  Coffee   Shop  ', 'posted-coffee'),
+      ($1, $2, $3, $4, 'CAD', -825, 'Manual entry', 'Other shop', null)`,
+  [household, account, posting, date]);
+  await asOwner(db);
+  const purchase = { ...statementRow(2, -475, 'Statement display'), original_description: 'coffee shop' };
+  const data = [purchase, statementRow(3, -825, 'Other shop')];
+  const preview = await applyV3(db, data);
+  assert.deepEqual(preview, {
+    new_lines: [3], exact_match_lines: [], possible_match_lines: [2],
+    pending_match_lines: [], pending_match_deadlines: {}, inserted_count: 0, preview_changed: false,
+  });
+  assert.deepEqual((await applyV3(db, [{ ...purchase, date: posting }])).exact_match_lines, [2]);
+
+  // An old approval and an unreviewed override must both leave the ledger alone.
+  for (const overrides of [[], [2]]) {
+    const rejected = await applyV3(db, data, { approved: [2, 3], possible: [], overrides, pending: [] });
+    assert.deepEqual(rejected, { ...preview, preview_changed: true });
+  }
+  assert.deepEqual(await applyV3(db, data, { approved: [3], possible: [2], overrides: [], pending: [] }),
+    { ...preview, inserted_count: 1 });
+  assert.equal((await db.query("select count(*)::int as count from transactions where amount_cents = -475")).rows[0].count, 1);
+
+  // A reviewed distinct purchase can still be imported. The same approval then
+  // finds the inserted transaction as an exact match instead of writing again.
+  const approval = { approved: [2], possible: [2], overrides: [2], pending: [] };
+  assert.equal((await applyV3(db, [purchase], approval)).inserted_count, 1);
+  const retry = await applyV3(db, [purchase], approval);
+  assert.deepEqual(retry.exact_match_lines, [2]);
+  assert.equal(retry.inserted_count, 0);
+  assert.equal(retry.preview_changed, true);
+}));
+
+test('one posted transaction supplies one exact, authorization or same-day possible match per file', () => withDb(async (db) => {
+  const posting = '2026-12-23';
+  await db.query(`insert into transactions
+    (household_id, account_id, date, authorized_date, currency, amount_cents, description, plaid_transaction_id)
+    values ($1, $2, $3, $4, 'CAD', -475, 'Coffee shop', 'posted-coffee'),
+      ($1, $2, $3, $4, 'CAD', -575, 'Bakery', 'posted-bakery'),
+      ($1, $2, $3, null, 'CAD', -575, 'Bakery', null)`,
+  [household, account, posting, date]);
+  await asOwner(db);
+  const beforePosting = statementRow(2, -475, 'Coffee shop');
+  const weak = { ...statementRow(4, -475, 'A different shop'), date: posting };
+  const manualWeak = statementRow(5, -700, 'Different manual charge');
+  const preview = await applyV3(db, [beforePosting, { ...beforePosting, line: 3 }, weak, manualWeak]);
+  assert.deepEqual(preview.possible_match_lines, [2, 5]);
+  assert.deepEqual(preview.new_lines, [3, 4]);
+
+  const exact = { ...beforePosting, line: 6, date: posting };
+  const exactPreview = await applyV3(db, [beforePosting, weak, exact]);
+  assert.deepEqual(exactPreview.exact_match_lines, [6]);
+  assert.deepEqual(exactPreview.possible_match_lines, []);
+  assert.deepEqual(exactPreview.new_lines, [2, 4]);
+
+  const bakery = statementRow(7, -575, 'Bakery');
+  const interchangeable = await applyV3(db, [bakery, { ...bakery, line: 8, date: posting }]);
+  assert.deepEqual(interchangeable.exact_match_lines, [8]);
+  assert.deepEqual(interchangeable.possible_match_lines, [7]);
+  assert.deepEqual(interchangeable.new_lines, []);
+}));
+
+test('competing ordinary and categorized approvals share one posted-authorization review', () => withDb(async (db) => {
+  const category = await setupCsvCategories(db);
+  await db.query(`insert into transactions
+    (household_id, account_id, date, authorized_date, currency, amount_cents, description, plaid_transaction_id)
+    values ($1, $2, '2026-12-23', $3, 'CAD', -475, 'Coffee shop', 'posted-coffee')`,
+  [household, account, date]);
+  await asOwner(db);
+  const data = [statementRow(2, -475, 'Coffee shop'), statementRow(3, -525, 'A separate purchase')];
+  const lines = { approved: [2, 3], possible: [2], overrides: [2], pending: [] };
+  const assignments = [{ line: 2, ...category }];
+  const stale = await applyV4(db, assignments, { data, lines: { ...lines, possible: [], overrides: [] } });
+  assert.equal(stale.preview_changed, true);
+  assert.equal(stale.inserted_count, 0);
+
+  // Submit the same approval twice before either caller sees a response.
+  const [categorized, ordinary] = await Promise.all([
+    applyV4(db, assignments, { data, lines }),
+    applyV3(db, data, lines),
+  ]);
+  assert.equal(categorized.inserted_count, 2);
+  assert.equal(ordinary.inserted_count, 0);
+  assert.equal(ordinary.preview_changed, true);
+  assert.deepEqual(ordinary.exact_match_lines, [2, 3]);
+  const imported = await db.query(`select description, category_id from transactions
+    where account_id = $1 and date = $2 and description in ('Coffee shop', 'A separate purchase') order by description`, [account, date]);
+  assert.deepEqual(imported.rows, [
+    { description: 'A separate purchase', category_id: null },
+    { description: 'Coffee shop', category_id: categoryId },
+  ]);
+  assert.deepEqual((await db.query("select category_id from transactions where plaid_transaction_id = 'posted-coffee'")).rows,
+    [{ category_id: null }]);
 }));
 
 test('pending candidates are scoped to account, currency and active bank roots, and all strongest ties are deferred', () => withDb(async (db) => {

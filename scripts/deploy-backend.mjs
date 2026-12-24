@@ -184,7 +184,27 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    ) as savings_guard
+    ) as savings_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224040000'
+    ) and not exists (
+      select 1
+      from (values
+        ('public.import_reviewed_csv_transactions_v3(uuid,text,jsonb,integer[],integer[],integer[],integer[])', '{}'::text[]),
+        ('public.import_reviewed_csv_transactions_v4(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb)', array['p_category_review'])
+      ) as csv(signature, extra_arguments)
+      left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(csv.signature)
+      where rpc.oid is null or rpc.prokind <> 'f' or rpc.prosecdef
+        or rpc.proargnames[1:rpc.pronargs] is distinct from (array['p_account_id', 'p_currency', 'p_rows', 'p_approved_lines',
+          'p_reviewed_possible_lines', 'p_override_lines', 'p_reviewed_pending_lines'] || csv.extra_arguments)
+        or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        or has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        or exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    ) as csv_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -217,6 +237,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].savings_guard !== true) {
     throw new Error('Could not verify the savings contribution migrations and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].csv_guard !== true) {
+    throw new Error('Could not verify the CSV import migration and RPCs. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
