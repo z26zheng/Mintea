@@ -18,6 +18,8 @@ function form({ platform = 'web', mode, signIn } = {}) {
   const events = new Map();
   const destinations = [];
   const focused = [];
+  const frames = new Map();
+  let nextFrame = 0;
   const auth = { clearLinkError() {}, signIn };
   const router = { push: (path) => destinations.push(path) };
   const modules = {
@@ -35,7 +37,8 @@ function form({ platform = 'web', mode, signIn } = {}) {
       useLayoutEffect: (effect) => { layoutEffects.push(effect); },
     },
     'react/jsx-runtime': { jsx, jsxs, Fragment },
-    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', View: 'View', Text: 'Text',
+    'react-native': { Platform: { OS: platform }, Keyboard: { dismiss: () => focused.push('dismissed') },
+      Pressable: 'Pressable', View: 'View', Text: 'Text',
       ScrollView: 'ScrollView', KeyboardAvoidingView: 'KeyboardAvoidingView' },
     'expo-router': { Redirect: 'Redirect', useLocalSearchParams: () => ({ mode }), useRouter: () => router,
       useFocusEffect: (effect) => { focusEffect = effect; } },
@@ -45,9 +48,9 @@ function form({ platform = 'web', mode, signIn } = {}) {
     '../../components/ui': { Field: 'Field', Button: 'Button', Screen: 'Screen', Title: 'Title' },
   };
   const exports = {};
-  new Function('require', 'exports', 'window', outputText)((name) => modules[name], exports, {
+  new Function('require', 'exports', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((name) => modules[name], exports, {
     addEventListener: (name, handler) => events.set(name, handler), removeEventListener: (name) => events.delete(name),
-  });
+  }, (callback) => { frames.set(++nextFrame, callback); return nextFrame; }, (id) => frames.delete(id));
 
   function elements() {
     index = 0;
@@ -69,8 +72,34 @@ function form({ platform = 'web', mode, signIn } = {}) {
   const control = (label) => elements().find(({ props }) => props.label === label)?.props;
   const press = (label) => elements().find(({ type, props }) => type === 'Pressable' &&
     (props.children.props.children === label || props.children.props.children.at(-1)?.props?.children === label)).props.onPress();
-  return { control, press, events, destinations, focused, enter: () => focusEffect(), elements };
+  return { control, press, events, destinations, focused, enter: () => focusEffect(), elements,
+    frame() { for (const handler of frames.values()) handler(); frames.clear(); } };
 }
+
+test('Android restores the secure keyboard after editing resumes, unless the reader leaves', async () => {
+  for (const leave of [false, true]) {
+    const delayed = Promise.withResolvers();
+    const screen = form({ platform: 'android', signIn: () => delayed.promise });
+    screen.elements();
+    const blur = screen.enter();
+    screen.control('Email').onChangeText('person@example.test');
+    screen.control('Password').onChangeText('fictional password');
+    const pending = screen.control('Sign in').onPress();
+    assert.equal(screen.control('Password').editable, false);
+    screen.control('Cancel sign-in').onPress();
+    const field = screen.control('Password');
+    assert.equal(field.editable, true);
+    assert.equal(field.value, '');
+    assert.equal(field.accessibilityLabel, 'Password');
+    assert.ok(field.secureTextEntry);
+    assert.deepEqual(screen.focused, ['dismissed']);
+    if (leave) blur();
+    screen.frame();
+    assert.deepEqual(screen.focused, leave ? ['dismissed'] : ['dismissed', 'Password']);
+    delayed.resolve();
+    await pending;
+  }
+});
 
 for (const platform of ['ios', 'web']) {
   test(`Forgot password and route blur clear the ${platform} password draft while retaining the email`, () => {

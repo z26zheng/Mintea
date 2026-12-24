@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -84,8 +85,16 @@ export default function SignIn() {
 
   useLayoutEffect(() => {
     if (busy || !refocus.current) return;
-    refocus.current = false;
-    passwordInput.current?.focus();
+    const focusPassword = () => {
+      if (!refocus.current || current.current) return;
+      refocus.current = false;
+      passwordInput.current?.focus();
+    };
+    if (Platform.OS !== 'android') return focusPassword();
+    // Android must apply editable=true before accepting the focus command.
+    // An earlier command can leave the keyboard targeting the email field.
+    const frame = requestAnimationFrame(focusPassword);
+    return () => cancelAnimationFrame(frame);
   }, [busy]);
 
   if (session) {
@@ -129,6 +138,8 @@ export default function SignIn() {
     const submitted: Submission = mode === 'sign-in'
       ? { kind: mode, controller: new AbortController(), accepted: false }
       : { kind: mode };
+    refocus.current = false;
+    if (Platform.OS === 'android') Keyboard.dismiss();
     current.current = submitted;
     setBusy(submitted.kind);
 
@@ -170,6 +181,7 @@ export default function SignIn() {
 
   const switchMode = () => {
     if (current.current && (current.current.kind !== 'sign-in' || current.current.accepted)) return;
+    refocus.current = false;
     clearPassword();
     setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in');
     setError(null);
@@ -206,6 +218,7 @@ export default function SignIn() {
 
             <Field
               label="Email"
+              accessibilityLabel="Email address"
               value={email}
               onChangeText={setEmail}
               autoCapitalize="none"
@@ -222,6 +235,7 @@ export default function SignIn() {
               key={mode}
               ref={passwordInput}
               label="Password"
+              accessibilityLabel={mode === 'sign-in' ? 'Password' : 'Create password'}
               value={password}
               onChangeText={setPassword}
               secureTextEntry
@@ -230,7 +244,7 @@ export default function SignIn() {
                 mode === 'sign-in' ? 'current-password' : 'new-password'
               }
               textContentType={mode === 'sign-in' ? 'password' : 'newPassword'}
-              placeholder="••••••••"
+              placeholder={mode === 'sign-in' ? 'Enter your password' : 'Create a password'}
               onSubmitEditing={submit}
               returnKeyType="go"
               error={error ?? undefined}
