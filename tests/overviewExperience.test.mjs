@@ -543,9 +543,9 @@ test('Overview and Accounts include file import on first use and remember each o
       return label;
     }, Card: pass, Screen: pass },
     '../PlaidConnectOptions': { PlaidConnectionFeedback: () => 'Bank sync status' },
-    './FirstBankAction': { FirstBankAction: ({ householdId, fitContent }) => {
+    './FirstBankAction': { FirstBankAction: ({ householdId, fitContent, setupActions }) => {
       compactBank = fitContent;
-      return `Bank option for ${householdId}`;
+      return createElement('div', null, setupActions, `Bank option for ${householdId}`);
     } },
     './WelcomeIllustration': { WelcomeIllustration: () => 'Balance illustration' },
   });
@@ -604,7 +604,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'self' } } }) },
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
-    '../PlaidLink': { LinkAccountButton: ({ label }) => label }, '../ui': ui,
+    '../PlaidLink': { LinkAccountButton: ({ label, beforeLink, description }) => createElement('div', null, beforeLink, label, description) }, '../ui': ui,
   });
   const { Welcome } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router }, 'react-native': {
@@ -621,13 +621,16 @@ test('first-account setup keeps manual and budget actions available while bank a
   };
   assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
   const failed = render({ data: [], isError: true });
-  assert.match(failed, /Add manual account.*Retry bank connections.*Open Budget/);
+  assert.match(failed, /Couldn’t check bank connections.*Add manual account.*Import CSV.*Retry bank connections.*Open Budget/);
+  assert.equal(failed.match(/Add manual account/g)?.length, 1);
+  assert.equal(failed.match(/Import CSV/g)?.length, 1);
   assert.doesNotMatch(failed, /Connect a bank with Plaid/);
   actions.get('Retry bank connections')();
   assert.equal(retries, 1);
   actions.get('Add manual account')();
+  actions.get('Import CSV')();
   actions.get('Open Budget')();
-  assert.deepEqual(routes, [{ pathname: '/account/new', params: { recordActivity: '1' } },
+  assert.deepEqual(routes, [{ pathname: '/account/new', params: { recordActivity: '1' } }, '/import',
     { pathname: '/(tabs)/budget', params: { fromOverview: '1' } }]);
   assert.match(render({ isPaused: true }), /Reconnect to check bank connections/);
   const connected = render({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true });
@@ -638,6 +641,111 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.doesNotMatch(render({ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }), /Connect a bank with Plaid/);
   assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Open Budget/);
   assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import CSV.*Credit center shortcut/);
+});
+
+test('new Plaid Link failures offer direct fallbacks and flag an uncertain connection before account creation', async () => {
+  for (const platform of ['web', 'ios']) {
+    const actions = new Map();
+    const modals = [];
+    const navigation = [];
+    const slots = [];
+    let slot = 0;
+    let phase = 'idle';
+    let persisted = false;
+    const heading = { focus() {} };
+    const manualHref = { pathname: '/account/new', params: { recordActivity: '1' } };
+    const connectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
+    const modules = {
+      react: {
+        useCallback: (callback) => callback, useEffect: empty, useRef: (current) => ({ current }),
+        useState(initial) {
+          const index = slot++;
+          if (!(index in slots)) slots[index] = initial;
+          return [slots[index], (value) => { slots[index] = value; }];
+        },
+        useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
+      },
+      'react-native': { Platform: { OS: platform }, View: pass, Text: ({ children, ref }) => {
+        if (ref) ref.current = heading;
+        return children;
+      } },
+      'expo-router': {
+        useRouter: () => ({ navigate: (href) => navigation.push(href) }),
+        useNavigation: empty,
+      },
+      '@tanstack/react-query': { useQueryClient: empty, useQuery: () => ({ data: { id: 'reader', household_id: 'home' } }) },
+      '@mintea/core': { profileQuery: empty, exchangePublicToken: async () => {
+        if (!persisted) throw new Error('Exchange response lost');
+        return { itemId: 'existing-bank' };
+      } },
+      './auth': { useAuth: () => ({ session: { user: { id: 'reader' } } }) },
+      './ui': { Button: ({ label, ...props }) => { actions.set(label, props); return createElement('button', null, label); } },
+      '../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor: {} }) },
+      '../lib/bankConnectionNavigation': { bankConnectionsHref: connectionsHref,
+        bankConnectionIntent: { clear: () => navigation.push('clear') } },
+      '../lib/deviceLock': { useDeviceLock: empty },
+      '../lib/deviceLockState': { deviceLockCoversSession: empty },
+      '../lib/routeModal': { useRouteModal: () => (...args) => modals.push(args) },
+      '../lib/nativePlaidLink': {
+        createNativePlaidLauncher: () => ({ getSnapshot: () => phase }),
+        PLAID_RESTART_REQUIRED: 'Restart Mintea to connect a bank.',
+      },
+      '../lib/webPlaidLink': { createWebPlaidLauncher: () => ({ getSnapshot: () => phase }) },
+      'react-native-plaid-link-sdk': {},
+    };
+    const connect = loadOverview('../../lib/usePlaidConnect.ts', modules);
+    const { LinkAccountButton } = loadOverview(platform === 'web' ? '../PlaidLink.web.tsx' : '../PlaidLink.tsx', {
+      ...modules, '../lib/auth': modules['./auth'], '../lib/usePlaidConnect': connect,
+      './PlaidLinkFailure': loadOverview('../PlaidLinkFailure.tsx', modules),
+    });
+    const alternatives = { manualHref, importCsv: true };
+    const beforeLink = createElement('div', null, 'Add manual account', 'Import CSV');
+    const render = (props) => {
+      slot = 0;
+      actions.clear();
+      return renderToStaticMarkup(createElement(LinkAccountButton, { alternatives, ...props }));
+    };
+    const hook = connect.usePlaidConnect();
+    assert.match(render({ beforeLink }), /Add manual account.*Import CSV.*Connect an account/);
+    hook.failToOpen();
+    const failed = render({ beforeLink });
+    assert.match(failed, /Plaid Link could not open.*You can continue without a bank connection.*Add manual account.*Import CSV/);
+    assert.doesNotMatch(failed, /Review bank connections/);
+    assert.equal(failed.match(/Add manual account/g)?.length, 1);
+    assert.equal(failed.match(/Import CSV/g)?.length, 1);
+    for (const [label, href] of [['Add manual account', manualHref], ['Import CSV', '/import']]) {
+      const opener = {};
+      actions.get(label).onPress({ currentTarget: opener });
+      const [destination, target, fallback] = modals.pop();
+      assert.deepEqual(destination, href);
+      assert.equal(target, opener);
+      assert.equal(fallback(), heading);
+    }
+    assert.doesNotMatch(render({ itemId: 'existing-bank' }), /Add manual account|Import CSV|Review bank connections/);
+
+    assert.equal(await hook.complete('test-public-token'), null);
+    assert.match(render({ beforeLink }), /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection.*Add manual account.*Import CSV/);
+    const accounts = render({ alternatives: undefined });
+    assert.match(accounts, /Review bank connections.*Check for a saved connection/);
+    assert.doesNotMatch(accounts, /Add manual account|Import CSV/);
+    actions.get('Review bank connections').onPress();
+    assert.deepEqual(navigation, ['clear', connectionsHref]);
+
+    persisted = true;
+    let authorizations = 0;
+    assert.equal(await hook.complete('test-public-token', {}, async () => {
+      if (authorizations++) throw new Error('Access changed');
+      return 'test-access-token';
+    }), null);
+    assert.match(render({ beforeLink }), /The bank connection was saved.*Review bank connections/);
+
+    if (platform === 'ios') {
+      hook.reset();
+      phase = 'restart';
+      assert.match(render({ beforeLink }), /Restart Mintea to connect a bank.*Add manual account.*Import CSV/);
+      assert.equal(actions.get('Connect an account').disabled, true);
+    }
+  }
 });
 
 test('empty Accounts shows private recovery ahead of creation only when removals are available', () => {
@@ -661,7 +769,7 @@ test('empty Accounts shows private recovery ahead of creation only when removals
     'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
     'expo-router': { useRouter: () => ({}) }, '../../lib/routeModal': { useRouteModal: empty },
     '../ui': ui, '../PlaidConnectOptions': { PlaidConnectionFeedback: empty }, './WelcomeIllustration': { WelcomeIllustration: empty },
-    './FirstBankAction': { FirstBankAction: () => 'Connect a bank' },
+    './FirstBankAction': { FirstBankAction: ({ setupActions }) => createElement('div', null, setupActions, 'Connect a bank') },
   });
   const { RecentManualAccountRecovery } = loadOverview('../RecentManualAccountRecovery.tsx', {
     react: {
@@ -854,7 +962,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../ui': ui,
   };
   const setup = loadOverview('Welcome.tsx', {
-    ...shared, '../PlaidConnectOptions': { PlaidConnectionFeedback: empty }, './FirstBankAction': { FirstBankAction: empty },
+    ...shared, '../PlaidConnectOptions': { PlaidConnectionFeedback: empty },
+    './FirstBankAction': { FirstBankAction: ({ setupActions }) => setupActions },
     './WelcomeIllustration': { WelcomeIllustration: empty },
   });
   const monthly = loadOverview('MonthlyCards.tsx', {

@@ -4,9 +4,12 @@ import { Platform, Pressable, Text, View } from 'react-native';
 import { normalizePlaidPhoneNumber } from '@mintea/core';
 
 import { LinkAccountButton } from './PlaidLink';
+import type { BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button, Field } from './ui';
 import { usePlaidConnectionFeedback } from '../lib/usePlaidConnect';
 import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnectionNavigation';
+
+const bankAlternatives: BankLinkAlternatives = { manualHref: '/account/new', importCsv: true };
 
 /**
  * New Link sessions normally let Plaid reuse the returning-user profile it
@@ -16,10 +19,14 @@ import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnection
 export function PlaidConnectOptions({
   primaryLabel = 'Connect an account',
   primaryVariant = 'primary',
+  hasManualActions = false,
 }: {
   primaryLabel?: string;
   primaryVariant?: 'primary' | 'secondary';
+  /** The Accounts card already shows manual entry and CSV next to this control. */
+  hasManualActions?: boolean;
 }) {
+  const alternatives = hasManualActions ? undefined : bankAlternatives;
   const [showDifferentAccount, setShowDifferentAccount] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState('');
   const differentAccountButton = useRef<View>(null);
@@ -44,7 +51,7 @@ export function PlaidConnectOptions({
 
   return (
     <View className="gap-3">
-      <LinkAccountButton label={primaryLabel} variant={primaryVariant} />
+      <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives} />
 
       {showDifferentAccount ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
@@ -76,6 +83,7 @@ export function PlaidConnectOptions({
             phoneNumber={normalizedPhoneNumber ?? undefined}
             disabled={!normalizedPhoneNumber}
             onLinked={closeDifferentAccount}
+            alternatives={alternatives}
           />
 
           <Pressable

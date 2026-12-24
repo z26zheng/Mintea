@@ -128,7 +128,7 @@ export function usePlaidConnect() {
   const queryClient = useQueryClient();
   const setupRevision = useRef(0);
   const [status, setStatus] = useState<ConnectStatus>('idle');
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ message: string; reviewConnections?: boolean } | null>(null);
   const [notice, setNotice] = useState<PlaidSyncNotice | null>(null);
 
   const readActiveToken = useCallback(async (checkHousehold: boolean) => {
@@ -151,23 +151,23 @@ export function usePlaidConnect() {
   const reset = useCallback(() => {
     setupRevision.current++;
     setStatus('idle');
-    setError(null);
+    setFailure(null);
     setNotice(null);
   }, []);
 
   const failToOpen = useCallback((message = 'Plaid Link could not open. Try again.') => {
     setupRevision.current++;
     setStatus('error');
-    setError(message);
+    setFailure({ message });
   }, []);
 
   const begin = useCallback(async (options: LinkTokenOptions = {}, authorize?: () => Promise<string>) => {
     const revision = ++setupRevision.current;
-    setError(null);
+    setFailure(null);
     setNotice(null);
     if (!scopeReady) {
       setStatus('error');
-      setError('Your household could not load. Try again in a moment.');
+      setFailure({ message: 'Your household could not load. Try again in a moment.' });
       return null;
     }
 
@@ -198,7 +198,7 @@ export function usePlaidConnect() {
       accessToken = authorize ? await authorize() : undefined;
     } catch (caught) {
       setStatus('error');
-      setError(caught instanceof Error ? caught.message : 'Could not verify this bank connection.');
+      setFailure({ message: caught instanceof Error ? caught.message : 'Could not verify this bank connection.' });
       return null;
     }
     let result: ExchangeResponse;
@@ -209,7 +209,7 @@ export function usePlaidConnect() {
     } else {
       if (!publicToken) {
         setStatus('error');
-        setError('Plaid did not finish connecting this bank. Try again.');
+        setFailure({ message: 'Plaid did not finish connecting this bank. Try again.' });
         return null;
       }
       setStatus('exchanging');
@@ -220,7 +220,7 @@ export function usePlaidConnect() {
         }, accessToken);
       } catch {
         setStatus('error');
-        setError('Could not finish connecting this bank. Check Settings for an existing connection before trying again.');
+        setFailure({ message: 'Could not confirm whether this bank connection was saved.', reviewConnections: true });
         return null;
       }
     }
@@ -231,7 +231,7 @@ export function usePlaidConnect() {
         accessToken = await authorize();
       } catch {
         setStatus('error');
-        setError('Check Settings for the saved bank connection and retry sync there.');
+        setFailure({ message: 'The bank connection was saved. Review Bank connections and retry sync there.', reviewConnections: true });
         return null;
       }
     }
@@ -256,5 +256,5 @@ export function usePlaidConnect() {
   const isBusy = status === 'creating-token' || status === 'awaiting-user' ||
     status === 'exchanging' || status === 'syncing';
 
-  return { error, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken };
+  return { error: failure?.message ?? null, reviewConnections: failure?.reviewConnections, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken };
 }

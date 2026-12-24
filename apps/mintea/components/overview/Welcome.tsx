@@ -78,13 +78,14 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
             </Text>
           </View>
           {recoveryAction}
-          <View className={illustrated ? 'flex-row flex-wrap gap-2' : 'gap-2'}>
-            <Button ref={manual} label="Add manual account" className={illustrated ? 'self-start' : undefined}
-              onPress={() => open({ pathname: '/account/new', params: { recordActivity: '1' } }, manual.current, () => fallback(manual))} />
-            <Button ref={csv} label="Import CSV" variant="secondary"
-              onPress={() => open('/import', csv.current, () => fallback(csv))} />
-          </View>
-          <FirstBankAction householdId={householdId} fitContent={illustrated} />
+          <FirstBankAction householdId={householdId} fitContent={illustrated} setupActions={
+            <View className={illustrated ? 'flex-row flex-wrap gap-2' : 'gap-2'}>
+              <Button ref={manual} label="Add manual account" className={illustrated ? 'self-start' : undefined}
+                onPress={() => open({ pathname: '/account/new', params: { recordActivity: '1' } }, manual.current, () => fallback(manual))} />
+              <Button ref={csv} label="Import CSV" variant="secondary"
+                onPress={() => open('/import', csv.current, () => fallback(csv))} />
+            </View>
+          } />
         </View>
         {illustrated ? <WelcomeIllustration /> : null}
       </Card>

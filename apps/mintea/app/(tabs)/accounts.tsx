@@ -130,7 +130,7 @@ function AddAccounts() {
         <Button ref={csv} variant="secondary" label="Import CSV" onPress={() => openModal('/import', csv.current, () => heading.current)} />
       </View>
       <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
-        <PlaidConnectOptions primaryLabel="Connect a bank" primaryVariant="secondary" />
+        <PlaidConnectOptions primaryLabel="Connect a bank" primaryVariant="secondary" hasManualActions />
         <Button ref={property} variant="ghost" label="Add real estate" onPress={() => openModal('/account/new-property', property.current, () => heading.current)} />
       </View>
     </Card>
