@@ -302,6 +302,7 @@ function Transactions() {
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
   const controls = useRef<ScrollView>(null);
+  const revealFilters = useRef(false);
   const { colors } = useTheme();
   const motionAllowed = useMotionAllowed();
   const { isWide } = useBreakpoint();
@@ -1334,6 +1335,7 @@ function Transactions() {
   const confirmationSurface = `mx-4 mb-2 gap-1 rounded-xl border border-mint-200 bg-mint-50 py-2 pl-3 dark:border-mint-900 dark:bg-mint-950/50 ${compactConfirmation
     ? 'pr-3' : 'flex-row items-center pr-1'}`;
   const confirmationMessage = `min-w-0 flex-row gap-2 ${compactConfirmation ? 'min-h-9 items-start pr-10' : 'basis-[220px] grow shrink items-center'}`;
+  const showSavedMark = !layout.stackSearchControls;
   const confirmationActions = `min-w-0 max-w-full flex-row flex-wrap items-center gap-1 ${compactConfirmation ? '' : 'shrink'}`;
   const confirmationClose = `h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS} ${CONTROL_FEEDBACK} ${compactConfirmation
     ? 'absolute right-0 top-0' : ''}`;
@@ -1483,7 +1485,7 @@ function Transactions() {
 
   const header = (
       <ScrollView ref={controls} testID="activity-controls" keyboardShouldPersistTaps="handled" nestedScrollEnabled
-        style={{ maxHeight: '75%', flexGrow: 0 }} alwaysBounceVertical={false}>
+        style={{ maxHeight: '78%', flexGrow: 0 }} alwaysBounceVertical={false}>
         <View className={`flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
           <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={`min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
             Transactions
@@ -1525,7 +1527,7 @@ function Transactions() {
         {recordedEntry && recordedAccount ? (
           <View className={confirmationSurface}>
             <View className={confirmationMessage}>
-              <SavedMark small />
+              {showSavedMark ? <SavedMark small /> : null}
               <View className="min-w-0 flex-1">
                 <Text role="status" accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-950 dark:text-mint-100">
                   {(recordedTransfer ? 'Transfer recorded' : 'Transaction recorded') + (recordedReceipt.outsideFilters ? excludedByFilters : '')}
@@ -1575,7 +1577,7 @@ function Transactions() {
         {editedEntry?.result ? (
           <View className={confirmationSurface}>
             <View className={confirmationMessage}>
-              <SavedMark small />
+              {showSavedMark ? <SavedMark small /> : null}
               <Text role="status" accessibilityLiveRegion="polite"
                 className="min-w-0 flex-1 text-sm font-medium text-mint-950 dark:text-mint-100">
                 {EDIT_CONFIRMATIONS[editedEntry.result] + (editedReceipt.outsideFilters ? excludedByFilters : '')}
@@ -1683,7 +1685,10 @@ function Transactions() {
                 testID="transaction-filters"
                 accessibilityState={{ expanded: showFilters }}
                 aria-expanded={showFilters}
-                onPress={() => setShowFilters((visible) => !visible)}
+                onPress={() => {
+                  revealFilters.current = !showFilters;
+                  setShowFilters((visible) => !visible);
+                }}
                 {...keepSearchFocus}
                 className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border ${toolbarControlWidth} ${FOCUS} ${CONTROL_FEEDBACK} ${showFilters || narrowed
                   ? 'border-mint-300 bg-mint-100 dark:border-mint-800 dark:bg-mint-950'
@@ -1747,6 +1752,12 @@ function Transactions() {
         ) : null}
         {showFilters ? (
           <ScrollView keyboardShouldPersistTaps="handled" className="mx-4 mb-1 grow-0 rounded-xl border border-ink-200/80 bg-white dark:border-ink-800 dark:bg-ink-900"
+            onLayout={({ nativeEvent }) => {
+              if (!revealFilters.current) return;
+              revealFilters.current = false;
+              // Keep the toggle above the newly opened filter choices.
+              controls.current?.scrollTo({ y: Math.max(0, nativeEvent.layout.y - 56), animated: motionAllowed });
+            }}
             style={{ maxHeight: Math.max(64, Math.min(126, height * 0.22)) }}
             contentContainerClassName="flex-row flex-wrap items-center gap-1.5 p-2" nestedScrollEnabled>
             {narrowed ? <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} {...keepSearchFocus} /> : null}

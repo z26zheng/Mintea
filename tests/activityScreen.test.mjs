@@ -1083,7 +1083,7 @@ test('compact Activity gives the save message a full row and keeps both actions 
       const target = screen.action('Dismiss confirmation');
       const surface = screen.find(({ type, props }) => type === 'View' && props.children?.includes?.(target));
       const [message, actions] = surface.props.children;
-      assert.equal(message.props.children[0].type, 'SavedMark');
+      assert.equal(Boolean(message.props.children[0]), width / fontScale >= 480);
       assert.equal(actions.props.children[0], screen.action('View transaction'));
       assert.equal(actions.props.children[0].props.primary, true);
       assert.ok([...elements(actions)].includes(screen.action('Review balance for Checking')));
@@ -1102,7 +1102,7 @@ test('a new save reveals its confirmation without moving the transaction list or
   screen.render();
   const panel = screen.find(({ props }) => props.testID === 'activity-controls');
   assert.equal(panel.type, 'ScrollView');
-  assert.equal(panel.props.style.maxHeight, '75%');
+  assert.equal(panel.props.style.maxHeight, '78%');
   assert.equal(panel.props.keyboardShouldPersistTaps, 'handled');
   assert.equal([...elements(panel)].includes(screen.list()), false);
   const scrolls = [];
@@ -1117,11 +1117,15 @@ test('a new save reveals its confirmation without moving the transaction list or
   assert.deepEqual(scrolls, [{ y: 0, animated: false }]);
   screen.action('Transaction filters').props.onPress();
   screen.render();
+  const filters = screen.find(({ type, props }) => type === 'ScrollView' && props.nestedScrollEnabled && props.onLayout);
+  filters.props.onLayout({ nativeEvent: { layout: { y: 491 } } });
+  filters.props.onLayout({ nativeEvent: { layout: { y: 531 } } });
+  assert.deepEqual(scrolls, [{ y: 0, animated: false }, { y: 435, animated: true }]);
   screen.setFocused(false);
   screen.render();
   screen.setFocused(true);
   screen.render();
-  assert.equal(scrolls.length, 1);
+  assert.equal(scrolls.length, 2);
 });
 
 test('the first purchase returns with Activity filters and its exact receipt after the new account rotates access', () => {
@@ -1370,7 +1374,13 @@ test('a corrected CAD purchase can be reopened after leaving the exact-amount se
   assert.match(dismiss.props.className, /h-11 w-11/);
   assert.equal(dismiss.props.children.props.name, 'close');
   assert.equal(dismiss.props.children.props.accessible, false);
+  assert.equal(screen.find(({ type }) => type === 'SavedMark'), undefined);
+  screen.measure(820);
+  screen.render();
   assert.ok(screen.find(({ type, props }) => type === 'SavedMark' && props.small));
+  assert.equal(excluded().props.accessibilityLiveRegion, 'polite');
+  screen.measure(390);
+  screen.render();
   assert.match(renderedText(screen.list().props.ListEmptyComponent), /No matching transactions/);
   assert.equal(screen.list().key, listKey);
   assert.deepEqual(screen.filters(), filters);
