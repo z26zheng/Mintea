@@ -1583,7 +1583,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       ? browserExitWarning(window, authSessionKey, localSessionId(initial.session)) : null;
     const endSession = async () => {
       if (nativeExitWarning) await nativeExitWarning.ready;
-      const related = [EMAIL_LINK_KEY, Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY];
+      // The email's Family continuation must end with its verifier. A later
+      // visit to the expired link can still read that continuation on failure.
+      const related = [EMAIL_LINK_KEY, INTENT_KEY, Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY];
       const onCommit = () => {
         shared?.clear();
         if (initial.session) boundary.retire(initial.session);

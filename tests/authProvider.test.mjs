@@ -2283,6 +2283,42 @@ test('Google and email confirmation each preserve their family invitation', asyn
   assert.deepEqual(confirmed.calls, [['confirm-fixture', 'https://example.test/auth/callback?flow=signup']]);
 });
 
+test('an old email return cannot carry its family invitation across a confirmed account switch', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const flow of ['signup', 'recovery']) {
+      const label = `${platform} ${flow}`;
+      const invite = 'a'.repeat(64);
+      const starting = authProvider('/sign-in', null, null, { platform });
+      starting.render();
+      await tick();
+      const email = 'invited@example.test';
+      if (flow === 'signup') await starting.render().resendConfirmation(email, invite);
+      else await starting.render().requestPasswordReset(email, invite);
+      const link = new URL(starting.calls.at(-1)[1]);
+      link.searchParams.set('code', 'older-email-return');
+      const first = knownSession('first');
+      starting.setPasswordSession(first);
+      await starting.render().signIn(first.user.email, 'Fictional password');
+      const current = starting.render();
+      await current.authTask.endSession('switch-account', current.signOut);
+      assert.equal(starting.render().authTask.signInStatus(), 'switch-account', label);
+
+      const returned = platform === 'web'
+        ? authProvider(link.pathname + link.search, null, knownSession('previous'), { stored: starting.items, tabStored: starting.tabItems })
+        : starting;
+      if (platform === 'web') returned.render();
+      else returned.link(link.href);
+      await tick();
+      const failed = returned.render();
+      assert.equal(failed.authReturn?.outcome, 'failed', label);
+      assert.equal(failed.authReturn?.invite, null, label);
+      assert.equal(failed.session, null, label);
+      assert.deepEqual(returned.storedCodeExchanges, [], label);
+      assert.equal(returned.items.has('mintea.auth-intent'), false, label);
+    }
+  }
+});
+
 test('the provider retires an old data client and can clear current credentials offline', async () => {
   const first = knownSession('first');
   const next = knownSession('next');
