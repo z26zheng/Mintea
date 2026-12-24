@@ -1251,7 +1251,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.equal(historyPicker.visible, false);
     reads.chart = originalChart;
   });
-  await context.test('ongoing balance updates require verified coverage and keep their own picker and focus', () => {
+  await context.test('ongoing balance updates require a verified account scope and keep their own picker and focus', () => {
     const originalChart = reads.chart;
     const date = reportingDate;
     const savings = { ...checking, id: 'savings' };
@@ -1303,6 +1303,31 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     routeFocus.at(-1).fallback().focus();
     assert.equal(focused.at(-1), 'Update balance');
 
+    // An unrelated account's missing or unverified history cannot disable an
+    // editor which independently checks the selected account and its balance.
+    actions.get('Update balance')();
+    render();
+    for (const chart of [
+      successful([{ ...carried, balanceCoverage: { netWorth: { ...coverage, coveredAccounts: 5 } } }]),
+      successful([{ ...point, balanceCoverage: { netWorth: { ...coverage, unverifiedAccounts: 1 } } }, carried]),
+      successful([{ ...point, netCents: Number.MAX_SAFE_INTEGER + 1 }, carried]),
+      successful([{ ...carried, netCents: null, balanceCoverage: {
+        netWorth: { ...coverage, coveredAccounts: 0, recordedAccounts: 0, lastRecordedDate: null, unverifiedAccounts: 6 },
+      } }]),
+    ]) {
+      reads.chart = chart;
+      render();
+      assert.ok(actions.has('Update balance'));
+      assert.equal(historyPicker.visible, true);
+      assert.deepEqual(historyPicker.accounts.map(({ id }) => id), ['cash', 'savings']);
+    }
+    historyPicker.onSelect(checking);
+    render();
+    historyPicker.onDismiss();
+    assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'cash', focus: 'balance' } });
+
+    reads.chart = verified;
+    render();
     actions.get('Update balance')();
     render();
     historyPicker.onSelect(savings);
@@ -1311,12 +1336,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     for (const chart of [
       { ...verified, isFetching: true }, { ...verified, isPaused: true },
       { ...verified, isSuccess: false, isError: true }, { ...verified, isPlaceholderData: true },
-      successful([]), successful([point]), successful([{ ...carried, netCents: null }]),
+      successful([]), successful([point]),
       successful([{ ...carried, balanceCoverage: null }]),
-      successful([{ ...carried, balanceCoverage: { netWorth: { ...coverage, coveredAccounts: 5 } } }]),
       successful([{ ...carried, balanceCoverage: { netWorth: { ...coverage, eligibleAccounts: 2, coveredAccounts: 2 } } }]),
-      successful([{ ...point, balanceCoverage: { netWorth: { ...coverage, unverifiedAccounts: 1 } } }, carried]),
-      successful([{ ...point, netCents: Number.MAX_SAFE_INTEGER + 1 }, carried]),
     ]) {
       reads.chart = chart;
       render();
@@ -1328,6 +1350,27 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     }
 
     reads.chart = verified;
+    render();
+    actions.get('Update balance')();
+    render();
+    historyPicker.onSelect(savings);
+    render();
+    const accountRefreshDismiss = historyPicker.onDismiss;
+    reads.accounts = { ...successful(accounts), isFetching: true };
+    render();
+    assert.ok(!actions.has('Update balance'));
+    assert.equal(historyPicker.visible, false);
+    accountRefreshDismiss();
+    assert.equal(routes.length, before);
+
+    reads.accounts = successful(accounts.map((row) => row.id === savings.id ? { ...row, is_hidden: true } : row));
+    render();
+    accountRefreshDismiss();
+    assert.equal(routes.length, before);
+    actions.get('Update balance')();
+    assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'cash', focus: 'balance' } });
+    reads.accounts = successful(accounts);
+
     hideDetails = true;
     render();
     assert.ok(!actions.has('Update balance'));
@@ -1784,7 +1827,9 @@ test('Overview shows one amount before and after the first balance date, with ra
   assert.match(afterOneDay, /Recorded December 21, 2026.*Add earlier balances.*<button>View accounts<\/button><button>Update balance<\/button>/);
   actions.get('Update balance')();
   assert.equal(updates, 1);
-  assert.doesNotMatch(recorded([partialObservation, partialCarried], { updateBalance }), /Update balance/);
+  const updateWithPartialHistory = recorded([partialObservation, partialCarried], { updateBalance });
+  assert.match(updateWithPartialHistory, /Current total.*\$4,321\.98.*History covers 1 of 2 accounts on December 21, 2026.*Update balance/);
+  assert.doesNotMatch(updateWithPartialHistory, /\$1,321\.98|data-chart/);
   assert.doesNotMatch(recorded([firstObservation, carried], { updateBalance, balancesStale: true }), /Update balance/);
   assert.doesNotMatch(afterOneDay, /December 22|data-chart|Account changes/);
 
@@ -1823,17 +1868,21 @@ test('Overview retains the unverified closing date for evidence without drawing 
     data, preset: '1M', currency: 'USD', currencies: ['USD'], openAccounts() {},
     summary: { netCents: 888, assetsCents: 888, liabilitiesCents: 5 },
     earlierBalances: { label: 'Add earlier balances to Willow Checking · Account 1', trigger: null, open() {} },
+    updateBalance: { label: 'Update balance', trigger: null, open() {} },
     balanceDetails: (scope) => { evidence.push(scope); return null; },
   }));
 
   const incomplete = render([first, last]);
   assert.match(incomplete, /No verified USD balance for December 20, 2026/);
   assert.match(incomplete, /Add earlier balances to Willow Checking · Account 1/);
+  assert.match(incomplete, /Update balance/);
   assert.match(charts[0].headlineLabel, /December 17, 2026/);
   assert.deepEqual(charts[0].series.map(({ date, valueCents }) => [date, valueCents]), [[first.date, 1250]]);
   assert.equal(evidence[0].last.date, last.date);
   assert.equal(evidence[0].last.valueCents, null);
-  assert.match(render([last]), /No verified USD balance for December 20, 2026/);
+  const unknown = render([last]);
+  assert.match(unknown, /No verified USD balance for December 20, 2026.*Update balance/);
+  assert.doesNotMatch(unknown, /\$0\.00/);
   assert.equal(charts.length, 1);
   assert.doesNotMatch(render([first, row(last.date, 1290, 1, 0)]), /Add earlier balances/);
 });

@@ -240,8 +240,7 @@ export function TrendPanel({
     : balanceAction === todayBalance && earlierBalances?.showAlongsideToday ? [balanceAction, earlierBalances] : [balanceAction];
   const highlightBalanceAction = compactBalance || Boolean(todayBalance && balanceAction === todayBalance);
   const ongoingAction = metric === 'netWorth' && !error && !balancesStale && !noBalanceScope &&
-    !startingHistory && !outOfRange && !unverifiedNotice && total !== null &&
-    latestCoverage && latestCoverage.eligibleAccounts > 0 && latestCoverage.coveredAccounts === latestCoverage.eligibleAccounts
+    !startingHistory && !todayBalance
     ? updateBalance : undefined;
   const inlineUpdate = ongoingAction && (!small || !accountTotals);
 

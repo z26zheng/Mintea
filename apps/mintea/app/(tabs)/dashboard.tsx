@@ -232,15 +232,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   // before confirming, and changed access or a failed read retires the picker.
   const chartReady = !chart.isFetching &&
     (preset !== 'ALL' || (earliest.isSuccess && !earliest.isFetching && !earliest.isPaused && !earliest.isPlaceholderData));
-  // The closing observation can be carried forward from an earlier day.
-  // Match its coverage to the current net worth scope before offering an edit.
-  const completeCoverage = coverage && coverage.eligibleAccounts > 0 &&
-    coverage.eligibleAccounts === currencyAccounts.filter(({ include_in_net_worth }) => include_in_net_worth).length &&
-    coverage.coveredAccounts === coverage.eligibleAccounts && coverage.lastRecordedDate && coverage.lastRecordedDate <= today &&
-    Number.isSafeInteger(verifiedClosingDay?.netCents) &&
-    chart.data?.every(({ balanceCoverage, netCents }) =>
-      !balanceCoverage?.netWorth?.unverifiedAccounts && (netCents === null || Number.isSafeInteger(netCents)));
-  const updateAccounts = chartReady && completeCoverage ? balanceAccounts : [];
+  // Match the verified chart's scope to the current account list. Updating
+  // one account only requires its own verified balance and denomination.
+  const matchingScope = coverage && coverage.eligibleAccounts > 0 &&
+    coverage.eligibleAccounts === currencyAccounts.filter(({ include_in_net_worth }) => include_in_net_worth).length;
+  const updateAccounts = chartReady && matchingScope && !todayAccounts.length ? balanceAccounts : [];
   const choosingToday = pickerPurpose === 'today';
   const updatingBalance = pickerPurpose === 'update';
   const pickerAccounts = choosingToday ? todayAccounts : updatingBalance ? updateAccounts : historyAccounts;
