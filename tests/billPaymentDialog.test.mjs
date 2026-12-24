@@ -92,7 +92,7 @@ function dialog({ remove = false, wait = 5_000 } = {}) {
       if (typeof n === 'string') return n;
       if (!n?.props) return '';
       elements.push(n);
-      return visit(n.props.children);
+      return `${visit(n.props.children)} ${visit(n.props.footer)}`.trim();
     }
     const text = visit(tree);
     const controls = elements.filter(({ type }) => type === 'Pressable' || type === 'Button').map(({ props }) => props);
@@ -115,9 +115,16 @@ test('the selection and confirmation name the exact account, debit, effective du
   assert.equal(ui.calls.query.gcTime, 0);
   assert.match(choices.text, /Broadband.*\$19\.95.*Due.*December 24, 2026.*Checking.*Forest network.*December 22, 2026/);
   assert.equal(choices.find('Confirm match'), undefined);
+  assert.deepEqual(choices.footer.props.children.filter(Boolean).map(({ props }) => props.label), ['Cancel']);
   ui.choose();
-  assert.match(ui.render().text, /No money moves/);
-  ui.render().press('Choose another payment');
+  const confirmation = ui.render();
+  assert.match(confirmation.text, /No money moves/);
+  assert.deepEqual(confirmation.footer.props.children.filter(Boolean).map(({ props }) => props.label), ['Confirm match', 'Cancel']);
+  assert.notEqual(choices.focusKey, confirmation.focusKey);
+  confirmation.press('Choose another payment');
+  const returning = ui.render();
+  assert.ok(returning.focusTarget);
+  assert.equal(returning.focusTarget, returning.find(/^Review Forest network/).ref);
   ui.choose();
   ui.render().press('Cancel');
   assert.equal(ui.calls.closes, 1);
@@ -144,6 +151,7 @@ test('removal requires confirmation and retains both the due date and the earlie
   const step = ui.render();
   assert.equal(ui.calls.query.enabled, false);
   assert.match(step.text, /December 24, 2026.*December 22, 2026/);
+  assert.deepEqual(step.footer.props.children.filter(Boolean).map(({ props }) => props.label), ['Remove match', 'Keep match']);
   step.press('Keep match');
   assert.equal(ui.calls.closes, 1);
   assert.equal(ui.calls.saves.length, 0);
@@ -212,6 +220,7 @@ test('a lost reply permits only a fresh read, including repeated unavailable che
     ui.operations.read = async () => { throw new Error('still offline'); };
     ui.render().press('Check payment');
     await setImmediate();
+    assert.match(ui.render().text, /Couldn’t check the current match/);
     ui.operations.read = async () => ({ plans: [plan], reviewedPaymentMatches: remove ? [] : [sample] });
     ui.render().press('Check payment');
     await setImmediate();
@@ -219,6 +228,53 @@ test('a lost reply permits only a fresh read, including repeated unavailable che
     assert.equal(ui.calls.saves.length, 1);
     assert.equal(ui.calls.done[0][1], remove ? null : sample.payment_id);
   }
+});
+
+test('a rejected stale write offers to check the same due date and keeps that context if the read fails', async () => {
+  const ui = dialog();
+  ui.choose();
+  ui.operations.save = async () => { throw { code: '40001' }; };
+  ui.render().press('Confirm match');
+  await setImmediate();
+  const rejected = ui.render();
+  assert.match(rejected.text, /changed before Mintea could save.*Check which payment is matched to this due date/);
+  assert.doesNotMatch(rejected.text, /Close this review and check the latest due date/);
+  ui.operations.read = async () => { throw new Error('offline'); };
+  rejected.press('Check payment');
+  await setImmediate();
+  assert.match(ui.render().text, /changed before Mintea could save.*Couldn’t check the current match/);
+  assert.equal(ui.calls.saves.length, 1);
+});
+
+test('a read after an uncertain write can be stopped or dismissed and ignores late results', async () => {
+  const ui = dialog();
+  ui.choose();
+  ui.operations.save = async () => { throw new Error('transport'); };
+  const confirmation = ui.render();
+  confirmation.press('Confirm match');
+  await setImmediate();
+  for (const dismiss of [false, true]) {
+    const hold = Promise.withResolvers();
+    ui.operations.read = () => hold.promise;
+    const recovery = ui.render();
+    recovery.press('Check payment');
+    const checking = ui.render();
+    assert.equal(checking.busy, false);
+    assert.notEqual(checking.focusKey, recovery.focusKey);
+    assert.equal(checking.find('Check payment'), undefined);
+    const signal = ui.calls.reads.at(-1).at(-1);
+    if (dismiss) checking.onClose();
+    else checking.press('Stop checking');
+    assert.equal(signal.aborted, true);
+    hold.resolve({ plans: [plan], reviewedPaymentMatches: [sample] });
+    await setImmediate();
+    assert.deepEqual(ui.calls.done, []);
+    assert.equal(ui.calls.closes, dismiss ? 1 : 0);
+  }
+  assert.match(ui.render().text, /Couldn’t confirm this change/);
+  assert.ok(ui.render().find('Check payment'));
+  confirmation.press('Confirm match');
+  assert.equal(ui.calls.saves.length, 1);
 });
 
 test('a hidden review aborts a pending write and ignores any late response for the prior user', async () => {
@@ -290,12 +346,15 @@ test('an unavailable history hides old private details and keeps a close action 
   ui.props.refreshing = true;
   ui.props.latest = undefined;
   const pending = ui.render();
+  assert.equal(pending.focusKey, 'reading');
+  assert.ok(pending.find('Close review'));
   assert.equal(pending.visible, true);
   assert.equal(pending.busy, false);
   assert.doesNotMatch(pending.text, /Forest|Checking|Broadband/);
   ui.props.unavailable = true;
   ui.props.refreshing = false;
   const failed = ui.render();
+  assert.notEqual(failed.focusKey, pending.focusKey);
   assert.equal(failed.visible, true);
   assert.doesNotMatch(failed.text, /Forest|Checking|Broadband/);
   failed.onClose();

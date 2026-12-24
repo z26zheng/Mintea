@@ -20,7 +20,9 @@ import { withQueryDeadline, withRequestDeadline } from '../lib/requestDeadline';
 import { BillDialog } from './BillEditor';
 import { Button, ErrorNotice, Loading } from './ui';
 
-type ReviewState = 'saving' | 'checking' | 'unknown' | 'changed';
+type UnresolvedStatus = 'unknown' | 'changed';
+type ReviewState = 'saving' | 'checking' | UnresolvedStatus;
+type ReviewRequest = { controller: AbortController; previousStatus: UnresolvedStatus | null };
 type Props = {
   scope: { userId: string; householdId: string };
   event: BillEvent;
@@ -64,16 +66,20 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
   const { client, session, mfaStatus, isCurrentSession } = useAuth();
   const queryClient = useQueryClient();
   const [selected, select] = useState<Payment>();
+  const [returnChoiceId, setReturnChoiceId] = useState<string>();
   const [choiceChanged, setChoiceChanged] = useState(false);
   const [state, setState] = useState<ReviewState>();
-  const request = useRef<AbortController | null>(null);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const previousChoice = useRef<View>(null);
+  const request = useRef<ReviewRequest | null>(null);
   const confirmed = useRef(false);
   const activeChoice = useRef<Payment | undefined>(undefined);
   const plan = event.bill.plan!;
   const original = event.reviewedPaymentMatch;
   const remove = Boolean(original);
   const payment: Payment | undefined = original ?? selected;
-  const busy = state === 'saving' || state === 'checking';
+  const saving = state === 'saving';
+  const checking = state === 'checking';
   const key = billPlansQuery(client, scope).queryKey;
   const authorized = visible && mfaStatus === 'ready' && session?.user.id === scope.userId &&
     plan.user_id === scope.userId && plan.household_id === scope.householdId;
@@ -104,7 +110,7 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
   useLayoutEffect(() => {
     if (!authorized) setState((prior) => prior === 'saving' || prior === 'checking' ? 'unknown' : prior);
     return () => {
-      request.current?.abort();
+      request.current?.controller.abort();
       request.current = null;
     };
   }, [authorized]);
@@ -136,8 +142,17 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
     void queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
   }
 
+  function stopCheck() {
+    const active = request.current;
+    if (!active?.previousStatus) return;
+    request.current = null;
+    active.controller.abort();
+    setState(active.previousStatus);
+  }
+
   function close() {
-    if (request.current || busy) return;
+    if (saving || (request.current && !request.current.previousStatus)) return;
+    stopCheck();
     activeChoice.current = undefined;
     if (state || stale) refresh();
     onClose();
@@ -145,10 +160,13 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
 
   async function submit(checkOnly: boolean) {
     if (request.current || !payment || !authorized || !isCurrentSession()) return;
-    if (checkOnly ? state !== 'changed' && state !== 'unknown' : confirmed.current || activeChoice.current !== payment) return;
+    const previousStatus = state === 'changed' || state === 'unknown' ? state : null;
+    if (checkOnly ? !previousStatus : confirmed.current || activeChoice.current !== payment) return;
     if (!checkOnly) confirmed.current = true;
     const controller = new AbortController();
-    request.current = controller;
+    const attempt = { controller, previousStatus: checkOnly ? previousStatus : null };
+    request.current = attempt;
+    setCheckFailed(false);
     setState(checkOnly ? 'checking' : 'saving');
     try {
       const result = await withRequestDeadline(async (signal) => {
@@ -170,40 +188,60 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
           id: saved.payment_id,
         };
       }, 'Couldn’t confirm the payment match.', 15_000, controller);
-      if (request.current !== controller || !isCurrentSession()) return;
+      if (request.current !== attempt || !isCurrentSession()) return;
       refresh();
       onDone(result.message, result.id);
     } catch (error) {
-      if (request.current !== controller || !isCurrentSession()) return;
-      setState(error && typeof error === 'object' && 'code' in error && error.code === '40001' ? 'changed' : 'unknown');
+      if (request.current !== attempt || !isCurrentSession()) return;
+      if (attempt.previousStatus) {
+        setCheckFailed(true);
+        setState(attempt.previousStatus);
+      } else {
+        setState(error && typeof error === 'object' && 'code' in error && error.code === '40001' ? 'changed' : 'unknown');
+      }
     } finally {
-      if (request.current === controller) request.current = null;
+      if (request.current === attempt) request.current = null;
     }
   }
 
   const title = state ? 'Payment status' : remove ? 'Remove match?' : payment ? 'Confirm payment match' : 'Match posted payment';
-  const choosing = !payment && !state;
+  const step = state ?? (historyError ? 'history-error' : refreshing || (current && !unavailable && reading) ? 'reading'
+    : !current || (!unavailable && stale) ? 'stale' : unavailable ? 'candidates-error' : payment ? 'confirm' : 'choices');
+  const canReturnToChoice = step === 'choices' && choices.some((row) => row.payment_id === returnChoiceId && !row.indistinguishable);
+  const confirmation = step === 'confirm';
+  const canCheck = state === 'changed' || state === 'unknown';
+  const footer = saving ? undefined : (
+    <View className="flex-row items-stretch gap-2">
+      {confirmation ? <Button label={remove ? 'Remove match' : 'Confirm match'} variant={remove ? 'danger' : 'primary'}
+        className="flex-1" onPress={() => void submit(false)} /> : null}
+      {canCheck ? <Button label="Check payment" className="flex-1" onPress={() => void submit(true)} /> : null}
+      {checking ? <Button label="Stop checking" variant="secondary" className="flex-1" onPress={stopCheck} />
+        : <Button label={confirmation && remove ? 'Keep match' : step === 'choices' || confirmation ? 'Cancel' : 'Close review'}
+          variant="ghost" className={confirmation || canCheck ? '' : 'flex-1'} onPress={close} />}
+    </View>
+  );
   return (
-    <BillDialog title={title} visible={authorized} onClose={close} busy={busy} focusKey={state ?? payment?.payment_id ?? 'choices'}>
+    <BillDialog title={title} visible={authorized} onClose={close} busy={saving} footer={footer}
+      focusKey={step} focusTarget={canReturnToChoice ? previousChoice : undefined}>
       {state ? (
-        busy ? <Loading label={state === 'checking' ? 'Checking payment…' : remove ? 'Removing match…' : 'Matching payment…'} /> :
+        saving || checking ? <Loading label={checking ? 'Checking payment…' : remove ? 'Removing match…' : 'Matching payment…'} /> :
         <>
           <Text accessibilityLiveRegion="polite" aria-live="polite" className={BODY}>
-            {state === 'changed' ? CHANGED : 'Couldn’t confirm this change. Check the current match before trying again.'}
+            {state === 'changed'
+              ? 'The bill or payment changed before Mintea could save this change. Check which payment is matched to this due date.'
+              : 'Couldn’t confirm this change. Check the current match before trying again.'}
           </Text>
-          <Button label="Check payment" onPress={() => void submit(true)} />
-          <Button label="Close review" variant="ghost" onPress={close} />
+          {checkFailed ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={BODY}>
+            Couldn’t check the current match. Try checking again.
+          </Text> : null}
         </>
       ) : historyError ? (
         <ErrorNotice message="Couldn’t verify this bill or your payment history." onRetry={onRetry} />
-      ) : refreshing || (current && !unavailable && reading) ? (
+      ) : step === 'reading' ? (
         <Loading label="Checking posted payments…" />
-      ) : !current || (!unavailable && stale) ? (
-        <>
-          <Text accessibilityLiveRegion="polite" aria-live="polite" className={BODY}>{CHANGED}</Text>
-          <Button label="Close review" variant="secondary" onPress={close} />
-        </>
-      ) : unavailable ? (
+      ) : step === 'stale' ? (
+        <Text accessibilityLiveRegion="polite" aria-live="polite" className={BODY}>{CHANGED}</Text>
+      ) : step === 'candidates-error' ? (
         <ErrorNotice message="Couldn’t check posted payments." onRetry={() => void candidates.refetch()} />
       ) : (
         <>
@@ -215,10 +253,10 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
               <Text className={BODY}>Originally due {formatFullDate(event.nominalDate)}</Text> : null}
             <Text className={BODY}>{event.bill.accountName}</Text>
           </View>
-          {choiceChanged && choosing ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={BODY}>
+          {choiceChanged && step === 'choices' ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={BODY}>
             The selected charge changed. Review the latest payments before choosing again.
           </Text> : null}
-          {choosing ? choices.length ? (
+          {step === 'choices' ? choices.length ? (
             <>
               <Text className={BODY}>Choose the charge that paid this bill. These posted charges match the exact amount within seven days of the due date.</Text>
               {choices.some((row) => row.indistinguishable) ? <Text className={BODY}>
@@ -227,12 +265,16 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
               <View className="gap-2">
                 {choices.map((row, index) => (
                   <Pressable key={row.payment_id} accessibilityRole="button"
+                    ref={canReturnToChoice && returnChoiceId === row.payment_id ? previousChoice : undefined}
                     accessibilityLabel={`${row.indistinguishable ? 'Open in Activity' : 'Review'} ${description(row)}, ${amount}, posted ${formatFullDate(row.payment_date)}` +
                       (row.distinction ? `, ${row.distinction}` : row.indistinguishable ? `, payment ${index + 1} of ${choices.length}` : '')}
                     onPress={() => {
                       if (!isCurrentSession() || request.current) return;
                       if (row.indistinguishable) onInspect(row.payment_id);
-                      else select(row);
+                      else {
+                        setReturnChoiceId(undefined);
+                        select(row);
+                      }
                     }}
                     className="min-h-14 gap-1 rounded-2xl border border-ink-200 p-3 hover:bg-ink-50 active:bg-ink-100 focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:hover:bg-ink-800">
                     <Text className={STRONG}>{description(row)}</Text>
@@ -259,12 +301,12 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
                 {remove ? 'Mintea will stop using this charge for this due date. The transaction and your balance stay the same.'
                   : 'This marks the bill paid for this date and stops its reminder. No money moves and the transaction stays unchanged.'}
               </Text>
-              <Button label={remove ? 'Remove match' : 'Confirm match'} variant={remove ? 'danger' : 'primary'}
-                onPress={() => void submit(false)} />
-              {!remove ? <Button label="Choose another payment" variant="secondary" onPress={() => select(undefined)} /> : null}
+              {!remove ? <Button label="Choose another payment" variant="secondary" onPress={() => {
+                setReturnChoiceId(payment.payment_id);
+                select(undefined);
+              }} /> : null}
             </>
           ) : null}
-          <Button label={remove ? 'Keep match' : 'Cancel'} variant="ghost" onPress={close} />
         </>
       )}
     </BillDialog>
