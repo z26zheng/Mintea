@@ -149,6 +149,9 @@ test('production public URLs get independent metadata and readable content witho
     assert.ok(html.includes(`<meta property="og:url" content="https://mintea-seven.vercel.app/${slug}" />`));
     assert.ok(html.includes(`<h1>${heading}</h1>`));
     assert.match(html, expected);
+    if (slug === 'help') {
+      assert.match(html, /<h2>Where can I get a free U\.S\. credit report\?<\/h2>.*<a href="https:\/\/www\.annualcreditreport\.com\/" target="_blank" rel="noopener noreferrer">Open AnnualCreditReport\.com<\/a>/s);
+    }
     assert.doesNotMatch(html, /<form|mailto:|api\/delete-account|confirm=true/i);
     assert.match(html, /<div id="root"><\/div><script src="\/entry.js" defer>/);
   }

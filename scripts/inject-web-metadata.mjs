@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import expoEnv from '@expo/env';
+import { creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
 import { escapeHtml } from './web-html.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
 import {
@@ -135,8 +136,10 @@ if (!html.includes('id="mintea-opening"')) {
 
 await writeFile(indexPath, html);
 
-function section({ title, paragraphs }) {
-  return `<section><h2>${escapeHtml(title)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}</section>`;
+function section({ title, paragraphs, creditReportLinkLabel }) {
+  const link = creditReportLinkLabel
+    ? `<p><a href="${escapeHtml(creditReportSite)}" target="_blank" rel="noopener noreferrer">${escapeHtml(creditReportLinkLabel)}</a></p>` : '';
+  return `<section><h2>${escapeHtml(title)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}${link}</section>`;
 }
 
 function contactSection(route) {

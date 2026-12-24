@@ -62,6 +62,15 @@ test('privacy search routes local sign-out and account switches to the session c
     { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } });
 });
 
+test('public Help explains where to get free credit reports without a Mintea account', () => {
+  const topic = guideTopic('help', 'free-credit-reports');
+  assert.equal(guideResults('help', 'get my credit report')[0], topic);
+  assert.equal(guideResults('help', 'AnnualCreditReport.com')[0], topic);
+  assert.equal(topic.creditReportLinkLabel, 'Open AnnualCreditReport.com');
+  assert.equal(topic.command, undefined);
+  assert.match(topic.paragraphs.join(' '), /free U\.S\. credit reports.*Equifax, Experian, and TransUnion each week.*Credit scores are separate.*do not need a Mintea account.*directly on AnnualCreditReport\.com/);
+});
+
 test('saved receipts can be scanned again without confusing a split with an upload', () => {
   assert.equal(guideResults('help', 'scan saved receipt')[0]?.id, 'receipt-prices');
   const help = guideTopic('help', 'receipt-prices').paragraphs.join(' ');

@@ -25,6 +25,7 @@ import { workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
+import { creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { addBillDays, addBillMonths, recurringTotals } from '../packages/core/src/domain/recurring.ts';
@@ -37,11 +38,13 @@ const Wrapper = ({ children }) => children;
 const theme = { useTheme: () => ({ colors: {}, isDark: false }) };
 const recoveryResources = { PublicResourceLink: ({ href, label }) => createElement('a', { href }, label) };
 const billGuideComponents = {
+  '@mintea/core': { creditReportSite },
   './BillProviderDirectory': {
     BillProviderDirectory: ({ kind }) => `Provider directory for ${kind}`,
     PublicBillGuideLink: ({ providerId }) => `Official instructions for ${providerId}`,
   },
   './BillPrivateRequest': { BillPrivateRequest: ({ kind }) => `Request template for ${kind}` },
+  './credit/CreditParts': {},
 };
 
 // Render the real route components under Node, substituting the native and Expo interfaces.
@@ -1060,6 +1063,42 @@ test('a public bill guide exposes provider instructions and a template without a
       assert.doesNotMatch(html, /Send private request|Authorize concierge help|Check concierge availability/);
       if (kind === 'cancel') assert.match(html, /Official instructions for apple.*Official instructions for google-play/s);
     }
+  }
+});
+
+test('signed-out credit report Help opens only the public report site on an explicit link', () => {
+  for (const [platform, configured] of [['web', false], ['android', true]]) {
+    const links = [];
+    const expo = {
+      useFocusEffect: empty, useLocalSearchParams: () => ({ topic: 'free-credit-reports' }),
+      Link: ({ href, target, rel, children }) => {
+        links.push({ href, target, rel });
+        return createElement('a', { href, target, rel }, children);
+      },
+    };
+    const native = {
+      Platform: { OS: platform }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty, Text: pass,
+      Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.5 }), Linking: { openURL: unexpected },
+    };
+    const creditParts = loadRoute('components/credit/CreditParts.tsx', {
+      'expo-router': expo, 'react-native': native, 'react-native-svg': {}, '@mintea/core': {},
+      '../../lib/choiceKeyboard': choiceKeyboard, '../../lib/useMotionAllowed': {},
+    });
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      'expo-router': expo, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: configured ? () => ({ session: null, isLoading: true }) : unexpected },
+      '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
+      '../lib/routeModal': { useRememberRouteModal: () => unexpected }, '../lib/supabase': { isSupabaseConfigured: configured },
+      '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands },
+      './ui': { DecorativeIcon: empty }, './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
+      ...billGuideComponents, './credit/CreditParts': creditParts,
+    });
+    const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+    assert.match(html, /free U\.S\. credit report.*You do not need a Mintea account.*Open AnnualCreditReport\.com/s);
+    assert.deepEqual(links.filter(({ href }) => href !== publicResources.publicIssueTracker), [{
+      href: 'https://www.annualcreditreport.com/', target: '_blank', rel: 'noopener noreferrer',
+    }]);
+    assert.doesNotMatch(html, /Credit report testing|Review test access|Send verification text/);
   }
 });
 

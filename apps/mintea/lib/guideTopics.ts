@@ -8,6 +8,7 @@ export type GuideTopic = {
   aliases?: string;
   command?: string;
   billGuide?: 'cancel' | 'negotiate';
+  creditReportLinkLabel?: string;
 };
 
 const help: readonly GuideTopic[] = [
@@ -131,6 +132,15 @@ const help: readonly GuideTopic[] = [
       'Check the hidden accounts in Accounts. If you removed an eligible manual account in the last 30 days, open Recently removed and review its entries before choosing Restore privately.',
       'Restoring keeps the account private. Check any transfer matches and sharing choices again. Some removals, including properties and investment accounts, have no recovery option.',
     ], command: 'accounts',
+  },
+  {
+    id: 'free-credit-reports', group: 'Accounts and activity', title: 'Where can I get a free U.S. credit report?',
+    aliases: 'get free credit reports request download find check access annualcreditreport bureau equifax experian transunion',
+    paragraphs: [
+      'AnnualCreditReport.com is the official site for free U.S. credit reports. You can request a report from Equifax, Experian, and TransUnion each week. A credit report shows your credit history. Credit scores are separate.',
+      'You do not need a Mintea account. Request your report and enter any identity details directly on AnnualCreditReport.com.',
+    ],
+    creditReportLinkLabel: 'Open AnnualCreditReport.com',
   },
   {
     id: 'subscriptions', group: 'Bills and planning', title: 'Can Mintea cancel a subscription for me?',

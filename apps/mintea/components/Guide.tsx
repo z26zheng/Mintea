@@ -5,6 +5,7 @@ import {
   Text, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { creditReportSite } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
 import { formKeyboardDismissMode, formSubmitProps } from '../lib/formKeyboard';
@@ -17,6 +18,7 @@ import { useDismiss } from '../lib/useDismiss';
 import { workspaceCommands } from '../lib/workspaceCommands';
 import { BillPrivateRequest } from './BillPrivateRequest';
 import { BillProviderDirectory, PublicBillGuideLink } from './BillProviderDirectory';
+import { OfficialLink } from './credit/CreditParts';
 import { PublicResourceHeader, PublicResourceLink, PublicSupportContact, publicFocus as focus, publicMuted as muted, publicAccent as accent } from './PublicResources';
 import { DecorativeIcon } from './ui';
 
@@ -131,6 +133,7 @@ function GuideBody({ kind, initial, canOpenAccount, signInAction }: GuideProps &
             {entry.paragraphs.map((paragraph) => (
               <Text selectable key={paragraph} className={`text-base leading-6 ${muted}`}>{paragraph}</Text>
             ))}
+            {entry.creditReportLinkLabel ? <OfficialLink url={creditReportSite} label={entry.creditReportLinkLabel} /> : null}
             {entry.billGuide ? (
               <View className="gap-2">
                 {entry.billGuide === 'cancel' ? <View className="flex-row flex-wrap gap-1">

@@ -65,6 +65,18 @@ test('credit journal and exact test-report searches open the private Credit cent
   assert.equal(searchWorkspaceCommands('credit card account')[0]?.id, 'accounts');
 });
 
+test('official credit report searches open the public guide before any external site', () => {
+  const help = { pathname: '/help', params: { topic: 'free-credit-reports' } };
+  for (const native of [false, true]) {
+    for (const phrase of ['get credit report', 'How do I get my credit report?', 'free credit reports',
+      'request my credit report', 'download my credit report', 'AnnualCreditReport.com', 'get a copy of my credit report']) {
+      assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href, help, phrase);
+    }
+    assert.equal(searchWorkspaceCommands('test credit report', native)[0]?.href, '/credit');
+    assert.equal(searchWorkspaceCommands('credit score', native)[0]?.href, '/credit');
+  }
+});
+
 test('keyboard selection wraps, and the shortcut ignores modified chords and typing composition', () => {
   const key = { key: 'k', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, isComposing: false, repeat: false, defaultPrevented: false };
   assert.equal(isWorkspaceSearchShortcut(key), true);
