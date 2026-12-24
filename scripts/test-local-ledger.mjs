@@ -9,7 +9,7 @@ const stale = { code: '40001' };
 const sharingChanged = { code: 'MT409' };
 
 // Hold the reviewed visibility write after it updates the account and before
-// it commits, so the capture must wait for the real account row lock.
+// it commits, so competing ledger writes must wait for the real lock.
 const fixtureSql = `
   create table public.qa_capture_visibility_gate (paused boolean not null);
   insert into public.qa_capture_visibility_gate values (false);
@@ -191,6 +191,13 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const { transaction_id: hidden } = await expense(owner, reserve, 'Fixture private expense');
   const ids = [first, second];
   const read = (entries = ids) => Promise.all(entries.map((id) => fetchTransaction(owner, id)));
+  const reviewedRead = (who, id) => who.rpc('read_reviewed_transaction_edit_snapshot', { p_transaction_id: id }).abortSignal(signal);
+  const readEditor = (who, id) => reviewedRead(who, id).single().then(resultData);
+  const saveEditor = (who, { transaction, context }, patch, undo = false) => who.rpc('save_reviewed_transaction_edit', {
+    p_transaction_id: transaction.id, p_expected_updated_at: transaction.updated_at, p_expected_audience_stamp: context.audience_stamp,
+    p_expected_tag_ids: context.tag_ids, p_expected_counterpart_updated_at: context.counterpart_updated_at,
+    p_patch: patch, p_allow_unlink: false, p_is_undo: undo,
+  }).abortSignal(signal).single().then(unwrap);
   const reviews = (who, entry) => fetchManualDescriptionReview(who, entry, signal);
   const change = (id, review, description) => ({ id, review, description, requestId: randomUUID() });
   const operation = async (entries = ids) => ({ action: 'categorize', expectedHidden: false, referenceId: after.id,
@@ -198,6 +205,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     categoryReview: { requestId: randomUUID(), skipped: 0, choice } });
 
   const original = await read();
+  const beforeJoin = await readEditor(owner, first);
   const previousReview = await reviews(owner, original[0]);
   assert.equal(previousReview.scope, 'transaction');
   for (const other of [member, outsider]) {
@@ -211,6 +219,11 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   assert.equal(await home(newcomer, readers.newcomer.id), householdId);
   await expectAccounts(newcomer, 'New Family member', [shared]);
   console.log('Passed direct account reads for owners, Family members and unrelated households, before and after joining.');
+  const afterJoin = await readEditor(owner, first);
+  assert.equal(afterJoin.transaction.updated_at, beforeJoin.transaction.updated_at);
+  assert.notEqual(afterJoin.context.audience_stamp, beforeJoin.context.audience_stamp);
+  await assert.rejects(saveEditor(owner, beforeJoin, { notes: 'Fixture note from the previous membership' }), stale);
+  assert.deepEqual(await readEditor(owner, first), afterJoin);
   await assert.rejects(replaceManualDescription(owner, change(first, previousReview, 'Stale Family audience')), stale);
   const privateBatch = await operation([first, hidden]);
   await assert.rejects(applyReversibleLedgerBulkAction(member, privateBatch), stale);
@@ -293,23 +306,22 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     const rows = resultData(await service.from('qa_capture_visibility_gate').update({ paused }).eq('paused', !paused).select('paused'));
     assert.deepEqual(rows, [{ paused }]);
   }
-  async function captureWhileChangingSharing(input, accountId, visibility) {
+  async function writeWhileChangingSharing(accountId, visibility, write) {
     const review = await previewFamilyVisibility(owner, householdId, [{ accountId, visibility }]);
     await setVisibilityGate(true);
     const changing = applyFamilyVisibility(owner, review).then((rows) => ({ rows }), (error) => ({ error }));
-    let recording;
+    let writing;
     try {
       await waitForVisibilityLock('held', 'The reviewed sharing change did not hold the account row');
-      recording = captureManualTransaction(owner, input).then((receipt) => ({ receipt }), (error) => ({ error }));
-      await waitForVisibilityLock('blocked', 'The capture did not wait for the reviewed sharing change');
+      writing = write().then((value) => ({ value }), (error) => ({ error }));
+      await waitForVisibilityLock('blocked', 'The ledger write did not wait for the reviewed sharing change');
     } finally {
       if (!signal.aborted) await setVisibilityGate(false);
     }
     const change = await changing;
     assert.ifError(change.error);
     assert.deepEqual(change.rows.map(({ account_id, visibility }) => [account_id, visibility]), [[accountId, visibility]]);
-    const result = await recording;
-    assert.equal(result.error?.code, sharingChanged.code, 'A stale recording must wait and then reject the new visibility');
+    return writing;
   }
   const rowsNamed = (description) => owner.from('transactions').select('id,account_id,amount_cents').eq('description', description).then(resultData);
   async function assertNoCapture(input, openingBalance) {
@@ -346,7 +358,8 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   ]) {
     const input = { ...transfer, ...expected, requestId: randomUUID(), description: `Fixture transfer after ${endpoint} sharing change` };
     const before = await balance();
-    await captureWhileChangingSharing(input, accountId, visibility);
+    const result = await writeWhileChangingSharing(accountId, visibility, () => captureManualTransaction(owner, input));
+    assert.equal(result.error?.code, sharingChanged.code, 'A stale recording must wait and then reject the new visibility');
     await assertNoCapture(input, before);
     expected = { ...expected, [field]: visibility };
     const confirmed = { ...input, ...expected };
@@ -397,6 +410,70 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     assert.deepEqual(await read(entries), originalRows);
   }
   console.log('Passed owner category Check and Undo rejection after both directions of account sharing change.');
+
+  const editable = await account(owner, householdId, 'Reviewed edit fixture', 'private');
+  const { transaction_id: editedId } = await expense(owner, editable, 'Fixture original public description');
+  const privateText = { description: 'Fixture former private description', notes: 'Fixture former private memo' };
+  const privateVersion = await saveEditor(owner, await readEditor(owner, editedId), privateText);
+  assert.equal(privateVersion.transaction.description, privateText.description);
+  assert.equal(privateVersion.transaction.notes, privateText.notes);
+  const cleared = await saveEditor(owner, privateVersion, { description: 'Fixture reviewed shared description', notes: null });
+  assert.match(cleared.context.audience_stamp, /^[a-f0-9]{64}$/);
+  for (const other of [member, newcomer, outsider]) {
+    assert.deepEqual(resultData(await reviewedRead(other, editedId)), []);
+    await assert.rejects(saveEditor(other, cleared, privateText, true), stale);
+  }
+  for (const other of [client(null), service]) {
+    const hidden = await reviewedRead(other, editedId);
+    assert.ok(hidden.error);
+    assert.equal(hidden.data, null);
+    await assert.rejects(saveEditor(other, cleared, privateText, true));
+  }
+
+  const blocked = await writeWhileChangingSharing(editable.id, 'family', () => saveEditor(owner, cleared, privateText, true));
+  assert.equal(blocked.error?.code, stale.code, 'A stale inverse must wait for sharing and then refuse the private values');
+  const sharedOwner = await readEditor(owner, editedId);
+  const sharedMember = await readEditor(member, editedId);
+  assert.deepEqual(sharedOwner.transaction, cleared.transaction);
+  assert.deepEqual(sharedMember.transaction, cleared.transaction);
+  assert.notEqual(sharedOwner.context.audience_stamp, cleared.context.audience_stamp);
+  assert.notEqual(sharedMember.context.audience_stamp, sharedOwner.context.audience_stamp);
+  await assert.rejects(saveEditor(owner, cleared, { notes: privateText.notes }), stale);
+  await assert.rejects(saveEditor(member, sharedOwner, { notes: 'Fixture wrong reader' }), stale);
+  const legacySnapshot = resultData(await member.rpc('read_transaction_edit_snapshot', { p_transaction_id: editedId }).single());
+  const { audience_stamp: stamp, ...legacyContext } = sharedMember.context;
+  assert.match(stamp, /^[a-f0-9]{64}$/);
+  assert.deepEqual({ transaction: sharedMember.transaction, context: legacyContext }, legacySnapshot);
+  const familyRows = resultData(await member.from('transactions').select('description,original_description,notes').eq('id', editedId));
+  assert.deepEqual(familyRows, [{ description: 'Fixture reviewed shared description',
+    original_description: 'Fixture original public description', notes: null }]);
+  console.log('Passed reviewed editor isolation and the concurrent Private-to-Family Undo rejection without restoring private text.');
+
+  const edit = { description: 'Fixture ordinary Family edit', notes: 'Fixture ordinary Family memo', category_id: after.id };
+  const lostEdit = loseReply('save_reviewed_transaction_edit');
+  await assert.rejects(saveEditor(client(readers.member, lostEdit.adapt), sharedMember, edit));
+  assert.equal(lostEdit.committed, true);
+  const confirmed = await readEditor(member, editedId);
+  for (const [key, value] of Object.entries(edit)) assert.equal(confirmed.transaction[key], value);
+  await assert.rejects(saveEditor(member, sharedMember, edit), stale);
+  for (const patch of [{ is_hidden: true }, { tag_ids: [] }, { merchant_name: 'Fixture unsupported Undo merchant' }]) {
+    await assert.rejects(saveEditor(member, confirmed, patch, true), { code: '22023' });
+  }
+  assert.deepEqual(await readEditor(member, editedId), confirmed);
+  const { description, notes, category_id, category_overridden } = sharedMember.transaction;
+  const inverse = { description, notes, category_id, category_overridden };
+  const reversed = await saveEditor(member, confirmed, inverse, true);
+  assert.deepEqual(withoutRevision(reversed.transaction), withoutRevision(sharedMember.transaction));
+  assert.deepEqual(reversed, await readEditor(member, editedId));
+  await assert.rejects(saveEditor(member, confirmed, inverse, true), stale);
+
+  const oldAccess = await previewFamilyVisibility(owner, householdId, [{ accountId: editable.id, visibility: 'private' }]);
+  await applyFamilyVisibility(owner, oldAccess);
+  assert.deepEqual(resultData(await reviewedRead(member, editedId)), []);
+  assert.deepEqual(resultData(await member.from('transactions').select('id').eq('id', editedId)), []);
+  await assert.rejects(saveEditor(member, reversed, { notes: 'Fixture stale member update' }), stale);
+  assert.deepEqual((await readEditor(owner, editedId)).transaction, reversed.transaction);
+  console.log('Passed reviewed editor audience changes on join, ordinary Save and Undo, lost replies, stale retries and Family access loss.');
   await checkContributionReceipts({ client, readers, householdId, signal });
 }
 
