@@ -736,6 +736,11 @@ export type SavingsContributionRow = {
   created_at: string;
 };
 
+export type SavingsContributionActivityRow = SavingsContributionRow & {
+  reversed_at: string | null;
+  can_reverse: boolean;
+};
+
 export type InvestmentSaleLotAllocation = {
   lot_id: string;
   quantity_micros: number;
@@ -1832,6 +1837,14 @@ export type Database = {
       list_savings_contributions: {
         Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
         Returns: SavingsContributionRow[];
+      };
+      list_savings_contribution_activity: {
+        Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
+        Returns: SavingsContributionActivityRow[];
+      };
+      reverse_reviewed_savings_contribution: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: number; p_contribution_id: string; p_amount_cents: number };
+        Returns: boolean;
       };
       list_unread_savings_contributions: {
         Args: { p_household_id: string };
