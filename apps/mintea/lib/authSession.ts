@@ -90,6 +90,7 @@ type AuthReturn = {
   claim: string;
   previousLogin: string | null;
   verifier?: string;
+  pkce?: boolean;
   recovering: boolean;
   acceptToken?: (token: string) => void;
   password?: PasswordSignIn;
@@ -211,7 +212,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   const browser = 'readSessionSnapshot' in storage;
   const returnKey = webExchangeKey(sessionKey);
   const returns = new Map<string, AuthReturn>();
-  const recoveryCodes = new Set<string>();
+  const codeReturns = new Map<string, { attempt?: AuthReturn; sent?: boolean }>();
   const tokenLinks = new Map<string, TokenLink>();
   const browserExit: AuthStorageEntry[] = browser ? [[returnKey, null]] : [];
   let lastRead: string | null = null;
@@ -291,30 +292,42 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     if (expected !== null) await storage.removeIfCurrent(verifierKey, (raw) => raw === expected, []);
   }
 
-  async function beginReturn(recovering: boolean, expectedVerifier?: string, password?: PasswordSignIn,
-    registering?: () => boolean): Promise<AuthReturn> {
-    const attempt: AuthReturn = { claim: '', previousLogin: null, verifier: expectedVerifier, recovering, password, registration: registering };
+  async function beginReturn(recovering: boolean, { pkce, password, registering }: {
+    pkce?: boolean; password?: PasswordSignIn; registering?: () => boolean;
+  } = {}): Promise<AuthReturn> {
+    const attempt: AuthReturn = { claim: '', previousLogin: null, recovering, password, pkce, registration: registering };
     const mayStart = (raw: string | null) => registering ? raw === null && registering()
       : !password || (raw === null && !password.signal.aborted);
     if (password?.signal.aborted) throw staleWrite();
     if (!browser) {
+      // Reserve before either keystore read. Any later grant or local exit
+      // supersedes this return, even if it leaves the credential slot empty.
       nativeReturns.set(storage.removeIfCurrent, attempt);
-      const raw = await storage.getItem(sessionKey);
-      if (nativeReturns.get(storage.removeIfCurrent) !== attempt) throw staleWrite();
-      if (!mayStart(raw)) {
+      try {
+        const raw = await storage.getItem(sessionKey);
+        if (nativeReturns.get(storage.removeIfCurrent) !== attempt || !mayStart(raw)) throw staleWrite();
+        attempt.previousLogin = loginId(raw);
+        if (pkce) {
+          const proof = await storage.getItem(verifierKey);
+          if (!proof || nativeReturns.get(storage.removeIfCurrent) !== attempt) throw staleWrite();
+          attempt.verifier = proof;
+        }
+        return attempt;
+      } catch (error) {
         await retireReturn(attempt, false);
-        throw staleWrite();
+        throw error;
       }
-      attempt.previousLogin = loginId(raw);
-      return attempt;
     }
 
+    const snapshot = pkce ? storage.readSessionSnapshot?.(sessionKey, verifierKey) : null;
+    if (pkce && !snapshot?.recovery) throw staleWrite();
+    if (snapshot?.recovery) attempt.verifier = snapshot.recovery;
     attempt.claim = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}:${Math.random()}`;
     const claimed = await storage.updateIfCurrent(sessionKey, (raw) => {
-      if (!mayStart(raw)) return false;
+      if (!mayStart(raw) || (snapshot && loginId(raw) !== loginId(snapshot.session))) return false;
       attempt.previousLogin = loginId(raw);
       return true;
-    }, [[returnKey, attempt.claim]], expectedVerifier ? [[verifierKey, expectedVerifier]] : []);
+    }, [[returnKey, attempt.claim]], attempt.verifier ? [[verifierKey, attempt.verifier]] : []);
     if (!claimed) throw staleWrite();
     return attempt;
   }
@@ -336,41 +349,43 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     }
   }
 
-  function mayRegister(attempt: AuthReturn, raw: string | null) {
-    return raw === null && Boolean(attempt.registration?.()) &&
-      (browser || nativeReturns.get(storage.removeIfCurrent) === attempt);
+  function mayComplete(attempt: AuthReturn, raw: string | null) {
+    if (!browser && nativeReturns.get(storage.removeIfCurrent) !== attempt) return false;
+    if (attempt.registration) return raw === null && attempt.registration();
+    if (attempt.password) return raw === null && !attempt.password.signal.aborted;
+    return loginId(raw) === attempt.previousLogin;
   }
 
   async function sendSignIn(input: RequestInfo | URL, init: RequestInit, kind: 'pkce' | 'password' | 'signup', password?: PasswordSignIn) {
-    let submittedVerifier: string | undefined;
-    let recovering = false;
-    // Match the verifier in the SDK's actual request. Its prior storage read
-    // can already be stale by the time fetch starts.
-    if (kind === 'pkce') {
-      const raw = await storage.getItem(verifierKey);
-      const savedVerifier = raw && JSON.parse(raw);
-      const [codeVerifier, redirectType] = typeof savedVerifier === 'string' ? savedVerifier.split('/') : [];
-      const request = JSON.parse(String(init.body));
-      if (!raw || !codeVerifier || codeVerifier !== request.code_verifier) throw staleWrite();
-      submittedVerifier = raw;
-      recovering = redirectType === 'recovery' || recoveryCodes.has(request.auth_code);
-    }
-
+    const request = kind === 'pkce' ? JSON.parse(String(init.body)) : null;
+    const callback = request ? codeReturns.get(request.auth_code) : undefined;
+    if (kind === 'pkce' && (!callback?.attempt || callback.sent)) throw staleWrite();
     const signup = kind === 'signup' ? registration : undefined;
     if (kind === 'signup' && (!signup?.attempt?.verifier || signup.sent)) throw staleWrite();
-    const attempt = signup?.attempt ?? await beginReturn(recovering, submittedVerifier, password);
+    const attempt = signup?.attempt ?? callback?.attempt ?? await beginReturn(false, { password });
 
     let response: Response | undefined;
+    let dispatched = false;
     let expectsSave = false;
     try {
-      if (signup) {
-        signup.sent = true;
-        // The SDK has awaited PKCE generation. An intervening login, logout
-        // or email link must invalidate this request, even if storage is empty again.
+      if (callback) callback.sent = true;
+      if (signup) signup.sent = true;
+      if (kind === 'pkce') {
+        const stored = attempt.verifier && JSON.parse(attempt.verifier);
+        const [proof, redirectType] = typeof stored === 'string' ? stored.split('/') : [];
+        if (!proof || proof !== request?.code_verifier) throw staleWrite();
+        attempt.recovering ||= redirectType === 'recovery';
+      }
+      if (signup || kind === 'pkce') {
+        // The SDK has awaited PKCE setup. Recheck the original login and
+        // verifier before sending, and again before publishing the reply.
         const expected: AuthStorageEntry[] = browser ? [[returnKey, attempt.claim]] : [];
         if (attempt.verifier) expected.push([verifierKey, attempt.verifier]);
-        if (!await storage.updateIfCurrent(sessionKey, (raw) => mayRegister(attempt, raw), [], expected)) throw staleWrite();
+        if (!await storage.updateIfCurrent(sessionKey, (raw) => mayComplete(attempt, raw), [], expected)) throw staleWrite();
+        // The native store can yield while checking the related verifier.
+        if (!browser && nativeReturns.get(storage.removeIfCurrent) !== attempt) throw staleWrite();
       }
+      dispatched = true;
       response = await sendAuthRequest(send, input, password ? { ...init, signal: password.signal } : init);
       if (response.ok) {
         const data = await response.clone().json();
@@ -389,7 +404,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
           // The SDK requests unconditional verifier deletion on failure.
           // Remove only the verifier owned by this attempt.
           // A confirmation email still needs its verifier on this device.
-          await retireReturn(attempt, kind !== 'signup');
+          await retireReturn(attempt, kind !== 'signup' && dispatched);
         }
       }
     }
@@ -409,9 +424,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   async function saveReturn(value: string, token: string, attempt: AuthReturn) {
     const expected: AuthStorageEntry[] = attempt.verifier ? [[verifierKey, attempt.verifier]] : [];
     const updates: AuthStorageEntry[] = [];
-    const isCurrent = (raw: string | null) => attempt.registration ? mayRegister(attempt, raw) : !attempt.password?.signal.aborted &&
-      (attempt.password ? raw === null : loginId(raw) === attempt.previousLogin) &&
-      (browser || nativeReturns.get(storage.removeIfCurrent) === attempt);
+    const isCurrent = (raw: string | null) => mayComplete(attempt, raw);
     if (browser) {
       expected.push([returnKey, attempt.claim]);
       updates.unshift([returnKey, null]);
@@ -419,7 +432,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     }
     const { acceptToken } = attempt;
     // A startup read can see the published credential before cleanup finishes.
-    const onCommit = (attempt.password || attempt.registration || acceptToken) ? () => {
+    const onCommit = (attempt.password || attempt.registration || attempt.pkce || acceptToken) ? () => {
       attempt.password?.accepted();
       acceptToken?.(token);
     } : undefined;
@@ -515,7 +528,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       }
       registration = signup;
       try {
-        signup.attempt = await beginReturn(false, undefined, undefined, current);
+        signup.attempt = await beginReturn(false, { registering: current });
         if (!current()) throw staleWrite();
         // The pinned SDK starts writing its verifier synchronously, then
         // awaits that write and derives the challenge before calling fetch.
@@ -529,11 +542,19 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
         if (signup.attempt && !signup.sent) await retireReturn(signup.attempt, true);
       }
     },
-    async withRecoveryCode<T>(code: string, exchange: () => Promise<T>): Promise<T> {
-      if (recoveryCodes.has(code)) throw staleWrite();
-      recoveryCodes.add(code);
-      try { return await exchange(); }
-      finally { recoveryCodes.delete(code); }
+    async withCodeReturn<T>(code: string, recovering: boolean, exchange: () => Promise<T>): Promise<T> {
+      if (!code || codeReturns.has(code)) throw staleWrite();
+      // AuthClient waits for initialization and reads its verifier before
+      // calling fetch. Give the callback its claim before those waits.
+      const callback: { attempt?: AuthReturn; sent?: boolean } = {};
+      codeReturns.set(code, callback);
+      try {
+        callback.attempt = await beginReturn(recovering, { pkce: true });
+        return await exchange();
+      } finally {
+        codeReturns.delete(code);
+        if (callback.attempt && !callback.sent) await retireReturn(callback.attempt, false);
+      }
     },
     async withTokenReturn(accessToken: string, refreshToken: string, install: () => Promise<AuthResponse>,
       { recovering = false, onAcceptedAccessToken }: {
@@ -584,13 +605,13 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
         const attempt = registration.attempt;
         const expected: AuthStorageEntry[] = browser ? [[returnKey, attempt.claim]] : [];
         if (registration.priorVerifier !== undefined) expected.push([key, registration.priorVerifier]);
-        if (!await storage.updateIfCurrent(sessionKey, (raw) => mayRegister(attempt, raw), [[key, value]], expected)) throw staleWrite();
+        if (!await storage.updateIfCurrent(sessionKey, (raw) => mayComplete(attempt, raw), [[key, value]], expected)) throw staleWrite();
         attempt.verifier = value;
         return;
       }
       if (key === verifierKey && !browser) {
         const pending = nativeReturns.get(storage.removeIfCurrent);
-        if (pending?.verifier || pending?.registration) nativeReturns.delete(storage.removeIfCurrent);
+        if (pending?.pkce || pending?.registration) nativeReturns.delete(storage.removeIfCurrent);
       }
       const id = key === sessionKey ? loginId(value) : null;
       const token = key === sessionKey ? storedAccessToken(value) : null;

@@ -220,7 +220,9 @@ for (const grant of ['pkce', 'password']) {
     });
     t.after(() => auth.dispose());
     const credentials = { email: 'fictional@example.invalid', password: 'fixture' };
-    const attempt = grant === 'pkce' ? auth.exchangeCodeForSession('fixture') : auth.signInWithPassword(credentials);
+    const attempt = grant === 'pkce'
+      ? guarded.withCodeReturn('fixture', false, () => auth.exchangeCodeForSession('fixture'))
+      : auth.signInWithPassword(credentials);
     await started.promise;
     assert.ok(await forgetLocalSession(storage, key, old));
     reply.resolve(Response.json(returned));
@@ -235,6 +237,83 @@ for (const grant of ['pkce', 'password']) {
       assert.equal(JSON.parse(await open().getItem(key)).user.id, 'other');
     }
   });
+}
+
+for (const stage of ['session read', 'verifier read', 'SDK verifier read', 'dispatch check', 'server reply']) {
+  for (const change of ['password granted', 'password granted then signed out', 'new verifier']) {
+    test(`native callback paused at ${stage} stays retired after ${change}`, { timeout: 5000 }, async (t) => {
+      const { storage, open } = fixture();
+      const verifier = key + '-code-verifier';
+      const prior = JSON.stringify('original-verifier/recovery');
+      const newer = JSON.stringify('newer-verifier');
+      await storage.setItem(verifier, prior);
+      const entered = deferred();
+      const resume = deferred();
+      const get = storage.getItem;
+      let held = false;
+      let verifierReads = 0;
+      storage.getItem = async (name) => {
+        const value = await get(name);
+        const reading = name === key ? 'session read' : name === verifier
+          ? (++verifierReads === 1 ? 'verifier read' : 'SDK verifier read') : null;
+        if (!held && reading === stage) {
+          held = true;
+          entered.resolve();
+          await resume.promise;
+        }
+        return value;
+      };
+      if (stage === 'dispatch check') {
+        const update = storage.updateIfCurrent;
+        storage.updateIfCurrent = async (...args) => {
+          const result = await update(...args);
+          if (!held) {
+            held = true;
+            entered.resolve();
+            await resume.promise;
+          }
+          return result;
+        };
+      }
+      const fresh = { ...session('fresh', 'password'), expires_in: 3600,
+        expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'current' };
+      const late = { ...fresh, ...session('older', 'callback'), refresh_token: 'old' };
+      let calls = 0;
+      const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409),
+        async (url) => {
+          if (new URL(url).searchParams.get('grant_type') === 'password') return Response.json(fresh);
+          calls++;
+          entered.resolve();
+          await resume.promise;
+          return Response.json(late);
+        }, true);
+      const auth = new AuthClient({
+        url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key, fetch: guarded.fetch,
+        autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, flowType: 'pkce',
+      });
+      t.after(() => auth.dispose());
+      const callback = guarded.withCodeReturn('fixture', true, () => auth.exchangeCodeForSession('fixture'))
+        .then(({ error }) => error, (error) => error);
+      await entered.promise;
+      if (change === 'new verifier') await guarded.setItem(verifier, newer);
+      else {
+        const grant = await guarded.withPasswordSignIn({ signal: new AbortController().signal, accepted() {} },
+          () => auth.signInWithPassword({ email: 'fixture@example.invalid', password: 'fixture' }));
+        assert.ifError(grant.error);
+        if (change === 'password granted then signed out') assert.ok(await forgetLocalSession(storage, key, fresh));
+      }
+      resume.resolve();
+      assert.match((await callback)?.message, /session changed/i);
+      assert.equal(calls, stage === 'server reply' ? 1 : 0);
+      const restarted = open();
+      const raw = await restarted.getItem(key);
+      if (change === 'password granted') assert.equal(JSON.parse(raw).access_token, fresh.access_token);
+      else assert.equal(raw, null);
+      assert.equal(storedPasswordRecovery(raw), false);
+      assert.equal(await restarted.getItem(verifier), change === 'password granted' ? prior
+        : change === 'new verifier' ? newer : null);
+    });
+  }
 }
 
 for (const recognition of ['the SDK verifier', 'the reset link']) {
@@ -259,7 +338,7 @@ for (const recognition of ['the SDK verifier', 'the reset link']) {
     });
     t.after(() => auth.dispose());
     const exchange = () => auth.exchangeCodeForSession('fixture');
-    const result = await (sdkRecovery ? exchange() : guarded.withRecoveryCode('fixture', exchange));
+    const result = await guarded.withCodeReturn('fixture', !sdkRecovery, exchange);
     assert.ifError(result.error);
     assert.equal(result.data.redirectType, sdkRecovery ? 'recovery' : null);
     const restarted = open();

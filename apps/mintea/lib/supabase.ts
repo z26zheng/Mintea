@@ -36,7 +36,7 @@ function openWebReturn(client: MinteaClient) {
   const { code, recovery } = callback;
   if (!code) return Promise.resolve(failed);
   const exchange = () => client.auth.exchangeCodeForSession(code);
-  return (recovery ? sdkSessionStorage.withRecoveryCode(code, exchange) : exchange())
+  return sdkSessionStorage.withCodeReturn(code, recovery, exchange)
     .then(({ error }) => error ? failed : null, () => failed);
 }
 

@@ -38,9 +38,87 @@ function fixture(t, entries = []) {
       persistSession: true, flowType: 'pkce', ...options,
     });
     t.after(() => auth.dispose());
-    return Object.assign(auth, { withPasswordSignIn: guarded.withPasswordSignIn, withRegistration: guarded.withRegistration });
+    return Object.assign(auth, {
+      withPasswordSignIn: guarded.withPasswordSignIn, withRegistration: guarded.withRegistration,
+      withCodeReturn: guarded.withCodeReturn,
+      exchange: () => guarded.withCodeReturn('fixture', false, () => auth.exchangeCodeForSession('fixture')),
+    });
   }
   return { values, open, storage: storage() };
+}
+
+test('PKCE requires an owned, unique code and the matching verifier', async (t) => {
+  const env = fixture(t);
+  let sent = 0;
+  const auth = env.open(async () => { sent++; return Response.json(pending); });
+  await assert.rejects(auth.exchange(), /session changed/i);
+  env.values.set(verifierKey, verifier);
+  await assert.rejects(auth.withCodeReturn('', true, () => assert.fail('Missing code')), /session changed/i);
+  assert.match((await auth.exchangeCodeForSession('fixture')).error?.message, /session changed/i);
+  await auth.withCodeReturn('fixture', false, async () => {
+    await assert.rejects(auth.exchange(), /session changed/i);
+    assert.match((await auth.exchangeCodeForSession('unrelated')).error?.message, /session changed/i);
+  });
+  assert.equal(sent, 0);
+  assert.deepEqual([...env.values], [[verifierKey, verifier]]);
+  assert.ifError((await auth.exchange()).error);
+  assert.equal(sent, 1);
+  assert.equal(JSON.parse(env.values.get(key)).user.id, pending.user.id);
+});
+
+for (const change of ['login', 'verifier']) {
+  test(`a web callback cannot adopt a new ${change} while acquiring storage`, async (t) => {
+    const env = fixture(t, [[verifierKey, verifier]]);
+    const guarded = guardSessionWrites({
+      ...env.storage,
+      async updateIfCurrent(...args) {
+        if (change === 'login') env.values.set(key, JSON.stringify(next));
+        else env.values.set(verifierKey, nextVerifier);
+        return env.storage.updateIfCurrent(...args);
+      },
+    }, key, () => new Error('Session changed.'));
+    await assert.rejects(guarded.withCodeReturn('fixture', true, () => assert.fail('A stale exchange started')),
+      /session changed/i);
+    assert.equal(env.values.has(claimKey), false);
+    assert.equal(env.values.get(key), change === 'login' ? JSON.stringify(next) : undefined);
+    assert.equal(env.values.get(verifierKey), change === 'login' ? verifier : nextVerifier);
+  });
+}
+
+for (const change of ['replacement', 'replacement then logout', 'new verifier']) {
+  test(`web callback paused at the SDK verifier read rejects a ${change}`, { timeout: 5000 }, async (t) => {
+    const env = fixture(t, [[verifierKey, verifier]]);
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    let sent = 0;
+    const auth = env.open(async () => { sent++; return Response.json(pending); });
+    const read = auth.storage.getItem.bind(auth.storage);
+    auth.storage.getItem = async (name) => {
+      const value = await read(name);
+      if (name === verifierKey) {
+        entered.resolve();
+        await resume.promise;
+      }
+      return value;
+    };
+    const request = auth.exchange();
+    await entered.promise;
+    assert.ok(env.values.has(claimKey));
+    if (change === 'new verifier') env.values.set(verifierKey, nextVerifier);
+    else {
+      const arriving = env.open(async () => Response.json(next));
+      assert.ifError((await arriving.signInWithPassword(credentials)).error);
+      if (change === 'replacement then logout') assert.ok(await forgetLocalSession(env.storage, key, next));
+    }
+    resume.resolve();
+    assert.match((await request).error?.message, /session changed/i);
+    assert.equal(sent, 0);
+    assert.equal(env.values.has(claimKey), false);
+    if (change === 'replacement') assert.equal(JSON.parse(env.values.get(key)).user.id, next.user.id);
+    else assert.equal(env.values.has(key), false);
+    assert.equal(env.values.get(verifierKey), change === 'replacement' ? verifier
+      : change === 'new verifier' ? nextVerifier : undefined);
+  });
 }
 
 test('a stalled PKCE callback aborts before a late reply can install a recovery session', async (t) => {
@@ -52,7 +130,7 @@ test('a stalled PKCE callback aborts before a late reply can install a recovery 
     started.resolve(init.signal);
     return reply.promise;
   });
-  const request = old.exchangeCodeForSession('fixture');
+  const request = old.exchange();
   const signal = await started.promise;
   t.mock.timers.tick(20_001);
   assert.equal(signal.aborted, true);
@@ -116,7 +194,7 @@ for (const kind of ['pkce', 'password']) {
         started.resolve();
         return reply.promise;
       });
-      const request = kind === 'pkce' ? old.exchangeCodeForSession('fixture') : old.signInWithPassword(credentials);
+      const request = kind === 'pkce' ? old.exchange() : old.signInWithPassword(credentials);
       await started.promise;
 
       assert.ok(await forgetLocalSession(env.storage, key, original));
@@ -280,7 +358,7 @@ test('an email-confirmed sign-up leaves its verifier for the fresh callback', as
   assert.ok(env.values.has(verifierKey));
   assert.ok(!env.values.has(claimKey));
 
-  assert.ifError((await auth.exchangeCodeForSession('fixture')).error);
+  assert.ifError((await auth.exchange()).error);
   assert.equal(JSON.parse(env.values.get(key)).user.id, pending.user.id);
   assert.deepEqual([...env.values.keys()], [key]);
 });
@@ -296,7 +374,7 @@ for (const successful of [true, false]) {
         started.resolve();
         return reply.promise;
       });
-      const attempt = callback.exchangeCodeForSession('fixture');
+      const attempt = callback.exchange();
       await started.promise;
       assert.ifError((await callback.resetPasswordForEmail(credentials.email)).error);
       const replacement = env.values.get(verifierKey);
@@ -317,7 +395,7 @@ test('a fresh PKCE recovery saves the session and consumes only its verifier', a
     return Response.json(next);
   });
 
-  const { data, error } = await auth.exchangeCodeForSession('fixture');
+  const { data, error } = await auth.exchange();
   assert.ifError(error);
   assert.equal(data.redirectType, 'recovery');
   assert.equal(JSON.parse(env.values.get(key)).user.id, next.user.id);
@@ -343,7 +421,7 @@ test('an in-flight SDK renewal cannot restore completed recovery', async (t) => 
   const started = Promise.withResolvers();
   const reply = Promise.withResolvers();
   const callback = env.open(async () => Response.json(next));
-  assert.ifError((await callback.exchangeCodeForSession('fixture')).error);
+  assert.ifError((await callback.exchange()).error);
 
   const refreshing = env.open(async () => {
     started.resolve();
@@ -365,7 +443,7 @@ test('an in-flight SDK renewal cannot restore completed recovery', async (t) => 
 test('an unsuccessful PKCE callback cleans up its own verifier and claim', async (t) => {
   const env = fixture(t, [[verifierKey, verifier]]);
   const auth = env.open(async () => Response.json({ message: 'Expired callback' }, { status: 400 }));
-  assert.match((await auth.exchangeCodeForSession('fixture')).error?.message, /Expired callback/);
+  assert.match((await auth.exchange()).error?.message, /Expired callback/);
   assert.equal(env.values.size, 0);
 });
 
@@ -391,7 +469,7 @@ for (const replace of [false, true]) {
     }
     const callback = env.open(async () => Response.json(pending), { detectSessionInUrl: true });
 
-    const { error } = await callback.initialize();
+    const { error } = await callback.withCodeReturn('fixture', false, () => callback.initialize());
     if (replace) assert.match(error?.message, /Session changed/);
     else assert.ifError(error);
     assert.equal(JSON.parse(env.values.get(key)).user.id, replace ? next.user.id : pending.user.id);

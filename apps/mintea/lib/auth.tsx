@@ -160,9 +160,7 @@ export function AuthProvider({
       const { scope: startedScope } = boundary.snapshot();
       try {
         const { error } = link.kind === 'code'
-          ? await (link.isRecovery
-            ? sdkSessionStorage.withRecoveryCode(link.code, () => client.auth.exchangeCodeForSession(link.code))
-            : client.auth.exchangeCodeForSession(link.code))
+          ? await sdkSessionStorage.withCodeReturn(link.code, link.isRecovery, () => client.auth.exchangeCodeForSession(link.code))
           : await sdkSessionStorage.withTokenReturn(link.accessToken, link.refreshToken, () => client.auth.setSession({
             access_token: link.accessToken,
             refresh_token: link.refreshToken,
