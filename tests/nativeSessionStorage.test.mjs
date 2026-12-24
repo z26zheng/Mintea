@@ -92,6 +92,39 @@ test('a native startup refresh retry leaves a newly published recovery verifier 
   }
 });
 
+test('a failed native refresh cannot delete a recovery verifier written during removal staging', { timeout: 5000 }, async () => {
+  const { secure, storage, open } = fixture();
+  const verifier = `${key}-code-verifier`;
+  const userKey = `${key}-user`;
+  const saved = JSON.stringify({ user: { id: 'first' }, access_token: 'first-token', refresh_token: 'first-refresh' });
+  await storage.setItem(key, saved);
+  await storage.setItem(verifier, 'old verifier');
+  await storage.setItem(userKey, 'old user');
+  const guarded = guardSessionWrites(storage, key, () => new Error('stale refresh'), async () =>
+    Response.json({ error: 'invalid_grant' }, { status: 400 }));
+  await guarded.fetch('https://example.test/auth/v1/token?grant_type=refresh_token', {
+    method: 'POST', body: JSON.stringify({ refresh_token: 'first-refresh' }),
+  });
+
+  const entered = deferred();
+  const resume = deferred();
+  secure.after = async (action, name) => {
+    if (action !== 'set' || name !== stagedKey) return;
+    entered.resolve();
+    await resume.promise;
+  };
+  const removing = guarded.removeItem(key);
+  await entered.promise;
+  await guarded.setItem(verifier, 'new recovery verifier');
+  resume.resolve();
+  await removing;
+
+  const restarted = open();
+  assert.equal(await restarted.getItem(key), null);
+  assert.equal(await restarted.getItem(userKey), null);
+  assert.equal(await restarted.getItem(verifier), 'new recovery verifier');
+});
+
 for (const grant of ['pkce', 'password']) {
   test(`a held native ${grant} response cannot restore the login after local sign-out`, { timeout: 5000 }, async (t) => {
     const { storage, open } = fixture();
@@ -186,10 +219,11 @@ for (const leaving of [false, true]) {
         flowType: 'pkce', fetch: guarded.fetch,
       });
       t.after(() => auth.dispose());
-      const attempt = guarded.withTokenReturn(token, () => auth.setSession({
+      const accepted = [];
+      const attempt = guarded.withTokenReturn(token, 'fixture-refresh', () => auth.setSession({
         access_token: token,
         refresh_token: 'fixture-refresh',
-      }));
+      }), (accessToken) => accepted.push(accessToken));
       await started.promise;
       if (leaving) assert.ok(await forgetLocalSession(storage, key, old));
       response.resolve(Response.json({ id: 'fresh' }));
@@ -197,12 +231,125 @@ for (const leaving of [false, true]) {
       if (leaving) {
         assert.match(error?.message, /Session changed/);
         assert.equal(await open().getItem(key), null);
+        assert.deepEqual(accepted, []);
       } else {
         assert.ifError(error);
         assert.equal(JSON.parse(await open().getItem(key)).user.id, 'fresh');
+        assert.deepEqual(accepted, [token]);
       }
     });
 }
+
+function nativeTokenLink(reader, expiresAt) {
+  const toBase64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return {
+    user: { id: reader },
+    access_token: `${toBase64({ alg: 'HS256' })}.${toBase64({ sub: reader, session_id: `${reader}-login`, exp: expiresAt })}.fixture`,
+    refresh_token: `${reader}-refresh`,
+    expires_at: expiresAt,
+    expires_in: 3600,
+  };
+}
+
+function nativeTokenClient(t, storage, fetch) {
+  const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409), fetch);
+  const auth = new AuthClient({ url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
+    autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true, fetch: guarded.fetch });
+  t.after(() => auth.dispose());
+  return { auth, guarded };
+}
+
+test('an expired native token link saves the SDK rotation before announcing the accepted token', async (t) => {
+  const { storage, open, secure } = fixture();
+  const now = Math.floor(Date.now() / 1000);
+  const expired = nativeTokenLink('returning', now - 10);
+  const refreshed = { ...nativeTokenLink('returning', now + 3600), refresh_token: 'rotated-refresh' };
+  const events = [];
+  let calls = 0;
+  const { auth, guarded } = nativeTokenClient(t, storage, async (url, init) => {
+    assert.equal(new URL(url).searchParams.get('grant_type'), 'refresh_token');
+    assert.equal(JSON.parse(init.body).refresh_token, expired.refresh_token);
+    return ++calls === 1 ? Response.json({ message: 'Try again.' }, { status: 503 }) : Response.json(refreshed);
+  });
+  auth.onAuthStateChange((event, next) => {
+    if (event === 'TOKEN_REFRESHED') events.push([event, next.access_token]);
+  });
+  const result = await guarded.withTokenReturn(expired.access_token, expired.refresh_token, () => auth.setSession(expired), (token) => {
+    assert.match(secure.data.get(key), /^session-v2:/);
+    assert.ok(secure.data.has(stagedKey), 'accepts the token at pointer activation before cleanup');
+    events.push(['accepted', token]);
+  });
+
+  assert.ifError(result.error);
+  assert.equal(calls, 2);
+  assert.equal(result.data.session.access_token, refreshed.access_token);
+  assert.equal(JSON.parse(await open().getItem(key)).refresh_token, refreshed.refresh_token);
+  assert.deepEqual(events, [['accepted', refreshed.access_token], ['TOKEN_REFRESHED', refreshed.access_token]]);
+});
+
+for (const signedOut of [false, true]) {
+  test(`an expired native link refresh cannot ${signedOut ? 'restore access after sign-out' : 'displace a new login'}`,
+    { timeout: 5000 }, async (t) => {
+      const { storage, open } = fixture();
+      const now = Math.floor(Date.now() / 1000);
+      const expired = nativeTokenLink('returning', now - 10);
+      const refreshed = nativeTokenLink('returning', now + 3600);
+      const replacement = nativeTokenLink('replacement', now + 3600);
+      const started = Promise.withResolvers();
+      const reply = Promise.withResolvers();
+      const { auth, guarded } = nativeTokenClient(t, storage, async (url, init) => {
+        if (new URL(url).searchParams.get('grant_type') === 'password') return Response.json(replacement);
+        assert.equal(JSON.parse(init.body).refresh_token, expired.refresh_token);
+        started.resolve();
+        return reply.promise;
+      });
+      const accepted = [];
+      const attempt = guarded.withTokenReturn(expired.access_token, expired.refresh_token, () => auth.setSession(expired),
+        (token) => accepted.push(token));
+      await started.promise;
+
+      // The SDK started with an empty slot, so its own storage check alone
+      // would accept the stale reply even if another login came and went.
+      assert.ifError((await auth.signInWithPassword({ email: 'fixture@example.invalid', password: 'fixture' })).error);
+      if (signedOut) assert.ok(await forgetLocalSession(storage, key, replacement));
+      reply.resolve(Response.json(refreshed));
+
+      assert.match((await attempt).error?.message, /Session changed/);
+      const stored = JSON.parse(await open().getItem(key));
+      assert.equal(stored?.access_token ?? null, signedOut ? null : replacement.access_token);
+      assert.deepEqual(accepted, []);
+    });
+}
+
+test('a token link does not inherit the result of an unrelated in-flight SDK refresh', { timeout: 5000 }, async (t) => {
+  const { storage, open } = fixture();
+  const now = Math.floor(Date.now() / 1000);
+  const original = nativeTokenLink('existing', now + 3600);
+  const rotated = nativeTokenLink('existing', now + 3601);
+  const expired = nativeTokenLink('returning', now - 10);
+  await storage.setItem(key, JSON.stringify(original));
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const { auth, guarded } = nativeTokenClient(t, storage, async (url, init) => {
+    assert.equal(new URL(url).searchParams.get('grant_type'), 'refresh_token');
+    assert.equal(JSON.parse(init.body).refresh_token, original.refresh_token);
+    started.resolve();
+    return reply.promise;
+  });
+  const refresh = auth.refreshSession();
+  await started.promise;
+  const installing = Promise.withResolvers();
+  const attempt = guarded.withTokenReturn(expired.access_token, expired.refresh_token, () => {
+    installing.resolve();
+    return auth.setSession(expired);
+  }, () => assert.fail('An unrelated refresh must not accept the token link'));
+  await installing.promise;
+  reply.resolve(Response.json(rotated));
+
+  await assert.rejects(attempt, /Session changed/);
+  assert.ifError((await refresh).error);
+  assert.equal(JSON.parse(await open().getItem(key)).access_token, rotated.access_token);
+});
 
 test('older numeric chunks remain readable and the next write retires them and plaintext', async () => {
   const { secure, legacy, storage, open } = fixture();
@@ -731,6 +878,73 @@ test('a lost final removal acknowledgment still reports the committed removal', 
   assert.equal(await open().getItem(verifier), null);
 });
 
+test('a sign-up started from the sign-out callback keeps its verifier after private cleanup', { timeout: 5000 }, async () => {
+  const { secure, storage, open } = fixture();
+  const verifier = `${key}-code-verifier`;
+  const userKey = `${key}-user`;
+  const previous = session('first', 'original');
+  await storage.setItem(key, JSON.stringify(previous));
+  await storage.setItem(verifier, 'old verifier');
+  await storage.setItem(userKey, 'old user');
+  const entered = deferred();
+  const resume = deferred();
+  secure.before = async (action, name) => {
+    if (action !== 'remove' || name !== stagedKey) return;
+    entered.resolve();
+    await resume.promise;
+  };
+  let newSignup;
+  const removing = forgetLocalSession(storage, key, previous, [userKey], () => true, () => {
+    newSignup = storage.setItem(verifier, 'new sign-up verifier');
+  });
+  await entered.promise;
+  assert.ok(newSignup);
+  await newSignup;
+  resume.resolve();
+  assert.deepEqual(await removing, { accessToken: previous.access_token });
+
+  const restarted = open();
+  assert.equal(await restarted.getItem(key), null);
+  assert.equal(await restarted.getItem(userKey), null);
+  assert.equal(await restarted.getItem(verifier), 'new sign-up verifier');
+  const replacement = JSON.stringify(session('second', 'replacement'));
+  assert.equal(await storage.updateIfCurrent(key, (raw) => raw === null, [[key, replacement]]), true);
+  assert.equal(await restarted.getItem(key), replacement);
+  assert.equal(await restarted.getItem(userKey), null);
+});
+
+test('a verifier written during related cleanup gets its turn even if the old deletion fails', { timeout: 5000 }, async () => {
+  for (const fails of [false, true]) {
+    const { secure, storage, open } = fixture();
+    const verifier = `${key}-code-verifier`;
+    const previous = session('first', 'original');
+    await storage.setItem(key, JSON.stringify(previous));
+    await storage.setItem(verifier, 'old verifier');
+    const entered = deferred();
+    const resume = deferred();
+    let firstWrite = true;
+    secure.before = async (action, name) => {
+      if (name !== verifier) return;
+      if (fails && action === 'remove') throw new Error('cannot delete verifier');
+      if (action !== 'set' || !firstWrite) return;
+      firstWrite = false;
+      entered.resolve();
+      await resume.promise;
+      if (fails) throw new Error('cannot retire verifier');
+    };
+    const signingOut = forgetLocalSession(storage, key, previous);
+    await entered.promise;
+    const reading = storage.getItem(verifier);
+    const replacing = storage.setItem(verifier, 'new verifier');
+    resume.resolve();
+    assert.deepEqual(await signingOut, { accessToken: previous.access_token });
+    assert.equal(await reading, null);
+    await replacing;
+    assert.equal(await open().getItem(key), null);
+    assert.equal(await open().getItem(verifier), 'new verifier');
+  }
+});
+
 function session(reader, id, generation = 1) {
   const claims = Buffer.from(JSON.stringify({ sub: reader, session_id: id, iat: generation })).toString('base64url');
   return { user: { id: reader }, access_token: `fixture.${claims}.fixture` };
@@ -877,6 +1091,26 @@ test('a retry can finish the original removal after the keystore wrote the marke
   assert.equal(await open().getItem(related[0]), null);
   assert.ok(!secure.data.has(bankPrefix('a')));
   assert.equal(legacy.data.has(key), false);
+});
+
+test('sign-out retry leaves a recovery verifier saved after the original removal began', async () => {
+  const env = fixture();
+  const { storage, open } = env;
+  const previous = session('first', 'original');
+  const verifier = `${key}-code-verifier`;
+  const userKey = `${key}-user`;
+  await storage.setItem(key, JSON.stringify(previous));
+  await storage.setItem(verifier, 'old verifier');
+  await storage.setItem(userKey, 'old user');
+  const unlock = await interruptRemoval(env, previous, [userKey]);
+  unlock();
+  await storage.setItem(verifier, 'new recovery verifier');
+
+  assert.deepEqual(await forgetLocalSession(storage, key, previous, [userKey]), { accessToken: previous.access_token });
+  const restarted = open();
+  assert.equal(await restarted.getItem(key), null);
+  assert.equal(await restarted.getItem(userKey), null);
+  assert.equal(await restarted.getItem(verifier), 'new recovery verifier');
 });
 
 test('a retry still checks and removes a session when the unconfirmed write never landed', async () => {

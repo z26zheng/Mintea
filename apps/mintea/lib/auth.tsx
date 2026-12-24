@@ -92,13 +92,16 @@ export function AuthProvider({
   client: MinteaClient;
   children: ReactNode;
 }) {
-  const [sessionState, setSessionState] = useState(initialSessionState);
+  const boundary = useMemo(() => createAuthSessionBoundary<Session>(localSessionId), []);
+  const [{ sessionState, dataScope, isRecoveringPassword }, publishSession] = useState(() => ({
+    sessionState: initialSessionState,
+    dataScope: boundary.snapshot().scope,
+    isRecoveringPassword: false,
+  }));
   const [exit, setExit] = useState<Exit | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
-  const boundary = useMemo(() => createAuthSessionBoundary<Session>(localSessionId), []);
-  const [dataScope, setDataScope] = useState(() => boundary.snapshot().scope);
+  const recoveryTokens = useRef(new Set<string>());
   const committedExit = useRef<((status?: SignInStatus) => void) | null>(null);
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
     const { data, error } = await client.auth.getSession();
@@ -132,31 +135,33 @@ export function AuthProvider({
         return;
       }
 
-      // Mark recovery before the session lands. `onAuthStateChange` fires
-      // synchronously enough that the router could otherwise send the user to
-      // the dashboard between the exchange and this flag being set.
-      if (link.isRecovery) setIsRecoveringPassword(true);
-
-      const { error } =
-        link.kind === 'code'
+      const { scope: startedScope } = boundary.snapshot();
+      let recoveryToken: string | undefined;
+      try {
+        const { error } = link.kind === 'code'
           ? await client.auth.exchangeCodeForSession(link.code)
-          : await sdkSessionStorage.withTokenReturn(link.accessToken, () => client.auth.setSession({
+          : await sdkSessionStorage.withTokenReturn(link.accessToken, link.refreshToken, () => client.auth.setSession({
             access_token: link.accessToken,
             refresh_token: link.refreshToken,
-          })).catch((caught: unknown) => ({
-            error: caught instanceof Error ? caught : new Error('Could not check this sign-in link.'),
-          }));
-
-      if (error) {
-        if (link.isRecovery) setIsRecoveringPassword(false);
-        setLinkError(friendlyAuthError(error.message));
+          }), (acceptedToken) => {
+            // setSession emits SIGNED_IN or TOKEN_REFRESHED before resolving.
+            // Bind recovery to the token committed by this particular return.
+            if (link.isRecovery) {
+              recoveryToken = acceptedToken;
+              recoveryTokens.current.add(acceptedToken);
+            }
+          });
+        if (error) throw error;
+        setLinkError(null);
+      } catch (error) {
+        if (boundary.snapshot().scope !== startedScope) return;
+        setLinkError(error instanceof Error ? friendlyAuthError(error.message) : 'Could not check this sign-in link.');
         setIsLoading(false);
-        return;
+      } finally {
+        if (recoveryToken) recoveryTokens.current.delete(recoveryToken);
       }
-
-      setLinkError(null);
     },
-    [client],
+    [boundary, client],
   );
 
   // Native only: on web Supabase reads the URL itself via detectSessionInUrl.
@@ -196,9 +201,13 @@ export function AuthProvider({
       }
       const prior = boundary.snapshot();
       const priorId = prior.session && localSessionId(prior.session);
-      const sameLogin = priorId && next && prior.session?.user.id === next.user.id && priorId === localSessionId(next);
+      const sameLogin = prior.session && next && prior.session.user.id === next.user.id &&
+        (prior.session.access_token === next.access_token || (priorId && priorId === localSessionId(next)));
+      if (next && recoveryTokens.current.delete(next.access_token)) {
+        event = 'PASSWORD_RECOVERY';
+      }
       const scope = boundary.record(sameLogin && event === 'SIGNED_IN' ? 'TOKEN_REFRESHED' : event, next);
-      if (prior.session && !sameLogin && prior.scope !== scope && event !== 'PASSWORD_RECOVERY') {
+      if (prior.session && !sameLogin && prior.scope !== scope) {
         boundary.retire(prior.session);
       }
       latest = applySessionEvent(latest, event, next, status, scope !== prior.scope);
@@ -208,14 +217,8 @@ export function AuthProvider({
         if (next && !paused) void nativeExitWarning?.clear();
         setExit(paused ? { status: 'signed-out', pending: false } : null);
       }
-      setDataScope(scope);
-      setSessionState(latest);
+      publishSession({ sessionState: latest, dataScope: scope, isRecoveringPassword: boundary.snapshot().recovering });
       setIsLoading(false);
-
-      if (event === 'PASSWORD_RECOVERY') setIsRecoveringPassword(true);
-      else if (event === 'SIGNED_OUT' || (prior.session && prior.scope !== scope)) {
-        setIsRecoveringPassword(false);
-      }
     }
 
     // The subscription also restores the initial session from storage.
@@ -349,17 +352,83 @@ export function AuthProvider({
       },
 
       updatePassword: async (password) => {
-        const { error } = await client.auth.updateUser({ password });
-        if (error) throw new Error(friendlyAuthError(error.message));
-        if (boundary.snapshot().scope !== dataScope) return;
-        boundary.completeRecovery(dataScope);
-        setIsRecoveringPassword(false);
+        const expected = sessionState.session;
+        if (!expected || !isRecoveringPassword) throw new Error('Request a new password reset link.');
+        const { user: { id: expectedUser }, access_token: expectedToken } = expected;
+        const login = localSessionId(expected);
+        const changed = () => new Error('Your session changed. Sign in again.');
+        function currentRecovery() {
+          const current = boundary.snapshot();
+          const recovery = current.session;
+          if (!committedExit.current || current.scope !== dataScope || !current.recovering ||
+              !recovery || recovery.user.id !== expectedUser ||
+              (recovery.access_token !== expectedToken && (!login || localSessionId(recovery) !== login))) {
+            throw changed();
+          }
+          return recovery;
+        }
+        async function withVerifiedRecovery<T>(perform: (recovery: Session) => T) {
+          currentRecovery();
+          const raw = await sessionStorage.getItem(authSessionKey);
+          const saved = storedIdentity(() => raw);
+          const recovery = currentRecovery();
+          if (saved?.user.id !== recovery.user.id || saved.access_token !== recovery.access_token) throw changed();
+          return perform(recovery);
+        }
+
+        await withVerifiedRecovery((recovery) => updateRecoveryPassword(recovery, password));
+        await withVerifiedRecovery(() => {
+          boundary.completeRecovery(dataScope);
+          publishSession((current) => current.dataScope === dataScope ? { ...current, isRecoveringPassword: false } : current);
+        });
       },
     }),
     [boundary, client, dataClient, dataScope, exit, sessionState, isLoading, isRecoveringPassword, linkError],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+// The SDK's updateUser reads credentials from shared storage and saves its
+// response there. A password-only update needs neither operation.
+async function updateRecoveryPassword(recovery: Session, password: string) {
+  const origin = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  const apikey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  const failed = 'Could not save your password. Try again.';
+  if (!origin || !apikey || !recovery.access_token) throw new Error(failed);
+
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), 20_000);
+  let response: Response;
+  let result;
+  try {
+    response = await globalThis.fetch(origin.replace(/\/$/, '') + '/auth/v1/user', {
+      method: 'PUT',
+      redirect: 'error',
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: timeout.signal,
+      headers: {
+        apikey,
+        Authorization: `Bearer ${recovery.access_token}`,
+        'Content-Type': 'application/json',
+        'X-Supabase-Api-Version': '2024-01-01',
+      },
+      body: JSON.stringify({ password }),
+    });
+    result = await response.json().catch(() => null);
+  } catch {
+    throw new Error('Could not reach the server. Check your connection and try again.');
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!response.ok) {
+    const message = [result?.msg, result?.message, result?.error_description, result?.error]
+      .find((value) => typeof value === 'string' && value.length > 0);
+    throw new Error(message ? friendlyAuthError(message) : failed);
+  }
+  if ((result?.user ?? result)?.id !== recovery.user.id) throw new Error(failed);
 }
 
 /**

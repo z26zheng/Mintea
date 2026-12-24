@@ -51,13 +51,14 @@ type Manifest =
   | { kind: 'missing' | 'removed' | 'invalid' }
   | { kind: 'legacy'; count: number }
   | { kind: 'bank'; bank: Bank; count: number };
+type RelatedRemoval = readonly [name: string, value: string | null | undefined];
 type RemovalReceipt = {
   marker: string;
   previous: Manifest;
   raw: string | null;
-  related: readonly string[];
+  related: readonly RelatedRemoval[];
 };
-type RemovalFence = { receipt?: RemovalReceipt };
+type RemovalFence = { receipt?: RemovalReceipt; relatedCleanupFailed?: true };
 
 function parseManifest(raw: string | null): Manifest {
   if (raw === null) return { kind: 'missing' };
@@ -271,15 +272,33 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     });
   }
 
-  function finishRemoval(key: string, previous: Manifest, related: readonly string[]) {
+  const readRelated = (name: string) => inOrder(name, async () => readDurable(name, parseManifest(await secure.getItem(name))));
+
+  async function removeRelated([name, expected]: RelatedRemoval) {
+    if (expected === undefined) return;
+    await inOrder(name, async () => {
+      const previous = parseManifest(await secure.getItem(name));
+      if (await readDurable(name, previous) !== expected) return;
+      try {
+        await removeDurably(name, previous);
+      } catch (error) {
+        // Hide an old value that failed to clear. A queued replacement still
+        // gets its turn to write, including one triggered by the exit callback.
+        if (!removalFences.has(name)) removalFences.set(name, { relatedCleanupFailed: true });
+        throw error;
+      }
+    });
+  }
+
+  function finishRemoval(key: string, previous: Manifest, related: readonly RelatedRemoval[]) {
     // Cleanup cannot undo the committed removal.
     return Promise.allSettled([
-      retireLegacy(key, true), cleanRemoved(key, previous), ...related.map((name) => removeItem(name)),
+      retireLegacy(key, true), cleanRemoved(key, previous), ...related.map(removeRelated),
     ]);
   }
 
   async function removeChecked(key: string, pointer: string | null, previous: Manifest, raw: string | null, canCommit: () => boolean,
-    related: readonly string[] = [], onCommit?: () => void) {
+    related: readonly RelatedRemoval[] = [], onCommit?: () => void) {
     const fence = removalFences.get(key);
     const marker = `${REMOVED}:${++stageSequence}`;
     const stopReads = () => removalFences.set(key, {});
@@ -316,6 +335,11 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     });
   }
 
+  function writeFence(key: string) {
+    const fence = removalFences.get(key);
+    return fence?.relatedCleanupFailed ? undefined : fence;
+  }
+
   const storage = {
     getItem(key: string) {
       return inOrder(key, async () => {
@@ -349,9 +373,9 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     },
 
     setItem(key: string, value: string) {
-      const fence = removalFences.get(key);
+      const fence = writeFence(key);
       return inOrder(key, async () => {
-        const canPublish = () => removalFences.get(key) === fence;
+        const canPublish = () => writeFence(key) === fence;
         if (!canPublish()) return;
         await commit(key, value, parseManifest(await secure.getItem(key)), canPublish);
         if (canPublish()) removalFences.delete(key);
@@ -374,13 +398,14 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     removeItem,
 
     removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[], onCommit?: () => void) {
+      const names = [...new Set(related)].filter((name) => name !== key);
       return inOrder(key, async () => {
         const fence = removalFences.get(key);
         const previousPointer = await secure.getItem(key);
         const receipt = fence?.receipt;
         if (receipt && receipt.marker === previousPointer) {
-          const sameCleanup = related.length === receipt.related.length &&
-            related.every((name, index) => name === receipt.related[index]);
+          const sameCleanup = names.length === receipt.related.length &&
+            names.every((name, index) => name === receipt.related[index][0]);
           // Use the original session for the caller's session and scope checks.
           if (!sameCleanup || !matches(receipt.raw) || removalFences.get(key) !== fence) return false;
           removalFences.set(key, {});
@@ -392,7 +417,9 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
         const previous = parseManifest(previousPointer);
         const raw = await readDurable(key, previous);
         const canCommit = () => removalFences.get(key) === fence && matches(raw);
-        return removeChecked(key, previousPointer, previous, raw, canCommit, related, onCommit);
+        const records = await Promise.all(names.map(async (name): Promise<RelatedRemoval> =>
+          [name, await readRelated(name).catch(() => undefined)]));
+        return removeChecked(key, previousPointer, previous, raw, canCommit, records, onCommit);
       });
     },
   };
@@ -415,11 +442,24 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       return inOrder(key, async () => {
         const previousPointer = await secure.getItem(key);
         const previous = parseManifest(previousPointer);
+        const cleanupValues = updates.some(([name, value]) => name === key && value === null)
+          ? new Map<string, string | null | undefined>() : null;
         for (const [name, value] of expected) {
-          if (await inOrder(name, async () => readDurable(name, parseManifest(await secure.getItem(name)))) !== value) return false;
+          const actual = name === key ? await readDurable(key, previous) : await readRelated(name);
+          if (actual !== value) return false;
+          cleanupValues?.set(name, value);
         }
         const raw = await readDurable(key, previous);
         if (!matches(raw)) return false;
+        // Keep the values checked before staging. Related keys can be updated
+        // by a new password reset or sign-up while the session pointer commits.
+        if (cleanupValues) {
+          for (const [name, value] of updates) {
+            if (name !== key && value === null && !cleanupValues.has(name)) {
+              cleanupValues.set(name, await readRelated(name).catch(() => undefined));
+            }
+          }
+        }
         const fence = removalFences.get(key);
         const canPublish = () => removalFences.get(key) === fence && matches(raw);
         for (const [name, value] of updates) {
@@ -434,8 +474,10 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
             })) return false;
           } else if (name === key) {
             if (!await removeChecked(key, previousPointer, previous, raw, canPublish)) return false;
-          } else if (value === null) await storage.removeItem(name);
-          else await storage.setItem(name, value);
+          } else if (value === null) {
+            if (cleanupValues) await removeRelated([name, cleanupValues.get(name)]);
+            else await storage.removeItem(name);
+          } else await storage.setItem(name, value);
         }
         return true;
       });

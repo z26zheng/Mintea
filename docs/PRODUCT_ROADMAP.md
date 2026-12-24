@@ -1,6 +1,6 @@
 # Mintea Product Roadmap
 
-Updated December 23, 2026
+Updated December 24, 2026
 
 ## First release priority for shared devices
 
@@ -24,6 +24,13 @@ next login intact.
 Hold a password, registration or sign-in link response while a different
 browser tab signs out or signs in. Releasing the earlier response must leave
 the newer decision intact. Repeat with a delayed return to a phone.
+
+Request a new reset link as the last login exits. Its verifier must survive
+the earlier cleanup. A valid phone recovery link should open the password
+form even if its short-lived token needs refreshing. Financial requests
+must stay blocked during recovery. Replace the login before submitting,
+then again while the response is in flight. The earlier form must never
+change the new account’s password or dismiss its recovery screen.
 
 On iPhone and Android, check that the Settings label and tap target clear
 the device’s navigation controls. Restart after switching and after sign-out.

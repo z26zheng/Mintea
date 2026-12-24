@@ -1,3 +1,4 @@
+import type { AuthResponse } from '@supabase/supabase-js';
 import { toByteArray } from 'base64-js';
 
 type Session = { access_token: string; user: { id: string } };
@@ -76,12 +77,12 @@ type LocalStorage = {
   setItem(key: string, value: string): Promise<void>;
   removeItem(key: string): Promise<void>;
   updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
-    updates: readonly AuthStorageEntry[], expected?: readonly AuthStorageEntry[]): Promise<boolean>;
+    updates: readonly AuthStorageEntry[], expected?: readonly AuthStorageEntry[], onCommit?: () => void): Promise<boolean>;
   setIfCurrent(key: string, value: string, matches: (raw: string | null) => boolean): Promise<boolean>;
   removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[], onCommit?: () => void): Promise<boolean>;
 };
 
-type AuthReturn = { claim: string; previousLogin: string | null; verifier?: string };
+type AuthReturn = { claim: string; previousLogin: string | null; verifier?: string; acceptToken?: (token: string) => void };
 // A native HTTP request lives only as long as this process. The keystore's
 // conditional update rechecks the claim before publishing the active pointer.
 const nativeReturns = new WeakMap<LocalStorage['removeIfCurrent'], AuthReturn>();
@@ -132,21 +133,22 @@ export const webExchangeKey = (sessionKey: string) => `${sessionKey}-pending-ret
 export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKey: string,
   staleWrite: () => Error, send: typeof fetch = globalThis.fetch) {
   type CleanupSnapshot = { raw: string | null; verifier: string | null };
-  type RefreshAttempt = { body: string; snapshot: CleanupSnapshot; retryUntil: number };
+  type RefreshAttempt = { body: string; snapshot: CleanupSnapshot; retryUntil: number; returning?: AuthReturn };
+  type TokenLink = { accessToken: string; attempt?: AuthReturn };
   const observed = new Set<string>();
   const verifierKey = sessionKey + '-code-verifier';
   const userKey = sessionKey + '-user';
   const browser = 'readSessionSnapshot' in storage;
   const returnKey = webExchangeKey(sessionKey);
   const returns = new Map<string, AuthReturn>();
-  const installingTokens = new Set<string>();
+  const tokenLinks = new Map<string, TokenLink>();
   const browserExit: AuthStorageEntry[] = browser ? [[returnKey, null]] : [];
   let lastRead: string | null = null;
   let verifier: string | null = null;
   let failedRefresh: CleanupSnapshot | null = null;
   // Supabase coalesces refresh calls on this client. Match only the returned
   // token so an abandoned refresh can never block a separate password login.
-  let rotated: { token: string; original: string | null } | null = null;
+  let rotated: { token: string; original: string | null; returning?: AuthReturn } | null = null;
   let revokedUser: CleanupSnapshot | null = null;
   let retry: RefreshAttempt | null = null;
   let retryExpiry: ReturnType<typeof setTimeout> | undefined;
@@ -172,14 +174,19 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   async function captureRefresh(body: string): Promise<RefreshAttempt> {
     // AuthClient's automatic backoff is bounded to one 30-second tick.
     const retryUntil = Date.now() + 30_000;
+    let token: unknown;
+    try { token = JSON.parse(body)?.refresh_token; }
+    catch { /* No authority to save or delete a credential we cannot identify. */ }
+    // Capture the claim before awaiting storage. A retry or a late response
+    // must never inherit a newer return's authority to install a login.
+    const returning = typeof token === 'string' ? tokenLinks.get(token)?.attempt : undefined;
     const raw = await storage.getItem(sessionKey);
     const priorVerifier = await storage.getItem(verifierKey);
     let matches = false;
     try {
-      const token = JSON.parse(body)?.refresh_token;
       matches = Boolean(raw && typeof token === 'string' && token && JSON.parse(raw)?.refresh_token === token);
     } catch { /* No authority to delete a credential we cannot identify. */ }
-    return { body, snapshot: { raw: matches ? raw : null, verifier: priorVerifier }, retryUntil };
+    return { body, snapshot: { raw: matches ? raw : null, verifier: priorVerifier }, retryUntil, returning };
   }
 
   async function sendOtherRequest(input: RequestInfo | URL, init?: RequestInit) {
@@ -296,7 +303,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     }
   }
 
-  async function saveReturn(value: string, attempt: AuthReturn) {
+  async function saveReturn(value: string, token: string, attempt: AuthReturn) {
     const expected: AuthStorageEntry[] = attempt.verifier ? [[verifierKey, attempt.verifier]] : [];
     const updates: AuthStorageEntry[] = [[sessionKey, value]];
     const isCurrent = (raw: string | null) => loginId(raw) === attempt.previousLogin &&
@@ -306,8 +313,11 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       updates.unshift([returnKey, null]);
       if (attempt.verifier) updates.unshift([verifierKey, null]);
     }
+    const { acceptToken } = attempt;
+    // A startup read can see the published credential before cleanup finishes.
+    const onCommit = acceptToken && (() => acceptToken(token));
     try {
-      if (!await storage.updateIfCurrent(sessionKey, isCurrent, updates, expected)) throw staleWrite();
+      if (!await storage.updateIfCurrent(sessionKey, isCurrent, updates, expected, onCommit)) throw staleWrite();
     } catch (error) {
       await retireReturn(attempt, false);
       throw error;
@@ -348,7 +358,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
         // between that check and setItem. Even an opaque token is a refresh.
         const session = await response.clone().json();
         if (typeof session?.access_token !== 'string' || !session.access_token) throw staleWrite();
-        rotated = { token: session.access_token, original: attempt.snapshot.raw };
+        rotated = { token: session.access_token, original: attempt.snapshot.raw, returning: attempt.returning };
       }
       return response;
     } catch (error) {
@@ -367,20 +377,35 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   return {
     ...storage,
     fetch: guardedFetch,
-    async withTokenReturn<T>(token: string, install: () => Promise<T>): Promise<T> {
-      // The native compatibility link supplies the access token itself. Its
-      // GET /user is otherwise indistinguishable from an ordinary user read.
-      if (installingTokens.has(token)) throw staleWrite();
-      installingTokens.add(token);
-      let attempt: AuthReturn | undefined;
+    async withTokenReturn(accessToken: string, refreshToken: string, install: () => Promise<AuthResponse>,
+      onAcceptedAccessToken?: (token: string) => void): Promise<AuthResponse> {
+      // A native token link can install its original access token or the token
+      // the SDK obtains by refreshing the link's credentials.
+      if (tokenLinks.has(refreshToken) || Array.from(tokenLinks.values()).some((link) => link.accessToken === accessToken)) {
+        throw staleWrite();
+      }
+      const link: TokenLink = { accessToken };
+      tokenLinks.set(refreshToken, link);
       try {
-        attempt = await beginReturn();
-        returns.set(token, attempt);
-        return await install();
+        const attempt = link.attempt = await beginReturn();
+        let acceptedToken: string | undefined;
+        attempt.acceptToken = (token) => {
+          acceptedToken = token;
+          onAcceptedAccessToken?.(token);
+        };
+        returns.set(accessToken, attempt);
+        const result = await install();
+        // The SDK can share a different in-flight refresh with setSession.
+        // Only report success for the session committed by this return.
+        if (!result.error && (!acceptedToken || result.data.session?.access_token !== acceptedToken)) throw staleWrite();
+        return result;
       } finally {
-        installingTokens.delete(token);
-        if (attempt && returns.get(token) === attempt) {
-          returns.delete(token);
+        tokenLinks.delete(refreshToken);
+        const { attempt } = link;
+        if (attempt) {
+          if (returns.get(accessToken) === attempt) returns.delete(accessToken);
+          if (rotated?.returning === attempt) rotated = null;
+          if (retry?.returning === attempt) clearRetry();
           await retireReturn(attempt, false);
         }
       }
@@ -400,16 +425,17 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       }
       const id = key === sessionKey ? loginId(value) : null;
       const token = key === sessionKey ? storedAccessToken(value) : null;
-      const returning = token ? returns.get(token) : undefined;
+      const rotation = token && rotated?.token === token ? rotated : null;
+      if (rotation) rotated = null;
+      const returning = rotation?.returning ?? (token ? returns.get(token) : undefined);
       if (returning && token) {
-        returns.delete(token);
-        await saveReturn(value, returning);
+        if (returns.get(token) === returning) returns.delete(token);
+        await saveReturn(value, token, returning);
         // Browser initialization saves the callback twice. Its second write
         // must still match the login that was just committed.
         if (id) observed.add(id);
-      } else if (key === sessionKey && rotated && token === rotated.token) {
-        const { original } = rotated;
-        rotated = null;
+      } else if (rotation) {
+        const { original } = rotation;
         if (!original || !await storage.setIfCurrent(key, value, (raw) => raw === original)) throw staleWrite();
       } else if (id && observed.has(id)) {
         // Other updates (e.g. MFA) must still belong to the current login.
