@@ -112,9 +112,9 @@ and Undo paths recheck the reviewed transaction, tags, transfer counterpart
 and audience under locks. A changed audience requires a fresh decision.
 Never request a new audience while submitting the previous draft.
 
-The release gate requires schema contract `20261224050000` and the matching
+The release gate requires schema contract `20261224060000` and the matching
 published Edge revision. All 61 local API scenarios passed. A populated
-upgrade from 209 to 225 migrations preserved the account, transaction and
+upgrade from 209 to 226 migrations preserved the account, transaction and
 observation counts and the sum of balances. Hosted verification, provider
 connections and signed store review remain pending.
 [Database verification](PRODUCT_REVIEW.md#everyday-checks-december-24) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)

@@ -17,7 +17,7 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 225 migrations and contract `20261224050000`. All 61 local API scenarios passed. [Local results](#everyday-checks-december-24) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 226 migrations and contract `20261224060000`. All 61 local API scenarios passed. [Local results](#everyday-checks-december-24) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Sign-in and first use | Every main tab on a phone and the desktop sidebar lead to Profile. The signed-in email appears above both exits. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
@@ -95,6 +95,16 @@ both, all 61 API scenarios passed at `20261224050000`. A separate
 PostgreSQL and PostgREST test delayed Undo until a concurrent sharing
 change committed. The server refused to restore the private text.
 [Release procedure](RELEASE.md#rehearsal-and-verification)
+
+A third populated rehearsal reached 226 migrations and `20261224060000`
+with the same totals. Four WebKit checks used a 320 × 568 viewport.
+A $12.75 contribution took a $95 goal balance to $107.75. Cancel and
+Escape preserved it. Undo restored $95 even when the success reply was
+lost. A failure before commit offered **Check goal activity**, which made
+no write. Changing the balance to $150.25 from a second session rejected
+the stale correction and showed the updated amount. Switching users in a
+second tab closed the review without submitting it or revealing the goal
+to the next household.
 
 Local Edge checks used simulated providers. The credit flow verified one
 fictional report, denied a repeat request and cleared access on withdrawal.

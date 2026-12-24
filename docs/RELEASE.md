@@ -204,12 +204,19 @@ integration can start a production build before GitHub Actions finishes.
    [CSV purchase date check](../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql).
    Check contract `20261224040000`, then apply the
    [transaction audience check](../supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql).
-   Verify `20261224050000` and a cleared deployment revision before
+   Verify `20261224050000`, then apply the
+   [private savings correction](../supabase/migrations/20261224060000_reverse_private_goal_contribution.sql).
+   Verify `20261224060000` and a cleared deployment revision before
    deploying workers. Use two clients to submit the same amount from
    the same goal revision with distinct requests. Confirm a single
    increase and one history entry. Only the successful request should
    match the receipt, including after another client acknowledges it.
    Verify that neither the receipt list nor history exposes request keys.
+   Check the activity and correction RPC permissions. A Family member must
+   have no access to a private contribution. Race two owner sessions undoing
+   the same reviewed entry. Confirm the balance and revision change once,
+   the correction remains visible and the original request returns `MT410`.
+   Confirm that a stale balance or revision cannot change the goal.
    For CSV, preview a bank charge whose posting date is outside the statement.
    A matching purchase date, signed amount and original description should
    put it in **Possible matches**. Submit the same separate purchase with
@@ -245,7 +252,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261224050000@<full commit SHA>` for the exact build.
+   result must equal `20261224060000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -268,6 +275,12 @@ and category suggestions. Simulated credit, assisted bill and savings
 workflows also passed. The separate ledger fixture held Undo behind a
 concurrent change from private to Family. The old private description and
 memo stayed out of the shared account.
+
+A third populated run reached 226 migrations and `20261224060000` with the
+same counts and balance sum. The local ledger tests also discarded a
+successful correction reply and raced two owner sessions. The recorded
+balance changed once, and a later deposit of the same amount remained
+independent.
 [Current results](PRODUCT_REVIEW.md#everyday-checks-december-24)
 
 In the previous rehearsal, all 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST

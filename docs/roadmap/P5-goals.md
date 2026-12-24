@@ -77,6 +77,16 @@ pending. [Automated savings](../AUTOMATED_SAVINGS.md)
   receipt. A failed history check keeps the amount editable and pauses the
   save. If the server rejected a stale retry, **Review latest balance**
   refreshes the goal while preserving the amount.
+- **Implemented** — open **Goal activity** and choose **Undo contribution**
+  on the latest eligible manual addition to a private synced goal. Review the
+  amount, date and resulting balance. **Keep contribution** cancels. Undo
+  corrects the recorded total without moving money. The history labels the
+  entry **Undone** and excludes it from progress, the budget and repeat
+  warnings. Older entries, scheduled contributions, linked balances and
+  additions without a reviewed receipt are ineligible.
+  If a reply goes missing, use **Check goal activity** before reviewing
+  another change. If a second device edited the goal, review the latest
+  balance. [Correction rules](../../supabase/migrations/20261224060000_reverse_private_goal_contribution.sql)
 - Open **Goal activity** or **Recorded contributions** on a synced
   goal to see its dated additions. The list omits the starting balance and direct
   corrections to the saved amount, so its sum may differ from current progress.
