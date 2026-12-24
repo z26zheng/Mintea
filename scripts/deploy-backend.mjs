@@ -338,7 +338,34 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    ) as private_bill_payment_guard
+    ) as private_bill_payment_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224080000'
+    ) and not exists (
+      select 1
+      from (values
+        ('public.read_ledger_transaction_page_v3(integer,text,integer,date,timestamptz,uuid,text,uuid[],uuid[],uuid[],uuid[],uuid,boolean,date,date,bigint,bigint,boolean,text,text)',
+          array['p_limit', 'p_currency', 'p_offset', 'p_before_date', 'p_before_created_at', 'p_before_id',
+            'p_search', 'p_account_ids', 'p_category_ids', 'p_merchant_ids', 'p_tag_ids', 'p_family_member_id',
+            'p_assigned_review', 'p_start_date', 'p_end_date', 'p_min_cents', 'p_max_cents',
+            'p_needs_review', 'p_visibility', 'p_direction'], 18),
+        ('public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid)',
+          array['p_household_id', 'p_id', 'p_revision', 'p_limit', 'p_before_date', 'p_before_created_at', 'p_before_id'], 3)
+      ) as activity(signature, argument_names, default_count)
+      left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(activity.signature)
+      where rpc.oid is null or rpc.prokind <> 'f' or rpc.prosecdef
+        or rpc.provolatile <> 's' or not rpc.proretset or rpc.prorettype <> 'public.transactions'::regtype
+        or rpc.proargnames is distinct from activity.argument_names or rpc.proargmodes is not null
+        or rpc.pronargdefaults <> activity.default_count or rpc.provariadic <> 0
+        or ('search_path=""' = any(rpc.proconfig)) is distinct from true
+        or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        or has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        or exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    ) as chronological_activity_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -383,6 +410,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].private_bill_payment_guard !== true) {
     throw new Error('Could not verify the private bill payment migration, storage and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].chronological_activity_guard !== true) {
+    throw new Error('Could not verify the chronological Activity migration and RPCs. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);

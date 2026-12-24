@@ -11,6 +11,7 @@ const contributionHistory = '20261221005200_savings_contribution_history.sql';
 const merchantRescope = '20261221001000_account_scoped_merchants_and_rules.sql';
 const subscriptionPriceHistory = '20261221046300_manual_subscription_price_history.sql';
 const reviewedBillPayments = '20261224070000_review_private_bill_payments.sql';
+const chronologicalActivity = '20261224080000_order_activity_by_recorded_time.sql';
 const id = (value) => `86200000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 const ids = Object.fromEntries([
   'owner', 'member', 'household', 'item', 'checking', 'privateAccount', 'removedAccount',
@@ -303,7 +304,9 @@ test('a populated main database upgrades through every branch migration', async 
     const confirmedReminder = { plan_id: ids.billPlan, nominal_date: queuedReminder.nominal_date, due_date: queuedReminder.due_date };
     assert.deepEqual(await asRole(db, 'authenticated', ids.owner, () => confirmReminder(queuedReminder)), [confirmedReminder]);
     assert.deepEqual(await rows(db, 'select public.mintea_release_version() as value'), [{ value: `20261224060000@${'9'.repeat(40)}` }]);
-    await applyMigrations(db, upgrade.slice(billPaymentIndex));
+    const activityIndex = upgrade.indexOf(chronologicalActivity);
+    assert.equal(activityIndex, billPaymentIndex + 1);
+    await applyMigrations(db, upgrade.slice(billPaymentIndex, activityIndex));
 
     await t.test('the bill match upgrade preserves paid, ignored and moved marks without creating a payment link', async () => {
       assert.deepEqual(await rows(db, 'select public.mintea_release_version() as value'), [{ value: '20261224070000' }]);
@@ -338,6 +341,16 @@ test('a populated main database upgrades through every branch migration', async 
       const reminderAfterCorrection = await nextReminder();
       assert.deepEqual(await asRole(db, 'authenticated', ids.owner, () => confirmReminder(reminderAfterCorrection)), [confirmedReminder]);
     });
+
+    await t.test('the Activity upgrade clears the previously verified bill payment release revision', async () => {
+      const previousRevision = '9'.repeat(40);
+      await db.query('update mintea_deploy.backend set revision = $1', [previousRevision]);
+      assert.deepEqual(await rows(db, 'select public.mintea_release_version() as value'),
+        [{ value: `20261224070000@${previousRevision}` }]);
+      await applyMigrations(db, [chronologicalActivity]);
+      assert.deepEqual(await rows(db, 'select public.mintea_release_version() as value'), [{ value: '20261224080000' }]);
+    });
+    await applyMigrations(db, upgrade.slice(activityIndex + 1));
 
     await t.test('existing manual subscriptions keep their revision and can retain previous prices', async () => {
       const [upgraded] = await rows(db, `
