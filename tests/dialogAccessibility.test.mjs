@@ -345,16 +345,27 @@ const dialogReact = {
 };
 const unusedViewport = { useWebVisualViewport: () => undefined };
 
-test('transaction confirmation exposes its title as the dialog name and a level 2 heading', () => {
+test('transaction confirmation activates Escape before the web surface animates and has a named heading', () => {
+  const Platform = { OS: 'web' };
   const { LedgerActionDialog } = load('components/LedgerActionDialog.tsx', {
     react: dialogReact,
-    'react-native': { Platform: { OS: 'web' }, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
+    'react-native': { Platform, View: 'view', Pressable: 'pressable', ScrollView: 'scroll', Text: 'text' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/useWebVisualViewport': unusedViewport,
     './PickerModal': { PickerBackdrop: 'backdrop', PickerModal: 'modal' },
   });
-  const dialog = LedgerActionDialog({ title: 'Remove this transaction?', onClose() {} });
+  let closed = 0;
+  const options = { title: 'Remove this transaction?', onClose() { closed++; } };
+  const dialog = LedgerActionDialog(options);
+  assert.equal(dialog.props.animationType, 'none');
+  assert.ok(find(dialog, (props) => props.dataSet?.ledgerDialog === 'surface'));
+  dialog.props.onRequestClose();
+  assert.equal(closed, 1);
+  for (const os of ['ios', 'android']) {
+    Platform.OS = os;
+    assert.equal(LedgerActionDialog(options).props.animationType, 'fade');
+  }
   assert.equal(dialog.props['aria-label'], 'Remove this transaction?');
   assert.equal(find(dialog, ({ accessibilityRole }) => accessibilityRole === 'header')['aria-level'], 2);
 });
