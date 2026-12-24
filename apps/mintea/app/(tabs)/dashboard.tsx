@@ -37,7 +37,7 @@ import { ProfileShortcut } from '../../components/AppNavigation';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { focusNativeSetting } from '../../components/settings/nativeSettingsFocus';
-import { overviewCardsForActivity, overviewRowLayout, overviewRows, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
+import { overviewCardsForActivity, overviewRowLayout, overviewRows, fitsDefaultOverviewGrid, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
 import { useOverviewLayout } from '../../components/overview/OverviewLayoutEditor';
 import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyProvider';
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
@@ -432,6 +432,9 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const billAccessChanged = recurring.data && !recurring.data.truncated &&
     !overviewBillScopeMatches(accounts, recurring.data.accounts, bills);
   const periodError = unavailable || unavailableRead(period) || Boolean(period.data?.truncated);
+  const displayedCards = overviewCardsForActivity(visible, periodError);
+  const grid = Platform.OS === 'web' && details && hasAccounts && prefs.ready && monthly &&
+    (rows.length > 2 || bills.length > 1) && fitsDefaultOverviewGrid(displayedCards, layoutWidth);
   const earliestFailed = preset === 'ALL' && unavailableRead(earliest);
   const emptyActivity = overviewEmptyActivity({ page, accounts: entryAccounts.eligible, viewer: profile.id,
     verified: verified && activityVisible && !activityFailed && recent.isSuccess && !recent.isFetching && categories.isSuccess });
@@ -649,7 +652,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               {currencies.length > 1 ? <CombinedBalanceLink onPress={openCombined} /> : null}
             </View>
           ) : null}
-          <View className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}>
+          <View className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
+            {...(grid ? { dataSet: { overviewGrid: 'default' } } : {})}>
             {details && !hasAccounts && !skipSetup ? (
               <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
                 firstAccount={!!removalPages && !canRecover} recoveryAction={canRecover ? (
@@ -688,7 +692,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </Text>
                 <Button label="Edit overview" onPress={prefs.edit} />
               </Card>
-            ) : overviewRows(overviewCardsForActivity(visible, periodError), true).map((row) => {
+            ) : overviewRows(displayedCards, true).map((row) => {
               const { horizontal, pairSummaries } = overviewRowLayout(row, layoutWidth);
               // Fill a short companion stack without stretching a balance card beside a long ledger.
               const stretch = horizontal && row.second.length === 2 && (
@@ -705,7 +709,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                     return (
                       <View key={side} className={`min-w-0 gap-3 sm:gap-5 ${horizontal ? (row.weight === side ? 'flex-[1.65]' : 'flex-1') : pairs ? 'flex-row' : ''}`}>
                         {column.map((id) => (
-                          <View key={id} className={`min-w-0 ${pairs ? 'flex-1' : ''} ${stretch && side === 'first' ? 'grow' : ''}`}>{cards[id]}</View>
+                          <View key={id} {...(grid ? { dataSet: { overviewCard: id } } : {})}
+                            className={`min-w-0 ${pairs ? 'flex-1' : ''} ${stretch && side === 'first' ? 'grow' : ''}`}>
+                            {cards[id]}
+                          </View>
                         ))}
                       </View>
                     );

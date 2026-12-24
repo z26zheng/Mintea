@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createOverviewPrivacy } from '../apps/mintea/lib/overviewPrivacy.ts';
 import {
   DEFAULT_OVERVIEW, OVERVIEW_CARDS, moveOverviewCard, overviewCardsForActivity, overviewRowLayout, overviewRows,
-  overviewStorageKey, parseOverviewLayout, toggleOverviewCard, visibleOverviewCards,
+  overviewStorageKey, parseOverviewLayout, toggleOverviewCard, fitsDefaultOverviewGrid, visibleOverviewCards,
 } from '../apps/mintea/lib/overviewLayout.ts';
 
 test('Overview conceals details before load, remembers only the choice and keeps each reader separate', async () => {
@@ -145,6 +145,19 @@ test('a saved pair of monthly summaries shares space beside the chart without mo
     { first: ['cash'], second: ['budget'], weight: 'equal' },
     { first: ['trend'], second: [], weight: 'equal' },
   ]);
+});
+
+test('only a complete wide Overview uses the default desktop card positions', () => {
+  const visible = visibleOverviewCards(DEFAULT_OVERVIEW);
+  assert.equal(fitsDefaultOverviewGrid(visible, 880), true);
+  assert.equal(fitsDefaultOverviewGrid(visible, 879), false);
+  const customized = moveOverviewCard(DEFAULT_OVERVIEW, 'cash', -1);
+  assert.equal(fitsDefaultOverviewGrid(visibleOverviewCards(customized), 1100), false);
+  assert.equal(fitsDefaultOverviewGrid(visibleOverviewCards(DEFAULT_OVERVIEW, false), 1100), false);
+  assert.equal(fitsDefaultOverviewGrid(overviewCardsForActivity(visible, true), 1100), false);
+  for (const card of OVERVIEW_CARDS) {
+    assert.equal(fitsDefaultOverviewGrid(visibleOverviewCards(toggleOverviewCard(DEFAULT_OVERVIEW, card)), 1100), false);
+  }
 });
 
 test('a single monthly error retains the default trend and activity pairing', () => {

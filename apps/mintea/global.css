@@ -57,6 +57,38 @@
   }
 }
 
+/* Stagger the default desktop cards while keeping the same DOM and focus
+   order as the single column. Long bills can share height with spending
+   instead of forcing a blank band below the cash flow card. */
+@supports (display: grid) and (display: contents) {
+  #root [data-overview-grid="default"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    grid-template-areas:
+      "trend    activity"
+      "trend    budget"
+      "cash     budget"
+      "cash     bills"
+      "spending bills"
+      "spending goal";
+    align-items: stretch;
+  }
+
+  #root [data-overview-grid="default"] > div,
+  #root [data-overview-grid="default"] > div > div {
+    display: contents;
+  }
+
+  [data-overview-card="trend"] { grid-area: trend; }
+  [data-overview-card="activity"] { grid-area: activity; }
+  [data-overview-card="budget"] { grid-area: budget; }
+  [data-overview-card="cash"] { grid-area: cash; }
+  [data-overview-card="bills"] { grid-area: bills; }
+  [data-overview-card="goal"] { grid-area: goal; }
+  [data-overview-card="spending"] { grid-area: spending; }
+  #root [data-overview-card] > div:only-child { flex-grow: 1; }
+}
+
 .mintea-recovery {
   display: flex;
   flex: 1;

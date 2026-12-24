@@ -5,6 +5,15 @@ export type OverviewCard = typeof OVERVIEW_CARDS[number];
 export type OverviewLayout = { order: OverviewCard[]; hidden: OverviewCard[] };
 
 export const DEFAULT_OVERVIEW: OverviewLayout = { order: [...OVERVIEW_CARDS], hidden: ['balances'] };
+const dashboardCards = visibleOverviewCards(DEFAULT_OVERVIEW);
+const wideWorkspace = 880;
+
+/** The two-column grid uses the default reading order. Customized and
+ * partial workspaces keep the reader's row layout at every width. */
+export function fitsDefaultOverviewGrid(cards: readonly OverviewCard[], width: number): boolean {
+  return width >= wideWorkspace && cards.length === dashboardCards.length &&
+    cards.every((card, index) => card === dashboardCards[index]);
+}
 const isCard = (value: unknown): value is OverviewCard =>
   typeof value === 'string' && OVERVIEW_CARDS.some((id) => id === value);
 
@@ -94,7 +103,7 @@ export function overviewRows(cards: OverviewCard[], columns: boolean): OverviewR
 /** Width is measured inside the workspace, after the navigation rail and margins. */
 export function overviewRowLayout(row: OverviewRow, width: number) {
   const hasTrend = row.first.includes('trend') || row.second.includes('trend');
-  const horizontal = row.second.length > 0 && (width >= 880 || (!hasTrend && width >= 660 && row.weight === 'equal'));
+  const horizontal = row.second.length > 0 && (width >= wideWorkspace || (!hasTrend && width >= 660 && row.weight === 'equal'));
   const activityStack = row.second.length > 1 && row.second.includes('activity');
   const pairSummaries = !horizontal && width >= 660 && (row.first.length > 1 || (row.second.length > 1 && !activityStack));
   return { horizontal, pairSummaries };
