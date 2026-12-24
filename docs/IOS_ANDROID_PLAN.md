@@ -247,6 +247,14 @@ Retrying an interrupted switch opened the other-account prompt with
 empty fields. Android also handled Back on the confirmation and returned
 typing to the password field after a delayed sign-in was canceled.
 
+The notification controller now ties enrollment errors to the sign-in that
+started setup. During the device check, interrupt enrollment and switch
+accounts. Only a failed device removal should follow the switch. Verify
+**Retry removal** before enabling alerts on the new account. Release a
+delayed alert and check that it leaves the new account on the same screen.
+These cases passed with a simulated notification adapter. Live delivery and
+system permissions still need a configured device build.
+
 The tests used local services and simulator signatures. Repeat with
 store-signed builds and hardware before release.
 
