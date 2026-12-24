@@ -12,6 +12,14 @@ action and never requests a bank login.
 
 ### Daily tasks to verify on both platforms
 
+- Open the sample and choose **See cash flow**. **Where it went** includes
+  the $86.42 unplanned purchase. Assign it to Groceries. Check that Groceries
+  changes from $343.16 to $429.58 and June spending stays at $2,763.10.
+  Try Back before and after making a change.
+- Check actual tap sizes. A utility class based on rem units can shrink
+  with the native base font size. The Profile, sign-in, Help, sample and
+  shared action controls use explicit minimum heights of 44 points on
+  iOS and 48 dp on Android. Verify large type and short screens separately.
 - Start account creation and choose **Stop waiting**. Check that the
   password clears and a delayed reply cannot replace a different login.
   Open Help from a verification challenge, then choose **Continue sign-in
@@ -608,7 +616,7 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261224030000` and
+1. **Staging.** Rehearse a populated upgrade through `20261224040000` and
    verify row access, authentication assurance, private storage and the
    deployed Edge revision. Verify email delivery and suppression in staging
    before enabling hosted delivery. [Release procedure](RELEASE.md)

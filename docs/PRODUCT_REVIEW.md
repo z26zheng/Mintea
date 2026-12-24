@@ -17,7 +17,7 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 223 migrations and contract `20261224030000`. All 61 local API scenarios passed. [Local results](#everyday-checks-december-24) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 224 migrations and contract `20261224040000`. All 61 local API scenarios passed. [Local results](#everyday-checks-december-24) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Sign-in and first use | On Overview, Profile opens both exit controls next to the signed-in identity. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
@@ -35,6 +35,11 @@ fresh form.
 | Task | Finding and check |
 |---|---|
 | Find Profile | Short windows could push the account link out of view. In WebKit, the link stayed on screen at five desktop and tablet sizes, down to 980 × 344. Each target was at least 44 pixels in both directions. Escape canceled the exit. |
+| Use a short sidebar | WebKit reached every destination at seven window sizes. On the wide sidebar and the narrow rail, Enter or Space moved keyboard focus to a revealed link. The return control brought focus to the first destination. Profile stayed in place. |
+| Leave Family during a switch | A delayed Family departure reply could replace a later sign-in’s current page. One tab left Family. A second tab switched accounts before the reply arrived. Releasing it kept the new person on their own Profile. |
+| Recover a bill update | A 320-pixel window showed **Check payment status** when a saved payment lost its reply. The check found the exact bill and date. **Review payment** and Undo cleared the mark without saving twice. |
+| Review a bank purchase before importing | A December 21 CSV included a $4.75 purchase posted on December 23. The preview flagged the authorization date. A $65.32 purchase was saved while the browser waited for the reply. **Check for imported rows** showed one exact match, one possible match and zero rows to post. The three requests were a preview, a save and a preview. |
+| Import the same statement twice | Two PostgreSQL sessions submitted a reviewed purchase, one with a category and one without. In either order, the second session waited for the first, returned an updated preview and added zero rows. |
 | Retry a switch | WebKit blocked sign-out during an account switch. Retry reopened a blank account chooser both in place and after reloading. An unrelated login retired the warning. A provider test delivered a stale Android Google callback while a second chooser was open. Only the current return completed sign-in. |
 | Follow a Family link | A retry could forget an invitation opened while an account switch was blocked. After the fix, a second fictional user reached the correct invitation review. The sign-in URL and browser storage contained no invitation token. Joining still required a separate decision. |
 | Reach Help | At four desktop sizes, from 1,060 × 480 to 1,440 × 1,000, the fixed sidebar showed one Help link beside Appearance. Closing Help returned keyboard focus to the link. Profile showed both exits in dark mode. |
@@ -47,10 +52,11 @@ fresh form.
 | Distinguish equal amounts | Two tabs submitted $12.75 each. The first request never reached the server. Its tab identified the second receipt as a possible separate entry. A status check restored the first amount beside the refreshed balance. Cancel and reload left one contribution. In a separate test, the original request succeeded and another client acknowledged it. A single lookup confirmed it without another write. |
 | Find free help | Search opened the U.S. report guide and the official link also appeared while signed out. Both bill guides exposed a private request template with no tracked bills. Neither guide submitted a request. |
 | Keep sign-ins separate | Tests paused registration while preparing a confirmation and while waiting for a reply. Switching accounts retired both attempts. In WebKit, verification Help omitted the pending Family invitation from its address. Returning kept the invitation, cleared the six-digit code and allowed cancellation to a blank sign-in form. |
+| Replace a saved mobile login | A newer link could interrupt the final write of an older link. Activation and acceptance now happen together after the last check. Storage tests verified a failed replacement kept the original login on restart. |
 
 The local rehearsal upgraded the original 19 migrations to 209 and kept
 six accounts, 300 transactions and 2,706 observations. After more
-fictional records were added, the upgrade from 209 to 223 kept seven
+fictional records were added, the upgrade from 209 to 224 kept seven
 accounts, 303 transactions, 2,708 observations and the exact sum of
 balances. All 61 API scenarios passed after updating the test clients
 to send reviewed account visibility and contribution revisions.

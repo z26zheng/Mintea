@@ -18,6 +18,9 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   confirm a paused savings balance and check an interrupted save. Search
   opens the specific Income, Refund or Transfer form on an explicit request.
   A synced goal retains a receipt for a new, unacknowledged contribution.
+  The statement preview checks posted bank purchase dates as well as
+  posting dates. A reader can check a delayed import or payment update
+  before trying to save again.
   The [everyday checks](PRODUCT_REVIEW.md#everyday-checks-december-24)
   cover where to find the controls and what should survive a switch.
 - **The ledger is broad.** Manual and linked accounts, real estate, transfer

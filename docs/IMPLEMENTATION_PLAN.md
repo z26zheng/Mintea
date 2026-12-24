@@ -106,9 +106,9 @@ and its receipt in the same transaction. Check the exact request, goal
 and amount after a lost reply. Acknowledging the receipt leaves the
 contribution in history and available for the owner to verify.
 
-The release gate requires schema contract `20261224030000` and the matching
+The release gate requires schema contract `20261224040000` and the matching
 published Edge revision. All 61 local API scenarios passed. A populated
-upgrade from 209 to 223 migrations preserved the account, transaction and
+upgrade from 209 to 224 migrations preserved the account, transaction and
 observation counts and the sum of balances. Hosted verification, provider
 connections and signed store review remain pending.
 [Database verification](PRODUCT_REVIEW.md#everyday-checks-december-24) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)

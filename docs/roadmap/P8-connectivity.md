@@ -195,6 +195,22 @@ statement source when the description differs. Include the CSV line only
 after checking that it is another purchase. Exact matches still count
 occurrences so a file can contain legitimate repeated purchases.
 
+With the [purchase date check](../../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql),
+a posted bank charge can also appear in **Possible matches** when the
+statement uses the bank’s authorization date. The original description
+and signed amount must match. The posting date may fall outside the file.
+Exact matches and pending holds take priority. A bank entry can account
+for only one row in a preview. A possible match stays out unless the
+reader chooses **Include as a separate transaction**.
+
+If an import reply is missing, choose **Check for imported rows**.
+This previews the same file and reports how many selected rows have an
+exact match now. Another client may have recorded those purchases.
+Inspect Activity before including anything again. A stalled preview or
+destination check offers **Retry preview**. Either check preserves the
+original column mapping and number format while the form is open. Review
+categories and possible matches again before approving a new import.
+
 If a bank posts a charge after the wait, open **Import transactions → Review
 purchase overlaps**. Choose an account you own and a date range of up to 93
 days. Mintea compares posted debits with the same original description and

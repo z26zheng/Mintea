@@ -200,12 +200,19 @@ integration can start a production build before GitHub Actions finishes.
    Next apply [reviewed savings contributions](../supabase/migrations/20261224020000_reviewed_savings_contributions.sql).
    This advances the contract from `20261223033000` to `20261224020000`.
    Apply the [contribution lookup](../supabase/migrations/20261224030000_check_savings_contribution.sql).
-   Verify `20261224030000` and a cleared deployment revision before
+   Check contract `20261224030000`, then apply the
+   [CSV purchase date check](../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql).
+   Verify `20261224040000` and a cleared deployment revision before
    deploying workers. Use two clients to submit the same amount from
    the same goal revision with distinct requests. Confirm a single
    increase and one history entry. Only the successful request should
    match the receipt, including after another client acknowledges it.
    Verify that neither the receipt list nor history exposes request keys.
+   For CSV, preview a bank charge whose posting date is outside the statement.
+   A matching purchase date, signed amount and original description should
+   put it in **Possible matches**. Submit the same separate purchase with
+   and without a category from two clients. Confirm one insert. Repeat
+   with the other client first. Both previews should then find an exact match.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
    the cleanup migration and service-only access to the completion function.
@@ -213,8 +220,11 @@ integration can start a production build before GitHub Actions finishes.
    grant, with no earlier overload left available.
    The savings check requires both contribution migrations, the expected
    argument types and names for all four functions and one definition per
-   name. Only the authenticated role among the three API roles may execute
-   them. A missing or failed check stops the job before worker promotion.
+   name. The CSV check verifies the matching migration, both import signatures,
+   argument names and caller permissions. Both imports must run with the
+   caller’s privileges. Only the authenticated role among the three API roles
+   may execute these six functions. A missing or failed check stops the job
+   before worker promotion.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
    integrations for email feedback and native dispatch require their own
@@ -225,7 +235,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261224030000@<full commit SHA>` for the exact build.
+   result must equal `20261224040000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -237,9 +247,9 @@ integration can start a production build before GitHub Actions finishes.
 
 On December 24, a local PostgreSQL 17 rehearsal upgraded a populated
 database from 19 to 209 migrations. After adding test records, the upgrade
-from 209 to 223 preserved seven accounts, 303 transactions, 2,708 balance
+from 209 to 224 preserved seven accounts, 303 transactions, 2,708 balance
 observations and the sum of account balances. All 61 local API scenarios
-passed through PostgREST at contract `20261224030000`.
+passed through PostgREST at contract `20261224040000`.
 [Current results](PRODUCT_REVIEW.md#everyday-checks-december-24)
 
 In the previous rehearsal, all 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST
