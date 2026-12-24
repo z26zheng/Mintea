@@ -917,6 +917,29 @@ function duplicateAgenda(input, complete = true) {
   return subscriptionReviewAgenda(bills, events, input.today ?? TODAY, complete);
 }
 
+test('confirming a posted charge keeps duplicate subscription evidence tied to the actual payee', () => {
+  const input = duplicateFixture();
+  input.accounts[0] = privateChecking;
+  input.plans[0].updated_at = billRevision;
+  const duplicates = (fixture) => duplicateAgenda(fixture).possibleDuplicates.map(({ schedules }) =>
+    schedules.map(({ bill, latest }) => [bill.id, latest.id, latest.date, latest.amountCents, latest.payee]));
+  const before = duplicates(input);
+  assert.deepEqual(before, [[
+    ['a', 'a-12', '2026-12-10', 1500, 'preferred-merchant'],
+    ['b', 'b-12', '2026-12-12', 1500, 'preferred-merchant'],
+  ]]);
+  input.reviewedPaymentMatches = [{
+    ...reviewedPayment, bill_id: 'a', payment_id: 'a-12', nominal_date: '2026-12-10', payment_date: '2026-12-10',
+  }];
+  assert.deepEqual(duplicates(input), before);
+  assert.deepEqual(duplicates({ ...input, ledger: input.ledger.map((row) =>
+    row.id === 'a-12' ? { ...row, payee: 'different-merchant' } : row) }), []);
+  const missing = { ...input, ledger: input.ledger.filter(({ id }) => id !== 'a-12') };
+  assert.deepEqual(duplicates(missing), []);
+  assert.ok(workspace(missing).events.some((event) =>
+    event.reviewedPaymentMatch?.payment_id === 'a-12' && event.status === 'posted'));
+});
+
 test('independently paid schedules group once per service and currency and retain the scheduled outflows', () => {
   const input = duplicateFixture();
   input.plans.push(

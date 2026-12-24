@@ -994,7 +994,7 @@ export function buildRecurringWorkspace({
     plan.id, billScheduleOccurrences(plan, byPlan.get(plan.id) ?? [], range),
   ]));
   const occurrenceKey = (billId: string, day: string) => `${billId}/${day}`;
-  const reviewedByOccurrence = new Map<string, ReviewedBillPaymentMatch>();
+  const reviewedByOccurrence = new Map<string, { match: ReviewedBillPaymentMatch; payee: string | undefined }>();
   const reviewedIds = new Set<string>();
   if (reviewedPaymentMatches.length) {
     const knownPayments = new Map(availableLedger.map((payment) => [payment.id, payment]));
@@ -1017,7 +1017,7 @@ export function buildRecurringWorkspace({
       const key = occurrenceKey(plan.id, occurrence.nominalDate);
       if (reviewedIds.has(match.payment_id) || reviewedByOccurrence.has(key)) continue;
       reviewedIds.add(match.payment_id);
-      reviewedByOccurrence.set(key, match);
+      reviewedByOccurrence.set(key, { match, payee: live?.payee });
     }
   }
   // A reviewed payment is already assigned. Inference, price review and
@@ -1145,14 +1145,21 @@ export function buildRecurringWorkspace({
         events.push(event);
         continue;
       }
-      const reviewed = reviewedByOccurrence.get(occurrenceKey(plan.id, nominalDate));
-      if (reviewed) {
+      const evidence = reviewedByOccurrence.get(occurrenceKey(plan.id, nominalDate));
+      if (evidence) {
+        const { match: reviewed, payee } = evidence;
         event.reviewedPaymentMatch = reviewed;
         event.paymentId = reviewed.payment_id;
         event.amountCents = reviewed.amount_cents;
         event.date = reviewed.payment_date;
         event.status = 'posted';
-        bill.payments.push({ id: reviewed.payment_id, date: reviewed.payment_date, amountCents: reviewed.amount_cents });
+        const payment = { id: reviewed.payment_id, date: reviewed.payment_date, amountCents: reviewed.amount_cents };
+        bill.payments.push(payment);
+        // A confirmation can settle a date without ledger history. Only the
+        // matching ledger row establishes a payee for duplicate detection.
+        if (plan.classification === 'subscription' && payee) {
+          (bill.postedSubscriptionCharges ??= []).push({ ...payment, payee, nominalDate });
+        }
         events.push(event);
         continue;
       }
