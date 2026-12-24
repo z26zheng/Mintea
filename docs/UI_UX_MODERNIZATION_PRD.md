@@ -18,7 +18,10 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   Appearance in the fixed desktop footer and return focus to Help on close.
 - When the sidebar is too short to show every page, offer a visible
   control to reach the links below and a way back to the top. Keep
-  Profile in place. Hide the extra control when every link fits.
+  Profile in place. Hide the extra control when every link fits. In a short
+  tablet window, prioritize Search, Home, Accounts, Activity and Budget.
+- Give fields a visible outline and a distinct focus ring. Keep at least
+  3:1 contrast against both the fill and adjacent surface in each theme.
 - Give the asset and liability figures room to show their cents. Move
   the account and balance actions below the figures when the card is
   narrow, including when the full sidebar replaces the tablet rail.
@@ -31,9 +34,9 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   the review readable before confirmation and return keyboard focus on
   Cancel or failure. Omit identifying information on a locked screen.
 - If a session check is slow, keep the workspace covered and offer an
-  exit. If sign-out fails, make **Try signing out again** the primary
-  action and keep **Continue sign-in** separate. Reloading the tab should
-  keep this decision visible when the browser allows tab storage.
+  exit. After a failed exit, offer **Retry account switch** or **Try
+  signing out again**. Keep the household hidden through reload and in
+  other tabs sharing this login when browser storage is available.
 - Preserve **Switch account** through a retry. When the user opens a
   Family invitation during that interruption, carry it into the next
   sign-in in memory and ask the invited person to review it.

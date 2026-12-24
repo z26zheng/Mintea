@@ -246,15 +246,19 @@ later. If the browser denies storage, the same confirmation offers a
 retry. Close other Mintea tabs, allow site data, and try again. Do not
 hand over the device until the sign-in screen appears.
 
-During a confirmed browser exit, the tab remembers the opaque login ID
-so reloading after an interrupted exit can show the warning again.
-When switching accounts from Profile, the tab also remembers to show
-the account chooser after a successful retry. If the chooser preference
-is unavailable, the warning still takes priority. A different sign-in
-clears it. The warning contains no password, token,
-email or financial data. If the browser denies tab storage, Mintea can
-keep the warning only in the open page. A failed exit leaves the session
-active until local removal succeeds.
+After confirmation, the browser remembers the opaque login ID and exit
+choice. Tabs sharing the same login can read the warning, including a
+new tab or one restored from history. A replacement sign-in has a
+different ID. The warning contains no password, token, email, invitation
+or financial data. A separate tab warning protects the initiating tab
+if the shared write fails. If both stores reject writes, only the open
+page can keep its warning. A failed exit leaves the session active
+until local removal succeeds.
+
+Web downloads check the starting login and screen again under the
+credential lock just before the browser takes the file. Preparing the
+data and checking account permissions happen outside the lock. Files
+already saved to the device must be removed separately.
 
 The warning also covers a switch from a Family invitation. Mintea never
 puts the invitation in that warning. If a returning browser tab can no
@@ -265,8 +269,9 @@ and choose **Try again** to check which login is current.
 password for a fresh attempt. After credentials are accepted, a delayed
 security check offers **Cancel and sign out**. If storage blocks the exit,
 the account stays covered even when verification finishes. **Try signing
-out again** retries the local exit. **Continue sign-in** starts a fresh
-security check. Preserve the original route for a Family invitation or
+out again** retries the local exit. **Retry account switch** opens the
+blank sign-in form after successful removal. Sign in again to return
+to the same household. Preserve the original route for a Family invitation or
 password reset. Browser startup clears authentication response fields before
 the router captures its initial address.
 

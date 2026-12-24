@@ -8,7 +8,10 @@ list position when an entry opens and access stays valid. The editor saves
 related changes together. [Editing saved activity and Undo](#editing-saved-activity)
 
 Opening **Add transaction** from a single eligible account in Activity
-preselects that account. A lost response leaves the submitted details
+preselects that account. If the filtered account is hidden or no longer
+available, choose an account explicitly before saving. Even a single
+remaining account needs a choice. The form keeps the amount while you
+decide. A lost response leaves the submitted details
 locked in the open form. **Retry recording** reuses the same request ID,
 amount, date, account and receipt choice after checking the reader. A
 definitive rejection of the first request allows corrections.

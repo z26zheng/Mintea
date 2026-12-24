@@ -34,6 +34,9 @@ fresh form.
 
 | Task | Finding and check |
 |---|---|
+| Protect an interrupted exit | A saved login could reopen the old household from the warning without another password. The warning now offers only a retry and help. Login-specific warnings cover other tabs when site storage works. A different login with the same email can still open its own workspace. |
+| Choose a transaction account | A hidden account filter could silently suggest a different account. The composer now requests an explicit choice and preserves the typed amount until the user selects an account. |
+| Save a private file | Other tabs could replace the login during file preparation. The browser now checks the current login immediately before starting the download under the same lock that protects credential changes. A completed download stays on the device. |
 | Find Profile | Short windows could push the account link out of view. In WebKit, the link stayed on screen at five desktop and tablet sizes, down to 980 × 344. Each target was at least 44 pixels in both directions. Escape canceled the exit. |
 | Use a short sidebar | WebKit reached every destination at seven window sizes. On the wide sidebar and the narrow rail, Enter or Space moved keyboard focus to a revealed link. The return control brought focus to the first destination. Profile stayed in place. |
 | Leave Family during a switch | A delayed Family departure reply could replace a later sign-in’s current page. One tab left Family. A second tab switched accounts before the reply arrived. Releasing it kept the new person on their own Profile. |
@@ -91,7 +94,7 @@ external traffic. The rows below describe separate checks.
 |---|---|
 | Find Profile and switch | At standard text sizes, Profile kept its label from 320 to 1,240 pixels. The confirmation described browser tabs, drafts and other devices. Cancel kept the original household. A second tab hid it on sign-out. Back and reload did not restore its account after a switch. |
 | Stop a slow sign-in | Cancel cleared the password. An abandoned password reply and a delayed initial security check could not replace the next login. A browser callback removed authentication fields before the router recorded its first address. |
-| Recover a blocked exit | When another tab held the storage lock and verification finished first, the old Overview previously appeared after five seconds. The corrected screen stayed private, reported that the user was still signed in and offered a retry. Releasing the lock alone did nothing. Retry produced a blank form. **Continue sign-in** required a fresh check. A replacement login cleared the old error. |
+| Recover a blocked exit | When another tab held the storage lock and verification finished first, the old Overview previously appeared after five seconds. The corrected screen stayed private, reported that the user was still signed in and offered a retry. Releasing the lock alone did nothing. Retry produced a blank form. The December 24 review removed the option to reopen the saved login. |
 | Reload after an interrupted exit | Reloading after a failed verification exit or Profile switch previously reopened the household. With tab storage available, the same login now returned to a warning without identity or balances. A retry reached a blank form. An explicit Cancel on the original Profile review dismissed the warning and kept the current account. |
 | Return after a pause | A slow foreground check or session renewal offered both exits while hiding account details. Completing the check during a confirmation kept the decision on screen. Cancel returned to the original household. Sign out survived reload. |
 | Correct a balance | Recording $1,321.98 and $3,000 separately left one observation per account for the day. Correcting the second to $3,040.06 gave $4,362.04 without creating a third row. The picker stayed open beyond the 30-second cache refresh. |
@@ -114,8 +117,8 @@ Additional component and provider tests covered these cases.
   only while the write was pending. These checks used simulated bank
   operations.
 - A simulated keystore failure kept the phone’s sign-out warning across
-  a provider restart. Resuming required the same stored login and a new
-  security check. The separate warning store accepts a login UUID with
+  a provider restart. Unlocking the keystore allows a retry while the
+  workspace stays covered. The separate warning store accepts a login UUID with
   an optional switch hint, or a generic flag. Neither can authorize access.
   If both stores refuse
   writes, a restart can lose the warning.

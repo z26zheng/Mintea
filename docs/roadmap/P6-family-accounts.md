@@ -16,7 +16,7 @@ require pasting it again. **Check invitation** previews a change. Joining
 requires a separate confirmation.
 
 If you open an invitation while an account switch is interrupted, choose
-**Try signing out again** on that screen. Mintea keeps the invitation in
+**Retry account switch** on that screen. Mintea keeps the invitation in
 memory through the switch and opens a blank form. Sign in with the invited
 email to review the invitation. If you leave that screen or reload the
 form, reopen the original invitation if needed.

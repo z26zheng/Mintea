@@ -41,9 +41,9 @@ action and never requests a bank login.
   Opening a search result should show the controls and wait for a decision.
 - Interrupt a confirmed sign-out with a failed keystore write. Restart
   with the same login. Check that **Try signing out again** is available
-  before any household data appears. **Continue sign-in** must check the
-  stored login and require fresh verification. Repeat with another login.
-  Interrupt **Switch account**, restart, then retry. Only a completed
+  before any household data appears. Check that the saved login cannot
+  reopen the private workspace. Repeat with another login.
+  Interrupt **Switch account**, restart and choose **Retry account switch**. Only a completed
   removal should open the fresh form for the other account. Simulate
   an unreadable sign-in record during a sign-out notification. Check
   that details remain hidden until storage can be verified.
@@ -241,7 +241,8 @@ neither household.
 With the app stopped, the test harness set the interrupted-exit marker
 for a test login. This simulates the saved state of an interrupted exit.
 Both platforms kept the name, email and balance out of the accessibility
-tree on launch. **Continue sign-in** kept the same login after a restart.
+tree on launch. The earlier build offered **Continue sign-in**. The
+current release requires finishing the exit and signing in again.
 Retrying an interrupted switch opened the other-account prompt with
 empty fields. Android also handled Back on the confirmation and returned
 typing to the password field after a delayed sign-in was canceled.
