@@ -2846,7 +2846,7 @@ test('the sample report can review its unplanned purchase and return to the upda
 test('web overview describes the scheduled sample bills and acknowledges when all are paid', () => {
   const screen = webPreview('overview');
   const overview = screen.render();
-  assert.match(overview, /Next 30 days · Jun 20 – Jul 19.*\$1,935\.98.*4 tracked.*Radio WaveJun 22 · Scheduled/);
+  assert.match(overview, /Next 30 days · Jun 20 – Jul 19.*USD1,935\.98.*4 tracked.*Next 3 of 4.*Radio WaveJun 22 · Scheduled/);
   assert.doesNotMatch(overview, /estimated/i);
   screen.press('Check bills');
   screen.render();

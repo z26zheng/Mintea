@@ -1939,7 +1939,7 @@ test('a bill total needs the same active accounts, including the card and its pa
   assert.ok(overviewBillScopeMatches([cash, { ...card, is_hidden: true }], [cash], []));
 });
 
-test('the 30-day bill card counts hidden preview rows by currency, withholds stale totals and links to every bill', () => {
+test('the 30-day bill card pairs totals with currency codes, counts the full window and links to every bill', () => {
   const actions = [];
   let cardWidth = 0;
   let fontScale = 1;
@@ -1951,15 +1951,14 @@ test('the 30-day bill card counts hidden preview rows by currency, withholds sta
         actions.push(onPress);
         return createElement('button', { 'aria-label': accessibilityLabel }, children);
       },
-      Text: pass, View: ({ children, className, onLayout }) => {
+      Text: ({ children, className }) => createElement('span', { className }, children), View: ({ children, className, onLayout }) => {
         if (onLayout) measure = onLayout;
         return createElement('div', { className }, children);
       },
       useWindowDimensions: () => ({ width: 1240, fontScale }),
     },
     '@mintea/core': {
-      addBillDays, recurringTotals, formatFullDate: String, formatShortDate: String,
-      formatMoney: (cents, { currency }) => `${currency} ${(cents / 100).toFixed(2)}`,
+      addBillDays, recurringTotals, formatFullDate: String, formatShortDate: String, formatMoney,
     },
     '../ui': { Card: pass, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
   });
@@ -1971,28 +1970,35 @@ test('the 30-day bill card counts hidden preview rows by currency, withholds sta
   const props = { today: '2026-12-21', entries, onDay: (day) => visits.push(day), onPress: () => visits.push('agenda') };
   const render = (other = {}) => renderToStaticMarkup(createElement(ComingUp, { ...props, ...other }));
   const summary = render();
-  assert.match(summary, /See all.*Next 30 days · 2026-12-21 – 2027-01-19.*EUR 2.00.*USD 4.01.*3 tracked · 1 estimated.*Cash.*Light.*Music/);
+  assert.match(summary, /See all.*Next 30 days · 2026-12-21 – 2027-01-19.*>EUR<\/span><span [^>]*>2\.00<\/span><\/div>.*>USD<\/span><span [^>]*>4\.01<\/span><\/div><\/div><span [^>]*>3 tracked · 1 estimated<\/span>.*Next 3 of 4.*Cash.*Light.*Music/);
   assert.doesNotMatch(summary, /Holiday|6\.01/);
   actions[0]();
   actions[2]();
   assert.deepEqual(visits, ['agenda', '2026-12-22']);
   const withheld = render({ fallback: 'Refresh' });
   assert.match(withheld, /Refresh/);
-  assert.doesNotMatch(withheld, /USD|EUR|Cash|estimated|Next 30/);
+  assert.doesNotMatch(withheld, /USD|EUR|Cash|estimated|Next (30|3 of)/);
   assert.match(render({ entries: [] }), /No bills expected/);
-  assert.match(render({ entries: [{ ...entries[0], amountCents: Number.MAX_SAFE_INTEGER + 1 }] }), /Out of range/);
+  assert.match(render({ entries: [{ ...entries[0], amountCents: Number.MAX_SAFE_INTEGER + 1 }] }), /EUR<\/span><span [^>]*>Out of range/);
 
   const rich = { ...entries[0], amountCents: Number.MAX_SAFE_INTEGER,
     bill: { ...entries[0].bill, name: 'Community garden annual membership and maintenance' } };
   measure({ nativeEvent: { layout: { width: 344 } } });
   const sidebar = render({ entries: [rich] });
-  assert.match(sidebar, /aria-label="Community garden annual membership and maintenance, EUR .*scheduled 2026-12-21/);
+  assert.match(sidebar, /aria-label="Community garden annual membership and maintenance, €90,071,992,547,409\.91, scheduled 2026-12-21/);
   assert.match(sidebar, /min-w-0 max-w-full ml-auto.*90,071,992,547,409\.91/);
   measure({ nativeEvent: { layout: { width: 286 } } });
   assert.match(render({ entries: [rich] }), /min-w-full flex-1.*maintenance.*90,071,992,547,409\.91/);
+  const cad = { ...rich, bill: { ...rich.bill, id: 'cad', currency: 'CAD' }, amountCents: 123_456_789_017 };
+  const usd = { ...rich, bill: { ...rich.bill, id: 'usd', currency: 'USD' } };
+  const compactTotals = render({ entries: [cad, usd] }).split(/<button aria-label="Community garden/)[0];
+  assert.match(compactTotals, /items-baseline justify-between gap-3"><span class="shrink-0[^>]*>CAD<\/span><span class="min-w-0 shrink[^>]*text-lg leading-6">1,234,567,890\.17<\/span><\/div>/);
+  assert.match(compactTotals, /items-baseline justify-between gap-3"><span class="shrink-0[^>]*>USD<\/span><span class="min-w-0 shrink[^>]*text-lg leading-6">90,071,992,547,409\.91<\/span><\/div>/);
+  assert.doesNotMatch(compactTotals, /\$|Next 3 of/);
   measure({ nativeEvent: { layout: { width: 344 } } });
   fontScale = 1.6;
   assert.match(render({ entries: [rich] }), /min-w-full flex-1/);
+  assert.match(render({ entries: [cad, usd] }), />CAD<\/span><span [^>]*web:\[overflow-wrap:anywhere\][^>]*>1,234,567,890\.17<\/span>/);
 });
 
 test('no included balances is unavailable while zero is still a recorded amount', () => {

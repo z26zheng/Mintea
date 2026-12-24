@@ -168,28 +168,37 @@ export type NextBill = {
   bill: { id: string; name: string; currency: string; plan?: unknown };
 };
 
-/** Count the whole window even though the preview shows only the next three.
- * Keep estimates visible as such, especially if all preview rows are tracked. */
+const BILL_PREVIEW_LIMIT = 3;
+
 function NextMonthBills({ entries, today }: { entries: NextBill[]; today: string }) {
   const totals = recurringTotals(entries);
   const tracked = entries.filter(({ bill }) => bill.plan).length;
   const estimated = entries.length - tracked;
   const counts = [tracked ? `${tracked} tracked` : '', estimated ? `${estimated} estimated` : ''].filter(Boolean).join(' · ');
   return (
-    <View className="gap-1 px-5 pb-3 sm:px-6">
+    <View className="gap-2 px-5 pb-2 sm:px-6">
       <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
         Next 30 days · {formatShortDate(today)} – {formatShortDate(addBillDays(today, 29))}
       </Text>
-      <View className="flex-row flex-wrap items-baseline gap-x-4 gap-y-1">
-        {totals.map(({ currency, amountCents }) => (
-          <Text key={currency} className="max-w-full text-2xl font-semibold leading-8 tracking-tight tabular-nums text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-            {Number.isSafeInteger(amountCents) ? formatMoney(amountCents, { currency }) : 'Out of range'}
-            {totals.length > 1 ? <Text className="text-sm font-medium text-ink-600 dark:text-ink-300"> {currency}</Text> : null}
-          </Text>
-        ))}
-        <Text className="max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300">{counts}</Text>
+      <View className="gap-1">
+        {totals.map(({ currency, amountCents }) => {
+          // The adjacent code supplies the currency. Keep the formatter’s exact cents and grouping.
+          const amount = Number.isSafeInteger(amountCents) ? formatMoney(amountCents).replace('$', '') : 'Out of range';
+          return (
+            <View key={currency} className="min-w-0 flex-row items-baseline justify-between gap-3">
+              <Text className="shrink-0 text-xs font-semibold text-ink-700 dark:text-ink-300">{currency}</Text>
+              <Text className={`min-w-0 shrink text-right font-semibold tracking-tight tabular-nums text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] ${
+                amount.length > 14 ? 'text-lg leading-6' : 'text-xl leading-7'
+              }`}>{amount}</Text>
+            </View>
+          );
+        })}
       </View>
-      <View className="mt-2 border-t border-ink-100 dark:border-ink-800" />
+      <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{counts}</Text>
+      <View className="border-t border-ink-100 dark:border-ink-800" />
+      {entries.length > BILL_PREVIEW_LIMIT ? (
+        <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">Next {BILL_PREVIEW_LIMIT} of {entries.length}</Text>
+      ) : null}
     </View>
   );
 }
@@ -212,7 +221,7 @@ export function ComingUp({ entries, today, onPress, onDay, onAdd, fallback }: {
       {fallback ?? (entries.length ? (
         <>
           <NextMonthBills entries={entries} today={today} />
-          {entries.slice(0, 3).map(({ bill, date, nominalDate, amountCents, hasPossibleScheduleOverlap }) => (
+          {entries.slice(0, BILL_PREVIEW_LIMIT).map(({ bill, date, nominalDate, amountCents, hasPossibleScheduleOverlap }) => (
             <Pressable onPress={onDay ? () => onDay(date) : onPress} key={bill.id + (nominalDate ?? date)} accessibilityRole="button"
               accessibilityLabel={`${bill.name}, ${Number.isSafeInteger(amountCents) ? formatMoney(amountCents, { currency: bill.currency }) : 'Amount out of range'}, ${bill.plan ? 'scheduled' : 'estimated'} ${formatFullDate(date)}${hasPossibleScheduleOverlap ? ', possible schedule overlap' : ''}${onDay ? '. View this date in Bills' : ''}`}
               className={`min-h-16 flex-row flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 sm:px-6 ${focus}`}>
