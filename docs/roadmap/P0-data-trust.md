@@ -65,6 +65,10 @@ active connection and valid consent. A missing, stale or unverified balance
 stays outside the percentage. Credits appear separately and never cancel a
 different card’s debt. Review individual cards for over-limit amounts even
 when combined usage is below 100%. Card usage measures recorded balances.
+On phones, **Accounts** puts search and balances above Credit center and
+card usage. Check the full first row on a short phone with the navigation
+bar visible. Keep the Profile shortcut and both account actions in reach.
+
 Use Credit center to keep a private history of scores
 you enter and mark when you reviewed a report. It has a separate export.
 Enrolled Sandbox testers can authorize one fictional report with MFA. Resolved
@@ -85,7 +89,13 @@ amount, currency and limit. It also leaves activity intact.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261224050000`. For a single edit, read the current audience before
+`20261224060000`. On a private savings goal, race two corrections to the
+same contribution. Verify one balance change and one retained history row.
+Replay the original contribution request and expect `MT410`. Check that
+the correction never clears a different unread receipt.
+[Goal activity](P5-goals.md)
+
+For a single edit, read the current audience before
 review. Change an account from private to shared while Undo waits. Verify
 that the write stops and earlier private values remain private. Repeat
 after a membership change. [Transaction review](P1-smart-transactions.md)

@@ -219,6 +219,30 @@ async function readArchiveSavingsGoalVersions(client: MinteaClient, access: Arch
     .eq('household_id', access.householdId).eq('owner_user_id', access.readerId), signal, () => {}));
 }
 
+async function readArchiveSavingsContributions(client: MinteaClient, householdId: string, signal: AbortSignal, onPage: (count: number) => void) {
+  const failure = 'Could not verify your savings contribution history. Try again.';
+  let legacy = false;
+  return readArchivePages({ signal, onPage, keys: ['id'], load: async (cursor) => {
+    const args = { p_household_id: householdId, p_after_id: cursor?.[0] ?? null, p_limit: PAGE_SIZE, p_goal_id: null };
+    if (!legacy) {
+      const { data, error } = await client.rpc('list_savings_contribution_activity', args)
+        .select('id,goal_id,amount_cents::text,created_at,reversed_at').abortSignal(signal);
+      checkExportActive(signal);
+      if (!error && data) return data;
+      // A missing RPC on the first page identifies the older archive source.
+      // Once paging begins, switching sources could drop reversed entries.
+      if (cursor || !(error?.code === 'PGRST202' || (error?.code === '42883' &&
+        /^function (?:public\.)?list_savings_contribution_activity\(/.test(error.message)))) throw new Error(failure);
+      legacy = true;
+    }
+    const { data, error } = await client.rpc('list_savings_contributions', args)
+      .select('id,goal_id,amount_cents::text,created_at').abortSignal(signal);
+    checkExportActive(signal);
+    if (error || !data) throw new Error(failure);
+    return data.map((row) => ({ ...row, reversed_at: null }));
+  } });
+}
+
 async function readArchiveSavingsTransferReceipts(
   client: MinteaClient, access: ArchiveAccess, goals: SavingsGoalVersions, signal: AbortSignal,
   addPage = (_count: number) => {},
@@ -646,14 +670,7 @@ export async function prepareArchive(client: MinteaClient, options: {
     savings_goals.length ? paged(() => client.rpc('get_savings_goal_funding', {})
       .select(select(ARCHIVE_FIELDS.savings_funding)).abortSignal(signal) as unknown as Query,
     signal, addPage, ['goal_id']) : [],
-    savings_goals.length ? readArchivePages({ signal, onPage: addPage, keys: ['id'], load: async (cursor) => {
-      const { data, error } = await client.rpc('list_savings_contributions', {
-        p_household_id: access.householdId, p_after_id: cursor?.[0] ?? null, p_limit: PAGE_SIZE, p_goal_id: null,
-      }).select('id,goal_id,amount_cents::text,created_at').abortSignal(signal);
-      checkExportActive(signal);
-      if (error || !data) throw new Error('Could not verify your savings contribution history. Try again.');
-      return data;
-    } }) : [],
+    savings_goals.length ? readArchiveSavingsContributions(client, access.householdId, signal, addPage) : [],
     readArchiveSavingsTransferReceipts(client, access, goalsForTransferReview, signal, addPage),
     related('investment_holding_prices', 'investment_holding_prices', 'holding_id', archiveIds(investment_holdings)),
     readArchiveOpenLots(client, access, signal, addPage, investment_holdings),

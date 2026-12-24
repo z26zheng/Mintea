@@ -170,10 +170,16 @@ test('archive pages continue after a short server page, check composite key orde
   await assert.rejects(readArchivePages({ keys: ['id'], signal: aborted.signal, onPage: () => {}, load: async () => assert.fail('loaded after cancellation') }), { name: 'AbortError' });
 });
 
+const savingsContributionRows = [
+  { id: 'add-1', goal_id: 'goal', amount_cents: 3, created_at: date, reversed_at: null },
+  { id: 'add-2', goal_id: 'goal', amount_cents: 4, created_at: date, reversed_at: null },
+];
+
 /** Simulate a PostgREST proxy with a one-row response cap and no network access. */
 function createStub({ revokeAfterRead = false, familyChange = false, incomplete = false, mfa = 'ready', portableMetadata = false,
   tagAssignments = [], maxPage = 1, historyPage, profileState, accountVersions, ownedId = 'mine', sharedId = 'shared',
   transferReceipts = () => [], savingsRevision = () => 2, contributionPlans = () => [], contributionPlanEntries = () => [],
+  contributionActivity = () => savingsContributionRows, contributionActivityError = () => null,
   openLotJournals = () => [], openLotHoldings = () => [], investmentDisposals = () => [], irregularFundingChecks = () => [],
   ownedAccountType = 'depository', accountState = (row) => row, activitySearches = () => [], archivedBalances,
   archivedBills = () => [], archivedBillOccurrences = () => [], billPaymentRows = () => [], billPaymentsError = () => null,
@@ -244,7 +250,8 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
       { id: 'z-id', amount_cents: 1013n, recorded_on: '2026-12-21', mine: true, contributor: 'SECRET-a' },
       ...incomplete ? [] : [{ id: 'a-id', amount_cents: 201n, recorded_on: '2026-12-20', mine: false, contributor: 'SECRET-b' }],
     ],
-    list_savings_contributions: () => [{ id: 'add-1', goal_id: 'goal', amount_cents: 3 }, { id: 'add-2', goal_id: 'goal', amount_cents: 4 }],
+    list_savings_contribution_activity: contributionActivity,
+    list_savings_contributions: () => savingsContributionRows,
     list_savings_transfer_receipts: transferReceipts,
     read_archive_receipt_metadata: () => portableMetadata ? [
       { id: 'SECRET-receipt-a', transaction_id: 'owned-entry', content_type: 'image/png', size_bytes: 25, description: 'Supply receipt', created_at: date },
@@ -304,6 +311,10 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
           if (error) return Promise.resolve({ data: null, error }).then(resolve);
         }
         if (name === 'list_activity_saved_searches_v2') return Promise.resolve({ data: activitySearches(), error: null }).then(resolve);
+        if (name === 'list_savings_contribution_activity') {
+          const error = contributionActivityError(args);
+          if (error) return Promise.resolve({ data: null, error }).then(resolve);
+        }
         let rows = tables[name]?.() ?? [];
         if (args?.p_before_id) rows = rows.slice(rows.findIndex((entry) => entry.id === args.p_before_id) + 1);
         if (args?.p_after_id) rows = rows.filter(({ id }) => id > args.p_after_id);
@@ -411,9 +422,56 @@ test('the archive loader pages through scoped data using explicit casts and read
   ]);
   assert.doesNotMatch(JSON.stringify(archive), /partner-plan|other-household-plan|outdated-tag|owner_user_id/);
   assert.deepEqual(archive.data.savings_contributions.map(({ id }) => id), ['add-1', 'add-2']);
-  assert.deepEqual(fixture.requests.filter(({ name }) => name === 'list_savings_contributions').map(({ args }) => args.p_after_id), [null, 'add-1', 'add-2']);
+  assert.deepEqual(fixture.requests.filter(({ name }) => name === 'list_savings_contribution_activity').map(({ args }) => args.p_after_id), [null, 'add-1', 'add-2']);
   assert.ok(fixture.requests.find(({ name, fields }) => name === 'transactions' && fields.includes('amount_cents::text')));
   assert.doesNotMatch(JSON.stringify(archive), /PRIVATE_PROVIDER_ID|other-private|foreign|other-goal/);
+});
+
+test('private archive keeps the original contribution and reversal date without exporting another reader’s records', async () => {
+  const reversedAt = '2026-12-22T12:00:00.000Z';
+  const fixture = createStub({ contributionActivity: () => [
+    { ...savingsContributionRows[0], can_reverse: true },
+    { ...savingsContributionRows[1], reversed_at: reversedAt, request_id: 'PRIVATE-REQUEST' },
+    { id: 'peer-contribution', goal_id: 'other-goal', amount_cents: 9, created_at: date, reversed_at: reversedAt },
+  ] });
+  const { archive } = await prepareArchive(fixture, options());
+  assert.deepEqual(archive.data.savings_contributions, [
+    { ...savingsContributionRows[0], amount_cents: '3' },
+    { ...savingsContributionRows[1], amount_cents: '4', reversed_at: reversedAt },
+  ]);
+  const reads = fixture.requests.filter(({ name }) => name === 'list_savings_contribution_activity');
+  assert.deepEqual(reads.map(({ args }) => args.p_after_id), [null, 'add-1', 'add-2', 'peer-contribution']);
+  assert.ok(reads.every(({ args, fields }) =>
+    args.p_household_id === 'family' && args.p_goal_id === null &&
+    fields.join(',') === 'id,goal_id,amount_cents::text,created_at,reversed_at'));
+  assert.equal(fixture.requests.some(({ name }) => name === 'list_savings_contributions'), false);
+});
+
+test('the savings archive uses the legacy journal only if the activity RPC is missing before paging', async () => {
+  const unavailable = [
+    { code: 'PGRST202' },
+    { code: '42883', message: 'function public.list_savings_contribution_activity(uuid, uuid, integer, uuid) does not exist' },
+  ];
+  for (const error of unavailable) {
+    const fixture = createStub({ contributionActivityError: () => error });
+    const { archive } = await prepareArchive(fixture, options());
+    assert.deepEqual(archive.data.savings_contributions, savingsContributionRows.map((row) => ({
+      ...row, amount_cents: String(row.amount_cents),
+    })));
+    const reads = fixture.requests.filter(({ name }) => name === 'list_savings_contributions');
+    assert.deepEqual(reads.map(({ args }) => args.p_after_id), [null, 'add-1', 'add-2']);
+    assert.ok(reads.every(({ fields }) => !fields.includes('reversed_at')));
+    assert.equal(fixture.requests.filter(({ name }) => name === 'list_savings_contribution_activity').length, 1);
+  }
+  for (const contributionActivityError of [
+    ({ p_after_id }) => p_after_id ? unavailable[0] : null,
+    () => ({ code: '42501' }),
+    () => ({ code: '42883', message: 'function unexpected_helper() does not exist' }),
+  ]) {
+    const fixture = createStub({ contributionActivityError });
+    await assert.rejects(prepareArchive(fixture, options()), /Could not verify your savings contribution history/);
+    assert.equal(fixture.requests.some(({ name }) => name === 'list_savings_contributions'), false);
+  }
 });
 
 test('the raw archive keeps each balance denomination and exact signed amount without guessing an unknown currency', async () => {

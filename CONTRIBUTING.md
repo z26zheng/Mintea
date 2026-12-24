@@ -250,6 +250,12 @@ amounts from the same goal revision. Only one request should change the
 balance. Only its request and amount should match the receipt. A delayed
 acknowledgement for the first receipt must leave the next one unread.
 
+The correction scenario races two owner sessions against the same private
+contribution and discards a successful Undo reply. Check the retained entry,
+the reduced balance and the single revision change. Replaying the original
+addition or looking it up must return `MT410`. A new deposit of the same
+amount gets its own receipt. No bank transfer occurs.
+
 ### E2E testing
 
 There is no automated E2E harness yet (Playwright for web is the likely first

@@ -135,6 +135,7 @@ export function PageHeader({
   eyebrow,
   subtitle,
   action,
+  compact = false,
   className = '',
 }: {
   title: string;
@@ -142,11 +143,12 @@ export function PageHeader({
   eyebrow?: string;
   subtitle?: string;
   action?: ReactNode;
+  compact?: boolean;
   className?: string;
 }) {
   return (
     <View
-      className={`flex-row flex-wrap items-center justify-between gap-3 px-4 pt-6 sm:pt-9 pb-5 ${className}`}
+      className={`flex-row flex-wrap items-center justify-between gap-3 px-4 ${compact ? 'pt-3 pb-2' : 'pt-6 sm:pt-9 pb-5'} ${className}`}
     >
       <View className="min-w-[150px] flex-1">
         {eyebrow ? (

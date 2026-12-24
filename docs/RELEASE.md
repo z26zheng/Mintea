@@ -214,6 +214,14 @@ integration can start a production build before GitHub Actions finishes.
    increase and one history entry. Only the successful request should
    match the receipt, including after another client acknowledges it.
    Verify that neither the receipt list nor history exposes request keys.
+   Check the activity and correction RPC permissions. A Family member must
+   have no access to a private contribution. Race two owner sessions undoing
+   the same reviewed entry. Confirm the balance and revision change once,
+   the correction remains visible and the original request returns `MT410`.
+   Confirm that a stale balance or revision cannot change the goal.
+   Export the owner’s data and verify the original contribution amount
+   and both timestamps in `savings_contributions`. Check budget totals
+   and the repeat warning against active contributions only.
    For CSV, preview a bank charge whose posting date is outside the statement.
    A matching purchase date, signed amount and original description should
    put it in **Possible matches**. Submit the same separate purchase with
@@ -285,6 +293,12 @@ and category suggestions. Simulated credit, assisted bill and savings
 workflows also passed. The separate ledger fixture held Undo behind a
 concurrent change from private to Family. The old private description and
 memo stayed out of the shared account.
+
+A third populated run reached 226 migrations and `20261224060000` with the
+same counts and balance sum. The local ledger tests also discarded a
+successful correction reply and raced two owner sessions. The recorded
+balance changed once, and a later deposit of the same amount remained
+independent.
 [Current results](PRODUCT_REVIEW.md#everyday-checks-december-24)
 
 In the previous rehearsal, all 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST

@@ -86,7 +86,7 @@ export function NotificationCard({
         accessibilityRole="button"
         accessibilityLabel={[notification.actionLabel, notification.isUnread ? 'Unread' : 'Read', subject,
           threshold ? `${threshold} threshold` : null, message].filter(Boolean).join('. ')}
-        accessibilityState={{ disabled: busy }}
+        accessibilityState={{ disabled: busy, busy }}
         className={`flex-row items-start gap-2.5 p-3 hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800/70 dark:active:bg-ink-800 sm:gap-3 sm:px-4 ${focus}`}
       >
         <IconBadge name={icon} size={36} tone={tone} />
@@ -137,7 +137,7 @@ export function NotificationCard({
           accessibilityLabel={
             `${notification.isUnread ? 'Mark read' : 'Mark unread'}, ${subject}`
           }
-          accessibilityState={{ disabled: busy }}
+          accessibilityState={{ disabled: busy, busy }}
           className={`min-h-11 justify-center rounded-lg px-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}
         >
           <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">
@@ -149,7 +149,7 @@ export function NotificationCard({
           disabled={busy}
           accessibilityRole="button"
           accessibilityLabel={`${dismissLabel}, ${subject}`}
-          accessibilityState={{ disabled: busy }}
+          accessibilityState={{ disabled: busy, busy }}
           className={`min-h-11 justify-center rounded-lg px-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}
         >
           <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">

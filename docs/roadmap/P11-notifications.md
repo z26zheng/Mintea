@@ -19,6 +19,11 @@ handling, physical-device delivery and retention rules require separate work.
 
 ### Follow a bill reminder
 
+After marking an alert read, open its destination while the inbox refreshes.
+Only the selected card waits for the write. Recheck the signed-in reader,
+household and destination before navigating. Leaving Alerts, replacing the
+session or changing the intended target cancels late navigation.
+
 Opening a due reminder takes the reader to the verified occurrence in
 Bills. Check the original schedule and the effective date if the charge
 moved. Show the amount for that occurrence even if the next charge has a

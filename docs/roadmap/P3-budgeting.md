@@ -13,6 +13,11 @@ other currencies, open the corresponding report with the selected month's
 dates through today. Future months show plans and targets. Budget refreshes
 the household and its reporting time zone when you return.
 
+- **Choose a category.** In the limit or target picker, enter a category
+  or group. Search or Return focuses the first match. On the web, Down
+  enters the list and the arrow keys move through the results. Activate a
+  category to open the editor. Choosing a category leaves the plan unchanged
+  until Save.
 - **Return to a month.** The web address keeps a validated `month=YYYY-MM`.
   Reloading or returning through Back restores the selection. Changes of
   month wait for an open editor. A conflicting limit or monthly cap retains
