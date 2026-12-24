@@ -16,6 +16,12 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 - Keep Profile labeled beside Search on a 320-pixel phone. With larger
   text, allow the shortcuts to move below the title. Keep Help beside
   Appearance in the fixed desktop footer and return focus to Help on close.
+- When the sidebar is too short to show every page, offer a visible
+  control to reach the links below and a way back to the top. Keep
+  Profile in place. Hide the extra control when every link fits.
+- Give the asset and liability figures room to show their cents. Move
+  the account and balance actions below the figures when the card is
+  narrow, including when the full sidebar replaces the tablet rail.
 - On a populated Overview, show recent activity beside net worth when
   both cards have at least 352 pixels. Keep the same reading order as
   the sidebar expands. Show cash flow and spending without an empty

@@ -24,6 +24,12 @@ records local results separately from hosted rollout and device checks.
   mark from the calendar. The agenda follows the moved date. Each mark
   updates the schedule revision. An older editor or review needs a refresh
   before it can save, pause, restore, or remove a bill.
+- **Check an interrupted payment update.** If marking, skipping or
+  undoing a payment stalls, the open Bills screen names the bill and
+  due date. Choose **Check payment status** to read the latest schedule
+  for that bill and original date. The check sends no payment update.
+  Review the current mark before making another change. After closing
+  the screen, use Calendar to check the same date.
 - **Reverse a mistake.** After marking paid or skipping from Upcoming,
   **Review payment** opens the Calendar on that occurrence's effective
   date. Choose **Undo mark paid** or **Undo skip**, then **Return to

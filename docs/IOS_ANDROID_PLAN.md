@@ -222,6 +222,25 @@ Metro bundles the store client. Local development, the offline demo and
 CI fixture exports use their own settings. Matching an exported URL and
 key does not verify a hosted login.
 
+### Shared-device recovery on December 24
+
+Local Release builds on an iPhone simulator and an Android API 36
+emulator switched between two fictional households. Cancel kept the
+first sign-in. The next sign-in form was blank. After a restart, only
+the second household appeared. A second restart after sign-out showed
+neither household.
+
+With the app stopped, the test harness set the interrupted-exit marker
+for a test login. This simulates the saved state of an interrupted exit.
+Both platforms kept the name, email and balance out of the accessibility
+tree on launch. **Continue sign-in** kept the same login after a restart.
+Retrying an interrupted switch opened the other-account prompt with
+empty fields. Android also handled Back on the confirmation and returned
+typing to the password field after a delayed sign-in was canceled.
+
+The tests used local services and simulator signatures. Repeat with
+store-signed builds and hardware before release.
+
 ### Signed-in checks on iPhone
 
 The signed Release simulator product used refreshed, signed Hermes bundles.

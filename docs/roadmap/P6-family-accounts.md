@@ -351,8 +351,12 @@ saved exports stay with their recipients.
 The write is atomic. A transaction-scoped lock coordinates writes in
 the Family being reviewed. A concurrent write prompts a retry. A completed
 request can return its original personal workspace without creating
-another one. The client refreshes its session and discards the former
-Family cache while preserving the personal plan workspace.
+another one. The original sign-in must verify membership again. An
+active client cancels any older access check and blocks the former
+Family view while checking. A background or renewing client waits for
+normal activation. When membership changes, the new cache keeps the
+person’s latest device plans. Only the uninterrupted separation review
+opens Overview. A late reply cannot move someone else away from their page.
 
 Leaving also closes the departing member’s old inbox items. A snooze or
 read marker from the old Family cannot mute a new alert in the personal
