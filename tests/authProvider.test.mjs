@@ -4973,69 +4973,87 @@ test('verification rejects mismatched sessions, other tabs’ writes, and cancel
 });
 
 for (const exit of ['Back', 'sign-out', 'account switching']) {
-  test(`native verification handles ${exit} during the final SecureStore write`, async () => {
-    const key = 'sb-project-auth-token';
-    const pointerWrite = Promise.withResolvers();
-    const finishPointer = Promise.withResolvers();
-    const removalWrite = Promise.withResolvers();
-    const finishRemoval = Promise.withResolvers();
-    function memory(beforeSet) {
-      const values = new Map();
-      return {
-        getItem: async (name) => values.get(name) ?? null,
-        async setItem(name, value) {
-          await beforeSet?.(name, value);
-          values.set(name, value);
-        },
-        removeItem: async (name) => { values.delete(name); },
-      };
-    }
-    const secure = memory(async (name, value) => {
-      if (name !== key) return;
-      if (value.startsWith('session-v2:b:')) {
-        pointerWrite.resolve();
-        await finishPointer.promise;
+  for (const phase of ['before activation', 'after activation']) {
+    test(`native verification handles ${exit} ${phase}`, async () => {
+      const key = 'sb-project-auth-token';
+      const staged = key + '.session-v2.staged';
+      const reached = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      const removalWrite = Promise.withResolvers();
+      const finishRemoval = Promise.withResolvers();
+      const committed = phase === 'after activation';
+      function memory() {
+        const values = new Map();
+        return {
+          getItem: async (name) => values.get(name) ?? null,
+          setItem: async (name, value) => { values.set(name, value); },
+          activateSignIn(name, value) { values.set(name, value); },
+          removeItem: async (name) => { values.delete(name); },
+        };
       }
-      if (value.startsWith('session-v2:removed:')) {
-        removalWrite.resolve();
-        await finishRemoval.promise;
+      const secure = memory();
+      const pause = () => {
+        reached.resolve();
+        return resume.promise;
+      };
+      // Activation and its callback are synchronous. Pause at the last
+      // staging write or at the first cleanup after the verified login won.
+      const nativeStorage = createNativeSessionStorage({
+        ...secure,
+        async setItem(name, value) {
+          if (name === key && value.startsWith('session-v2:removed:')) {
+            removalWrite.resolve();
+            await finishRemoval.promise;
+          }
+          await secure.setItem(name, value);
+          if (!committed && name === staged && value.startsWith('session-v2:b:')) await pause();
+        },
+        async removeItem(name) {
+          if (committed && name === staged) await pause();
+          await secure.removeItem(name);
+        },
+      }, memory());
+      await nativeStorage.setItem(key, JSON.stringify(knownSession('reader')));
+      const verified = elevated('reader');
+      const { view, state, first } = await startChallenge({ platform: 'ios', nativeStorage, mfaClient: async () => verified });
+      const controller = new AbortController();
+      const verification = state.verifySignInAuthenticator(verifiedFactor, '123456', controller.signal);
+      await Promise.race([reached.promise, verification.then(() => assert.fail('Expected verification to pause.'))]);
+      const expected = committed ? verified : first;
+      const active = view.render();
+      assert.equal(active.session.access_token, expected.access_token);
+      assert.equal(active.queryViewer, null);
+      assert.equal(active.mfaStatus, committed ? 'checking' : 'required');
+      assert.equal(active.sessionScope, state.sessionScope);
+      assert.match(await secure.getItem(key), committed ? /^session-v2:b:/ : /^session-v2:a:/);
+      controller.abort();
+      const invite = { token: 'a'.repeat(64), pasted: true, from: null };
+      const leaving = exit === 'sign-out' ? active.signOut() : exit === 'account switching'
+        ? active.switchFamilyAccount(invite, () => true) : null;
+      const verifiedResult = committed ? verification : assert.rejects(verification, /sign-in changed/);
+      resume.resolve();
+      await verifiedResult;
+
+      if (leaving) {
+        await Promise.race([removalWrite.promise, leaving.then(() => assert.fail('Expected removal to pause.'))]);
+        assert.equal(view.render().session?.access_token, expected.access_token);
+        assert.equal(view.render().queryViewer, null);
+        finishRemoval.resolve();
+        await leaving;
+        assert.equal(view.render().session, null);
+        assert.equal(await nativeStorage.getItem(key), null);
+        assert.deepEqual(view.revocations, [[expected.access_token, 'local']]);
+        if (exit === 'account switching') assert.deepEqual(view.render().familySwitch, invite);
+      } else {
+        assert.deepEqual(JSON.parse(await nativeStorage.getItem(key)), active.session);
+        await tick();
+        const restored = view.render();
+        assert.equal(restored.session.access_token, expected.access_token);
+        assert.equal(restored.mfaStatus, committed ? 'ready' : 'required');
+        assert.equal(restored.queryViewer, committed ? 'reader' : null);
       }
     });
-    const nativeStorage = createNativeSessionStorage(secure, memory());
-    await nativeStorage.setItem(key, JSON.stringify(knownSession('reader')));
-    const verified = elevated('reader');
-    const { view, state, first } = await startChallenge({ platform: 'ios', nativeStorage, mfaClient: async () => verified });
-    const controller = new AbortController();
-    const verification = state.verifySignInAuthenticator(verifiedFactor, '123456', controller.signal);
-    await pointerWrite.promise;
-    controller.abort();
-    const invite = { token: 'a'.repeat(64), pasted: true, from: null };
-    const leaving = exit === 'sign-out' ? state.signOut() : exit === 'account switching'
-      ? state.switchFamilyAccount(invite, () => true) : null;
-    finishPointer.resolve();
-    await verification;
-
-    if (leaving) {
-      await removalWrite.promise;
-      assert.equal(view.render().session?.access_token, first.access_token);
-      assert.equal(view.render().queryViewer, null);
-      finishRemoval.resolve();
-      await leaving;
-      assert.equal(view.render().session, null);
-      assert.equal(await nativeStorage.getItem(key), null);
-      assert.deepEqual(view.revocations, [[verified.access_token, 'local']]);
-      if (exit === 'account switching') assert.deepEqual(view.render().familySwitch, invite);
-    } else {
-      const pending = view.render();
-      assert.equal(pending.sessionScope, state.sessionScope);
-      assert.equal(pending.session?.access_token, verified.access_token);
-      assert.deepEqual(JSON.parse(await nativeStorage.getItem(key)), pending.session);
-      assert.equal(pending.mfaStatus, 'checking');
-      assert.equal(pending.queryViewer, null);
-      await tick();
-      assert.equal(view.render().queryViewer, 'reader');
-    }
-  });
+  }
 }
 
 test('verification keeps a password recovery session isolated until password reset completes', async () => {
