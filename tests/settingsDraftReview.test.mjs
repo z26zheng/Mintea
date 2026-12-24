@@ -46,7 +46,7 @@ function editor(initial, save) {
     return [states[slot], (value) => { states[slot] = value; }];
   };
   const modules = {
-    react: { useMemo: (fn) => fn(), useState: state },
+    react: { ...require('react'), useState: state },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, Pressable: pass,
       useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
