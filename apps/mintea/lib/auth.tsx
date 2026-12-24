@@ -2102,11 +2102,22 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const { redirectTo, emailRecord, inviteRecord, taskIntent } = prepareAuthRedirect(
           'recovery', session ? null : invite ?? null, authTask, { resetSessionId });
         let published: string | null = null;
+        let verifiedBeforeSend = false;
+        const changedRequest = () => new AuthActionError('Your reset request changed. Open password reset again.');
+        const publishedAttempt = (): AuthStorageEntry[] => [[NATIVE_VERIFIER_KEY, published], [EMAIL_LINK_KEY, emailRecord], [returnKey, null]];
+        async function verifyBeforeSend() {
+          // The SDK derives its PKCE challenge after publishing the verifier.
+          // Confirm the attempt still owns that verifier immediately before sending.
+          if (!published || !isCurrent() ||
+              !await sessionStorage.updateIfCurrent(authSessionKey, matches, [], publishedAttempt()).catch(() => false) || !isCurrent()) {
+            throw changedRequest();
+          }
+          verifiedBeforeSend = true;
+        }
         async function clearFailedAttempt() {
           if (!published || !isCurrent()) return;
           await sessionStorage.updateIfCurrent(authSessionKey, matches,
-            [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null]],
-            [[NATIVE_VERIFIER_KEY, published], [EMAIL_LINK_KEY, emailRecord]]).catch(() => {});
+            [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null]], publishedAttempt()).catch(() => {});
         }
         // The isolated client awaits the local verifier write before sending
         // the email. Only the local preparation needs the auth command lock.
@@ -2124,12 +2135,17 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             } else nativeReturns.cancel();
             await writeAuthTaskIntent(taskIntent, isCurrent);
             if (!isCurrent()) throw changed();
-          }), controller.signal).catch(async (error: unknown) => {
+          }), controller.signal, verifyBeforeSend).catch(async (error: unknown) => {
           await clearFailedAttempt();
           throw error;
         });
         if (error) {
           if (!isCurrent()) throw changed();
+          // The SDK reports a failed preflight as a fetch error. No request was sent.
+          if (!verifiedBeforeSend) {
+            await clearFailedAttempt();
+            throw changedRequest();
+          }
           // The service can send the email before the response is lost.
           if (!emailRequestRejected(error.status)) throw unconfirmed();
           await clearFailedAttempt();

@@ -50,7 +50,7 @@ function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
-  resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp,
+  resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = sharedItems ?? new Map(stored);
@@ -109,19 +109,22 @@ function authProvider(path, first, callback, {
     await afterConfirmationRequest?.(signal);
     return { error: null, data: { session } };
   }
-  async function sendSdkConfirmation(method, credentials, publishVerifier, signal, beforeRequest) {
+  async function sendSdkEmail(publishVerifier, fetch, send) {
     const storageKey = randomUUID();
     const auth = new AuthClient({ url: 'https://example.test/auth/v1', storageKey, flowType: 'pkce',
       persistSession: true, autoRefreshToken: false, skipAutoInitialize: true,
       storage: { getItem: () => null, removeItem() {}, setItem: (name, value) => {
         if (name === `${storageKey}-code-verifier`) return publishVerifier(value);
       } },
-      fetch: async (url, init) => {
-        await beforeRequest();
-        return confirmationHttp(url, init, signal);
-      } });
-    try { return await auth[method](credentials); }
+      fetch });
+    try { return await send(auth); }
     finally { await auth.dispose(); }
+  }
+  function sendSdkConfirmation(method, credentials, publishVerifier, signal, beforeRequest) {
+    return sendSdkEmail(publishVerifier, async (url, init) => {
+      await beforeRequest();
+      return confirmationHttp(url, init, signal);
+    }, (auth) => auth[method](credentials));
   }
   async function passwordResponse() {
     const session = passwordSession;
@@ -278,9 +281,15 @@ function authProvider(path, first, callback, {
             : { data: { session: null }, error: { message: 'Expired' } };
         },
         resetPasswordForEmail: async (email, options) => {
+          if (resetHttp) return sendSdkEmail(publishVerifier, async (url, init) => {
+            await beforeResetSend?.();
+            await beforeRequest?.();
+            return resetHttp(url, init, signal);
+          }, (auth) => auth.resetPasswordForEmail(email, options));
           await beforeResetVerifier?.();
           verifier = resetVerifier;
           await publishVerifier?.(verifier);
+          await beforeRequest?.();
           calls.push([email, options.redirectTo]);
           return resetRequest ? resetRequest(signal) : { error: null };
         },
@@ -2743,6 +2752,48 @@ test('a pending reset across tabs cannot replace a newer reset or clear its veri
     assert.equal(sharedItems.get('mintea.auth-signed-in-reset'), newerReset);
     assert.equal(sharedItems.get(`${newView.key}-code-verifier`), 'newer-verifier');
     assert.equal(oldView.calls.length, waitingFor === 'verifier' ? 0 : 1);
+  }
+});
+
+test('an older SDK reset cannot send after another browser request takes over', async () => {
+  for (const replacement of ['reset', 'sign-in', 'google']) {
+    const sharedItems = new Map();
+    const ready = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const sent = [];
+    const resetHttp = (url, init) => {
+      assert.equal(new URL(url).pathname, '/auth/v1/recover');
+      assert.equal(init.method, 'POST');
+      const { email, code_challenge_method: challengeMethod } = JSON.parse(init.body);
+      assert.equal(challengeMethod, 's256');
+      sent.push(email);
+      return Response.json({});
+    };
+    const old = authProvider('/forgot-password', null, null, {
+      sharedItems, resetHttp, beforeResetSend() { ready.resolve(); return release.promise; },
+    });
+    const next = authProvider(replacement === 'reset' ? '/forgot-password' : '/sign-in', null, null, { sharedItems, resetHttp });
+    old.render();
+    next.render();
+    await tick();
+    const request = assert.rejects(old.render().requestPasswordReset('older@example.test'), /reset request changed/i);
+    await ready.promise;
+    assert.ok(sharedItems.get('mintea.auth-signed-in-reset'));
+    assert.ok(sharedItems.get(`${old.key}-code-verifier`));
+    assert.deepEqual(sent, []);
+
+    if (replacement === 'reset') await next.render().requestPasswordReset('newer@example.test');
+    else if (replacement === 'google') await next.render().signInWithProvider('google');
+    else {
+      const reader = knownSession('newer');
+      next.setPasswordSession(reader);
+      await next.render().signIn(reader.user.email, 'fixture-password');
+    }
+    const saved = [...sharedItems];
+    release.resolve();
+    await request;
+    assert.deepEqual(sent, replacement === 'reset' ? ['newer@example.test'] : []);
+    assert.deepEqual([...sharedItems], saved);
   }
 });
 
