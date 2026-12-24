@@ -63,7 +63,8 @@
 @supports (display: grid) and (display: contents) {
   #root [data-overview-grid="default"] {
     display: grid;
-    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    /* Keep activity and bills legible as the sidebar expands. */
+    grid-template-columns: minmax(0, 1.65fr) minmax(352px, 1fr);
     grid-template-areas:
       "trend    activity"
       "trend    budget"

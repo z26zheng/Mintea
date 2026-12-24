@@ -147,10 +147,18 @@ test('a saved pair of monthly summaries shares space beside the chart without mo
   ]);
 });
 
-test('only a complete wide Overview uses the default desktop card positions', () => {
+test('the default grid still fits when a wider sidebar replaces the navigation rail', () => {
   const visible = visibleOverviewCards(DEFAULT_OVERVIEW);
-  assert.equal(fitsDefaultOverviewGrid(visible, 880), true);
-  assert.equal(fitsDefaultOverviewGrid(visible, 879), false);
+  assert.equal(fitsDefaultOverviewGrid(visible, 723), false);
+  assert.equal(fitsDefaultOverviewGrid(visible, 724), true);
+  for (const [window, sidebar] of [[1024, 100], [1059, 100], [1060, 236], [1188, 236]]) {
+    assert.equal(fitsDefaultOverviewGrid(visible, window - sidebar - 72), true);
+  }
+  assert.equal(fitsDefaultOverviewGrid(visible, (1060 - 236 - 72) / 1.3), false);
+});
+
+test('only a complete default Overview uses the web grid', () => {
+  const visible = visibleOverviewCards(DEFAULT_OVERVIEW);
   const customized = moveOverviewCard(DEFAULT_OVERVIEW, 'cash', -1);
   assert.equal(fitsDefaultOverviewGrid(visibleOverviewCards(customized), 1100), false);
   assert.equal(fitsDefaultOverviewGrid(visibleOverviewCards(DEFAULT_OVERVIEW, false), 1100), false);

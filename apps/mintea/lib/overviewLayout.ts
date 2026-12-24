@@ -7,11 +7,14 @@ export type OverviewLayout = { order: OverviewCard[]; hidden: OverviewCard[] };
 export const DEFAULT_OVERVIEW: OverviewLayout = { order: [...OVERVIEW_CARDS], hidden: ['balances'] };
 const dashboardCards = visibleOverviewCards(DEFAULT_OVERVIEW);
 const wideWorkspace = 880;
+// The web grid reserves 352px for each card plus a 20px gap. It still
+// fits when the navigation rail expands into the full sidebar.
+const gridWidth = 352 * 2 + 20;
 
 /** The two-column grid uses the default reading order. Customized and
  * partial workspaces keep the reader's row layout at every width. */
 export function fitsDefaultOverviewGrid(cards: readonly OverviewCard[], width: number): boolean {
-  return width >= wideWorkspace && cards.length === dashboardCards.length &&
+  return width >= gridWidth && cards.length === dashboardCards.length &&
     cards.every((card, index) => card === dashboardCards[index]);
 }
 const isCard = (value: unknown): value is OverviewCard =>
