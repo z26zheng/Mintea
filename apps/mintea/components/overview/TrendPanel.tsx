@@ -33,6 +33,14 @@ export type { TrendDisplay } from './TrendControls';
 export const DEFAULT_TREND_DISPLAY: TrendDisplay = { metric: 'netWorth', chart: 'line' };
 type BalanceAction = { label: string; trigger: Ref<View>; open: () => void };
 
+// Preserve the original accessible name and clipboard text on the web.
+// Break only between groups, keeping fractional digits with the units.
+function groupedAmount(amount: string) {
+  if (!amount.includes(',')) return amount;
+  if (Platform.OS !== 'web') return amount.replaceAll(',', ',\u200B');
+  return amount.split(',').flatMap((part, index) => index ? [',', <wbr key={index} />, part] : [part]);
+}
+
 export function TrendPanel({
   data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, earlierBalances,
   openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false,
@@ -357,7 +365,7 @@ export function TrendPanel({
                       {amount === null ? <Money cents={null} currency={currency} size="sm" /> : (
                         <Text accessibilityLabel={amount} style={{ fontSize, lineHeight: Math.ceil(fontSize * 1.25) }}
                           className="max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-                          {amount}
+                          {columns ? amount : groupedAmount(amount)}
                         </Text>
                       )}
                     </View>

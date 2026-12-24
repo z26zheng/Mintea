@@ -22,8 +22,9 @@ test('Overview gives account figures room before bringing the footer actions inl
     columns: false, inlineActions: false, fontSize: 14,
   });
   assert.deepEqual(overviewBalanceFooter(252, 1.8, maxCadAmount.length, actionWidth), {
-    columns: false, inlineActions: false, fontSize: 8,
+    columns: false, inlineActions: false, fontSize: 14,
   });
+  assert.equal(overviewBalanceFooter(180, 2.5, maxCadAmount.length, actionWidth).fontSize, 14);
 });
 
 test('Overview conceals details before load, remembers only the choice and keeps each reader separate', async () => {

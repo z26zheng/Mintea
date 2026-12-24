@@ -115,13 +115,13 @@ export function overviewRowLayout(row: OverviewRow, width: number) {
 export function overviewBalanceFooter(width: number, fontScale: number, longestAmount: number, actionsWidth: number) {
   const available = Math.max(0, width - 8) / Math.max(1, fontScale);
   const preferredSize = available >= 440 ? 20 : 14;
-  // Budget for tabular figures and wider currency symbols. Give long values
-  // the full row before reducing type, and leave extra room for the labels.
+  // Give long values the full row. At accessibility sizes, allow a break
+  // between thousands groups instead of scaling text back down.
   const amountWidth = Math.max(1, longestAmount) * 0.72;
   const totalsWidth = 2 * Math.max(104, Math.ceil(amountWidth * preferredSize)) + 8;
   return {
     columns: available >= totalsWidth,
     inlineActions: actionsWidth > 0 && available >= totalsWidth + actionsWidth,
-    fontSize: Math.max(8, Math.min(preferredSize, Math.floor(available / amountWidth))),
+    fontSize: preferredSize,
   };
 }
