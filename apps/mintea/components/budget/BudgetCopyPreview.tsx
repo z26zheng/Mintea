@@ -453,7 +453,12 @@ export function BudgetCopyPreview({
         </Text>
       ) : null}
       {!waiting && !loadError && !rows.length ? (
-        <Text className="text-sm text-ink-500 dark:text-ink-400">No new category limits are available to copy.</Text>
+        <View className="gap-2">
+          <Text className="text-sm text-ink-500 dark:text-ink-400">No new category limits are available to copy.</Text>
+          <Text className={carryText}>
+            If {formatMonthLabel(month)} has no monthly cap, close this review and choose Set cap. You can use the cap from {formatMonthLabel(source)} if one was saved.
+          </Text>
+        </View>
       ) : null}
       {!waiting && !loadError ? rows.map(({ category, basis, includeCarry, preview, amount, draftBasisChanged, enteredCents }) => {
         const include = !skipped.has(category.id);

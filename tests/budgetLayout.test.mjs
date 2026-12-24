@@ -1802,6 +1802,125 @@ test('monthly cap recovery preserves the draft when reloading fails and uses a n
   ]);
 });
 
+function previousCapFixture() {
+  const month = '2026-01-01';
+  const previousMonth = '2025-12-01';
+  const householdId = 'family';
+  const previousCap = { household_id: householdId, month: previousMonth, cap_cents: 123456, updated_at: 'saved' };
+  const ready = (data) => ({ status: 'success', fetchStatus: 'idle', data });
+  const reads = new Map([[month, ready(null)], [previousMonth, ready(previousCap)]]);
+  const queryKeys = [];
+  const writes = [];
+  let canUseCalendar = true;
+  let saving = false;
+  const view = budgetView('BudgetCapEditor', {
+    '@mintea/core': {
+      ...budget, formatMonthLabel, formatMoney,
+      budgetMonthCapQuery: (_, household, selected) => ({ queryKey: ['cap', household, selected] }),
+      saveBudgetMonthCap: (_, input) => writes.push(input),
+    },
+    '../../lib/householdCalendar': {
+      useHouseholdCalendarReady: () => canUseCalendar,
+      useRequireHouseholdCalendar: () => () => {
+        if (!canUseCalendar) throw new Error('Calendar changed');
+      },
+    },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({ getQueryState: ([, , selected]) => reads.get(selected) }),
+      useQuery: ({ queryKey }) => {
+        queryKeys.push(queryKey);
+        const query = reads.get(queryKey[2]);
+        return { ...query, isSuccess: query.status === 'success', isError: query.status === 'error' };
+      },
+      useMutation: ({ mutationFn }) => ({ isPending: saving, mutate: mutationFn, reset() {} }),
+    },
+  });
+  const props = { month, householdId, cap: null, close() {}, applied() {} };
+  return {
+    previousCap, month, previousMonth, householdId, reads, ready, writes, queryKeys, view,
+    label: 'Use $1,234.56 from Dec 2025',
+    render: () => view.render(props),
+    field: () => view.fields.get('Overall cap (USD)'),
+    setCalendar(ready) { canUseCalendar = ready; },
+    setSaving(pending) { saving = pending; },
+  };
+}
+
+test('the previous month’s cap prefills an empty draft and saves only when submitted for the destination', () => {
+  const cap = previousCapFixture();
+  cap.render();
+  assert.deepEqual(cap.queryKeys, [['cap', cap.householdId, cap.month], ['cap', cap.householdId, cap.previousMonth]]);
+  assert.equal(cap.field().value, '');
+  cap.view.buttons.get(cap.label).onPress();
+  cap.render();
+  assert.equal(cap.field().value, '1234.56');
+  assert.deepEqual(cap.writes, []);
+
+  cap.view.getDialog().close();
+  assert.match(cap.render(), /Your unsaved budget changes will be cleared/);
+  cap.view.buttons.get('Keep editing').onPress();
+  cap.render();
+  cap.field().onChangeText('1244.56');
+  cap.render();
+  cap.view.buttons.get('Save cap').onPress();
+  assert.deepEqual(cap.writes, [{ householdId: cap.householdId, month: cap.month, capCents: 124456, lastUpdated: undefined }]);
+});
+
+test('a prior cap suggestion preserves an entered amount and rejects changed or uncertain cap reads', () => {
+  const cap = previousCapFixture();
+  cap.render();
+  const choose = cap.view.buttons.get(cap.label).onPress;
+  cap.reads.set(cap.month, cap.ready({ household_id: cap.householdId, month: cap.month, cap_cents: 10000 }));
+  choose();
+  cap.render();
+  assert.equal(cap.field().value, '');
+  assert.equal(cap.view.buttons.has(cap.label), false);
+
+  cap.reads.set(cap.month, cap.ready(null));
+  cap.reads.set(cap.previousMonth, cap.ready({ ...cap.previousCap, cap_cents: 90000 }));
+  choose();
+  cap.render();
+  assert.equal(cap.field().value, '');
+  assert.equal(cap.view.buttons.has('Use $900.00 from Dec 2025'), true);
+
+  for (const data of [null, { ...cap.previousCap, month: cap.month }, { ...cap.previousCap, household_id: 'different' }]) {
+    cap.reads.set(cap.previousMonth, cap.ready(data));
+    cap.render();
+    assert.equal(cap.view.buttons.has(cap.label), false);
+  }
+  cap.reads.set(cap.previousMonth, { ...cap.ready(cap.previousCap), status: 'error' });
+  assert.match(cap.render(), /Couldn’t load the cap for Dec 2025/);
+  assert.equal(cap.view.buttons.has(cap.label), false);
+  assert.equal(cap.field().editable, true);
+
+  cap.reads.set(cap.month, { ...cap.ready(null), fetchStatus: 'paused' });
+  assert.match(cap.render(), /Reconnect to check the cap for Dec 2025/);
+  assert.equal(cap.view.buttons.has(cap.label), false);
+
+  cap.reads.set(cap.month, { ...cap.ready(null), status: 'error' });
+  assert.match(cap.render(), /Couldn’t check this month’s cap/);
+  assert.equal(cap.view.buttons.has(cap.label), false);
+
+  cap.reads.set(cap.month, cap.ready(null));
+  cap.reads.set(cap.previousMonth, cap.ready(cap.previousCap));
+  cap.setSaving(true);
+  cap.render();
+  assert.equal(cap.view.buttons.has(cap.label), false);
+  cap.setSaving(false);
+  cap.render();
+  cap.setCalendar(false);
+  cap.view.buttons.get(cap.label).onPress();
+  cap.setCalendar(true);
+  cap.render();
+  assert.equal(cap.field().value, '');
+  cap.field().onChangeText('23.50');
+  cap.view.buttons.get(cap.label).onPress();
+  cap.render();
+  assert.equal(cap.view.buttons.has(cap.label), false);
+  assert.equal(cap.field().value, '23.50');
+  assert.deepEqual(cap.writes, []);
+});
+
 test('web and native planning entry accepts signed and unsigned comma decimals without misreading three places', () => {
   function parser(platform) {
     const stubs = {
@@ -2611,6 +2730,13 @@ test('carry review explains a budget with no Family accounts and offers a return
   press('Back to copying limits');
   render();
   assert.equal(view.getDialog().title, 'Review last month’s limits');
+});
+
+test('the copy review with no category limits points to the separate monthly cap draft', () => {
+  const { render, reviewedReads } = carryReviewFixture();
+  reviewedReads.set('2024-01-01', { data: [] });
+  reviewedReads.set('2024-02-01', { data: [] });
+  assert.match(render(), /No new category limits are available to copy.*If Feb 2024 has no monthly cap, close this review and choose Set cap.*cap from Jan 2024/);
 });
 
 test('carry review explains when the last eligible limit was removed during the review', () => {
