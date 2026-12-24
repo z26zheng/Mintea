@@ -7,11 +7,13 @@ import * as dates from '../packages/core/src/domain/dates.ts';
 import { upcomingBillReminderEvents } from '../packages/core/src/domain/notifications.ts';
 import * as recurringBills from '../packages/core/src/domain/recurring.ts';
 import * as billAlertHandoff from '../apps/mintea/lib/billAlertHandoff.ts';
+import * as billCreationStore from '../apps/mintea/lib/billCreationStore.ts';
 import * as dialogStack from '../apps/mintea/lib/billDialogStack.ts';
 import * as calendar from '../apps/mintea/components/billCalendarView.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as subscriptions from '../apps/mintea/components/subscriptionSavingsComparison.ts';
 import { focusReturnedControl, routePressOpener } from '../apps/mintea/lib/modalRouteFocus.ts';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
 const file = new URL('../apps/mintea/app/(tabs)/bills.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -24,8 +26,25 @@ const plan = { id: 'phone', name: 'Phone', state: 'tracked', classification: 'bi
   anchor_date: '2026-12-23', account_id: null, currency: 'USD', updated_at: 'revision' };
 const bill = { id: plan.id, name: plan.name, plan, accountId: '', currency: 'USD' };
 
+function billDevice() {
+  const values = new Map();
+  return {
+    values,
+    async getItem(key) { return values.get(key) ?? null; },
+    async updateIfCurrent(key, matches, changes) {
+      const raw = values.get(key) ?? null;
+      if (!matches(raw)) return false;
+      for (const [name, value] of typeof changes === 'function' ? changes(raw) : changes) {
+        if (value === null) values.delete(name);
+        else values.set(name, value);
+      }
+      return true;
+    },
+  };
+}
+
 function workspace({ historyStatus = 'checking', bills = [], events = [], initialFocus = true, canSaveFiles = false,
-  width = 393, fontScale = 1, platform = 'android' } = {}) {
+  width = 393, fontScale = 1, platform = 'android', storage = billDevice(), random, storageWait } = {}) {
   const slots = [];
   const data = { today, defaultCurrency: 'USD', bills, events, tracked: bills, upcoming: events, accounts: [],
     overdue: [], overdueEstimates: [], suggestions: [], hidden: [], movedDates: [] };
@@ -68,6 +87,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   const router = { setParams(values) { Object.assign(searchParams, values); }, navigate(href) { destinations.push(href); } };
   const frames = new Map();
   let frameId = 0;
+  let creationId = 0;
   const result = {
     data, historyStatus, reviewScope: 'reader.home', hasScope: true, savingsCheck: {},
     verifiedScope: { userId: 'reader', householdId: 'home' },
@@ -101,17 +121,21 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
       AccessibilityInfo: { sendAccessibilityEvent: (...args) => focusEvents.push(args) },
       Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }) },
     '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
+    'expo-crypto': random ?? { randomUUID: () => `b1111111-0000-4000-8000-${String(++creationId).padStart(12, '0')}` },
     'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => searchParams, useRouter: () => router },
     'react-native-safe-area-context': elements('SafeAreaView'),
     '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false, upcomingBillReminderEvents },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width }) },
     '../../lib/billAlertHandoff': billAlertHandoff,
+    '../../lib/billCreationStore': billCreationStore,
     '../../lib/segmentStyles': segmentStyles,
     '../../lib/billEstimateReview': {},
     '../../lib/billDialogStack': dialogStack,
     '../../lib/modalRouteFocus': { focusReturnedControl, routePressOpener },
     '../../lib/recurringBills': { useRecurringBills: () => result },
+    '../../lib/requestDeadline': { withRequestDeadline: (run, message, ms) => withRequestDeadline(run, message, storageWait ?? ms) },
     '../../lib/saveFile': { canSaveFiles },
+    '../../lib/sessionStorage': { sessionStorage: storage },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../components/RecurringBills': elements('BillEvents', 'BillScheduleRows', 'BillSummary'),
     '../../components/BillDateInput': elements('BillDateInput'),
@@ -369,6 +393,238 @@ test('the subscription shortcut waits for the open bill editor and only classifi
   assert.deepEqual(writes, [{ change: 'save', id: plan.id, editedAt: plan.updated_at, input: draft, estimate: undefined }]);
   assert.equal(writes[0].input.classification, 'bill');
   assert.equal(ui.render().all('BillEditor').length, 1);
+});
+
+test('manual creation checks the exact saved bill after a lost reply and leaves subsequent edits for review', async () => {
+  const storage = billDevice();
+  const ui = workspace({ historyStatus: 'ready', storage });
+  const writes = [];
+  const reads = [];
+  const editor = () => ui.render().find('BillEditor');
+  let saved;
+  ui.result.change = async ({ creationId, input }) => {
+    writes.push({ creationId, input });
+    saved = { ...input, id: creationId, updated_at: 'saved revision' };
+    throw new Error('Response lost after insert committed');
+  };
+  ui.result.checkManualBill = async (id) => {
+    reads.push(id);
+    if (reads.length === 1) throw new Error('Lookup failed');
+    return id === saved.id ? saved : null;
+  };
+  ui.render().find('Pressable', 'Add bill').onPress();
+  const key = ui.render().key('BillEditor');
+  const original = { ...editor().initial, name: 'Insurance', amount_cents: 2000, anchor_date: '2026-12-23' };
+  const edited = { ...original, amount_cents: 3000, anchor_date: '2026-12-26' };
+  editor().onSave(original);
+  await new Promise(setImmediate);
+  assert.equal(ui.render().key('BillEditor'), key);
+  assert.equal(editor().creationCheck.status, 'unconfirmed');
+  editor().onSave(edited);
+  assert.equal(writes.length, 1);
+
+  editor().onCheckCreation();
+  assert.equal(editor().creationCheck.status, 'checking');
+  await new Promise(setImmediate);
+  assert.deepEqual(editor().creationCheck, { status: 'unconfirmed', error: true });
+  editor().onClose();
+  ui.render().find('Pressable', 'Add bill').onPress();
+  assert.equal(ui.render().key('BillEditor'), key);
+  assert.deepEqual(editor().initial, original);
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.deepEqual(reads, [writes[0].creationId, writes[0].creationId]);
+  assert.deepEqual(editor().creationCheck, { status: 'found', plan: saved });
+  editor().onSave(edited);
+  assert.equal(writes.length, 1);
+
+  const restarted = workspace({ historyStatus: 'ready', storage });
+  restarted.result.checkManualBill = ui.result.checkManualBill;
+  restarted.result.change = ui.result.change;
+  restarted.render().find('Pressable', 'Add bill').onPress();
+  await new Promise(setImmediate);
+  const recoveredEditor = () => restarted.render().find('BillEditor');
+  assert.equal(recoveredEditor().initial.name, '');
+  assert.equal(recoveredEditor().creationCheck.status, 'unconfirmed');
+  recoveredEditor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.deepEqual(recoveredEditor().creationCheck, { status: 'found', plan: saved });
+  assert.equal(reads.at(-1), writes[0].creationId);
+  recoveredEditor().onSave(edited);
+  assert.equal(writes.length, 1);
+
+  editor().onReviewCreated();
+  assert.equal(editor().creating, false);
+  assert.equal(editor().initial.amount_cents, original.amount_cents);
+  assert.equal(editor().initial.anchor_date, original.anchor_date);
+  assert.equal(writes.length, 1);
+});
+
+test('a successful no-row check allows an edited retry with the original creation ID', async () => {
+  const ui = workspace({ historyStatus: 'ready' });
+  const writes = [];
+  const reads = [];
+  const add = () => ui.render().find('Pressable', 'Add bill').onPress();
+  const editor = () => ui.render().find('BillEditor');
+  ui.result.change = async (input) => {
+    writes.push(input);
+    if (writes.length === 1) throw new Error('Write did not reach the server');
+  };
+  ui.result.checkManualBill = async (id) => { reads.push(id); return null; };
+  add();
+  const original = { ...editor().initial, name: 'Insurance', amount_cents: 2000, anchor_date: '2026-12-23' };
+  const revised = { ...original, amount_cents: 3000, anchor_date: '2026-12-26' };
+  editor().onSave(original);
+  await new Promise(setImmediate);
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.status, 'missing');
+  editor().onSave(revised);
+  await new Promise(setImmediate);
+  assert.equal(editor(), undefined);
+  assert.deepEqual(reads, [writes[0].creationId]);
+  assert.equal(writes[1].creationId, writes[0].creationId);
+  assert.equal(writes[1].id, undefined);
+  assert.deepEqual(writes[1].input, revised);
+  add();
+  assert.equal(editor().creationCheck, undefined);
+  editor().onSave({ ...revised, name: 'Another bill' });
+  await new Promise(setImmediate);
+  assert.notEqual(writes[2].creationId, writes[0].creationId);
+});
+
+test('bill recovery storage scopes its attempt, expires after one day and compares before replacing or clearing', async () => {
+  const device = billDevice();
+  let time = 2000;
+  const scope = 'reader.home';
+  const first = 'b1111111-0000-4000-8000-000000000001';
+  const second = 'b1111111-0000-4000-8000-000000000002';
+  const store = billCreationStore.createBillCreationStore(device, () => time);
+  const anotherTab = billCreationStore.createBillCreationStore(device, () => time);
+  const { signal } = new AbortController();
+  assert.equal(await store.reserve(scope, first, signal), first);
+  assert.equal(await anotherTab.reserve(scope, second, signal), first);
+  assert.equal(await anotherTab.latest('another.home', signal), null);
+  assert.equal(await anotherTab.latest('reader.other', signal), null);
+  await anotherTab.forget(scope, second);
+  assert.equal(await store.latest(scope, signal), first);
+  time += 86_399_999;
+  assert.equal(await store.reserve(scope, first, signal), first);
+  assert.equal(await store.latest(scope, signal), first);
+  time++;
+  assert.equal(await anotherTab.latest(scope, signal), null);
+  assert.equal(await anotherTab.reserve(scope, second, signal), second);
+  await store.forget(scope, first);
+  assert.equal(await store.latest(scope, signal), second);
+  const expiredWriter = new AbortController();
+  expiredWriter.abort();
+  await assert.rejects(store.reserve('late.home', first, expiredWriter.signal), /Could not remember/);
+  assert.equal(await store.latest('late.home', signal), null);
+});
+
+test('after a reload, manual bill recovery loads only the earlier attempt ID and requires an explicit checked retry', async () => {
+  const storage = billDevice();
+  const writes = [];
+  const reads = [];
+  const first = workspace({ historyStatus: 'ready', storage });
+  first.result.change = async (input) => {
+    assert.equal(JSON.parse([...storage.values.values()][0]).id, input.creationId);
+    writes.push(input);
+    throw new Error('Write reply was lost');
+  };
+  first.render().find('Pressable', 'Add bill').onPress();
+  const firstEditor = first.render().find('BillEditor');
+  const original = { ...firstEditor.initial, name: 'Insurance', account_id: 'private account', amount_cents: 26799, anchor_date: '2026-12-27' };
+  firstEditor.onSave(original);
+  await new Promise(setImmediate);
+  const marker = JSON.parse([...storage.values.values()][0]);
+  assert.deepEqual(Object.keys(marker).sort(), ['expiresAt', 'id']);
+  assert.ok(marker.expiresAt <= Date.now() + 86_400_000);
+
+  const other = workspace({ historyStatus: 'ready', storage });
+  other.result.reviewScope = 'reader.other';
+  other.render().find('Pressable', 'Add bill').onPress();
+  await new Promise(setImmediate);
+  assert.equal(other.render().find('BillEditor').creationCheck, undefined);
+
+  const restarted = workspace({ historyStatus: 'ready', storage });
+  const editor = () => restarted.render().find('BillEditor');
+  restarted.result.change = async (input) => { writes.push(input); };
+  restarted.result.checkManualBill = async (id) => { reads.push(id); return null; };
+  restarted.render().find('Pressable', 'Add bill').onPress();
+  await new Promise(setImmediate);
+  assert.equal(editor().initial.name, '');
+  assert.equal(editor().initial.account_id, null);
+  assert.equal(editor().initial.amount_cents, 0);
+  assert.equal(editor().creationCheck.status, 'unconfirmed');
+  const revised = { ...original, amount_cents: 31000, anchor_date: '2026-12-29' };
+  editor().onSave(revised);
+  assert.equal(writes.length, 1);
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.status, 'missing');
+  assert.deepEqual(reads, [marker.id]);
+  assert.equal(writes.length, 1);
+  editor().onSave(revised);
+  await new Promise(setImmediate);
+  assert.equal(writes[1].creationId, marker.id);
+  assert.deepEqual(writes[1].input, revised);
+  assert.equal(editor(), undefined);
+  assert.equal(storage.values.size, 0);
+});
+
+test('manual bill entry continues after device storage stalls or rejects, with a warning on an uncertain save', async () => {
+  for (const useStorage of [() => new Promise(() => {}), async () => { throw new Error('Storage blocked'); }]) {
+    const ui = workspace({ historyStatus: 'ready', storage: { getItem: useStorage, updateIfCurrent: useStorage }, storageWait: 5,
+      random: { randomUUID() { throw new Error('Unavailable'); }, getRandomValues: (bytes) => bytes.fill(42) } });
+    const writes = [];
+    const editor = () => ui.render().find('BillEditor');
+    ui.result.change = async (input) => { writes.push(input); throw new Error('Response lost'); };
+    ui.result.checkManualBill = async () => null;
+    ui.render().find('Pressable', 'Add bill').onPress();
+    editor().onSave({ ...editor().initial, name: 'Insurance', amount_cents: 2000 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].creationId, '2a2a2a2a-2a2a-4a2a-aa2a-2a2a2a2a2a2a');
+    assert.equal(editor().saving, false);
+    assert.equal(editor().creationCheck.status, 'unconfirmed');
+    assert.equal(editor().creationRecoveryTemporary, true);
+  }
+});
+
+test('a readable earlier attempt takes precedence even when a new attempt cannot be stored', async () => {
+  const id = 'b1111111-0000-4000-8000-000000000225';
+  const storage = {
+    getItem: async () => JSON.stringify({ id, expiresAt: Date.now() + 10_000 }),
+    updateIfCurrent: async () => { throw new Error('Writes denied'); },
+  };
+  const ui = workspace({ historyStatus: 'ready', storage });
+  const editor = () => ui.render().find('BillEditor');
+  const reads = [];
+  ui.result.change = () => assert.fail('Check the existing attempt before inserting');
+  ui.result.checkManualBill = async (id) => { reads.push(id); return null; };
+  ui.render().find('Pressable', 'Add bill').onPress();
+  const initial = editor().initial;
+  editor().onSave({ ...initial, name: 'Insurance', amount_cents: 2000 });
+  await new Promise(setImmediate);
+  assert.equal(editor().initial, initial);
+  assert.equal(editor().creationCheck.status, 'unconfirmed');
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.deepEqual(reads, [id]);
+});
+
+test('manual bill entry keeps the draft and explains when no secure creation ID is available', async () => {
+  const ui = workspace({ historyStatus: 'ready', random: {} });
+  ui.result.change = () => assert.fail('An insert needs a creation ID');
+  ui.render().find('Pressable', 'Add bill').onPress();
+  const editor = ui.render().find('BillEditor');
+  const draft = { ...editor.initial, name: 'Insurance', amount_cents: 2000 };
+  editor.onSave(draft);
+  const recovery = ui.render().find('BillEditor');
+  assert.equal(recovery.initial, editor.initial);
+  assert.match(recovery.error, /Could not start this bill save.*Your draft is still here/);
+  assert.equal(recovery.saving, false);
 });
 
 test('request history waits for a verified scope and remains reachable when schedules fail to load', () => {

@@ -5,6 +5,7 @@ import ts from 'typescript';
 import * as estimateReview from '../apps/mintea/lib/billEstimateReview.ts';
 import * as calendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as recurring from '../packages/core/src/domain/recurring.ts';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
 import {
   addBillDays,
@@ -201,6 +202,15 @@ test('tracking a subscription checks current scope and payments before every sav
   let plans = [];
   let overrides = [];
   let afterTrackingRead;
+  let afterPlanRead;
+  let manualDeadline;
+  let waitForProfile;
+  let waitForPlan;
+  let waitForSave;
+  let planSignal;
+  let saveSignal;
+  const creationReads = [];
+  const creationWrites = [];
   const saved = [];
   const restored = [];
   const refreshed = [];
@@ -230,15 +240,28 @@ test('tracking a subscription checks current scope and payments before every sav
       billPlansQuery: () => ({ initial: { plans, overrides }, queryKey: ['tracking'] }),
       isCalendarBillCadence, buildRecurringWorkspace, matchesMovedBillDate, movedBillDatesOutsideCalendar,
       isActiveBillAccount: recurring.isActiveBillAccount,
-      fetchProfile: async () => currentProfile, toIsoDateInTimeZone: () => currentDay,
+      fetchProfile: async () => { await waitForProfile; return currentProfile; }, toIsoDateInTimeZone: () => currentDay,
       fetchRecurringHistory: async () => currentHistory,
       fetchAccounts: async () => currentHistory.accounts.map((account) => ({ ...account, household_id: profile.household_id })),
       fetchBillTracking: async () => { afterTrackingRead?.(); return { plans, overrides }; },
-      saveBillPlan: (_client, scope, input) => saved.push([scope, input]),
+      fetchBillPlan: async (_client, scope, id, signal) => {
+        planSignal = signal;
+        creationReads.push({ scope, id });
+        await waitForPlan;
+        afterPlanRead?.();
+        return plans.find((plan) => plan.id === id) ?? null;
+      },
+      saveBillPlan: async (_client, scope, input, id, editedAt, creationId, signal) => {
+        if (!creationId) return saved.push([scope, input]);
+        saveSignal = signal;
+        creationWrites.push({ scope, input, id, editedAt, creationId });
+        await waitForSave;
+      },
       saveBillOccurrence: (_client, ...input) => restored.push(input),
     },
     './useReportingDate': { useReportingDate: (timezone) => timezone === 'UTC' ? '2027-01-02' : today },
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
+    './requestDeadline': { withRequestDeadline: (run, message, ms) => withRequestDeadline(run, message, manualDeadline ?? ms) },
     '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
   };
   new Function('require', 'exports', outputText)((key) => {
@@ -294,6 +317,58 @@ test('tracking a subscription checks current scope and payments before every sav
   assert.equal(refreshed.filter((key) => key === 'tracking').length, 13);
   await save();
   assert.deepEqual(saved, [[{ userId: 'reader', householdId: 'family' }, input]]);
+
+  await context.test('manual create and exact status checks verify the active workspace', async () => {
+    const scope = { userId: 'reader', householdId: 'family' };
+    const creationId = 'b1111111-0000-4000-8000-000000000001';
+    const { checkManualBill } = hooks.useRecurringBills();
+    const draft = { ...input, source_payment_id: null, evidence_ids: [] };
+    const submit = () => change({ change: 'save', creationId, input: draft });
+    for (const patch of [{ id: 'other' }, { household_id: 'other' }]) {
+      currentProfile = { ...profile, ...patch };
+      await assert.rejects(checkManualBill(creationId), /Could not verify your Bills workspace/);
+      await assert.rejects(submit(), /Your Bills workspace changed/);
+    }
+    assert.deepEqual(creationReads, []);
+    assert.deepEqual(creationWrites, []);
+
+    currentProfile = profile;
+    afterPlanRead = () => { currentProfile = { ...profile, household_id: 'other' }; };
+    await assert.rejects(checkManualBill(creationId), /Could not verify your Bills workspace/);
+    currentProfile = profile;
+    afterPlanRead = undefined;
+    assert.equal(await checkManualBill(creationId), null);
+    await submit();
+    assert.deepEqual(creationReads, [{ scope, id: creationId }, { scope, id: creationId }]);
+    assert.deepEqual(creationWrites, [{ scope, input: draft, id: undefined, editedAt: undefined, creationId }]);
+  });
+
+  await context.test('manual save and check abandon stalled transports and a late scope check cannot start an insert', async () => {
+    manualDeadline = 5;
+    const { checkManualBill } = hooks.useRecurringBills();
+    const creationId = 'b1111111-0000-4000-8000-000000000003';
+    const draft = { ...input, source_payment_id: null, evidence_ids: [] };
+    const submit = () => change({ change: 'save', input: draft, creationId });
+    const before = creationWrites.length;
+    let finishProfile;
+    waitForProfile = new Promise((resolve) => { finishProfile = resolve; });
+    await assert.rejects(submit(), /Could not confirm the bill save/);
+    finishProfile();
+    waitForProfile = undefined;
+    await new Promise(setImmediate);
+    assert.equal(creationWrites.length, before);
+
+    waitForPlan = new Promise(() => {});
+    await assert.rejects(checkManualBill(creationId), /Could not check the latest bill schedule/);
+    assert.equal(planSignal.aborted, true);
+    waitForPlan = undefined;
+    waitForSave = new Promise(() => {});
+    await assert.rejects(submit(), /Could not confirm the bill save/);
+    assert.equal(saveSignal.aborted, true);
+    assert.equal(creationWrites.length, before + 1);
+    waitForSave = undefined;
+    manualDeadline = undefined;
+  });
 
   const lateRows = series(['2026-09-24', '2026-10-24', '2026-11-24']);
   const overdueEstimates = detectOverdueEstimates(lateRows, REFERENCE, today, []);
@@ -399,6 +474,7 @@ test('Bills rechecks a revealed tab and ignores work from previous focuses, hous
     },
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
     './useReportingDate': { useReportingDate: () => today, reportingProfileRefresh: () => ({}) },
+    './requestDeadline': { withRequestDeadline },
     '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
   };
   const source = new URL('../apps/mintea/lib/recurringBills.ts', import.meta.url);

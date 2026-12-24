@@ -299,6 +299,15 @@ export async function fetchBillTracking(client: MinteaClient, scope: PlanScope, 
   return { plans, overrides, statementPayments };
 }
 
+export async function fetchBillPlan(client: MinteaClient, scope: PlanScope, id: string, signal?: RequestSignal): Promise<BillPlanRow | null> {
+  let lookup = client.from('recurring_bill_plans').select('*').eq('id', id)
+    .eq('household_id', scope.householdId).eq('user_id', scope.userId);
+  if (signal) lookup = lookup.abortSignal(signal);
+  const { data, error } = await lookup.maybeSingle();
+  if (error) throw new Error('Could not check the latest bill schedule. Try again.');
+  return data;
+}
+
 export type CardStatementInput = {
   cardId: string;
   paymentAccountId: string;
@@ -327,6 +336,8 @@ export async function saveBillPlan(
   input: BillPlanInput,
   id?: string,
   editedAt?: string,
+  creationId?: string,
+  signal?: RequestSignal,
 ): Promise<void> {
   const table = client.from('recurring_bill_plans');
   if (id) {
@@ -341,7 +352,9 @@ export async function saveBillPlan(
     if (error) throw new Error('Could not save the bill. Refresh and try again.');
     return;
   }
-  const { error } = await table.insert({ ...input, user_id: scope.userId, household_id: scope.householdId });
+  const insert = table.insert({ ...input, ...(creationId ? { id: creationId } : {}),
+    user_id: scope.userId, household_id: scope.householdId });
+  const { error } = await (signal ? insert.abortSignal(signal) : insert);
   if (error?.code === '23505') throw new Error('This bill is already tracked. Open its existing schedule to edit it.');
   if (error) throw new Error('Could not save the bill. Refresh and try again.');
 }

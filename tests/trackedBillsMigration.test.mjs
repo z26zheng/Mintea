@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { createClient } from '@supabase/supabase-js';
+
+const core = new URL('../packages/core/src/', import.meta.url).href;
+const hooks = registerHooks({ resolve(specifier, context, next) {
+  if (context.parentURL?.startsWith(core) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+    return next(`${specifier}.ts`, context);
+  }
+  return next(specifier, context);
+} });
+const { fetchBillPlan, saveBillPlan } = await import(`${core}db/recurring.ts`);
+hooks.deregister();
 
 const directory = new URL('../supabase/migrations/', import.meta.url);
 const uuid = (number) => `b1111111-0000-4000-8000-${String(number).padStart(12, '0')}`;
@@ -155,6 +167,74 @@ test('exact duplicates are rejected and stopping tracking removes only its plann
   await db.query('delete from recurring_bill_plans where id = $1', [billId]);
   assert.deepEqual((await db.query('select * from recurring_bill_occurrences')).rows, []);
   assert.equal((await db.query('select id from transactions where id = $1', [posted])).rows[0].id, posted);
+}));
+
+test('a committed manual bill survives a lost insert response without duplicating or changing the saved schedule', () => fixture(async (db) => {
+  const id = uuid(10);
+  const scope = { userId: a, householdId: household };
+  const input = { name: 'Internet', amount_cents: 2000, currency: 'USD', cadence: 'monthly', anchor_date: '2026-12-24',
+    state: 'tracked', account_id: null, source_payment_id: null, evidence_ids: [] };
+  const changed = { ...input, amount_cents: 3000, anchor_date: '2026-12-27' };
+  let loseResponse = true;
+  let failRead = false;
+  const client = createClient('https://mintea.example.test', 'local-fixture', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: async (url, init) => {
+      const { pathname, searchParams } = new URL(url);
+      assert.equal(pathname, '/rest/v1/recurring_bill_plans');
+      if (init.method === 'POST') {
+        const body = JSON.parse(init.body);
+        assert.ok(body.id);
+        try {
+          await db.query('insert into recurring_bill_plans select * from jsonb_populate_record(null::recurring_bill_plans, $1)',
+            [JSON.stringify({ ...body, classification: 'bill', review_renewal: false,
+              subscription_price_history: [], created_at: '2026-12-24', updated_at: '2026-12-24' })]);
+        } catch (error) {
+          return Response.json({ code: error.code, message: error.message }, { status: 409 });
+        }
+        if (loseResponse) {
+          loseResponse = false;
+          throw new TypeError('Response lost after commit');
+        }
+        return new Response(null, { status: 201 });
+      }
+      assert.equal(init.method, 'GET');
+      assert.deepEqual([...searchParams.keys()].sort(), ['household_id', 'id', 'select', 'user_id']);
+      if (failRead) return Response.json({ code: 'unavailable', message: 'Read unavailable' }, { status: 400 });
+      const filters = ['id', 'household_id', 'user_id'].map((field) => {
+        const value = searchParams.get(field);
+        assert.match(value, /^eq\./);
+        return value.slice(3);
+      });
+      const { rows } = await db.query('select * from recurring_bill_plans where id=$1 and household_id=$2 and user_id=$3', filters);
+      return Response.json(rows);
+    } },
+  });
+  const save = (draft, creationId = id) => saveBillPlan(client, scope, draft, undefined, undefined, creationId);
+  const check = (creationId = id, planScope = scope) => fetchBillPlan(client, planScope, creationId);
+  await asUser(db, a);
+  await assert.rejects(save(input), /Could not save the bill/);
+  failRead = true;
+  await assert.rejects(check(), /Could not check the latest bill schedule/);
+  failRead = false;
+  assert.equal(await check(id, { ...scope, householdId: outsiderHouse }), null);
+  assert.equal(await check(id, { ...scope, userId: b }), null);
+  await asUser(db, b);
+  assert.equal(await check(), null);
+  await asUser(db, a);
+  const saved = await check();
+  assert.equal(saved.amount_cents, input.amount_cents);
+  assert.match(saved.anchor_date, /^2026-12-24/);
+  await assert.rejects(save(changed), /This bill is already tracked/);
+  assert.deepEqual((await db.query('select id, amount_cents, anchor_date::text from recurring_bill_plans')).rows,
+    [{ id, amount_cents: 2000, anchor_date: '2026-12-24' }]);
+
+  const missing = uuid(11);
+  assert.equal(await check(missing), null);
+  await save(changed, missing);
+  const retried = await check(missing);
+  assert.equal(retried.amount_cents, changed.amount_cents);
+  assert.match(retried.anchor_date, /^2026-12-27/);
 }));
 
 test('month anchors remain explicit across corrections and the reminders server uses the saved date rule', () => fixture(async (db) => {

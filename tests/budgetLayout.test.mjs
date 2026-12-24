@@ -1611,6 +1611,43 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
   assert.equal('review_renewal' in saves[2], false);
 });
 
+test('checking an uncertain manual bill save preserves edited amount and date for an explicit next action', () => {
+  const actions = [];
+  let view;
+  view = budgetView('BillEditor', {
+    '@mintea/core': { isCalendarBillCadence, isValidIsoDate, parseMoney, formatMoney, formatFullDate, previewBillSchedule },
+    '../lib/formKeyboard': frenchKeyboard,
+    './AccountPicker': { AccountPicker: empty }, './budget/BudgetDialog': { BudgetDialog: pass },
+    './BillDateInput': { BillDateInput: (props) => { view.fields.set(props.label, props); return null; } },
+    './RecurringBills': { useCompactBillRows: () => false, BILL_CADENCE_LABELS: { monthly: 'Monthly' } },
+    './ui': { Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
+      Field: (props) => { view.fields.set(props.label, props); return null; }, ErrorNotice: ({ message }) => message },
+  }, 'BillEditor', '../apps/mintea/components/');
+  const plan = { name: 'Internet', currency: 'USD', classification: 'bill', amount_cents: 2000, cadence: 'monthly', anchor_date: '2026-12-24' };
+  const props = { initial: plan, creating: true, accounts: [], visible: true, today: '2026-12-21', onSave: (input) => actions.push(input),
+    onCheckCreation: () => actions.push('check'), onReviewCreated: () => actions.push('review') };
+  view.render(props);
+  view.fields.get('Expected amount').onChangeText('30.00');
+  view.fields.get('First due date').onChange('2026-12-26');
+  view.render({ ...props, creationCheck: { status: 'unconfirmed' } });
+  assert.equal(view.buttons.has('Save bill'), false);
+  view.buttons.get('Check latest').onPress();
+  assert.match(view.render({ ...props, creationCheck: { status: 'unconfirmed', error: true } }), /Could not check the latest schedule/);
+  assert.equal(view.buttons.has('Save bill'), false);
+
+  assert.match(view.render({ ...props, creationCheck: { status: 'found', plan } }),
+    /Schedule already saved.*Internet.*\$20\.00.*Monthly.*December 24, 2026/);
+  assert.equal(view.fields.get('Expected amount').value, '30.00');
+  assert.equal(view.fields.get('First due date').value, '2026-12-26');
+  assert.equal(view.buttons.has('Save bill'), false);
+  view.buttons.get('Open saved schedule').onPress();
+  assert.deepEqual(actions, ['check', 'review']);
+
+  view.render({ ...props, creationCheck: { status: 'missing' } });
+  view.buttons.get('Save bill again').onPress();
+  assert.deepEqual(actions[2], { ...plan, amount_cents: 3000, anchor_date: '2026-12-26', month_anchor_day: null });
+});
+
 test('the subscription draft preserves corrections until explicit save or confirmed replacement', () => {
   const writes = [];
   let view;

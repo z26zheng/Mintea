@@ -10,6 +10,7 @@ import {
   canCompareBill,
   fetchAccounts,
   fetchActiveAccountsForExport,
+  fetchBillPlan,
   fetchBillReviewEvidence,
   fetchBillTracking,
   fetchCalendarBillHistory,
@@ -46,9 +47,10 @@ import { billHistoryStatus, billWorkspaceNeedsProfile } from '../components/bill
 import { useAuth } from './auth';
 import { verifyBillCalendar } from './billCalendarExport';
 import { reviewedBillSource, sameBillEstimate } from './billEstimateReview';
+import { withRequestDeadline } from './requestDeadline';
 
 type BillChange =
-  | { change: 'save'; id?: string; editedAt?: string; input: BillPlanInput; estimate?: VisibleBill }
+  | { change: 'save'; id?: string; editedAt?: string; creationId?: string; input: BillPlanInput; estimate?: VisibleBill }
   | { change: 'delete'; plan: Pick<BillPlanRow, 'id' | 'updated_at'> }
   | { change: 'state'; plan: Pick<BillPlanRow, 'id' | 'updated_at'>; state: 'hidden' | 'tracked' }
   | { change: 'amount'; plan: Pick<BillPlanRow, 'id' | 'updated_at'>; amountCents: number }
@@ -183,6 +185,19 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
         toIsoDateInTimeZone(new Date(), current.timezone) !== today) throw new Error(changed);
   }
 
+  async function checkManualBill(creationId: string) {
+    const changed = 'Could not verify your Bills workspace. Try again.';
+    if (!hasScope) throw new Error(changed);
+    return withRequestDeadline(async (signal) => {
+      await verifyWorkspaceScope(changed);
+      if (signal.aborted) throw new Error(changed);
+      const plan = await fetchBillPlan(client, scope, creationId, signal);
+      if (signal.aborted) throw new Error(changed);
+      await verifyWorkspaceScope(changed);
+      return plan;
+    }, 'Could not check the latest bill schedule. Try again.');
+  }
+
   async function currentWorkspace(changed: string) {
     await verifyWorkspaceScope(changed);
     const [latestHistory, latestTracking] = await Promise.all([
@@ -289,6 +304,26 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     },
   });
 
+  async function change(input: BillChange) {
+    if (input.change !== 'save' || !input.creationId) return update.mutateAsync(input);
+    if (!hasScope) throw new Error('Your household could not load. Refresh and try again.');
+    const creationId = input.creationId;
+    let saved = false;
+    try {
+      await withRequestDeadline(async (signal) => {
+        const changed = 'Your Bills workspace changed. Refresh and try again.';
+        await verifyWorkspaceScope(changed);
+        if (signal.aborted) throw new Error(changed);
+        await saveBillPlan(client, scope, input.input, undefined, undefined, creationId, signal);
+      }, 'Could not confirm the bill save. Check the latest schedule before trying again.');
+      saved = true;
+    } finally {
+      // Keep this editor recoverable even if a list refresh stalls.
+      void queryClient.invalidateQueries({ queryKey: query.queryKey });
+      if (saved) void queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
+    }
+  }
+
   const data = useMemo(() => {
     if (!hasScope || !tracking.data || (!verifyHistoryOnFocus && historyStatus === 'checking')) return undefined;
     const workspace = buildRecurringWorkspace({
@@ -368,7 +403,8 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     refetchTracking: hasScope ? tracking.refetch : undefined,
     isSaving: update.isPending,
     saveError: update.error,
-    change: update.mutateAsync,
+    change,
+    checkManualBill,
     resetSave: update.reset,
     prepareCalendar,
   };

@@ -13,6 +13,7 @@ import {
   type AccountRow,
   type BillCadence,
   type BillPlanInput,
+  type BillPlanRow,
 } from '@mintea/core';
 import { decimalFormAmount } from '../lib/formKeyboard';
 import { useWebDraftReloadGuard } from '../lib/useWebDraftReloadGuard';
@@ -36,6 +37,11 @@ export function BillDialog({ title, onClose, children, visible = true, busy = fa
   return <BudgetDialog title={title} close={onClose} visible={visible} busy={busy} headingLevel={2}>{children}</BudgetDialog>;
 }
 
+export type BillCreationCheck =
+  | { status: 'unconfirmed'; error?: boolean }
+  | { status: 'checking' | 'missing' }
+  | { status: 'found'; plan: BillPlanRow };
+
 export function BillEditor({
   initial,
   accounts,
@@ -45,8 +51,13 @@ export function BillEditor({
   error,
   visible,
   stale,
+  saveBlocked = false,
   creating = false,
   reviewingEstimate = false,
+  creationCheck,
+  creationRecoveryTemporary = false,
+  onCheckCreation,
+  onReviewCreated,
   onReload,
   onClose,
   onSave,
@@ -59,8 +70,13 @@ export function BillEditor({
   error: string | null;
   visible: boolean;
   stale: boolean;
+  saveBlocked?: boolean;
   creating?: boolean;
   reviewingEstimate?: boolean;
+  creationCheck?: BillCreationCheck;
+  creationRecoveryTemporary?: boolean | undefined;
+  onCheckCreation?: () => void;
+  onReviewCreated?: () => void;
   onReload?: () => void;
   onClose: () => void;
   onSave: (input: BillPlanInput) => void;
@@ -99,10 +115,15 @@ export function BillEditor({
     draft.anchor_date !== initial.anchor_date || draft.cadence !== initial.cadence || draft.account_id !== initial.account_id ||
     (draft.month_anchor_day ?? null) !== (initial.month_anchor_day ?? null) ||
     (draft.classification ?? 'bill') !== (initial.classification ?? 'bill');
-  useWebDraftReloadGuard(visible && dirty);
+  const checkingCreation = creationCheck?.status === 'checking';
+  const mustCheckCreation = creationCheck?.status === 'unconfirmed' || checkingCreation;
+  const savedPlan = creationCheck?.status === 'found' ? creationCheck.plan : undefined;
+  const canSubmit = !stale && !saveBlocked && !mustCheckCreation && !savedPlan;
+  const saveLabel = draft.classification === 'subscription' ? 'Save subscription' : 'Save bill';
+  useWebDraftReloadGuard(visible && (dirty || mustCheckCreation));
 
   function submit() {
-    if (saving || stale || !visible) return;
+    if (saving || !canSubmit || !visible) return;
     setAttempted(true);
     if (!name) { nameInput.current?.focus(); return; }
     if (!validAmount) { amountInput.current?.focus(); return; }
@@ -114,7 +135,10 @@ export function BillEditor({
 
   if (discardAsked) return (
     <BillDialog title="Discard this draft?" onClose={() => setDiscardAsked(false)} visible={visible}>
-      <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">Your changes to this schedule will be lost.</Text>
+      <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">Your draft changes will be lost.</Text>
+      {creationCheck && !savedPlan ? <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+        Open Add bill or Add subscription to check this save again.
+      </Text> : null}
       <View className="flex-row flex-wrap gap-2">
         <Button label="Keep editing" onPress={() => setDiscardAsked(false)} />
         <Button label="Discard changes" variant="danger" onPress={onClose} />
@@ -123,7 +147,33 @@ export function BillEditor({
   );
 
   return (
-    <BillDialog title={title} onClose={() => { if (dirty) setDiscardAsked(true); else onClose(); }} visible={visible} busy={saving}>
+    <BillDialog title={title} onClose={() => { if (dirty) setDiscardAsked(true); else onClose(); }} visible={visible} busy={saving || checkingCreation}>
+      {mustCheckCreation ? (
+        <View className="gap-2">
+          <ErrorNotice message={creationCheck.status === 'unconfirmed' && creationCheck.error
+            ? 'Could not check the latest schedule. Try again.'
+            : 'The save could not be confirmed. Check whether the schedule was created before saving again.'} />
+          {creationRecoveryTemporary ? <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+            Recovery may be lost if you reload or restart. Check the schedule here first.
+          </Text> : null}
+          <Button label="Check latest" variant="secondary" loading={checkingCreation} onPress={() => onCheckCreation?.()} />
+        </View>
+      ) : savedPlan ? (
+        <View className="gap-2" accessibilityLiveRegion="polite">
+          <Text className="text-sm font-semibold text-ink-900 dark:text-ink-100">Schedule already saved</Text>
+          <Text className="text-sm text-ink-700 dark:text-ink-200">{savedPlan.name} · {formatMoney(savedPlan.amount_cents, { currency: savedPlan.currency })} · {BILL_CADENCE_LABELS[savedPlan.cadence]}</Text>
+          <Text className="text-sm text-ink-700 dark:text-ink-200">{savedPlan.cadence === 'once' ? 'Due date' : 'First due date'} {formatFullDate(savedPlan.anchor_date)}</Text>
+          {onReviewCreated ? <>
+            <Text className="text-sm text-ink-700 dark:text-ink-200">Opening the saved schedule replaces this draft. You can make changes after reviewing the saved details.</Text>
+            <Button label="Open saved schedule" variant="secondary" onPress={onReviewCreated} />
+          </> : null}
+        </View>
+      ) : creationCheck?.status === 'missing' ? (
+        <Text accessibilityLiveRegion="polite" className="text-sm text-ink-700 dark:text-ink-200">
+          {saveBlocked ? 'Could not find a saved schedule from this attempt. Refresh Bills before saving again.'
+            : 'Could not find a saved schedule from this attempt. Review the details before saving again.'}
+        </Text>
+      ) : null}
       {stale ? (
         <View className="gap-2">
           <ErrorNotice message={onReload ? `This ${record} changed. Your draft is still here.`
@@ -321,8 +371,9 @@ export function BillEditor({
         )}
       </View>
       <Text className="text-xs leading-5 text-ink-600 dark:text-ink-400">This schedule is private to you.</Text>
-      {error && !stale ? <ErrorNotice message={error} /> : null}
-      <Button label={draft.classification === 'subscription' ? 'Save subscription' : 'Save bill'} onPress={submit} loading={saving} disabled={stale} />
+      {error && !stale && !mustCheckCreation && !savedPlan ? <ErrorNotice message={error} /> : null}
+      {!mustCheckCreation && !savedPlan ? <Button label={creationCheck?.status === 'missing' ? `${saveLabel} again` : saveLabel}
+        onPress={submit} loading={saving} disabled={!canSubmit} /> : null}
 
       <AccountPicker
         visible={visible && selectAccount}
