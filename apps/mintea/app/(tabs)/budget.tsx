@@ -143,6 +143,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const requestedMonth = openingOverview ? currentMonth : linkedMonth ?? currentMonth;
   const [retainedMonth, setRetainedMonth] = useState(requestedMonth);
   const [editor, setEditor] = useState<PlanEditor | null>(null);
+  const [inactiveRemoval, setInactiveRemoval] = useState<{ plan: BudgetCategoryPlanRow; label: string } | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [picker, setPicker] = useState<BudgetBucket | null>(null);
   const [filter, setFilter] = useState<CategoryFilter>('all');
@@ -172,6 +173,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const weeklyTrigger = useRef<View>(null);
   const capTrigger = useRef<View>(null);
   const savingsTrigger = useRef<View>(null);
+  const outsideTrigger = useRef<View>(null);
+  const budgetHeading = useRef<Text>(null);
   const scroll = useRef<ScrollView>(null);
   const scrollContent = useRef<View>(null);
   const onTargetFocus = useCallback((node: View, stillSelected: () => boolean) => {
@@ -193,7 +196,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
 
   // A browser history entry or household date change can arrive while a dialog
   // is open. Keep the displayed month and its month-keyed drafts together.
-  const editing = Boolean(editor || picker || targetEditor || capEditor || copyMonth || resetMonth ||
+  const editing = Boolean(editor || inactiveRemoval || picker || targetEditor || capEditor || copyMonth || resetMonth ||
     weeklyEditor || savingsRequest || menu || dismissing || childDraftOpen);
   const month = editing ? retainedMonth : requestedMonth;
   const selectedTargetId = selectedTarget?.month === month ? selectedTarget.id : undefined;
@@ -338,11 +341,16 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     onSuccess: async (_, input) => {
       await refreshPlans(input.month);
       setEditor(null);
+      setInactiveRemoval(null);
       setNotice({ month: input.month, message: 'Limit removed.' });
     },
     onError: (error, input) => {
-      if (editor) showLimitError(error, input.month);
-      else if (error.message === LIMIT_CHANGED) {
+      if (editor) {
+        showLimitError(error, input.month);
+        return;
+      }
+      setInactiveRemoval(null);
+      if (error.message === LIMIT_CHANGED) {
         setNotice({ month: input.month, message: 'This limit changed. Review the latest limits before removing it.' });
         void refreshPlans(input.month);
       } else setNotice({ month: input.month, message: error.message });
@@ -588,7 +596,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-4 sm:gap-4 sm:px-7 sm:pt-7 lg:px-9">
           <View className="flex-row flex-wrap items-center justify-between gap-3">
             <View className="min-w-0">
-              <Text accessibilityRole="header" aria-level={1} className="text-[30px] font-semibold leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Budget</Text>
+              <Text ref={budgetHeading} tabIndex={-1} accessibilityRole="header" aria-level={1}
+                className="text-[30px] font-semibold leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Budget</Text>
               <Text className={muted}>Posted spending · USD</Text>
             </View>
             <ProfileShortcut placement="header" current="budget" />
@@ -760,7 +769,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
                       ) : null}
                       {outsidePlan.length || legacyPlans.length ? (
                         <View className="border-t border-ink-100 dark:border-ink-800">
-                          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showOutside }} aria-expanded={showOutside}
+                          <Pressable ref={outsideTrigger} accessibilityRole="button" accessibilityState={{ expanded: showOutside }} aria-expanded={showOutside}
                             onPress={() => setShowOutside(!showOutside)}
                             className={`min-h-11 flex-row items-center justify-between gap-3 px-4 py-3 hover:bg-ink-50 dark:hover:bg-ink-800 sm:px-6 ${focus}`}>
                             <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Outside category limits</Text>
@@ -773,16 +782,19 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
                                   planningHint={entry.id === 'uncategorized' ? 'Counts toward the cap' : 'Excluded from budget totals'}
                                   expanded={expandedId === entry.id} onExpand={() => setExpandedId(expandedId === entry.id ? null : entry.id)} />
                               ))}
-                              {legacyPlans.map((plan) => (
-                                <View key={plan.id} className="flex-row items-center gap-3 border-t border-ink-100 px-4 py-2 dark:border-ink-800 sm:px-6">
-                                  <View className="min-w-0 flex-1">
-                                    <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{categoryById.get(plan.category_id)?.name ?? 'Previous category'}</Text>
-                                    <Text className={muted}>Inactive limit · {formatMoney(plan.planned_cents)}</Text>
+                              {legacyPlans.map((plan) => {
+                                const label = categoryById.get(plan.category_id)?.name ?? 'Previous category';
+                                return (
+                                  <View key={plan.id} className="flex-row items-center gap-3 border-t border-ink-100 px-4 py-2 dark:border-ink-800 sm:px-6">
+                                    <View className="min-w-0 flex-1">
+                                      <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
+                                      <Text className={muted}>Inactive limit · {formatMoney(plan.planned_cents)}</Text>
+                                    </View>
+                                    <Button label="Remove limit" accessibilityLabel={`Remove inactive limit for ${label}`} variant="ghost" disabled={changing}
+                                      onPress={() => setInactiveRemoval({ plan, label })} />
                                   </View>
-                                  <Button label="Remove limit" variant="ghost" disabled={changing}
-                                    onPress={() => remove.mutate({ id: plan.id, month, updatedAt: plan.updated_at })} />
-                                </View>
-                              ))}
+                                );
+                              })}
                             </>
                           ) : null}
                         </View>
@@ -797,8 +809,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
         </View>
       </ScrollView>
 
-      {menu || picker || editor || targetEditor || copyMonth || resetMonth || capEditor || weeklyEditor || openSavings ? (
-        <DialogFocusReturn fallback={openSavings ? savingsTrigger : weeklyEditor ? weeklyTrigger : capEditor ? capTrigger : undefined} />
+      {menu || picker || editor || inactiveRemoval || targetEditor || copyMonth || resetMonth || capEditor || weeklyEditor || openSavings ? (
+        <DialogFocusReturn fallback={inactiveRemoval ? outsideTrigger : openSavings ? savingsTrigger : weeklyEditor ? weeklyTrigger : capEditor ? capTrigger : undefined}
+          section={inactiveRemoval ? budgetHeading : undefined} />
       ) : null}
       {openSavings && viewerId && profile.data && householdId ? (
         <BudgetSavingsPreview key={`${savingsScope}:${month}`} client={client} scope={{ userId: viewerId, householdId }}
@@ -838,7 +851,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       ) : null}
       {editor ? (
         <BudgetLimitDialog title={`${editor.category.name} limit`} headingLevel={2} subtitle={budgetMonthLabel(editor.month)}
-          dirty={limitDirty} remove={editor.plan ? removeLimit : undefined}
+          dirty={limitDirty} removal={editor.plan ? { title: `Remove ${editor.category.name} limit?`, amountCents: editor.plan.planned_cents,
+            label: 'Remove limit', confirm: removeLimit } : undefined}
           focusTarget={editor.revision === 'reviewed' ? latestLimit : limitInput}
           focusTargetId={editor.revision === 'reviewed' ? latestLimitId : limitInputId} busy={changing} close={() => setEditor(null)}>
           {(requestRemoval) => <>
@@ -925,6 +939,12 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             </View>
           </>}
         </BudgetLimitDialog>
+      ) : null}
+      {inactiveRemoval ? (
+        <BudgetLimitDialog title="Remove inactive limit" headingLevel={2} subtitle={budgetMonthLabel(inactiveRemoval.plan.month)}
+          dirty={false} removalOnly busy={remove.isPending} close={() => setInactiveRemoval(null)}
+          removal={{ title: `Remove ${inactiveRemoval.label} limit?`, amountCents: inactiveRemoval.plan.planned_cents, label: 'Remove limit',
+            confirm: () => remove.mutate({ id: inactiveRemoval.plan.id, month: inactiveRemoval.plan.month, updatedAt: inactiveRemoval.plan.updated_at }) }} />
       ) : null}
       {picker ? (
         <BudgetCategoryPicker

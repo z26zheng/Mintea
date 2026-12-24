@@ -142,7 +142,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     }
     const budgetFile = module === './useBudgetDialogHandoff' ? 'useBudgetDialogHandoff.ts'
       : module === './BudgetRefillCalculator' ? 'BudgetRefillCalculator.tsx'
-        : module === './BudgetLimitDialog' || module === '../budget/BudgetLimitDialog' ? 'BudgetLimitDialog.tsx' : null;
+        : ['./BudgetLimitDialog', '../budget/BudgetLimitDialog', '../../components/budget/BudgetLimitDialog'].includes(module) ? 'BudgetLimitDialog.tsx' : null;
     if (budgetFile) {
       if (!local.has(module)) local.set(module, loadView(budgetFile, budgetComponents, resolve, requestFrame, cancelFrame, browser));
       return local.get(module);
@@ -1480,6 +1480,50 @@ test('a category limit draft survives canceling dismissal and only closes after 
   assert.equal(closed, 2);
 });
 
+test('a saved category limit needs one confirmation and browser Back cancels the removal', () => {
+  let goBack;
+  let removed = 0;
+  const browser = { ...draftReloadBrowser(), location: { pathname: '/budget' } };
+  const view = budgetView('BudgetLimitDialog', {
+    '../../lib/transactionEditorExit': {
+      guardEditorHistory(_browser, _entry, attempt) {
+        goBack = attempt;
+        return () => { goBack = undefined; };
+      },
+    },
+  }, undefined, budgetComponents, browser);
+  const field = { current: null };
+  let requestRemoval;
+  const props = {
+    title: 'Groceries limit', subtitle: 'November 2026', dirty: false, focusTarget: field,
+    close: () => assert.fail('Back should leave the editor open'),
+    removal: { title: 'Remove Groceries limit?', amountCents: 4753, label: 'Remove limit', confirm: () => { removed++; } },
+    children: (request) => { requestRemoval = request; return 'Original editor'; },
+  };
+  view.render(props);
+  requestRemoval();
+  assert.match(view.render(props), /saved \$47\.53/);
+  assert.equal(view.getDialog().title, 'Remove Groceries limit?');
+  assert.equal(view.getDialog().subtitle, 'November 2026');
+  assert.notEqual(view.getDialog().focusTarget, field);
+  assert.equal(view.buttons.has('Cancel'), true);
+  assert.equal(removed, 0);
+  const canceledConfirm = view.buttons.get('Remove limit').onPress;
+  goBack(-1);
+  canceledConfirm();
+  assert.equal(view.render(props), 'Original editor');
+  assert.equal(view.getDialog().focusTarget, field);
+  assert.equal(removed, 0);
+
+  requestRemoval();
+  view.render(props);
+  const confirm = view.buttons.get('Remove limit').onPress;
+  confirm();
+  confirm();
+  assert.equal(removed, 1);
+  view.unmount();
+});
+
 test('BudgetDialog sends Close, modal Back or Escape, and the opt-in backdrop to the same handler', () => {
   let modal;
   let backdrop;
@@ -1513,7 +1557,7 @@ test('a changed cap prompts on close and before removing the saved amount', asyn
   const removed = [];
   let closed = 0;
   const view = budgetView('BudgetCapEditor', {
-    '@mintea/core': { ...budget, formatMonthLabel: (value) => value, queryKeys: { budgetMonthCap: () => ['cap'] },
+    '@mintea/core': { ...budget, formatMoney, formatMonthLabel: (value) => value, queryKeys: { budgetMonthCap: () => ['cap'] },
       deleteBudgetMonthCap: (_, input) => { removed.push(input); } },
     '@tanstack/react-query': {
       useQueryClient: () => ({ async invalidateQueries() {} }),
@@ -1523,6 +1567,13 @@ test('a changed cap prompts on close and before removing the saved amount', asyn
   const month = '2026-12-01';
   const props = { month, householdId: 'home', cap: { cap_cents: 3000, updated_at: 'reviewed' }, close: () => { closed++; }, applied() {} };
   const amount = () => view.fields.get('Overall cap (USD)');
+  view.render(props);
+  view.buttons.get('Remove cap').onPress();
+  assert.match(view.render(props), /saved \$30\.00/);
+  assert.equal(view.getDialog().title, 'Remove monthly cap?');
+  assert.equal(view.getDialog().subtitle, month);
+  assert.deepEqual(removed, []);
+  view.buttons.get('Cancel').onPress();
   view.render(props);
   amount().onChangeText('30');
   view.render(props);
@@ -1540,7 +1591,7 @@ test('a changed cap prompts on close and before removing the saved amount', asyn
   assert.equal(amount().value, '55.56');
 
   view.buttons.get('Remove cap').onPress();
-  assert.match(view.render(props), /Removing the saved amount also discards the changes you entered/);
+  assert.match(view.render(props), /saved \$30\.00.*Removing the saved amount also discards the changes you entered/);
   assert.deepEqual(removed, []);
   view.buttons.get('Keep editing').onPress();
   view.render(props);
@@ -2853,7 +2904,7 @@ test('Budget plan controls keep their visible actions on compact screens and ada
   assert.equal(buttons.get('Tag plans')['aria-pressed'], true);
 });
 
-function categoryPlanView() {
+function categoryPlanView({ deleteBudgetPlan = () => assert.fail('unexpected budget limit removal') } = {}) {
   const grocery = { id: 'groceries', name: 'Groceries' };
   const excluded = { id: 'excluded', name: 'Excluded', exclude_from_budget: true };
   const group = { id: 'group', household_id: 'home', type: 'expense', name: 'Everyday' };
@@ -2866,7 +2917,7 @@ function categoryPlanView() {
   let online = true;
   const query = (name) => () => ({ queryKey: [name] });
   const editors = ['BudgetCategoryPicker', 'BudgetIrregularEditor', 'BudgetIrregularTargets', 'BudgetTargetTimeline',
-    'BudgetRepeatEditor', 'BudgetCapEditor', 'BudgetCopyPreview', 'BudgetHistoryReset', 'BudgetLimitDialog',
+    'BudgetRepeatEditor', 'BudgetCapEditor', 'BudgetCopyPreview', 'BudgetHistoryReset',
     'BudgetWeeklyTarget', 'BudgetTagPlans', 'BudgetSavingsPreview'];
   let toolbar;
   const view = budgetView('budget', {
@@ -2875,11 +2926,12 @@ function categoryPlanView() {
       ...budget, BUDGET_CURRENCY: 'USD', formatMoney, formatShortDate,
       profileQuery: query('profile'), categoryTreeQuery: query('categories'), budgetMonthCapQuery: query('cap'),
       budgetIrregularTargetsQuery: query('targets'), budgetPlansQuery: query('plans'), queryKeys: { budgetSpending: () => ['spending'] },
+      deleteBudgetPlan,
     },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
       useQuery: ({ queryKey: [name] }) => ({ isSuccess: true, ...queries[name] }),
-      useQueryClient: () => ({}), useMutation: () => ({}),
+      useQueryClient: () => ({}), useMutation: ({ mutationFn }) => ({ mutate: mutationFn }),
     },
     'react-native': {
       Text: pass, View: pass, ScrollView: pass, Platform: { OS: 'web' },
@@ -2890,14 +2942,17 @@ function categoryPlanView() {
       },
     },
     'react-native-safe-area-context': { SafeAreaView: pass },
-    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({}), useRouter: () => ({}), useNavigation: () => ({}) },
+    'expo-router': {
+      useIsFocused: () => true, usePathname: () => '/budget', useLocalSearchParams: () => ({}), useRouter: () => ({}), useNavigation: () => ({}),
+    },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
     '../../lib/authFlow': { budgetMonthFromLink: () => undefined },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: true }) },
     '../../lib/budgetPurchaseHandoff': {},
     '../../lib/choiceKeyboard': {},
     '../../lib/householdCalendar': {
-      HouseholdCalendar: ({ profile, children }) => children({ profile, ready: true }), useRequireHouseholdCalendar: () => () => {},
+      HouseholdCalendar: ({ profile, children }) => children({ profile, ready: true }),
+      useHouseholdCalendarReady: () => true, useRequireHouseholdCalendar: () => () => {},
     },
     '../../lib/useReportingDate': { reportingProfileRefresh: () => ({}), useReportingDate: () => '2026-12-21' },
     '../../components/RequireAuth': { RequireAuth: pass },
@@ -2916,7 +2971,7 @@ function categoryPlanView() {
     '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff() {} },
     '../../components/AppNavigation': { ProfileShortcut: empty },
     '../../components/ui': {
-      Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; }, Card: pass,
+      Button: ({ label, accessibilityLabel, onPress }) => { view.buttons.set(accessibilityLabel ?? label, { onPress }); return label; }, Card: pass,
       ErrorNotice: ({ message }) => message,
       EmptyState: ({ title, message, action }) => createElement(Fragment, null, title, message, action),
       Money: ({ cents }) => formatMoney(cents), Skeleton: empty,
@@ -2931,6 +2986,31 @@ function categoryActivity(id, label, amounts) {
     transactions: amounts.map((cents, index) => ({ id: `${id}-${index}`, date: '2026-12-20', amount_cents: -cents })),
   };
 }
+
+test('an inactive category limit shows its saved month and amount before deleting its exact revision', () => {
+  const deleted = [];
+  const view = categoryPlanView({ deleteBudgetPlan: (_client, ...target) => deleted.push(target) });
+  const original = { id: 'inactive-limit', category_id: 'excluded', month: '2026-12-01', planned_cents: 4573, updated_at: 'reviewed' };
+  view.queries.plans.data = [original];
+  view.render();
+  view.buttons.get('Outside category limits').onPress();
+  assert.match(view.render(), /Inactive limit · \$45\.73/);
+  view.buttons.get('Remove inactive limit for Excluded').onPress();
+  assert.match(view.render(), /saved \$45\.73/);
+  assert.equal(view.getDialog().title, 'Remove Excluded limit?');
+  assert.equal(view.getDialog().subtitle, original.month);
+  assert.deepEqual(deleted, []);
+  view.buttons.get('Cancel').onPress();
+  assert.doesNotMatch(view.render(), /saved \$45\.73/);
+  assert.deepEqual(deleted, []);
+
+  view.buttons.get('Remove inactive limit for Excluded').onPress();
+  view.render();
+  view.queries.plans.data = [{ ...original, planned_cents: 5000, updated_at: 'newer' }];
+  assert.match(view.render(), /saved \$45\.73/);
+  view.buttons.get('Remove limit').onPress();
+  assert.deepEqual(deleted, [[original.id, original.updated_at]]);
+});
 
 test('Categories points six uncategorized transactions at the same $77.06 used in Net posted', () => {
   const view = categoryPlanView();

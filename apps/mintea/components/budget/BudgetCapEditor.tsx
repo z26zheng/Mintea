@@ -113,7 +113,8 @@ export function BudgetCapEditor({
 
   return (
     <BudgetLimitDialog title={snapshot ? 'Edit overall spending cap' : 'Set an overall spending cap'} headingLevel={2} subtitle={formatMonthLabel(month)}
-      dirty={hasBudgetAmountDraft(draft, capCents, snapshot?.cap_cents)} remove={snapshot ? removeCap : undefined}
+      dirty={hasBudgetAmountDraft(draft, capCents, snapshot?.cap_cents)}
+      removal={snapshot ? { title: 'Remove monthly cap?', amountCents: snapshot.cap_cents, label: 'Remove cap', confirm: removeCap } : undefined}
       focusTarget={reload === 'reviewed' ? latestCap : input} focusTargetId={reload === 'reviewed' ? latestCapId : inputId} busy={writing} close={close}>
       {(requestRemoval) => <>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
