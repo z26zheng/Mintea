@@ -8,12 +8,14 @@ function isStoreBuild(env) {
 
 function checkStoreSupportContact(env) {
   const { validatePublicSupportContact } = require('../apps/mintea/lib/publicSupportContact.js');
-  if (!validatePublicSupportContact({
+  const contact = validatePublicSupportContact({
     publisherName: env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
     email: env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL,
-  })) {
+  });
+  if (!contact) {
     throw new Error('Store builds require a valid public publisher name and support email. Set EXPO_PUBLIC_MINTEA_PUBLISHER_NAME and EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL.');
   }
+  return contact;
 }
 
 function checkIosStoreSignIn(env, settings) {

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import expoEnv from '@expo/env';
+import { escapeHtml } from './web-html.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
 import {
   deletionSections, getPublicSupportContact, landingSiteTitle, publicContactCopy, publicContactSafety,
@@ -18,10 +19,6 @@ const description =
 const siteUrl = 'https://mintea-seven.vercel.app/';
 const socialImage = `${siteUrl}og.png`;
 const socialImageAlt = 'Mintea — Your whole financial life, in focus.';
-
-function escapeHtml(text) {
-  return text.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-}
 
 function pageMetadata(pageTitle, pageDescription, url) {
   const title = escapeHtml(pageTitle);
@@ -145,7 +142,7 @@ function section({ title, paragraphs }) {
 function contactSection(route) {
   if (!contact) return '';
   const { heading, description } = publicContactCopy[route];
-  return `<section><h2>${escapeHtml(heading)}</h2><p>Published by ${escapeHtml(contact.publisher)}</p>
+  return `<section data-mintea-publisher-contact><h2>${escapeHtml(heading)}</h2><p>Published by ${escapeHtml(contact.publisher)}</p>
     <p>${escapeHtml(description)} <a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
     <p>${escapeHtml(publicContactSafety)}</p></section>`;
 }
@@ -167,7 +164,7 @@ function resourceFallback(route, page) {
         .mintea-resource a { color: #9ceac8; }
       }
     </style>
-    <main class="mintea-resource">
+    <main class="mintea-resource" data-mintea-resource="${route}">
       <nav aria-label="Mintea resources"><a href="/">Mintea</a>${related}</nav>
       <h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.description)}</p>
       ${route === 'delete-account' ? '<p>Use the Mintea app or enable JavaScript to <a href="/security/delete-account">open the signed-in deletion review</a>.</p>' : ''}

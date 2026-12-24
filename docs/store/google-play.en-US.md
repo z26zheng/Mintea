@@ -25,6 +25,8 @@ See balances and net worth in one place. Add accounts manually, import supported
 
 Create a monthly budget, categorize transactions, and see how much you have left to spend. Review recurring payments and upcoming bills. Set savings goals and compare cash-flow scenarios before changing your plan.
 
+Find subscription cancellation guides and compare what a quote would cost in the first year before switching plans.
+
 You can keep a history of credit scores you enter and find official U.S. credit report resources. Choose which eligible accounts to share with invited household members, and export a copy of your records when you need it.
 
 Explore the built-in fictional sample with no sign-in. Create a Mintea account to save your own records.

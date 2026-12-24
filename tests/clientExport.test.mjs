@@ -298,7 +298,7 @@ test('Vercel checks production and builds previews offline even with production 
     const bin = join(cwd, 'bin');
     mkdirSync(scripts);
     mkdirSync(bin);
-    for (const filename of ['build-vercel.sh', 'build-web-demo.sh', 'check-client-export.mjs', 'public-client.cjs', 'production-supabase.json']) {
+    for (const filename of ['build-vercel.sh', 'build-web-demo.sh', 'check-client-export.mjs', 'web-html.mjs', 'public-client.cjs', 'production-supabase.json']) {
       copyFileSync(new URL(`../scripts/${filename}`, import.meta.url), join(scripts, filename));
     }
     writeFileSync(join(scripts, 'verify-production-readiness.mjs'), `
@@ -307,7 +307,8 @@ test('Vercel checks production and builds previews offline even with production 
       if (process.env.FIXTURE_UNREADY) process.exit(1);
     `);
     writeFileSync(join(bin, 'npm'), '#!/bin/sh\nnode scripts/fake-web-build.mjs "$@"\n', { mode: 0o755 });
-    mkdirSync(join(cwd, 'apps/mintea'), { recursive: true });
+    mkdirSync(join(cwd, 'apps/mintea/lib'), { recursive: true });
+    copyFileSync(new URL('../apps/mintea/lib/publicSupportContact.js', import.meta.url), join(cwd, 'apps/mintea/lib/publicSupportContact.js'));
     writeFileSync(join(cwd, 'apps/mintea/.env.local'), Object.entries(production).map(([key, value]) => `${key}=${value}`).join('\n'));
     writeFileSync(join(scripts, 'fake-web-build.mjs'), `
       import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -318,6 +319,8 @@ test('Vercel checks production and builds previews offline even with production 
         assert.equal(process.env.EXPO_NO_CLIENT_ENV_VARS, '1');
         assert.equal(process.env.EXPO_PUBLIC_SUPABASE_URL, undefined);
         assert.equal(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY, undefined);
+        assert.equal(process.env.MINTEA_STORE_BUILD, undefined);
+        assert.equal(process.env.EAS_BUILD_PROFILE, undefined);
       }
       if (process.env.EXPO_NO_DOTENV !== '1') process.loadEnvFile('apps/mintea/.env.local');
       appendFileSync('trace', 'build\\n');
@@ -326,6 +329,15 @@ test('Vercel checks production and builds previews offline even with production 
       writeFileSync(root + '/index.html', '<script src="/' + js + '"></script>');
       writeFileSync(root + '/' + js, process.env.FIXTURE_DEMO_EXPORT ? '' :
         [process.env.EXPO_PUBLIC_SUPABASE_URL, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY].join('\\n'));
+      if (process.env.FIXTURE_STORE_PAGES) {
+        const dir = root + '/static/resources';
+        mkdirSync(dir, { recursive: true });
+        for (const route of ['help', 'privacy', 'delete-account']) {
+          writeFileSync(dir + '/' + route + '.html', '<noscript><main class="mintea-resource" data-mintea-resource="' + route +
+            '"><section data-mintea-publisher-contact><p>Published by Mintea Fixtüré Company</p>' +
+            '<a href="mailto:support@example.test">support@example.test</a></section></main></noscript>');
+        }
+      }
     `);
     const { buildCommand } = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
     const run = (vars, command = buildCommand) => {
@@ -338,7 +350,7 @@ test('Vercel checks production and builds previews offline even with production 
 
     assert.deepEqual(run(production), [1, '']);
     assert.deepEqual(run({ ...production, VERCEL_ENV: 'unknown' }), [1, '']);
-    const demo = { ...production, FIXTURE_EXPECT_DEMO: '1' };
+    const demo = { ...production, FIXTURE_EXPECT_DEMO: '1', MINTEA_STORE_BUILD: '1', EAS_BUILD_PROFILE: 'production' };
     for (const vercelEnv of ['preview', 'development']) {
       assert.deepEqual(run({ ...demo, VERCEL_ENV: vercelEnv }), [0, 'build\n']);
     }
@@ -349,6 +361,10 @@ test('Vercel checks production and builds previews offline even with production 
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, FIXTURE_UNREADY: '1' }), [1, 'build\nreadiness\n']);
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, FIXTURE_DEMO_EXPORT: '1' }), [1, 'build\n']);
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production }), [0, 'build\nreadiness\n']);
+    const store = { VERCEL_ENV: 'production', ...production, MINTEA_STORE_BUILD: '1' };
+    assert.deepEqual(run(store), [1, 'build\n']);
+    assert.deepEqual(run({ ...store, ...storeContact }), [1, 'build\n']);
+    assert.deepEqual(run({ ...store, ...storeContact, FIXTURE_STORE_PAGES: '1' }), [0, 'build\nreadiness\n']);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

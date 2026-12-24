@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -194,6 +194,61 @@ test('static public pages use escaped build-time publisher details and a blank s
     assert.match(resource('help'), /Forgot your password.*Known issues/s);
     assert.match(resource('delete-account'), /href="\/security\/delete-account"/);
   }
+});
+
+test('store web proof checks the publisher and blank email link on each final public page', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mintea-store-web-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const dist = join(cwd, 'dist');
+  const entry = '_expo/static/js/web/entry.js';
+  mkdirSync(join(dist, '_expo/static/js/web'), { recursive: true });
+  writeFileSync(join(dist, 'index.html'), `<html><head></head><body><div id="root"></div><script src="/${entry}"></script></body></html>`);
+  const { projectRef } = JSON.parse(read('scripts/production-supabase.json'));
+  const client = {
+    EXPO_PUBLIC_SUPABASE_URL: `https://${projectRef}.supabase.co`,
+    EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
+  };
+  writeFileSync(join(dist, entry), Object.values(client).join('\n'));
+  const env = { ...contactEnv, ...client, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Société & Fils',
+    EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help+mintea@publisher.example.test' };
+  delete env.MINTEA_STORE_BUILD;
+  delete env.EAS_BUILD_PROFILE;
+  execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd, env });
+
+  const verifier = fileURLToPath(new URL('../scripts/check-client-export.mjs', import.meta.url));
+  const check = (mode, extraEnv = {}) => spawnSync(process.execPath, ['--no-experimental-strip-types', verifier, mode, dist], {
+    encoding: 'utf8', env: { ...env, ...extraEnv },
+  });
+  const output = check('store-web');
+  assert.equal(output.status, 0, output.stderr);
+  assert.match(output.stdout, /Verified the publisher and support link/);
+  assert.equal(check('store-web', { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '' }).status, 1);
+  assert.doesNotMatch(output.stdout + output.stderr, /Société|publisher\.example\.test/);
+  const resource = (route) => join(dist, 'static/resources', `${route}.html`);
+  for (const route of ['help', 'privacy', 'delete-account']) {
+    const file = resource(route);
+    const original = readFileSync(file, 'utf8');
+    for (const broken of [
+      original.replace('Société &amp; Fils', 'Previous Publisher'),
+      original.replace('mailto:help%2Bmintea@publisher.example.test', 'mailto:help%2Bmintea@publisher.example.test?subject=Private'),
+      original.replace('>help+mintea@publisher.example.test</a>', '>other@example.test</a>'),
+      original.replace(/<section data-mintea-publisher-contact>[\s\S]*?<\/section>/, '<!--$&-->'),
+      readFileSync(resource(route === 'help' ? 'privacy' : 'help'), 'utf8'),
+    ]) {
+      writeFileSync(file, broken);
+      const rejected = check('production-web', { MINTEA_STORE_BUILD: '1' });
+      assert.equal(rejected.status, 1);
+      assert.ok(rejected.stderr.includes(`/${route} page`), rejected.stderr);
+      assert.doesNotMatch(rejected.stdout + rejected.stderr, /Société|publisher\.example\.test|Previous Publisher/);
+    }
+    rmSync(file);
+    const missing = check('store-web');
+    assert.equal(missing.status, 1);
+    assert.ok(missing.stderr.includes(`/${route} page`), missing.stderr);
+    assert.equal(check('production-web', { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '' }).status, 0);
+    writeFileSync(file, original);
+  }
+  assert.equal(check('production-web', { MINTEA_STORE_BUILD: '1' }).status, 0);
 });
 
 function loadRecovery(canGoBack = false, { pathname = '/sign-in', segments = ['(auth)', 'sign-in'], configured = true } = {}) {

@@ -37,6 +37,7 @@ See where your money went and plan for what comes next. Mintea brings your accou
 • See balances and net worth across your accounts. Add records manually, import supported CSV statements, or connect a supported U.S. bank to sync account activity.
 • Organize transactions, review spending by category, and set monthly budget limits.
 • See upcoming bills and recurring payments, and mark bills paid as you go.
+• Find a provider’s subscription cancellation guide and compare the first-year cost of a quote before switching plans.
 • Track savings goals and compare cash-flow scenarios before deciding how much to set aside.
 • Keep a history of the credit scores you enter and find official U.S. credit report resources.
 • Choose which eligible accounts to share with invited household members. Export a copy of your records when you need one.
