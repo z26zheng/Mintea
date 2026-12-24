@@ -66,7 +66,7 @@ function loseReply(rpc) {
 
 async function checkContributionReceipts({ client, readers, householdId, signal }) {
   const { saveSyncedSavingsGoal, recordReviewedSavingsContribution, listUnreadSavingsContributions,
-    acknowledgeSavingsContribution, fetchSavingsContributions } = await import(new URL('db/savingsGoals.ts', core));
+    acknowledgeSavingsContribution, checkSavingsContribution, fetchSavingsContributions } = await import(new URL('db/savingsGoals.ts', core));
   const freshReader = () => client(readers.owner);
   const receipts = (reader = freshReader()) => listUnreadSavingsContributions(reader, householdId, signal);
   const goal = await saveSyncedSavingsGoal(freshReader(), {
@@ -75,12 +75,21 @@ async function checkContributionReceipts({ client, readers, householdId, signal 
   const goalScope = ({ id, revision }) => ({ id, revision, householdId });
   const first = goalScope(goal);
   const request = randomUUID();
+  const find = (reader = freshReader(), key = request, cents = 1_275) =>
+    checkSavingsContribution(reader, first, cents, key, signal);
+  assert.equal(await find(), null);
   const lost = loseReply('record_reviewed_savings_contribution');
   await assert.rejects(recordReviewedSavingsContribution(client(readers.owner, lost.adapt), first, 1_275, request));
   assert.equal(lost.committed, true);
   const [receipt] = await receipts();
   assert.equal(receipt.goal_id, first.id);
   assert.equal(receipt.amount_cents, 1_275);
+  assert.equal(await find(), receipt.id);
+  assert.equal(await find(freshReader(), randomUUID()), null);
+  assert.equal(await find(freshReader(), request, 1_276), null);
+  assert.equal(await find(client(readers.member)), null);
+  await assert.rejects(find(client(readers.outsider)), { code: '42501' });
+  await assert.rejects(find(client(null)));
   assert.deepEqual(Object.keys(receipt).sort(), ['amount_cents', 'created_at', 'goal_id', 'id']);
   assert.deepEqual(await receipts(client(readers.member)), []);
   await assert.rejects(receipts(client(readers.outsider)), { code: '42501' });
@@ -98,22 +107,26 @@ async function checkContributionReceipts({ client, readers, householdId, signal 
   await assert.rejects(acknowledgeSavingsContribution(client(readers.owner, lostAck.adapt), householdId, first.id, receipt.id));
   assert.equal(lostAck.committed, true);
   assert.deepEqual(await receipts(), []);
+  assert.equal(await find(), receipt.id);
   await assert.rejects(recordReviewedSavingsContribution(freshReader(), first, 1_275, randomUUID()), stale);
 
   // Two different devices submit from the same reviewed balance. Exactly
   // one can change it, even before either receives an acknowledgement.
-  const amounts = [11, 13];
-  const attempts = await Promise.allSettled(amounts.map((cents) =>
-    recordReviewedSavingsContribution(freshReader(), next, cents, randomUUID())));
+  const added = 11;
+  const requests = [randomUUID(), randomUUID()];
+  const attempts = await Promise.allSettled(requests.map((id) =>
+    recordReviewedSavingsContribution(freshReader(), next, added, id)));
   assert.equal(attempts.filter(({ status }) => status === 'fulfilled').length, 1);
   const rejected = attempts.find((item) => item.status === 'rejected');
   assert.equal(rejected.reason.code, stale.code);
-  const added = amounts[attempts.findIndex(({ status }) => status === 'fulfilled')];
   assert.equal(await acknowledgeSavingsContribution(freshReader(), householdId, first.id, receipt.id), true);
   const remaining = await receipts();
   assert.equal(remaining.length, 1);
   assert.notEqual(remaining[0].id, receipt.id);
   assert.equal(remaining[0].amount_cents, added);
+  for (const [index, result] of attempts.entries()) {
+    assert.equal(await find(freshReader(), requests[index], added), result.status === 'fulfilled' ? remaining[0].id : null);
+  }
   const history = await fetchSavingsContributions(freshReader(), householdId, first.id, signal);
   assert.equal(history.length, 2);
   assert.equal(history.reduce((sum, item) => sum + item.amount_cents, 0), 1_275 + added);
