@@ -268,7 +268,8 @@ export default function Bills() {
     ('movedDate' in paymentFeedback ? (event.override?.moved_date ?? null) === paymentFeedback.movedDate
       : 'match' in paymentFeedback ? (event.reviewedPaymentMatch?.payment_id ?? null) === paymentFeedback.match
         : event.status === paymentFeedback.status)) : undefined;
-  const reviewablePayment = mode === 'upcoming' ? updatedPayment : undefined;
+  const managePayment = mode === 'manage' && paymentFeedback && 'match' in paymentFeedback ? paymentFeedback.target : undefined;
+  const reviewablePayment = mode === 'upcoming' || managePayment ? updatedPayment : undefined;
   const reviewingMove = paymentFeedback && 'movedDate' in paymentFeedback;
   const paymentLink = mode === 'calendar' && calendarPayment?.scope === reviewScope ? calendarPayment : null;
   const selectedPayment = paymentLink?.target;
@@ -452,7 +453,7 @@ export default function Bills() {
     return () => { cancelAnimationFrame(frame); cancel(); };
   }, [subscriptionVisit, focused, dialog, recurring.isError, mode]);
   useEffect(() => {
-    if (!focused || mode !== 'upcoming' || !paymentFeedback) return;
+    if (!focused || (mode !== 'upcoming' && !managePayment) || !paymentFeedback) return;
     const frame = requestAnimationFrame(() => {
       if (!savedNotice.current) return;
       if (Platform.OS === 'web') savedNotice.current.focus();
@@ -462,7 +463,7 @@ export default function Bills() {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [focused, mode, paymentFeedback]);
+  }, [focused, mode, paymentFeedback, managePayment]);
   useEffect(() => {
     if (mode !== 'calendar' || !updatedPayment || !paymentFeedback || (!reviewingMove && !('match' in paymentFeedback))) return;
     // A matched charge can appear on its posting day instead of the saved due date.
@@ -1041,6 +1042,10 @@ export default function Bills() {
       return;
     }
     requestAnimationFrame(() => {
+      if (paymentLink.previousMode === 'manage') {
+        manageSearchInput.current?.focus();
+        return;
+      }
       if (!upcomingHeading.current) return;
       if (Platform.OS === 'web') upcomingHeading.current.focus();
       else AccessibilityInfo.sendAccessibilityEvent(upcomingHeading.current, 'focus');
@@ -1582,7 +1587,8 @@ export default function Bills() {
                               ))}
                             </View>
                           ) : null}
-                          {managedBills.length ? <BillScheduleRows bills={managedBills} completeHistory={completeHistory} {...actions} />
+                          {managedBills.length ? <BillScheduleRows bills={managedBills} completeHistory={completeHistory}
+                            initialPayment={managePayment} {...actions} />
                             : manageSearchTerm ? (
                               <View className="pb-2">
                                 <EmptyMessage>No matching bills in this list.</EmptyMessage>
@@ -1653,7 +1659,8 @@ export default function Bills() {
                                   setMode('subscriptions');
                                 }} disabled={calendarPhase === 'saving'} /> : null}
                               {paymentLink ? <Button className="mb-2 ml-4 self-start"
-                                label={paymentLink.origin === 'cashflow' ? 'Back to Cash flow' : paymentLink.origin === 'alerts' ? 'Back to Alerts' : 'Return to Upcoming'} variant="ghost"
+                                label={paymentLink.origin === 'cashflow' ? 'Back to Cash flow' : paymentLink.origin === 'alerts' ? 'Back to Alerts'
+                                  : paymentLink.previousMode === 'manage' ? 'Return to Manage' : 'Return to Upcoming'} variant="ghost"
                                 onPress={returnFromPayment}
                                 disabled={calendarPhase === 'saving'} /> : null}
                               {selectedEvents.length ? <BillEvents key={paymentLink?.review}

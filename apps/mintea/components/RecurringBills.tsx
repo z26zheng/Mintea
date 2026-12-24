@@ -29,6 +29,7 @@ type CalendarStatusChange = (event: BillEvent, status: BillPaymentStatus, opener
 export type BillActions = {
   isSaving: boolean;
   paymentStatusPending?: boolean;
+  initialPayment?: { billId: string; nominalDate: string } | undefined;
   paymentReview?: {
     dates: ReadonlyMap<string, BillEvent[]>;
     open: (event: BillEvent) => void;
@@ -166,6 +167,7 @@ function BillDetails({
   isSaving,
   paymentStatusPending,
   paymentReview,
+  initialPayment,
   onTrackSubscription,
   onEdit,
   onComparePrices,
@@ -197,7 +199,9 @@ function BillDetails({
     id: reviewed.payment_id, date: reviewed.payment_date, amountCents: reviewed.amount_cents,
   } : event?.paymentId ? bill.payments.find(({ id }) => id === event.paymentId) : undefined;
   const dates = paymentReview?.dates.get(bill.id) ?? [];
-  const [dateCount, setDateCount] = useState(0);
+  const returning = !event && initialPayment?.billId === bill.id;
+  const [dateCount, setDateCount] = useState(returning
+    ? Math.max(3, 1 + dates.findIndex((item) => item.nominalDate === initialPayment.nominalDate)) : 0);
   const datesId = useId();
   const canMatch = event && dates.some((entry) => entry.nominalDate === event.nominalDate);
   const possiblePayments = event?.status === 'expected' ? event.possiblePayments ?? [] : [];
@@ -592,7 +596,7 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
 
 export function BillScheduleRows({ bills, completeHistory = true, ...actions }: { bills: VisibleBill[]; completeHistory?: boolean } & BillActions) {
   const compact = useCompactBillRows();
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(actions.initialPayment?.billId ?? null);
   return (
     <View>
       {bills.map((bill, index) => (

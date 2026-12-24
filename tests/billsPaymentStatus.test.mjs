@@ -304,6 +304,30 @@ test('partial history permits only existing verified payment removals and hides 
   assert.equal(checking.refreshing, true);
 });
 
+test('Manage restores the reviewed occurrence after confirmation and offers its posting date on the calendar', () => {
+  const account = { id: 'debit', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
+  const item = { ...bill, accountId: account.id, plan: { ...plan, account_id: account.id, user_id: 'reader', household_id: 'home' } };
+  const event = { bill: item, date: today, nominalDate: plan.anchor_date, status: 'posted', amountCents: 3200, paymentId: 'charge' };
+  const ui = workspace({ historyStatus: 'ready', bills: [item], events: [event] });
+  ui.data.accounts = [account];
+  ui.data.reviewedPaymentMatches = [];
+  ui.render().find('Pressable', 'Manage').onPress();
+  ui.render().find('BillScheduleRows').paymentReview.open(event);
+  const sheet = ui.render().find('BillPaymentDialog');
+  assert.equal(sheet.latest, event);
+  sheet.onDone('Payment matched.', 'charge');
+  const confirmed = { ...event, reviewedPaymentMatch: { payment_id: 'charge' } };
+  ui.result.data = { ...ui.data, events: [confirmed], reviewedPaymentMatches: [confirmed.reviewedPaymentMatch] };
+  const saved = ui.render();
+  assert.deepEqual(saved.find('BillScheduleRows').initialPayment,
+    { scope: 'reader.home', billId: 'phone', nominalDate: plan.anchor_date });
+  saved.find('Button', 'Review payment').onPress();
+  const calendar = ui.render();
+  assert.equal(calendar.find('BillEvents').initialExpanded, confirmed);
+  calendar.find('Button', 'Return to Manage').onPress();
+  assert.equal(ui.render().find('Pressable', 'Manage').accessibilityState.selected, true);
+});
+
 test('Bill Search tasks open contextual views and keep the choice of bill with the reader', () => {
   const ui = workspace({ historyStatus: 'ready', bills: [bill] });
   ui.searchParams.fromOverview = 'cancel';
