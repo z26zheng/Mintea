@@ -71,6 +71,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   let motionListener;
   const onRouteFocus = [];
   let routeBlur = [];
+  let routeFocused = true;
   let cursor = 0;
   let hookOwner = 'route';
   const hookSlot = () => `${hookOwner}:${cursor++}`;
@@ -125,7 +126,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     },
     'expo-router': {
-      useFocusEffect: (effect) => { onRouteFocus.push(effect); }, useLocalSearchParams: () => params,
+      useFocusEffect: (effect) => { onRouteFocus.push(effect); }, useIsFocused: () => routeFocused,
+      useLocalSearchParams: () => params,
       useRoute: () => ({ params }),
       Link: (props) => {
         const { href, dismissTo, asChild, children, onPress } = props;
@@ -233,7 +235,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     );
     return exports;
   }
-  if (path === 'app/(auth)/sign-in.tsx') module['../../components/auth/useClearOnLeave'] = load('components/auth/useClearOnLeave.ts');
+  if (path === 'app/(auth)/sign-in.tsx' || path === 'app/(auth)/reset-password.tsx') {
+    module['../../components/auth/useClearOnLeave'] = load('components/auth/useClearOnLeave.ts');
+  }
   if (path.startsWith('app/(auth)/')) {
     module['../../lib/useUnobscuredWindowHeight'] = load('lib/useUnobscuredWindowHeight.ts');
     const { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx');
@@ -308,8 +312,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     },
     unmount() { for (const cleanup of cleanups.values()) cleanup?.(); },
     receiveLink(next) { params = next; this.render(); return this.render(); },
-    focusCurrentRoute() { routeBlur = onRouteFocus.map((effect) => effect()); },
-    blurCurrentRoute() { routeBlur.splice(0).forEach((cleanup) => cleanup?.()); },
+    focusCurrentRoute() { routeFocused = true; routeBlur = onRouteFocus.map((effect) => effect()); },
+    blurCurrentRoute() { routeFocused = false; routeBlur.splice(0).forEach((cleanup) => cleanup?.()); },
     setReduceMotion(reduced) { motionListener(reduced); },
     render() {
       cursor = 0;
@@ -1412,6 +1416,124 @@ test('a signed-out recovery retains email entry, invitation context, public guid
   assertAuthResources(form);
   form.actions.get('Back to sign in').onPress();
   assert.deepEqual(form.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { resume: 'family' } }]]);
+});
+
+for (const [platform, label, status] of [
+  ['web', 'Switch account', 'switch-account'],
+  ['android', 'Sign out', 'signed-out'],
+]) {
+  test(`password recovery confirms ${status} on ${platform} and keeps the invite out of the URL`, async () => {
+    const authTask = authFlow.createAuthTask();
+    authTask.setUser('reader');
+    const invite = 'f'.repeat(64);
+    const actions = [];
+    const screen = view('app/(auth)/reset-password.tsx', { platform, auth: {
+      session: { user: { id: 'reader' } }, mfaStatus: 'ready', isRecoveringPassword: true,
+      authTask, authReturn: { flow: 'recovery', invite },
+      resumeInvite: (token) => actions.push(['resume', token]),
+      signOut: async () => {
+        actions.push(['sign out']);
+        authTask.setUser(null);
+      },
+    } });
+    screen.render();
+    assert.ok(screen.actions.has('Sign out'));
+    assert.ok(screen.actions.has('Switch account'));
+    const draft = 'Fixture Password!';
+    screen.fields.get('New password').onChangeText(draft);
+    screen.actions.get(label).onPress();
+    assert.match(screen.render(), /discard your password draft/);
+    assert.equal(screen.fields.size, 0);
+    assert.deepEqual(actions, []);
+    screen.focusCurrentRoute();
+    if (platform === 'web') {
+      let prevented = false;
+      for (const listener of screen.browserListeners.get('keydown')) {
+        listener({ key: 'Escape', preventDefault: () => { prevented = true; } });
+      }
+      assert.equal(prevented, true);
+    } else {
+      for (const listener of screen.listeners.get('hardwareBackPress')) assert.equal(listener(), true);
+    }
+    screen.render();
+    assert.equal(screen.fields.get('New password').value, draft);
+    assert.deepEqual(actions, []);
+    screen.actions.get(label).onPress();
+    screen.render();
+    const staleConfirm = screen.actions.get(label).onPress;
+    screen.blurCurrentRoute();
+    screen.render();
+    assert.equal(screen.fields.get('New password').value, '');
+    await staleConfirm();
+    assert.deepEqual(actions, []);
+
+    screen.focusCurrentRoute();
+    screen.render();
+    screen.actions.get(label).onPress();
+    screen.render();
+    await screen.actions.get(label).onPress();
+    assert.deepEqual(actions, [['sign out'], ['resume', invite]]);
+    assert.deepEqual(screen.calls, [['replace', { pathname: '/(auth)/sign-in', params: { resume: 'family', status } }]]);
+  });
+}
+
+test('password recovery blocks both exits during a save and lets the user retry sign-out after an error', async () => {
+  const authTask = authFlow.createAuthTask();
+  authTask.setUser('reader');
+  const pending = Promise.withResolvers();
+  const auth = {
+    session: { user: { id: 'reader' } }, mfaStatus: 'ready', isRecoveringPassword: true, authTask,
+    isUpdatingPassword: false, isSigningOut: false,
+    updatePassword: () => pending.promise,
+    signOut: async () => { throw new Error('Fixture storage failure'); },
+  };
+  const screen = view('app/(auth)/reset-password.tsx', { auth });
+  screen.render();
+  screen.fields.get('New password').onChangeText('Fixture Password!');
+  screen.fields.get('Confirm new password').onChangeText('Fixture Password!');
+  screen.render();
+  const staleSwitch = screen.actions.get('Switch account').onPress;
+  const save = screen.actions.get('Save password').onPress();
+  staleSwitch();
+  screen.render();
+  assert.equal(screen.actions.get('Switch account').disabled, true);
+  assert.equal(screen.actions.get('Sign out').disabled, true);
+  assert.equal(screen.actions.has('Cancel'), false);
+  const revisited = view('app/(auth)/reset-password.tsx', { auth: { ...auth, isUpdatingPassword: true } });
+  revisited.render();
+  assert.equal(revisited.actions.get('Sign out').disabled, true);
+  assert.equal(revisited.actions.get('Switch account').disabled, true);
+
+  pending.reject(new Error('Could not save your password.'));
+  await save;
+  assert.match(screen.render(), /Could not save your password/);
+  assert.equal(screen.actions.get('Sign out').disabled, false);
+  screen.actions.get('Sign out').onPress();
+  screen.render();
+  await screen.actions.get('Sign out').onPress();
+  assert.match(screen.render(), /Could not sign out. Try again./);
+  assert.equal(screen.actions.get('Sign out').disabled, false);
+  assert.deepEqual(screen.calls, []);
+});
+
+test('a late recovery exit cannot redirect or hand its invitation to a replacement login', async () => {
+  const authTask = authFlow.createAuthTask();
+  authTask.setUser('reader');
+  const pending = Promise.withResolvers();
+  const screen = view('app/(auth)/reset-password.tsx', { auth: {
+    session: { user: { id: 'reader' } }, mfaStatus: 'ready', isRecoveringPassword: true, authTask,
+    authReturn: { flow: 'recovery', invite: 'f'.repeat(64) },
+    resumeInvite: () => assert.fail('Previous invitation reached a replacement login'),
+    signOut: () => pending.promise,
+  } });
+  screen.render();
+  screen.actions.get('Switch account').onPress();
+  screen.render();
+  const exit = screen.actions.get('Switch account').onPress();
+  authTask.setUser('replacement');
+  pending.resolve();
+  await exit;
+  assert.deepEqual(screen.calls, []);
 });
 
 test('returning from password help keeps account switching and the provider picker', async () => {
