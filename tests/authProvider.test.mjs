@@ -668,6 +668,47 @@ test('a stale SDK sign-out after failed refresh cannot evict the replacement rea
   }
 });
 
+test('an unreadable shared login covers a returning tab until it can recheck the current reader', async () => {
+  for (const signal of ['storage', 'pageshow']) {
+    for (const next of [knownSession('first'), knownSession('replacement'), null]) {
+      let unavailable = false;
+      const first = knownSession('first');
+      const view = authProvider('/dashboard', first, null, {
+        afterStorageRead(item) {
+          if (unavailable && item === 'sb-project-auth-token') throw new Error('Site data blocked');
+        },
+      });
+      view.render();
+      await tick();
+      view.render();
+      await tick();
+      const prior = view.render();
+      assert.equal(prior.queryViewer, first.user.id);
+      unavailable = true;
+      view.store(next);
+      if (signal === 'storage') view.storageChanged();
+      else view.resumeBrowser();
+      const paused = view.render();
+      assert.equal(view.exitCommits, 1);
+      assert.equal(paused.queryViewer, null);
+      assert.equal(paused.session, null);
+      assert.equal(paused.signInRestore?.canForget, false);
+      await assert.rejects(prior.client.accessToken(), /session changed/);
+      await assert.rejects(paused.signInRestore.retry());
+      assert.equal(view.render().queryViewer, null);
+      unavailable = false;
+      await paused.signInRestore.retry();
+      const restored = view.render();
+      assert.equal(restored.signInRestore, null);
+      assert.equal(restored.session?.user.id, next?.user.id);
+      assert.notEqual(restored.sessionScope, prior.sessionScope);
+      await tick();
+      assert.equal(view.render().queryViewer, next?.user.id ?? null);
+      assert.deepEqual(view.revocations, []);
+    }
+  }
+});
+
 test('browser storage changes and restored tabs immediately retire an account replaced in shared storage', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const first = knownSession('first');
@@ -2279,6 +2320,7 @@ test('an invitation switch publishes only an in-memory handoff after local sign-
     assert.equal(view.render().session, null);
     assert.equal(view.render().authTask.signInStatus(), 'switch-account');
     assert.deepEqual(view.render().familySwitch, invite);
+    assert.equal(view.tabItems.has(view.key + '-interrupted-exit'), false);
     assert.equal([...view.items.values(), ...view.tabItems.values()].some((value) => value.includes(token)), false);
     await assert.rejects(old.client.accessToken(), /session changed/);
 
@@ -2388,6 +2430,124 @@ test('a failed or superseded invitation switch keeps the current login and leave
     assert.equal(view.render().session.user.id, 'replacement');
     assert.equal(view.render().familySwitch, null);
   }
+});
+
+test('a web invitation switch interrupted by reload or a storage failure keeps the saved login private', async () => {
+  const invite = { token: 'a'.repeat(64), pasted: true, from: null };
+  const first = knownSession('first', 1, randomUUID());
+  const storage = Promise.withResolvers();
+  let blocked = false;
+  const view = authProvider('/family/accept', first, null, {
+    beforeStorageWrite() { if (blocked) return storage.promise; },
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const current = view.render();
+  assert.equal(current.queryViewer, 'first');
+  blocked = true;
+  const exit = assert.rejects(current.switchFamilyAccount(invite, () => true), /Allow site data/);
+  const warningKey = view.key + '-interrupted-exit';
+  assert.equal(view.render().isSigningOut, false);
+  current.dismissExitWarning();
+  assert.equal(view.tabItems.get(warningKey), boundaries.localSessionId(first));
+  assert.equal(view.items.has(warningKey), false);
+  assert.equal([...view.items.values(), ...view.tabItems.values()].some((value) => value.includes(invite.token)), false);
+
+  const during = new Map(view.tabItems);
+  storage.reject(new Error('locked'));
+  await exit;
+  assert.equal(view.tabItems.get(warningKey), during.get(warningKey));
+  assert.equal(view.render().familySwitch, null);
+  assert.deepEqual(view.revocations, []);
+
+  const rotated = knownSession('first', 2, boundaries.localSessionId(first));
+  let checks = 0;
+  const reloaded = authProvider('/dashboard', rotated, null, {
+    tabStored: during, readAssurance: async () => { checks++; return noSecondFactor; },
+  });
+  reloaded.render();
+  await tick();
+  const warning = reloaded.render();
+  assert.equal(warning.verificationExit, 'failed');
+  assert.equal(warning.queryViewer, null);
+  assert.equal(warning.familySwitch, null);
+  assert.equal(checks, 0);
+  warning.resumeVerification();
+  reloaded.render();
+  await tick();
+  assert.equal(reloaded.render().queryViewer, 'first');
+  assert.equal(reloaded.tabItems.has(warningKey), false);
+
+  const replaced = authProvider('/dashboard', knownSession('replacement'), null, { tabStored: during });
+  replaced.render();
+  await tick();
+  replaced.render();
+  await tick();
+  assert.equal(replaced.render().queryViewer, 'replacement');
+  assert.equal(replaced.render().verificationExit, null);
+  assert.equal(replaced.tabItems.has(warningKey), false);
+});
+
+test('an abandoned web invitation switch clears only the warning it introduced', async () => {
+  for (const priorFailure of [false, true]) {
+    const invite = { token: 'a'.repeat(64), pasted: true, from: null };
+    const first = knownSession('first');
+    const storage = Promise.withResolvers();
+    let blocked = false;
+    let focused = true;
+    const view = authProvider('/family/accept', first, null, {
+      beforeStorageWrite() { if (blocked) return storage.promise; },
+    });
+    view.render();
+    await tick();
+    view.render();
+    await tick();
+    const warningKey = view.key + '-interrupted-exit';
+    if (priorFailure) view.tabItems.set(warningKey, boundaries.localSessionId(first));
+    blocked = true;
+    const exit = assert.rejects(view.render().switchFamilyAccount(invite, () => focused), /session changed/i);
+    assert.equal(view.tabItems.has(warningKey), true);
+    focused = false;
+    storage.resolve();
+    await exit;
+    assert.equal(view.tabItems.has(warningKey), priorFailure);
+    assert.equal(view.render().queryViewer, 'first');
+    assert.equal(view.render().familySwitch, null);
+    assert.deepEqual(view.revocations, []);
+  }
+});
+
+test('an older web invitation switch cannot clear the warning for a newer exit', async () => {
+  const invite = { token: 'a'.repeat(64), pasted: true, from: null };
+  const first = knownSession('first');
+  const previousStorage = Promise.withResolvers();
+  const nextStorage = Promise.withResolvers();
+  const view = authProvider('/family/accept', first, null, {
+    beforeStorageWrite() { return blockedStorage?.promise; },
+  });
+  let blockedStorage;
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const warningKey = view.key + '-interrupted-exit';
+  let focused = true;
+  blockedStorage = previousStorage;
+  const previous = assert.rejects(view.render().switchFamilyAccount(invite, () => focused), /session changed/i);
+  await tick();
+  focused = false;
+  blockedStorage = nextStorage;
+  const next = assert.rejects(view.render().switchFamilyAccount(invite, () => true), /Allow site data/);
+  await tick();
+  previousStorage.resolve();
+  await previous;
+  assert.equal(view.tabItems.get(warningKey), boundaries.localSessionId(first));
+  nextStorage.reject(new Error('locked'));
+  await next;
+  assert.equal(view.tabItems.get(warningKey), boundaries.localSessionId(first));
+  assert.equal(view.render().familySwitch, null);
 });
 
 test('web Google resumes a blank Family review without storing the pasted invitation', async () => {
