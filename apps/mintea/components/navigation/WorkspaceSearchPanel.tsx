@@ -17,8 +17,8 @@ const activityLookup: WorkspaceCommand = {
   detail: 'Look for a merchant, description or amount in Activity',
 };
 
-function searchOptions(text: string) {
-  const commands = searchWorkspaceCommands(text);
+function searchOptions(text: string, native: boolean) {
+  const commands = searchWorkspaceCommands(text, native);
   if (!text.trim()) return commands;
   return [...commands.slice(0, 1), activityLookup, ...commands.slice(1)];
 }
@@ -49,7 +49,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   // Native landscape can lose more space when the keyboard opens. Measure
   // the panel so the input can keep focus while its header compacts.
   const compact = shortWindow || (panelHeight > 0 && panelHeight / scale < 320);
-  const results = useMemo(() => searchOptions(query), [query]);
+  const results = useMemo(() => searchOptions(query, !isWeb), [isWeb, query]);
   const current = results[active];
 
   function openResult(command: WorkspaceCommand, text: string) {
@@ -125,7 +125,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                   placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} maxLength={100}
                   autoComplete="off" autoCorrect={false} spellCheck={false} autoCapitalize="none"
                   submitBehavior="submit" blurOnSubmit={false} returnKeyType="search" onSubmitEditing={({ nativeEvent }) => {
-                    const command = submittedSearchResult(nativeEvent.text, query, active, results, searchOptions);
+                    const command = submittedSearchResult(nativeEvent.text, query, active, results, (text) => searchOptions(text, !isWeb));
                     if (command) openResult(command, nativeEvent.text);
                   }}
                   {...webInput}

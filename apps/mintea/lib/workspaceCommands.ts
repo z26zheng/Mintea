@@ -10,6 +10,7 @@ export type WorkspaceCommand = {
   href: Href;
   keywords: string;
   exactAliases?: readonly string[];
+  platform?: 'native' | 'web';
   quick?: boolean;
 };
 
@@ -87,10 +88,22 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'bank-settings', label: 'Bank connections', detail: 'Settings → Banks', icon: 'business-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, keywords: 'manage bank plaid connections sync refresh institution edit change phone number disconnect reconnect' },
   { id: 'tool-settings', label: 'Organization and data tools', detail: 'Settings → Tools', icon: 'options-outline', href: { pathname: '/(tabs)/settings', params: { section: 'tools', task: 'section' } }, keywords: 'organize settings tool files categories rules import export' },
   { id: 'access-settings', label: 'Security and device access', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'section' } }, keywords: 'device lock account security access privacy' },
+  { id: 'device-lock', label: 'Device app lock', detail: 'Settings → Access', icon: 'lock-closed-outline',
+    href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'device' } }, platform: 'native',
+    keywords: 'screen privacy face id touch fingerprint biometric passcode',
+    exactAliases: ['lock mintea', 'lock app', 'device lock', 'app lock', 'turn on device lock', 'turn off device lock'] },
+  { id: 'browser-privacy', label: 'Screen privacy in this browser', detail: 'Hide Overview details or sign out', icon: 'lock-closed-outline',
+    href: { pathname: '/privacy', params: { topic: 'screen' } }, platform: 'web', keywords: '',
+    exactAliases: ['lock mintea', 'lock app', 'device lock', 'device app lock', 'app lock', 'turn on device lock', 'turn off device lock'] },
   { id: 'email', label: 'Sign-in email', detail: 'Settings → Access', icon: 'mail-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'email' } }, keywords: 'email change address update new login mail confirmation verify' },
   { id: 'password', label: 'Password and sign-in', detail: 'Settings → Access', icon: 'lock-open-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'password' } }, keywords: 'change forgot reset recover recovery email google login password update credentials' },
   { id: 'mfa', label: 'Two-factor sign-in', detail: 'Manage authenticator apps', icon: 'key-outline', href: '/security/mfa', keywords: 'security mfa 2fa two factor authentication authenticator' },
   { id: 'family', label: 'Family sharing', detail: 'Household members and permissions', icon: 'people-outline', href: '/family', keywords: 'invite household partner share family members accounts permissions separation privacy sharing history invitations' },
+  { id: 'account-sharing', label: 'Account sharing', detail: 'Family → Choose who can see your accounts', icon: 'people-outline',
+    href: { pathname: '/family', params: { task: 'account-sharing' } }, keywords: 'private visibility privacy family share',
+    exactAliases: ['make account private', 'make accounts private', 'keep account private', 'keep accounts private', 'stop sharing',
+      'stop sharing account', 'stop sharing accounts', 'account visibility', 'family visibility', 'account privacy',
+      'private account', 'private accounts', 'share account', 'share accounts', 'manage account sharing'] },
   { id: 'categories', label: 'Categories', detail: 'Organize income and expenses', icon: 'shapes-outline', href: '/categories', keywords: 'manage categories groups uncategorized labels budget' },
   { id: 'rules', label: 'Transaction rules', detail: 'Assign a category, merchant or tag', icon: 'git-branch-outline', href: '/rules', keywords: 'automation rules merchant cleanup category recurring description tags automatic categorization' },
   { id: 'tags', label: 'Tags', detail: 'Manage tags for activity', icon: 'pricetags-outline', href: '/tags', keywords: 'label tags organize annotate trip project' },
@@ -113,15 +126,18 @@ const indexed = workspaceCommands.map((command) => ({
   terms: normalize(`${command.label} ${command.keywords} ${command.detail}`).split(' '),
 }));
 
-export function searchWorkspaceCommands(query: string): WorkspaceCommand[] {
+export function searchWorkspaceCommands(query: string, native = false): WorkspaceCommand[] {
+  const platform = native ? 'native' : 'web';
+  const supported = (command: WorkspaceCommand) => !command.platform || command.platform === platform;
   const text = normalize(query);
-  if (!text) return query.trim() ? [] : workspaceCommands.filter((command) => command.quick);
+  if (!text) return query.trim() ? [] : workspaceCommands.filter((command) => command.quick && supported(command));
   const allWords = text.split(' ');
   const words = allWords.length === 1 ? allWords : allWords.filter((word) => !conversationalWords.has(word));
   if (!words.length) return [];
   const matches = (words: string[], terms: string[]) =>
     words.every((word) => terms.some((term) => term.startsWith(word)));
   return indexed.flatMap(({ command, title, terms }) => {
+    if (!supported(command)) return [];
     // A test-report query leads to the neutral Credit center. The protected
     // report card verifies eligibility there before showing any test option.
     if (command.exactAliases?.includes(words.join(' '))) return [{ command, rank: 1 }];

@@ -28,7 +28,9 @@ export const settingsTopics = {
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
   email: { label: 'Sign-in email', detail: 'Review the email you use for Mintea.', section: 'access', icon: 'mail-outline', keywords: 'email address change update new login mail confirmation verify' },
   password: { label: 'Password and sign-in', detail: 'Find your sign-in method or change your Mintea password by email.', section: 'access', icon: 'lock-open-outline', keywords: 'change forgot reset recover recovery email google apple login password update credentials resend link' },
-  device: { label: 'Device app lock', detail: 'Use your device biometrics or passcode.', section: 'access', icon: 'lock-closed-outline', keywords: 'screen privacy face id touch fingerprint biometrics', nativeOnly: true },
+  device: { label: 'Device app lock', detail: 'Use your device biometrics or passcode.', section: 'access', icon: 'lock-closed-outline',
+    keywords: 'screen privacy face id touch fingerprint biometric biometrics passcode', nativeOnly: true,
+    exactAliases: ['lock mintea', 'lock app', 'device lock', 'app lock', 'turn on device lock', 'turn off device lock'] },
 } as const satisfies Record<string, {
   label: string;
   detail: string;
@@ -88,6 +90,7 @@ export type SettingsResult = {
   icon: SettingsDestination['icon'];
   exactAliases?: readonly string[];
   nativeOnly?: boolean;
+  webOnly?: boolean;
 } & ({ topic: SettingsTopic } | { path: Href });
 
 const destinations = (section: SettingsSection, links: readonly SettingsDestination[]): SettingsResult[] =>
@@ -98,8 +101,16 @@ const searchIndex: SettingsResult[] = [
     ...settingsTopics[topic], id: topic, topic,
   })),
   ...destinations('profile', familyLinks),
+  { id: 'account-sharing', label: 'Account sharing', detail: 'Family → Choose who can see your accounts.', section: 'profile', icon: 'people-outline',
+    path: { pathname: '/family', params: { task: 'account-sharing' } }, keywords: 'private visibility privacy family share',
+    exactAliases: ['make account private', 'make accounts private', 'keep account private', 'keep accounts private', 'stop sharing',
+      'stop sharing account', 'stop sharing accounts', 'account visibility', 'family visibility', 'account privacy',
+      'private account', 'private accounts', 'share account', 'share accounts', 'manage account sharing'] },
   ...destinations('tools', [...organizeLinks, ...dataLinks]),
   ...destinations('access', [...securityLinks, exitLinks[1]]),
+  { id: 'browser-privacy', label: 'Screen privacy in this browser', detail: 'Hide Overview details or sign out.', section: 'access', icon: 'lock-closed-outline',
+    path: { pathname: '/privacy', params: { topic: 'screen' } }, webOnly: true, keywords: '',
+    exactAliases: ['lock mintea', 'lock app', 'device lock', 'device app lock', 'app lock', 'turn on device lock', 'turn off device lock'] },
 ];
 
 const normalize = (text: string) => text.toLowerCase().normalize('NFKD')
@@ -126,13 +137,14 @@ export function searchSettings(query: string, native: boolean, drafts?: Settings
   if (!text) return [];
   if (drafts && /^(?:unsaved(?: drafts?)?|drafts?)$/.test(text)) return draftDestinations(drafts);
   const words = text.split(' ');
-  const sessionWords = words.length > 1 ? words.filter((word) => !conversationalWords.has(word)) : words;
+  const taskWords = words.length > 1 ? words.filter((word) => !conversationalWords.has(word)) : words;
+  const task = taskWords.join(' ');
   return searchIndex.flatMap((entry) => {
-    if (entry.nativeOnly && !native) return [];
-    if (entry.exactAliases?.includes(text)) return [{ entry, rank: 1 }];
+    if ((entry.nativeOnly && !native) || (entry.webOnly && native)) return [];
+    if (entry.exactAliases?.includes(text) || entry.exactAliases?.includes(task)) return [{ entry, rank: 1 }];
     const title = normalize(entry.label);
     const titleWords = title.split(' ');
-    const queryWords = entry.id === 'session' ? sessionWords : words;
+    const queryWords = entry.id === 'session' ? taskWords : words;
     if (!queryWords.length) return [];
     const matches = (terms: string[]) => queryWords.every((word) => terms.some((term) => term.startsWith(word)));
     if (!matches([...titleWords, ...normalize(entry.keywords).split(' ')])) return [];

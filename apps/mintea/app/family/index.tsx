@@ -1,6 +1,6 @@
-import { Activity, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { Activity, useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { useNavigation, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { commitFamilyExit, fetchProfile } from '@mintea/core';
 
@@ -29,6 +29,8 @@ const PANELS: { value: FamilyPanel; label: string }[] = [
 ];
 
 function FamilyScreen({ readerId }: { readerId: string }) {
+  const { task } = useLocalSearchParams<{ task?: string | string[] }>();
+  const focused = useIsFocused();
   const router = useRouter();
   const navigation = useNavigation();
   const openModal = useRouteModal();
@@ -46,9 +48,9 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   const sidebar = useWorkspaceSidebar();
   const accountAccess = useFamilyAccess(client, readerId);
   const { width, fontScale } = useWindowDimensions();
-  const [panel, setPanel] = useState<FamilyPanel>('money');
+  const [panel, setPanel] = useState<FamilyPanel>(task === 'account-sharing' ? 'sharing' : 'money');
   const [taskWidth, setTaskWidth] = useState(0);
-  const [visitedAccess, setVisitedAccess] = useState(false);
+  const [visitedAccess, setVisitedAccess] = useState(panel === 'sharing');
   const [expandedReviewFor, setExpandedReviewFor] = useState<string | null>(null);
   const scroll = useRef<ScrollView>(null);
   const scrollContent = useRef<View>(null);
@@ -65,6 +67,13 @@ function FamilyScreen({ readerId }: { readerId: string }) {
     return () => { cancel(); unsubscribe(); };
   }, [isWeb, navigation]);
   const focus = useInlineFocus<FamilyPanel | 'separation'>();
+  const openSharingTask = useEffectEvent(() => {
+    openAccountSharing();
+    router.setParams({ task: undefined });
+  });
+  useEffect(() => {
+    if (focused && task === 'account-sharing') openSharingTask();
+  }, [focused, task]);
   const verified = accountAccess.verified && !accountAccess.isError ? accountAccess.data : undefined;
   const [previousAccess, setPreviousAccess] = useState<typeof verified>(undefined);
   if (verified && verified !== previousAccess) setPreviousAccess(verified);

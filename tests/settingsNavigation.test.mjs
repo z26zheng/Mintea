@@ -10,7 +10,8 @@ test('workspace results open only known settings without executing account actio
     if (item.href.pathname !== '/(tabs)/settings') continue;
     const { section, task } = item.href.params;
     assert.equal(resolveSettingsSection(section).key, section);
-    assert.equal(resolveSettingsTask(section, task, false), task === 'section' ? null : task);
+    assert.equal(resolveSettingsTask(section, task, false), task === 'section' || item.platform === 'native' ? null : task);
+    assert.equal(resolveSettingsTask(section, task, true), task === 'section' ? null : task);
   }
   for (const [phrase, task] of [
     ['change display name', 'name'], ['time zone', 'timezone'], ['dark mode', 'appearance'],
@@ -35,8 +36,10 @@ test('everyday account phrases go to visible controls without signing out', () =
     'sign out of Mintea', 'switch to another account', 'shared computer', 'sign out shared computer', 'sign out on this computer',
     'sign out of this computer', 'sign out on this phone', 'sign out on this browser', 'log out of this phone',
     'logout on this phone', 'sign me out', 'How do I log out of Mintea?', 'sign in as a different user', 'sign in with another account']) {
-    assert.equal(searchWorkspaceCommands(phrase)[0]?.id, 'session', phrase);
-    for (const native of [false, true]) assert.equal(searchSettings(phrase, native)[0]?.topic, 'session', phrase);
+    for (const native of [false, true]) {
+      assert.equal(searchWorkspaceCommands(phrase, native)[0]?.id, 'session', phrase);
+      assert.equal(searchSettings(phrase, native)[0]?.topic, 'session', phrase);
+    }
   }
   assert.equal(resolveSettingsTask('profile', 'identity', false), 'identity');
   assert.equal(resolveSettingsTask('profile', 'identity', true), 'identity');
@@ -100,8 +103,37 @@ test('security and data searches keep valid routes and return a deletion review'
     assert.equal(result?.topic, undefined);
   }
   assert.equal(searchSettings('export', false).filter(({ id }) => id === 'export').length, 1);
+});
+
+test('both search catalogs open Family account sharing for visibility choices', () => {
+  const sharing = { pathname: '/family', params: { task: 'account-sharing' } };
+  for (const query of ['Account sharing', 'Make account private', 'How do I make my account private?', 'keep accounts private',
+    'stop sharing my accounts', 'family visibility', 'account privacy', 'share accounts']) {
+    for (const native of [false, true]) {
+      assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, sharing, query);
+      assert.deepEqual(searchSettings(query, native)[0]?.path, sharing, query);
+    }
+  }
+  assert.equal(searchWorkspaceCommands('family invite')[0]?.href, '/family');
+  assert.equal(searchSettings('family invite', true)[0]?.path, '/family');
+});
+
+test('device lock searches lead to the native control or the browser privacy guide', () => {
+  const device = { pathname: '/(tabs)/settings', params: { section: 'access', task: 'device' } };
+  const guide = { pathname: '/privacy', params: { topic: 'screen' } };
+  for (const query of ['Lock Mintea', 'How do I lock the app?', 'app lock', 'device lock', 'device app lock', 'turn on device lock', 'turn off device lock']) {
+    assert.deepEqual(searchWorkspaceCommands(query, true)[0]?.href, device, query);
+    assert.equal(searchSettings(query, true)[0]?.topic, 'device', query);
+    assert.deepEqual(searchWorkspaceCommands(query, false)[0]?.href, guide, query);
+    assert.deepEqual(searchSettings(query, false)[0]?.path, guide, query);
+    assert.equal(searchWorkspaceCommands(query, true).some(({ id }) => id === 'browser-privacy'), false, query);
+    assert.equal(searchWorkspaceCommands(query, false).some(({ id }) => id === 'device-lock'), false, query);
+  }
+  assert.equal(searchWorkspaceCommands('security and device access', true)[0]?.id, 'access-settings');
+  assert.equal(searchWorkspaceCommands('two factor sign-in', true)[0]?.id, 'mfa');
   assert.equal(searchSettings('device app lock', true)[0]?.topic, 'device');
-  assert.deepEqual(searchSettings('device app lock', false), []);
+  assert.equal(searchSettings('fingerprint', true)[0]?.topic, 'device');
+  assert.deepEqual(searchSettings('fingerprint', false), []);
 });
 
 test('discarding one bank phone draft preserves the other connection and profile drafts', () => {

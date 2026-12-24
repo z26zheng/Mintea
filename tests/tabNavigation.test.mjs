@@ -1013,6 +1013,17 @@ test('Enter sends an unmatched query, even if the last keystroke has not rendere
   }
 });
 
+test('submitting privacy tasks selects a destination for the current platform', () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const panel = searchPanel(platform);
+    panel.render().input.onSubmitEditing({ nativeEvent: { text: 'Lock Mintea' } });
+    panel.render().input.onChangeText('make account private');
+    panel.render().input.onSubmitEditing({ nativeEvent: { text: 'make account private' } });
+    assert.deepEqual(panel.selections.map(({ id }) => id), [platform === 'web' ? 'browser-privacy' : 'device-lock', 'account-sharing']);
+    assert.deepEqual(panel.activityQueries, [undefined, undefined]);
+  }
+});
+
 test('a merchant that also matches a task is reachable without overriding the first command', () => {
   const panel = searchPanel();
   panel.render().input.onChangeText('Target');

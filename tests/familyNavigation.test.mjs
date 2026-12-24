@@ -8,11 +8,12 @@ const { outputText } = ts.transpileModule(readFileSync(file, 'utf8') + '\nexport
   fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
 
-function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'web' } = {}) {
+function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'web', task } = {}) {
   const state = [];
   const focused = [];
   const rechecks = [];
   const pushed = [];
+  const params = [];
   const effects = [];
   const frames = new Map();
   const blurListeners = new Set();
@@ -55,17 +56,19 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
       return () => blurListeners.delete(listener);
     },
   };
+  const router = { push: (...args) => pushed.push(args), setParams: (next) => { params.push(next); task = next.task; } };
   const node = (type, props) => ({ type, props });
   const component = new Proxy({}, { get: (_, name) => name });
   const modules = {
-    react: { Activity: 'Activity', useEffect, useCallback, useState, useRef: (current) => useState({ current })[0] },
+    react: { Activity: 'Activity', useEffect, useEffectEvent: (callback) => callback, useCallback, useState, useRef: (current) => useState({ current })[0] },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': {
       Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View',
       useWindowDimensions: () => ({ width: 390, fontScale }),
       AccessibilityInfo: { sendAccessibilityEvent: (target, event) => nativeEvents.push([event, target]) },
     },
-    'expo-router': { useNavigation: () => navigation, useRouter: () => ({ push: (...args) => pushed.push(args) }) },
+    'expo-router': { useIsFocused: () => routeFocused, useLocalSearchParams: () => ({ task }),
+      useNavigation: () => navigation, useRouter: () => router },
     '@tanstack/react-query': { useMutation: () => ({ mutateAsync: () => assert.fail('navigation must never leave the Family') }), useQueryClient: () => ({}) },
     '@mintea/core': {},
     '../../lib/auth': { useClient: () => ({}) },
@@ -83,7 +86,8 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
     (frame) => frames.delete(frame),
   );
   return {
-    access, focused, rechecks, pushed, nativeEvents,
+    access, focused, rechecks, pushed, nativeEvents, params,
+    openTask(next) { task = next; },
     blur() {
       routeFocused = false;
       for (const listener of blurListeners) listener();
@@ -145,6 +149,32 @@ test('a solo owner can go straight to account sharing or invitations, including 
   assert.equal(find('FamilyPeople').afterMembers, null);
   assert.deepEqual(screen.focused, ['sharing', 'invitations']);
   assert.equal(screen.rechecks.length, 3);
+});
+
+test('the account sharing task opens the visibility panel and can be used again', () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const screen = familyScreen({ platform, task: 'account-sharing' });
+    let find = screen.render();
+    assert.ok(find('FamilyVisibility'));
+    assert.equal(find('FamilyMoney'), undefined);
+    assert.equal(find('SegmentedControl').value, 'sharing');
+    assert.deepEqual(screen.params, [{ task: undefined }]);
+
+    find('SegmentedControl').onChange('people');
+    assert.equal(screen.render()('SegmentedControl').value, 'people');
+    screen.openTask('account-sharing');
+    screen.render();
+    find = screen.render();
+    assert.equal(find('SegmentedControl').value, 'sharing');
+    assert.equal(find('FamilyVisibility').reviewVisible, true);
+    assert.deepEqual(screen.focused, ['sharing', 'sharing']);
+    assert.deepEqual(screen.params, [{ task: undefined }, { task: undefined }]);
+    assert.deepEqual(screen.pushed, []);
+  }
+
+  const malformed = familyScreen({ task: ['account-sharing'] });
+  assert.equal(malformed.render()('SegmentedControl').value, 'money');
+  assert.deepEqual(malformed.params, []);
 });
 
 test('a member can open Separation review from Account sharing without starting an exit', () => {
