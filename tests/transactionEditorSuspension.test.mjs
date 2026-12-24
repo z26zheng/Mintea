@@ -271,7 +271,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       },
     },
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
-    '../../lib/transactionEditorExit': exit,
+    '../../lib/transactionEditorExit': { ...exit, editorBrowserEntry: () => exit.editorBrowserEntry(browser) },
     '../../lib/webSignInRecovery': webRecovery,
     '../../lib/nativeTabIntent': nativeTabIntent,
     '../../lib/formKeyboard': formKeyboard,
@@ -283,7 +283,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  const browser = platform === 'web' ? { history: { state: null }, location: { pathname: '/transaction/transaction' }, addEventListener() {}, removeEventListener() {} } : undefined;
+  const browser = platform === 'web' ? {
+    history: { state: null }, location: { pathname: '/transaction/transaction' }, addEventListener() {}, removeEventListener() {},
+    navigation: Object.assign(new EventTarget(), { currentEntry: { index: 4 } }),
+  } : undefined;
   new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'window', outputText)(
     (id) => modules[id] ?? components, exports,
     (callback) => { timers.add(callback); return callback; }, (callback) => timers.delete(callback),
@@ -316,6 +319,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     currentRecord() { return latest.transaction; },
     receiveRevision(changes) { latest = { ...latest, transaction: { ...latest.transaction, ...changes } }; },
     back(action) { assert.ok(removeGuard); removeGuard({ data: { action } }); },
+    browserBack() {
+      const event = Object.assign(new Event('navigate', { cancelable: true }), {
+        navigationType: 'traverse', destination: { index: 3, sameDocument: true },
+      });
+      return browser.navigation.dispatchEvent(event);
+    },
     suspend() {
       for (const { cleanup } of effects.values()) cleanup?.();
       effects.clear();
@@ -846,6 +855,82 @@ test('iOS transaction detail ignores dismissal from a suspended window before th
   const restored = screen.render();
   assert.equal(restored('LedgerActionDialog')?.visible, true);
   assert.equal(restored('Field', 'Description').value, 'Retained edit');
+});
+
+test('reset only discards a transaction draft after confirmation and Back preserves its values and staged tags', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const saveCheck = {};
+    const screen = transactionScreen({ platform, saveCheck, context: { tag_ids: ['saved-tag'] } });
+    screen.render();
+    screen.render()('Field', 'Description').onChangeText('Edited description');
+    screen.render()('Field', 'Memo').onChangeText('Draft note');
+    screen.render()('EditorChoice', 'Tags').onPress();
+    screen.render()('TagPicker').onStageTag('Draft tag');
+    const tagPicker = screen.render()('TagPicker');
+    const staged = tagPicker.draftTags[0];
+    tagPicker.onChange(['saved-tag', staged.id]);
+    tagPicker.onClose();
+
+    screen.render()('Button', 'Reset form').onPress();
+    let view = screen.render();
+    assert.equal(view('LedgerActionDialog').title, 'Reset transaction form?');
+    assert.ok(view('Text', ({ children }) => String(children).includes('The transaction will stay open.')));
+    const canceledReset = view('Button', 'Discard edits and reset').onPress;
+    view('Button', 'Keep editing').onPress();
+    canceledReset();
+    view = screen.render();
+    assert.equal(view('Field', 'Description').value, 'Edited description');
+    assert.equal(view('Field', 'Memo').value, 'Draft note');
+    assert.deepEqual(view('TagPicker').selected, ['saved-tag', staged.id]);
+    assert.deepEqual(view('TagPicker').draftTags, [staged]);
+
+    view('Button', 'Reset form').onPress();
+    view = screen.render();
+    if (platform === 'web') assert.equal(screen.browserBack(), false);
+    else view('LedgerActionDialog').onClose();
+    view = screen.render();
+    assert.equal(view('LedgerActionDialog'), undefined);
+    assert.equal(view('Field', 'Memo').value, 'Draft note');
+    assert.deepEqual(view('TagPicker').draftTags, [staged]);
+
+    view('Button', 'Reset form').onPress();
+    screen.render()('Button', 'Discard edits and reset').onPress();
+    view = screen.render();
+    assert.equal(view('LedgerActionDialog'), undefined);
+    assert.equal(view('Field', 'Description').value, 'Original');
+    assert.equal(view('Field', 'Memo').value, '');
+    assert.deepEqual(view('TagPicker').selected, ['saved-tag']);
+    assert.deepEqual(view('TagPicker').draftTags, []);
+    assert.equal(view('TransactionFormHeader').disabled, true);
+    assert.deepEqual(screen.saves, []);
+    assert.deepEqual(screen.dispatched, []);
+    assert.equal(saveCheck.reads, undefined);
+  }
+});
+
+test('reset checks a newer saved revision and keeps the transaction draft if it cannot reload', async () => {
+  const saveCheck = { readError: true };
+  const screen = transactionScreen({ saveCheck });
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('Retained draft');
+  screen.render()('Button', 'Reset form').onPress();
+  const confirm = screen.render()('Button', 'Discard edits and reset').onPress;
+  screen.receiveRevision({ description: 'Saved elsewhere', updated_at: 'newer-revision' });
+  confirm();
+  await new Promise((resolve) => setImmediate(resolve));
+  let view = screen.render();
+  assert.equal(saveCheck.reads, 1);
+  assert.equal(view('Field', 'Description').value, 'Retained draft');
+  assert.ok(view('ErrorNotice', ({ message }) => message.includes('Your edits are still here')));
+
+  saveCheck.readError = false;
+  view('Button', 'Discard edits and reset').onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  view = screen.render();
+  assert.equal(saveCheck.reads, 2);
+  assert.equal(view('Field', 'Description').value, 'Saved elsewhere');
+  assert.equal(view('LedgerActionDialog'), undefined);
+  assert.deepEqual(screen.saves, []);
 });
 
 function purchaseReview(options = {}) {
@@ -1482,6 +1567,7 @@ test('removing a recorded transfer requires a clean draft and reviews both accou
   screen.render()('TransferMatchPanel').onOpenPair();
   assert.deepEqual(screen.replaced, []);
   screen.render()('Button', 'Reset form').onPress();
+  screen.render()('Button', 'Discard edits and reset').onPress();
   screen.render()('TransferMatchPanel').onOpenPair();
   assert.deepEqual(screen.replaced, [{ pathname: '/transaction/[id]', params: { id: 'paired' } }]);
   screen.render()('Button', 'Remove transfer').onPress();

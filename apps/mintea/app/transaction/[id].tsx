@@ -61,7 +61,7 @@ type EditorSection = 'details' | 'actions';
 const SECTIONS: { value: EditorSection; label: string }[] = [
   { value: 'details', label: 'Details' }, { value: 'actions', label: 'Actions' },
 ];
-type EditorDialog = 'bank' | 'receipt' | 'discard' | 'reload' | 'remove' | 'remove-transfer' | 'move' | 'unlink' | 'unlink-match' | 'replace-description';
+type EditorDialog = 'bank' | 'receipt' | 'discard' | 'reload' | 'reset' | 'remove' | 'remove-transfer' | 'move' | 'unlink' | 'unlink-match' | 'replace-description';
 const DIRECTIONS: { value: Direction; label: string }[] = [
   { value: 'out', label: 'Money out' }, { value: 'in', label: 'Money in / refund' },
 ];
@@ -84,6 +84,7 @@ type DescriptionReplacement = Pick<DescriptionReview, 'reader' | 'accessRevision
 };
 type EditorForm = { baseline: Baseline; draft: Draft };
 type EditorAccess = { reader: object; accessRevision: number };
+type ResetReview = EditorAccess & { form: EditorForm };
 type SaveRequest = EditorAccess & { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
 type RemovalRequest = { accountRevision: string; revision: string; requestId: string; startedAt: number };
 type EditorAction = (ReviewedTransactionAction & { removal?: RemovalRequest; activityScope?: ActivityScope }) |
@@ -246,6 +247,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const deferredRemoval = useRef<NativeTabRemoval | null>(null);
   const blockedTraversal = useRef<number | null>(null);
   const confirmedTraversal = useRef<number | null>(null);
+  const resetReview = useRef<ResetReview | null>(null);
   const tagSerial = useRef(0);
 
   const editorKey = ['transactions', 'editor', session?.user.id, id] as const;
@@ -350,6 +352,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   });
 
   function initialize(baseline: Baseline) {
+    resetReview.current = null;
     setForm({ baseline, draft: draftFrom(baseline) });
     setNewTags([]);
     setInvalidAttempts(0);
@@ -925,7 +928,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     });
     return () => cancelAnimationFrame(frame);
   }, [bankIssue, descriptionIssue, focused, removalStatus, unconfirmedSave]);
-  const confirmationOpen = dialog === 'discard' || dialog === 'reload';
+  const resetOpen = dialog === 'reset';
+  const resetRequest = resetOpen ? resetReview.current : null;
+  const confirmationOpen = dialog === 'discard' || dialog === 'reload' || resetOpen;
   const activeDialog = confirmationOpen || (!loadError && (dialog !== 'receipt' || canManageReceipts)) ? dialog : null;
   const blocksExit = busy || leaving || Boolean(!loadError && picker) || Boolean(activeDialog && activeDialog !== 'discard');
   const exit = transactionEditorExit({ unsaved: review?.unsaved ?? false, blocked: blocksExit });
@@ -935,8 +940,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   useFocusEffect(useCallback(() => {
     if (!guarded || Platform.OS !== 'web') return;
     const release = guardEditorHistory(window, editorBrowserEntry, (distance) => {
-      if (exit !== 'confirm' || pendingOperation.current || reloadingRef.current ||
+      if (pendingOperation.current || reloadingRef.current ||
           blockedAction.current || blockedTraversal.current !== null) return;
+      if (resetOpen) {
+        resetReview.current = null;
+        setDialog(null);
+        return;
+      }
+      if (exit !== 'confirm') return;
       blockedTraversal.current = distance;
       setDialog('discard');
     }, () => window.location.pathname === pathname);
@@ -945,7 +956,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       releaseUnload?.();
       release?.();
     };
-  }, [guarded, exit, warnBeforeUnload, focus, pathname]));
+  }, [guarded, exit, warnBeforeUnload, focus, pathname, resetOpen]));
 
   useEffect(() => {
     if (Platform.OS !== 'web' || !focused || guarded || confirmedTraversal.current === null) return;
@@ -1004,6 +1015,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
   function keepEditing() {
     if (reloadingRef.current || leaving) return;
+    resetReview.current = null;
     const intended = blockedAction.current;
     if (intended && isNativeTabRemoval(intended)) nativeTabHandoff.resolve(intended, false);
     blockedAction.current = null;
@@ -1045,22 +1057,50 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     else void reload();
   }
 
+  function requestReset() {
+    if (!form || !review?.unsaved || resetReview.current || uncheckedSave.current || busy || pendingOperation.current || reloadingRef.current) return;
+    const request = { form, reader: sessionScope, accessRevision: access?.revision ?? 0 };
+    if (!editorAccessIsCurrent(request)) return;
+    resetReview.current = request;
+    setReloadError(false);
+    if (native) Keyboard.dismiss();
+    setDialog('reset');
+  }
+
+  async function resetForm(request: ResetReview) {
+    if (resetReview.current !== request || request.form !== form || !editorAccessIsCurrent(request) ||
+        uncheckedSave.current || busy || pendingOperation.current || reloadingRef.current) return;
+    const saved = queryClient.getQueryData<Baseline>(editorKey);
+    if (!saved || !transaction.isSuccess || transaction.isPaused || transaction.isFetching || transaction.isPlaceholderData ||
+        !sameTransactionEditorSnapshot(request.form.baseline, saved)) {
+      const refreshed = await reload(true, () => resetReview.current === request && editorAccessIsCurrent(request));
+      if (!refreshed || !editorAccessIsCurrent(request)) return;
+    } else {
+      initialize(saved);
+      save.reset();
+      setUpdateBlocked(null);
+    }
+    setStatus('Unsaved edits discarded.');
+  }
+
   const confirmation = confirmationOpen ? (
-    <LedgerActionDialog key={discardAttempt} title={dialog === 'reload' ? 'Reload latest transaction?'
+    <LedgerActionDialog key={discardAttempt} title={resetOpen ? 'Reset transaction form?' : dialog === 'reload' ? 'Reload latest transaction?'
       : unconfirmedSave ? 'Close without checking?' : 'Discard changes?'}
       visible={!leaving} onClose={keepEditing} onDismiss={() => {
         if (leaving && completeDiscardTransition(discardAttempt)) finishDiscard();
       }}>
-      <DialogFocusReturn />
+      <DialogFocusReturn fallback={resetOpen ? bankReturnTarget : undefined} />
       <Text className="text-sm text-ink-600 dark:text-ink-400">
-        {unconfirmedSave ? 'Closing clears this draft. If the save reached Mintea, the saved changes will stay.'
-          : 'Confirm to discard your unsaved edits.'}
+        {resetOpen ? 'Discard your unsaved edits and show the saved values. The transaction will stay open.'
+          : unconfirmedSave ? 'Closing clears this draft. If the save reached Mintea, the saved changes will stay.'
+            : 'Confirm to discard your unsaved edits.'}
       </Text>
-      {dialog === 'reload' && reloadError ? <ErrorNotice message="Could not reload the latest transaction. Your edits are still here." /> : null}
+      {(dialog === 'reload' || resetOpen) && reloadError ? <ErrorNotice message="Could not reload the latest transaction. Your edits are still here." /> : null}
       <Button label="Keep editing" variant="secondary" disabled={pending || leaving} onPress={keepEditing} />
-      {dialog === 'reload'
-        ? <Button label="Reload and discard edits" variant="danger" loading={reloading} onPress={() => void reload()} />
-        : <Button label={unconfirmedSave ? 'Close transaction' : 'Discard changes'} variant="danger" disabled={pending || leaving} onPress={discardChanges} />}
+      {resetOpen ? <Button label="Discard edits and reset" variant="danger" loading={reloading}
+        disabled={pending || !resetRequest || !editorAccessIsCurrent(resetRequest)} onPress={() => { if (resetRequest) void resetForm(resetRequest); }} />
+        : dialog === 'reload' ? <Button label="Reload and discard edits" variant="danger" loading={reloading} onPress={() => void reload()} />
+          : <Button label={unconfirmedSave ? 'Close transaction' : 'Discard changes'} variant="danger" disabled={pending || leaving} onPress={discardChanges} />}
     </LedgerActionDialog>
   ) : null;
 
@@ -1458,10 +1498,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                       event.currentTarget, () => originalReceiptsTrigger.current);
                   }} />
               ) : null}
-            {dirty ? <Button label="Reset form" variant="ghost" disabled={busy} onPress={() => {
-              initialize(form.baseline);
-              save.reset();
-            }} /> : null}
+            {review.unsaved ? <Button label="Reset form" variant="ghost" disabled={busy} onPress={requestReset} /> : null}
           </View>
         </View>
         {receiptRequested && accounts.isPaused ? <ErrorNotice message="Reconnect to check receipt access." />
