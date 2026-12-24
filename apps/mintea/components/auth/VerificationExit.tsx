@@ -69,6 +69,23 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
   }, [focused, pending]);
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
+
+  async function resume() {
+    if (!focused || busy || resuming || action.current || activeSwitch.current !== pending) return;
+    if (Platform.OS === 'web') return resumeVerification();
+    action.current = 'cancel';
+    setResuming(true);
+    setError(null);
+    try {
+      await resumeVerification();
+    } catch {
+      setError('Couldn’t verify the saved sign-in. Unlock your device and try again.');
+    } finally {
+      action.current = null;
+      setResuming(false);
+    }
+  }
 
   async function cancel() {
     if (busy || !focused || activeSwitch.current !== pending || action.current === 'cancel') return;
@@ -100,14 +117,13 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
 
   return (
     <View className="gap-2">
-      {failed ? <AuthNotice error>Could not sign out. You’re still signed in.</AuthNotice>
-        : error ? <AuthNotice error>{error}</AuthNotice> : null}
-      {failed ? <AuthButton label="Try signing out again" disabled={busy} onPress={() => { void cancel(); }} />
+      {error ? <AuthNotice error>{error}</AuthNotice>
+        : failed ? <AuthNotice error>Could not sign out. You’re still signed in.</AuthNotice> : null}
+      {failed ? <AuthButton label="Try signing out again" disabled={busy || resuming} onPress={() => { void cancel(); }} />
         : <AuthTextButton label={busy ? 'Signing out…' : 'Cancel and sign out'}
           disabled={busy} onPress={() => { void cancel(); }} />}
-      {failed ? <AuthTextButton label="Continue sign-in" disabled={busy} onPress={() => {
-        if (focused && !busy && !action.current && activeSwitch.current === pending) resumeVerification();
-      }} /> : null}
+      {failed ? <AuthTextButton label={resuming ? 'Checking sign-in…' : 'Continue sign-in'} disabled={busy || resuming}
+        onPress={() => { void resume(); }} /> : null}
     </View>
   );
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
-import { forgetLocalSession, guardSessionWrites } from '../apps/mintea/lib/authSession.ts';
+import { forgetLocalSession, guardSessionWrites, localSessionId, matchesStoredSession } from '../apps/mintea/lib/authSession.ts';
 import { MAX_SECURE_CHUNK_BYTES, splitIntoChunks, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
 
 const storageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
@@ -10,7 +10,7 @@ const helpersUrl = new URL('../packages/core/src/domain/secureChunks.ts', import
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(context.parentURL === storageUrl && specifier === '@mintea/core' ? helpersUrl : specifier, context);
 } });
-const { createNativeSessionStorage } = await import(storageUrl);
+const { createNativeExitWarning, createNativeSessionStorage } = await import(storageUrl);
 hook.deregister();
 
 const key = 'synthetic-auth-token';
@@ -623,6 +623,95 @@ function session(reader, id, generation = 1) {
   const claims = Buffer.from(JSON.stringify({ sub: reader, session_id: id, iat: generation })).toString('base64url');
   return { user: { id: reader }, access_token: `fixture.${claims}.fixture` };
 }
+
+test('a failed phone exit stays covered on cold startup, through renewal, and until a verified resume', async () => {
+  const { secure, legacy, storage, open } = fixture();
+  const id = '11111111-1111-4111-8111-111111111111';
+  const replacement = session('reader', '22222222-2222-4222-8222-222222222222');
+  const original = session('reader', id);
+  await storage.setItem(key, JSON.stringify(original));
+  const warning = createNativeExitWarning(legacy, key);
+  await warning.ready;
+  assert.equal(warning.matches(id), false);
+  await warning.mark(localSessionId(original));
+  secure.before = async (action, name) => {
+    if (action === 'set' && name === key) throw new Error('locked');
+  };
+  await assert.rejects(forgetLocalSession(storage, key, original), /locked/);
+  assert.equal(await storage.getItem(key), null);
+  assert.deepEqual([...legacy.data], [[retiredKey, '1'], [key + '.session-v2.exit', id]]);
+  secure.before = async () => {};
+
+  const restored = createNativeExitWarning(legacy, key);
+  await restored.ready;
+  const durable = JSON.parse(await open().getItem(key));
+  assert.ok(restored.matches(localSessionId(durable)));
+  assert.ok(restored.matches(localSessionId(session('reader', id, 2))));
+  assert.equal(restored.matches(localSessionId(replacement)), false);
+  assert.equal(await storage.reopenIfCurrent(key, (raw) => matchesStoredSession(raw, replacement)), false);
+  assert.equal(await storage.getItem(key), null);
+  assert.equal(await storage.reopenIfCurrent(key, (raw) => matchesStoredSession(raw, original)), true);
+  await restored.clear();
+  assert.equal(await storage.getItem(key), JSON.stringify(original));
+  const nextStart = createNativeExitWarning(legacy, key);
+  await nextStart.ready;
+  assert.equal(nextStart.matches(id), false);
+});
+
+test('sign-out warnings store no unrecognized identifiers and cannot dismiss a later request', async () => {
+  const legacy = memory();
+  const exit = createNativeExitWarning(legacy, key);
+  await exit.mark('unexpected-user@example.test');
+  assert.deepEqual([...legacy.data.values()], ['pending']);
+  const entered = deferred();
+  const proceed = deferred();
+  legacy.before = async (action) => {
+    if (action === 'remove') { entered.resolve(); await proceed.promise; }
+  };
+  const clear = exit.clear();
+  await entered.promise;
+  const mark = exit.mark(null);
+  proceed.resolve();
+  await Promise.all([mark, clear]);
+  const restarted = createNativeExitWarning(legacy, key);
+  await restarted.ready;
+  assert.ok(restarted.matches(null));
+  assert.deepEqual([...legacy.data.values()], ['pending']);
+});
+
+test('an unreadable warning keeps the login private and must not prevent a successful removal', async () => {
+  const { storage, legacy, open } = fixture();
+  const original = session('reader', '11111111-1111-4111-8111-111111111111');
+  await storage.setItem(key, JSON.stringify(original));
+  legacy.before = async (_action, name) => {
+    if (name === key + '.session-v2.exit') throw new Error('unavailable');
+  };
+  const warning = createNativeExitWarning(legacy, key);
+  await warning.ready;
+  assert.ok(warning.matches(localSessionId(original)));
+  await warning.mark(localSessionId(original));
+  assert.ok(await forgetLocalSession(storage, key, original));
+  await warning.clear();
+  assert.equal(await open().getItem(key), null);
+  assert.equal(await storage.reopenIfCurrent(key, () => true), false);
+});
+
+test('a concurrent removal wins over a verified resume that is waiting on the keystore', async () => {
+  const { storage, secure } = fixture();
+  const entered = deferred();
+  const proceed = deferred();
+  await storage.setItem(key, oldValue);
+  secure.before = async (action, name) => {
+    if (action === 'get' && name === key) { entered.resolve(); await proceed.promise; }
+  };
+  const resume = storage.reopenIfCurrent(key, (raw) => raw === oldValue);
+  await entered.promise;
+  const removing = storage.removeItem(key);
+  proceed.resolve();
+  assert.equal(await resume, false);
+  await removing;
+  assert.equal(await storage.getItem(key), null);
+});
 
 async function interruptRemoval({ secure, storage }, expected, related = [], lands = true) {
   const entered = deferred();

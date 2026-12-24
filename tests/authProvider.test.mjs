@@ -19,7 +19,7 @@ const chunksUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(context.parentURL === nativeStorageUrl && specifier === '@mintea/core' ? chunksUrl : specifier, context);
 } });
-const { createNativeSessionStorage } = await import(nativeStorageUrl);
+const { createNativeExitWarning, createNativeSessionStorage } = await import(nativeStorageUrl);
 hook.deregister();
 
 const knownSession = (id, issuedAt = 0, sessionId = `${id}-session`) => ({
@@ -47,7 +47,7 @@ function authProvider(path, first, callback, {
   signupSession = null, afterConfirmationRequest,
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
-  beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
+  beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', sharedItems, startOffline = false, initialize, getSessionResult, readAssurance,
 } = {}) {
   const key = 'sb-project-auth-token';
@@ -209,7 +209,7 @@ function authProvider(path, first, callback, {
     './webSignInRecovery': webRecovery,
     './homeShortcuts': { homeShortcutInbox: { receive() {}, duringSignOut: (endSession) => endSession() } },
     './pushEnrollment': { revokeNativePushForSignOut: async () => {} },
-    './sessionStorage': { sessionStorage: nativeStorage ?? createWebAuthStorage(() => ({
+    './sessionStorage': { nativeExitWarning, sessionStorage: nativeStorage ?? createWebAuthStorage(() => ({
       getItem: (item) => {
         const value = items.get(item) ?? null;
         afterStorageRead?.(item);
@@ -2707,11 +2707,12 @@ test('native sign-out reports an unwritten deletion and retries the durable sess
   const legacy = memory();
   const open = () => createNativeSessionStorage(secure, legacy);
   const nativeStorage = open();
-  const first = knownSession('first');
+  const first = knownSession('first', 1, randomUUID());
   await nativeStorage.setItem(key, JSON.stringify(first));
   const requests = [];
   const view = authProvider('/settings', null, null, {
-    platform: 'ios', nativeStorage, revokeSession: async (...args) => { requests.push(args); },
+    platform: 'ios', nativeStorage, nativeExitWarning: createNativeExitWarning(legacy, key),
+    revokeSession: async (...args) => { requests.push(args); },
   });
   view.render();
   await tick();
@@ -2721,15 +2722,76 @@ test('native sign-out reports an unwritten deletion and retries the durable sess
   await assert.rejects(view.render().signOut(), /Keystore write failed/);
   assert.equal(view.render().isSigningOut, false);
   assert.equal(view.render().session.user.id, 'first');
+  assert.equal(view.render().verificationExit, 'failed');
+  assert.equal(view.render().queryViewer, null);
   assert.deepEqual(requests, []);
   assert.equal(await nativeStorage.getItem(key), null);
   assert.equal(await open().getItem(key), JSON.stringify(first));
 
   locked = false;
+  const restarted = authProvider('/dashboard', null, null, {
+    platform: 'ios', nativeStorage: open(), nativeExitWarning: createNativeExitWarning(legacy, key),
+  });
+  assert.equal(restarted.render().queryViewer, null);
+  await tick();
+  assert.equal(restarted.render().verificationExit, 'failed');
+  assert.equal(restarted.render().queryViewer, null);
+  await tick();
+  assert.equal(restarted.render().queryViewer, null);
   await view.render().signOut();
   assert.equal(view.render().session, null);
   assert.equal(await open().getItem(key), null);
   assert.deepEqual(requests, [[first.access_token, 'local']]);
+  assert.equal(await legacy.getItem(key + '.session-v2.exit'), null);
+});
+
+test('resuming a failed native switch rechecks the stored login and starts a fresh security check', async () => {
+  const key = 'sb-project-auth-token';
+  const cache = new Map();
+  const keystore = new Map();
+  let locked = false;
+  function memory(data) {
+    return {
+      getItem: async (name) => data.get(name) ?? null,
+      setItem: async (name, value) => {
+        if (locked && name === key) throw new Error('Keystore locked');
+        data.set(name, value);
+      },
+      removeItem: async (name) => { data.delete(name); },
+    };
+  }
+  const legacy = memory(cache);
+  const secure = memory(keystore);
+  const nativeStorage = createNativeSessionStorage(secure, legacy);
+  const original = knownSession('first', 1, randomUUID());
+  await nativeStorage.setItem(key, JSON.stringify(original));
+  let reads = 0;
+  const verification = Promise.withResolvers();
+  const view = authProvider('/settings', null, null, {
+    platform: 'android', nativeStorage, nativeExitWarning: createNativeExitWarning(legacy, key),
+    readAssurance: async () => ++reads === 1 ? noSecondFactor : verification.promise,
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  assert.equal(view.render().queryViewer, 'first');
+  locked = true;
+  await assert.rejects(view.render().signOut(), /Keystore locked/);
+  assert.equal(view.render().verificationExit, 'failed');
+  assert.equal(view.render().queryViewer, null);
+  assert.equal(await nativeStorage.getItem(key), null);
+  locked = false;
+  await view.render().resumeVerification();
+  assert.equal(view.render().mfaStatus, 'checking');
+  assert.equal(view.render().queryViewer, null);
+  assert.equal(await nativeStorage.getItem(key), JSON.stringify(original));
+  verification.resolve(needsSecondFactor);
+  await tick();
+  assert.equal(view.render().mfaStatus, 'required');
+  assert.equal(view.render().queryViewer, null);
+  assert.equal(reads, 2);
+  assert.equal(cache.has(key + '.session-v2.exit'), false);
 });
 
 test('replacement during an offline sign-out cannot fall through to an unconditional SDK sign-out', async () => {

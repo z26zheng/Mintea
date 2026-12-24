@@ -4,7 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 import { guardSessionWrites } from './authSession';
-import { createNativeSessionStorage } from './nativeSessionStorage';
+import { createNativeExitWarning, createNativeSessionStorage } from './nativeSessionStorage';
 import { createWebAuthStorage } from './webAuthStorage';
 
 export type { SessionStorage } from './nativeSessionStorage';
@@ -16,6 +16,8 @@ const KEYCHAIN_OPTIONS: SecureStore.SecureStoreOptions = {
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 export const authSessionKey = url ? `sb-${new URL(url).hostname.split('.')[0]}-auth-token` : '';
+export const nativeExitWarning = Platform.OS !== 'web' && authSessionKey
+  ? createNativeExitWarning(AsyncStorage, authSessionKey) : null;
 type AuthStore = ReturnType<typeof createWebAuthStorage> | ReturnType<typeof createNativeSessionStorage>;
 export const sessionStorage: AuthStore = Platform.OS === 'web' ? createWebAuthStorage() : createNativeSessionStorage({
   getItem: (key) => SecureStore.getItemAsync(key, KEYCHAIN_OPTIONS),
