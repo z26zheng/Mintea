@@ -66,8 +66,11 @@ const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 
 type RecordingRequest = {
   input: ManualCaptureInput; viewerId: string; sessionScope: object; openReceipt: boolean; localScope: string | null; checking?: boolean;
+  withoutRecovery?: boolean;
 };
+class RecordingRecoveryUnavailable extends Error {}
 const DEFINITIVE_REJECTIONS = new Set(['22023', '42501', 'P0002', '23503', '23514']);
+const RECOVERY_STORAGE_WAIT_MS = 5_000;
 
 function PickerField({
   label, value, icon, detail, error, disabled, onPress, buttonRef,
@@ -296,8 +299,23 @@ function NewTransaction() {
   const create = useMutation({
     networkMode: 'always',
     gcTime: 0,
-    mutationFn: async ({ input, localScope, checking }: RecordingRequest) => {
-      if (localScope && !checking) await manualRecordingStore.remember(localScope, input.requestId).catch(() => {});
+    mutationFn: async ({ input, localScope, checking, withoutRecovery }: RecordingRequest) => {
+      if (!checking && !withoutRecovery) {
+        if (!localScope) throw new RecordingRecoveryUnavailable();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            manualRecordingStore.remember(localScope, input.requestId),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new RecordingRecoveryUnavailable()), RECOVERY_STORAGE_WAIT_MS);
+            }),
+          ]);
+        } catch {
+          throw new RecordingRecoveryUnavailable();
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       return captureManualTransaction(client, input);
     },
     onSuccess: (_, request) => {
@@ -307,6 +325,13 @@ function NewTransaction() {
       refreshRecordedActivity(queryClient);
     },
     onError: (error, request) => {
+      if (error instanceof RecordingRecoveryUnavailable) {
+        // Storage may have written the marker before reporting a failure. No
+        // capture was sent, so clear just this attempt and release the draft.
+        if (request.localScope) void manualRecordingStore.forget(request.localScope, request.input.requestId).catch(() => {});
+        pendingRequest.current = null;
+        return;
+      }
       const code = (error as Error & { code?: string }).code;
       if (code === 'MT409') {
         // An exact replay returns its existing receipt before this check.
@@ -338,6 +363,8 @@ function NewTransaction() {
     },
     onSettled: () => { saving.current = false; },
   });
+  const recoveryUnavailable = create.error instanceof RecordingRecoveryUnavailable;
+  const addReceiptAfterRetry = create.variables?.openReceipt === true && receiptEligible;
   const recording = create.isPending;
   const busy = recording || returningFromSetup || create.isSuccess || recordingIssue !== null;
   const paused = accounts.isPaused || profile.isPaused;
@@ -527,12 +554,11 @@ function NewTransaction() {
     create.mutate(request);
   }
 
-  function submit(openReceipt = false) {
+  function submit(openReceipt = false, withoutRecovery = false) {
     if (saving.current || pendingRequest.current || create.isSuccess || picker || exit.confirmation || recordDisabled ||
-        (openReceipt && !receiptEligible)) return;
+        (openReceipt && !receiptEligible) || (withoutRecovery && !recoveryUnavailable)) return;
     if (isTransfer && (!monitor.verifiedScope() || monitor.getSnapshot().revision !== revision)) return;
     setRestoredConflict(false);
-    create.reset();
     if (!householdId || !ownerId || !source || !validAmount || !validDate || !validDescription || !validRefund || (isTransfer && !destination)) {
       setInvalidAttempts((attempts) => attempts + 1);
       return;
@@ -541,12 +567,14 @@ function NewTransaction() {
       setConnectionMessage('Reconnect before recording this transaction.');
       return;
     }
+    create.reset();
     setDateOverride(date);
     const request: RecordingRequest = {
       viewerId: ownerId,
       sessionScope,
       openReceipt,
-      localScope: manualRecordingScope(session, queryViewer, householdId),
+      localScope: withoutRecovery ? null : manualRecordingScope(session, queryViewer, householdId),
+      ...(withoutRecovery ? { withoutRecovery: true } : {}),
       input: {
         requestId: globalThis.crypto?.randomUUID?.() ?? `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         householdId,
@@ -754,6 +782,18 @@ function NewTransaction() {
           <View className="gap-2">
             <ErrorNotice message="Check Transactions before recording this entry again." />
             <Button label="Close" variant="secondary" className="self-start" onPress={exit.close} />
+          </View>
+        ) : recoveryUnavailable ? (
+          <View className="gap-2">
+            <ErrorNotice message="Nothing was sent. Mintea couldn’t save the recovery key on this device." />
+            <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+              If you record without recovery and the confirmation is interrupted, check Transactions before entering it again.
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Button label="Try recording again" disabled={recordDisabled || busy} onPress={() => submit(addReceiptAfterRetry)} />
+              <Button label="Record without recovery" variant="secondary" disabled={recordDisabled || busy}
+                onPress={() => submit(addReceiptAfterRetry, true)} />
+            </View>
           </View>
         ) : restoredConflict || (create.error as { code?: string } | null)?.code === 'MT409' ? (
           <ErrorNotice message={checking || queryError

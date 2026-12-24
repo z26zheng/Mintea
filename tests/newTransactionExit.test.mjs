@@ -216,7 +216,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     '../../components/TransactionFormHeader': { TransactionFormHeader: 'Header' },
     '../../components/useDraftExit': { useDraftExit },
     '../../components/overview/MonthlyCards': { LeafContours: 'LeafContours' },
-  }, browser, '\nexport { NewTransaction };');
+  }, browser, '\nexport { NewTransaction };', timers);
 
   function render() {
     at = 0;
@@ -1869,6 +1869,87 @@ test('the capture retains only its request key before dispatch and clears it on 
   rejected.failed(Object.assign(new Error('Account unavailable'), { code: 'P0002' }));
   assert.deepEqual(rejected.cleared, rejected.persisted);
   assert.deepEqual(rejected.refreshed, []);
+});
+
+test('a failed recovery write sends nothing, keeps the draft, and can retry with storage restored', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const storage = Promise.withResolvers();
+  screen.waitForStage(storage.promise);
+  fillRecording(screen)('Button', 'Record and add receipt').onPress();
+  const sending = screen.dispatchCapture();
+  storage.reject(new Error('Site data is blocked'));
+  await assert.rejects(sending, (error) => { screen.failed(error); return true; });
+  assert.deepEqual(screen.captured, []);
+  assert.deepEqual(screen.cleared, screen.persisted);
+  assert.deepEqual(screen.refreshed, []);
+
+  const draft = screen.render();
+  assert.match(draft('ErrorNotice').message, /Nothing was sent/);
+  assert.equal(draft('Field', 'Description').value, screen.requests[0].input.description);
+  assert.equal(draft('Field', 'Description').editable, true);
+  assert.equal(draft('Button', 'Retry recording'), undefined);
+
+  screen.waitForStage(Promise.resolve());
+  draft('Button', 'Try recording again').onPress();
+  await screen.dispatchCapture();
+  const [first, second] = screen.requests;
+  assert.notEqual(second.input.requestId, first.input.requestId);
+  assert.deepEqual(second.input, { ...first.input, requestId: second.input.requestId });
+  assert.equal(second.openReceipt, true);
+  assert.deepEqual(screen.captured, [second.input]);
+  await screen.saved();
+  screen.render();
+  assert.deepEqual(screen.commands.at(-1), [
+    'replace', { pathname: '/transaction/[id]', params: { id: 'saved-transaction', focus: 'add-receipt' } },
+  ]);
+});
+
+test('continuing without recovery is explicit, uses the current draft, and retries the same capture ID', async () => {
+  const screen = draftScreen('ios', { link: 'checking' });
+  const storage = Promise.withResolvers();
+  screen.waitForStage(storage.promise);
+  const form = fillRecording(screen);
+  assert.equal(form('Button', 'Record without recovery'), undefined);
+  form('Header').onSave();
+  const sending = screen.dispatchCapture();
+  storage.reject(new Error('Device storage unavailable'));
+  await assert.rejects(sending, (error) => { screen.failed(error); return true; });
+  assert.deepEqual(screen.captured, []);
+
+  screen.render()('Field', 'Description').onChangeText('Updated purchase');
+  screen.setOnline(false);
+  screen.render()('Button', 'Record without recovery').onPress();
+  assert.equal(screen.requests.length, 1);
+  assert.match(screen.render()('ErrorNotice').message, /Reconnect before recording/);
+
+  screen.setOnline(true);
+  screen.render()('Button', 'Record without recovery').onPress();
+  await screen.dispatchCapture();
+  assert.equal(screen.persisted.length, 1);
+  assert.equal(screen.captured[0].description, 'Updated purchase');
+  screen.failed(new Error('Lost confirmation'));
+  assert.equal(screen.render()('Button', 'Record without recovery'), undefined);
+  screen.render()('Button', 'Retry recording').onPress();
+  await screen.dispatchCapture();
+  assert.deepEqual(screen.captured, [screen.captured[0], screen.captured[0]]);
+  assert.equal(screen.persisted.length, 1);
+});
+
+test('a stalled recovery write releases the draft without sending when storage eventually finishes', async () => {
+  const screen = draftScreen('android', { link: 'checking' });
+  const storage = Promise.withResolvers();
+  screen.waitForStage(storage.promise);
+  fillRecording(screen)('Header').onSave();
+  const sending = screen.dispatchCapture();
+  screen.expireTimers();
+  await assert.rejects(sending, (error) => { screen.failed(error); return true; });
+  assert.deepEqual(screen.captured, []);
+  assert.equal(screen.render()('Field', 'Description').editable, true);
+  assert.ok(screen.render()('Button', 'Record without recovery'));
+
+  storage.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(screen.captured, []);
 });
 
 test('an earlier recording blocks both add actions until the user explicitly continues', () => {
