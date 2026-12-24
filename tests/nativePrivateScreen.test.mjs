@@ -224,6 +224,57 @@ function lockedScreen(platform, { readPreference = async () => true, supported =
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+test('native lock help stays inside the cover and keeps unlock, retry and exits ahead of the disclosure', async () => {
+  for (const platform of ['ios', 'android']) {
+    const expected = platform === 'ios' ? /Face ID & Passcode or Touch ID & Passcode/ : /Screen lock in Android Settings/;
+    for (const unavailable of [false, true]) {
+      let prompts = 0;
+      let exits = 0;
+      const screen = lockedScreen(platform, {
+        readPreference: async () => {
+          if (unavailable) throw new Error('fictional keystore failure');
+          return true;
+        },
+        authenticate: async () => { prompts++; return { success: true }; },
+        signOut: async () => { exits++; },
+      });
+      await screen.preference;
+      const unlock = unavailable ? 'Retry device lock' : 'Unlock Mintea';
+      const labels = [unlock, 'Switch account', 'Sign out', 'Trouble unlocking?'];
+      const initial = screen.render();
+      assert.deepEqual([...initial.buttons.keys()], labels);
+      assert.equal(initial.buttons.get('Trouble unlocking?').expanded, false);
+      assert.doesNotMatch(initial.text, expected);
+
+      initial.buttons.get('Trouble unlocking?').onPress();
+      const disclosed = screen.render();
+      assert.equal(disclosed.buttons.get('Trouble unlocking?').expanded, true);
+      assert.deepEqual([...disclosed.buttons.keys()], labels);
+      assert.ok(disclosed.node('ScrollView'));
+      assert.match(disclosed.text, expected);
+      assert.match(disclosed.text, /Enter your device code only in the system prompt/);
+      assert.doesNotMatch(disclosed.text, /reader@example\.test/);
+      assert.equal(disclosed.node('Provider').value.covered, true);
+      assert.deepEqual(screen.destinations, []);
+      assert.equal(prompts, 0);
+      assert.equal(exits, 0);
+
+      disclosed.buttons.get('Sign out').onPress();
+      const review = screen.render();
+      assert.equal(review.buttons.has('Trouble unlocking?'), false);
+      assert.equal(review.node('Provider').value.covered, true);
+      review.buttons.get('Cancel').onPress();
+      const reopened = screen.render();
+      assert.match(reopened.text, expected);
+      if (platform === 'ios') reopened.node('SafeAreaView').onAccessibilityEscape();
+      else reopened.node('Modal').onRequestClose();
+      assert.equal(screen.render().buttons.get('Trouble unlocking?').expanded, false);
+      assert.equal(screen.covered(), true);
+      assert.equal(exits, 0);
+    }
+  }
+});
+
 test('manually locking uses the same native cover and verified account exit', async () => {
   for (const platform of ['ios', 'android']) {
     let prompts = 0;

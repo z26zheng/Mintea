@@ -226,6 +226,7 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
   const heading = useRef<Text>(null);
   const switchButton = useRef<View>(null);
   const signOutButton = useRef<View>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const status = exit?.status ?? null;
   const priorStatus = useRef(status);
   const switching = status === 'switch-account';
@@ -275,6 +276,11 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
     if (exit && exit.phase !== 'pending') changeExit(exit, null);
   }
 
+  function backFromLock() {
+    if (exit) cancelExit();
+    else if (helpOpen) setHelpOpen(false);
+  }
+
   async function leave(review: LockExit) {
     if (review.phase === 'pending' || !canLeave()) return;
     const pending: LockExit = { ...review, phase: 'pending' };
@@ -290,7 +296,7 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
   }
 
   const content = (
-    <SafeAreaView accessibilityViewIsModal onAccessibilityEscape={exit ? cancelExit : undefined} className="flex-1 bg-ink-50 dark:bg-ink-950">
+    <SafeAreaView accessibilityViewIsModal onAccessibilityEscape={exit || helpOpen ? backFromLock : undefined} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="flex-grow justify-center p-6">
         <View className="w-full max-w-sm self-center gap-5">
           <IconBadge name="lock-closed-outline" size={52} tone="accent" />
@@ -340,6 +346,22 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
                 <Button ref={signOutButton} label="Sign out" variant="secondary" disabled={exitDisabled}
                   onPress={() => reviewExit('signed-out')} />
               </View>
+              <View className="gap-2">
+                <Button label="Trouble unlocking?" variant="ghost" expanded={helpOpen} className="self-start"
+                  onPress={() => setHelpOpen(!helpOpen)} />
+                {helpOpen ? (
+                  <View className="gap-2 rounded-2xl bg-white p-3 dark:bg-ink-900">
+                    <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                      {Platform.OS === 'ios'
+                        ? 'Check Face ID & Passcode or Touch ID & Passcode in Settings. Return to Mintea, tap Unlock Mintea, and use your device passcode if iOS offers it.'
+                        : 'Check Screen lock in Android Settings. Return to Mintea, tap Unlock Mintea, and use your device PIN, pattern or password if Android offers it.'}
+                    </Text>
+                    <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                      If you see Retry device lock, unlock your device first, then try again. Enter your device code only in the system prompt.
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
             </>
           )}
         </View>
@@ -357,7 +379,7 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
   // Mount after the Activity resumes so this window sits above any existing native modal.
   return ready ? (
     <Modal key={pathname} visible animationType="none" statusBarTranslucent navigationBarTranslucent
-      onShow={focusHeading} onRequestClose={cancelExit}>
+      onShow={focusHeading} onRequestClose={backFromLock}>
       <SafeAreaProvider>{content}</SafeAreaProvider>
     </Modal>
   ) : null;
