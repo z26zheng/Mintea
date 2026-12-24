@@ -523,6 +523,13 @@ test('a reload during a blocked exit keeps this tab private without pausing anot
     storage.reject(new Error('busy'));
     await exit;
     assert.equal(view.tabItems.get(key), during.get(key));
+    const interrupted = view.render();
+    assert.equal(interrupted.verificationExit, 'failed');
+    assert.equal(interrupted.queryViewer, null);
+    assert.equal(interrupted.mfaStatus, 'checking');
+    assert.equal(interrupted.retainingSession, false);
+    interrupted.dismissExitWarning();
+    assert.equal(view.tabItems.get(key), during.get(key));
     const newer = knownSession('first', 2, boundaries.localSessionId(original));
     let checks = 0;
     const reloaded = authProvider('/dashboard', newer, null, {
@@ -551,10 +558,33 @@ test('a reload during a blocked exit keeps this tab private without pausing anot
     await tick();
     assert.equal(replacement.render().queryViewer, 'first');
     if (!initial) {
-      view.render().dismissExitWarning();
+      await view.render().resumeVerification();
+      assert.equal(view.render().queryViewer, null);
       assert.equal(view.tabItems.has(key), false);
+      await tick();
+      assert.equal(view.render().queryViewer, 'first');
     }
   }
+});
+
+test('an interrupted Profile sign-out cannot resume a different stored login for the same email', async () => {
+  const view = authProvider('/settings', knownSession('reader', 1, randomUUID()), null, {
+    beforeStorageWrite() { throw new Error('busy'); },
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  assert.equal(view.render().queryViewer, 'reader');
+  await assert.rejects(view.render().signOut(), /sign-in storage/);
+  const paused = view.render();
+  assert.equal(paused.verificationExit, 'failed');
+  const replacement = knownSession('reader', 2, randomUUID());
+  view.items.set(view.key, JSON.stringify(replacement));
+  await assert.rejects(paused.resumeVerification(), /Check your sign-in again/);
+  assert.equal(view.render().queryViewer, null);
+  assert.equal(view.render().verificationExit, 'failed');
+  assert.equal(view.items.get(view.key), JSON.stringify(replacement));
 });
 
 test('denied tab storage still keeps the interrupted verification private in memory and permits retry', async () => {
@@ -2687,6 +2717,8 @@ test('a web invitation switch interrupted by reload or a storage failure keeps t
   await exit;
   assert.equal(view.tabItems.get(warningKey), during.get(warningKey));
   assert.equal(view.render().familySwitch, null);
+  assert.equal(view.render().verificationExit, 'failed');
+  assert.equal(view.render().queryViewer, null);
   assert.deepEqual(view.revocations, []);
 
   const rotated = knownSession('first', 2, boundaries.localSessionId(first));

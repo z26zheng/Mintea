@@ -36,6 +36,7 @@ export function PendingVerification({ label, invite, reviewFamily = false }: {
 function SlowVerification({ invite, reviewFamily }: { invite: string | null; reviewFamily: boolean }) {
   const { verificationExit } = useAuth();
   const action = useRef<VerificationAction['current']>(null);
+  const retry = useRef<View>(null);
   const [cancelling, setCancelling] = useState(false);
   const browser = Platform.OS === 'web';
   const description = verificationExit === 'failed'
@@ -45,17 +46,18 @@ function SlowVerification({ invite, reviewFamily }: { invite: string | null; rev
       : 'Your details are hidden. Cancelling signs you out of Mintea on this device.';
   return (
     <AuthFrame title={verificationExit ? 'Sign-in paused' : 'Checking your sign-in'} glyph="lock-closed-outline"
-      description={description}>
-      <CancelVerification invite={invite} reviewFamily={reviewFamily} action={action}
+      description={description} webFocus={verificationExit === 'failed' && !cancelling ? retry : undefined}>
+      <CancelVerification invite={invite} reviewFamily={reviewFamily} action={action} retry={retry}
         cancelling={cancelling} onCancelChange={setCancelling} />
       <AuthResourceLink href="/help" label="Sign-in help" disabled={cancelling || verificationExit === 'pending'} />
     </AuthFrame>
   );
 }
 
-export function CancelVerification({ invite, reviewFamily, action, cancelling, onCancelChange }: Cancellation & {
+export function CancelVerification({ invite, reviewFamily, action, cancelling, onCancelChange, retry }: Cancellation & {
   invite: string | null;
   reviewFamily: boolean;
+  retry?: RefObject<View | null>;
 }) {
   const { signOut, resumeInvite, familySwitch, switchFamilyAccount, mfaStatus, verificationExit, resumeVerification } = useAuth();
   const busy = cancelling || verificationExit === 'pending';
@@ -73,14 +75,15 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
 
   async function resume() {
     if (!focused || busy || resuming || action.current || activeSwitch.current !== pending) return;
-    if (Platform.OS === 'web') return resumeVerification();
     action.current = 'cancel';
     setResuming(true);
     setError(null);
     try {
       await resumeVerification();
     } catch {
-      setError('Couldn’t verify the saved sign-in. Unlock your device and try again.');
+      setError(Platform.OS === 'web'
+        ? 'Couldn’t verify this sign-in. Allow site data and try again.'
+        : 'Couldn’t verify the saved sign-in. Unlock your device and try again.');
     } finally {
       action.current = null;
       setResuming(false);
@@ -119,7 +122,7 @@ export function CancelVerification({ invite, reviewFamily, action, cancelling, o
     <View className="gap-2">
       {error ? <AuthNotice error>{error}</AuthNotice>
         : failed ? <AuthNotice error>Could not sign out. You’re still signed in.</AuthNotice> : null}
-      {failed ? <AuthButton label="Try signing out again" disabled={busy || resuming} onPress={() => { void cancel(); }} />
+      {failed ? <AuthButton ref={retry} label="Try signing out again" disabled={busy || resuming} onPress={() => { void cancel(); }} />
         : <AuthTextButton label={busy ? 'Signing out…' : 'Cancel and sign out'}
           disabled={busy} onPress={() => { void cancel(); }} />}
       {failed ? <AuthTextButton label={resuming ? 'Checking sign-in…' : 'Continue sign-in'} disabled={busy || resuming}

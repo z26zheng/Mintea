@@ -201,7 +201,7 @@ test('a slow first security check offers a scoped exit without navigating away o
   }
 });
 
-test('a failed verification exit stays visible on return with retry and an explicit choice to continue', (t) => {
+test('a failed verification exit stays visible on return with retry and an explicit choice to continue', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const initial of [true, false]) {
     const view = screen('web', initial);
@@ -210,7 +210,7 @@ test('a failed verification exit stays visible on return with retry and an expli
     let resumes = 0;
     let exits = 0;
     view.auth.signOut = () => { exits++; return new Promise(() => {}); };
-    view.auth.resumeVerification = () => { resumes++; };
+    view.auth.resumeVerification = async () => { resumes++; throw new Error('Login replaced'); };
     const button = (label) => view.render().find(({ props }) => props.label === label)?.props;
     assert.equal(button('Signing out…').disabled, true);
     assert.equal(button('Continue sign-in'), undefined);
@@ -228,6 +228,10 @@ test('a failed verification exit stays visible on return with retry and an expli
     }
     button('Continue sign-in').onPress();
     assert.equal(resumes, 1);
+    assert.equal(button('Try signing out again').disabled, true);
+    await tick();
+    assert.ok(view.render().some(({ props }) => props.children === 'Couldn’t verify this sign-in. Allow site data and try again.'));
+    assert.equal(button('Try signing out again').disabled, false);
     const resume = button('Continue sign-in');
     button('Try signing out again').onPress();
     resume.onPress();

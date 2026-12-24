@@ -1,5 +1,5 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
-import { useCallback, useRef, type ReactNode } from 'react';
+import { useCallback, useRef, type ReactNode, type Ref, type RefObject } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, useFocusEffect } from 'expo-router';
 import {
@@ -24,7 +24,7 @@ export function dismissNativeAuthKeyboard() {
   if (Platform.OS !== 'web') Keyboard.dismiss();
 }
 
-export function AuthFrame({ title, headingNotice, description, glyph, nativeHome, compact = false, layoutHeight, children }: {
+export function AuthFrame({ title, headingNotice, description, glyph, nativeHome, compact = false, layoutHeight, webFocus, children }: {
   title: string;
   headingNotice?: string | null;
   description?: string | undefined;
@@ -32,6 +32,7 @@ export function AuthFrame({ title, headingNotice, description, glyph, nativeHome
   nativeHome?: NativeAuthHome | undefined;
   compact?: boolean;
   layoutHeight?: number;
+  webFocus?: RefObject<View | null> | undefined;
   children?: ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
@@ -45,11 +46,11 @@ export function AuthFrame({ title, headingNotice, description, glyph, nativeHome
       if (Platform.OS === 'web') {
         const active = document.activeElement;
         if (form.current instanceof HTMLElement && active?.matches('input, textarea') && form.current.contains(active)) return;
-        heading.current.focus();
+        (webFocus?.current ?? heading.current).focus();
       } else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [title]));
+  }, [title, webFocus]));
   const isDesktop = Platform.OS === 'web' && width >= 940 && frameHeight >= 570;
   const isShort = frameHeight < 720;
   const isNative = Platform.OS !== 'web';
@@ -201,7 +202,8 @@ function BrandPanel() {
   );
 }
 
-export function AuthButton({ label, onPress, icon, secondary = false, loading = false, disabled = false }: {
+export function AuthButton({ label, onPress, icon, secondary = false, loading = false, disabled = false, ref }: {
+  ref?: Ref<View> | undefined;
   label: string;
   onPress: () => void;
   icon?: Icon;
@@ -212,6 +214,7 @@ export function AuthButton({ label, onPress, icon, secondary = false, loading = 
   const { colors } = useTheme();
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ busy: loading, disabled: disabled || loading }}

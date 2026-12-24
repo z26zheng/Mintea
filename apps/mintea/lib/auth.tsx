@@ -1499,7 +1499,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const cancelCheck: VerificationExit | null = initial.session && mfaStatus === 'checking' && !retainingSession
       ? { scope: dataScope, phase: 'pending' } : null;
     let warningAttempt: typeof pendingExitWarning.current = null;
-    if (initial.session && (nativeExitWarning || keepInvite || cancelCheck || retainingSession || mfaStatus === 'ready')) {
+    if (initial.session) {
       const prior = pendingExitWarning.current;
       const hadWarning = rememberExitWarning(initial.session);
       // An earlier in-flight exit may have written the marker. Only a warning
@@ -1519,9 +1519,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (warningAttempt && pendingExitWarning.current === warningAttempt) {
         pendingExitWarning.current = null;
         if (abandoned && !warningAttempt.hadWarning && isCurrent()) rememberExitWarning(null);
-        if (nativeExitWarning && !cancelCheck && !abandoned && isCurrent()) {
-          // SecureStore may still hold the old login. Keep the household
-          // private until the reader retries or starts a fresh access check.
+        if (!cancelCheck && !abandoned && isCurrent()) {
+          // Even after showing an inline error, browser Back could reveal a
+          // balance from the login we failed to remove. Gate every route until
+          // the reader retries or explicitly starts a fresh access check.
           setAssurance(null);
           setVerificationExit({ scope: dataScope, phase: 'failed' });
         }
@@ -1717,6 +1718,15 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     verificationExit: pausedExit?.phase ?? null,
     resumeVerification: async () => {
       if (pausedExit?.phase !== 'failed' || boundary.snapshot().scope !== dataScope) return;
+      if ('readSessionSnapshot' in sessionStorage) {
+        const saved = sessionStorage.readSessionSnapshot(authSessionKey, RECOVERY_KEY);
+        if (!session || !saved || !matchesStoredSession(saved.session, session) ||
+            (saved.recoveryUnavailable && !storedPasswordRecovery(saved.session)) ||
+            (pendingRecovery(saved.session, saved.recovery, session) && !boundary.snapshot().recovering) ||
+            pendingExitWarning.current?.scope === dataScope) {
+          throw new AuthActionError('Check your sign-in again.');
+        }
+      }
       if ('reopenIfCurrent' in sessionStorage) {
         const resumed = await sessionStorage.reopenIfCurrent(authSessionKey, (raw) =>
           !!session && matchesStoredSession(raw, session) && boundary.snapshot().scope === dataScope &&
