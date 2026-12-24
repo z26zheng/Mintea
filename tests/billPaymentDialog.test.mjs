@@ -340,6 +340,25 @@ test('same-day debits carry their distinguishing note into confirmation or go to
   assert.deepEqual(ui.calls.saves, []);
 });
 
+test('a partial history explains why new matches are paused while a confirmed payment remains removable', () => {
+  const ui = dialog();
+  ui.choose();
+  const selected = ui.render();
+  ui.props.partialHistory = true;
+  const limited = ui.render();
+  assert.equal(limited.focusKey, 'partial');
+  assert.equal(ui.calls.query.enabled, false);
+  assert.match(limited.text, /part of your payment history.*Activity/);
+  assert.doesNotMatch(limited.text, /changed|Forest|Checking|Broadband/);
+  assert.ok(limited.find('Close review'));
+  selected.press('Confirm match');
+  assert.equal(ui.calls.saves.length, 0);
+
+  const remove = dialog({ remove: true });
+  remove.props.partialHistory = true;
+  assert.ok(remove.render().find('Remove match'));
+});
+
 test('an unavailable history hides old private details and keeps a close action during the refresh', () => {
   const ui = dialog();
   ui.choose();

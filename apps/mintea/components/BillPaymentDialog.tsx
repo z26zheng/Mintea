@@ -30,6 +30,7 @@ type Props = {
   today: string;
   visible: boolean;
   refreshing: boolean;
+  partialHistory: boolean;
   unavailable: boolean;
   onRetry: () => void;
   onInspect: (paymentId: string) => void;
@@ -61,7 +62,7 @@ function description(payment: Payment) {
   return payment.payment_description.trim() || 'Posted payment';
 }
 
-export function BillPaymentDialog({ scope, event, latest, today, visible, refreshing, unavailable: historyError,
+export function BillPaymentDialog({ scope, event, latest, today, visible, refreshing, partialHistory, unavailable: historyError,
   onRetry, onInspect, onClose, onDone }: Props) {
   const { client, session, mfaStatus, isCurrentSession } = useAuth();
   const queryClient = useQueryClient();
@@ -77,13 +78,14 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
   const plan = event.bill.plan!;
   const original = event.reviewedPaymentMatch;
   const remove = Boolean(original);
+  const incomplete = partialHistory && !remove;
   const payment: Payment | undefined = original ?? selected;
   const saving = state === 'saving';
   const checking = state === 'checking';
   const key = billPlansQuery(client, scope).queryKey;
   const authorized = visible && mfaStatus === 'ready' && session?.user.id === scope.userId &&
     plan.user_id === scope.userId && plan.household_id === scope.householdId;
-  const current = authorized && !historyError && latest?.bill.plan?.id === plan.id && latest.nominalDate === event.nominalDate &&
+  const current = authorized && !historyError && !incomplete && latest?.bill.plan?.id === plan.id && latest.nominalDate === event.nominalDate &&
     latest.bill.plan.updated_at === plan.updated_at && latest.date === event.date &&
     latest.amountCents === event.amountCents && latest.bill.currency === event.bill.currency &&
     latest.bill.accountId === event.bill.accountId && latest.override?.updated_at === event.override?.updated_at &&
@@ -206,7 +208,8 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
 
   const title = state ? 'Payment status' : remove ? 'Remove match?' : payment ? 'Confirm payment match' : 'Match posted payment';
   const step = state ?? (historyError ? 'history-error' : refreshing || (current && !unavailable && reading) ? 'reading'
-    : !current || (!unavailable && stale) ? 'stale' : unavailable ? 'candidates-error' : payment ? 'confirm' : 'choices');
+    : incomplete ? 'partial' : !current || (!unavailable && stale) ? 'stale'
+      : unavailable ? 'candidates-error' : payment ? 'confirm' : 'choices');
   const canReturnToChoice = step === 'choices' && choices.some((row) => row.payment_id === returnChoiceId && !row.indistinguishable);
   const confirmation = step === 'confirm';
   const canCheck = state === 'changed' || state === 'unknown';
@@ -239,6 +242,10 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
         <ErrorNotice message="Couldn’t verify this bill or your payment history." onRetry={onRetry} />
       ) : step === 'reading' ? (
         <Loading label="Checking posted payments…" />
+      ) : step === 'partial' ? (
+        <Text accessibilityLiveRegion="polite" aria-live="polite" className={BODY}>
+          Only part of your payment history is available. Check the charge in Activity. You can match a new payment when the full history is available.
+        </Text>
       ) : step === 'stale' ? (
         <Text accessibilityLiveRegion="polite" aria-live="polite" className={BODY}>{CHANGED}</Text>
       ) : step === 'candidates-error' ? (

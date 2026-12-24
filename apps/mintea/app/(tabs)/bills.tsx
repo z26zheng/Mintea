@@ -1737,6 +1737,7 @@ export default function Bills() {
               {dialog.kind === 'payment-match' && recurring.verifiedScope && data ? (
                 <BillPaymentDialog event={dialog.event} latest={currentMatchDate(dialog.event)} scope={recurring.verifiedScope}
                   today={data.today} visible={active && focused && !dialogAccountUnavailable}
+                  partialHistory={recurring.historyStatus === 'partial'}
                   refreshing={recurring.isRefreshing || recurring.historyStatus === 'checking'}
                   unavailable={recurring.isError || recurring.historyStatus === 'unavailable'}
                   onRetry={() => void recurring.refetch()} onClose={closeDialog}
