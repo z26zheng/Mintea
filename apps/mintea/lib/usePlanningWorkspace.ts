@@ -3,15 +3,17 @@ import { useCallback, useSyncExternalStore } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import {
+  acknowledgeSavingsContribution,
   deleteSyncedSavingsGoal,
   fetchProfile,
   fetchSyncedSavingsGoals,
   isPlanningAmount,
   isSavingsSyncUnavailable,
   isValidIsoDate,
+  listUnreadSavingsContributions,
   queryKeys,
   readCashFlowScenarios,
-  recordSyncedSavingsContribution,
+  recordReviewedSavingsContribution,
   saveSyncedSavingsGoal,
   syncedSavingsGoalsKey,
   type EditableSavingsGoal,
@@ -20,6 +22,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from './auth';
+import { withQueryDeadline, withRequestDeadline } from './requestDeadline';
 import { useHouseholdCalendar, useRequireHouseholdCalendar } from './householdCalendar';
 import { readDevicePlanningValue, removeDevicePlanningValue, writeDevicePlanningValue, type PlanStorage } from './planningStorage';
 
@@ -33,7 +36,8 @@ type PlanningWorkspace = {
 
 type SavingsChange =
   | { kind: 'save'; goal: EditableSavingsGoal }
-  | { kind: 'contribution'; id: string; cents: number; requestId: string }
+  | { kind: 'contribution'; id: string; revision: number; cents: number; requestId: string }
+  | { kind: 'acknowledge-contribution'; id: string; contributionId: string }
   | { kind: 'remove'; id: string; revision: number };
 
 const EMPTY_WORKSPACE: PlanningWorkspace = { goals: [], scenarios: [], remember: false };
@@ -150,7 +154,7 @@ export async function preparePlanningForFamilyJoin(
  * Device-only plans belong to the user. Synced goals remain household scoped.
  * The browser uses memory only and native writes require an explicit opt-in.
  */
-export function usePlanningWorkspace() {
+export function usePlanningWorkspace({ reviewContributions = false } = {}) {
   const { client, session } = useAuth();
 
   const calendar = useHouseholdCalendar();
@@ -213,10 +217,23 @@ export function usePlanningWorkspace() {
   const syncScope = userId && householdId && (calendar || (profile.isSuccess && !profile.isPaused)) ? `${userId}:${householdId}` : null;
   const synced = useQuery({
     queryKey: syncedKey,
-    queryFn: ({ signal }) => fetchSyncedSavingsGoals(client, householdId!, signal),
+    queryFn: ({ signal }) => withQueryDeadline(signal,
+      (timeout) => fetchSyncedSavingsGoals(client, householdId!, timeout), 'Couldn’t refresh your savings goals. Try again.'),
     enabled: calendarReady && !!syncScope,
     retry: (attempt, error) => attempt < 1 && !isSavingsSyncUnavailable(error),
     refetchOnWindowFocus: true,
+  });
+  const receiptsKey = ['unread-savings-contributions', userId, householdId] as const;
+  const receipts = useQuery({
+    queryKey: receiptsKey,
+    queryFn: ({ signal }) => {
+      requireCalendar();
+      return withQueryDeadline(signal, (timeout) => listUnreadSavingsContributions(client, householdId!, timeout),
+        'Couldn’t check contribution status. Try again.');
+    },
+    enabled: reviewContributions && calendarReady && !!syncScope && synced.isSuccess,
+    retry: false,
+    refetchOnWindowFocus: 'always',
   });
   const syncChange = useMutation({
     networkMode: 'always',
@@ -227,13 +244,29 @@ export function usePlanningWorkspace() {
       if (!onlineManager.isOnline()) throw new Error('Connect to update your synced savings goals.');
       if (change.kind === 'save') return saveSyncedSavingsGoal(client, change.goal);
       if (change.kind === 'contribution') {
-        return recordSyncedSavingsContribution(client, change.id, change.cents, change.requestId);
+        if (!receipts.isSuccess || receipts.isPaused) throw new Error('Check contribution status before saving.');
+        return withRequestDeadline((signal) => recordReviewedSavingsContribution(client,
+          { householdId: householdId!, id: change.id, revision: change.revision }, change.cents, change.requestId, signal),
+        'Check your contribution before trying again.');
+      }
+      if (change.kind === 'acknowledge-contribution') {
+        const acknowledged = await withRequestDeadline((signal) =>
+          acknowledgeSavingsContribution(client, householdId!, change.id, change.contributionId, signal),
+        'Check whether this receipt was reviewed.');
+        if (!acknowledged) throw new Error('This contribution receipt changed. Check its status and try again.');
+        return null;
       }
       await deleteSyncedSavingsGoal(client, change.id, change.revision);
       return null;
     },
-    onMutate: () => queryClient.cancelQueries({ queryKey: syncedKey }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: syncedKey }),
+    onMutate: () => Promise.all([
+      queryClient.cancelQueries({ queryKey: syncedKey }),
+      queryClient.cancelQueries({ queryKey: receiptsKey }),
+    ]),
+    onSettled: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: syncedKey }),
+      queryClient.invalidateQueries({ queryKey: receiptsKey }),
+    ]),
   });
   const localGoals = workspace.data?.goals ?? [];
   const syncedGoals = synced.data ?? [];
@@ -254,6 +287,10 @@ export function usePlanningWorkspace() {
       paused: profile.isPaused || synced.isPaused,
       loadError: (calendar ? null : profile.error) ?? synced.error,
       reload: synced.refetch,
+      receipts: receipts.data,
+      receiptsReady: receipts.isSuccess && !receipts.isPaused && !receipts.isFetching,
+      receiptsError: receipts.error,
+      reloadReceipts: receipts.refetch,
       mutate: syncChange.mutateAsync,
       saving: syncChange.isPending,
     },

@@ -15,6 +15,7 @@ import {
   savingsGoalForProjection,
   savingsGoalTrajectory,
   type EditableSavingsGoal,
+  type SavingsContributionRow,
   type SavingsEstimateChange,
 } from '@mintea/core';
 
@@ -50,7 +51,15 @@ type Draft = {
 };
 
 type EditorErrors = Partial<Record<'name' | 'target' | 'saved' | 'monthly' | 'targetDate', string>>;
-type PendingContribution = { request: string; cents: number };
+type ContributionDraft = { request: string; revision?: number };
+type PendingContribution = { request: string; revision: number; cents: number };
+type SavingsContributionReview = {
+  state: 'checking' | 'ready' | 'unavailable' | 'error';
+  receipts?: readonly SavingsContributionRow[];
+  onCheck: (id: string) => Promise<SavingsContributionRow | undefined>;
+  onAcknowledge: (id: string, contributionId: string) => Promise<unknown>;
+};
+const UNCONFIRMED_CONTRIBUTION = 'Couldn’t confirm whether this contribution was recorded.';
 const GOAL_DETAIL = 'min-w-0 max-w-full shrink text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 
 function requestId(prefix: 'goal' | 'contribution'): string {
@@ -62,7 +71,7 @@ function newDraft(): Draft {
 }
 
 function GoalCard({
-  goal, today, active, visible, disabled, spacious, contributionScope, fundingAccess, onEdit, onSaveEstimate, onContribution, onManageFunding,
+  goal, today, active, visible, disabled, spacious, contributionScope, contributionReview, fundingAccess, onEdit, onSaveEstimate, onContribution, onManageFunding,
 }: {
   goal: EditableSavingsGoal;
   today: string;
@@ -71,10 +80,11 @@ function GoalCard({
   disabled: boolean;
   spacious: boolean;
   contributionScope?: string;
+  contributionReview?: SavingsContributionReview;
   fundingAccess: Pick<ReturnType<typeof usePlanAccounts>, 'accounts' | 'userId' | 'checking' | 'paused' | 'error' | 'retry'>;
   onEdit: (trigger: RefObject<View | null>) => void;
   onSaveEstimate: (goal: EditableSavingsGoal, change: SavingsEstimateChange) => Promise<unknown>;
-  onContribution: (cents: number, request: string) => Promise<void>;
+  onContribution: (cents: number, request: string, revision?: number) => Promise<void>;
   onManageFunding?: () => void;
 }) {
   const openModal = useRouteModal();
@@ -85,10 +95,17 @@ function GoalCard({
   // route remounts. This query is local memory and never fetches or persists.
   const pendingQuery = useQuery<PendingContribution | null>({ queryKey: pendingKey, queryFn: skipToken, gcTime: Infinity });
   const pendingContribution = contributionScope ? pendingQuery.data : undefined;
-  const [contributionRequest, setContributionRequest] = useState<string | null>(null);
+  const receipt = contributionReview?.receipts?.find(({ goal_id }) => goal_id === goal.id);
+  const receiptReady = contributionReview?.state === 'ready';
+  const verifiedReceipt = receiptReady ? receipt : undefined;
+  const [contributionDraft, setContributionDraft] = useState<ContributionDraft | null>(null);
   const [amount, setAmount] = useState('');
   const [error, setError] = useState<string | undefined>();
   const [contributionNotice, setContributionNotice] = useState<string>();
+  const [receiptError, setReceiptError] = useState<string>();
+  const [unconfirmedAcknowledgment, setUnconfirmedAcknowledgment] = useState<string>();
+  const [checkingReceipt, setCheckingReceipt] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const contributing = useRef(false);
   const [showTrajectory, setShowTrajectory] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
@@ -123,7 +140,10 @@ function GoalCard({
         ? 'Open the account to check its balance.' : 'Ask the account owner to confirm the balance.' };
     }
   }
-  const editingContribution = Boolean(contributionRequest && (!funding || pendingContribution));
+  const editingContribution = Boolean(!receipt && contributionDraft && (!funding || pendingContribution));
+  const receiptProblem = receiptError ?? (receipt && unconfirmedAcknowledgment === receipt.id
+    ? 'Couldn’t confirm that this receipt was reviewed. Check its status or try Done again.'
+    : contributionReview?.state === 'error' ? 'Couldn’t check contribution status.' : undefined);
   const projected = savingsGoalForProjection(goal, funding);
   const estimate = projected ? estimateSavingsGoal(projected, today) : null;
   const goalReached = estimate?.remainingCents === 0;
@@ -157,9 +177,20 @@ function GoalCard({
     if (!active) setDeadlineOpen(false);
   }, [active]);
 
+  useEffect(() => {
+    if (!verifiedReceipt || !contributionScope) return;
+    queryClient.setQueryData<PendingContribution | null>(['pending-private-contribution', contributionScope, goal.id], (current) =>
+      current?.cents === verifiedReceipt.amount_cents ? null : current);
+    setContributionDraft(null);
+    setAmount('');
+    setError(undefined);
+    setContributionNotice(undefined);
+    setReceiptError(undefined);
+  }, [contributionScope, goal.id, queryClient, verifiedReceipt]);
+
   function closeContribution() {
     actionFocus.request('record');
-    setContributionRequest(null);
+    setContributionDraft(null);
   }
 
   function closeDeadline() {
@@ -169,9 +200,10 @@ function GoalCard({
 
   async function addContribution() {
     const pending = contributionScope ? queryClient.getQueryData<PendingContribution | null>(pendingKey) : undefined;
-    const request = contributionRequest;
-    if (!request || !active || !visible || disabled || (funding && !pending) || contributing.current ||
-        (pending && pending.request !== request)) return;
+    const request = contributionDraft?.request;
+    const revision = pending?.revision ?? contributionDraft?.revision;
+    if (!request || !active || !visible || disabled || receipt || checkingReceipt || (funding && !pending) || contributing.current ||
+        (contributionScope && (!receiptReady || revision === undefined)) || (pending && pending.request !== request)) return;
     const cents = pending?.cents ?? readPlanMoney(amount);
     if (cents === null || cents <= 0) {
       setError('Enter a contribution greater than $0.');
@@ -183,26 +215,61 @@ function GoalCard({
     }
     contributing.current = true;
     setError(undefined);
-    if (contributionScope && !pending) queryClient.setQueryData(pendingKey, { request, cents });
+    if (contributionScope && revision !== undefined && !pending) queryClient.setQueryData(pendingKey, { request, revision, cents });
     const dismissPending = () => {
       if (contributionScope) queryClient.setQueryData<PendingContribution | null>(pendingKey, (current) =>
         current?.request === request ? null : current);
     };
     try {
-      await onContribution(cents, request);
+      await onContribution(cents, request, revision);
       dismissPending();
       setAmount('');
       setError(undefined);
-      setContributionNotice(`${formatMoney(cents)} contribution recorded.`);
+      if (!contributionScope) setContributionNotice(`${formatMoney(cents)} contribution recorded.`);
       closeContribution();
     } catch (cause) {
-      // The write checks the request key before its business validations. A
-      // validation error can therefore release even a previously uncertain request.
-      const definite = !contributionScope || (cause instanceof Error && 'code' in cause &&
-        (cause.code === '22023' || (!pending && cause.code === '42501')));
+      const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
+      const definite = !contributionScope || ['22023', '23505', '40001', '55000'].some((value) => code === value);
       if (definite) dismissPending();
+      if (contributionScope && (code === '40001' || code === '55000')) {
+        closeContribution();
+        setReceiptError(code === '40001' ? 'This goal changed. Review its latest balance before trying again.'
+          : 'Review the recorded contribution before adding another.');
+        return;
+      }
+      if (contributionScope && definite) setContributionDraft({ request: requestId('contribution'), revision });
       setError(definite && cause instanceof Error ? cause.message
-        : 'Couldn’t confirm whether this contribution was recorded. Retry this same request.');
+        : UNCONFIRMED_CONTRIBUTION);
+    } finally {
+      contributing.current = false;
+    }
+  }
+
+  async function checkContribution() {
+    if (!contributionReview || !active || !visible || disabled || checkingReceipt) return;
+    setCheckingReceipt(true);
+    setReceiptError(undefined);
+    setError(undefined);
+    try {
+      const current = await contributionReview.onCheck(goal.id);
+      if (!current && pendingContribution) setError('No unread receipt found. You can retry the same request.');
+    } catch {
+      setReceiptError('Couldn’t check contribution status. Try again.');
+    } finally {
+      setCheckingReceipt(false);
+    }
+  }
+
+  async function acknowledgeContribution() {
+    if (!receipt || !contributionReview || !active || !visible || disabled || contributing.current) return;
+    contributing.current = true;
+    setReceiptError(undefined);
+    setUnconfirmedAcknowledgment(undefined);
+    try {
+      await contributionReview.onAcknowledge(goal.id, receipt.id);
+      actionFocus.request('record');
+    } catch {
+      setUnconfirmedAcknowledgment(receipt.id);
     } finally {
       contributing.current = false;
     }
@@ -217,26 +284,30 @@ function GoalCard({
           accessibilityLabel={`Amount added to ${goal.name} savings`}
           value={pendingContribution ? formatBudgetAmount(pendingContribution.cents) : amount}
           onChange={(value) => { setAmount(value); setError(undefined); }}
-          editable={!disabled && !pendingContribution}
+          editable={!disabled && !pendingContribution && (!contributionScope || receiptReady)}
           returnKeyType="done" onSubmitEditing={() => { void addContribution(); }}
         />
         {error ? <ErrorNotice message={error} /> : null}
         <View className="flex-row flex-wrap gap-2">
           <Button label={pendingContribution ? 'Retry same contribution' : 'Save contribution'}
-            onPress={() => { void addContribution(); }} loading={disabled} />
+            onPress={() => { void addContribution(); }} loading={disabled}
+            disabled={checkingReceipt || Boolean(contributionScope && !receiptReady)} />
+          {pendingContribution ? <Button label="Check contribution status" variant="secondary" loading={checkingReceipt}
+            disabled={disabled} onPress={() => { void checkContribution(); }} /> : null}
           <Button label={pendingContribution ? 'Close' : 'Cancel'} variant="ghost" disabled={disabled} onPress={closeContribution} />
         </View>
       </View>
     ) : (
       <View className="flex-row flex-wrap gap-x-1 gap-y-0.5">
-        {!funding || pendingContribution ? (
+        {!receipt && (!funding || pendingContribution) && (!contributionScope || receiptReady || pendingContribution) ? (
           <SavingsGoalAction ref={actionFocus.target('record')} goalName={goal.name}
             label={pendingContribution ? 'Review pending contribution' : separateFromPlan ? 'Record separately' : 'Add contribution'}
-            prominent={Boolean(pendingContribution) || !separateFromPlan} disabled={disabled} onPress={() => {
+            prominent={Boolean(pendingContribution) || !separateFromPlan} disabled={disabled || !active || !visible} onPress={() => {
             setContributionNotice(undefined);
+            setReceiptError(undefined);
             setAmount(pendingContribution ? formatBudgetAmount(pendingContribution.cents) : '');
-            setError(pendingContribution ? 'Couldn’t confirm whether this contribution was recorded. Retry this same request.' : undefined);
-            setContributionRequest(pendingContribution?.request ?? requestId('contribution'));
+            setError(pendingContribution ? UNCONFIRMED_CONTRIBUTION : undefined);
+            setContributionDraft(pendingContribution ?? { request: requestId('contribution'), revision: goal.revision });
           }} />
         ) : null}
         {funding && !accountUnavailable && onManageFunding ? <SavingsGoalAction goalName={goal.name} label="Manage account link"
@@ -343,6 +414,23 @@ function GoalCard({
       </View>
       {spacious ? projection : null}
       <View className="min-w-0 gap-2">
+        {receipt ? (
+          <View className="min-w-0 flex-row flex-wrap items-center justify-between gap-x-3 rounded-xl bg-mint-50 px-3 py-2 dark:bg-mint-950/60">
+            <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm font-semibold text-mint-900 dark:text-mint-100">
+              {`Recorded ${formatMoney(receipt.amount_cents)}`}
+            </Text>
+            <View className="flex-row flex-wrap items-center gap-1">
+              <SavingsGoalAction goalName={goal.name} label={historyOpen ? 'Hide contribution history' : 'View contribution history'}
+                expanded={historyOpen} onPress={() => setHistoryOpen(!historyOpen)} />
+              <SavingsGoalAction goalName={goal.name} label="Done" prominent disabled={disabled || checkingReceipt}
+                onPress={() => { void acknowledgeContribution(); }} />
+            </View>
+          </View>
+        ) : null}
+        {contributionReview?.state === 'unavailable' && !funding ? (
+          <Text className={GOAL_DETAIL}>Recording contributions is unavailable right now.</Text>
+        ) : null}
+        {receiptProblem ? <ErrorNotice message={receiptProblem} onRetry={() => { void checkContribution(); }} /> : null}
         {goal.revision != null ? <SavingsContributionPlan goal={goal} revision={goal.revision} today={today}
           active={active} visible={visible} disabled={disabled} renderActions={renderActions} /> : renderActions(false)}
         {contributionNotice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-800 dark:text-mint-200">
@@ -353,7 +441,7 @@ function GoalCard({
         active={active} visible={visible} disabled={disabled} onLink={onManageFunding} /> : null}
       <View className="min-w-0 flex-row flex-wrap items-start gap-x-4 border-t border-ink-200 dark:border-ink-800">
         {goal.revision != null ? <ContributionHistory id={goal.id} name={goal.name} revision={goal.revision}
-          linked={Boolean(funding)} active={active} visible={visible} /> : null}
+          linked={Boolean(funding)} active={active} visible={visible} expanded={historyOpen} onToggle={setHistoryOpen} /> : null}
         {goal.revision != null && funding ? <SavingsTransferEvidence id={goal.id} name={goal.name} revision={goal.revision}
           canFindTransfers={!!funding.accountId} active={active} visible={visible} /> : null}
         <View className={showOptions ? 'w-full min-w-0' : 'max-w-full'}>
@@ -384,7 +472,7 @@ function GoalCard({
 }
 
 export function SavingsGoals({
-  goals, today, active, visible = true, saving, maxGoals, synced = false, contributionScope, storageLabel, onSave, onSaveEstimate, onContribution, onRemove, onManageFunding,
+  goals, today, active, visible = true, saving, maxGoals, synced = false, contributionScope, contributionReview, storageLabel, onSave, onSaveEstimate, onContribution, onRemove, onManageFunding,
 }: {
   goals: EditableSavingsGoal[];
   today: string;
@@ -394,10 +482,11 @@ export function SavingsGoals({
   maxGoals?: number;
   synced?: boolean;
   contributionScope?: string;
+  contributionReview?: SavingsContributionReview;
   storageLabel?: string;
   onSave: (goal: EditableSavingsGoal) => Promise<unknown>;
   onSaveEstimate: (goal: EditableSavingsGoal, change: SavingsEstimateChange) => Promise<unknown>;
-  onContribution: (id: string, cents: number, requestId: string) => Promise<unknown>;
+  onContribution: (id: string, cents: number, requestId: string, revision?: number) => Promise<unknown>;
   onRemove: (id: string, revision?: number) => Promise<unknown>;
   onManageFunding?: (goal: EditableSavingsGoal) => void;
 }) {
@@ -570,10 +659,11 @@ export function SavingsGoals({
               disabled={saving}
               spacious={spacious}
               contributionScope={synced ? contributionScope : undefined}
+              contributionReview={synced ? contributionReview : undefined}
               fundingAccess={fundingAccess}
               onEdit={(trigger) => begin(goal, trigger)}
               onSaveEstimate={onSaveEstimate}
-              onContribution={async (cents, request) => { await onContribution(goal.id, cents, request); }}
+              onContribution={async (cents, request, revision) => { await onContribution(goal.id, cents, request, revision); }}
               onManageFunding={onManageFunding ? () => onManageFunding(goal) : undefined}
             />
           </View>

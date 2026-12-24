@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
+import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
+
+test('changing readers cancels a query even if its transport ignores abort', async () => {
+  const reader = new AbortController();
+  let received;
+  const read = () => withQueryDeadline(reader.signal, (signal) => {
+    assert.equal(received, undefined, 'no new request may start after cancellation');
+    received = signal;
+    return new Promise(() => {});
+  }, 'Could not check.');
+  const pending = read();
+  assert.equal(received.aborted, false);
+  reader.abort();
+  await assert.rejects(pending, /Could not check/);
+  assert.equal(received.aborted, true);
+  await assert.rejects(read(), /Could not check/);
+});
 
 test('a stalled transport cannot keep the screen busy or return a late response', async () => {
   let resolve, signal;

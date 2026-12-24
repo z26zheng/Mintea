@@ -9,7 +9,10 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(local && specifier.startsWith('.') ? specifier + '.ts' : specifier, context);
 } });
 const { recordedSavingsForBudget, savingsBudgetAllocation, savingsBudgetMonthOffset, savingsBudgetTotals } = await import(source);
-const { fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals } = await import(savingsDb);
+const {
+  acknowledgeSavingsContribution, fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals,
+  listUnreadSavingsContributions, recordReviewedSavingsContribution,
+} = await import(savingsDb);
 hooks.deregister();
 
 const goal = { targetCents: 100_000, savedCents: 40_000, monthlyCents: 10_000 };
@@ -20,6 +23,70 @@ const timezone = 'America/Los_Angeles';
 function receipt(id, created_at, amount_cents = 2_000, goal_id = 'goal') {
   return { id, created_at, amount_cents, goal_id };
 }
+
+test('reviewed Savings uses the exact household, goal, revision, request and receipt IDs', async () => {
+  const signal = new AbortController().signal;
+  const entry = receipt('entry', '2028-02-01T12:00:00.000Z', 1250);
+  const request = 'contribution-original-request';
+  const calls = [];
+  const client = { rpc(name, input) {
+    calls.push([name, input]);
+    if (name === 'record_reviewed_savings_contribution') return {
+      abortSignal(actual) { assert.equal(actual, signal); return this; },
+      single: async () => ({
+      data: { id: 'goal', household_id: 'home', name: 'Private savings', target_cents: 10_000, saved_cents: 1250,
+        monthly_cents: 0, target_date: null, revision: 3 }, error: null,
+    }) };
+    if (name === 'list_unread_savings_contributions') return {
+      order(key) { assert.equal(key, 'goal_id'); return this; },
+      range(start) { assert.equal(start, 0); return this; },
+      abortSignal(requestSignal) { assert.equal(requestSignal, signal); return { data: [entry], error: null }; },
+    };
+    assert.equal(name, 'acknowledge_savings_contribution');
+    return { abortSignal(actual) { assert.equal(actual, signal); return { data: false, error: null }; } };
+  } };
+  const result = await recordReviewedSavingsContribution(client, { householdId: 'home', id: 'goal', revision: 2 }, 1250, request, signal);
+  assert.equal(result.savedCents, 1250);
+  assert.equal(result.revision, 3);
+  assert.deepEqual(await listUnreadSavingsContributions(client, 'home', signal), [entry]);
+  assert.equal(await acknowledgeSavingsContribution(client, 'home', 'goal', 'entry', signal), false);
+  assert.deepEqual(calls, [
+    ['record_reviewed_savings_contribution', {
+      p_household_id: 'home', p_goal_id: 'goal', p_revision: 2, p_amount_cents: 1250, p_request_id: request,
+    }],
+    ['list_unread_savings_contributions', { p_household_id: 'home' }],
+    ['acknowledge_savings_contribution', { p_household_id: 'home', p_goal_id: 'goal', p_contribution_id: 'entry' }],
+  ]);
+});
+
+test('Savings refuses inconsistent receipts and malformed write responses', async () => {
+  const first = receipt('one', '2028-02-01T12:00:00Z');
+  for (const entries of [
+    [first, { ...first, goal_id: 'two' }], [first, { ...first, id: 'two' }], [null],
+    ...[{ id: '' }, { goal_id: null }, { amount_cents: -1 }, { amount_cents: 4.5 }, { created_at: 'missing' }]
+      .map((change) => [{ ...first, ...change }]),
+  ]) {
+    const client = { rpc: () => ({
+      order() { return this; }, range() { return this; },
+      abortSignal: () => ({ data: entries, error: null }),
+    }) };
+    await assert.rejects(listUnreadSavingsContributions(client, 'home', new AbortController().signal), /receipt/i);
+  }
+  const mismatched = { id: 'goal', household_id: 'other', saved_cents: 1250, revision: 2 };
+  const client = { rpc: () => ({ data: 'false', error: null, single: () => ({ data: mismatched, error: null }) }) };
+  await assert.rejects(recordReviewedSavingsContribution(client, { householdId: 'home', id: 'goal', revision: 1 },
+    1250, 'original-request'), /verify the updated goal/);
+  assert.equal(await acknowledgeSavingsContribution(client, 'home', 'goal', 'one'), false);
+});
+
+test('the reviewed Savings writer never falls back when its RPC is missing', async () => {
+  const client = { rpc(name) {
+    assert.equal(name, 'record_reviewed_savings_contribution');
+    return { single: async () => ({ data: null, error: { code: 'PGRST202', message: 'Function unavailable' } }) };
+  } };
+  await assert.rejects(recordReviewedSavingsContribution(client, { householdId: 'home', id: 'goal', revision: 2 }, 1250, 'original-request'),
+    { code: 'PGRST202' });
+});
 
 test('only eligible dated goal entries on the household calendar through today count', () => {
   const entries = [

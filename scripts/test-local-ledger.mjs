@@ -64,6 +64,62 @@ function loseReply(rpc) {
   };
 }
 
+async function checkContributionReceipts({ client, readers, householdId, signal }) {
+  const { saveSyncedSavingsGoal, recordReviewedSavingsContribution, listUnreadSavingsContributions,
+    acknowledgeSavingsContribution, fetchSavingsContributions } = await import(new URL('db/savingsGoals.ts', core));
+  const freshReader = () => client(readers.owner);
+  const receipts = (reader = freshReader()) => listUnreadSavingsContributions(reader, householdId, signal);
+  const goal = await saveSyncedSavingsGoal(freshReader(), {
+    id: randomUUID(), name: 'Fictional weekend', targetCents: 70_000, savedCents: 1_000, monthlyCents: 0, targetDate: null,
+  });
+  const goalScope = ({ id, revision }) => ({ id, revision, householdId });
+  const first = goalScope(goal);
+  const request = randomUUID();
+  const lost = loseReply('record_reviewed_savings_contribution');
+  await assert.rejects(recordReviewedSavingsContribution(client(readers.owner, lost.adapt), first, 1_275, request));
+  assert.equal(lost.committed, true);
+  const [receipt] = await receipts();
+  assert.equal(receipt.goal_id, first.id);
+  assert.equal(receipt.amount_cents, 1_275);
+  assert.deepEqual(Object.keys(receipt).sort(), ['amount_cents', 'created_at', 'goal_id', 'id']);
+  assert.deepEqual(await receipts(client(readers.member)), []);
+  await assert.rejects(receipts(client(readers.outsider)), { code: '42501' });
+  await assert.rejects(receipts(client(null)));
+  await assert.rejects(acknowledgeSavingsContribution(client(readers.member), householdId, first.id, receipt.id), stale);
+  assert.deepEqual(await receipts(), [receipt]);
+
+  const saved = await recordReviewedSavingsContribution(freshReader(), first, 1_275, request);
+  assert.equal(saved.savedCents, 2_275);
+  assert.equal(saved.revision, first.revision + 1);
+  await assert.rejects(recordReviewedSavingsContribution(freshReader(), first, 1_276, request), { code: '23505' });
+  const next = goalScope(saved);
+  await assert.rejects(recordReviewedSavingsContribution(freshReader(), next, 10, randomUUID()), { code: '55000' });
+  const lostAck = loseReply('acknowledge_savings_contribution');
+  await assert.rejects(acknowledgeSavingsContribution(client(readers.owner, lostAck.adapt), householdId, first.id, receipt.id));
+  assert.equal(lostAck.committed, true);
+  assert.deepEqual(await receipts(), []);
+  await assert.rejects(recordReviewedSavingsContribution(freshReader(), first, 1_275, randomUUID()), stale);
+
+  // Two different devices submit from the same reviewed balance. Exactly
+  // one can change it, even before either receives an acknowledgement.
+  const amounts = [11, 13];
+  const attempts = await Promise.allSettled(amounts.map((cents) =>
+    recordReviewedSavingsContribution(freshReader(), next, cents, randomUUID())));
+  assert.equal(attempts.filter(({ status }) => status === 'fulfilled').length, 1);
+  const rejected = attempts.find((item) => item.status === 'rejected');
+  assert.equal(rejected.reason.code, stale.code);
+  const added = amounts[attempts.findIndex(({ status }) => status === 'fulfilled')];
+  assert.equal(await acknowledgeSavingsContribution(freshReader(), householdId, first.id, receipt.id), true);
+  const remaining = await receipts();
+  assert.equal(remaining.length, 1);
+  assert.notEqual(remaining[0].id, receipt.id);
+  assert.equal(remaining[0].amount_cents, added);
+  const history = await fetchSavingsContributions(freshReader(), householdId, first.id, signal);
+  assert.equal(history.length, 2);
+  assert.equal(history.reduce((sum, item) => sum + item.amount_cents, 0), 1_275 + added);
+  console.log('Passed private contribution recovery, acknowledgement loss, exact retries and competing device submissions.');
+}
+
 async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const source = (path) => import(new URL(`db/${path}.ts`, core));
   const { unwrap } = await source('client');
@@ -328,6 +384,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     assert.deepEqual(await read(entries), originalRows);
   }
   console.log('Passed owner category Check and Undo rejection after both directions of account sharing change.');
+  await checkContributionReceipts({ client, readers, householdId, signal });
 }
 
 if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {

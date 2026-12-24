@@ -243,6 +243,12 @@ cases. The original owner still has access, but neither Check nor Undo
 may accept an old receipt while the audience differs. The fixture supplies
 synthetic session claims and exercises the database and client queries.
 
+The same run drops replies after recording and acknowledging private savings
+contributions. It reopens the receipt with another client for the owner, checks
+that a Family member cannot see or acknowledge it, and races two new requests
+from the same goal revision. Only one should change the balance. A delayed
+acknowledgement for the first receipt must leave the next one unread.
+
 ### E2E testing
 
 There is no automated E2E harness yet (Playwright for web is the likely first

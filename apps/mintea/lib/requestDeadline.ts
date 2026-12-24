@@ -21,3 +21,21 @@ export async function withRequestDeadline<T>(
     signal.removeEventListener('abort', stop!);
   }
 }
+
+/** A query can be superseded by a write or a different reader. Cancel its
+ * transport immediately, and release the observer even if it ignores abort. */
+export async function withQueryDeadline<T>(
+  signal: AbortSignal,
+  read: (signal: AbortSignal) => Promise<T>,
+  message: string,
+): Promise<T> {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (signal.aborted) cancel();
+  else signal.addEventListener('abort', cancel, { once: true });
+  try {
+    return await withRequestDeadline(read, message, 15_000, controller);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}

@@ -25,14 +25,15 @@ const workspaceModules = {
     export const deleteItemAsync = (key) => device.storage.remove(key);`,
   'react-native': 'export const Platform = { get OS() { return device.platform; } };',
   '@mintea/core': `export { isPlanningAmount, readCashFlowScenarios } from ${JSON.stringify(planning)};
-    export const deleteSyncedSavingsGoal = null, fetchProfile = null, fetchSyncedSavingsGoals = null,
-    isSavingsSyncUnavailable = null, recordSyncedSavingsContribution = null, saveSyncedSavingsGoal = null,
+    export const acknowledgeSavingsContribution = null, deleteSyncedSavingsGoal = null, fetchProfile = null, fetchSyncedSavingsGoals = null,
+    isSavingsSyncUnavailable = null, listUnreadSavingsContributions = null, recordReviewedSavingsContribution = null, saveSyncedSavingsGoal = null,
     isValidIsoDate = () => true, queryKeys = { profile: ['profile'] }, syncedSavingsGoalsKey = () => ['synced'];`,
   './auth': 'export const useAuth = () => ({ session: { user: { id: device.profile.id } } });',
   './householdCalendar': 'export const useHouseholdCalendar = () => device.calendar ?? null, useRequireHouseholdCalendar = () => () => {};',
 };
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
   if (context.parentURL === workspaceUrl) {
+    if (specifier === './requestDeadline') return nextResolve('./requestDeadline.ts', context);
     if (specifier === './planningStorage') return nextResolve('./planningStorage.ts', context);
     if (Object.hasOwn(workspaceModules, specifier)) {
       const code = 'const device = globalThis.minteaPlanDevice;\n' + workspaceModules[specifier];

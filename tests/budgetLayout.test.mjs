@@ -230,10 +230,10 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
     '../DateInput': { DateInput: empty },
     '../FinancialChart': { FinancialChart: (props) => { charts.push(props); return props.label; } },
     '../ui': {
-      Button: ({ label, onPress }) => { view.buttons.set(label, { onPress }); return label; },
+      Button: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
       Card: pass, DecorativeIcon: empty, ErrorNotice: ({ message }) => message, Field: empty, IconBadge: empty,
     },
-    './ContributionHistory': { ContributionHistory: empty },
+    './ContributionHistory': { ContributionHistory: ({ expanded }) => expanded ? 'Contribution history open' : 'Goal activity' },
     './GoalProgress': { GoalProgress: empty },
     './fields': {
       MoneyField: (props) => { view.fields.set(props.label, props); return null; },
@@ -256,6 +256,7 @@ const privateGoal = {
 
 const privateSavingsProps = {
   goals: [privateGoal], today: '2026-12-21', active: true, saving: false, synced: true, contributionScope: 'owner:household',
+  contributionReview: { state: 'ready', receipts: [], onCheck: async () => undefined, onAcknowledge: async () => {} },
 };
 
 test('a reopened private goal retries the original contribution once even when savings reached the limit', async () => {
@@ -266,8 +267,8 @@ test('a reopened private goal retries the original contribution once even when s
   let savedCents = privateGoal.savedCents;
   const props = {
     ...privateSavingsProps,
-    async onContribution(goalId, cents, request) {
-      attempts.push({ goalId, cents, request });
+    async onContribution(goalId, cents, request, revision) {
+      attempts.push({ goalId, cents, request, revision });
       if (journal.has(request)) {
         assert.deepEqual(journal.get(request), { goalId, cents });
       } else {
@@ -300,11 +301,18 @@ test('a reopened private goal retries the original contribution once even when s
   reopened.render(updated);
   assert.equal(reopened.fields.get('Amount added to savings').value, '5.00');
   assert.equal(reopened.fields.get('Amount added to savings').editable, false);
+  reopened.buttons.get('Check contribution status').onPress();
+  await setImmediate();
+  assert.match(reopened.render(updated), /No unread receipt found/);
+  assert.equal(attempts.length, 1);
   reopened.buttons.get('Retry same contribution').onPress();
   await setImmediate();
-  assert.match(reopened.render(updated), /\$5\.00 contribution recorded/);
+  const received = { ...updated, contributionReview: { ...updated.contributionReview,
+    receipts: [{ id: 'receipt', goal_id: privateGoal.id, amount_cents: 500 }] } };
+  assert.match(reopened.render(received), /Recorded \$5\.00/);
   assert.deepEqual(attempts, [attempts[0], attempts[0]]);
   assert.equal(attempts[0].cents, 500);
+  assert.equal(attempts[0].revision, 1);
   assert.equal(journal.size, 1);
   assert.equal(savedCents, MAX_PLAN_CENTS);
   assert.equal(reopened.buttons.has('Review pending contribution for Emergency savings'), false);
@@ -336,8 +344,81 @@ test('a definitive private contribution rejection leaves the submitted amount ed
   view.render(props);
   view.buttons.get('Save contribution').onPress();
   await setImmediate();
-  assert.match(view.render(props), /\$4\.00 contribution recorded/);
+  const recorded = { ...props, contributionReview: { ...props.contributionReview,
+    receipts: [{ id: 'receipt', goal_id: privateGoal.id, amount_cents: 400 }] } };
+  assert.match(view.render(recorded), /Recorded \$4\.00/);
   assert.deepEqual(attempts.map(({ cents }) => cents), [500, 400]);
+});
+
+test('a server receipt survives a fresh Savings workspace and blocks another contribution until Done is verified', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const view = privateSavingsView(new QueryClient());
+  const receipt = { id: 'server-entry', goal_id: privateGoal.id, amount_cents: 250 };
+  const acknowledgments = [];
+  const checks = [];
+  const props = { ...privateSavingsProps, contributionReview: {
+    state: 'ready', receipts: [receipt],
+    async onCheck(id) { checks.push(id); },
+    async onAcknowledge(id, entry) {
+      acknowledgments.push([id, entry]);
+      throw new Error('Reply lost');
+    },
+  } };
+  assert.match(view.render(props), /Recorded \$2\.50/);
+  assert.equal(view.buttons.has('Add contribution for Emergency savings'), false);
+  view.buttons.get('View contribution history for Emergency savings').onPress();
+  assert.match(view.render(props), /Contribution history open/);
+  view.buttons.get('Done for Emergency savings').onPress();
+  await setImmediate();
+  assert.match(view.render(props), /Couldn’t confirm that this receipt was reviewed/);
+  assert.deepEqual(acknowledgments, [[privateGoal.id, receipt.id]]);
+  assert.deepEqual(checks, []);
+  assert.equal(view.buttons.has('Add contribution for Emergency savings'), false);
+  assert.doesNotMatch(view.render({ ...props, contributionReview: { ...props.contributionReview, receipts: [] } }),
+    /Couldn’t confirm that this receipt was reviewed/);
+  assert.ok(view.buttons.has('Add contribution for Emergency savings'));
+});
+
+test('an older server still shows private goals and activity while reviewed contribution writes are unavailable', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const view = privateSavingsView(new QueryClient());
+  const output = view.render({ ...privateSavingsProps,
+    contributionReview: { ...privateSavingsProps.contributionReview, state: 'unavailable', receipts: undefined },
+  });
+  assert.match(output, /Emergency savings/);
+  assert.match(output, /Goal activity/);
+  assert.match(output, /Recording contributions is unavailable right now/);
+  assert.equal(view.buttons.has('Add contribution for Emergency savings'), false);
+});
+
+test('an open Savings draft submits its reviewed revision and requires review after stale rejection', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const view = privateSavingsView(new QueryClient());
+  const attempts = [];
+  const props = { ...privateSavingsProps,
+    async onContribution(_id, cents, request, revision) {
+      attempts.push({ cents, request, revision });
+      if (revision === 1) throw Object.assign(new Error('Goal changed'), { code: '40001' });
+    },
+  };
+  const updated = { ...props, goals: [{ ...privateGoal, revision: 2 }] };
+  view.render(props);
+  view.buttons.get('Add contribution for Emergency savings').onPress();
+  view.render(props);
+  view.fields.get('Amount added to savings').onChange('3.00');
+  view.render(updated);
+  view.buttons.get('Save contribution').onPress();
+  await setImmediate();
+  assert.match(view.render(updated), /Review its latest balance before trying again/);
+  assert.deepEqual(attempts.map(({ cents, revision }) => [cents, revision]), [[300, 1]]);
+  view.buttons.get('Add contribution for Emergency savings').onPress();
+  view.render(updated);
+  view.fields.get('Amount added to savings').onChange('3.00');
+  view.render(updated);
+  view.buttons.get('Save contribution').onPress();
+  await setImmediate();
+  assert.deepEqual(attempts.map(({ cents, revision }) => [cents, revision]), [[300, 1], [300, 2]]);
+  assert.notEqual(attempts[0].request, attempts[1].request);
 });
 
 test('private contribution activity shows both dates for a recurring addition while requiring MFA', () => {

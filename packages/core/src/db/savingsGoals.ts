@@ -127,18 +127,59 @@ export async function saveSyncedSavingsGoal(
   return syncedGoal(row);
 }
 
-export async function recordSyncedSavingsContribution(
+export async function recordReviewedSavingsContribution(
   client: MinteaClient,
-  goalId: string,
+  scope: { householdId: string; id: string; revision: number },
   amountCents: number,
   requestId: string,
+  signal?: RequestSignal,
 ): Promise<SyncedSavingsGoal> {
-  const row = unwrap(await client.rpc('record_savings_goal_contribution', {
-    p_goal_id: goalId,
+  const write = client.rpc('record_reviewed_savings_contribution', {
+    ...savingsPlanScope(scope),
     p_amount_cents: amountCents,
     p_request_id: requestId,
-  }).single());
+  });
+  const row = unwrap(await (signal ? write.abortSignal(signal) : write).single());
+  if (!row || row.id !== scope.id || row.household_id !== scope.householdId ||
+      !Number.isSafeInteger(row.saved_cents) || row.saved_cents < 0 ||
+      !Number.isSafeInteger(row.revision) || row.revision <= 0) {
+    throw new Error('Couldn’t verify the updated goal. Check contribution status.');
+  }
   return syncedGoal(row);
+}
+
+export async function listUnreadSavingsContributions(
+  client: MinteaClient, householdId: string, signal: RequestSignal,
+): Promise<SavingsContributionRow[]> {
+  const receipts = new Map<string, SavingsContributionRow>();
+  const ids = new Set<string>();
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const page = unwrap(await client.rpc('list_unread_savings_contributions', { p_household_id: householdId })
+      .order('goal_id').range(offset, offset + PAGE_SIZE - 1).abortSignal(signal));
+    for (const receipt of page) {
+      if (!receipt || typeof receipt.id !== 'string' || !receipt.id.trim() ||
+          typeof receipt.goal_id !== 'string' || !receipt.goal_id.trim() ||
+          !Number.isSafeInteger(receipt.amount_cents) || receipt.amount_cents <= 0 ||
+          typeof receipt.created_at !== 'string' || !Number.isFinite(Date.parse(receipt.created_at))) {
+        throw new Error('Incomplete contribution receipt. Check contribution status.');
+      }
+      if (ids.has(receipt.id) || receipts.has(receipt.goal_id)) {
+        throw new Error('Contribution receipts changed while checking your goals.');
+      }
+      ids.add(receipt.id);
+      receipts.set(receipt.goal_id, receipt);
+    }
+    if (page.length < PAGE_SIZE) return [...receipts.values()];
+  }
+}
+
+export async function acknowledgeSavingsContribution(
+  client: MinteaClient, householdId: string, goalId: string, contributionId: string, signal?: RequestSignal,
+): Promise<boolean> {
+  const request = client.rpc('acknowledge_savings_contribution', {
+    p_household_id: householdId, p_goal_id: goalId, p_contribution_id: contributionId,
+  });
+  return unwrap(await (signal ? request.abortSignal(signal) : request)) === true;
 }
 
 export async function deleteSyncedSavingsGoal(

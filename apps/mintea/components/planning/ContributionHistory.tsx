@@ -9,16 +9,18 @@ import { useTheme } from '../../lib/theme';
 import { Button, DecorativeIcon, ErrorNotice, Money, Skeleton } from '../ui';
 import { SavingsTransferEvidence } from './SavingsTransferEvidence';
 
-export function ContributionHistory({ id, name, revision, linked, active, visible = true }: {
+export function ContributionHistory({ id, name, revision, linked, active, visible = true, expanded, onToggle }: {
   id: string; name: string; revision: number; linked: boolean; active: boolean; visible?: boolean;
+  expanded?: boolean; onToggle?: (open: boolean) => void;
 }) {
   const { colors } = useTheme();
-  const [open, setOpen] = useState(false);
+  const [localOpen, setOpen] = useState(false);
+  const open = expanded ?? localOpen;
   const bodyId = useId();
   const label = linked ? 'Recorded contributions' : 'Goal activity';
   return (
     <View className={open ? 'w-full min-w-0' : 'max-w-full'}>
-      <Pressable onPress={() => setOpen(!open)} accessibilityRole="button"
+      <Pressable onPress={() => (onToggle ?? setOpen)(!open)} accessibilityRole="button"
         accessibilityState={{ expanded: open }} aria-expanded={open} aria-controls={open && active ? bodyId : undefined} accessibilityLabel={`${label} for ${name}`}
         className="min-h-11 flex-row items-center gap-2 rounded-lg focus-visible:ring-2 focus-visible:ring-mint-500">
         <Text className="min-w-0 shrink text-sm font-medium text-ink-700 dark:text-ink-200">{label}</Text>

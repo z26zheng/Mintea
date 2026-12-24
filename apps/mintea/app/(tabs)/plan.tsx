@@ -111,7 +111,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
       focusTitle();
     }, focusTitle);
   }, []);
-  const workspace = usePlanningWorkspace();
+  const workspace = usePlanningWorkspace({ reviewContributions: true });
   const today = useReportingDate(timezone);
   useFocusEffect(useCallback(() => {
     if (!calendarReady || !focused || !returnFromOverdueBill) return;
@@ -127,6 +127,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
   }, [calendarReady, focused, householdId, reader, returnFromOverdueBill, router, today]));
   const state = workspace.data;
   const reloadGoals = workspace.sync.reload;
+  const reloadReceipts = workspace.sync.reloadReceipts;
   const goalsPending = online && !workspace.sync.paused && workspace.sync.loading;
   const savingsScope = workspace.sync.scope && `${workspace.sync.scope}:${today}`;
   const goalLocation = params.goalLocation === 'family' ? 'family' : initialGoalLocation({
@@ -151,11 +152,14 @@ function Plan({ calendar }: { calendar: Calendar }) {
     setCheckedScope(null);
     try {
       const result = await reloadGoals({ cancelRefetch: false });
-      if (check === goalCheck.current && result.isSuccess && !result.isPaused) setCheckedScope(savingsScope);
+      if (check === goalCheck.current && result.isSuccess && !result.isPaused) {
+        void reloadReceipts({ cancelRefetch: false });
+        setCheckedScope(savingsScope);
+      }
     } finally {
       if (check === goalCheck.current) setCheckingGoals(false);
     }
-  }, [calendarReady, online, reloadGoals, savingsScope]);
+  }, [calendarReady, online, reloadGoals, reloadReceipts, savingsScope]);
 
   useFocusEffect(useCallback(() => {
     if (!calendarReady || section !== 'goals' || goalLocation !== 'synced' || !online || !savingsScope) return;
@@ -339,6 +343,20 @@ function Plan({ calendar }: { calendar: Calendar }) {
                   {syncedGoalsOpened ? (
                     <SavingsGoals goals={workspace.sync.goals} today={today} saving={workspace.sync.saving} synced
                       contributionScope={workspace.sync.scope ?? undefined}
+                      contributionReview={{
+                        receipts: workspace.sync.receipts,
+                        state: workspace.sync.receiptsError
+                          ? isSavingsSyncUnavailable(workspace.sync.receiptsError) ? 'unavailable' : 'error'
+                          : workspace.sync.receiptsReady ? 'ready' : 'checking',
+                        onCheck: async (id) => {
+                          const [result] = await Promise.all([
+                            reloadReceipts({ cancelRefetch: false, throwOnError: true }), reloadGoals({ cancelRefetch: false }),
+                          ]);
+                          if (result.isPaused || !result.isSuccess) throw new Error('Could not check contribution status.');
+                          return result.data.find(({ goal_id }) => goal_id === id);
+                        },
+                        onAcknowledge: (id, contributionId) => workspace.sync.mutate({ kind: 'acknowledge-contribution', id, contributionId }),
+                      }}
                       active={focused && section === 'goals' && goalLocation === 'synced'} visible={showSyncedGoals}
                       onManageFunding={({ id }) => {
                         const goal = workspace.sync.goals.find((entry) => entry.id === id);
@@ -348,7 +366,9 @@ function Plan({ calendar }: { calendar: Calendar }) {
                       onSaveEstimate={(goal, change) => goal.revision === undefined
                         ? Promise.reject(new Error('Reload the goal before saving its estimate.'))
                         : workspace.sync.mutate({ kind: 'save', goal: { ...goal, ...change } })}
-                      onContribution={(id, cents, requestId) => workspace.sync.mutate({ kind: 'contribution', id, cents, requestId })}
+                      onContribution={(id, cents, requestId, revision) => revision === undefined
+                        ? Promise.reject(new Error('Reload the goal before recording a contribution.'))
+                        : workspace.sync.mutate({ kind: 'contribution', id, revision, cents, requestId })}
                       onRemove={(id, revision) => revision === undefined ? Promise.reject(new Error('Reload the goal before removing it.'))
                         : workspace.sync.mutate({ kind: 'remove', id, revision })} />
                   ) : null}
