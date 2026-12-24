@@ -473,19 +473,21 @@ function NewTransaction() {
     const scope = { viewerId: completed.viewerId, householdId: completed.input.householdId, revision, sessionScope };
     const entry = { id: recorded, accountId: completed.input.accountId,
       ...(completed.input.destinationAccountId ? { destinationAccountId: completed.input.destinationAccountId } : {}) };
+    // Preserve the saved entry in Activity when the receipt editor covers the list.
+    const delivered = typeof activityReturn === 'string' && router.canGoBack() &&
+      deliverRecordedActivity(queryClient, activityReturn, scope, entry, completedAt.current);
+    if (!delivered && typeof accountSetupReturn === 'string') {
+      recordDuringAccountSetup(monitor, accountSetupReturn, scope, entry, completedAt.current);
+    }
     if (addReceipt) {
       completedExit.current = true;
       replaceModal({ pathname: '/transaction/[id]', params: { id: recorded, focus: 'add-receipt' } });
-    } else if (typeof activityReturn === 'string' && router.canGoBack() &&
-        deliverRecordedActivity(queryClient, activityReturn, scope, entry, completedAt.current)) {
+    } else if (delivered) {
       completedExit.current = true;
       dismiss();
-    } else {
-      if (typeof accountSetupReturn === 'string') recordDuringAccountSetup(monitor, accountSetupReturn, scope, entry, completedAt.current);
-      if (recordedHeading.current) {
-        if (Platform.OS === 'web') recordedHeading.current.focus();
-        else AccessibilityInfo.sendAccessibilityEvent(recordedHeading.current, 'focus');
-      }
+    } else if (recordedHeading.current) {
+      if (Platform.OS === 'web') recordedHeading.current.focus();
+      else AccessibilityInfo.sendAccessibilityEvent(recordedHeading.current, 'focus');
     }
   }, [accountSetupReturn, activityReturn, addReceipt, completed, dismiss, focused, monitor, queryClient, recorded, revision, router, sessionScope]);
 

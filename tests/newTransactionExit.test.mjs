@@ -1442,7 +1442,7 @@ test('record and add receipt is exclusive and hands off while the ledger refresh
   assert.deepEqual(screen.commands.filter(([type]) => type === 'replace'), [
     ['replace', { pathname: '/transaction/[id]', params: { id: 'saved-transaction', focus: 'add-receipt' } }],
   ]);
-  assert.equal(screen.recordingOutcome(), undefined);
+  assert.deepEqual(screen.recordingOutcome(), { id: 'saved-transaction', accountId: 'checking' });
   refresh.resolve();
 });
 
@@ -1481,6 +1481,25 @@ test('the first saved transaction keeps its confirmation and carries its receipt
   assert.ok(!screen.commands.some(([type]) => type === 'dismiss'));
   saved('Button', 'Done').onPress();
   assert.deepEqual(screen.commands.at(-1), ['dismiss']);
+});
+
+test('adding a receipt to the first recorded income leaves the exact entry for Activity', async () => {
+  const screen = draftScreen('android', { link: 'checking', accountSetupReturn: 'first-deposit', entryKind: 'income' });
+  const setup = screen.expectAccountSetupOutcome();
+  const draft = fillRecording(screen);
+  draft('Field', 'Description').onChangeText('Paycheck');
+  screen.render()('Button', 'Record and add receipt').onPress();
+  const [request] = screen.requests;
+  assert.equal(request.input.kind, 'income');
+  assert.equal(request.input.categoryId, undefined);
+
+  await screen.saved();
+  screen.render();
+  screen.render();
+  assert.deepEqual(setup.recorded?.entry, { id: 'saved-transaction', accountId: 'checking' });
+  assert.deepEqual(screen.commands.filter(([type]) => type !== 'keyboard'), [
+    ['replace', { pathname: '/transaction/[id]', params: { id: 'saved-transaction', focus: 'add-receipt' } }],
+  ]);
 });
 
 test('a recorded transfer returns its source entry and is identified as a transfer', async () => {
