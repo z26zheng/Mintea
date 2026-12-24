@@ -162,18 +162,19 @@ test('compact tablet and desktop navigation keeps Help and Profile reachable', (
   }
 });
 
-test('very short windows and large text can scroll through every part of the web sidebar', () => {
+test('very short windows and large text keep Profile visible while the other sidebar controls scroll', () => {
   const session = { user: { id: 'reader' } };
   for (const viewport of [{ width: 1280, height: 360 }, { width: 1280, height: 720, fontScale: 2 }, { width: 900, height: 360 }]) {
     const nav = keyboardNavigation('web', false, { session, ...viewport });
     const children = nav.render().props.children.filter(Boolean);
-    assert.equal(children.length, 1);
-    const [scroll] = children;
+    assert.equal(children.length, 2);
+    const [scroll, profile] = children;
     assert.equal(scroll.type, 'ScrollView');
     const content = scroll.props.children.filter(Boolean);
     assert.equal(content[0].props.children[1].type, 'Search');
-    if (viewport.width === 1280) assert.equal(content.at(-2).props.children.type.name, 'AppearancePicker');
-    assert.equal(content.at(-1).props.placement, viewport.width === 1280 ? 'sidebar' : 'rail');
+    if (viewport.width === 1280) assert.equal(content.at(-1).props.children.type.name, 'AppearancePicker');
+    assert.ok(content.every(({ props }) => props.placement === undefined));
+    assert.equal(profile.props.placement, viewport.width === 1280 ? 'sidebar' : 'rail');
   }
 });
 

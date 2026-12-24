@@ -203,10 +203,12 @@ export function ComingUp({ entries, today, onPress, onDay, onAdd, fallback }: {
   fallback?: ReactNode;
 }) {
   const { width, fontScale } = useWindowDimensions();
-  const compact = width / Math.max(1, fontScale) < 390;
+  const [cardWidth, setCardWidth] = useState(0);
+  const compact = (cardWidth || width) / Math.max(1, fontScale) < 300;
   return (
     <Card className="overflow-hidden pb-3">
-      <SectionTop title="Upcoming bills" action="See all" onPress={onPress} />
+      <SectionTop title="Upcoming bills" action="See all" onPress={onPress}
+        onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)} />
       {fallback ?? (entries.length ? (
         <>
           <NextMonthBills entries={entries} today={today} />
@@ -215,12 +217,12 @@ export function ComingUp({ entries, today, onPress, onDay, onAdd, fallback }: {
               accessibilityLabel={`${bill.name}, ${Number.isSafeInteger(amountCents) ? formatMoney(amountCents, { currency: bill.currency }) : 'Amount out of range'}, ${bill.plan ? 'scheduled' : 'estimated'} ${formatFullDate(date)}${hasPossibleScheduleOverlap ? ', possible schedule overlap' : ''}${onDay ? '. View this date in Bills' : ''}`}
               className={`min-h-16 flex-row flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 sm:px-6 ${focus}`}>
               <View className={`${compact ? 'min-w-full' : 'min-w-[130px]'} flex-1 gap-0.5`}>
-                <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{bill.name}</Text>
+                <Text className="min-w-0 text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{bill.name}</Text>
                 <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
                   {formatShortDate(date)} · {bill.plan ? 'Scheduled' : hasPossibleScheduleOverlap ? 'Estimate · Possible overlap' : 'Estimate'}
                 </Text>
               </View>
-              <View className={compact ? 'max-w-full' : 'max-w-[42%]'}>
+              <View className={`min-w-0 max-w-full ${compact ? '' : 'ml-auto'}`}>
                 <Money cents={amountCents} currency={bill.currency} size="sm" />
               </View>
             </Pressable>

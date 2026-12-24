@@ -1895,16 +1895,27 @@ test('a bill total needs the same active accounts, including the card and its pa
 
 test('the 30-day bill card counts hidden preview rows by currency, withholds stale totals and links to every bill', () => {
   const actions = [];
+  let cardWidth = 0;
+  let fontScale = 1;
+  let measure;
   const { ComingUp } = loadOverview('Activity.tsx', {
+    react: { useState: () => [cardWidth, (value) => { cardWidth = value; }] },
     'react-native': {
-      Pressable: ({ children, onPress }) => { actions.push(onPress); return children; },
-      Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.6 }),
+      Pressable: ({ children, onPress, accessibilityLabel }) => {
+        actions.push(onPress);
+        return createElement('button', { 'aria-label': accessibilityLabel }, children);
+      },
+      Text: pass, View: ({ children, className, onLayout }) => {
+        if (onLayout) measure = onLayout;
+        return createElement('div', { className }, children);
+      },
+      useWindowDimensions: () => ({ width: 1240, fontScale }),
     },
     '@mintea/core': {
       addBillDays, recurringTotals, formatFullDate: String, formatShortDate: String,
       formatMoney: (cents, { currency }) => `${currency} ${(cents / 100).toFixed(2)}`,
     },
-    '../ui': { Card: pass, Money: empty },
+    '../ui': { Card: pass, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
   });
   const entries = ['Cash', 'Light', 'Music', 'Holiday'].map((name, index) => ({
     date: index === 3 ? '2027-01-19' : `2026-12-2${index + 1}`, amountCents: index === 3 ? 1 : 200,
@@ -1924,6 +1935,18 @@ test('the 30-day bill card counts hidden preview rows by currency, withholds sta
   assert.doesNotMatch(withheld, /USD|EUR|Cash|estimated|Next 30/);
   assert.match(render({ entries: [] }), /No bills expected/);
   assert.match(render({ entries: [{ ...entries[0], amountCents: Number.MAX_SAFE_INTEGER + 1 }] }), /Out of range/);
+
+  const rich = { ...entries[0], amountCents: Number.MAX_SAFE_INTEGER,
+    bill: { ...entries[0].bill, name: 'Community garden annual membership and maintenance' } };
+  measure({ nativeEvent: { layout: { width: 344 } } });
+  const sidebar = render({ entries: [rich] });
+  assert.match(sidebar, /aria-label="Community garden annual membership and maintenance, EUR .*scheduled 2026-12-21/);
+  assert.match(sidebar, /min-w-0 max-w-full ml-auto.*90,071,992,547,409\.91/);
+  measure({ nativeEvent: { layout: { width: 286 } } });
+  assert.match(render({ entries: [rich] }), /min-w-full flex-1.*maintenance.*90,071,992,547,409\.91/);
+  measure({ nativeEvent: { layout: { width: 344 } } });
+  fontScale = 1.6;
+  assert.match(render({ entries: [rich] }), /min-w-full flex-1/);
 });
 
 test('no included balances is unavailable while zero is still a recorded amount', () => {

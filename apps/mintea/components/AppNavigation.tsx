@@ -151,9 +151,8 @@ export function AppNavigation({ current }: { current?: string }) {
   const rail = width < 1060;
   const usableHeight = height - insets.top - insets.bottom;
   const compactHeight = usableHeight < 964;
-  // Let the whole sidebar scroll when the header and footer would crowd out the links.
-  const scrollAll = Platform.OS === 'web' && usableHeight / Math.max(1, fontScale) < 480;
-  const fixedSidebar = Platform.OS === 'web' && !rail && !scrollAll;
+  // Keep Profile visible while the header and appearance controls join the scroll on short windows.
+  const fixedSidebar = Platform.OS === 'web' && !rail && usableHeight / Math.max(1, fontScale) >= 480;
   // Rail labels sit below their icons. Use compact spacing early enough
   // to keep the last Help link clear of the pinned Profile shortcut.
   const short = usableHeight < (rail ? 936 : 852);
@@ -251,9 +250,8 @@ export function AppNavigation({ current }: { current?: string }) {
         <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'mb-1' : 'mb-2'}`} />
         <View className={rowGap}>{tools.map(item)}</View>
         {!fixedSidebar ? appearance : null}
-        {scrollAll ? profile : null}
       </ScrollView>
-      {fixedSidebar ? <View className="shrink-0">{appearance}{profile}</View> : scrollAll ? null : profile}
+      {fixedSidebar ? <View className="shrink-0">{appearance}{profile}</View> : profile}
     </View>
   );
 }
