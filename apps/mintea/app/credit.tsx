@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Platform, ScrollView, Text, View } from 'react-native';
-import { useQuery } from '@tanstack/react-query';
+import { onlineManager, useQuery } from '@tanstack/react-query';
 import { useIsFocused } from 'expo-router';
 import {
   changeCreditJournal, creditJournalExport, getCreditJournal, profileQuery, tryToIsoDateInTimeZone, type CreditBureau, type CreditJournal, type JournalChange,
@@ -14,6 +14,7 @@ import { useAuth } from '../lib/auth';
 import { useBreakpoint } from '../lib/breakpoints';
 import { useDeviceLock } from '../lib/deviceLock';
 import { deviceLockCoversSession } from '../lib/deviceLockState';
+import { withRequestDeadline } from '../lib/requestDeadline';
 import { saveTextFile } from '../lib/saveFile';
 import { useDismiss } from '../lib/useDismiss';
 
@@ -34,6 +35,7 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
   const active = useRef(false);
   const writing = useRef(false);
   const generation = useRef(0);
+  const pendingCheck = useRef<AbortController>(null);
   const scroll = useRef<ScrollView>(null);
   const content = useRef<View>(null);
   const restoreY = useRef(navigation.y);
@@ -51,7 +53,8 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
     setLoadError(false);
     setReviewError('');
     try {
-      const data = await getCreditJournal(client, viewer);
+      const data = await withRequestDeadline((signal) => getCreditJournal(client, viewer, signal),
+        'Couldn’t load your credit history. Try again.');
       if (active.current && generation.current === request) setJournal(data);
     } catch {
       if (active.current && generation.current === request) { setJournal(null); setLoadError(true); }
@@ -61,7 +64,11 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
   useLayoutEffect(() => {
     active.current = true;
     void reload();
-    return () => { active.current = false; generation.current++; };
+    return () => {
+      active.current = false;
+      generation.current++;
+      pendingCheck.current?.abort();
+    };
   }, [reload]);
 
   useEffect(() => {
@@ -85,22 +92,47 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
     return () => cancelAnimationFrame(frame);
   }, [journal]);
 
+  async function checkLatest() {
+    if (!active.current || writing.current) return null;
+    if (!onlineManager.isOnline()) throw new Error('Reconnect to check your credit history.');
+    const request = ++generation.current;
+    const controller = new AbortController();
+    pendingCheck.current = controller;
+    writing.current = true;
+    setBusy(true);
+    try {
+      const latest = await withRequestDeadline((signal) => getCreditJournal(client, viewer, signal),
+        'Couldn’t check your latest history. Try again.', 12_000, controller);
+      if (!active.current || generation.current !== request) return null;
+      setJournal(latest);
+      return latest;
+    } finally {
+      pendingCheck.current = null;
+      writing.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
+
   async function run(change: JournalChange | null) {
     if (!journal || !active.current || writing.current) throw new Error('Please wait for the previous change.');
+    // A preceding refresh must never replace the open editor with a stale reply.
+    generation.current++;
     writing.current = true;
     setBusy(true);
     setNotice('');
     setReviewError('');
     try {
       if (change) {
-        await changeCreditJournal(client, journal, change);
+        await withRequestDeadline((signal) => changeCreditJournal(client, journal, change, signal),
+          'Couldn’t confirm the change. Check your latest history before trying again.');
         if (active.current) {
           setNotice(change.action === 'remove' ? 'Score removed.' : change.action === 'save' ? 'Score saved.' :
             change.reviewed ? 'Review date saved.' : 'Review date cleared.');
           await reload();
         }
       } else {
-        const current = await getCreditJournal(client, viewer);
+        const current = await withRequestDeadline((signal) => getCreditJournal(client, viewer, signal),
+          'Couldn’t check your credit history for export. Try again.');
         if (creditJournalExport(journal) !== creditJournalExport(current)) {
           if (active.current) setJournal(current);
           throw new Error('Your history changed. Check the updated entries and export again.');
@@ -131,7 +163,7 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
         {notice ? <Text accessibilityRole="alert" className="text-sm font-medium text-mint-800 dark:text-mint-300">{notice}</Text> : null}
         <View ref={content} collapsable={false} className={twoColumns ? 'flex-row items-start gap-5' : 'gap-4'}>
           <View className={twoColumns ? 'min-w-0 flex-[1.35] gap-4' : 'gap-4'}>
-            {journal ? <CreditScores journal={journal} navigation={navigation} busy={busy} commit={run} download={() => run(null)}>
+            {journal ? <CreditScores journal={journal} navigation={navigation} busy={busy} commit={run} download={() => run(null)} checkLatest={checkLatest}>
                 {twoColumns ? null : reports}
               </CreditScores>
               : loadError ? <ErrorNotice message="Your score history couldn’t load. The official report links are still available." onRetry={() => void reload()} />

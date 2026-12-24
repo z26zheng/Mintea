@@ -1,8 +1,8 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
-  creditBureaus, creditHistories, creditModels, formatFullDate, scoreIssue, type CreditBureau, type CreditJournal,
-  type CreditModel, type JournalChange, type ScoreEntry, type ScoreInput,
+  creditBureaus, creditHistories, creditModels, formatFullDate, recheckScoreChange, scoreIssue, type CreditBureau, type CreditJournal,
+  type CreditModel, type ScoreChange, type ScoreEntry, type ScoreInput, type ScoreRecheck,
 } from '@mintea/core';
 
 import { BudgetDialog } from '../budget/BudgetDialog';
@@ -12,13 +12,16 @@ import { Button, Card, DecorativeIcon, Field } from '../ui';
 import { CreditOptions, detail, emphasis, ReportIllustration, ring, ScoreLine, Section } from './CreditParts';
 
 type Dialog = { action: 'edit'; original: ScoreEntry | null } | { action: 'remove'; original: ScoreEntry } | { action: 'export' };
+type ScoreRecovery = ScoreRecheck | { kind: 'check'; change: ScoreChange; error: string };
 type History = ReturnType<typeof creditHistories>[number];
 const bureauChoices = creditBureaus.map(id => ({ id, name: id }));
 const modelChoices = (Object.keys(creditModels) as CreditModel[]).map(id => ({ id, name: creditModels[id] }));
 
-function ScoreForm({ journal, original, history, save, busy, close, error }: {
+function ScoreForm({ journal, original, history, save, busy, close, recovery, recoveryText, recoveryKind, blocked, finished }: {
   journal: CreditJournal; original: ScoreEntry | null; history: History | undefined;
-  save: (value: ScoreInput) => void; busy: boolean; close: () => void; error: string;
+  save: (value: ScoreInput) => void; busy: boolean; close: () => void;
+  recovery: ReactNode; recoveryText: RefObject<Text | null>; recoveryKind: ScoreRecovery['kind'] | undefined;
+  blocked: boolean; finished: boolean;
 }) {
   const [bureau, setBureau] = useState<CreditBureau | null>(original?.bureau ?? history?.latest.bureau ?? null);
   const [model, setModel] = useState<CreditModel | null>(original?.model ?? history?.latest.model ?? null);
@@ -26,7 +29,9 @@ function ScoreForm({ journal, original, history, save, busy, close, error }: {
   const [score, setScore] = useState(original ? String(original.score) : '');
   const value = useRef<TextInput>(null);
   const [issue, setIssue] = useState('');
+  const readOnly = busy || recoveryKind === 'check' || finished;
   const submit = () => {
+    if (busy || blocked) return;
     if (!bureau || !model) { setIssue('Choose the bureau and model printed with your score.'); return; }
     const input = { bureau, model, asOf: date, score: /^\d{3}$/.test(score) ? Number(score) : NaN };
     const invalid = scoreIssue(input, journal.today);
@@ -39,19 +44,51 @@ function ScoreForm({ journal, original, history, save, busy, close, error }: {
     save(input);
   };
   return (
-    <BudgetDialog title={original ? 'Edit score' : 'Add a score'} close={close} busy={busy} focusTarget={value}>
+    <BudgetDialog title={original ? 'Edit score' : 'Add a score'} close={close} busy={busy}
+      focusKey={recoveryKind} focusTarget={recoveryKind ? recoveryText : value}>
       <Text className={detail}>Copy a score you already have from a lender or bureau. Use the model and date shown with it. Only you can see this history.</Text>
-      <Field label="Credit score" ref={value} value={score} onChangeText={setScore} editable={!busy} inputMode="numeric"
+      <Field label="Credit score" ref={value} value={score} onChangeText={setScore} editable={!readOnly} inputMode="numeric"
         placeholder="300–850" maxLength={4} autoComplete="off" keyboardType="number-pad" />
-      <CreditOptions label="Credit bureau" options={bureauChoices} current={bureau} disabled={busy} change={setBureau} />
-      <CreditOptions label="Scoring model" options={modelChoices} current={model} disabled={busy} change={setModel} />
+      <CreditOptions label="Credit bureau" options={bureauChoices} current={bureau} disabled={readOnly} change={setBureau} />
+      <CreditOptions label="Scoring model" options={modelChoices} current={model} disabled={readOnly} change={setModel} />
       <Text className={detail}>If the model is missing, check with the source before adding the score.</Text>
       <DateInput label="Score date" today={journal.today} min="2000-01-01" max={journal.today}
-        value={date} onChange={setDate} editable={!busy} />
-      {issue || error ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{issue || error}</Text> : null}
-      <Button label={original ? 'Save changes' : 'Save score'} onPress={submit} loading={busy} />
-      <Button label="Cancel" variant="ghost" onPress={close} disabled={busy} />
+        value={date} onChange={setDate} editable={!readOnly} />
+      {issue ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{issue}</Text> : null}
+      {recovery}
+      {!finished ? <Button label={original ? 'Save changes' : 'Save score'} onPress={submit}
+        loading={busy && recoveryKind !== 'check'} disabled={blocked || busy} /> : null}
+      <Button label={finished ? 'Done' : 'Cancel'} variant="ghost" onPress={close} disabled={busy} />
     </BudgetDialog>
+  );
+}
+
+function scoreDetails(entry: ScoreEntry) {
+  return `${entry.score} from ${entry.bureau} · ${creditModels[entry.model]} for ${formatFullDate(entry.asOf)}`;
+}
+
+function ScoreRecoveryNotice({ recovery, removing, textRef, busy, check, review }: {
+  recovery: ScoreRecovery; removing: boolean; textRef: RefObject<Text | null>; busy: boolean;
+  check: () => void; review: (entry: ScoreEntry) => void;
+}) {
+  const message = (() => {
+    switch (recovery.kind) {
+      case 'check': return recovery.error;
+      case 'matches': return 'Your credit history already shows the score details you entered.';
+      case 'missing': return removing ? 'The score you selected is no longer in your credit history.'
+        : 'The score you were editing is no longer in your history. Your draft is still shown above.';
+      case 'changed': return `Your history now shows ${scoreDetails(recovery.entry)}. Review this version before ${removing ? 'removing it' : 'saving your draft'}.`;
+      case 'occupied': return 'A different score uses this bureau, model and date. Change your draft or close to edit that score.';
+      case 'ready': return removing ? 'Review the current score before confirming removal.' : 'Review your draft before saving.';
+    }
+  })();
+  return (
+    <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+      <Text ref={textRef} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite" className={detail}>{message}</Text>
+      {recovery.kind === 'check' ? <Button label="Check latest" variant="secondary" loading={busy} onPress={check} /> : null}
+      {recovery.kind === 'changed' ? <Button label={removing ? 'Review current score for removal' : 'Keep my score draft'} variant="secondary" disabled={busy}
+        onPress={() => review(recovery.entry)} /> : null}
+    </View>
   );
 }
 
@@ -111,9 +148,10 @@ function ScoreHero({ history, open }: { history: History | undefined; open: () =
   );
 }
 
-export function CreditScores({ journal, busy, commit, download, navigation, children }: {
+export function CreditScores({ journal, busy, commit, download, checkLatest, navigation, children }: {
   navigation: { choice: string; limit: number }; children?: ReactNode;
-  journal: CreditJournal; busy: boolean; commit: (change: JournalChange) => Promise<void>; download: () => Promise<void>;
+  journal: CreditJournal; busy: boolean; commit: (change: ScoreChange) => Promise<void>; download: () => Promise<void>;
+  checkLatest: () => Promise<CreditJournal | null>;
 }) {
   const histories = creditHistories(journal.entries);
   const [choice, select] = useState(navigation.choice);
@@ -123,10 +161,17 @@ export function CreditScores({ journal, busy, commit, download, navigation, chil
   const setLimit = (count: number) => { navigation.limit = count; show(count); };
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [error, setError] = useState('');
+  const [recovery, setRecovery] = useState<ScoreRecovery | null>(null);
   const heading = useRef<Text>(null);
-  const open = (value: Dialog | null) => { setDialog(value); setError(''); };
+  const recoveryText = useRef<Text>(null);
+  const working = useRef(false);
+  const finished = recovery?.kind === 'matches' || recovery?.kind === 'missing';
+  const blocked = finished || recovery?.kind === 'check' || recovery?.kind === 'changed';
+  const open = (value: Dialog | null) => { setDialog(value); setError(''); setRecovery(null); };
   const close = () => { if (!busy) open(null); };
-  const apply = async (change: JournalChange | null) => {
+  const apply = async (change: ScoreChange | null) => {
+    if (blocked || busy || working.current) return;
+    working.current = true;
     setError('');
     try {
       if (change) await commit(change);
@@ -137,9 +182,36 @@ export function CreditScores({ journal, busy, commit, download, navigation, chil
       }
       open(null);
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'Refresh Credit before trying again.');
+      const message = problem instanceof Error ? problem.message : 'Check your latest credit history.';
+      if (change) setRecovery({ kind: 'check', change, error: message });
+      else setError(message);
+    } finally {
+      working.current = false;
     }
   };
+
+  async function check() {
+    if (recovery?.kind !== 'check' || busy || working.current) return;
+    const { change } = recovery;
+    working.current = true;
+    try {
+      const latest = await checkLatest();
+      if (latest) setRecovery(recheckScoreChange(latest, change));
+    } catch (problem) {
+      setRecovery({ kind: 'check', change, error: problem instanceof Error ? problem.message : 'Couldn’t check the latest credit history.' });
+    } finally {
+      working.current = false;
+    }
+  }
+
+  function review(entry: ScoreEntry) {
+    if (!dialog || dialog.action === 'export' || dialog.original?.id !== entry.id || recovery?.kind !== 'changed' || busy) return;
+    setDialog({ ...dialog, original: entry });
+    setRecovery({ kind: 'ready' });
+  }
+
+  const recoveryNotice = recovery ? <ScoreRecoveryNotice recovery={recovery} removing={dialog?.action === 'remove'}
+    textRef={recoveryText} busy={busy} check={() => void check()} review={review} /> : null;
   return (
     <View className="gap-4">
       <ScoreHero history={history} open={() => open({ action: 'edit', original: null })} />
@@ -185,18 +257,21 @@ export function CreditScores({ journal, busy, commit, download, navigation, chil
       )}
       {dialog ? <DialogFocusReturn fallback={heading} /> : null}
       {dialog?.action === 'edit' ? (
-        <ScoreForm journal={journal} original={dialog.original} history={history} busy={busy} close={close} error={error}
+        <ScoreForm journal={journal} original={dialog.original} history={history} busy={busy} close={close}
+          recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind} blocked={blocked} finished={finished}
           save={input => void apply({ action: 'save', input, original: dialog.original })} />
       ) : dialog ? (
-        <BudgetDialog title={dialog.action === 'remove' ? 'Remove this score?' : 'Export a private copy?'} close={close} busy={busy}>
-          <Text className={detail}>{dialog.action === 'remove'
-            ? `Remove ${dialog.original.score} from ${dialog.original.bureau} · ${creditModels[dialog.original.model]} for ${formatFullDate(dialog.original.asOf)}. This permanently deletes the entry in Mintea.`
-            : 'The JSON file includes all your manually entered scores and review dates. Anyone with the file can read it. Save it somewhere private.'}</Text>
+        <BudgetDialog title={dialog.action === 'remove' ? finished ? 'Score removal status' : 'Remove this score?' : 'Export a private copy?'} close={close} busy={busy}
+          focusKey={recovery?.kind} focusTarget={recovery ? recoveryText : undefined}>
+          {!finished ? <Text className={detail}>{dialog.action === 'remove'
+            ? `Remove ${scoreDetails(dialog.original)}. This permanently deletes the entry in Mintea.`
+            : 'The JSON file includes all your manually entered scores and review dates. Anyone with the file can read it. Save it somewhere private.'}</Text> : null}
           {error ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{error}</Text> : null}
-          <Button label={dialog.action === 'remove' ? 'Remove score' : 'Prepare private copy'}
-            variant={dialog.action === 'remove' ? 'danger' : 'primary'} loading={busy}
-            onPress={() => void apply(dialog.action === 'remove' ? dialog : null)} />
-          <Button variant="ghost" label="Cancel" disabled={busy} onPress={close} />
+          {recoveryNotice}
+          {!finished ? <Button label={dialog.action === 'remove' ? 'Remove score' : 'Prepare private copy'}
+            variant={dialog.action === 'remove' ? 'danger' : 'primary'} loading={busy && recovery?.kind !== 'check'} disabled={blocked || busy}
+            onPress={() => void apply(dialog.action === 'remove' ? dialog : null)} /> : null}
+          <Button variant="ghost" label={finished ? 'Done' : 'Cancel'} disabled={busy} onPress={close} />
         </BudgetDialog>
       ) : null}
     </View>

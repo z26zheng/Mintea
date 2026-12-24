@@ -10,6 +10,8 @@ export const creditModels = {
 export type CreditModel = keyof typeof creditModels;
 export type ScoreInput = { bureau: CreditBureau; model: CreditModel; asOf: string; score: number };
 export type ScoreEntry = ScoreInput & { id: string; revision: number };
+export type ScoreChange = { action: 'save'; input: ScoreInput; original: ScoreEntry | null }
+  | { action: 'remove'; original: ScoreEntry };
 export type CreditJournal = {
   userId: string; today: string; entries: ScoreEntry[]; reviewed: Partial<Record<CreditBureau, string>>;
 };
@@ -65,6 +67,25 @@ export function validCreditJournal(raw: unknown, owner: string): raw is CreditJo
     identities.add(identity);
   }
   return Object.entries(value.reviewed).every(([key,date]) => creditBureaus.some(b => b === key) && calendarDay(date));
+}
+
+export type ScoreRecheck = { kind: 'ready' | 'missing' | 'matches' | 'occupied' }
+  | { kind: 'changed'; entry: ScoreEntry };
+
+export function recheckScoreChange(journal: CreditJournal, change: ScoreChange): ScoreRecheck {
+  const { original } = change;
+  const current = original && journal.entries.find(({ id }) => id === original.id);
+  if (original && !current) return { kind: 'missing' };
+  const sameSource = (a: ScoreInput, b: ScoreInput) => a.bureau === b.bureau && a.model === b.model && a.asOf === b.asOf;
+  if (change.action === 'save' && current && sameSource(current, change.input) && current.score === change.input.score) {
+    return { kind: 'matches' };
+  }
+  if (current && current.revision !== original?.revision) return { kind: 'changed', entry: current };
+  if (change.action === 'save') {
+    const other = journal.entries.find((entry) => entry.id !== original?.id && sameSource(entry, change.input));
+    if (other) return { kind: !original && other.score === change.input.score ? 'matches' : 'occupied' };
+  }
+  return { kind: 'ready' };
 }
 
 /** Two different bureaus or score models are independent histories. */
