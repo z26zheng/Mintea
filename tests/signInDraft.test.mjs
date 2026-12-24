@@ -10,7 +10,7 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 });
 
-function form({ platform = 'web', mode, signIn, signUp } = {}) {
+function form({ platform = 'web', mode, status, signIn, signUp } = {}) {
   let index;
   let focusEffect;
   let layoutEffects;
@@ -40,7 +40,7 @@ function form({ platform = 'web', mode, signIn, signUp } = {}) {
     'react-native': { Platform: { OS: platform }, Keyboard: { dismiss: () => focused.push('dismissed') },
       Pressable: 'Pressable', View: 'View', Text: 'Text',
       ScrollView: 'ScrollView', KeyboardAvoidingView: 'KeyboardAvoidingView' },
-    'expo-router': { Redirect: 'Redirect', useLocalSearchParams: () => ({ mode }), useRouter: () => router,
+    'expo-router': { Redirect: 'Redirect', useLocalSearchParams: () => ({ mode, status }), useRouter: () => router,
       useFocusEffect: (effect) => { focusEffect = effect; } },
     '../../lib/auth': { useAuth: () => auth },
     '../../lib/authFlow': authFlow,
@@ -115,6 +115,29 @@ for (const platform of ['ios', 'web']) {
     assert.equal(screen.control('Email').value, 'person@example.test');
   });
 }
+
+test('email-only native forms direct existing Google users to password recovery', () => {
+  for (const platform of ['ios', 'android']) {
+    for (const mode of ['sign-in', 'sign-up']) {
+      const screen = form({ platform, mode, status: 'switch-account',
+        signUp: () => assert.fail('Recovery must not create a second account.'),
+      });
+      assert.ok(screen.elements().some(({ type, props }) => type === 'Text' &&
+        /Used Google on the web\?.*same email.*existing Mintea account/.test(props.children)));
+      assert.equal(screen.control('Choose a Google account'), undefined);
+      screen.control('Email').onChangeText('person@example.test');
+      screen.control('Password').onChangeText('fictional password');
+      screen.control('Set a Mintea password').onPress();
+      assert.deepEqual(screen.destinations, ['/(auth)/forgot-password']);
+      assert.equal(screen.control('Password').value, '');
+      assert.deepEqual(screen.focused, ['dismissed']);
+    }
+  }
+
+  const web = form({ status: 'switch-account' });
+  assert.ok(web.control('Choose a Google account'));
+  assert.equal(web.control('Set a Mintea password'), undefined);
+});
 
 for (const platform of ['web', 'ios', 'android']) {
   test(`leaving the ${platform} account creation form retires only its own request`, async () => {

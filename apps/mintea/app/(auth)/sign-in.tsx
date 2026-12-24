@@ -188,6 +188,15 @@ export default function SignIn() {
     setNotice(null);
   };
 
+  const openPasswordRecovery = () => {
+    const submitted = current.current;
+    if (submitted && (submitted.kind !== 'sign-in' || submitted.accepted)) return;
+    refocus.current = false;
+    clearPassword();
+    if (Platform.OS !== 'web') Keyboard.dismiss();
+    router.push('/(auth)/forgot-password');
+  };
+
   return (
     <Screen>
       <KeyboardAvoidingView
@@ -328,10 +337,7 @@ export default function SignIn() {
 
             {mode === 'sign-in' ? (
               <Pressable
-                onPress={() => {
-                  clearPassword();
-                  router.push('/(auth)/forgot-password');
-                }}
+                onPress={openPasswordRecovery}
                 disabled={busy === 'google' || busy === 'finishing'}
                 accessibilityRole="link"
                 className="mt-4 self-center py-1"
@@ -340,6 +346,22 @@ export default function SignIn() {
                   Forgot your password?
                 </Text>
               </Pressable>
+            ) : null}
+
+            {Platform.OS !== 'web' ? (
+              <View className="mt-4 gap-2">
+                <Text className="text-center text-sm leading-5 text-ink-700 dark:text-ink-200">
+                  Used Google on the web? Use the same email to keep your existing Mintea account and history.
+                  Open the reset link on this device.
+                </Text>
+                <Button
+                  label="Set a Mintea password"
+                  variant="secondary"
+                  onPress={openPasswordRecovery}
+                  disabled={Boolean(busy && busy !== 'sign-in')}
+                  className="!h-auto min-h-12 py-2"
+                />
+              </View>
             ) : null}
 
             <Pressable
