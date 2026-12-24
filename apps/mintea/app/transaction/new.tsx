@@ -293,6 +293,10 @@ function NewTransaction() {
   const destination = isTransfer ? transferDestinations.find((account) => account.id === destinationId) : undefined;
   const sourceLabel = source ? accountChoiceLabel(source, accountQualifiers) : '';
   const destinationLabel = destination ? accountChoiceLabel(destination, accountQualifiers) : '';
+  const accountBalanceNote = !source ? null
+    : isTransfer ? 'Recording leaves both account balances unchanged. Update them in Accounts.'
+    : source.is_manual ? `Recording leaves ${source.visibility === 'family' ? 'the shared balance' : 'this account’s balance'} unchanged. Update it in Accounts.`
+    : 'Your bank updates the balance. If your bank also imports this transaction, it can be counted twice.';
 
   const wrongAmountCurrency = Boolean(amount && amountDraft.currency && source && amountDraft.currency !== source.currency);
   const editableAmount = wrongAmountCurrency ? '' : amount;
@@ -695,11 +699,11 @@ function NewTransaction() {
       </View> : null}
     </View>
   );
-  const previewDescription = isTransfer ? 'Records two linked entries and keeps the transfer out of cash flow. Update account balances from Accounts.'
+  const previewDescription = isTransfer ? 'Records two linked entries and keeps the transfer out of cash flow.'
     : isRefund ? expenseCategory ? `Money returned reduces ${expenseCategory.name} spending in Reports.`
       : 'Choose the original expense category so the money returned reduces that spending in Reports.'
-      : `${categoryNote ?? (outsideBudgetCurrency ? 'The entry appears in Activity. Its category determines how it counts in Reports.'
-        : 'The entry appears in Activity. Its category determines how it counts in Reports and Budget.')} Update account balances from Accounts.`;
+      : categoryNote ?? (outsideBudgetCurrency ? 'The entry appears in Activity. Its category determines how it counts in Reports.'
+        : 'The entry appears in Activity. Its category determines how it counts in Reports and Budget.');
   const previewCurrencyNote = outsideBudgetCurrency
     ? ` The monthly budget counts only ${BUDGET_CURRENCY} activity, so this ${isRefund ? 'refund' : 'expense'} won’t change it.` : '';
   const preview = (
@@ -849,9 +853,9 @@ function NewTransaction() {
                 disabled={busy || sourceOptions.length === 0}
                 buttonRef={accountTrigger}
               />
-              {source && !source.is_manual && !isTransfer ? (
-                <Text accessibilityLiveRegion="polite" className="text-xs leading-4 text-ink-600 dark:text-ink-400">
-                  This creates a separate entry. If your bank imports the same transaction, it can be counted twice.
+              {accountBalanceNote ? (
+                <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-xs leading-4 text-ink-600 dark:text-ink-400">
+                  {accountBalanceNote}
                 </Text>
               ) : null}
             </View>

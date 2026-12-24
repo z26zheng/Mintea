@@ -1690,9 +1690,48 @@ test('only a linked account warns that a manual entry can double-count a bank im
   assert.equal(screen.render()('Text', warning), undefined);
   screen.catalog.data = [{ ...checking, is_manual: false, plaid_item_id: 'plaid' }, savings];
   const linked = screen.render();
-  assert.match(linked('Text', warning).children, /separate entry.*bank imports the same transaction/);
+  assert.match(linked('Text', warning).children, /bank updates the balance.*bank also imports this transaction/);
   linked('SegmentedControl').onChange('transfer');
   assert.equal(screen.render()('Text', warning), undefined);
+});
+
+test('the selected account explains balance effects before recording on a phone', () => {
+  const balanceNote = ({ children }) => typeof children === 'string' && /balances? unchanged/.test(children);
+  for (const kind of ['expense', 'income', 'refund', 'transfer']) {
+    const screen = draftScreen('android', { width: 320 });
+    const [checking, savings] = screen.catalog.data;
+    screen.catalog.data = [checking, { ...savings, visibility: 'family', owner_user_id: kind === 'transfer' ? 'reader' : 'another-member' }];
+    screen.render()('SegmentedControl').onChange(kind);
+    const select = (account) => {
+      screen.render()('PickerField', kind === 'transfer' ? 'From account' : 'Account').onPress();
+      const picker = screen.render()('AccountPicker');
+      picker.onSelect(account);
+      picker.onClose();
+      return screen.render();
+    };
+    assert.equal(screen.render()('Text', balanceNote), undefined);
+    const privateAccount = select(checking);
+    const note = privateAccount('Text', balanceNote);
+    assert.equal(note?.accessibilityLiveRegion, 'polite');
+    assert.equal(note.children, kind === 'transfer'
+      ? 'Recording leaves both account balances unchanged. Update them in Accounts.'
+      : 'Recording leaves this account’s balance unchanged. Update it in Accounts.');
+    assert.equal(privateAccount('Text', ({ children }) => typeof children === 'string' && children.includes('Update account balances from Accounts.')), undefined);
+    if (kind === 'transfer') {
+      privateAccount('PickerField', 'To account').onPress();
+      const picker = screen.render()('AccountPicker');
+      picker.onSelect(screen.catalog.data[1]);
+      picker.onClose();
+      assert.equal(screen.render()('Text', balanceNote)?.children, note.children);
+    } else {
+      assert.equal(select(screen.catalog.data[1])('Text', balanceNote)?.children,
+        'Recording leaves the shared balance unchanged. Update it in Accounts.');
+      screen.catalog.data[1] = { ...screen.catalog.data[1], is_manual: false, plaid_item_id: 'plaid' };
+      const connected = screen.render();
+      assert.equal(connected('Text', balanceNote), undefined);
+      assert.ok(connected('Text', ({ children }) => typeof children === 'string' && children.includes('Your bank updates the balance.')));
+    }
+  }
 });
 
 test('an amount entered with a native decimal-comma keypad records the intended cents', () => {
