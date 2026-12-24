@@ -25,7 +25,7 @@ import { settingsBankDisconnectKey } from './settingsMutations';
 
 const offlineDisconnect = new Error('Connect to the internet before disconnecting your bank.');
 
-function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef }: {
+function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef, refreshing }: {
   expanded: boolean;
   onToggle: () => void;
   busy: boolean;
@@ -37,6 +37,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   phoneDraft?: BankPhoneDraft;
   onPhoneDraft: (draft?: BankPhoneDraft, expected?: BankPhoneDraft) => void;
   targetRef?: Ref<View>;
+  refreshing: boolean;
 }) {
   const { client, session } = useAuth();
   const queries = useQueryClient();
@@ -82,7 +83,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
       if (!onlineManager.isOnline()) throw offlineDisconnect;
       return disconnectPlaidItem(client, item.id, type);
     },
-    onSuccess: async (result) => {
+    onSuccess: (result) => {
       if (result) {
         const bank = item.institution_name || 'Bank';
         const count = result.accountsKept + result.accountsRemoved;
@@ -90,13 +91,15 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
       }
       setAction(null);
       onPhoneDraft();
-      await queries.invalidateQueries();
+      // The disconnect is complete. Refresh the workspace without holding the session open.
+      void queries.invalidateQueries();
     },
     onError: (error) => {
-      if (error !== offlineDisconnect) return queries.invalidateQueries({ queryKey: ['plaid-disconnect-progress'] });
+      if (error !== offlineDisconnect) void queries.invalidateQueries({ queryKey: ['plaid-disconnect-progress'] });
     },
   });
   const close = () => { mutation.reset(); phoneEdit.reset(); setAction(null); };
+  const disconnectBusy = mutation.isPending || refreshing;
   const date = item.last_balance_refreshed_at && new Date(item.last_balance_refreshed_at);
   const refreshedOn = date && timeZone ? tryToIsoDateInTimeZone(date, timeZone) : null;
 
@@ -125,7 +128,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
               <Button label="Discard phone draft" variant="ghost" disabled={busy}
                 onPress={() => { onPhoneDraft(); close(); }} />
             ) : null}
-            <Button label="Finish disconnection" loading={mutation.isPending} onPress={() => mutation.mutate(pendingMode)} />
+            <Button label="Finish disconnection" loading={mutation.isPending} disabled={disconnectBusy} onPress={() => mutation.mutate(pendingMode)} />
           </View>
         ) : action === 'phone' ? (
           <View className="gap-3">
@@ -157,7 +160,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
             </View>
           </View>
         ) : action === 'disconnect' ? (
-          <DisconnectBank connectionLabel={label} headingLevel={4} busy={mutation.isPending} submitting={mutation.isPending} onCancel={close}
+          <DisconnectBank connectionLabel={label} headingLevel={4} busy={disconnectBusy} submitting={mutation.isPending} onCancel={close}
             onConfirm={(mode) => mutation.mutate(mode)} />
         ) : (
           <View className="gap-2">
@@ -174,7 +177,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
               {health.action === 'reconnect' ? (
                 <LinkAccountButton label="Reconnect" itemId={item.id} onLinked={() => queries.invalidateQueries()} />
               ) : null}
-              <Button label="Disconnect" variant="secondary" onPress={() => setAction('disconnect')} />
+              <Button label="Disconnect" variant="secondary" disabled={disconnectBusy} onPress={() => setAction('disconnect')} />
             </View>
           </View>
         )}
@@ -279,6 +282,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                 {index ? <Divider /> : null}
                 <Bank item={item} label={connectionLabels.get(item.id) ?? 'Bank connection'}
                   pendingMode={pendingModes.get(item.id)} expanded={displayedBank === item.id && topic !== 'connect'} busy={busy}
+                  refreshing={items.isFetching || progress.isFetching}
                   targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
                   phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft, expected) => onPhoneDraft(item.id, draft, expected)}
                   onToggle={() => {

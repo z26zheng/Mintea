@@ -33,12 +33,13 @@ function CorrectionAmount({ label, amount, currency, date }: {
   );
 }
 
-function ReviewCard({ review, detected, request, changed, fallback }: {
+function ReviewCard({ review, detected, request, changed, fallback, refreshing }: {
   review: PlaidActivityReview;
   detected: string | null;
   request: FocusRequest | null;
   changed: (request: FocusRequest | null, showHistory?: boolean) => void;
   fallback: () => unknown;
+  refreshing: boolean;
 }) {
   const { client } = useAuth();
   const cache = useQueryClient();
@@ -69,7 +70,8 @@ function ReviewCard({ review, detected, request, changed, fallback }: {
     mutationFn: async (action: BankReviewAction) => {
       setNotice(null);
       if (!onlineManager.isOnline()) throw offlineReview;
-      if (action === 'sync' && review.item_id) {
+      if (action === 'sync') {
+        if (!review.item_id) throw new Error('This bank connection is unavailable. Review your connections and try again.');
         const result = await syncPlaidItem(client, review.item_id, { transactionsOnly: true });
         if (result.activityReviewsRequired) return 'The bank update changed or another correction needs review.';
         return syncIssueNotice(result)?.message ?? null;
@@ -83,9 +85,11 @@ function ReviewCard({ review, detected, request, changed, fallback }: {
       if (!message) changed({ id: review.id, priorState: review.state }, action === 'sync');
     },
     onSettled: (_, error) => {
-      if (error !== offlineReview) return cache.invalidateQueries();
+      // Keep exit available during readback. The card waits for fresh review data.
+      if (error !== offlineReview) void cache.invalidateQueries();
     },
   });
+  const busy = mutation.isPending || refreshing;
 
   return (
     <Card className="gap-4 p-4 sm:p-5">
@@ -128,18 +132,18 @@ function ReviewCard({ review, detected, request, changed, fallback }: {
       <View className="flex-row flex-wrap gap-2">
         {review.state === 'pending' ? (
           <Button label={isRemoval ? 'Approve bank removal' : 'Approve bank correction'}
-            loading={mutation.isPending} onPress={() => mutation.mutate('approve')} />
+            loading={mutation.isPending} disabled={busy} onPress={() => mutation.mutate('approve')} />
         ) : review.state === 'approved' ? (
           <>
-            <Button label="Refresh this bank" disabled={mutation.isPending} onPress={() => mutation.mutate('sync')} />
-            <Button label="Withdraw approval" variant="secondary" disabled={mutation.isPending} onPress={() => mutation.mutate('revoke')} />
+            <Button label="Refresh this bank" disabled={busy} onPress={() => mutation.mutate('sync')} />
+            <Button label="Withdraw approval" variant="secondary" disabled={busy} onPress={() => mutation.mutate('revoke')} />
           </>
         ) : (
           <>
             {review.applied_transaction_id ? <Button ref={transactionButton} label="Open current transaction" variant="secondary" disabled={mutation.isPending}
               onPress={() => openModal({ pathname: '/transaction/[id]', params: { id: review.applied_transaction_id! } },
                 transactionButton.current, fallback)} /> : null}
-            {review.can_restore ? <Button label="Restore saved allocations" loading={mutation.isPending}
+            {review.can_restore ? <Button label="Restore saved allocations" loading={mutation.isPending} disabled={busy}
               onPress={() => mutation.mutate('restore')} /> : null}
           </>
         )}
@@ -182,7 +186,7 @@ export function PlaidActivityReviews({ fallback }: { fallback: () => unknown }) 
   const format = reportingTimestampFormatter(profile.data?.timezone ?? '');
   const card = (review: (typeof active)[number]) => (
     <ReviewCard key={review.id} review={review} detected={format(new Date(review.created_at))}
-      request={request} changed={changed} fallback={fallbackFromReview} />
+      request={request} changed={changed} fallback={fallbackFromReview} refreshing={reviews.isFetching} />
   );
   return (
     <View className="gap-3">

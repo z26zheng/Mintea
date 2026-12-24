@@ -33,7 +33,8 @@ test('everyday account phrases go to visible controls without signing out', () =
     'switch accounts', 'change account', 'change accounts', 'change user', 'different account', 'end session',
     'sign out here', 'sign out on this device', 'log out of this device', 'sign out of this browser',
     'sign out of Mintea', 'switch to another account', 'shared computer', 'sign out shared computer', 'sign out on this computer',
-    'sign out of this computer', 'sign out on this phone', 'sign out on this browser']) {
+    'sign out of this computer', 'sign out on this phone', 'sign out on this browser', 'log out of this phone',
+    'logout on this phone', 'sign me out', 'How do I log out of Mintea?', 'sign in as a different user', 'sign in with another account']) {
     assert.equal(searchWorkspaceCommands(phrase)[0]?.id, 'session', phrase);
     for (const native of [false, true]) assert.equal(searchSettings(phrase, native)[0]?.topic, 'session', phrase);
   }

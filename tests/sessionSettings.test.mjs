@@ -42,7 +42,8 @@ function setup(platform = 'web') {
   const state = [];
   const isMutating = (filters) => [
     ...(screen.busy ? [['settings']] : []), ...screen.pendingKeys,
-  ].filter((mutationKey) => filters.mutationKey.every((value, i) => mutationKey[i] === value)).length;
+  ].filter((mutationKey) => filters.mutationKey.every((value, i) => mutationKey[i] === value) &&
+    (!filters.predicate || filters.predicate({ options: { mutationKey }, state: {} }))).length;
   const useState = (initial) => {
     const slot = position++;
     if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
@@ -487,8 +488,9 @@ test('only selected in-flight operations block switching accounts', async () => 
     ui.screen.pendingKeys.push(key);
     confirm(); // A second operation may start before React updates the buttons.
     assert.deepEqual(ui.events, []);
-    ui.render({ access: true });
-    assert.equal(ui.screen.disclosureControls.get('Sign out or switch account').disabled, true);
+    assert.match(ui.render({ access: true }), /A change is still saving/);
+    assert.equal(ui.screen.disclosureControls.get('Sign out or switch account').disabled,
+      key === mutations.settingsSessionExitKey || key === mutations.settingsAccountDeletionKey);
     assert.equal(ui.buttons.get('Switch account').disabled, true);
     ui.press('Switch account');
     assert.deepEqual(ui.events, []);

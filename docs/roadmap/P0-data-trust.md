@@ -222,6 +222,12 @@ unsaved work. **Cancel** keeps the workspace. Switching ends this sign-in
 and opens an empty sign-in form. Browser tabs sharing this login sign out
 together. Other devices and linked banks stay connected.
 
+Settings search and the main Search both understand “log out of this
+phone”. A bank refresh leaves these controls available. During a confirmed
+bank correction or disconnection you can open the controls and see why
+confirmation is paused. You can leave as soon as the request finishes,
+even while account details refresh.
+
 If another tab is holding the browser storage lock, Mintea waits up to
 five seconds to acquire it. A timed-out request cannot sign anyone out
 later. If the browser denies storage, the same confirmation offers a
@@ -234,6 +240,11 @@ different sign-in clears it. The warning contains no password, token,
 email or financial data. If the browser denies tab storage, Mintea can
 keep the warning only in the open page. A failed exit leaves the session
 active until local removal succeeds.
+
+The warning also covers a switch from a Family invitation. Mintea never
+puts the invitation in that warning. If a returning browser tab can no
+longer read the shared login, it hides the workspace. Allow site data
+and choose **Try again** to check which login is current.
 
 **Cancel sign-in** stops a pending password request and clears the
 password for a fresh attempt. After credentials are accepted, a delayed

@@ -16,7 +16,7 @@ import { BankSettings } from '../../components/settings/BankSettings';
 import { OrganizeSettings, SettingsRow } from '../../components/settings/SettingsLinks';
 import { AccessSettings } from '../../components/settings/AccessSettings';
 import { settingsDraftCount, updateBankPhoneDraft, type SettingsDrafts } from '../../components/settings/settingsDrafts';
-import { sessionExitBlockingMutations } from '../../components/settings/settingsMutations';
+import { settingsNavigationBlockingMutations } from '../../components/settings/settingsMutations';
 import { focusNativeSetting } from '../../components/settings/nativeSettingsFocus';
 import {
   draftDestinations, resolveSettingsSection, resolveSettingsTask, searchSettings, settingsSections, settingsTopics,
@@ -52,7 +52,7 @@ function SettingsWorkspace() {
   const scrollHeader = layoutHeight < headerThreshold;
   const current = resolveSettingsSection(section);
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
-  const exitBusy = useIsMutating(sessionExitBlockingMutations) > 0;
+  const exitBusy = useIsMutating(settingsNavigationBlockingMutations) > 0;
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const { sessionScope, canChangeSignInEmail, retainingSession } = useAuth();

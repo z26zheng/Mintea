@@ -49,6 +49,20 @@ external traffic. The rows below describe separate checks.
 | Find and correct a purchase | A delayed access check preserved a search for more than six seconds without adding it to the URL. Dropping a request before the save and dropping a response after the save both allowed a read-only check. A corrected transaction remained reachable after it left the filter. |
 | Review a bill | A moved occurrence kept its original $15.01 amount after the next charge became $10.01. Opening its alert selected the matching bill among two on the same day. A settled reminder could not trigger a second payment record. |
 
+Additional component and provider tests covered three related cases.
+
+- Opening a tab with unreadable shared storage hid the previous reader’s
+  workspace immediately. After access returned, Retry used the current
+  login, a replacement login or a blank form as appropriate.
+- A failed Family switch retained the interrupted-exit warning on reload
+  without storing the invitation. A late join reply left a newer screen
+  alone. **Check join status** handled a lost response without a second
+  submission.
+- Settings search found “log out of this phone”. A pending bank refresh
+  left both exits available. A submitted bank change paused confirmation
+  only while the write was pending. These checks used simulated bank
+  operations.
+
 Separate runs used a disposable GoTrue instance with local mail capture.
 Password and confirmation flows, link replacement, PKCE recovery in two
 tabs, concurrent switching, online revocation, offline exit, renewal,

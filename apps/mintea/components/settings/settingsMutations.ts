@@ -12,4 +12,15 @@ export const settingsAccountDeletionKey = [...settingsExitBlock, 'account-deleti
 
 export const sessionExitBlockingMutations: MutationFilters = {
   mutationKey: settingsExitBlock,
+  // A bank refresh may apply an earlier approval. It uses the same guarded
+  // sync operation as Refresh banks and need not hold the local session open.
+  predicate: ({ options, state }) => options.mutationKey?.[2] !== settingsBankReviewKey[2] || state.variables !== 'sync',
+};
+
+// Readers can find the exit controls while a bank change saves. Leave navigation
+// in place during an exit or account deletion, which own the current route.
+export const settingsNavigationBlockingMutations: MutationFilters = {
+  mutationKey: settingsExitBlock,
+  predicate: ({ options }) => options.mutationKey?.[2] === settingsSessionExitKey[2] ||
+    options.mutationKey?.[2] === settingsAccountDeletionKey[2],
 };

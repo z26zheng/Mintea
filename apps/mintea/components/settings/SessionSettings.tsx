@@ -216,6 +216,11 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
 
   return (
     <View className="max-w-full gap-3" {...escape} onAccessibilityEscape={action ? cancel : undefined}>
+      {busy && !leave.isPending ? (
+        <Text role="status" accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+          A change is still saving. You can sign out or switch accounts when it finishes.
+        </Text>
+      ) : null}
       {android || !action ? (
         <View collapsable={android ? false : undefined}
           className={belowIdentity ? 'items-stretch gap-3' : 'flex-row flex-wrap items-center justify-between gap-3'}>

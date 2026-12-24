@@ -254,6 +254,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   const slots = [];
   let hook;
   let saving = false;
+  let bankWritePending = false;
   let exitPending = false;
   let routeEffects;
   function useState(initial) {
@@ -277,8 +278,8 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
       useRouter: () => ({ setParams: (next) => Object.assign(params, next) }),
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    '@tanstack/react-query': { useIsMutating: (filters) => filters === mutations.sessionExitBlockingMutations
-      ? Number(exitPending) : Number(saving || exitPending) },
+    '@tanstack/react-query': { useIsMutating: (filters) => filters === mutations.settingsNavigationBlockingMutations
+      ? Number(exitPending) : Number(saving || bankWritePending || exitPending) },
     '../../lib/auth': { useAuth: () => auth },
     '../../lib/workspaceCommands': commands,
     '../../lib/webSignInRecovery': webRecovery,
@@ -396,6 +397,19 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   assert.equal(fields.get('Search settings').value, '');
   assert.equal(panels.access.topic, 'session');
   assert.equal(params.task, undefined);
+  saving = false;
+  bankWritePending = true;
+  render();
+  assert.equal(buttons.get('Profile').disabled, false);
+  assert.equal(buttons.get('Access').disabled, false);
+  assert.equal(fields.get('Search settings').editable, true);
+  fields.get('Search settings').onChangeText('log out of this phone');
+  render();
+  assert.equal(results.get('Sign out or switch account').disabled, false);
+  fields.get('Search settings').onSubmitEditing({ nativeEvent: { text: 'log out of this phone' } });
+  render();
+  assert.equal(panels.access.topic, 'session');
+  bankWritePending = false;
   exitPending = true;
   render();
   assert.equal(buttons.get('Profile').disabled, true);

@@ -18,7 +18,7 @@ export const settingsTopics = {
   timezone: { label: 'Reporting time zone', detail: 'Set the reporting day for your household.', section: 'profile', icon: 'time-outline', keywords: 'timezone calendar day city location' },
   appearance: { label: 'Appearance', detail: 'Choose a theme for this device.', section: 'profile', icon: 'contrast-outline', keywords: 'theme dark light mode system display' },
   session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline',
-    keywords: 'logout log off signout logoff change accounts user users different profile session end shared computer browser this device here',
+    keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea shared computer browser phone this device here on',
     exactAliases: ['sign out here', 'log out here', 'sign out on this device', 'log out on this device',
       'sign out of this device', 'log out of this device', 'sign out of this browser', 'log out of this browser',
       'sign out of mintea', 'switch to another account', 'sign out on this computer', 'sign out of this computer',
@@ -104,6 +104,7 @@ const searchIndex: SettingsResult[] = [
 
 const normalize = (text: string) => text.toLowerCase().normalize('NFKD')
   .replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const conversationalWords = new Set(['a', 'an', 'as', 'can', 'do', 'how', 'i', 'me', 'my', 'of', 'please', 'the', 'to', 'with']);
 
 // Search and navigation only need the destination. Keep draft content, identifiers
 // and previous values out of labels, live regions, search strings and routes.
@@ -125,12 +126,15 @@ export function searchSettings(query: string, native: boolean, drafts?: Settings
   if (!text) return [];
   if (drafts && /^(?:unsaved(?: drafts?)?|drafts?)$/.test(text)) return draftDestinations(drafts);
   const words = text.split(' ');
+  const sessionWords = words.length > 1 ? words.filter((word) => !conversationalWords.has(word)) : words;
   return searchIndex.flatMap((entry) => {
     if (entry.nativeOnly && !native) return [];
     if (entry.exactAliases?.includes(text)) return [{ entry, rank: 1 }];
     const title = normalize(entry.label);
     const titleWords = title.split(' ');
-    const matches = (terms: string[]) => words.every((word) => terms.some((term) => term.startsWith(word)));
+    const queryWords = entry.id === 'session' ? sessionWords : words;
+    if (!queryWords.length) return [];
+    const matches = (terms: string[]) => queryWords.every((word) => terms.some((term) => term.startsWith(word)));
     if (!matches([...titleWords, ...normalize(entry.keywords).split(' ')])) return [];
     const rank = title === text ? 0 : title.startsWith(text) ? 1 : matches(titleWords) ? 2 : 3;
     return [{ entry, rank }];

@@ -11,7 +11,7 @@ import { SettingsDisclosure, SettingsHeading, SettingsLinks, type SettingsPanelP
 import { DeviceLockSettings } from './DeviceLockSettings';
 import { PushNotificationSettings } from './PushNotificationSettings';
 import { exitLinks, securityLinks, settingsTopics } from './settingsCatalog';
-import { sessionExitBlockingMutations } from './settingsMutations';
+import { settingsNavigationBlockingMutations } from './settingsMutations';
 
 export function AccessSettings({ topic, onTopic, targetRef, revealSession, hasDrafts, emailDraft, onEmailDraft }: SettingsPanelProps & {
   hasDrafts: boolean;
@@ -19,7 +19,7 @@ export function AccessSettings({ topic, onTopic, targetRef, revealSession, hasDr
   onEmailDraft: SetSignInEmailDraft;
 }) {
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
-  const exitBusy = useIsMutating(sessionExitBlockingMutations) > 0;
+  const exitBusy = useIsMutating(settingsNavigationBlockingMutations) > 0;
   return (
     <View className="gap-4">
       <Card className="overflow-hidden">

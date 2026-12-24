@@ -19,8 +19,8 @@ action and never requests a bank login.
   a second fictional household and relaunch. Check the former user's drafts,
   session and cached data are absent. Start with a short display and the
   keyboard open. Repeat through **More → Profile**. In Search try
-  “switch account” and “log out of this phone”. Opening a search result
-  should show the controls and wait for a decision.
+  “switch account” and “log out of this phone”. Repeat in Settings search.
+  Opening a search result should show the controls and wait for a decision.
 - Hold a password reply, choose **Cancel sign-in** and check that the
   password is empty. Hold the following security check and choose
   **Cancel and sign out**. During slow initial household verification,
@@ -47,6 +47,13 @@ action and never requests a bank login.
   Verify the error leaves sign-out available. Reconnect after switching.
   Check that the bank request never runs and that the device retries any
   pending notification removal for the previous login.
+- While a bank refresh is running, open Profile and sign out. For a
+  confirmed correction or disconnection, check the waiting message and
+  verify that sign-out becomes available when the write finishes.
+- Hold the reply to a confirmed Family join. Leave the screen, sign in as
+  another person and release the reply. Verify that the new screen and
+  balances stay intact. In a separate run, lose the reply and use **Check
+  join status** to confirm membership without a second submission.
 - From the lock screen, start an unlock and choose **Switch account**.
   The review must show no name, email or balance. Cancel, repeat and confirm.
   Sign in as a second fictional user, then repeat with **Sign out**. A late

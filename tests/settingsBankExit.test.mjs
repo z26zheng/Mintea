@@ -44,6 +44,8 @@ function bankAction(file, component) {
       normalizePlaidPhoneNumber: (phone) => phone,
       disconnectPlaidItem: (_client, id, mode) => { requests.push([id, mode]); return reply?.(); },
       approvePlaidActivityReview: (_client, { id }, approved) => { requests.push([id, approved]); return reply?.(); },
+      syncPlaidItem: (_client, id, options) => { requests.push([id, options]); return reply?.(); },
+      syncIssueNotice: () => null,
       updatePlaidItemPhone: (_client, { id }, phone) => { requests.push([id, phone]); return reply?.(); },
     },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
@@ -96,6 +98,32 @@ test('a pending bank phone save allows local exit and can only clear its submitt
 const item = { id: 'bank-item', owner_user_id: 'reader' };
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };
 
+test('refreshing a reviewed bank leaves local exit available while preventing a competing review action', async () => {
+  const bank = bankAction('PlaidActivityReviews', 'ReviewCard');
+  const props = { review: { ...review, state: 'approved', item_id: item.id }, changed: () => {} };
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  bank.setReply(() => { started.resolve(); return reply.promise; });
+  bank.find(props, 'Button', 'Refresh this bank').onPress();
+  await started.promise;
+  assert.deepEqual(bank.requests, [[item.id, { transactionsOnly: true }]]);
+  assert.equal(bank.queryClient.isMutating({ mutationKey: ['settings'] }), 1);
+  assert.equal(bank.queryClient.isMutating(mutations.sessionExitBlockingMutations), 0);
+  assert.equal(bank.find({ ...props, refreshing: true }, 'Button', 'Withdraw approval').disabled, true);
+  reply.resolve({ activityReviewsRequired: false });
+  assert.equal(await bank.operation() instanceof Error, false);
+  bank.queryClient.clear();
+});
+
+test('refreshing a review without a bank connection leaves its approval in place', async () => {
+  const bank = bankAction('PlaidActivityReviews', 'ReviewCard');
+  const props = { review: { ...review, state: 'approved', item_id: null }, changed: () => {} };
+  bank.find(props, 'Button', 'Refresh this bank').onPress();
+  assert.match((await bank.operation()).message, /bank connection is unavailable/i);
+  assert.deepEqual(bank.requests, []);
+  bank.queryClient.clear();
+});
+
 for (const [title, start] of [
   ['disconnecting a bank', () => {
     const bank = bankAction('BankSettings', 'Bank');
@@ -128,7 +156,14 @@ for (const [title, start] of [
       confirm();
       await started.promise;
       assert.equal(queryClient.isMutating(mutations.sessionExitBlockingMutations), 1);
+      const readback = Promise.withResolvers();
+      let invalidated = false;
+      queryClient.invalidateQueries = () => { invalidated = true; return readback.promise; };
       reply.resolve();
+      const settled = await Promise.race([operation().then(() => true), new Promise((resolve) => setImmediate(() => resolve(false)))]);
+      readback.resolve();
+      assert.equal(settled, true, 'bank cache readback must not hold the session open');
+      assert.equal(invalidated, true);
       assert.equal(await operation() instanceof Error, false);
       assert.equal(queryClient.isMutating(mutations.sessionExitBlockingMutations), 0);
       assert.deepEqual(requests, expected);
