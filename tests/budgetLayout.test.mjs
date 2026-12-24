@@ -974,6 +974,25 @@ test('a lost or stale contribution Undo requires a fresh read before another rev
   }
 });
 
+test('when another device has changed the goal a rejected Undo explains the new balance after refresh', async () => {
+  for (const code of ['40001', undefined]) {
+    const { open, render, props, state, press } = contributionActivity();
+    const write = Promise.withResolvers();
+    props.correction.reverse = () => write.promise;
+    open();
+    press('Undo $2.00');
+    props.revision++;
+    props.correction.savedCents = 3801;
+    state.entry.canReverse = false;
+    render();
+    write.reject(Object.assign(new Error('old review'), { code }));
+    await setImmediate();
+    assert.match(render(), /This goal changed.*\$2\.00 contribution is still recorded.*latest balance is \$38\.01/);
+    press('Dismiss update');
+    assert.doesNotMatch(render(), /This goal changed|Undo contribution/);
+  }
+});
+
 test('private contribution activity shows both dates for a recurring addition while requiring MFA', () => {
   const profile = { id: 'owner', household_id: 'household', timezone: 'UTC' };
   const entries = [

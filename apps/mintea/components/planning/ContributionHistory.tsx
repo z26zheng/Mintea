@@ -114,12 +114,25 @@ function Entries({ id, name, revision, correction, toggle }: {
   }
   if (history.isPending || history.isFetching || !profile.data) return <Skeleton className="my-3 h-16" />;
   const dateTime = reportingTimestampFormatter(profile.data.timezone);
-  const unresolved = outcome && revision === outcome.revision && !history.data.some((entry) => entry.id === outcome.id && entry.reversedAt);
+  const reviewedEntry = outcome && history.data.find((entry) => entry.id === outcome.id);
+  const unresolved = outcome && revision === outcome.revision && !reviewedEntry?.reversedAt;
+  // A rejected write refreshes the goal before its error reaches this view.
+  // Keep the result visible even when that refresh loaded a newer revision.
+  const stillRecorded = outcome && revision !== outcome.revision && reviewedEntry && !reviewedEntry.reversedAt &&
+    (outcome.status === 'stale' || outcome.status === 'unknown');
   return (
     <View className="gap-2 pt-1">
       <Text className="text-xs leading-5 text-ink-500 dark:text-ink-400">
         {history.data.length ? 'Starting amounts, edits and linked balances are separate.' : 'No contributions recorded yet.'}
       </Text>
+      {stillRecorded && reviewed ? (
+        <View className="items-start gap-1">
+          <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-ink-800 dark:text-ink-200">
+            {`This goal changed. The ${formatMoney(reviewedEntry.amount_cents)} contribution is still recorded. Your latest balance is ${formatMoney(reviewed.savedCents)}.`}
+          </Text>
+          <Button label="Dismiss update" variant="ghost" onPress={() => setOutcome(undefined)} />
+        </View>
+      ) : null}
       {unresolved && outcome ? (
         outcome.status === 'saving' || outcome.status === 'checking' ?
           <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
