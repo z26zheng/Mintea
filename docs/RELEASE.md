@@ -204,7 +204,11 @@ integration can start a production build before GitHub Actions finishes.
    [CSV purchase date check](../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql).
    Check contract `20261224040000`, then apply the
    [transaction audience check](../supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql).
-   Verify `20261224050000` and a cleared deployment revision before
+   Check contract `20261224050000`, then apply the
+   [private savings correction](../supabase/migrations/20261224060000_reverse_private_goal_contribution.sql).
+   Check contract `20261224060000`, then apply
+   [reviewed bill payments](../supabase/migrations/20261224070000_review_private_bill_payments.sql).
+   Verify `20261224070000` and a cleared deployment revision before
    deploying workers. Use two clients to submit the same amount from
    the same goal revision with distinct requests. Confirm a single
    increase and one history entry. Only the successful request should
@@ -219,6 +223,13 @@ integration can start a production build before GitHub Actions finishes.
    Activity. Repeat while another session shares the account or changes
    membership. The stale write must fail with `40001` and leave the newer
    record intact. Verify that checking a lost response makes no write.
+   For a bill payment, confirm that existing paid, moved and ignored
+   occurrences survive the upgrade and heuristic matches still need review.
+   Submit a reviewed match for a payment from the bill owner’s private
+   account. Only the bill owner should be able to read the association.
+   A reminder candidate prepared before the match should be excluded while
+   the match is valid. Correct the ledger payment and confirm that the
+   reminder is eligible again.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
    the cleanup migration and service-only access to the completion function.
@@ -234,7 +245,13 @@ integration can start a production build before GitHub Actions finishes.
    and `save_reviewed_transaction_edit`. Verify one signature per name,
    the expected arguments and search path, invoker rights on the read,
    definer rights on the other two functions and authenticated-only API
-   access. A missing or failed check stops the job before worker promotion.
+   access. The private bill payment gate checks the candidate, read,
+   save and reminder RPCs, including their full result shapes and
+   authenticated-only execution. It also checks that row security is enabled
+   and API roles lack direct access to both private bill payment tables.
+   The triggers that protect occurrence edits and retire invalid matches
+   must be enabled. A missing or failed check stops the job before worker
+   promotion.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
    integrations for email feedback and native dispatch require their own
@@ -245,7 +262,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261224050000@<full commit SHA>` for the exact build.
+   result must equal `20261224070000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

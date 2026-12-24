@@ -41,8 +41,10 @@ async function withDatabase(run, beforeReversal) {
       alter default privileges in schema public grant all on tables to anon, authenticated;
       alter default privileges in schema public grant all on sequences to anon, authenticated;
     `);
-    for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
-      if (file === reversalMigration && beforeReversal) continue;
+    const files = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
+    const cutoff = beforeReversal ? files.indexOf(reversalMigration) : files.length;
+    assert.ok(cutoff >= 0, 'The reversal migration is required.');
+    for (const file of files.slice(0, cutoff)) {
       const sql = await readFile(new URL(file, migrations), 'utf8');
       await db.exec(file === '20260727000100_initial_schema.sql' ? sql
         .replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -57,7 +59,7 @@ async function withDatabase(run, beforeReversal) {
       [households[alice], bob]);
     await db.query('update profiles set household_id = $1 where id = $2', [households[alice], bob]);
     const prior = beforeReversal ? await beforeReversal(db, households) : undefined;
-    if (beforeReversal) await db.exec(await readFile(new URL(reversalMigration, migrations), 'utf8'));
+    for (const file of files.slice(cutoff)) await db.exec(await readFile(new URL(file, migrations), 'utf8'));
     await run(db, households, prior);
   } finally {
     await db.close();

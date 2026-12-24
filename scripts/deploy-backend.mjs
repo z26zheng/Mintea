@@ -259,7 +259,78 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    ) as private_goal_correction_guard
+    ) as private_goal_correction_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224070000'
+    ) and not exists (
+      select 1
+      from (values
+        ('public.reviewed_bill_payment_matches'),
+        ('public.reviewed_bill_payment_requests')
+      ) as storage(relation)
+      left join pg_catalog.pg_class rel on rel.oid = to_regclass(storage.relation)
+      where rel.oid is null or rel.relkind <> 'r' or not rel.relrowsecurity
+        or exists (
+          select 1 from (values ('anon'), ('authenticated'), ('service_role')) as api(role)
+          where has_table_privilege(api.role, rel.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+            or has_any_column_privilege(api.role, rel.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+        )
+    ) and not exists (
+      select 1
+      from (values
+        ('public.accounts', 'retire_bill_matches_for_account', 'public.retire_reviewed_bill_payment_matches()'),
+        ('public.accounts', 'retire_bill_matches_for_account_deletion', 'public.retire_reviewed_bill_payment_matches()'),
+        ('public.recurring_bill_occurrences', 'retire_bill_matches_for_occurrence', 'public.retire_reviewed_bill_payment_matches()'),
+        ('public.recurring_bill_plans', 'retire_bill_matches_for_plan', 'public.retire_reviewed_bill_payment_matches()'),
+        ('public.recurring_bill_occurrences', 'guard_reviewed_bill_payment_occurrence', 'public.guard_reviewed_bill_payment_occurrence()')
+      ) as expected(relation, trigger_name, handler)
+      where not exists (
+        select 1 from pg_catalog.pg_trigger trigger
+        join pg_catalog.pg_proc handler on handler.oid = trigger.tgfoid
+        where trigger.tgrelid = to_regclass(expected.relation) and trigger.tgname = expected.trigger_name
+          and trigger.tgfoid = to_regprocedure(expected.handler) and trigger.tgenabled in ('O', 'A')
+          and handler.prosecdef and ('search_path=""' = any(handler.proconfig)) is true
+          and not has_function_privilege('authenticated', handler.oid, 'EXECUTE')
+          and not has_function_privilege('anon', handler.oid, 'EXECUTE')
+          and not has_function_privilege('service_role', handler.oid, 'EXECUTE')
+      )
+    ) and not exists (
+      select 1
+      from (
+        select signature, input_names, volatility, true as security_definer,
+          array['bill_id', 'nominal_date', 'payment_id', 'payment_date', 'amount_cents', 'plan_revision',
+            'occurrence_revision', 'payment_revision', 'review_token', 'payment_description'] as output_names,
+          array['uuid', 'date', 'uuid', 'date', 'bigint', 'timestamptz', 'timestamptz', 'timestamptz', 'text', 'text']::regtype[] as output_types
+        from (values
+          ('public.list_reviewed_bill_payment_candidates(uuid,uuid,date,integer)',
+            array['p_household_id', 'p_bill_id', 'p_nominal_date', 'p_limit'], 's'),
+          ('public.read_reviewed_bill_payment_matches(uuid)', array['p_household_id'], 's'),
+          ('public.save_reviewed_bill_payment_match(uuid,uuid,date,timestamptz,timestamptz,uuid,timestamptz,text,boolean,uuid)',
+            array['p_household_id', 'p_bill_id', 'p_nominal_date', 'p_plan_revision', 'p_occurrence_revision',
+              'p_payment_id', 'p_payment_revision', 'p_review_token', 'p_remove', 'p_request_id'], 'v')
+        ) as match(signature, input_names, volatility)
+        union all select 'public.confirm_bill_reminder_candidates(jsonb)', array['p_candidates'], 's', false,
+          array['plan_id', 'nominal_date', 'due_date'], array['uuid', 'date', 'date']::regtype[]
+      ) as payment
+      left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(payment.signature)
+      where rpc.oid is null or rpc.prokind <> 'f' or rpc.prosecdef <> payment.security_definer
+        or rpc.provolatile::text <> payment.volatility or rpc.prorettype <> 'record'::regtype or not rpc.proretset
+        or rpc.proargnames is distinct from (payment.input_names || payment.output_names)
+        or rpc.proargmodes is distinct from (
+          array_fill('i'::"char", array[cardinality(payment.input_names)]) ||
+          array_fill('t'::"char", array[cardinality(payment.output_names)])
+        )
+        or rpc.proallargtypes[rpc.pronargs + 1:]::regtype[] is distinct from payment.output_types
+        or rpc.pronargdefaults <> 0 or rpc.provariadic <> 0
+        or ('search_path=""' = any(rpc.proconfig)) is distinct from true
+        or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        or has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        or exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    ) as private_bill_payment_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -301,6 +372,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].private_goal_correction_guard !== true) {
     throw new Error('Could not verify the private savings correction migration and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].private_bill_payment_guard !== true) {
+    throw new Error('Could not verify the private bill payment migration, storage and RPCs. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
