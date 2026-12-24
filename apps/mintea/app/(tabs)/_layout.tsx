@@ -47,6 +47,8 @@ export default function TabsLayout() {
   });
   const unreadCount = countUnreadNotifications(notifications.data ?? []);
 
+  const alertsLabel = compactTabs ? 'Alerts' : 'Notifications';
+
   useAdoptDeviceTimezone();
 
   return (
@@ -118,6 +120,7 @@ export default function TabsLayout() {
         name="dashboard"
         options={{
           title: 'Dashboard',
+          tabBarAccessibilityLabel: compactTabs ? 'Home' : 'Dashboard',
           tabBarLabel: compactTabs ? 'Home' : 'Dashboard',
           tabBarIcon: icon('grid-outline', 'grid'),
         }}
@@ -126,6 +129,7 @@ export default function TabsLayout() {
         name="accounts"
         options={{
           title: 'Accounts',
+          tabBarAccessibilityLabel: 'Accounts',
           tabBarIcon: icon('wallet-outline', 'wallet'),
         }}
       />
@@ -133,6 +137,7 @@ export default function TabsLayout() {
         name="transactions"
         options={{
           title: 'Transactions',
+          tabBarAccessibilityLabel: compactTabs ? 'Activity' : 'Transactions',
           tabBarLabel: compactTabs ? 'Activity' : 'Transactions',
           tabBarIcon: icon('swap-horizontal-outline', 'swap-horizontal'),
         }}
@@ -141,6 +146,7 @@ export default function TabsLayout() {
         name="budget"
         options={{
           title: 'Budget',
+          tabBarAccessibilityLabel: 'Budget',
           tabBarIcon: icon('pie-chart-outline', 'pie-chart'),
         }}
       />
@@ -148,7 +154,8 @@ export default function TabsLayout() {
         name="notifications"
         options={{
           title: 'Notifications',
-          tabBarLabel: compactTabs ? 'Alerts' : 'Notifications',
+          tabBarLabel: alertsLabel,
+          tabBarAccessibilityLabel: unreadCount > 0 ? `${alertsLabel}, ${unreadCount} unread` : alertsLabel,
           tabBarIcon: icon('notifications-outline', 'notifications'),
           tabBarBadge:
             unreadCount > 0 ? (unreadCount > 99 ? '99+' : unreadCount) : undefined,

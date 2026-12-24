@@ -251,7 +251,7 @@ for (const [width, height, position] of [[320, 568, 'bottom'], [980, 344, 'botto
       '@expo/vector-icons': { Ionicons: 'Icon' },
       'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
       '@tanstack/react-query': { useQuery: () => ({}) },
-      '@mintea/core': { notificationsQuery: () => ({}), countUnreadNotifications: () => 0 },
+      '@mintea/core': { notificationsQuery: () => ({}), countUnreadNotifications: () => 3 },
       '../../lib/auth': { useAuth: () => ({ session: {} }), useClient: () => ({}) },
       '../../lib/theme': { useTheme: () => ({ colors: {} }), palette: { mint: {}, ink: {} } },
       '../../lib/breakpoints': { useBreakpoint: () => ({ isCompact: width < 768, width }) },
@@ -260,6 +260,9 @@ for (const [width, height, position] of [[320, 568, 'bottom'], [980, 344, 'botto
     });
     const { screenOptions, children } = Layout().props;
     assert.equal(screenOptions.tabBarPosition, position);
+    assert.deepEqual(children.slice(0,5).map(({ props }) => props.options.tabBarAccessibilityLabel),
+      position === 'bottom' ? ['Home', 'Accounts', 'Activity', 'Budget', 'Alerts, 3 unread']
+        : ['Dashboard', 'Accounts', 'Transactions', 'Budget', 'Notifications, 3 unread']);
     const { options } = children.find(({ props }) => props.name === 'settings').props;
     assert.match(options.tabBarAccessibilityLabel, /profile.*settings.*switch account.*sign out/i);
     if (position === 'bottom') assert.equal(options.tabBarLabel, 'Profile');

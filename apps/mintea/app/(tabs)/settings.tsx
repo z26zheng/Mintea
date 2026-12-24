@@ -235,7 +235,7 @@ export default function Settings() {
       showsVerticalScrollIndicator={false}
     >
       <View className="w-full max-w-6xl self-center">
-        <PageHeader title="Settings" />
+        <PageHeader title="Profile & settings" />
 
         <ProfileAccess
           name={profile.data?.display_name}
