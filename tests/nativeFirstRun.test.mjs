@@ -1147,6 +1147,8 @@ test('Android sign-in cancel focuses a blank, masked password unless the reader 
     assert.ok(screen.actions.has('Show password'));
     assert.equal(screen.focus.includes('Password'), false);
 
+    screen.flushFrames();
+    assert.equal(screen.focus.includes('Password'), false, 'Let the disappearing Cancel button release focus first');
     if (next === 'edit email') {
       const email = screen.fields.get('Email address');
       email.onPressIn();

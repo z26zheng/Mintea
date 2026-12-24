@@ -164,9 +164,17 @@ export default function SignIn() {
       passwordInput.current?.focus();
     };
     if (Platform.OS !== 'android') return focusPassword();
-    // Wait for Android to make the secure field editable before moving keyboard focus.
-    const frame = requestAnimationFrame(focusPassword);
-    return () => cancelAnimationFrame(frame);
+    // Removing the focused Cancel button can send Android focus to Home
+    // even after the keyboard opens. Let that layout finish before asking
+    // for the secure field, and honor any new action in the meantime.
+    let focusFrame: number | undefined;
+    const layoutFrame = requestAnimationFrame(() => {
+      if (focusAfterPasswordCancel.current) focusFrame = requestAnimationFrame(focusPassword);
+    });
+    return () => {
+      cancelAnimationFrame(layoutFrame);
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+    };
   }, [busy]);
 
   useEffect(() => {
