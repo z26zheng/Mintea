@@ -16,7 +16,7 @@ import {
   type GestureResponderEvent,
   type View as NativeView,
 } from 'react-native';
-import { useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRoute } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -68,7 +68,10 @@ import { categoryImpactContext } from '../../lib/categoryImpact';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useRouteModal } from '../../lib/routeModal';
-import { recordedActivityBalanceNote, recordedActivityKey, sameActivityScope, type ActivityScope, type RecordedActivityOutcome } from '../../lib/recordedActivityOutcome';
+import {
+  activityAccountSetups, currentActivityAccountSetup, recordedActivityBalanceNote, recordedActivityKey, sameActivityScope,
+  type ActivityFilterState as FilterState, type ActivityScope, type RecordedActivityOutcome,
+} from '../../lib/recordedActivityOutcome';
 import { editedActivityKey, isActivityEditTarget, type EditedActivityOutcome } from '../../lib/editedActivityOutcome';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { inlineEscape } from '../../lib/useInlineFocus';
@@ -124,18 +127,6 @@ type LinkedFilters = {
   fromOverview?: string;
   resetFilters?: string;
   focusSearch?: string;
-};
-type FilterState = {
-  scope: Scope;
-  accounts: string[];
-  merchants: string[];
-  categories: string[];
-  tags: string[];
-  attributedToMe: boolean;
-  direction: Direction;
-  period: Period;
-  customRange: DateRange | null;
-  amount: LedgerAmountRange;
 };
 type Selection = { scope: ActivityScope; key: string; pages: TransactionPage[]; ids: Set<string> };
 type CategoryCheck = { kind: 'check'; action: 'categorize'; requestId: string; skipped: number; scope: ActivityScope };
@@ -305,6 +296,7 @@ function Transactions() {
   const { client, session, sessionScope } = useAuth();
   const access = useAccountAccess();
   const focused = useIsFocused();
+  const { key: routeKey } = useRoute();
   const consumeActivitySearch = useWorkspaceActivitySearch();
   const navigation = useNavigation<{ setParams(next: Partial<LinkedFilters>): void }>();
   const openModal = useRouteModal();
@@ -540,6 +532,28 @@ function Transactions() {
     ? { viewerId: session.user.id, householdId, revision: access?.revision ?? 0, sessionScope } : null;
   const currentActivityScope = useRef(activityScope);
   currentActivityScope.current = activityScope;
+  // The list can remount while account setup is still on top of it. Apply
+  // the handoff when this exact Activity route is visible and access is ready.
+  useLayoutEffect(() => {
+    const monitor = access?.monitor;
+    const scope = currentActivityScope.current;
+    if (!focused || !monitor || !scope || access.status !== 'ready') return;
+    const pending = activityAccountSetups.get(monitor);
+    if (pending?.routeKey !== routeKey) return;
+    const setup = currentActivityAccountSetup(monitor, scope);
+    activityAccountSetups.delete(monitor);
+    if (!setup || setup.linkedKey !== linkedKey || linkPending) return;
+    if (setup.scope.revision !== scope.revision) {
+      setState(setup.filters);
+      changeSearch(setup.searchInput, true);
+      const saved = setup.savedSearch;
+      if (saved && workspace && householdId) setAppliedSearch({ ...saved, workspace, householdId });
+    }
+    if (setup.recorded) {
+      queryClient.setQueryData<RecordedActivityOutcome>(recordedActivityKey(setup.token), { ...scope, ...setup.recorded });
+      setPendingRecordingToken(setup.token);
+    }
+  }, [access?.monitor, access?.revision, access?.status, focused, householdId, linkPending, linkedKey, queryClient, routeKey, sessionScope, workspace]);
   const scopedRecording = recordingOutcome && activityScope && sameActivityScope(recordingOutcome, activityScope)
     ? recordingOutcome.entry : undefined;
   const [editToken, setEditToken] = useState<string | null>(null);
@@ -645,11 +659,25 @@ function Transactions() {
   function openEntry(action: 'add' | 'import', opener: unknown) {
     if (entryBlocked || !entryAccessIsCurrent() || (action === 'import' && !canImport)) return;
     const fallback = () => heading.current;
-    if (action === 'import' || setup) {
-      openModal(action === 'import' ? '/import' : { pathname: '/account/new', params: { recordActivity: '1' } }, opener, fallback);
+    if (action === 'import') {
+      openModal('/import', opener, fallback);
       return;
     }
     if (!activityScope) return;
+    const activityReturn = globalThis.crypto?.randomUUID?.() ?? `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    if (setup) {
+      const monitor = access?.monitor;
+      if (monitor) {
+        const text = latestSearchInput.current;
+        activityAccountSetups.set(monitor, {
+          token: activityReturn, scope: activityScope, routeKey, linkedKey,
+          filters: state, searchInput: text,
+          ...(savedAssociation && text.trim() === search ? { savedSearch: savedAssociation } : {}),
+        });
+      }
+      openModal({ pathname: '/account/new', params: { recordActivity: '1', ...(monitor ? { activityReturn } : {}) } }, opener, fallback);
+      return;
+    }
     const pendingKey = recordedActivityKey(pendingRecordingToken);
     if (pendingRecordingToken && queryClient.getQueryData<RecordedActivityOutcome>(pendingKey)?.entry) {
       if (confirmationToken) queryClient.removeQueries({ queryKey: recordedActivityKey(confirmationToken), exact: true });
@@ -657,7 +685,6 @@ function Transactions() {
     } else if (pendingRecordingToken) {
       queryClient.removeQueries({ queryKey: pendingKey, exact: true });
     }
-    const activityReturn = globalThis.crypto?.randomUUID?.() ?? `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     queryClient.setQueryData<RecordedActivityOutcome>(recordedActivityKey(activityReturn), activityScope);
     setPendingRecordingToken(activityReturn);
     openModal({ pathname: '/transaction/new', params: { activityReturn, ...(filteredAccountId ? { accountId: filteredAccountId } : {}) } },

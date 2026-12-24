@@ -27,6 +27,7 @@ import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useRememberCreatedAccountFocus, useReplaceRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { accountTypeColumns, normalizeOpeningBalance } from '../../lib/manualAccountEntry';
+import { confirmActivityAccountSetup } from '../../lib/recordedActivityOutcome';
 import { useTheme } from '../../lib/theme';
 
 const accountTypes: Array<{
@@ -49,7 +50,7 @@ type AccountAttempt = {
   input: CreateManualAccountInput;
   viewer: string;
   transferSetup?: string;
-  recordActivity?: { revision: number; sessionScope: object };
+  recordActivity?: { revision: number; sessionScope: object; activityReturn?: string };
   check?: { defaultCurrency?: string };
 };
 const emptyBalance: BalanceDraft = { amount: '', touched: false, direction: 'usual' };
@@ -61,7 +62,9 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const { client, session, sessionScope } = useAuth();
   const replaceModal = useReplaceRouteModal();
   const rememberCreatedAccountFocus = useRememberCreatedAccountFocus();
-  const { transferSetup, recordActivity } = useLocalSearchParams<{ transferSetup?: string; recordActivity?: string }>();
+  const { transferSetup, recordActivity, activityReturn } = useLocalSearchParams<{
+    transferSetup?: string; recordActivity?: string; activityReturn?: string;
+  }>();
   const { handoff, monitor, revision } = useTransferAccountSetup();
   const focused = useIsFocused();
   const { colors } = useTheme();
@@ -171,11 +174,18 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
       setSaveIssue(null);
       const receipt = request.recordActivity ? { viewer: request.viewer, householdId: request.input.householdId,
         accountId: account.id, ...request.recordActivity } : undefined;
-      if (receipt && currentSessionScope.current === receipt.sessionScope) rememberCreatedAccountFocus(receipt);
+      let returningToActivity = false;
+      if (receipt && currentSessionScope.current === receipt.sessionScope) {
+        rememberCreatedAccountFocus(receipt);
+        if (receipt.activityReturn) returningToActivity = confirmActivityAccountSetup(monitor, receipt.activityReturn, {
+          viewerId: receipt.viewer, householdId: receipt.householdId, revision: receipt.revision, sessionScope: receipt.sessionScope,
+        }, receipt.accountId);
+      }
       finish(receipt);
       const refreshing = queryClient.invalidateQueries();
-      // The recorder checks its account and scope separately. Other refreshes
-      // can finish while the confirmation is available.
+      // Settle the access check before letting the Activity continuation open
+      // a draft. A later cache rotation would otherwise remount that draft.
+      if (returningToActivity && monitor.getSnapshot().revision === receipt?.revision) return monitor.verifyAfterReturn();
       if (!request.recordActivity) return refreshing;
     },
     onError: (error: Error & { code?: string }, { input, check }) => {
@@ -238,7 +248,9 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     if (!recording || latestReceipt.current !== recording || !recordAccountId || latestRecordAccount.current !== recordAccountId ||
         !focused || create.isPending || !readOnline() || !receiptAccessIsCurrent(recording) || !take()) return;
     latestReceipt.current = null;
-    replaceModal({ pathname: '/transaction/new', params: { accountId: recordAccountId } });
+    replaceModal({ pathname: '/transaction/new', params: {
+      accountId: recordAccountId, ...(typeof activityReturn === 'string' ? { accountSetupReturn: activityReturn } : {}),
+    } });
   }
 
   const openActivity: NonNullable<LinkProps['onPress']> = (event) => {
@@ -346,7 +358,8 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     const next: AccountAttempt = {
       viewer,
       ...(typeof transferSetup === 'string' && transferSetup ? { transferSetup }
-        : recordActivity === '1' ? { recordActivity: { revision, sessionScope } } : {}),
+        : recordActivity === '1' ? { recordActivity: { revision, sessionScope,
+          ...(typeof activityReturn === 'string' ? { activityReturn } : {}) } } : {}),
       input: {
         householdId,
         requestId: `account-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,

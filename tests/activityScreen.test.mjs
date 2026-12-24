@@ -57,7 +57,9 @@ function renderedText(node) {
 }
 
 function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390,
-  effects = false, platform = 'web', motionAllowed = true, document, consumeActivitySearch } = {}) {
+  effects = false, platform = 'web', motionAllowed = true, document, consumeActivitySearch,
+  routeKey = 'activity', initialScope = {}, access = { status: 'ready', revision: 0 },
+  monitor = { getSnapshot: () => access }, } = {}) {
   const dismissal = dismissalHarness(platform);
   const slots = [];
   let index = 0;
@@ -72,7 +74,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const frames = new Map();
   const nativeFocus = [];
   let viewer = { id: 'reader', household_id: 'household', timezone: 'UTC' };
-  let sessionScope = {};
+  let sessionScope = initialScope;
   let focused = true;
   const cache = new QueryClient();
   const profile = { isSuccess: true, data: viewer, refetch: async () => { reads.push('profile'); } };
@@ -87,8 +89,6 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const opened = [];
   const openDetails = [];
   const reads = [];
-  const access = { status: 'ready', revision: 0 };
-  const monitor = { getSnapshot: () => access };
   const accountCatalog = { isSuccess: true, data: [{ id: accountId, name: 'Checking', visibility: 'family', household_id: 'household', currency: 'USD' }],
     refetch: async () => { reads.push('accounts'); } };
   const merchantCatalog = { isSuccess: true, data: [] };
@@ -196,7 +196,8 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     '../../lib/categoryImpact': categoryImpact,
     '../../lib/useIosDismissalRecovery': dismissal.hook,
     '../../lib/segmentStyles': segmentStyles,
-    'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => params, useNavigation: () => navigation },
+    'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => params, useNavigation: () => navigation,
+      useRoute: () => ({ key: routeKey }) },
     '../../components/transactionPresentation': presentation,
     '../../components/LedgerFilters': {
       LedgerDateFilter: 'LedgerDateFilter',
@@ -286,6 +287,13 @@ function assertAddRoute(route, selectedAccountId) {
   assert.equal(route.params.accountId, selectedAccountId);
   assert.equal(typeof route.params.activityReturn, 'string');
   assert.ok(route.params.activityReturn);
+}
+
+function assertAccountSetupRoute(route) {
+  assert.equal(route.pathname, '/account/new');
+  assert.equal(route.params.recordActivity, '1');
+  assert.ok(route.params.activityReturn);
+  return route.params.activityReturn;
 }
 
 test('Activity distinguishes both transfer accounts on phone and desktop and omits stale account labels', () => {
@@ -667,7 +675,7 @@ test('Activity offers account setup only for a verified household without a tran
     screen.action('Import transactions').props.onPress({ currentTarget: {} });
     assert.equal(screen.opened.at(-1), '/import');
     screen.action('Add manual account').props.onPress({ currentTarget: {} });
-    assert.deepEqual(screen.opened.at(-1), { pathname: '/account/new', params: { recordActivity: '1' } });
+    assertAccountSetupRoute(screen.opened.at(-1));
     assert.match(renderedText(screen.list().props.ListEmptyComponent), help);
   }
   for (const status of [{ data: [bank] }, { data: [], isFetching: true }, { data: [], isPaused: true },
@@ -993,6 +1001,58 @@ test('Activity displays a saved entry outside the review search without resettin
   screen.action('Dismiss confirmation').props.onPress();
   screen.render();
   assert.equal(screen.action('View transaction'), undefined);
+});
+
+test('the first purchase returns with Activity filters and its exact receipt after the new account rotates access', () => {
+  const access = { status: 'ready', revision: 0 };
+  const initialScope = {};
+  const monitor = { getSnapshot: () => access, verifiedAccountAdded: (receipt) => receipt.accountId === accountId };
+  const options = { access, initialScope, monitor, effects: true };
+  const origin = activityScreen(options);
+  origin.accountCatalog.data = [];
+  origin.page.data.pages[0].transactions = [];
+  origin.render();
+  origin.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: '+12.75' } });
+  origin.render();
+  origin.action('Find exact amount · Money in').props.onPress();
+  origin.render();
+  origin.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'Coffee' } });
+  origin.render();
+  const expectedFilters = origin.filters();
+  assert.equal(expectedFilters.direction, 'income');
+  origin.action('Add manual account').props.onPress({ currentTarget: {} });
+  const token = assertAccountSetupRoute(origin.opened[0]);
+  const originalScope = { viewerId: 'reader', householdId: 'household', revision: 0, sessionScope: initialScope };
+  recordingOutcome.confirmActivityAccountSetup(monitor, token, originalScope, accountId);
+  access.revision = 1;
+  const newScope = { ...originalScope, revision: 1 };
+  const purchase = { ...transaction, id: 'first-purchase', amount_cents: -1275, household_id: 'household', account_id: accountId, is_hidden: false };
+
+  const returned = activityScreen(options);
+  returned.setFocused(false);
+  returned.page.data.pages[0].transactions = [];
+  returned.render();
+  recordingOutcome.recordDuringAccountSetup(monitor, token, { ...newScope, sessionScope: {} }, { id: 'wrong-login', accountId });
+  recordingOutcome.recordDuringAccountSetup(monitor, token, newScope, { id: purchase.id, accountId });
+  recordingOutcome.recordDuringAccountSetup(monitor, token, newScope, { id: 'second-result', accountId });
+  const other = activityScreen({ ...options, routeKey: 'other-activity' });
+  other.render();
+  assert.equal(other.action('View transaction'), undefined);
+  assert.equal(other.filters().search, undefined);
+
+  returned.setFocused(true);
+  returned.page.dataUpdatedAt = Date.now();
+  returned.setDetail(purchase);
+  returned.render();
+  returned.render();
+  assert.deepEqual(returned.filters(), expectedFilters);
+  assert.ok(returned.find(({ props }) => props.children === 'Transaction recorded. Your current Activity filters don’t show it.'));
+  returned.action('View transaction').props.onPress({ currentTarget: {} });
+  assert.equal(returned.opened.at(-1).params.id, purchase.id);
+  returned.action('Dismiss confirmation').props.onPress();
+  returned.render();
+  assert.equal(returned.action('View transaction'), undefined);
+  assert.equal(recordingOutcome.currentActivityAccountSetup(monitor, newScope), undefined);
 });
 
 test('manual recordings explain the unchanged balance and open the verified account without resetting filters', () => {
@@ -1684,7 +1744,7 @@ test('after first-account recording, the empty review queue offers Activity with
   before.page.data.pages[0].transactions = [];
   before.render();
   before.action('Add manual account').props.onPress({ currentTarget: {} });
-  assert.deepEqual(before.opened, [{ pathname: '/account/new', params: { recordActivity: '1' } }]);
+  assertAccountSetupRoute(before.opened[0]);
 
   // Account creation rotates the access cache. The originating review link
   // still applies when the new account and its first purchase are verified.

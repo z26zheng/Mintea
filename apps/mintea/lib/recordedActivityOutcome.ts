@@ -1,9 +1,65 @@
-import type { AccountRow } from '@mintea/core';
+import type { AccountRow, ActivitySearchSettings, DateRange, SavedActivitySearch } from '@mintea/core';
 import type { QueryClient } from '@tanstack/react-query';
+import type { LedgerAmountRange } from '../components/transactionPresentation';
+import type { createAccountAccessMonitor } from './accountAccess';
 
 export type ActivityScope = { viewerId: string; householdId: string; revision: number; sessionScope: object };
 type RecordedEntry = { id: string; accountId: string; destinationAccountId?: string };
 export type RecordedActivityOutcome = ActivityScope & { entry?: RecordedEntry; completedAt?: number };
+
+export type ActivityFilterState = Pick<ActivitySearchSettings, 'scope' | 'attributedToMe' | 'direction' | 'period'> & {
+  accounts: string[];
+  merchants: string[];
+  categories: string[];
+  tags: string[];
+  customRange: DateRange | null;
+  amount: LedgerAmountRange;
+};
+
+type SetupMonitor = Pick<ReturnType<typeof createAccountAccessMonitor<unknown>>, 'getSnapshot' | 'verifiedAccountAdded'>;
+type ActivityAccountSetup = {
+  token: string;
+  scope: ActivityScope;
+  routeKey: string;
+  linkedKey: string;
+  filters: ActivityFilterState;
+  searchInput: string;
+  savedSearch?: SavedActivitySearch & { settings: ActivitySearchSettings };
+  accountId?: string;
+  recorded?: { entry: RecordedEntry; completedAt: number };
+};
+
+// A verified account addition rotates the query cache and remounts Activity.
+// Carry just this route's search across that change, with no data in the URL.
+export const activityAccountSetups = new WeakMap<SetupMonitor, ActivityAccountSetup>();
+
+export function confirmActivityAccountSetup(monitor: SetupMonitor, token: string, scope: ActivityScope, accountId: string) {
+  const setup = activityAccountSetups.get(monitor);
+  if (!setup || setup.token !== token || setup.accountId || !sameActivityScope(setup.scope, scope)) return false;
+  setup.accountId = accountId;
+  return true;
+}
+
+export function currentActivityAccountSetup(monitor: SetupMonitor, scope: ActivityScope) {
+  const setup = activityAccountSetups.get(monitor);
+  const { status, revision } = monitor.getSnapshot();
+  if (!setup?.accountId || status !== 'ready' || revision !== scope.revision ||
+      setup.scope.viewerId !== scope.viewerId || setup.scope.householdId !== scope.householdId ||
+      setup.scope.sessionScope !== scope.sessionScope) return;
+  if (setup.scope.revision === scope.revision || monitor.verifiedAccountAdded({
+    revision: setup.scope.revision, accountId: setup.accountId, viewer: scope.viewerId, householdId: scope.householdId,
+    sessionScope: scope.sessionScope,
+  })) return setup;
+}
+
+export function recordDuringAccountSetup(
+  monitor: SetupMonitor, token: string, scope: ActivityScope, entry: RecordedEntry, completedAt = Date.now(),
+) {
+  const setup = currentActivityAccountSetup(monitor, scope);
+  if (setup?.token === token && setup.accountId === entry.accountId && !setup.recorded) {
+    setup.recorded = { entry, completedAt };
+  }
+}
 
 export function recordedActivityBalanceNote(account: Pick<AccountRow, 'is_manual' | 'visibility'>, transfer: boolean) {
   if (transfer) return 'No money moved in Mintea. The account balances stay as they were.';

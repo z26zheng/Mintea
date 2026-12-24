@@ -28,7 +28,7 @@ import {
 import { useAuth } from '../../lib/auth';
 import { useTransferAccountSetup } from '../../lib/accountAccessBoundary';
 import { refreshRecordedActivity } from '../../lib/refreshRecordedActivity';
-import { deliverRecordedActivity, recordedActivityBalanceNote } from '../../lib/recordedActivityOutcome';
+import { deliverRecordedActivity, recordDuringAccountSetup, recordedActivityBalanceNote } from '../../lib/recordedActivityOutcome';
 import { manualRecordingScope, manualRecordingStore } from '../../lib/manualRecording';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { categoryImpact, categoryImpactContext } from '../../lib/categoryImpact';
@@ -134,7 +134,9 @@ function NewTransaction() {
   const motionAllowed = useMotionAllowed();
   const scroll = useRef<ScrollView>(null);
   const dismiss = useDismiss('/(tabs)/transactions');
-  const { accountId: linkedAccountId, activityReturn } = useLocalSearchParams<{ accountId?: string; activityReturn?: string }>();
+  const { accountId: linkedAccountId, activityReturn, accountSetupReturn } = useLocalSearchParams<{
+    accountId?: string; activityReturn?: string; accountSetupReturn?: string;
+  }>();
   const queryClient = useQueryClient();
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -424,22 +426,24 @@ function NewTransaction() {
   useEffect(() => {
     if (!recorded || !completed || !focused || completedExit.current || balanceReturn.current ||
         !monitor.verifiedScope() || monitor.getSnapshot().revision !== revision) return;
+    const scope = { viewerId: completed.viewerId, householdId: completed.input.householdId, revision, sessionScope };
+    const entry = { id: recorded, accountId: completed.input.accountId,
+      ...(completed.input.destinationAccountId ? { destinationAccountId: completed.input.destinationAccountId } : {}) };
     if (addReceipt) {
       completedExit.current = true;
       replaceModal({ pathname: '/transaction/[id]', params: { id: recorded, focus: 'add-receipt' } });
-    } else if (typeof activityReturn === 'string' && router.canGoBack() && deliverRecordedActivity(queryClient, activityReturn, {
-      viewerId: completed.viewerId, householdId: completed.input.householdId, revision, sessionScope,
-    }, {
-      id: recorded, accountId: completed.input.accountId,
-      ...(completed.input.destinationAccountId ? { destinationAccountId: completed.input.destinationAccountId } : {}),
-    }, completedAt.current)) {
+    } else if (typeof activityReturn === 'string' && router.canGoBack() &&
+        deliverRecordedActivity(queryClient, activityReturn, scope, entry, completedAt.current)) {
       completedExit.current = true;
       dismiss();
-    } else if (recordedHeading.current) {
-      if (Platform.OS === 'web') recordedHeading.current.focus();
-      else AccessibilityInfo.sendAccessibilityEvent(recordedHeading.current, 'focus');
+    } else {
+      if (typeof accountSetupReturn === 'string') recordDuringAccountSetup(monitor, accountSetupReturn, scope, entry, completedAt.current);
+      if (recordedHeading.current) {
+        if (Platform.OS === 'web') recordedHeading.current.focus();
+        else AccessibilityInfo.sendAccessibilityEvent(recordedHeading.current, 'focus');
+      }
     }
-  }, [activityReturn, addReceipt, completed, dismiss, focused, monitor, queryClient, recorded, revision, router, sessionScope]);
+  }, [accountSetupReturn, activityReturn, addReceipt, completed, dismiss, focused, monitor, queryClient, recorded, revision, router, sessionScope]);
 
   useEffect(() => {
     const returningBalance = balanceReturn.current;

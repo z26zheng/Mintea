@@ -10,6 +10,7 @@ import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import { verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
 
@@ -89,7 +90,7 @@ function load(file, modules, environment = {}) {
   return exports;
 }
 
-function accountEntry(platform, { transferSetup, recordActivity, invalidateQueries, destinationCurrency, width = 1280 } = {}) {
+function accountEntry(platform, { transferSetup, recordActivity, activityReturn, invalidateQueries, verifyAfterReturn, destinationCurrency, width = 1280 } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -97,7 +98,9 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
   const routes = [];
   const creations = [];
   const access = { revision: 0, status: 'ready' };
-  const monitor = { getSnapshot: () => access, verifiedScope: () => access.status === 'ready' ? 'verified' : undefined };
+  const monitor = { getSnapshot: () => access, verifiedScope: () => access.status === 'ready' ? 'verified' : undefined,
+    verifiedAccountAdded: ({ accountId, revision }) => accountId === 'created' && revision + 1 === access.revision,
+    verifyAfterReturn };
   let sessionScope = {};
   let recording = null;
   const writes = [];
@@ -174,7 +177,7 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
       useWindowDimensions: () => ({ width, fontScale: 1 }),
     },
-    'expo-router': { Link: 'Link', useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup, recordActivity }) },
+    'expo-router': { Link: 'Link', useIsFocused: () => true, useLocalSearchParams: () => ({ transferSetup, recordActivity, activityReturn }) },
     '../../lib/routeModal': {
       useReplaceRouteModal: () => (route) => routes.push(route),
       useRememberCreatedAccountFocus: () => (receipt) => creations.push(receipt),
@@ -225,6 +228,7 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
     '../../lib/choiceKeyboard': {},
     '../../lib/formKeyboard': formKeyboard,
     '../../lib/manualAccountEntry': { accountTypeColumns, normalizeOpeningBalance },
+    '../../lib/recordedActivityOutcome': recordingOutcome,
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useDismiss': { useDismiss: () => () => { dismissed++; } },
   }, { document: doc, requestAnimationFrame: (callback) => { frames.set(++frameId, callback); return frameId; },
@@ -254,7 +258,8 @@ function accountEntry(platform, { transferSetup, recordActivity, invalidateQueri
   }
   return {
     access, accounts, routes, creations, defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads, transferConfirmations,
-    followUp, controls, doc,
+    followUp, controls, doc, monitor,
+    get sessionScope() { return sessionScope; },
     paint() { for (const [id, callback] of [...frames]) { frames.delete(id); callback(); } },
     changeSession() { sessionScope = {}; },
     disconnect() { online = false; },
@@ -284,9 +289,12 @@ const createdAccount = {
   currency: 'USD', is_manual: true, is_asset: true, visibility: 'private', current_balance_cents: 0,
 };
 
-test('first-account setup offers Record activity for the exact confirmed account after cache rotation', () => {
+test('first-account setup offers Record activity for the exact confirmed account after cache rotation', async () => {
+  const accessRead = Promise.withResolvers();
   const entry = accountEntry('web', {
     recordActivity: '1',
+    activityReturn: 'first-from-activity',
+    verifyAfterReturn: () => accessRead.promise,
     invalidateQueries: () => {
       assert.equal(entry.creations.length, 1);
       const { accountId, viewer, householdId, revision } = entry.creations[0];
@@ -295,14 +303,22 @@ test('first-account setup offers Record activity for the exact confirmed account
       });
     },
   });
-  completeAccountSetup(entry);
+  const setup = { token: 'first-from-activity', scope: { viewerId: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope } };
+  recordingOutcome.activityAccountSetups.set(entry.monitor, setup);
+  const completing = completeAccountSetup(entry);
+  assert.equal(setup.accountId, 'created');
   assert.equal(entry.render()('ModalHeader').title, 'Account added');
   entry.accounts.data = [{ ...createdAccount, id: 'older' }];
   assert.equal(entry.render()('Record activity'), undefined);
   assert.equal(entry.dismissed, 0);
 
-  entry.access.revision = 1;
   entry.accounts.data.push(createdAccount);
+  assert.equal(entry.render()('Record activity').disabled, true);
+  entry.render()('Record activity').onPress();
+  assert.deepEqual(entry.routes, []);
+  entry.access.revision = 1;
+  accessRead.resolve();
+  await completing;
   entry.accounts.isFetching = true;
   const checking = entry.render();
   assert.equal(checking('SaveSummary').title, 'Checking account…');
@@ -320,7 +336,7 @@ test('first-account setup offers Record activity for the exact confirmed account
   saved('Record activity').onPress();
   saved('Record activity').onPress();
   saved('Done').onPress();
-  assert.deepEqual(entry.routes, [{ pathname: '/transaction/new', params: { accountId: 'created' } }]);
+  assert.deepEqual(entry.routes, [{ pathname: '/transaction/new', params: { accountId: 'created', accountSetupReturn: setup.token } }]);
   assert.equal(entry.dismissed, 0);
 });
 

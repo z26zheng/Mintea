@@ -35,7 +35,7 @@ function load(name, modules, browser, extra = '', timers = { setTimeout, clearTi
 }
 
 function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, categoryGroups = [], bottomInset = 42,
-  activityReturn } = {}) {
+  activityReturn, accountSetupReturn } = {}) {
   const slots = [];
   const commands = [];
   const hardware = new Set();
@@ -84,7 +84,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   const handoff = createTransferAccountSetup();
   const scene = {};
   let accessRevision = 0;
-  const monitor = { getSnapshot: () => ({ revision: accessRevision }),
+  const monitor = { getSnapshot: () => ({ revision: accessRevision, status: 'ready' }),
     verifiedScope: () => accountAccessFingerprint('reader', [
       { user_id: 'reader', household_id: 'household', role: 'owner' },
     ], catalog.data),
@@ -123,7 +123,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     dispatch: (action) => { assert.equal(removeGuard, null); commands.push(['dispatch', action]); } };
   const expo = {
     useIsFocused: () => focused,
-    useLocalSearchParams: () => ({ accountId: link, activityReturn }),
+    useLocalSearchParams: () => ({ accountId: link, activityReturn, accountSetupReturn }),
     usePathname: () => '/transaction/new',
     useNavigation: () => navigation,
     useRoute: () => ({ key: 'new-transaction' }),
@@ -237,6 +237,12 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   }
   return {
     render, commands, requests, catalog, profile, categories, modalOpeners, handoff, persisted, cleared, captured,
+    expectAccountSetupOutcome() {
+      const setup = { token: accountSetupReturn, accountId: link,
+        scope: { viewerId: 'reader', householdId: profile.data.household_id, revision: accessRevision, sessionScope } };
+      recordingOutcome.activityAccountSetups.set(monitor, setup);
+      return setup;
+    },
     expectRecordingOutcome() {
       cache.setQueryData(recordingOutcome.recordedActivityKey(activityReturn), {
         viewerId: 'reader', householdId: profile.data.household_id, revision: accessRevision, sessionScope,
@@ -1352,6 +1358,19 @@ test('Record returns once to the originating list with the exact entry and its s
   assert.equal(screen.recordingCompletedAt(), now);
   assert.deepEqual(screen.commands.filter(([type]) => type !== 'keyboard'), [['dismiss']]);
   refresh.resolve();
+});
+
+test('the first saved transaction keeps its confirmation and carries its receipt back to Activity', async () => {
+  const screen = draftScreen('web', { link: 'checking', accountSetupReturn: 'first-purchase' });
+  const setup = screen.expectAccountSetupOutcome();
+  fillRecording(screen)('Header').onSave();
+  await screen.saved();
+  const saved = screen.render();
+  assert.equal(saved('ModalHeader').title, 'Transaction recorded');
+  assert.deepEqual(setup.recorded?.entry, { id: 'saved-transaction', accountId: 'checking' });
+  assert.ok(!screen.commands.some(([type]) => type === 'dismiss'));
+  saved('Button', 'Done').onPress();
+  assert.deepEqual(screen.commands.at(-1), ['dismiss']);
 });
 
 test('a recorded transfer returns its source entry and is identified as a transfer', async () => {
