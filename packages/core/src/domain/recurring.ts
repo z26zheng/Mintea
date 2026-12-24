@@ -416,11 +416,16 @@ function isReviewedBillPaymentAccount(plan: BillPlanRow, account?: BillAccount) 
     account.currency?.trim().toUpperCase() === plan.currency;
 }
 
+/** The occurrence constraint leaves this many slots for rejected payments. */
+export const BILL_IGNORED_PAYMENT_LIMIT = 20;
+
 /** A single inferred payment still needs an explicit way to confirm it. */
 export function canReviewBillPaymentMatch(event: BillEvent, account?: BillAccount): boolean {
   const plan = event.bill.plan;
   if (!plan || plan.state !== 'tracked' || !isReviewedBillPaymentAccount(plan, account)) return false;
   if (event.reviewedPaymentMatch) return true;
+  // Removal appends this payment to the list so inference cannot reattach it.
+  if ((event.override?.ignored_payment_ids?.length ?? 0) >= BILL_IGNORED_PAYMENT_LIMIT) return false;
   const due = event.override?.moved_date ?? event.nominalDate;
   const cutoff = plan.cancellation_effective_date;
   if (cutoff && (event.nominalDate >= cutoff || due >= cutoff)) return false;
@@ -526,7 +531,8 @@ export function subscriptionReviewAgenda(
   for (const event of events) {
     const plan = byId.get(event.bill.id)?.plan;
     if (!plan || event.status !== 'expected' || event.date < today ||
-        (plan.cancellation_effective_date && event.date >= plan.cancellation_effective_date)) continue;
+        (plan.cancellation_effective_date && (event.date >= plan.cancellation_effective_date ||
+          event.nominalDate >= plan.cancellation_effective_date))) continue;
     // A moved date can coincide with another date in the same schedule.
     // Count both obligations, once per original due date.
     const key = JSON.stringify([plan.id, event.nominalDate]);
@@ -1170,7 +1176,7 @@ export function buildRecurringWorkspace({
         (!payment.splitParent || payment.amountCents === expectedAmount) &&
         Math.abs(dayNumber(payment.date) - dayNumber(date)) <= paymentTolerance(plan.cadence),
       );
-      if (cancellationDate && date >= cancellationDate && event.status === 'expected') {
+      if (cancellationDate && (date >= cancellationDate || nominalDate >= cancellationDate) && event.status === 'expected') {
         const laterCharges = matches.filter((payment) => payment.date >= cancellationDate &&
           (!manualSubscription || linkedIds.has(payment.id) || plausibleSubscriptionCharge(payment.amountCents, plan.amount_cents)));
         for (const payment of laterCharges) {

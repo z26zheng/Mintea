@@ -5,6 +5,7 @@ import { getRandomValues, randomUUID } from 'expo-crypto';
 import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  BILL_IGNORED_PAYMENT_LIMIT,
   OVERDUE_ESTIMATE_DAYS,
   addBillDays,
   addBillMonths,
@@ -925,11 +926,13 @@ export default function Bills() {
 
   function match(event: BillEvent, rejected: boolean, fromReview = false) {
     if (paymentScope.current.attempt) return;
+    const ignored = event.override?.ignored_payment_ids ?? [];
+    if (rejected && (!event.paymentId || ignored.length >= BILL_IGNORED_PAYMENT_LIMIT)) return;
     void change({
       change: 'occurrence', event, status: 'expected', fromReview,
       movedDate: event.override?.moved_date ?? null,
       ignoredPaymentIds: rejected && event.paymentId
-        ? [...new Set([...(event.override?.ignored_payment_ids ?? []), event.paymentId])].slice(-20)
+        ? [...new Set([...ignored, event.paymentId])]
         : [],
     }, rejected ? 'Payment unmatched. The due date is open again.' : 'Posted payments checked again.');
   }

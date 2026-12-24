@@ -2,6 +2,7 @@ import { Fragment, type Ref, type RefObject, useId, useRef, useState } from 'rea
 import { Pressable, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
+  BILL_IGNORED_PAYMENT_LIMIT,
   canCompareBill,
   canRecordBillCancellation,
   formatFullDate,
@@ -195,6 +196,8 @@ function BillDetails({
   const tracked = bill.plan?.state === 'tracked';
   const statement = isCardStatementPlan(bill.plan) ? bill.plan : null;
   const reviewed = event?.reviewedPaymentMatch;
+  const ignoredFull = !reviewed && !statement && (event?.status === 'expected' || event?.status === 'posted') &&
+    (event.override?.ignored_payment_ids?.length ?? 0) >= BILL_IGNORED_PAYMENT_LIMIT;
   const eventPayment = reviewed ? {
     id: reviewed.payment_id, date: reviewed.payment_date, amountCents: reviewed.amount_cents,
   } : event?.paymentId ? bill.payments.find(({ id }) => id === event.paymentId) : undefined;
@@ -301,6 +304,11 @@ function BillDetails({
         </View>
       ) : null)}
 
+      {tracked && ignoredFull ? (
+        <Text className={SUBTLE_TEXT}>
+          This date already ignores {BILL_IGNORED_PAYMENT_LIMIT} payments. Recheck matches to consider them all again.
+        </Text>
+      ) : null}
       {tracked && event ? (
         <View className="flex-row flex-wrap gap-2">
           <Fragment key={onCalendarStatus ? event.status : undefined}>
@@ -325,6 +333,8 @@ function BillDetails({
             ) : event.status === 'paid' || event.status === 'skipped' ? (
               <BillActionButton label={event.status === 'paid' ? 'Undo mark paid' : 'Undo skip'}
                 onPress={(press) => changePayment('expected', press)} disabled={paymentActionsDisabled} />
+            ) : ignoredFull ? (
+              <BillActionButton label="Recheck matches" onPress={() => onMatch(event, false)} disabled={paymentActionsDisabled} />
             ) : event.paymentId && !reviewed ? (
               <BillActionButton label="Not this payment" onPress={() => onMatch(event, true)} disabled={paymentActionsDisabled} />
             ) : null}

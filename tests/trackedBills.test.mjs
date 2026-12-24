@@ -80,6 +80,40 @@ test('one explicit payment settles its reviewed occurrence before inference, eve
   }
 });
 
+test('a new match always leaves room to ignore the debit if the reader removes it', () => {
+  const event = workspace({ plans: [plan({ cadence: 'once', updated_at: billRevision })], accounts: [privateChecking] }).events[0];
+  const ignored = Array.from({ length: 20 }, (_, index) => String(index));
+  const override = { status: 'expected', moved_date: null, ignored_payment_ids: ignored };
+  for (const candidate of [event, { ...event, status: 'posted', paymentId: 'inferred' }]) {
+    assert.equal(canReviewBillPaymentMatch({ ...candidate, override }, privateChecking), false);
+    assert.equal(canReviewBillPaymentMatch({ ...candidate, override: {
+      ...override, ignored_payment_ids: ignored.slice(0, -1),
+    } }, privateChecking), true);
+  }
+});
+
+test('moving a canceled renewal earlier cannot restore its bill, review or reminders', () => {
+  const ending = plan({ classification: 'subscription', updated_at: billRevision, cancellation_effective_date: '2026-12-23' });
+  const inputs = { accounts: [privateChecking], plans: [ending], overrides: [{
+    bill_id: ending.id, nominal_date: ending.anchor_date, moved_date: '2026-12-22',
+    status: 'expected', ignored_payment_ids: [], updated_at: billRevision,
+  }] };
+  const active = workspace({ ...inputs, plans: [{ ...ending, cancellation_effective_date: null }] });
+  const event = active.upcoming[0];
+  assert.equal(event.date, '2026-12-22');
+  const stale = { ...event, bill: { ...event.bill, plan: ending } };
+  assert.equal(canReviewBillPaymentMatch(stale, privateChecking), false);
+  assert.deepEqual(buildBillDueAlerts([stale], TODAY, '2026-12-24'), []);
+  assert.deepEqual(calendarReminders([stale], TODAY, '2026-12-24'), []);
+  assert.equal(subscriptionReviewAgenda([stale.bill], [stale], TODAY, true).rows[0].next, undefined);
+  for (const reviewedPaymentMatches of [[], [{ ...reviewedPayment, occurrence_revision: billRevision }]]) {
+    const current = workspace({ ...inputs, reviewedPaymentMatches });
+    assert.deepEqual(current.upcoming, []);
+    assert.deepEqual(current.events, []);
+    assert.deepEqual(current.totals, []);
+  }
+});
+
 test('changed evidence cannot settle a reviewed due date and a removed match stays ignored', () => {
   const plans = [plan({ updated_at: billRevision, cadence: 'once' })];
   const baseline = { plans, accounts: [privateChecking], reviewedPaymentMatches: [reviewedPayment] };
