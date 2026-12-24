@@ -2,10 +2,6 @@ import { unwrap, type MinteaClient } from './client';
 import type { Database, TransactionRow } from '../types/database';
 import type { TransactionEditorContext, TransactionEditPatch } from '../domain/transactionEditor';
 
-export async function fetchTransactionEditorContext(client: MinteaClient, transactionId: string): Promise<TransactionEditorContext> {
-  return unwrap(await client.rpc('transaction_editor_context', { p_transaction_id: transactionId }).single());
-}
-
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 export type ManualDescriptionReview = Database['public']['Functions']['preview_manual_description_replacement']['Returns'][number];
 
@@ -52,8 +48,16 @@ export async function moveManualTransaction(client: MinteaClient, move: Reviewed
   }));
 }
 
-export async function fetchTransactionEditorSnapshot(client: MinteaClient, transactionId: string, signal: RequestSignal) {
-  return unwrap(await client.rpc('read_reviewed_transaction_edit_snapshot', { p_transaction_id: transactionId }).abortSignal(signal).single());
+export async function fetchTransactionEditorSnapshot(client: MinteaClient, transactionId: string, signal?: RequestSignal) {
+  const request = client.rpc('read_reviewed_transaction_edit_snapshot', { p_transaction_id: transactionId });
+  return unwrap(await (signal ? request.abortSignal(signal) : request).single());
+}
+
+/** Prefer the complete snapshot when presenting a transaction for review. */
+export async function fetchTransactionEditorContext(client: MinteaClient, transactionId: string): Promise<TransactionEditorContext> {
+  // The legacy context RPC omits the audience. Obtain it at review time,
+  // never by reading a newer audience while submitting an earlier draft.
+  return (await fetchTransactionEditorSnapshot(client, transactionId)).context;
 }
 
 export async function fetchTransactionCategorySuggestion(
