@@ -621,6 +621,7 @@ export function ModalHeader({
   headingLevel = 1,
   subtitle,
   onClose,
+  backLabel,
   closeDisabled,
   action,
 }: {
@@ -629,6 +630,7 @@ export function ModalHeader({
   headingLevel?: 1 | 2 | 3;
   subtitle?: string;
   onClose: () => void;
+  backLabel?: string;
   closeDisabled?: boolean | undefined;
   action?: { label: string; onPress: () => void; disabled?: boolean };
 }) {
@@ -641,10 +643,10 @@ export function ModalHeader({
         disabled={closeDisabled}
         accessibilityState={{ disabled: closeDisabled }}
         accessibilityRole="button"
-        accessibilityLabel={`Close ${title}`}
+        accessibilityLabel={backLabel ?? `Close ${title}`}
         className={`h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${closeDisabled ? "opacity-50" : ""}`}
       >
-        <DecorativeIcon name="close" size={21} color={colors.textMuted} />
+        <DecorativeIcon name={backLabel ? "arrow-back" : "close"} size={21} color={colors.textMuted} />
       </Pressable>
 
       <View className="min-w-0 flex-1">

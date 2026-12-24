@@ -59,6 +59,7 @@ function renderedText(node) {
 
 function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390,
   effects = false, platform = 'web', motionAllowed = true, document, consumeActivitySearch,
+  accountActivity,
   routeKey = 'activity', initialScope = {}, access = { status: 'ready', revision: 0 },
   monitor = { getSnapshot: () => access }, } = {}) {
   const dismissal = dismissalHarness(platform);
@@ -233,11 +234,11 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     render({ flushEffects = true } = {}) {
       index = 0;
       queuedEffects = [];
-      tree = exports.Transactions();
+      tree = exports.Transactions({ accountActivity });
       if (flushEffects) this.flushEffects();
     },
     flushEffects() { queuedEffects.splice(0).forEach((effect) => effect()); },
-    renderRoute() { index = 0; return exports.default(); },
+    renderRoute() { index = 0; return exports.default({ accountActivity }); },
     dismissal,
     suspend() {
       dismissal.suspend();
@@ -2045,6 +2046,86 @@ test('the composer Activity link clears the previous account, review, date and s
   screen.render();
   assert.deepEqual(screen.filters(), { includeRowReferences: true });
   assert.equal(screen.action('Search transactions').props.value, '');
+});
+
+test('account activity filters only its account and returns without replacing the Transactions search', () => {
+  const originalAccount = '3fbcc2fb-fb01-4133-90ea-d8bd42ef35cd';
+  const originalParams = { accountId: originalAccount, review: '1', startDate: day, endDate: day };
+  const tab = activityScreen({ params: originalParams, effects: true });
+  tab.render();
+  tab.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'Cove Coffee' } });
+  tab.render();
+  tab.setFocused(false);
+  const originalListKey = tab.list().key;
+
+  const calls = [];
+  const scoped = activityScreen({
+    accountActivity: { id: accountId, back: () => calls.push('account'), close: () => calls.push('accounts') },
+    params: { ...originalParams, resetFilters: '1' }, effects: true, platform: 'android', wide: false, width: 320,
+  });
+  Object.assign(scoped.accountCatalog, { isFetchedAfterMount: true });
+  Object.assign(scoped.profile, { isFetchedAfterMount: true });
+  scoped.render();
+  const accountHeader = scoped.find(({ type }) => type === 'ModalHeader').props;
+  assert.equal(accountHeader.subtitle, 'Checking');
+  assert.equal(accountHeader.backLabel, 'Back to account');
+  assert.equal(scoped.action('Saved searches'), undefined);
+  assert.equal(scoped.queryEnabled(), true);
+  assert.deepEqual(scoped.filters(), { includeRowReferences: true, accountIds: [accountId] });
+  scoped.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'Maple Market' } });
+  scoped.render();
+  scoped.action('Add transaction').props.onPress({ currentTarget: {} });
+  assertAddRoute(scoped.opened.at(-1), accountId);
+  assert.deepEqual(scoped.filters(), { includeRowReferences: true, accountIds: [accountId], search: 'Maple Market' });
+  accountHeader.onClose();
+  assert.deepEqual(calls, ['account']);
+
+  tab.setFocused(true);
+  tab.render();
+  assert.deepEqual(tab.filters(), { includeRowReferences: true, accountIds: [originalAccount], needsReview: true,
+    startDate: day, endDate: day, search: 'Cove Coffee' });
+  assert.equal(tab.list().key, originalListKey);
+});
+
+test('account activity withholds names, results and filters until the current reader can still see the account', () => {
+  const calls = [];
+  const screen = activityScreen({ effects: true, accountActivity: {
+    id: accountId, back: () => calls.push('account'), close: () => calls.push('accounts'),
+  } });
+  const [account] = screen.accountCatalog.data;
+  Object.assign(account, { visibility: 'private', owner_user_id: 'reader', name: 'Fictional Cash' });
+  const header = () => screen.find(({ type }) => type === 'ModalHeader').props;
+  function assertWithheld() {
+    screen.render();
+    assert.equal(header().subtitle, undefined);
+    assert.equal(header().backLabel, undefined);
+    assert.equal(screen.list(), undefined);
+    assert.equal(screen.queryEnabled(), false);
+    assert.equal(screen.filters().accountIds, undefined);
+  }
+
+  assertWithheld();
+  screen.accountCatalog.isFetchedAfterMount = true;
+  screen.profile.isFetchedAfterMount = true;
+  screen.render();
+  assert.equal(header().subtitle, 'Fictional Cash');
+  screen.setAccess({ status: 'checking' });
+  assertWithheld();
+  screen.setAccess({ status: 'ready', revision: 1 });
+  screen.setViewer('another-reader', 'household');
+  assertWithheld();
+  header().onClose();
+  assert.deepEqual(calls, ['accounts']);
+
+  screen.setViewer('reader', 'household');
+  screen.accountCatalog.data = [];
+  assertWithheld();
+  const notice = screen.find(({ type }) => type === 'ErrorNotice');
+  assert.equal(notice.props.message, 'This account is no longer available.');
+
+  screen.accountCatalog.data = [account];
+  screen.revokeSession();
+  assertWithheld();
 });
 
 test('a short empty ledger offers one visible filter reset when the toolbar is collapsed', () => {

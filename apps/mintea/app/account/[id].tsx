@@ -117,12 +117,14 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const loadingAccount = !accounts.isPaused &&
     (reviewBalance ? !accounts.isFetchedAfterMount && !accounts.isError : accounts.isPending);
   const recordActivityButton = useRef<View>(null);
+  const activityButton = useRef<View>(null);
   const statementsButton = useRef<View>(null);
   const historyButton = useRef<View>(null);
   const reconcileButton = useRef<View>(null);
   const holdingsButton = useRef<View>(null);
   const heading = useRef<Text>(null);
   const nativeTarget = useCallback((route: string) => {
+    if (route === 'activity') return activityButton.current ?? undefined;
     if (route === 'history') return historyButton.current ?? undefined;
     if (route === 'reconcile') return reconcileButton.current ?? undefined;
     if (route === 'statement') return statementsButton.current ?? undefined;
@@ -515,8 +517,13 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
         {accountError}
         <AccountSummary account={account} accountLabel={accountLabel}>
-          <AccountShortcut label="Activity" title="View transactions" icon="swap-horizontal-outline" disabled={shortcutsLocked} onPress={() =>
-            router.dismissTo({ pathname: '/(tabs)/transactions', params: { accountId: account.id, resetFilters: '1' } })} />
+          <AccountShortcut ref={activityButton} label="Activity" title="View account activity" icon="swap-horizontal-outline"
+            disabled={shortcutsLocked} onPress={() => {
+              if (!focused || shortcutsLocked) return;
+              if (Platform.OS !== 'web') remember('activity');
+              openModal({ pathname: '/account/activity/[id]', params: { id: account.id } },
+                activityButton.current, () => activityButton.current ?? heading.current);
+            }} />
           {canRecordActivity ? (
             <AccountShortcut ref={recordActivityButton} label="Record activity" title="Record activity" icon="add-circle-outline"
               disabled={shortcutsLocked} onPress={() => {

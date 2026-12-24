@@ -1457,6 +1457,7 @@ test('native account detail restores its opening shortcut or heading when a chil
 
   for (const platform of ['ios', 'android', 'web']) {
     for (const [label, route, initial] of [
+      ['Activity', 'activity/[id]', {}],
       ['History', 'history', {}],
       ['Reconcile', 'reconcile', { type: 'depository', is_asset: true }],
       ['Statements', 'statement', {}],

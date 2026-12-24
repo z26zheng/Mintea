@@ -145,6 +145,7 @@ export default function RootLayout() {
       <Stack.Screen name="security/delete-account" options={{ presentation: "modal" }} />
       <Stack.Screen name="holdings/index" options={{ presentation: Platform.OS === "web" ? "card" : "modal" }} />
       <Stack.Screen name="credit" options={{ presentation: "modal" }} />
+      <Stack.Screen name="account/activity/[id]" options={{ presentation: "modal" }} />
       <Stack.Screen name="account/history" options={{ presentation: "modal" }} />
       <Stack.Screen name="account/reconcile" options={{ presentation: "modal" }} />
       <Stack.Screen name="account/statement" options={{ presentation: "modal" }} />

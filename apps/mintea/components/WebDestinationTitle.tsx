@@ -17,6 +17,7 @@ const titles = new Map<string, string>([
   ['preview', 'Product preview'],
   ...Object.entries(publicResources).map(([route, { title }]): [string, string] => [route, title]),
   ['account/[id]', 'Account details'],
+  ['account/activity/[id]', 'Account activity'],
   ['account/new', 'Add manual account'],
   ['account/new-property', 'Add property'],
   ['credit', 'Credit center'],

@@ -88,7 +88,7 @@ import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
-import { ErrorNotice, Skeleton } from '../../components/ui';
+import { ErrorNotice, Loading, ModalHeader, Skeleton } from '../../components/ui';
 import { useWorkspaceActivitySearch } from '../../components/navigation/WorkspaceSearch';
 import { SavedMark } from '../../components/SavedMark';
 import { TransactionAmount } from '../../components/TransactionAmount';
@@ -136,6 +136,7 @@ type LinkedFilters = {
   resetFilters?: string;
   focusSearch?: string;
 };
+type AccountActivity = { id: string; close: () => void; back: () => void };
 type Selection = { scope: ActivityScope; key: string; pages: TransactionPage[]; ids: Set<string> };
 type CategoryCheck = { kind: 'check'; action: 'categorize'; requestId: string; skipped: number; scope: ActivityScope };
 type Notice = { message: string; error?: boolean; refresh?: boolean; categoryCheck?: CategoryCheck; scope?: ActivityScope };
@@ -300,17 +301,17 @@ function useActivityReceiptEntry(client: MinteaClient, scope: ActivityScope | nu
   return { row, missing, outsideFilters };
 }
 
-export default function TransactionsRoute() {
+export default function TransactionsRoute({ accountActivity }: { accountActivity?: AccountActivity } = {}) {
   const { sessionScope } = useAuth();
   const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0 }));
   if (scene.scope !== sessionScope) {
     setScene({ scope: sessionScope, revision: scene.revision + 1 });
     return null;
   }
-  return <Transactions key={scene.revision} />;
+  return <Transactions key={accountActivity ? `${scene.revision}:${accountActivity.id}` : scene.revision} accountActivity={accountActivity} />;
 }
 
-function Transactions() {
+function Transactions({ accountActivity }: { accountActivity?: AccountActivity } = {}) {
   const { client, session, sessionScope, isCurrentSession } = useAuth();
   const access = useAccountAccess();
   const focused = useIsFocused();
@@ -335,19 +336,19 @@ function Transactions() {
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
 
   const rawParams = useLocalSearchParams<LinkedFilters>();
-  const workspaceSearchId = typeof rawParams.focusSearch === 'string' && rawParams.focusSearch.startsWith('workspace-')
+  const workspaceSearchId = !accountActivity && typeof rawParams.focusSearch === 'string' && rawParams.focusSearch.startsWith('workspace-')
     ? rawParams.focusSearch : undefined;
   const linked = useMemo(() =>
-    Object.fromEntries(LINK_KEYS.flatMap((key) =>
+    Object.fromEntries(accountActivity ? [] : LINK_KEYS.flatMap((key) =>
       rawParams[key] !== undefined ? [[key, rawParams[key]]] : [],
     )) as LinkedFilters,
     // Expo Router can return a new params object even when its values are unchanged.
-    [rawParams.accountId, rawParams.merchantId, rawParams.categoryId, rawParams.review,
+    [accountActivity, rawParams.accountId, rawParams.merchantId, rawParams.categoryId, rawParams.review,
       rawParams.visibility, rawParams.startDate, rawParams.endDate, rawParams.mine],
   );
   const linkedKey = JSON.stringify(linked);
   const invalidLink = !validActivityLink(linked);
-  const resetFilters = rawParams.fromOverview === '1' || rawParams.resetFilters === '1';
+  const resetFilters = !accountActivity && (rawParams.fromOverview === '1' || rawParams.resetFilters === '1');
   const [lastLink, setLastLink] = useState(linkedKey);
   const editedLink = useRef<string | null>(null);
   const linkPending = resetFilters || (lastLink !== linkedKey && editedLink.current !== linkedKey);
@@ -509,17 +510,31 @@ function Transactions() {
     }
   }, [desktopFilters, openSheet]);
 
-  const accounts = useQuery(accountsQuery(client));
+  const accountActivityRead = accountActivity ? { refetchOnMount: 'always' as const } : undefined;
+  const accounts = useQuery({ ...accountsQuery(client), ...accountActivityRead });
   const categoryTree = useQuery(categoryTreeQuery(client));
   const latestCategoryTree = useRef(categoryTree);
   latestCategoryTree.current = categoryTree;
   const merchants = useQuery(merchantsQuery(client));
   const tags = useQuery(tagsQuery(client));
-  const profile = useQuery(profileQuery(client));
+  const profile = useQuery({ ...profileQuery(client), ...accountActivityRead });
   const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
   const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
   const today = householdId && profile.data?.timezone && profile.isSuccess ? householdDay : undefined;
   const entryOffline = !online || accounts.isPaused || profile.isPaused;
+  const currentAccess = accountActivity && access?.managed ? access.monitor.getSnapshot() : null;
+  const accountActivityChecked = Boolean(
+    accountActivity && isCurrentSession() &&
+    currentAccess?.status === 'ready' && currentAccess.revision === access?.revision &&
+    profile.isSuccess && profile.isFetchedAfterMount && !profile.isPlaceholderData && !entryOffline &&
+    accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isPlaceholderData,
+  );
+  const viewerId = session?.user.id;
+  const accountActivityCatalog = useMemo(() => accountActivity && accountActivityChecked && accounts.data && viewerId && householdId
+    ? activityAccountCatalog(accounts.data, { viewerId, householdId }) : null,
+  [accountActivity, accountActivityChecked, accounts.data, viewerId, householdId]);
+  const accountActivityLabel = accountActivity ? accountActivityCatalog?.labels.get(accountActivity.id) : undefined;
+  const accountActivityReady = !accountActivity || accountActivityLabel !== undefined;
   const entryChecking = linkPending || (access?.managed && access.status === 'checking') ||
     accounts.isPending || accounts.isFetching || accounts.isPlaceholderData ||
     profile.isPending || profile.isFetching || profile.isPlaceholderData;
@@ -527,15 +542,15 @@ function Transactions() {
     householdId && session && accounts.data && accounts.isSuccess && profile.isSuccess
     ? manualActivityAccounts(accounts.data, householdId, session.user.id) : null;
   const entryBlocked = !entryAccounts || entryAccounts.scopeChanged;
-  const setup = entryAccounts?.setup;
+  const setup = accountActivity ? null : entryAccounts?.setup;
   // Import can add a destination even when existing accounts cannot receive
   // transactions. Removed accounts alone are not proof of an empty household.
-  const canImport = Boolean(entryAccounts?.eligible.length) ||
-    Boolean(setup && (setup !== 'empty' || accounts.data?.length === 0));
+  const canImport = !accountActivity && (Boolean(entryAccounts?.eligible.length) ||
+    Boolean(setup && (setup !== 'empty' || accounts.data?.length === 0)));
   const addLabel = setup ? 'Add manual account' : 'Add transaction';
-  const filteredAccountId = state.accounts.length === 1
-    ? entryAccounts?.eligible.find(({ id }) => id === state.accounts[0])?.id : undefined;
-  const filteredAccountUnavailable = state.accounts.length === 1 && !filteredAccountId;
+  const filteredAccount = accountActivity?.id ?? (state.accounts.length === 1 ? state.accounts[0] : undefined);
+  const filteredAccountId = entryAccounts?.eligible.find(({ id }) => id === filteredAccount)?.id;
+  const filteredAccountUnavailable = Boolean(filteredAccount && !filteredAccountId);
   const workspace = session && householdId ? `${session.user.id}:${householdId}` : null;
   const currentWorkspace = useRef(workspace);
   currentWorkspace.current = workspace;
@@ -590,7 +605,8 @@ function Transactions() {
   const exactAmount = exactAmountFromSearch(searchInput);
 
   function activityAccessIsCurrent() {
-    if (currentWorkspace.current !== workspace || currentSessionScope.current !== sessionScope) return false;
+    if (currentWorkspace.current !== workspace || currentSessionScope.current !== sessionScope ||
+      (accountActivity && (!accountActivityReady || !isCurrentSession()))) return false;
     if (!access?.managed) return true;
     const latest = access.monitor.getSnapshot();
     return latest.status === 'ready' && latest.revision === access.revision;
@@ -687,7 +703,7 @@ function Transactions() {
       openModal('/import', opener, fallback);
       return;
     }
-    if (!activityScope) return;
+    if (!activityScope || (accountActivity && !filteredAccountId)) return;
     const activityReturn = globalThis.crypto?.randomUUID?.() ?? `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     if (setup) {
       const monitor = access?.monitor;
@@ -720,7 +736,6 @@ function Transactions() {
 
   const accountRows = !entryChecking && (!access?.managed || access.status === 'ready') &&
     accounts.isSuccess && !accounts.isPaused && profile.isSuccess && !profile.isPaused ? accounts.data : undefined;
-  const viewerId = session?.user.id;
   const activityAccounts = useMemo(() => accountRows && viewerId && householdId
     ? activityAccountCatalog(accountRows, { viewerId, householdId }) : null, [accountRows, viewerId, householdId]);
   const scopedEdit = editOutcome?.result && editOutcome.removedBy === undefined && activityScope && sameActivityScope(editOutcome, activityScope) ? editOutcome : null;
@@ -751,7 +766,9 @@ function Transactions() {
     ...(state.scope === 'review' ? { needsReview: true } : {}),
     ...(state.scope === 'assigned' ? { assignedReview: true } : {}),
     ...(state.scope === 'hidden' ? { hiddenOnly: true } : {}),
-    ...(state.accounts.length ? { accountIds: state.accounts } : {}),
+    ...(accountActivity
+      ? (accountActivityReady ? { accountIds: [accountActivity.id] } : {})
+      : state.accounts.length ? { accountIds: state.accounts } : {}),
     ...(state.categories.length ? { categoryIds: state.categories } : {}),
     ...(state.merchants.length ? { merchantIds: state.merchants } : {}),
     ...(state.tags.length ? { tagIds: state.tags } : {}),
@@ -767,7 +784,7 @@ function Transactions() {
   };
 
   const query = transactionsQuery(client, filters);
-  const activityQueryEnabled = !invalidLink && !linkPending && !waitsForCalendar;
+  const activityQueryEnabled = accountActivityReady && !invalidLink && !linkPending && !waitsForCalendar;
   const page = useInfiniteQuery({
     ...query,
     enabled: activityQueryEnabled,
@@ -1312,7 +1329,7 @@ function Transactions() {
   const exactCurrency = exactAmount?.marked ? exactAmount.currency : state.amount.currency;
   const referenceErrors = [categoryTree, merchants, tags].filter((query) => query.isError);
   const selectAllLimit = Math.min(transactions.length, MAX_SELECTION);
-  const multiFilters = MULTI_FILTERS.map((name) => {
+  const multiFilters = MULTI_FILTERS.filter((name) => !accountActivity || name !== 'accounts').map((name) => {
     const selected = state[name];
     const title = FILTER_LABELS[name];
     const label = selected.length === 0 ? title
@@ -1343,7 +1360,7 @@ function Transactions() {
   // A cached result can remain visible while a new observer verifies it. Keep
   // its aggregate out of the summary until that check finishes.
   const unverifiedCache = page.isStale && !page.isFetchedAfterMount;
-  const hasResultContext = Boolean(search || narrowed || state.scope !== 'activity');
+  const hasResultContext = Boolean(accountActivity || search || narrowed || state.scope !== 'activity');
   const searchConflict = Boolean(hasResultContext || searchInput || appliedSearch || selectionMode || picker || openSheet || savedSearchesVisible || showFilters);
   const searchOffer = focused && offeredSearch && activityScope && sameActivityScope(offeredSearch.scope, activityScope) ? offeredSearch : null;
   useEffect(() => {
@@ -1355,7 +1372,7 @@ function Transactions() {
   }, [offeredSearch, searchOffer]);
 
   useEffect(() => {
-    const intent = workspaceSearchId ?? (rawParams.focusSearch === '1' ? '1' : undefined);
+    const intent = workspaceSearchId ?? (!accountActivity && rawParams.focusSearch === '1' ? '1' : undefined);
     if (!intent) { handledSearchFocus.current = undefined; return; }
     if (handledSearchFocus.current === intent || !focused || linkPending || !activityScope || !activityAccessIsCurrent()) return;
     handledSearchFocus.current = intent;
@@ -1368,7 +1385,7 @@ function Transactions() {
     setOfferedSearch(null);
     if (text) changeSearch(text, true);
     searchField.current?.focus();
-  }, [rawParams.focusSearch, workspaceSearchId, focused, linkPending, navigation, consumeActivitySearch, activityScope, searchConflict]);
+  }, [accountActivity, rawParams.focusSearch, workspaceSearchId, focused, linkPending, navigation, consumeActivitySearch, activityScope, searchConflict]);
 
   function respondToSearchOffer(replace: boolean) {
     if (!searchOffer || !activityAccessIsCurrent() || (replace && operationInFlight.current)) return;
@@ -1398,7 +1415,7 @@ function Transactions() {
     page.isSuccess && !resultsIncomplete && !page.isPlaceholderData && !unverifiedCache && !overlappingSplits &&
     !notice?.refresh && !staleFilters.length
     ? { householdId, updatedAt: page.dataUpdatedAt, rows: transactions } : null;
-  const verifyReceipts = online && (!access?.managed || access.status === 'ready');
+  const verifyReceipts = online && accountActivityReady && (!access?.managed || access.status === 'ready');
   const recordingCorrection = scopedEdit?.id === scopedRecording?.id ? scopedEdit : null;
   useEffect(() => {
     if (!recordingReceiptToken || !activityScope || !scopedRecording || !recordingCorrection ||
@@ -1623,14 +1640,32 @@ function Transactions() {
     onChange: (direction: Direction) => setState((value) => ({ ...value, direction })),
   };
 
+  const accountHeader = accountActivity ? <ModalHeader title="Account activity" titleRef={heading}
+    subtitle={accountActivityLabel} backLabel={accountActivityReady ? 'Back to account' : undefined}
+    onClose={accountActivityReady ? accountActivity.back : accountActivity.close} /> : null;
+  if (accountActivity && !accountActivityReady) {
+    const retry = () => { void Promise.all([accounts.refetch(), profile.refetch()]); };
+    return (
+      <SafeAreaView edges={['top', 'left', 'right', 'bottom']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+        {accountHeader}
+        {entryOffline ? <ErrorNotice message="Reconnect to load this account’s activity." />
+          : accounts.isError || profile.isError ? <ErrorNotice message="This account’s activity couldn’t load." onRetry={retry} />
+            : !accountActivityChecked ? <Loading label="Checking account access…" />
+              : <ErrorNotice message="This account is no longer available." />}
+      </SafeAreaView>
+    );
+  }
+
   const header = (
       <ScrollView ref={controls} testID="activity-controls" keyboardShouldPersistTaps="handled" nestedScrollEnabled
         style={{ maxHeight: '78%', flexGrow: 0 }} alwaysBounceVertical={false}>
         <View className={`flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
-          <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={`min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
-            Transactions
-          </Text>
-          <ProfileShortcut placement="header" current="transactions" />
+          {!accountActivity ? (
+            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={`min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
+              Transactions
+            </Text>
+          ) : null}
+          {!accountActivity ? <ProfileShortcut placement="header" current="transactions" /> : null}
           <View className={`${isCompact ? 'w-full' : 'ml-auto justify-end'} max-w-full flex-row flex-wrap items-center ${layout.compactRows ? 'gap-1' : 'gap-2'}`}>
             <Pressable accessibilityRole="button" accessibilityLabel="Refresh transactions"
               disabled={refreshDisabled} accessibilityState={{ disabled: refreshDisabled, busy: page.isRefetching }}
@@ -1644,7 +1679,7 @@ function Transactions() {
                 {page.isRefetching ? 'Refreshing…' : 'Refresh'}
               </Text> : null}
             </Pressable>
-            {canImport || entryBlocked ? (
+            {!accountActivity && (canImport || entryBlocked) ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Import transactions"
                 disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
                 onPress={(event) => openEntry('import', event.currentTarget)}
@@ -1655,13 +1690,13 @@ function Transactions() {
                 </Text>
               </Pressable>
             ) : null}
-            <Pressable onPress={(event) => openEntry('add', event.currentTarget)}
+            {!accountActivity || filteredAccountId ? <Pressable onPress={(event) => openEntry('add', event.currentTarget)}
               accessibilityRole="button" accessibilityLabel={addLabel}
               disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
               className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] py-2 hover:bg-mint-800 disabled:opacity-60 ${layout.compactRows ? 'px-2' : 'px-2.5'} ${FOCUS}`}>
               {!layout.compactRows ? <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden /> : null}
               <Text className="min-w-0 shrink text-sm font-semibold text-white">{isCompact || layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
-            </Pressable>
+            </Pressable> : null}
           </View>
         </View>
 
@@ -1839,7 +1874,7 @@ function Transactions() {
                   <Text className="text-xs font-semibold tabular-nums text-white dark:text-ink-950">{filterCount}</Text>
                 </View> : null}
               </Pressable>
-              <Pressable
+              {!accountActivity ? <Pressable
                 ref={savedSearchTrigger}
                 accessibilityRole="button"
                 accessibilityLabel="Saved searches"
@@ -1855,7 +1890,7 @@ function Transactions() {
                 {showToolbarLabels ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
                   {layout.showControlLabels ? 'Saved searches' : 'Saved'}
                 </Text> : null}
-              </Pressable>
+              </Pressable> : null}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={selectionMode ? 'Exit transaction selection' : 'Select transactions'}
@@ -2067,7 +2102,8 @@ function Transactions() {
   );
 
   return (
-    <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+    <SafeAreaView edges={accountActivity ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+      {accountHeader}
       <View className="w-full max-w-[1272px] flex-1 self-center"
         onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
         {/* Keep the ledger scrollable even with a long confirmation or enlarged text. */}
@@ -2183,6 +2219,7 @@ function Transactions() {
                         : state.scope === 'assigned' ? 'Open a Family transaction that needs review to assign a reviewer.'
                         : state.scope === 'review' ? 'New transactions marked for review will appear here.'
                           : state.scope === 'hidden' ? 'Transactions you hide will appear here and can be restored.'
+                            : accountActivity ? (filteredAccountId ? 'Add a transaction to this account.' : null)
                             : setup === 'empty' && canImport ? 'Add a cash, checking or card account here or create one while importing a CSV.'
                               : setup ? ACTIVITY_SETUP_HELP[setup]
                               : entryBlocked ? null : canImport ? 'Import a CSV or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
@@ -2215,7 +2252,7 @@ function Transactions() {
         </View>
       </View>
 
-      {householdId && session ? <ActivitySavedSearches
+      {!accountActivity && householdId && session ? <ActivitySavedSearches
         key={`${session.user.id}:${householdId}`} client={client} userId={session.user.id} householdId={householdId}
         visible={savedSearchesVisible} trigger={savedSearchTrigger} offline={offline}
         draft={searchSettings(state, searchInput)} activeId={savedAssociation?.id} summarize={summarizeSavedSearch}
