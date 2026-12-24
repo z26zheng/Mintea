@@ -100,7 +100,8 @@ as $$
   cross join lateral (select coalesce(occurrence.moved_date, p_nominal_date) as date) due
   where expected.cents is not null and coalesce(occurrence.status, 'expected') = 'expected'
     and (plan.classification = 'bill' or (plan.classification = 'subscription' and plan.source_payment_id is null))
-    and (plan.cancellation_effective_date is null or due.date < plan.cancellation_effective_date)
+    and (plan.cancellation_effective_date is null
+      or greatest(p_nominal_date, due.date) < plan.cancellation_effective_date)
     and account.id = plan.account_id and account.owner_user_id = plan.user_id
     and account.household_id = plan.household_id and account.visibility = 'private'
     and not account.is_hidden and account.deleted_at is null and account.merged_into_account_id is null
@@ -181,7 +182,8 @@ as $$
       ))
       and expected.cents is not null and coalesce(mark.status, 'expected') <> 'skipped'
       and not (payment.id = any(coalesce(mark.ignored_payment_ids, '{}'::uuid[])))
-      and (other.cancellation_effective_date is null or details.date < other.cancellation_effective_date)
+      and (other.cancellation_effective_date is null
+        or greatest(dates.nominal_date, details.date) < other.cancellation_effective_date)
       and abs(payment.date - details.date) <= tolerance.days
       and (
         payment.id = other.source_payment_id or payment.id = any(other.evidence_ids)
@@ -223,10 +225,10 @@ begin
         (new.user_id, new.household_id, new.account_id, new.card_account_id, new.currency, new.state,
           new.cadence, new.anchor_date, new.month_anchor_day, new.classification, new.name)
         or (old.cancellation_effective_date is distinct from new.cancellation_effective_date
-          and new.cancellation_effective_date <= coalesce((
+          and new.cancellation_effective_date <= greatest(match.nominal_date, (
             select occurrence.moved_date from public.recurring_bill_occurrences occurrence
             where occurrence.bill_id = match.bill_id and occurrence.nominal_date = match.nominal_date
-          ), match.nominal_date))
+          )))
         or public.reviewed_bill_payment_amount(old, match.nominal_date)
           is distinct from public.reviewed_bill_payment_amount(new, match.nominal_date)
       );
@@ -589,7 +591,8 @@ language sql stable security invoker set search_path = '' as $$
      and occurrence.updated_at is not distinct from candidate.occurrence_revision
      and coalesce(occurrence.status, 'expected') = 'expected'
      and coalesce(occurrence.moved_date, candidate.nominal_date) = candidate.due_date
-     and (plan.cancellation_effective_date is null or candidate.due_date < plan.cancellation_effective_date)
+     and (plan.cancellation_effective_date is null
+       or greatest(candidate.nominal_date, candidate.due_date) < plan.cancellation_effective_date)
      and exists (select 1 from public.notification_preferences preference
        where preference.user_id = profile.id and preference.notification_kind = 'bill-due' and preference.in_app_enabled);
 $$;

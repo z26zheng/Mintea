@@ -347,6 +347,44 @@ test('another schedule’s evidence takes precedence, and a moved subscription u
   assert.deepEqual(await listMatches(db), []);
 }));
 
+test('a cancellation retires a match for a nominal date at the cutoff even when moved earlier', () => fixture(async (db) => {
+  const { today } = await reviewedFixture(db);
+  await asUser(db, a);
+  const { rows: [{ tomorrow }] } = await db.query('select ($1::date + 1)::text as tomorrow', [today]);
+  const plan = await matchingPlan(db, tomorrow, 'Moved renewal', privateAccount, 'monthly', 'subscription');
+  await db.query(`insert into recurring_bill_occurrences (bill_id, nominal_date, moved_date)
+    values ($1, $2, $3)`, [plan.id, tomorrow, today]);
+  const [candidate] = await matchCandidates(db, plan.id, tomorrow);
+  assert.equal(candidate.payment_id, privatePayment);
+  const confirm = async (planRevision) => (await db.query('select * from confirm_bill_reminder_candidates($1)', [
+    JSON.stringify([{
+      plan_id: plan.id, nominal_date: tomorrow, due_date: today, reporting_date: today,
+      plan_revision: planRevision, occurrence_revision: candidate.occurrence_revision,
+    }]),
+  ])).rows;
+  assert.equal((await confirm(candidate.plan_revision)).length, 1);
+  const saved = await saveMatch(db, candidate, false, uuid(824));
+  assert.deepEqual(await confirm(saved.plan_revision), []);
+
+  const { rows: [{ updated_at: canceledRevision }] } = await db.query(
+    'update recurring_bill_plans set cancellation_effective_date = $2 where id = $1 returning updated_at::text',
+    [plan.id, tomorrow],
+  );
+  assert.deepEqual(await listMatches(db), []);
+  assert.deepEqual(await matchCandidates(db, plan.id, tomorrow), []);
+  assert.deepEqual(await confirm(canceledRevision), []);
+  await assert.rejects(saveMatch(db, candidate, false, uuid(824)), { code: '40001' });
+  await assert.rejects(saveMatch(db, saved, true, uuid(825)), { code: '40001' });
+
+  const { rows: [{ updated_at: resumedRevision }] } = await db.query(
+    'update recurring_bill_plans set cancellation_effective_date = null where id = $1 returning updated_at::text', [plan.id],
+  );
+  assert.deepEqual(await listMatches(db), []);
+  assert.equal((await matchCandidates(db, plan.id, tomorrow))[0].payment_id, privatePayment);
+  assert.equal((await confirm(resumedRevision)).length, 1);
+  await assert.rejects(saveMatch(db, candidate, false, uuid(824)), { code: '40001' });
+}));
+
 test('reviewed matching verifies permissions, locks its evidence, and masks an expired membership', () => fixture(async (db) => {
   const { today } = await reviewedFixture(db);
   for (const name of ['list_reviewed_bill_payment_candidates(uuid,uuid,date,integer)', 'read_reviewed_bill_payment_matches(uuid)',
