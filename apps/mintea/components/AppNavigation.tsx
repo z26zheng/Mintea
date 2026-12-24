@@ -106,6 +106,19 @@ export function ProfileShortcut({ placement, current, compact = false }: {
 
   const rail = placement === 'rail';
   const more = placement === 'more';
+  if (rail && compact) {
+    return (
+      <View className="shrink-0 border-t border-ink-200/70 px-1.5 py-1 dark:border-ink-800/70">
+        <Link href={profileIdentityHref} asChild>
+          <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
+            className={`min-h-11 flex-row items-center justify-center gap-1 rounded-xl border border-ink-200 bg-ink-50 px-1 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${focus}`}>
+            <Ionicons name="person-outline" size={16} color={colors.accent} accessible={false} aria-hidden />
+            <Text className="min-w-0 shrink text-center text-xs font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">Profile</Text>
+          </Pressable>
+        </Link>
+      </View>
+    );
+  }
   const compactSidebar = compact && placement === 'sidebar';
   return (
     <View className={more ? 'mx-4 mb-3' : `shrink-0 border-t border-ink-200/70 dark:border-ink-800/70 ${compactSidebar ? 'px-4 py-1' : rail ? 'px-1.5 py-2' : 'px-4 py-2'}`}>
@@ -214,6 +227,9 @@ export function AppNavigation({ current }: { current?: string }) {
   const rail = width < 1060;
   const usableHeight = height - insets.top - insets.bottom;
   const compactHeight = usableHeight < 964;
+  // On a short tablet Home already opens Overview. Use the space of the
+  // duplicate logo link to keep the four everyday destinations together.
+  const compactRail = Platform.OS === 'web' && rail && usableHeight < 480;
   // Keep Profile visible while the header and appearance controls join the scroll on short windows.
   const fixedSidebar = Platform.OS === 'web' && !rail && usableHeight / Math.max(1, fontScale) >= 480;
   // Rail labels sit below their icons. Use compact spacing early enough
@@ -293,22 +309,23 @@ export function AppNavigation({ current }: { current?: string }) {
     </Link>
   );
   const search = <WorkspaceSearchButton placement={rail ? 'rail' : 'sidebar'} short={short} />;
-  const header = short && !rail ? <View className="mb-1 flex-row items-center gap-2">{brand}{search}</View> : <>{brand}{search}</>;
+  const header = short && !rail ? <View className="mb-1 flex-row items-center gap-2">{brand}{search}</View>
+    : <>{compactRail ? null : brand}{search}</>;
   const appearance = !rail ? (
     <View className={fixedSidebar ? 'min-w-[140px] flex-1' : short ? 'mt-1 px-2' : 'mt-4 px-2'}><AppearancePicker /></View>
   ) : null;
-  const profile = <ProfileShortcut placement={rail ? 'rail' : 'sidebar'} current={current} compact={fixedSidebar && short} />;
+  const profile = <ProfileShortcut placement={rail ? 'rail' : 'sidebar'} current={current} compact={compactRail || (fixedSidebar && short)} />;
 
   return (
     <View role="navigation" accessibilityLabel="Main"
       className="border-r border-ink-200/70 bg-white dark:border-ink-800/70 dark:bg-ink-900"
       style={{ width: (rail ? 100 : 236) + insets.left, paddingLeft: insets.left, paddingTop: insets.top, paddingBottom: insets.bottom }}>
       {fixedSidebar ? <View className={`shrink-0 px-4 ${short ? 'pt-1' : ''}`}>{header}</View> : null}
-      <SidebarPages rail={rail} padding={rail ? (short ? 'px-1.5 py-2' : 'px-1.5 py-4')
+      <SidebarPages rail={rail} padding={compactRail ? 'px-1.5 pt-1 pb-2' : rail ? (short ? 'px-1.5 py-2' : 'px-1.5 py-4')
           : short ? `px-4 pb-2 ${fixedSidebar ? '' : 'pt-1'}` : 'px-4 pb-5'}>
         {fixedSidebar ? null : header}
         <View className={rowGap}>{daily.map(item)}</View>
-        <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'my-1' : compactHeight ? 'my-2' : 'my-5'}`} />
+        {compactRail ? null : <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'my-1' : compactHeight ? 'my-2' : 'my-5'}`} />}
         <View className={rowGap}>{planning.map(item)}</View>
         <View className={short ? 'min-h-1 flex-1' : 'min-h-4 flex-1'} />
         <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'mb-1' : 'mb-2'}`} />

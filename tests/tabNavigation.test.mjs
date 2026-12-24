@@ -211,6 +211,24 @@ test('very short windows and large text keep Profile visible while the other sid
   }
 });
 
+test('a short tablet keeps Search and the four daily destinations ahead of a compact Profile', () => {
+  for (const [width, height] of [[850, 402], [980, 344]]) {
+    const nav = keyboardNavigation('web', false, { width, height, session: { user: { id: 'reader' } } });
+    const children = nav.render().props.children.filter(Boolean);
+    const [scroll] = nav.pages(children).props.children;
+    const [header, daily, gap, planning] = scroll.props.children;
+    assert.equal(header.props.children[0], null);
+    assert.equal(header.props.children[1].type, 'Search');
+    assert.equal(gap, null);
+    const rows = [...daily.props.children, planning.props.children[0]];
+    assert.deepEqual(rows.map((link) => link.props.children.props.accessibilityLabel), ['Home', 'Accounts', 'Activity', 'Budget']);
+    assert.equal(children.at(-1).props.compact, true);
+    const profile = nav.profile('rail', true).props.children.props.children.props;
+    assert.match(profile.className, /min-h-11 flex-row/);
+    assert.match(profile.accessibilityLabel, /Switch account or sign out/);
+  }
+});
+
 test('short sidebar pages reveal lower links and scroll back up without displacing Profile', () => {
   for (const [os, width] of [['web', 1180], ['web', 850], ['ios', 850], ['android', 1180]]) {
     const nav = keyboardNavigation(os, false, { width, height: 410, session: { user: { id: 'reader' } } });
