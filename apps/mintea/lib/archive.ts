@@ -20,7 +20,7 @@ export const ARCHIVE_FIELDS = {
     'gross_proceeds_cents', 'selling_fees_cents', 'cost_basis_cents', 'voided_at', 'created_at', 'updated_at', 'lot_reconciliation'],
   investment_cash_flows: ['id', 'account_id', 'flow_date', 'direction', 'currency', 'amount_cents'],
   savings_goals: ['id', 'name', 'target_cents', 'saved_cents', 'monthly_cents', 'target_date', 'created_at', 'updated_at'],
-  savings_contributions: ['id', 'goal_id', 'amount_cents', 'created_at'],
+  savings_contributions: ['id', 'goal_id', 'amount_cents', 'created_at', 'reversed_at'],
   savings_contribution_plans: ['goal_id', 'cadence', 'amount_cents', 'first_due_on', 'next_due_on'],
   savings_contribution_plan_entries: ['goal_id', 'due_on', 'amount_cents', 'contribution_id', 'resolved_at'],
   savings_transfer_receipts: ['id', 'goal_id', 'posted_on', 'amount_cents', 'currency', 'status'],
