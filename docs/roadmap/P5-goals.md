@@ -90,7 +90,9 @@ pending. [Automated savings](../AUTOMATED_SAVINGS.md)
 - Open **Goal activity** or **Recorded contributions** on a synced
   goal to see its dated additions. The list omits the starting balance and direct
   corrections to the saved amount, so its sum may differ from current progress.
-  Only the current owner can read these additions.
+  Only the current owner can read these additions. The owner’s JSON archive
+  retains the recorded amount and date of an undone contribution along with
+  its reversal date. The archive omits review permissions and request keys.
 - **Implemented** — private synced goals can link to a visible USD savings or
   money-market account, or a manually recorded USD cash account set aside for
   savings. One account backs at most one goal per person. Family-shared accounts

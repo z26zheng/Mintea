@@ -217,6 +217,9 @@ integration can start a production build before GitHub Actions finishes.
    the same reviewed entry. Confirm the balance and revision change once,
    the correction remains visible and the original request returns `MT410`.
    Confirm that a stale balance or revision cannot change the goal.
+   Export the owner’s data and verify the original contribution amount
+   and both timestamps in `savings_contributions`. Check budget totals
+   and the repeat warning against active contributions only.
    For CSV, preview a bank charge whose posting date is outside the statement.
    A matching purchase date, signed amount and original description should
    put it in **Possible matches**. Submit the same separate purchase with
