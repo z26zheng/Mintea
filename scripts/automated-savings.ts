@@ -4,6 +4,7 @@ import { createDwollaSandboxProcessor } from '../supabase/functions/savings-tran
 type Requester = (url: string, init: RequestInit) => Promise<Response>;
 type Environment = (name: string) => string | undefined;
 type OperatorDependencies = { env: Environment; request: Requester };
+type OperatorResult = { output: string; exitCode: 0 | 2 };
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -112,8 +113,8 @@ function parseOperatorArgs(args: string[]) {
   }
 }
 
-export async function runSavingsOperator(args: string[], { env, request }: OperatorDependencies): Promise<string> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0])) return usage;
+export async function runSavingsOperator(args: string[], { env, request }: OperatorDependencies): Promise<OperatorResult> {
+  if (args.length === 1 && ['--help', '-h'].includes(args[0])) return { output: usage, exitCode: 0 };
   const options = parseOperatorArgs(args);
   const project = supabaseEndpoint(env);
   const serviceKey = requireEnv(env, 'SUPABASE_SERVICE_ROLE_KEY');
@@ -145,6 +146,7 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
       throw new OperatorError('The simulator requires an isolated local Supabase URL.');
     }
     const workerSecret = requireEnv(env, 'MINTEA_SAVINGS_WORKER_SECRET');
+    if (workerSecret === serviceKey) throw new OperatorError('Use separate service credentials.');
     const result = await call('/functions/v1/savings-transfer-worker', { provider: options.provider },
       'The worker did not confirm this invocation. Check its server gates and run it again to continue reconciliation.',
       { 'x-mintea-savings-worker-secret': workerSecret });
@@ -153,7 +155,10 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
         counters.some((name) => !Number.isSafeInteger(result[name]) || result[name] < 0)) {
       throw new OperatorError('The worker did not return a valid invocation summary.');
     }
-    return JSON.stringify(Object.fromEntries(counters.map((name) => [name, result[name]])));
+    return {
+      output: JSON.stringify(Object.fromEntries(counters.map((name) => [name, result[name]]))),
+      exitCode: result.uncertain > 0 ? 2 : 0,
+    };
   }
 
   async function verify(name: string, body: object, failure: string): Promise<void> {
@@ -164,9 +169,9 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
     const failure = 'Could not load the Sandbox savings recovery queue.';
     const data = await call('/rest/v1/rpc/automated_savings_review_queue', {}, failure);
     if (!Array.isArray(data) || data.length > 50) throw new OperatorError(failure);
-    return JSON.stringify(data.map((row) => {
-      if (!row || typeof row !== 'object' || !uuid.test(row.occurrence_id) ||
-          !/^\d{4}-\d{2}-\d{2}$/.test(row.due_on) || !['submitting', 'pending', 'unknown'].includes(row.status) ||
+    const rows = data.map((row) => {
+      if (!row || typeof row !== 'object' || typeof row.occurrence_id !== 'string' || !uuid.test(row.occurrence_id) ||
+          typeof row.due_on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.due_on) || !['submitting', 'pending', 'unknown'].includes(row.status) ||
           typeof row.verified_provider_id !== 'boolean' || typeof row.operator_review_required !== 'boolean' ||
           (row.next_check_at !== null && (typeof row.next_check_at !== 'string' || !Number.isFinite(Date.parse(row.next_check_at))))) {
         throw new OperatorError(failure);
@@ -175,7 +180,8 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
         occurrence: row.occurrence_id, scheduledOn: row.due_on, status: row.status,
         providerIdVerified: row.verified_provider_id, requiresReview: row.operator_review_required, nextCheck: row.next_check_at,
       };
-    }));
+    });
+    return { output: JSON.stringify(rows), exitCode: 0 };
   }
 
   if (options.command === 'resolve') {
@@ -183,15 +189,15 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
       p_occurrence_id: options.occurrence, p_evidence_id: options.evidence,
       p_resolution: options.resolution, p_provider_evidence_confirmed: true,
     }, 'Could not record provider evidence. Review the current Sandbox outcome and whether another worker is checking it.');
-    return options.resolution === 'recheck'
+    return { exitCode: 0, output: options.resolution === 'recheck'
       ? 'Provider evidence recorded. The next worker invocation will recheck the existing transfer.'
-      : 'Provider evidence recorded. The occurrence is closed.';
+      : 'Provider evidence recorded. The occurrence is closed.' };
   }
 
   if (options.command === 'revoke') {
     await verify('revoke_automated_savings_sandbox_enrollment', options.customer,
       'Could not revoke this enrollment. Review the current Sandbox customer attestation.');
-    return 'Sandbox enrollment revoked. Previously authorized transfers remain eligible for reconciliation.';
+    return { exitCode: 0, output: 'Sandbox enrollment revoked. Previously authorized transfers remain eligible for reconciliation.' };
   }
 
   if (options.command === 'enroll') {
@@ -210,7 +216,7 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
     }
     await verify('record_automated_savings_customer_attestation', { ...options.customer, p_same_legal_owner_confirmed: true },
       'Could not record this attestation. Review the Sandbox workspace, owner and prior evidence.');
-    return 'Existing Dwolla Sandbox customer attested for this Mintea owner.';
+    return { exitCode: 0, output: 'Existing Dwolla Sandbox customer attested for this Mintea owner.' };
   }
 
   const { pair, customer, checkOnly } = options;
@@ -226,15 +232,16 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
     destination: { reference: pair.p_savings_funding_reference },
   })) throw new OperatorError('Could not verify the two Sandbox funding sources and their checking availability.');
 
-  if (checkOnly) return 'Sandbox enrollment verified.';
+  if (checkOnly) return { exitCode: 0, output: 'Sandbox enrollment verified.' };
   await verify(configure, { ...enrollment, p_record: true }, rejection);
-  return 'Sandbox accounts enrolled. A healthy worker enables schedule review after linking the savings account to a private goal.';
+  return { exitCode: 0, output: 'Sandbox accounts enrolled. A healthy worker enables schedule review after linking the savings account to a private goal.' };
 }
 
 if (import.meta.main) {
   try {
-    const result = await runSavingsOperator(Deno.args, { env: (name) => Deno.env.get(name), request: fetch });
-    console.log(result);
+    const { output, exitCode } = await runSavingsOperator(Deno.args, { env: (name) => Deno.env.get(name), request: fetch });
+    console.log(output);
+    Deno.exitCode = exitCode;
   } catch (cause) {
     console.error(cause instanceof OperatorError ? cause.message : 'Could not run the automated savings operator command.');
     Deno.exitCode = 1;

@@ -134,7 +134,8 @@ Run the operator command from the repository root. Set `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY` in the server environment. Set
 `MINTEA_DWOLLA_SANDBOX_KEY` and `MINTEA_DWOLLA_SANDBOX_SECRET` for the two
 enrollment checks. The worker invocation uses `MINTEA_SAVINGS_WORKER_SECRET`
-and the same service credential the Edge Function expects. Restrict Deno
+and the same service credential the Edge Function expects. Configure distinct
+values for the worker secret and service credential. Restrict Deno
 network permissions to the Supabase host and the Dwolla Sandbox host.
 
 ```sh
@@ -175,6 +176,9 @@ savings_operator revoke --household "$HOUSEHOLD_ID" --owner "$OWNER_ID" \
 ```
 
 The `run` command makes one worker request and exits with aggregate counts.
+Exit 1 means the invocation could not be verified. Exit 2 means the invocation
+reported uncertain outcomes. Inspect `review` and let normal recovery
+reconcile those occurrences. Exit 0 means the pass reported no new uncertainty.
 Use `--provider simulator` for the loopback simulator. The command can be
 invoked by an operator's existing scheduler. Enrollment revocation closes
 future authorization for that customer while previously authorized transfers

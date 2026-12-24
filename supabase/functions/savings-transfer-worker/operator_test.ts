@@ -17,7 +17,7 @@ const settings: Record<string, string> = {
   MINTEA_DWOLLA_SANDBOX_SECRET: 'sandbox-fixture-secret',
 };
 
-function dependencies({ operatorAttested = true, accountEligible = true, fundsFresh = true } = {}) {
+function dependencies({ operatorAttested = true, accountEligible = true, fundsFresh = true, uncertain = 0 } = {}) {
   const observed = new Array<{ path: string; method: string; body: Record<string, unknown> | null }>();
   const href = (path: string) => ({ href: sandbox + path });
   const bank = (funding: string, bankAccountType: string) => ({
@@ -49,7 +49,7 @@ function dependencies({ operatorAttested = true, accountEligible = true, fundsFr
         if (path === '/rest/v1/rpc/record_automated_savings_recovery') return Response.json(true);
         if (path === '/functions/v1/savings-transfer-worker') {
           assert.equal(headers.get('x-mintea-savings-worker-secret'), settings.MINTEA_SAVINGS_WORKER_SECRET);
-          return Response.json({ staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0, extra: 'omitted' });
+          return Response.json({ staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain, extra: 'omitted' });
         }
       }
       assert.equal(origin, sandbox);
@@ -91,7 +91,9 @@ Deno.test('operator attestation checks a previously verified customer and requir
 
 Deno.test('Operator review shows opaque recovery state and recording an outcome requires explicit provider evidence', async () => {
   const network = dependencies();
-  assert.deepEqual(JSON.parse(await runSavingsOperator(['review'], network)), [{
+  const review = await runSavingsOperator(['review'], network);
+  assert.equal(review.exitCode, 0);
+  assert.deepEqual(JSON.parse(review.output), [{
     occurrence: id(9), scheduledOn: '2026-12-22', status: 'unknown',
     providerIdVerified: false, requiresReview: true, nextCheck: null,
   }]);
@@ -110,7 +112,7 @@ Deno.test('Operator review shows opaque recovery state and recording an outcome 
 Deno.test('enrollment proves owner and account eligibility before Sandbox metadata and can check without recording', async () => {
   const network = dependencies();
   const verified = await runSavingsOperator(['enroll', ...customerArgs, ...accountArgs, '--check'], network);
-  assert.equal(verified, 'Sandbox enrollment verified.');
+  assert.deepEqual(verified, { output: 'Sandbox enrollment verified.', exitCode: 0 });
   assert.deepEqual(network.observed.filter(({ body }) => body).map(({ path, body }) => [path, body?.p_record]), [
     ['/rest/v1/rpc/check_automated_savings_customer_attestation', undefined],
     ['/rest/v1/rpc/configure_automated_savings_sandbox_enrollment', false],
@@ -118,7 +120,8 @@ Deno.test('enrollment proves owner and account eligibility before Sandbox metada
 
   const recording = dependencies();
   const recorded = await runSavingsOperator(['enroll', ...customerArgs, ...accountArgs], recording);
-  assert.match(recorded, /^Sandbox accounts enrolled/);
+  assert.match(recorded.output, /^Sandbox accounts enrolled/);
+  assert.equal(recorded.exitCode, 0);
   assert.equal(recording.observed.at(-1)?.body?.p_record, true);
   assert.equal(recording.observed.at(-1)?.body?.p_checking_funding_reference, from);
   assert.equal(recording.observed.at(-1)?.body?.p_savings_funding_reference, to);
@@ -144,7 +147,9 @@ Deno.test('the operator can revoke enrollment without provider calls and run exa
   assert.deepEqual(revocation.observed.map(({ path }) => path), ['/rest/v1/rpc/revoke_automated_savings_sandbox_enrollment']);
 
   const tick = dependencies();
-  assert.deepEqual(JSON.parse(await runSavingsOperator(['run', '--provider', 'dwolla-sandbox'], tick)),
+  const result = await runSavingsOperator(['run', '--provider', 'dwolla-sandbox'], tick);
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(JSON.parse(result.output),
     { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0 });
   assert.deepEqual(tick.observed, [{
     path: '/functions/v1/savings-transfer-worker', method: 'POST', body: { provider: 'dwolla-sandbox' },
@@ -157,4 +162,23 @@ Deno.test('the operator can revoke enrollment without provider calls and run exa
     ...blocked, env: (name) => name === 'SUPABASE_URL' ? 'https://synthetic.supabase.co.evil.example' : settings[name],
   }), /HTTPS Supabase project origin/);
   assert.deepEqual(blocked.observed, []);
+});
+
+Deno.test('a worker invocation refuses matching credentials before sending a request', async () => {
+  const network = dependencies();
+  await assert.rejects(runSavingsOperator(['run', '--provider', 'dwolla-sandbox'], {
+    ...network,
+    env: (name) => name === 'MINTEA_SAVINGS_WORKER_SECRET' ? settings.SUPABASE_SERVICE_ROLE_KEY : settings[name],
+  }), /separate service credentials/);
+  assert.deepEqual(network.observed, []);
+});
+
+Deno.test('the scheduler exits with operator attention for an uncertain outcome and does not issue another tick', async () => {
+  const network = dependencies({ uncertain: 1 });
+  const result = await runSavingsOperator(['run', '--provider', 'dwolla-sandbox'], network);
+  assert.equal(result.exitCode, 2);
+  assert.deepEqual(JSON.parse(result.output), { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 1 });
+  assert.deepEqual(network.observed, [{
+    path: '/functions/v1/savings-transfer-worker', method: 'POST', body: { provider: 'dwolla-sandbox' },
+  }]);
 });

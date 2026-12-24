@@ -1,6 +1,6 @@
-import { timingSafeEqual } from 'node:crypto';
 import { corsHeaders, handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { workerRelease } from '../_shared/release.ts';
+import { hasSeparateServiceAuthorization } from '../_shared/serviceAuthorization.ts';
 import { requireUser, serviceClient, type SupabaseClient } from '../_shared/supabase.ts';
 import { identifier, type Mode, type Provider, spinwheelSandbox } from './spinwheel.ts';
 import { type Access, type CreditAction, executeCreditRequest, parseAction, simulatedReport } from './run.ts';
@@ -62,17 +62,10 @@ function load(owner: string, mode: Mode, action: CreditAction['action']): Provid
   return spinwheelSandbox({ apiKey, phone });
 }
 
-function matches(value: string | null, expected: string | undefined) {
-  if (!value || !expected) return false;
-  const a = new TextEncoder().encode(value), b = new TextEncoder().encode(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 async function cleanup(req: Request) {
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  if (
-    !matches(req.headers.get('Authorization'), key && 'Bearer ' + key) ||
-    !matches(req.headers.get('x-mintea-credit-cleanup-secret'), Deno.env.get('MINTEA_CREDIT_CLEANUP_SECRET'))
-  ) {
+  if (!hasSeparateServiceAuthorization(req.headers, key, 'x-mintea-credit-cleanup-secret',
+    Deno.env.get('MINTEA_CREDIT_CLEANUP_SECRET'))) {
     throw new HttpError(401, 'Service authorization required.');
   }
   const admin = serviceClient();

@@ -1,19 +1,10 @@
-import { timingSafeEqual } from 'node:crypto';
 import { HttpError, handler, json, readJson } from '../_shared/http.ts';
 import { workerRelease } from '../_shared/release.ts';
+import { hasSeparateServiceAuthorization } from '../_shared/serviceAuthorization.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { createDwollaSandboxProcessor } from './dwollaSandbox.ts';
 import type { ProcessorObservation, SourceAvailability, TransferProcessor } from './processor.ts';
 import { runSavingsWorker, type SavingsWorkerStore, type TransferWork } from './run.ts';
-
-const encoder = new TextEncoder();
-
-function matchesSecret(provided: string | null, expected: string | undefined): boolean {
-  if (!provided || !expected) return false;
-  const actual = encoder.encode(provided);
-  const secret = encoder.encode(expected);
-  return actual.length === secret.length && timingSafeEqual(actual, secret);
-}
 
 function localSimulatorAllowed(): boolean {
   if (workerRelease !== 'local' || Deno.env.get('MINTEA_SAVINGS_SIMULATOR_ENABLED') !== 'true') return false;
@@ -26,8 +17,8 @@ function localSimulatorAllowed(): boolean {
 Deno.serve(handler(async (request) => {
   if (request.method !== 'POST') throw new HttpError(405, 'Use POST for the savings scheduler');
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  if (!matchesSecret(request.headers.get('Authorization'), serviceKey && `Bearer ${serviceKey}`) ||
-      !matchesSecret(request.headers.get('x-mintea-savings-worker-secret'), Deno.env.get('MINTEA_SAVINGS_WORKER_SECRET'))) {
+  if (!hasSeparateServiceAuthorization(request.headers, serviceKey, 'x-mintea-savings-worker-secret',
+    Deno.env.get('MINTEA_SAVINGS_WORKER_SECRET'))) {
     throw new HttpError(401, 'Savings scheduler authorization required');
   }
   const body = await readJson<{ provider?: string } | null>(request);
