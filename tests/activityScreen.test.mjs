@@ -758,19 +758,23 @@ test('Activity offers account setup only for a verified household without a tran
   }
 });
 
-test('adding from a single eligible account view starts a transaction in that account', () => {
+test('adding from a single account view calls for an explicit choice when that account is unavailable', () => {
   const screen = activityScreen({ params: { accountId } });
   const [checking] = screen.accountCatalog.data;
-  screen.accountCatalog.data = [checking, { ...checking, id: 'other', name: 'Savings' }];
+  const savings = { ...checking, id: 'other', name: 'Savings' };
+  screen.accountCatalog.data = [checking, savings];
   const openAdd = () => {
     screen.render();
     screen.action('Add transaction').props.onPress({ currentTarget: {} });
     return screen.opened.at(-1);
   };
-  assertAddRoute(openAdd(), accountId);
+  const eligible = openAdd();
+  assertAddRoute(eligible, accountId);
+  assert.equal(eligible.params.accountUnavailable, undefined);
   checking.is_hidden = true;
-  assertAddRoute(openAdd());
-  checking.is_hidden = false;
+  const hidden = openAdd();
+  assertAddRoute(hidden);
+  assert.equal(hidden.params.accountUnavailable, '1');
   screen.accountCatalog.isPaused = true;
   const beforePause = screen.opened.length;
   openAdd();
@@ -1027,12 +1031,17 @@ test('an access check started after render prevents entry actions from forwardin
     assert.deepEqual(screen.opened, []);
   }
 
-  // A matching URL parameter is useful only when the new catalog verifies it.
-  screen.accountCatalog.data = [{ ...screen.accountCatalog.data[0], id: 'another-account' }];
+  // A replacement sign-in can still have the old account in the URL.
+  screen.changeSession();
+  screen.setViewer('new-reader', 'new-household');
+  screen.accountCatalog.data = [{ ...screen.accountCatalog.data[0], id: 'another-account', household_id: 'new-household' }];
   screen.render();
+  for (const action of actions) action.props.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened, []);
   screen.action('Add transaction').props.onPress({ currentTarget: {} });
   assert.equal(screen.opened.length, 1);
   assertAddRoute(screen.opened[0]);
+  assert.equal(screen.opened[0].params.accountUnavailable, '1');
 });
 
 test('Activity displays a saved entry outside the review search without resetting the filters', () => {

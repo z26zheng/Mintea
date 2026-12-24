@@ -516,6 +516,7 @@ function Transactions() {
   const addLabel = setup ? 'Add manual account' : 'Add transaction';
   const filteredAccountId = state.accounts.length === 1
     ? entryAccounts?.eligible.find(({ id }) => id === state.accounts[0])?.id : undefined;
+  const filteredAccountUnavailable = state.accounts.length === 1 && !filteredAccountId;
   const workspace = session && householdId ? `${session.user.id}:${householdId}` : null;
   const currentWorkspace = useRef(workspace);
   currentWorkspace.current = workspace;
@@ -691,8 +692,11 @@ function Transactions() {
     }
     queryClient.setQueryData<RecordedActivityOutcome>(recordedActivityKey(activityReturn), activityScope);
     setPendingRecordingToken(activityReturn);
-    openModal({ pathname: '/transaction/new', params: { activityReturn, ...(filteredAccountId ? { accountId: filteredAccountId } : {}) } },
-      opener, fallback);
+    openModal({ pathname: '/transaction/new', params: {
+      activityReturn,
+      ...(filteredAccountId ? { accountId: filteredAccountId } : {}),
+      ...(filteredAccountUnavailable ? { accountUnavailable: '1' } : {}),
+    } }, opener, fallback);
   }
 
   const accountRows = !entryChecking && (!access?.managed || access.status === 'ready') &&

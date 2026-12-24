@@ -35,7 +35,7 @@ function load(name, modules, browser, extra = '', timers = { setTimeout, clearTi
 }
 
 function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, categoryGroups = [], bottomInset = 42,
-  activityReturn, accountSetupReturn, entryKind } = {}) {
+  activityReturn, accountSetupReturn, accountUnavailable, entryKind } = {}) {
   const slots = [];
   const commands = [];
   const hardware = new Set();
@@ -124,7 +124,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     dispatch: (action) => { assert.equal(removeGuard, null); commands.push(['dispatch', action]); } };
   const expo = {
     useIsFocused: () => focused,
-    useLocalSearchParams: () => ({ accountId: link, activityReturn, accountSetupReturn, entryKind }),
+    useLocalSearchParams: () => ({ accountId: link, activityReturn, accountSetupReturn, accountUnavailable, entryKind }),
     usePathname: () => '/transaction/new',
     useNavigation: () => navigation,
     useRoute: () => ({ key: 'new-transaction' }),
@@ -1214,6 +1214,35 @@ test('an edited activity draft keeps its reporting date through a year rollover 
   Object.assign(screen.profile, { isSuccess: true, isError: false });
   screen.render()('Header').onSave();
   assert.equal(screen.requests[0].input.date, '2026-12-31');
+});
+
+test('an unavailable account requires a choice even when the catalog has only one eligible account', () => {
+  for (const params of [{ accountUnavailable: '1' }, { link: 'checking' }]) {
+    const screen = draftScreen('web', params);
+    const savings = screen.catalog.data[1];
+    screen.catalog.data = [savings];
+
+    let form = screen.render();
+    assert.equal(form('PickerField', 'Account').value, 'Choose an account');
+    assert.match(form('PickerField', 'Account').error, /no longer available/);
+    form('Field', 'Amount').onChangeText('12.34');
+    form('Field', 'Description').onChangeText('Coffee');
+    form = screen.render();
+    form('Header').onSave();
+    assert.deepEqual(screen.requests, []);
+
+    form('PickerField', 'Account').onPress();
+    form = screen.render();
+    const picker = form('AccountPicker');
+    assert.deepEqual(picker.accounts, [savings]);
+    assert.equal(picker.selectedId, null);
+    picker.onSelect(savings);
+    picker.onClose();
+    screen.render()('Header').onSave();
+    assert.equal(screen.requests.length, 1);
+    assert.equal(screen.requests[0].input.accountId, savings.id);
+    assert.equal(screen.requests[0].input.amountCents, 1234);
+  }
 });
 
 test('changing the last eligible account does not silently retarget or erase a draft', () => {

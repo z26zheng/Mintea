@@ -139,8 +139,8 @@ function NewTransaction() {
   const motionAllowed = useMotionAllowed();
   const scroll = useRef<ScrollView>(null);
   const dismiss = useDismiss('/(tabs)/transactions');
-  const { accountId: linkedAccountId, activityReturn, accountSetupReturn, entryKind } = useLocalSearchParams<{
-    accountId?: string; activityReturn?: string; accountSetupReturn?: string; entryKind?: string | string[];
+  const { accountId: linkedAccountId, accountUnavailable, activityReturn, accountSetupReturn, entryKind } = useLocalSearchParams<{
+    accountId?: string; accountUnavailable?: string; activityReturn?: string; accountSetupReturn?: string; entryKind?: string | string[];
   }>();
   const queryClient = useQueryClient();
   const { width, fontScale } = useWindowDimensions();
@@ -168,6 +168,7 @@ function NewTransaction() {
   ).current;
   const [kind, setKind] = useState(initialKind);
   const initialAccountId = useRef(typeof linkedAccountId === 'string' ? linkedAccountId : null).current;
+  const filteredAccountUnavailable = useRef(accountUnavailable === '1').current;
   const [accountId, setAccountId] = useState<string | null>(initialAccountId);
   const suggested = useRef<string | null>(null);
   const suggestedTransfer = useRef<Pick<AccountRow, 'id' | 'currency'> | undefined>(undefined);
@@ -269,7 +270,7 @@ function NewTransaction() {
   const sourceOptions = isTransfer ? ownedManual : eligible;
   // Account suggestions can follow the list while the form is clean. Hold
   // them once editing starts so a refresh cannot change the draft's account.
-  const singleId = eligible.length === 1 ? eligible[0]?.id ?? null : null;
+  const singleId = !filteredAccountUnavailable && eligible.length === 1 ? eligible[0]?.id ?? null : null;
   const initialTransferSource = initialKind === 'transfer'
     ? ownedManual.find((account) => account.id === (initialAccountId ?? singleId)) : undefined;
   useEffect(() => {
@@ -433,7 +434,8 @@ function NewTransaction() {
     : undefined;
   const needsTransferSetup = !checking && !queryError && isTransfer &&
     (source ? transferDestinations.length === 0 : new Set(ownedManual.map(({ currency }) => currency)).size === ownedManual.length);
-  const sourceUnavailable = !source && !queryError && !checking && selectedId && (isTransfer || sourceOptions.length);
+  const sourceUnavailable = !source && !queryError && !checking && (selectedId || filteredAccountUnavailable) &&
+    (isTransfer || sourceOptions.length);
   const unavailableSourceMessage = isTransfer
     ? 'This account changed or is unavailable. Choose an account to continue.'
     : 'This account is no longer available. Choose another.';
