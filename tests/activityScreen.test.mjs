@@ -75,6 +75,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const nativeFocus = [];
   let viewer = { id: 'reader', household_id: 'household', timezone: 'UTC' };
   let sessionScope = initialScope;
+  let sessionCurrent = true;
   let focused = true;
   const cache = new QueryClient();
   const profile = { isSuccess: true, data: viewer, refetch: async () => { reads.push('profile'); } };
@@ -82,9 +83,15 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const request = { variables: null, callbacks: null };
   const rpcCalls = [];
   let rpcResult;
-  const client = { async rpc(name, args) {
+  let rpcError;
+  let editorRead;
+  const client = { rpc(name, args) {
     rpcCalls.push({ name, args });
-    return { data: rpcResult, error: null };
+    const response = Promise.resolve({ data: rpcResult, error: rpcError ?? null });
+    return Object.assign(response, {
+      single: () => response,
+      abortSignal: (signal) => ({ single: () => editorRead(signal) }),
+    });
   } };
   const opened = [];
   const openDetails = [];
@@ -168,17 +175,20 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
       },
       useInfiniteQuery: (options) => { queryKey = options.queryKey; queryEnabled = options.enabled !== false; return page; },
       useQueryClient: () => cache,
-      useMutation: (callbacks) => ({ mutate: (variables) => {
-        callbacks.onMutate(variables);
-        Object.assign(request, { variables, callbacks });
-      } }),
+      useMutation: (callbacks) => ({
+        mutate: (variables) => {
+          callbacks.onMutate?.(variables);
+          Object.assign(request, { variables, callbacks });
+        },
+        reset: () => {},
+      }),
     },
     'expo-crypto': { randomUUID: () => 'category-check-id' },
     '@mintea/core': { ...core, hydrateTransactions: (rows) => rows, fetchTransaction: (_client, id, signal) => fetchReceipt(id, signal) },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../components/navigation/WorkspaceSearch': { useWorkspaceActivitySearch: () => consumeActivitySearch },
-    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: viewer.id } }, sessionScope }) },
-    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, ...access, monitor }) },
+    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: viewer.id } }, sessionScope, isCurrentSession: () => sessionCurrent }) },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, ...access, monitor: accessMonitor }) },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => {
       opened.push(route);
@@ -206,6 +216,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     },
   };
   const exports = {};
+  const accessMonitor = monitor.verifyAfterReturn ? monitor : Object.assign(monitor, { verifyAfterReturn: async () => {} });
   new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', outputText)((path) => modules[path] ??
     (path.startsWith('../../components/') ? new Proxy({}, { get: (_, name) => name }) : require(path)), exports,
   (callback) => { timers.set(++timerId, callback); return timerId; }, (id) => timers.delete(id),
@@ -241,6 +252,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     measure(width) { this.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } }); },
     setViewer(id, household_id) { profile.data = viewer = { ...viewer, id, household_id }; },
     changeSession() { sessionScope = {}; },
+    revokeSession() { sessionCurrent = false; },
     setFocused(value) { focused = value; },
     setDetail(entry, dataUpdatedAt = Date.now(), id = entry?.id) {
       const detail = { data: entry, isSuccess: true, isFetchedAfterMount: true, dataUpdatedAt };
@@ -254,9 +266,9 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
         { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope },
         { id, accountId, ...(destinationAccountId ? { destinationAccountId } : {}) });
     },
-    deliverEdit(token, entry, result = 'updated', sourceAccountId) {
+    deliverEdit(token, entry, result = 'updated', sourceAccountId, undo) {
       editOutcome.deliverEditedActivity(cache, token,
-        { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope }, entry, result, sourceAccountId);
+        { viewerId: viewer.id, householdId: viewer.household_id, revision: access.revision, sessionScope }, entry, result, sourceAccountId, undo);
     },
     changeEditRemoval(id, kind, requestId) {
       editOutcome.updateEditedActivityRemoval(cache,
@@ -272,6 +284,8 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     request,
     rpcCalls,
     setRpcResult(result) { rpcResult = result; },
+    setRpcError(error) { rpcError = error; },
+    setEditorRead(read) { editorRead = read; },
     opened,
     openDetails,
     reads,
@@ -1462,6 +1476,132 @@ test('an Activity edit receipt disappears when its reader or account access chan
     view.props.onPress({ currentTarget: {} });
     assert.equal(screen.opened.length, 1);
   }
+});
+
+function activityEditForUndo() {
+  const screen = activityScreen();
+  const purchase = { ...transaction, account_id: accountId, household_id: 'household', is_hidden: false };
+  const saved = { ...purchase, updated_at: 'edited', notes: 'Updated note' };
+  const context = { tag_ids: ['new-tag'], rule_id: null, rule_updated_at: null, rule_enabled: false,
+    counterpart_updated_at: null, manually_recorded_pair: false };
+  const patch = { notes: null, tag_ids: ['old-tag'] };
+  screen.page.data.pages[0].transactions = [purchase];
+  screen.render();
+  screen.list().props.renderItem({ item: purchase }).props.children.props.onPress({ currentTarget: {} });
+  const { activityEdit } = screen.opened.at(-1).params;
+  assert.ok(activityEdit, 'the unfiltered ledger opens a scoped edit');
+  screen.setFocused(false);
+  screen.deliverEdit(activityEdit, saved, 'updated', undefined, { updatedAt: saved.updated_at, context, patch });
+  screen.render();
+  assert.equal(screen.action('Undo edit'), undefined);
+  screen.setFocused(true);
+  screen.setDetail(saved);
+  screen.render();
+  assert.ok(screen.action('Undo edit'));
+  return { screen, saved, context, patch };
+}
+
+async function finishActivityEditUndo(screen) {
+  const { callbacks, variables } = screen.request;
+  try {
+    const value = await callbacks.mutationFn(variables);
+    await callbacks.onSuccess(value, variables);
+  } catch (error) {
+    await callbacks.onError(error, variables);
+  } finally {
+    callbacks.onSettled();
+  }
+}
+
+test('Activity can undo the latest single edit after closing the transaction', async () => {
+  const { screen, saved, context, patch } = activityEditForUndo();
+  const originalFilters = screen.filters();
+  screen.setEditorRead(async () => ({ data: { transaction: saved, context }, error: null }));
+  screen.setRpcResult({ transaction: { ...saved, notes: null, updated_at: 'reverted' }, context: { ...context, tag_ids: patch.tag_ids } });
+  const undo = screen.action('Undo edit').props.onPress;
+  undo();
+  await finishActivityEditUndo(screen);
+  assert.deepEqual(screen.rpcCalls, [
+    { name: 'read_transaction_edit_snapshot', args: { p_transaction_id: saved.id } },
+    { name: 'save_transaction_edit', args: { p_transaction_id: saved.id, p_expected_updated_at: saved.updated_at,
+      p_expected_tag_ids: context.tag_ids, p_patch: patch, p_expected_counterpart_updated_at: undefined, p_allow_unlink: false } },
+  ]);
+  screen.render();
+  assert.equal(screen.action('Undo edit'), undefined);
+  assert.ok(screen.find(({ props }) => props.role === 'status' && props.children === 'Last transaction edit undone'));
+  assert.deepEqual(screen.filters(), originalFilters);
+  undo();
+  assert.equal(screen.rpcCalls.length, 2);
+});
+
+test('Activity Undo leaves newer values and sessions alone', async () => {
+  for (const change of ['revision', 'tags', 'authorization', 'access', 'dismissal']) {
+    const { screen, saved, context } = activityEditForUndo();
+    const undo = screen.action('Undo edit').props.onPress;
+    if (change === 'dismissal') {
+      screen.action('Dismiss update confirmation').props.onPress();
+      undo();
+      assert.equal(screen.request.variables, null);
+      continue;
+    }
+    const entry = change === 'revision' ? { ...saved, updated_at: 'newer' } : saved;
+    const currentContext = change === 'tags' ? { ...context, tag_ids: ['different-tag'] } : context;
+    screen.setEditorRead(async () => {
+      if (change === 'authorization') screen.revokeSession();
+      if (change === 'access') screen.setAccess({ revision: 1 });
+      return { data: { transaction: entry, context: currentContext }, error: null };
+    });
+    undo();
+    await finishActivityEditUndo(screen);
+    assert.deepEqual(screen.rpcCalls.map(({ name }) => name), ['read_transaction_edit_snapshot'], change);
+    screen.render();
+    if (change === 'revision' || change === 'tags') {
+      assert.equal(screen.action('Undo edit'), undefined);
+      assert.ok(screen.find(({ props }) => props.role === 'status' && /^Undo is unavailable/.test(props.children)));
+    }
+  }
+});
+
+test('a later confirmation or intervening removal retires the earlier edit Undo', () => {
+  for (const action of ['save', 'remove']) {
+    const { screen, saved } = activityEditForUndo();
+    const oldUndo = screen.action('Undo edit').props.onPress;
+    if (action === 'save') {
+      const another = { ...saved, id: 'another-purchase' };
+      screen.list().props.renderItem({ item: another }).props.children.props.onPress({ currentTarget: {} });
+      screen.render();
+      assert.ok(screen.action('Undo edit'), 'opening another editor alone preserves Undo');
+      screen.deliverEdit(screen.opened.at(-1).params.activityEdit, another);
+      // Removing the newest confirmation can reveal the earlier receipt again.
+      screen.changeEditRemoval(another.id, 'removed', 'newer-removal');
+    } else {
+      screen.changeEditRemoval(saved.id, 'removed', 'removed');
+      screen.changeEditRemoval(saved.id, 'restored', 'removed');
+    }
+    screen.render();
+    assert.ok(screen.action('View updated transaction'));
+    assert.equal(screen.action('Undo edit'), undefined, action);
+    oldUndo();
+    assert.equal(screen.request.variables, null);
+  }
+});
+
+test('Activity Undo retries a failed read and retires an unconfirmed write', async () => {
+  const { screen, saved, context } = activityEditForUndo();
+  screen.setEditorRead(async () => { throw new Error('Offline'); });
+  screen.action('Undo edit').props.onPress();
+  await finishActivityEditUndo(screen);
+  assert.equal(screen.rpcCalls.length, 1);
+  screen.render();
+  assert.ok(screen.find(({ props }) => props.role === 'status' && /^Couldn’t check/.test(props.children)));
+  screen.setEditorRead(async () => ({ data: { transaction: saved, context }, error: null }));
+  screen.setRpcError({ message: 'The reply was lost' });
+  screen.action('Undo edit').props.onPress();
+  await finishActivityEditUndo(screen);
+  assert.equal(screen.rpcCalls.length, 3);
+  screen.render();
+  assert.equal(screen.action('Undo edit'), undefined);
+  assert.ok(screen.find(({ props }) => props.role === 'status' && /^Couldn’t confirm Undo/.test(props.children)));
 });
 
 test('removing a corrected purchase retires its Activity receipt until that removal is undone', () => {

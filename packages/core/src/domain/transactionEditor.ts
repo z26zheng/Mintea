@@ -39,7 +39,8 @@ export function sameTransactionTags(first: readonly string[], second: readonly s
 
 /** Some dependent edits, including tags, do not update the original row. */
 export function sameTransactionEditorSnapshot(
-  first: TransactionEditorSnapshot, second: TransactionEditorSnapshot | undefined,
+  first: { transaction: Pick<TransactionRow, 'id' | 'updated_at'>; context: TransactionEditorContext },
+  second: TransactionEditorSnapshot | undefined,
 ): boolean {
   if (!second) return false;
   const a = first.context;

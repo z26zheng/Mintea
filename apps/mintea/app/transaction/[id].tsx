@@ -18,7 +18,7 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
-import { deliverEditedActivity, updateEditedActivityRemoval, type EditResult } from '../../lib/editedActivityOutcome';
+import { deliverEditedActivity, updateEditedActivityRemoval, type ActivityEditUndo, type EditResult } from '../../lib/editedActivityOutcome';
 import type { ActivityScope } from '../../lib/recordedActivityOutcome';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { receiptTextReader } from '../../lib/receiptScan';
@@ -482,12 +482,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     return true;
   }
 
-  function reportActivityEdit(entry: Baseline['transaction'], result: EditResult, sourceAccountId?: string) {
+  function reportActivityEdit(entry: Baseline['transaction'], result: EditResult, sourceAccountId?: string, undo?: ActivityEditUndo) {
     const currentAccess = access?.monitor.getSnapshot();
     if (activityEdit && session && (!access?.managed ||
         (currentAccess?.status === 'ready' && currentAccess.revision === access.revision))) {
       deliverEditedActivity(queryClient, activityEdit, { viewerId: session.user.id, householdId: entry.household_id,
-        revision: access?.revision ?? 0, sessionScope }, entry, result, sourceAccountId);
+        revision: access?.revision ?? 0, sessionScope }, entry, result, sourceAccountId, undo);
     }
   }
 
@@ -502,14 +502,18 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         return;
       }
       setStatus(request.reverse ? 'Previous transaction values restored.' : 'Transaction saved.');
-      reportActivityEdit(result.transaction, request.reverse ? 'undone' : 'updated');
       const exactUndo = canUndoTransactionDateEdit(request.baseline.transaction, request.baseline.context, request.patch, paired.data);
-      setUndo(request.reverse || request.patch.rule || request.allowUnlink || !exactUndo ? null : {
+      const undoRequest: SaveRequest | null = request.reverse || request.patch.rule || request.allowUnlink || !exactUndo ? null : {
         baseline: result,
         patch: inverseTransactionEdit(request.baseline.transaction, request.baseline.context.tag_ids, request.patch),
         reader: request.reader, accessRevision: request.accessRevision,
         reverse: true,
-      });
+      };
+      setUndo(undoRequest);
+      // A transaction inverse does not remove any catalog entries the save created.
+      const activityUndo = undoRequest && !request.patch.merchant_name && !request.patch.new_tag_names?.length
+        ? { updatedAt: result.transaction.updated_at, context: result.context, patch: undoRequest.patch } : undefined;
+      reportActivityEdit(result.transaction, request.reverse ? 'undone' : 'updated', undefined, activityUndo);
       scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
       await queryClient.invalidateQueries();
     },

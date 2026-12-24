@@ -37,6 +37,7 @@ import {
   categoryTreeQuery,
   checkLedgerCategoryUpdate,
   fetchTransaction,
+  fetchTransactionEditorSnapshot,
   formatFullDate,
   formatTransactionDate,
   hydrateTransactions,
@@ -48,6 +49,8 @@ import {
   readActivitySearchSettings,
   resolveRange,
   reviewBulkMerchantSelection,
+  sameTransactionEditorSnapshot,
+  saveTransactionEdit,
   tagColor,
   tagsQuery,
   transactionSelectionIsCurrent,
@@ -75,7 +78,8 @@ import {
   activityAccountSetups, currentActivityAccountSetup, recordedActivityBalanceNote, recordedActivityKey, sameActivityScope,
   type ActivityFilterState as FilterState, type ActivityScope, type RecordedActivityOutcome,
 } from '../../lib/recordedActivityOutcome';
-import { editedActivityKey, isActivityEditTarget, type EditedActivityOutcome } from '../../lib/editedActivityOutcome';
+import { deliverEditedActivity, editedActivityKey, isActivityEditTarget, type ActivityEditUndoProblem,
+  type EditedActivityOutcome } from '../../lib/editedActivityOutcome';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { inlineEscape } from '../../lib/useInlineFocus';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
@@ -138,10 +142,14 @@ type BulkRequest = CategoryCheck | { kind: 'apply'; operation: LedgerBulkOperati
 type MerchantRequest = { kind: 'apply'; change: BulkMerchantChange } | { kind: 'undo'; undoId: string };
 type ScopedRequest<T> = T & { workspace: string; scope: ActivityScope };
 type BulkFocusOrigin = { scope: ActivityScope; replaceFocus: HTMLElement | null };
-type BulkFocusTarget = 'actions' | 'receipt' | 'notice' | 'heading';
+type BulkFocusTarget = 'actions' | 'receipt' | 'notice' | 'heading' | 'edit';
 type AppliedSearch = SavedActivitySearch & { workspace: string; householdId: string; settings: ActivitySearchSettings };
 type ConfirmedEntry = { id: string; accountId: string; completedAt?: number };
 type SettledResults = { householdId: string; updatedAt: number; rows: readonly { id: string }[] };
+type EditUndoRequest = { token: string; receipt: EditedActivityOutcome };
+class EditUndoError extends Error {
+  constructor(readonly problem: ActivityEditUndoProblem) { super(problem); }
+}
 
 const MAX_SELECTION = 100;
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -162,6 +170,12 @@ const EDIT_CONFIRMATIONS = {
   undone: 'Last transaction edit undone',
   moved: 'Transaction moved',
 } as const;
+const EDIT_UNDO_PROBLEMS: Record<ActivityEditUndoProblem, string> = {
+  retry: 'Couldn’t check the saved transaction. Try Undo again.',
+  unavailable: 'Undo is unavailable. Open the transaction to review its latest values.',
+  unconfirmed: 'Couldn’t confirm Undo. Open the transaction to check its saved values.',
+};
+const DEFINITIVE_EDIT_UNDO_FAILURES = new Set(['40001', '42501', '22023', 'P0002', '23503', '23505', '23514', 'PGRST202', '42883']);
 const LINK_KEYS = ['accountId', 'merchantId', 'categoryId', 'review', 'visibility', 'startDate', 'endDate', 'mine'] as const;
 const FILTER_LABELS: Record<MultiFilter, string> = {
   accounts: 'Accounts',
@@ -296,7 +310,7 @@ export default function TransactionsRoute() {
 }
 
 function Transactions() {
-  const { client, session, sessionScope } = useAuth();
+  const { client, session, sessionScope, isCurrentSession } = useAuth();
   const access = useAccountAccess();
   const focused = useIsFocused();
   const { key: routeKey } = useRoute();
@@ -367,6 +381,8 @@ function Transactions() {
   const bulkActions = useRef<NativeView>(null);
   const bulkReceipt = useRef<Text>(null);
   const bulkNotice = useRef<Text>(null);
+  const editReceiptStatus = useRef<Text>(null);
+  const editUndoRead = useRef<AbortController | null>(null);
   const operationFocus = useRef<BulkFocusOrigin | null>(null);
   const [bulkFocus, setBulkFocus] = useState<(BulkFocusOrigin & { target: BulkFocusTarget; pickerRevision: number }) | null>(null);
   const [openSheet, setOpenSheet] = useState<FilterName | null>(null);
@@ -386,6 +402,7 @@ function Transactions() {
     sceneConnected.current = true;
     return () => {
       sceneConnected.current = false;
+      editUndoRead.current?.abort();
       cancelPickerHandoff(pendingPickerRevision.current);
     };
   }, []);
@@ -632,7 +649,7 @@ function Transactions() {
         return;
       }
       const node = request.target === 'actions' ? bulkActions.current : request.target === 'receipt' ? bulkReceipt.current
-        : request.target === 'notice' ? bulkNotice.current : heading.current;
+        : request.target === 'notice' ? bulkNotice.current : request.target === 'edit' ? editReceiptStatus.current : heading.current;
       if (Platform.OS === 'web' && typeof document !== 'undefined') {
         const result = focusReturnedControl({ opener: node, fallback: () => heading.current, replaceFocus: request.replaceFocus }, document);
         if (result === 'wait' && performance.now() < deadline) {
@@ -961,7 +978,76 @@ function Transactions() {
     onSettled: () => { operationInFlight.current = false; operationFocus.current = null; },
   });
 
-  const busy = !workspace || linkPending || offline || mutate.isPending || merchantMutation.isPending || searchPending ||
+  function editUndoReceiptIsCurrent({ token, receipt }: EditUndoRequest) {
+    return sceneConnected.current && isCurrentSession() && bulkScopeIsCurrent(receipt) &&
+      queryClient.getQueryData(editedActivityKey(token)) === receipt;
+  }
+
+  function editUndoCanRun(request: EditUndoRequest) {
+    const entry = latestReceiptEntries.current.edited;
+    return entry?.id === request.receipt.id && entry.accountId === request.receipt.accountId &&
+      entryAccessIsCurrent() && editUndoReceiptIsCurrent(request);
+  }
+
+  const editUndo = useMutation({
+    networkMode: 'always',
+    gcTime: 0,
+    retry: false,
+    meta: { refreshOnError: true },
+    mutationFn: async (request: EditUndoRequest) => {
+      const { receipt } = request;
+      const { id, accountId, householdId, undo } = receipt;
+      if (!undo || !editUndoCanRun(request)) throw new EditUndoError('retry');
+      if (access?.managed) await access.monitor.verifyAfterReturn();
+      if (!editUndoCanRun(request)) throw new EditUndoError('retry');
+      const read = new AbortController();
+      editUndoRead.current = read;
+      let snapshot;
+      try {
+        snapshot = await fetchTransactionEditorSnapshot(client, id, read.signal);
+      } catch (error) {
+        const code = (error as { code?: string } | null)?.code;
+        throw new EditUndoError(code === 'PGRST116' || code === '42501' ? 'unavailable' : 'retry');
+      }
+      if (!editUndoCanRun(request)) throw new EditUndoError('retry');
+      if (snapshot.transaction.household_id !== householdId || snapshot.transaction.account_id !== accountId ||
+          !isActivityEditTarget(snapshot.transaction) ||
+          !sameTransactionEditorSnapshot({ transaction: { id, updated_at: undo.updatedAt }, context: undo.context }, snapshot)) {
+        throw new EditUndoError('unavailable');
+      }
+      try {
+        return await saveTransactionEdit(client, snapshot.transaction, snapshot.context, undo.patch);
+      } catch (error) {
+        const code = (error as { code?: string } | null)?.code;
+        throw new EditUndoError(code && DEFINITIVE_EDIT_UNDO_FAILURES.has(code) ? 'unavailable' : 'unconfirmed');
+      }
+    },
+    onSuccess: async (result, request) => {
+      if (editUndoReceiptIsCurrent(request)) {
+        deliverEditedActivity(queryClient, request.token, request.receipt, result.transaction, 'undone');
+        returnBulkFocus('edit', operationFocus.current);
+      }
+      await queryClient.invalidateQueries();
+    },
+    onError: async (error, request) => {
+      const problem = error instanceof EditUndoError ? error.problem : 'retry';
+      if (editUndoReceiptIsCurrent(request)) {
+        queryClient.setQueryData<EditedActivityOutcome>(editedActivityKey(request.token), {
+          ...request.receipt, undo: problem === 'retry' ? request.receipt.undo : undefined, undoProblem: problem,
+        });
+        returnBulkFocus('edit', operationFocus.current);
+      }
+      if (problem !== 'retry') await queryClient.invalidateQueries();
+    },
+    onSettled: () => {
+      editUndoRead.current = null;
+      operationInFlight.current = false;
+      operationFocus.current = null;
+      editUndo.reset();
+    },
+  });
+
+  const busy = !workspace || linkPending || offline || mutate.isPending || merchantMutation.isPending || editUndo.isPending || searchPending ||
     (page.isFetching && !page.isFetchingNextPage) || (page.isError && !page.isFetchNextPageError);
   const actionsDisabled = busy || selectedCount === 0;
   const selectionDisabled = !selectionMode && (busy || transactions.length === 0);
@@ -1334,6 +1420,7 @@ function Transactions() {
   const editedAccountId = editedReceipt.row?.account_id ?? scopedEdit?.accountId;
   const editedEntry = focused && scopedEdit?.result && editedAccountId && !editedReceipt.missing &&
     activityAccounts?.accounts.some(({ id }) => id === editedAccountId) ? { ...scopedEdit, result: scopedEdit.result, accountId: editedAccountId } : null;
+  const canUndoEdit = Boolean(scopedEdit?.undo && editedEntry?.accountId === scopedEdit.accountId);
   const latestReceiptEntries = useRef<{ recorded?: ConfirmedEntry; edited?: ConfirmedEntry }>({});
   latestReceiptEntries.current = focused ? {
     recorded: recordedEntry && recordedAccount ? { id: recordedEntry.id, accountId: recordedAccount.id } : undefined,
@@ -1375,11 +1462,20 @@ function Transactions() {
     return token;
   }
 
+  function runEditUndo() {
+    if (!canUndoEdit || !editedEntryToken || !scopedEdit || operationInFlight.current) return;
+    const request = { token: editedEntryToken, receipt: scopedEdit };
+    if (!editUndoCanRun(request)) return;
+    operationInFlight.current = true;
+    operationFocus.current = captureBulkFocus();
+    editUndo.mutate(request);
+  }
+
   function openTransaction(item: TransactionPage['transactions'][number], opener: unknown) {
     // Text changes can arrive before the ledger renders its pending state.
-    if (latestSearchInput.current.trim() !== search || !activityAccessIsCurrent()) return;
+    if (latestSearchInput.current.trim() !== search || !activityAccessIsCurrent() || operationInFlight.current) return;
     const id = inReviewQueue || (scopeHidden && !item.is_hidden) ? item.parent_id ?? item.id : item.id;
-    const activityEdit = (hasResultContext || recordedEntry?.id === id) && id === item.id && item.household_id === activityScope?.householdId &&
+    const activityEdit = id === item.id && item.household_id === activityScope?.householdId &&
       activityAccounts?.accounts.some((account) => account.id === item.account_id) && isActivityEditTarget(item)
       ? beginActivityEdit(id, item.account_id) : undefined;
     openModal({ pathname: '/transaction/[id]', params: { id, ...(activityEdit ? { activityEdit } : {}) } }, opener,
@@ -1405,7 +1501,7 @@ function Transactions() {
   }
 
   const canRefresh = Boolean(focused && workspace && activityQueryEnabled && !offline && !searchPending &&
-    !selectionMode && !mutate.isPending && !merchantMutation.isPending &&
+    !selectionMode && !mutate.isPending && !merchantMutation.isPending && !editUndo.isPending &&
     (!savedAssociation || !savedSearchNeedsReview) && (!access?.managed || access.status === 'ready'));
   const refreshDisabled = !canRefresh || page.isFetching;
 
@@ -1594,15 +1690,18 @@ function Transactions() {
           <View className={confirmationSurface}>
             <View className={confirmationMessage}>
               {showSavedMark ? <SavedMark small /> : null}
-              <Text role="status" accessibilityLiveRegion="polite"
+              <Text ref={editReceiptStatus} tabIndex={-1} role="status" accessibilityLiveRegion="polite"
                 className="min-w-0 flex-1 text-sm font-medium text-mint-950 dark:text-mint-100">
-                {EDIT_CONFIRMATIONS[editedEntry.result] + (editedReceipt.outsideFilters ? excludedByFilters : '')}
+                {editedEntry.undoProblem ? EDIT_UNDO_PROBLEMS[editedEntry.undoProblem]
+                  : EDIT_CONFIRMATIONS[editedEntry.result] + (editedReceipt.outsideFilters ? excludedByFilters : '')}
               </Text>
             </View>
             <View className={confirmationActions}>
-              <BulkButton primary label={editedEntry.result === 'moved' ? 'View moved transaction' : 'View updated transaction'} disabled={!online} onPress={(event) => {
+              {canUndoEdit ? <BulkButton label={editUndo.isPending ? 'Undoing…' : 'Undo edit'}
+                disabled={!online || mutate.isPending || merchantMutation.isPending || editUndo.isPending} onPress={runEditUndo} /> : null}
+              <BulkButton primary label={editedEntry.result === 'moved' ? 'View moved transaction' : 'View updated transaction'} disabled={!online || editUndo.isPending} onPress={(event) => {
                 const current = latestReceiptEntries.current.edited;
-                if (!entryAccessIsCurrent() || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== scopedEdit ||
+                if (operationInFlight.current || !entryAccessIsCurrent() || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== scopedEdit ||
                     current?.id !== editedEntry.id || current.accountId !== editedEntry.accountId) return;
                 const activityEdit = beginActivityEdit(editedEntry.id, editedEntry.accountId);
                 openModal({ pathname: '/transaction/[id]', params: { id: editedEntry.id, ...(activityEdit ? { activityEdit } : {}) } }, event.currentTarget,
@@ -1610,8 +1709,9 @@ function Transactions() {
               }} />
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss update confirmation"
-              className={confirmationClose}
+              disabled={editUndo.isPending} className={confirmationClose}
               onPress={() => {
+                if (operationInFlight.current || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== scopedEdit) return;
                 if (editToken) queryClient.removeQueries({ queryKey: editedActivityKey(editToken), exact: true });
                 if (previousEditToken) queryClient.removeQueries({ queryKey: editedActivityKey(previousEditToken), exact: true });
                 setEditToken(null);

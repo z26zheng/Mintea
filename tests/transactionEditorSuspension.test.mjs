@@ -251,7 +251,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '../../lib/auth': { useAuth: () => ({ client: {}, sessionScope: bank.reader ?? reader, session: { user: { id: 'reader' } } }) },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, revision: 3, monitor: { getSnapshot: () => editAccess } }) },
     '../../lib/editedActivityOutcome': {
-      deliverEditedActivity: (_cache, token, scope, entry, result, sourceAccountId) => editDeliveries.push({ token, scope, entry, result, sourceAccountId }),
+      deliverEditedActivity: (_cache, token, scope, entry, result, sourceAccountId, undo) =>
+        editDeliveries.push({ token, scope, entry, result, sourceAccountId, undo }),
       updateEditedActivityRemoval: (_cache, scope, id, change) => editRemovals.push({ scope, id, change }),
     },
     '../../lib/accountDisambiguation': accountDisambiguation,
@@ -441,8 +442,9 @@ test('a delayed edit save uses the motion preference at completion', async () =>
   assert.deepEqual(scrolls, [{ y: 0, animated: false }]);
 });
 
-test('a manual correction returns only the confirmed edit to its Activity origin', async () => {
-  const screen = transactionScreen({ activityEdit: 'activity-origin', record: { household_id: 'home', currency: 'CAD' } });
+test('a manual correction returns the confirmed edit and its inverse to Activity', async () => {
+  const screen = transactionScreen({ activityEdit: 'activity-origin',
+    record: { household_id: 'home', currency: 'CAD', amount_overridden: false } });
   screen.render();
   screen.render()('Field', 'Amount (CAD)').onChangeText('13.24');
   screen.render()('TransactionFormHeader').onSave();
@@ -457,11 +459,14 @@ test('a manual correction returns only the confirmed edit to its Activity origin
   assert.equal(receipt.entry.currency, 'CAD');
   assert.equal(receipt.entry.amount_cents, -1324);
   assert.equal(receipt.result, 'updated');
+  assert.deepEqual(receipt.undo, { updatedAt: 'edited-1', context: { tag_ids: [], rule_enabled: false },
+    patch: { amount_cents: -1200, amount_overridden: false } });
   screen.render()('Button', 'Undo last save').onPress();
   await screen.finishSave();
   receipt = screen.editDeliveries[1];
   assert.equal(receipt.entry.amount_cents, -1200);
   assert.equal(receipt.result, 'undone');
+  assert.equal(receipt.undo, undefined);
 
   screen.render()('Field', 'Amount (CAD)').onChangeText('11.10');
   screen.render()('TransactionFormHeader').onSave();
@@ -560,6 +565,23 @@ test('an uncertain edit checks saved values without replaying or inferring succe
   assert.equal(view('Button', 'Undo last save'), undefined);
   assert.equal(screen.editDeliveries.length, 0);
   assert.equal(screen.saves.length, 1);
+});
+
+test('a save creating a merchant or tag offers no Activity Undo', async () => {
+  for (const catalog of ['merchant', 'tag']) {
+    const screen = transactionScreen({ activityEdit: 'activity-origin', record: { household_id: 'home' } });
+    screen.render();
+    const view = screen.render();
+    if (catalog === 'merchant') view('MerchantPicker').onSelect({ id: null, name: 'New merchant' });
+    else {
+      const picker = view('TagPicker');
+      picker.onChange([picker.onStageTag('New tag')]);
+    }
+    screen.render()('TransactionFormHeader').onSave();
+    await screen.finishSave();
+    assert.equal(screen.editDeliveries[0].result, 'updated');
+    assert.equal(screen.editDeliveries[0].undo, undefined);
+  }
 });
 
 test('a failed read-back keeps the check available and an unchanged revision keeps the draft', async () => {
