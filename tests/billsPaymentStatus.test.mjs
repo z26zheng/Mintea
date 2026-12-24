@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { MutationObserver, QueryClient } from '@tanstack/react-query';
 
 import * as dates from '../packages/core/src/domain/dates.ts';
 import { upcomingBillReminderEvents } from '../packages/core/src/domain/notifications.ts';
@@ -13,7 +14,7 @@ import * as calendar from '../apps/mintea/components/billCalendarView.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as subscriptions from '../apps/mintea/components/subscriptionSavingsComparison.ts';
 import { focusReturnedControl, routePressOpener } from '../apps/mintea/lib/modalRouteFocus.ts';
-import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
+import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
 const file = new URL('../apps/mintea/app/(tabs)/bills.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -25,6 +26,52 @@ const today = '2026-12-21';
 const plan = { id: 'phone', name: 'Phone', state: 'tracked', classification: 'bill', amount_cents: 3200,
   anchor_date: '2026-12-23', account_id: null, currency: 'USD', updated_at: 'revision' };
 const bill = { id: plan.id, name: plan.name, plan, accountId: '', currency: 'USD' };
+
+function billMutation({ saveBillOccurrence, invalidateQueries, refetch }) {
+  const profile = { id: 'reader', household_id: 'home', timezone: 'UTC' };
+  const queryClient = new QueryClient({ defaultOptions: { mutations: { networkMode: 'always', gcTime: 0 } } });
+  queryClient.invalidateQueries = invalidateQueries;
+  let observer;
+  const source = new URL('../apps/mintea/lib/recurringBills.ts', import.meta.url);
+  const { outputText: moduleText } = ts.transpileModule(readFileSync(source, 'utf8'), {
+    fileName: source.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
+  });
+  const modules = {
+    './useReportingDate': { useReportingDate: () => today },
+    react: { useEffect() {}, useMemo: (fn) => fn(), useCallback: (fn) => fn,
+      useRef: (current) => ({ current }), useState: (value) => [value, () => {}] },
+    '@tanstack/react-query': {
+      useQueryClient: () => queryClient,
+      useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? { data: profile } : { refetch },
+      useMutation(options) {
+        observer = new MutationObserver(queryClient, options);
+        const result = observer.getCurrentResult();
+        return { ...result, mutateAsync: result.mutate };
+      },
+    },
+    '@mintea/core': {
+      profileQuery: () => ({ queryKey: ['profile'] }),
+      recurringBillsQuery: () => ({ queryKey: ['history'] }),
+      billPlansQuery: () => ({ queryKey: ['tracking'] }),
+      queryKeys: { notifications: ['notifications'] },
+      fetchProfile: async () => profile,
+      toIsoDateInTimeZone: () => today,
+      saveBillOccurrence,
+    },
+    '../components/billCalendarView': calendar,
+    './auth': { useAuth: () => ({ client: {}, session: { user: profile } }) },
+    './billCalendarExport': {},
+    './billEstimateReview': {},
+    './requestDeadline': { withQueryDeadline, withRequestDeadline: (run, message) => withRequestDeadline(run, message, 10) },
+  };
+  const exports = {};
+  new Function('require', 'exports', moduleText)((name) => {
+    assert.ok(Object.hasOwn(modules, name), name);
+    return modules[name];
+  }, exports);
+  const bills = exports.useRecurringBills();
+  return { bills, observer };
+}
 
 function billDevice() {
   const values = new Map();
@@ -1171,12 +1218,12 @@ test('paid and skipped confirmations open the exact updated occurrence and retur
       return pending.promise;
     };
     ui.render().find('BillSummary').onDays(7);
-    ui.render().find('BillEvents').onStatus(due, status);
+    const marking = ui.render().find('BillEvents').onStatus(due, status);
     assert.equal(ui.render().find('Button', 'Review payment'), undefined);
     ui.data.upcoming = [other];
     ui.data.events = [other, saved];
     pending.resolve();
-    await pending.promise;
+    await marking;
 
     const confirmation = ui.render();
     const announcement = {};
@@ -1216,13 +1263,114 @@ test('the payment confirmation is scoped and drops a shortcut when the reviewed 
     ui.data.events = [{ ...due, status: 'paid' }];
     ui.data.upcoming = [];
   };
-  ui.render().find('BillEvents').onStatus(due, 'paid');
-  await Promise.resolve();
+  await ui.render().find('BillEvents').onStatus(due, 'paid');
   assert.ok(ui.render().find('Button', 'Review payment'));
   ui.data.events = [due];
   assert.equal(ui.render().find('Button', 'Review payment'), undefined);
   ui.result.reviewScope = 'someone-else.home';
   assert.doesNotMatch(ui.render().text, /Marked paid\./);
+});
+
+test('uncertain Mark paid, Skip and Undo check the original due date without sending another write', async () => {
+  const date = '2026-12-26';
+  for (const status of ['paid', 'skipped', 'expected']) {
+    const due = { bill, date, nominalDate: plan.anchor_date, status: status === 'expected' ? 'paid' : 'expected',
+      amountCents: plan.amount_cents };
+    const other = { ...due, nominalDate: '2026-12-24' };
+    const ui = workspace({ historyStatus: 'ready', bills: [bill], events: [other, due] });
+    const writes = [];
+    const checks = [];
+    ui.result.change = async (input) => {
+      writes.push(input);
+      throw new Error('The write or its confirmation stalled');
+    };
+    ui.result.checkPaymentStatus = async (target) => {
+      checks.push(target);
+      if (checks.length === 1) throw new Error('Check stalled');
+      const saved = { ...due, status };
+      ui.data.events = [other, saved];
+      ui.data.upcoming = status === 'expected' ? [saved] : [];
+      return status;
+    };
+    if (status === 'expected') ui.render().find('Pressable', 'Calendar').onPress();
+    await ui.render().find('BillEvents').onStatus(due, status);
+    let rendered = ui.render();
+    assert.match(rendered.find('ErrorNotice').message, /Phone due .*December 26/);
+    assert.equal(rendered.find('BillEvents').paymentStatusPending, true);
+    await rendered.find('BillEvents').onStatus(due, status);
+    assert.equal(writes.length, 1);
+    rendered.find('Button', 'Check payment status').onPress();
+    await new Promise(setImmediate);
+    rendered = ui.render();
+    assert.match(rendered.find('ErrorNotice').message, /Still waiting/);
+    assert.equal(rendered.find('BillEvents').paymentStatusPending, true);
+    rendered.find('Button', 'Check payment status').onPress();
+    await new Promise(setImmediate);
+    rendered = ui.render();
+    assert.equal(rendered.find('Button', 'Check payment status'), undefined);
+    assert.deepEqual(checks, Array(2).fill({ scope: 'reader.home', billId: plan.id, nominalDate: plan.anchor_date }));
+    assert.equal(writes.length, 1);
+    if (status === 'expected') {
+      assert.match(rendered.text, /Restored the due date/);
+      assert.equal(rendered.find('BillEvents').paymentStatusPending, false);
+    } else {
+      rendered.find('Button', 'Review payment').onPress();
+      assert.equal(ui.render().find('BillEvents').initialExpanded.nominalDate, plan.anchor_date);
+    }
+  }
+});
+
+test('a payment check from a previous workspace cannot publish a late confirmation', async () => {
+  const due = { bill, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: plan.amount_cents };
+  const ui = workspace({ historyStatus: 'ready', bills: [bill], events: [due] });
+  ui.result.change = async () => { throw new Error('Uncertain'); };
+  const checked = Promise.withResolvers();
+  ui.result.checkPaymentStatus = () => checked.promise;
+  await ui.render().find('BillEvents').onStatus(due, 'paid');
+  ui.render().find('Button', 'Check payment status').onPress();
+  ui.result.reviewScope = 'someone-else.home';
+  assert.equal(ui.render().find('Button', 'Check payment status'), undefined);
+  ui.result.reviewScope = 'reader.home';
+  ui.render();
+  checked.resolve('paid');
+  await new Promise(setImmediate);
+  assert.doesNotMatch(ui.render().text, /Marked paid\./);
+  assert.equal(ui.render().find('Button', 'Review payment'), undefined);
+});
+
+test('a stalled occurrence RPC or post-write refresh releases the mutation and checks the exact saved mark', async () => {
+  for (const stalled of ['write', 'refresh']) {
+    const pending = Promise.withResolvers();
+    const writes = [];
+    const reads = [];
+    const savedMark = { bill_id: plan.id, nominal_date: plan.anchor_date, status: 'skipped' };
+    const { bills, observer } = billMutation({
+      saveBillOccurrence: async (_client, mark, revision, planRevision, signal) => {
+        writes.push({ mark, revision, planRevision, signal });
+        if (stalled === 'write') await pending.promise;
+      },
+      invalidateQueries: ({ queryKey }) => queryKey[0] === 'tracking' ? pending.promise : Promise.resolve(),
+      refetch: async (options) => {
+        reads.push(options);
+        return { data: { plans: [plan], overrides: [{ ...savedMark, nominal_date: '2026-12-24', status: 'paid' }, savedMark] } };
+      },
+    });
+    const due = { bill, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: plan.amount_cents };
+    const change = bills.change({ change: 'occurrence', event: due, status: 'skipped', movedDate: null });
+    await assert.rejects(change, /Could not (confirm this payment update|refresh the payment status)/);
+    assert.equal(observer.getCurrentResult().isPending, false);
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].mark, { ...savedMark, moved_date: null, ignored_payment_ids: [] });
+    assert.equal(writes[0].revision, null);
+    assert.equal(writes[0].planRevision, plan.updated_at);
+    assert.equal(writes[0].signal.aborted, stalled === 'write');
+    assert.equal(await bills.checkPaymentStatus({ billId: plan.id, nominalDate: plan.anchor_date }), 'skipped');
+    assert.deepEqual(reads, [{ throwOnError: true }]);
+    pending.resolve();
+    await new Promise(setImmediate);
+    assert.equal(writes.length, 1);
+    assert.equal(observer.getCurrentResult().isError, true);
+  }
 });
 
 test('Calendar returns focus to the exact surviving row after mark, skip and undo', async () => {

@@ -91,6 +91,13 @@ type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; 
 type SubscriptionVisit = SubscriptionTarget | { scope: string; activeVisit: number };
 type PaymentTarget = { scope: string; billId: string; nominalDate: string };
 type PaymentFeedback = { message: string; target: PaymentTarget; status: 'paid' | 'skipped' };
+type PaymentAttempt = {
+  target: PaymentTarget;
+  name: string;
+  date: string;
+  status: CalendarStatusFocus['status'];
+  fromUpcoming: boolean;
+};
 type CalendarPayment = {
   review: number;
   scope: string;
@@ -118,6 +125,12 @@ type Dialog =
   | { kind: 'assisted-intake'; bill: VisibleBill; target: AssistedBillTarget }
   | { kind: 'assisted-history'; initialId?: string | undefined }
   | ({ kind: 'compare-prices'; openedOn: string } & BillSavingsTarget);
+
+function paymentStatusMessage(attempt: PaymentAttempt): string | PaymentFeedback {
+  const { status, target, fromUpcoming } = attempt;
+  const message = status === 'paid' ? 'Marked paid.' : status === 'skipped' ? 'Skipped this due date.' : 'Restored the due date.';
+  return status !== 'expected' && fromUpcoming ? { message, status, target } : message;
+}
 
 function editablePlan(plan: BillPlanRow): BillPlanInput {
   return {
@@ -164,6 +177,8 @@ export default function Bills() {
   const [manualAttempt, setManualAttempt] = useState<ManualBillAttempt | null>(null);
   const [manualSaving, setManualSaving] = useState(false);
   const [manualSaveError, setManualSaveError] = useState('');
+  const [paymentRecovery, setPaymentRecovery] = useState<{ attempt: PaymentAttempt; checking: boolean; failed?: boolean } | null>(null);
+  const paymentScope = useRef<{ scope: string; attempt: PaymentAttempt | null }>({ scope: '', attempt: null });
   const billStorageRead = useRef(0);
   const billReader = useRef('');
   const dialogId = useRef(0);
@@ -177,6 +192,7 @@ export default function Bills() {
   const nativeGuideReturn = useRef<{ scope: string; kind: 'cancel' | 'negotiate'; departed: boolean } | null>(null);
   const nativeCancellationReturn = useRef<{ scope: string; target: BillCancellationFocus } | null>(null);
   const savedNotice = useRef<Text>(null);
+  const checkPaymentButton = useRef<View>(null);
   const agendaHeading = useRef<Text>(null);
   const subscriptionsHeading = useRef<Text>(null);
   const lastCancellationEntry = useRef<SubscriptionVisit | null>(null);
@@ -235,6 +251,8 @@ export default function Bills() {
   const data = recurring.data;
   const reviewScope = recurring.reviewScope;
   billReader.current = reviewScope;
+  if (paymentScope.current.scope !== reviewScope) paymentScope.current = { scope: reviewScope, attempt: null };
+  const pendingPayment = paymentRecovery?.attempt === paymentScope.current.attempt ? paymentRecovery : null;
   const pendingManual = manualAttempt?.scope === reviewScope ? manualAttempt : null;
   const paymentFeedback = typeof feedback !== 'string' && feedback?.target.scope === reviewScope ? feedback : null;
   const feedbackMessage = typeof feedback === 'string' ? feedback : paymentFeedback?.message;
@@ -434,6 +452,20 @@ export default function Bills() {
     });
     return () => cancelAnimationFrame(frame);
   }, [focused, mode, paymentFeedback]);
+  const pendingPaymentAttempt = pendingPayment?.attempt;
+  useEffect(() => {
+    if (!focused || dialog || !pendingPaymentAttempt) return;
+    const frame = requestAnimationFrame(() => {
+      const button = checkPaymentButton.current;
+      if (!button || paymentScope.current.attempt !== pendingPaymentAttempt) return;
+      if (Platform.OS === 'web') button.focus();
+      else {
+        scroll.current?.scrollTo({ y: 0, animated: false });
+        AccessibilityInfo.sendAccessibilityEvent(button, 'focus');
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dialog, focused, pendingPaymentAttempt]);
   useEffect(() => {
     if (!savingsTarget || savingsIssue !== 'changed') return;
     setSavingsDrafts((previous) => {
@@ -770,12 +802,13 @@ export default function Bills() {
     setOpened((previous) => closeBillDialog(previous, reviewScope, activeDialog?.id));
   }
 
-  async function change(input: Parameters<typeof recurring.change>[0], message: string | PaymentFeedback, close = false) {
+  async function change(input: Parameters<typeof recurring.change>[0], message: string | null, close = false) {
     if (changing.current || recurring.isSaving || recurring.isError || !recurring.hasScope) return false;
     changing.current = true;
     setFeedback(null);
     try {
       await recurring.change(input);
+      if (billReader.current !== reviewScope) return false;
       if (close) setOpened((previous) => closeBillDialog(previous, reviewScope, activeDialog?.id));
       setFeedback(message);
       if (close && input.change === 'save' && input.estimate) {
@@ -866,11 +899,13 @@ export default function Bills() {
   }
 
   function move(event: BillEvent, fromReview = false) {
+    if (paymentScope.current.attempt) return;
     setMoveDate(event.date);
     openDialog({ kind: 'move', event, fromReview });
   }
 
   function match(event: BillEvent, rejected: boolean, fromReview = false) {
+    if (paymentScope.current.attempt) return;
     void change({
       change: 'occurrence', event, status: 'expected', fromReview,
       movedDate: event.override?.moved_date ?? null,
@@ -880,19 +915,53 @@ export default function Bills() {
     }, rejected ? 'Payment unmatched. The due date is open again.' : 'Posted payments checked again.');
   }
 
-  function setStatus(event: BillEvent, status: 'expected' | 'paid' | 'skipped', fromReview = false) {
-    if (!event.bill.plan) return;
-    const message = status === 'paid' ? 'Marked paid.' : status === 'skipped' ? 'Skipped this due date.' : 'Restored the due date.';
-    return change({
+  async function setStatus(event: BillEvent, status: CalendarStatusFocus['status'], fromReview = false) {
+    if (!event.bill.plan || !focused || changing.current || recurring.isSaving ||
+        recurring.isError || !recurring.hasScope || paymentScope.current.attempt) return false;
+    const attempt: PaymentAttempt = {
+      target: { scope: reviewScope, billId: event.bill.plan.id, nominalDate: event.nominalDate },
+      name: event.bill.name, date: event.date, status, fromUpcoming: mode === 'upcoming',
+    };
+    paymentScope.current.attempt = attempt;
+    const saved = await change({
       change: 'occurrence', event, status, fromReview,
       movedDate: event.override?.moved_date ?? null,
-    }, status !== 'expected' && mode === 'upcoming' ? {
-      message, status, target: { scope: reviewScope, billId: event.bill.plan.id, nominalDate: event.nominalDate },
-    } : message);
+    }, null);
+    if (paymentScope.current.attempt !== attempt) return false;
+    if (saved) {
+      paymentScope.current.attempt = null;
+      setFeedback(paymentStatusMessage(attempt));
+    } else {
+      setPaymentRecovery({ attempt, checking: false });
+    }
+    return saved;
+  }
+
+  async function checkPayment(attempt: PaymentAttempt) {
+    if (!focused || !recurring.hasScope || changing.current || recurring.isSaving ||
+        paymentScope.current.attempt !== attempt) return;
+    changing.current = true;
+    setPaymentRecovery({ attempt, checking: true });
+    try {
+      const current = await recurring.checkPaymentStatus(attempt.target);
+      if (paymentScope.current.attempt !== attempt) return;
+      paymentScope.current.attempt = null;
+      setPaymentRecovery(null);
+      recurring.resetSave();
+      setFeedback(current === attempt.status ? paymentStatusMessage(attempt)
+        : current === 'paid' ? 'The payment is marked paid.'
+          : current === 'skipped' ? 'This due date is skipped.'
+            : current === 'expected' ? 'This due date has no paid or skipped mark.' : 'This due date is no longer available.');
+    } catch {
+      if (paymentScope.current.attempt === attempt) setPaymentRecovery({ attempt, checking: false, failed: true });
+    } finally {
+      changing.current = false;
+    }
   }
 
   function changeCalendarPaymentStatus(event: BillEvent, status: CalendarStatusFocus['status'], opener: unknown) {
-    if (!event.bill.plan || !focused || mode !== 'calendar' || dialog || changing.current || recurring.isSaving) return;
+    if (!event.bill.plan || !focused || mode !== 'calendar' || dialog || changing.current || recurring.isSaving ||
+        paymentScope.current.attempt) return;
     alertArrival.current?.cancel();
     calendarStatusFocus.current?.cancel();
     const doc = Platform.OS === 'web' ? document : null;
@@ -910,7 +979,7 @@ export default function Bills() {
     calendarStatusFocus.current = target;
     doc?.addEventListener('focusin', focusMoved, true);
     for (const type of interruptEvents) doc?.addEventListener(type, cancel, true);
-    void setStatus(event, status)?.then((changed) => {
+    void setStatus(event, status).then((changed) => {
       if (calendarStatusFocus.current !== target) return;
       if (changed) setSavedCalendarStatus(target);
       else cancel();
@@ -980,6 +1049,7 @@ export default function Bills() {
 
   const actions: BillActions = {
     isSaving: recurring.isSaving,
+    paymentStatusPending: Boolean(paymentScope.current.attempt),
     onComparePrices: (bill) => {
       if (data && bill.plan && canOpenBillSavings(bill)) {
         openDialog({ kind: 'compare-prices', scope: reviewScope, billId: bill.id, revision: bill.plan.updated_at, openedOn: data.today });
@@ -1187,7 +1257,14 @@ export default function Bills() {
           {recurring.isError ? (
             <ErrorNotice message={recurring.offline ? 'Connect to refresh your bill schedules.' : 'Could not load your bill schedules.'} onRetry={() => void recurring.refetch()} />
           ) : null}
-          {!dialog && recurring.saveError ? <ErrorNotice message={recurring.saveError.message} /> : null}
+          {!dialog && !pendingPayment && recurring.saveError ? <ErrorNotice message={recurring.saveError.message} /> : null}
+          {!dialog && pendingPayment ? (
+            <View className="items-start gap-2">
+              <ErrorNotice message={`${pendingPayment.failed ? 'Still waiting for a verified payment status for' : 'Could not confirm the payment update for'} ${pendingPayment.attempt.name} due ${formatFullDate(pendingPayment.attempt.date)}.`} />
+              <Button ref={checkPaymentButton} label="Check payment status" variant="secondary" loading={pendingPayment.checking}
+                disabled={!recurring.hasScope || recurring.isSaving} onPress={() => void checkPayment(pendingPayment.attempt)} />
+            </View>
+          ) : null}
           {feedbackMessage ? (
             <View className="flex-row flex-wrap items-center gap-2 rounded-xl border border-mint-200 bg-mint-50 px-3 py-2 dark:border-mint-800 dark:bg-mint-950">
               <Text ref={savedNotice} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite" className="min-w-0 shrink py-1 text-sm text-mint-900 dark:text-mint-100">

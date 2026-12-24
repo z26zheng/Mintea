@@ -47,7 +47,7 @@ import { billHistoryStatus, billWorkspaceNeedsProfile } from '../components/bill
 import { useAuth } from './auth';
 import { verifyBillCalendar } from './billCalendarExport';
 import { reviewedBillSource, sameBillEstimate } from './billEstimateReview';
-import { withRequestDeadline } from './requestDeadline';
+import { withQueryDeadline, withRequestDeadline } from './requestDeadline';
 
 type BillChange =
   | { change: 'save'; id?: string; editedAt?: string; creationId?: string; input: BillPlanInput; estimate?: VisibleBill }
@@ -110,7 +110,11 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     staleTime: 60_000,
   });
   const query = billPlansQuery(client, scope);
-  const tracking = useQuery({ ...query, enabled: hasScope });
+  const tracking = useQuery({
+    ...query, enabled: hasScope,
+    queryFn: ({ signal }) => withQueryDeadline(signal, (requestSignal) => fetchBillTracking(client, scope, requestSignal),
+      'Could not load your bill schedules.'),
+  });
   const reviewScope = `${userId}.${householdId}`;
   const historyScope = verifyHistoryOnFocus && focused && hasScope ? `${reviewScope}.${timezone}.${today}` : null;
   const [checkedHistoryScope, setCheckedHistoryScope] = useState<string | null>(null);
@@ -155,17 +159,17 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     },
   });
 
-  async function verifyReviewEvent(event: BillEvent) {
+  async function verifyReviewEvent(event: BillEvent, signal: AbortSignal) {
     const changed = 'This due date or its payment history changed. Refresh and review the latest schedule.';
     const current = await fetchProfile(client);
     const currentDay = toIsoDateInTimeZone(new Date(), current.timezone);
-    if (current.id !== userId || current.household_id !== householdId || current.timezone !== timezone || currentDay !== today) {
+    if (signal.aborted || current.id !== userId || current.household_id !== householdId || current.timezone !== timezone || currentDay !== today) {
       throw new Error(changed);
     }
     const [latestHistory, latestTracking, latestEvidence] = await Promise.all([
-      fetchRecurringHistory(client, { householdId, today }),
-      fetchBillTracking(client, scope),
-      fetchBillReviewEvidence(client, { householdId, today, timezone }),
+      fetchRecurringHistory(client, { householdId, today }, undefined, signal),
+      fetchBillTracking(client, scope, signal),
+      fetchBillReviewEvidence(client, { householdId, today, timezone }, signal),
     ]);
     const { events } = buildRecurringWorkspace({
       ...latestTracking, today, accounts: latestHistory.accounts, ledger: latestHistory.payments, detected: latestHistory.bills,
@@ -196,6 +200,21 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
       await verifyWorkspaceScope(changed);
       return plan;
     }, 'Could not check the latest bill schedule. Try again.');
+  }
+
+  async function checkPaymentStatus(target: { billId: string; nominalDate: string }) {
+    const changed = 'Could not verify the status of this payment.';
+    if (!hasScope) throw new Error(changed);
+    return withRequestDeadline(async (signal) => {
+      await verifyWorkspaceScope(changed);
+      if (signal.aborted) throw new Error(changed);
+      const { data: latest } = await tracking.refetch({ throwOnError: true });
+      if (signal.aborted || !latest) throw new Error(changed);
+      await verifyWorkspaceScope(changed);
+      if (!latest.plans.some(({ id, state }) => id === target.billId && state === 'tracked')) return null;
+      return latest.overrides.find(({ bill_id, nominal_date }) => bill_id === target.billId &&
+        nominal_date === target.nominalDate)?.status ?? 'expected';
+    }, changed);
   }
 
   async function currentWorkspace(changed: string) {
@@ -272,26 +291,37 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
           return updateSubscriptionReview(client, scope, input.id, input.revision, input.patch);
         case 'restore-moved-date':
           return restoreMovedDate(input.reviewed);
-        case 'occurrence':
-          if (!input.event.bill.plan) return;
-          if (input.fromReview) await verifyReviewEvent(input.event);
-          return saveBillOccurrence(client, {
-            bill_id: input.event.bill.plan.id,
-            nominal_date: input.event.nominalDate,
-            status: input.status,
-            moved_date: input.movedDate,
-            ignored_payment_ids: input.ignoredPaymentIds ?? input.event.override?.ignored_payment_ids ?? [],
-          }, input.event.override?.updated_at ?? null, input.event.bill.plan.updated_at);
+        case 'occurrence': {
+          const plan = input.event.bill.plan;
+          if (!plan) return;
+          return withRequestDeadline(async (signal) => {
+            if (input.fromReview) await verifyReviewEvent(input.event, signal);
+            if (signal.aborted) throw new Error('Could not confirm this payment update.');
+            await saveBillOccurrence(client, {
+              bill_id: plan.id,
+              nominal_date: input.event.nominalDate,
+              status: input.status,
+              moved_date: input.movedDate,
+              ignored_payment_ids: input.ignoredPaymentIds ?? input.event.override?.ignored_payment_ids ?? [],
+            }, input.event.override?.updated_at ?? null, plan.updated_at, signal);
+          }, 'Could not confirm this payment update.');
+        }
       }
     },
-    onSuccess: async () => {
+    onSuccess: async (_data, input) => {
+      if (input.change === 'occurrence') {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
+        await withRequestDeadline(() => queryClient.invalidateQueries({ queryKey: query.queryKey }, { throwOnError: true }),
+          'Could not refresh the payment status.');
+        return;
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: query.queryKey }),
         queryClient.invalidateQueries({ queryKey: queryKeys.notifications }),
       ]);
     },
-    onError: async (_error, input) => {
-      await Promise.all([
+    onError: (_error, input) => {
+      const refresh = Promise.all([
         queryClient.invalidateQueries({ queryKey: query.queryKey }),
         ...(input.change === 'subscription' && input.evidence || input.change === 'save' && input.estimate ? [
           queryClient.invalidateQueries({ queryKey: historyQuery.queryKey }),
@@ -301,6 +331,9 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
           queryClient.invalidateQueries({ queryKey: reviewKey }),
         ] : []),
       ]);
+      // A slow refresh must not hold an uncertain occurrence mutation open.
+      if (input.change !== 'occurrence') return refresh;
+      void refresh;
     },
   });
 
@@ -405,6 +438,7 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     saveError: update.error,
     change,
     checkManualBill,
+    checkPaymentStatus,
     resetSave: update.reset,
     prepareCalendar,
   };

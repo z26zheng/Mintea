@@ -28,6 +28,7 @@ type CalendarStatusChange = (event: BillEvent, status: BillPaymentStatus, opener
 
 export type BillActions = {
   isSaving: boolean;
+  paymentStatusPending?: boolean;
   onTrackSubscription?: (bill: VisibleBill) => void;
   onEdit: (bill: VisibleBill) => void;
   onComparePrices: (bill: VisibleBill) => void;
@@ -159,6 +160,7 @@ function BillDetails({
   compact,
   priceReview,
   isSaving,
+  paymentStatusPending,
   onTrackSubscription,
   onEdit,
   onComparePrices,
@@ -179,6 +181,7 @@ function BillDetails({
   onCalendarStatus?: CalendarStatusChange | undefined;
   rowTrigger: RefObject<View | null> } & BillActions) {
   const { colors } = useTheme();
+  const paymentActionsDisabled = isSaving || Boolean(paymentStatusPending);
   const change = bill.plan?.classification === 'subscription' ? null : bill.amountChange;
   const hidden = Boolean(bill.plan && bill.plan.state !== 'tracked');
   const canceled = Boolean(bill.plan?.cancellation_effective_date);
@@ -285,18 +288,18 @@ function BillDetails({
           <Fragment key={onCalendarStatus ? event.status : undefined}>
             {event.status === 'expected' ? (
               <>
-                <BillActionButton primary label="Mark paid" onPress={(press) => changePayment('paid', press)} disabled={isSaving} />
-                {statement ? null : <BillActionButton label="Move date" onPress={() => onMove(event)} disabled={isSaving} />}
-                <BillActionButton label="Skip this payment" onPress={(press) => changePayment('skipped', press)} disabled={isSaving} />
+                <BillActionButton primary label="Mark paid" onPress={(press) => changePayment('paid', press)} disabled={paymentActionsDisabled} />
+                {statement ? null : <BillActionButton label="Move date" onPress={() => onMove(event)} disabled={paymentActionsDisabled} />}
+                <BillActionButton label="Skip this payment" onPress={(press) => changePayment('skipped', press)} disabled={paymentActionsDisabled} />
                 {event.override?.ignored_payment_ids.length ? (
-                  <BillActionButton label="Recheck matches" onPress={() => onMatch(event, false)} disabled={isSaving} />
+                  <BillActionButton label="Recheck matches" onPress={() => onMatch(event, false)} disabled={paymentActionsDisabled} />
                 ) : null}
               </>
             ) : event.status === 'paid' || event.status === 'skipped' ? (
               <BillActionButton label={event.status === 'paid' ? 'Undo mark paid' : 'Undo skip'}
-                onPress={(press) => changePayment('expected', press)} disabled={isSaving} />
+                onPress={(press) => changePayment('expected', press)} disabled={paymentActionsDisabled} />
             ) : event.paymentId ? (
-              <BillActionButton label="Not this payment" onPress={() => onMatch(event, true)} disabled={isSaving} />
+              <BillActionButton label="Not this payment" onPress={() => onMatch(event, true)} disabled={paymentActionsDisabled} />
             ) : null}
           </Fragment>
           {compactOptions ? <>
