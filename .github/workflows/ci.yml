@@ -108,6 +108,13 @@ jobs:
         run: npx --yes expo-doctor
         working-directory: apps/mintea
 
+      # A valid JS bundle can still terminate in UIKit before the first frame.
+      - name: Check the iOS scene lifecycle
+        working-directory: apps/mintea
+        run: |
+          npx expo prebuild --platform ios --no-install
+          python3 ../../scripts/check-ios-scenes.py
+
       - name: Bundle for iOS
         run: npx expo export --platform ios --output-dir /tmp/export-ios
         working-directory: apps/mintea

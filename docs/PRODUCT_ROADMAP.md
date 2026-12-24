@@ -32,6 +32,10 @@ login identifier or a generic flag in app storage. If both storage systems
 reject writes, the app can only keep that warning until the process ends.
 Never hand off a device until sign-out succeeds.
 
+On iOS 27, check a cold launch of the Release build before testing account
+switching. Expo SDK 57 needs scene support enabled. CI checks the generated
+scene delegate and React Native startup after prebuild.
+
 These checks take priority over the broader feature sequence below.
 They require no bank connection or changes to the hosted database.
 
