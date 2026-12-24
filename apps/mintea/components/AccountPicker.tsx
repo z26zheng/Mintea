@@ -34,6 +34,7 @@ export function AccountPicker({
   visible,
   accounts,
   qualifiers,
+  recordedToday,
   selectedId,
   onSelect,
   onClose,
@@ -45,6 +46,7 @@ export function AccountPicker({
   visible: boolean;
   accounts: AccountRow[];
   qualifiers?: AccountQualifiers;
+  recordedToday?: ReadonlySet<string>;
   selectedId?: string | null;
   onSelect: (account: AccountRow) => void;
   onClose: () => void;
@@ -197,6 +199,8 @@ export function AccountPicker({
               const balanceLabel = !currency ? "Currency unavailable" : Number.isSafeInteger(cents)
                 ? formatMoney(cents, { currency })
                 : "Amount outside the supported range";
+              const recorded = recordedToday?.has(account.id);
+              const status = recorded === undefined ? undefined : recorded ? "Recorded today" : "Needs balance";
 
               return (
                 <Pressable
@@ -205,7 +209,7 @@ export function AccountPicker({
                     close();
                   }}
                   accessibilityRole="radio"
-                  accessibilityLabel={[label, typeLabel, mask ? `ending in ${mask}` : null, balanceLabel].filter(Boolean).join(", ")}
+                  accessibilityLabel={[label, typeLabel, mask ? `ending in ${mask}` : null, balanceLabel, status].filter(Boolean).join(", ")}
                   accessibilityState={{ checked: selected }}
                   aria-checked={selected}
                   tabIndex={web ? 0 : undefined}
@@ -239,6 +243,11 @@ export function AccountPicker({
                         <Text className="min-w-0 max-w-full text-xs text-ink-600 dark:text-ink-400">{typeLabel}</Text>
                         {mask ? <Text className="shrink-0 text-xs tabular-nums text-ink-600 dark:text-ink-400">••{mask}</Text> : null}
                       </View>
+                      {status ? (
+                        <Text className={`mt-1 text-xs font-medium ${recorded ? "text-ink-600 dark:text-ink-400" : "text-mint-800 dark:text-mint-200"}`}>
+                          {status}
+                        </Text>
+                      ) : null}
                     </View>
                     <View className={stackBalance ? "max-w-full" : "min-w-0 max-w-[52%] shrink"}>
                       {currency ? (

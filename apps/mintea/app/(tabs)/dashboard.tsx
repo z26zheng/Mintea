@@ -2,12 +2,12 @@ import { transactionCategoryLabel } from '../../components/transactionPresentati
 import { useReportingDate } from '../../lib/useReportingDate';
 import { CombinedBalanceLink } from '../../components/overview/TrendControls';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { onlineManager, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, BUDGET_CURRENCY, breakdownByCategory, budgetMonthCapQuery,
   budgetIrregularTargetsQuery, budgetPlansQuery, monthlyBudget,
@@ -27,6 +27,7 @@ import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useTheme } from '../../lib/theme';
 import { useRouteModal } from '../../lib/routeModal';
 import { recentManualAccountRemovalsQuery } from '../../lib/recentManualAccountRemovals';
+import { todayBalanceStatusQuery } from '../../lib/todayBalanceStatus';
 import {
   accountCurrencies, activeCurrency, overviewAccountsMatch, overviewPageMatches, overviewState, unavailableRead,
 } from '../../lib/overview';
@@ -59,6 +60,8 @@ import { AccountPicker } from '../../components/AccountPicker';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 type BalanceChoice = { purpose: 'today' | 'update' | 'earlier'; id: string | null };
+const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
+const readOnline = () => onlineManager.isOnline();
 
 function BusyPanel() {
   return (
@@ -276,6 +279,13 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const updatingBalance = pickerPurpose === 'update';
   const pickerAccounts = choosingToday ? todayAccounts : updatingBalance ? updateAccounts : historyAccounts;
   const pickerVisible = focused && balanceChoice?.id === null && pickerAccounts.length > 1;
+  const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
+  const checkTodayStatus = choosingToday && pickerVisible && online;
+  const todayStatus = useQuery(todayBalanceStatusQuery(client, profile.id, household, today, checkTodayStatus ? pickerAccounts : []));
+  const recordedToday = checkTodayStatus && todayStatus.isSuccess && todayStatus.isFetchedAfterMount &&
+    !todayStatus.isFetching && !todayStatus.isPaused && !todayStatus.isPlaceholderData ? todayStatus.data : undefined;
+  const orderedPickerAccounts = recordedToday ? [...pickerAccounts].sort((a, b) =>
+    Number(recordedToday.has(a.id)) - Number(recordedToday.has(b.id))) : pickerAccounts;
   const pendingBalanceChoice = balanceChoice?.id ? balanceChoice : null;
   const canOpenPendingBalance = focused && pickerAccounts.some(({ id }) => id === pendingBalanceChoice?.id);
   useLayoutEffect(() => {
@@ -727,7 +737,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           </View>
         </View>
       </ScrollView>
-      <AccountPicker visible={pickerVisible} accounts={pickerAccounts} qualifiers={historyQualifiers}
+      <AccountPicker visible={pickerVisible} accounts={orderedPickerAccounts} recordedToday={recordedToday} qualifiers={historyQualifiers}
         subtitle={choosingToday ? 'Choose where to record today’s balance'
           : updatingBalance ? 'Choose where to update a balance' : 'Choose where to record earlier balances'}
         returnFocusRef={choosingToday ? todayPickerReturnFocus : updatingBalance ? updatePickerReturnFocus : historyTrigger}

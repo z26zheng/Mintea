@@ -23,6 +23,7 @@ import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation
 import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
 import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+import * as todayBalanceStatus from '../apps/mintea/lib/todayBalanceStatus.ts';
 import { focusNativeSetting } from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
 
 const account = (id, extra = {}) => ({ id, name: id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
@@ -869,6 +870,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let reportingDate = '2026-12-21';
   let dashboardFocused = true;
   let dashboardTask;
+  let online = true;
   let privacyReady = true;
   let toolbarOffset = 140;
   const privacyWrites = [];
@@ -928,6 +930,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     useEffect(effect) { effects.push(effect); },
     useLayoutEffect(effect) { effects.push(effect); },
     useMemo: (calculate) => calculate(),
+    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
   };
   const native = {
     Platform: { OS: 'web' }, Keyboard: { dismiss: empty },
@@ -997,12 +1000,13 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let mountedBalanceTriggers = [];
   let hideDetails = false;
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
-    ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read },
+    ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read, onlineManager: { isOnline: () => online } },
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
     '../../lib/breakpoints': breakpoints,
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../components/settings/nativeSettingsFocus': { focusNativeSetting },
     '../../lib/recentManualAccountRemovals': removalQueries,
+    '../../lib/todayBalanceStatus': todayBalanceStatus,
     '../../lib/overview': overview, '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
     '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery: (attempt, cancel) => {
       historyDismissal = attempt ? () => cancel(attempt) : null;
@@ -1355,6 +1359,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     reads.accounts = successful(accountRows);
     reads.chart = successful([emptyDay]);
     render();
+    assert.equal(calls.get('account-balance-history'), false);
     const routeCount = routes.length;
     const openToday = () => {
       actions.get('Update today’s balance')();
@@ -1364,6 +1369,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     };
     assert.ok(actions.has('Add earlier balances'));
     openToday();
+    assert.equal(calls.get('account-balance-history'), true);
     assert.equal(routes.length, routeCount);
     assert.deepEqual(historyPicker.accounts.map(({ id }) => id), ['cash', 'savings']);
     assert.deepEqual(historyPicker.accounts.map((row) => accountDisambiguation.accountChoiceLabel(row, historyPicker.qualifiers)),
@@ -1382,6 +1388,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.equal(historyPicker.visible, true);
     assert.match(historyPicker.subtitle, /earlier balances/);
     assert.deepEqual(historyPicker.accounts.map(({ id }) => id), ['cash', 'savings', 'investment']);
+    assert.equal(calls.get('account-balance-history'), false);
+    assert.equal(historyPicker.recordedToday, undefined);
     historyPicker.onClose();
     render();
 
@@ -1408,11 +1416,32 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     returnFocus.fallback().focus();
     assert.equal(focused.at(-1), 'Update today’s balance');
     openToday();
+    const recorded = { ...successful(new Set(['cash'])), isFetchedAfterMount: true };
+    for (const status of [
+      { ...recorded, isFetchedAfterMount: false }, { ...recorded, isFetching: true },
+      { ...recorded, isPaused: true }, { ...recorded, isPlaceholderData: true }, { isError: true },
+    ]) {
+      reads['account-balance-history'] = status;
+      render();
+      assert.equal(historyPicker.visible, true);
+      assert.equal(historyPicker.recordedToday, undefined);
+      assert.deepEqual(historyPicker.accounts.map(({ id }) => id), ['cash', 'savings']);
+    }
+    reads['account-balance-history'] = recorded;
+    online = false;
+    render();
+    assert.equal(calls.get('account-balance-history'), false);
+    assert.equal(historyPicker.recordedToday, undefined);
+    online = true;
+    render();
+    assert.deepEqual(historyPicker.accounts.map(({ id }) => id), ['savings', 'cash']);
+    assert.deepEqual(historyPicker.recordedToday, new Set(['cash']));
     historyPicker.onSelect(checking);
     historyPicker.onClose();
     render();
     historyPicker.onDismiss();
     assert.deepEqual(routes.pop(), { pathname: '/account/[id]', params: { id: 'cash', focus: 'balance' } });
+    delete reads['account-balance-history'];
 
     const completeDay = { ...partialDay, netCents: 432198, balanceCoverage: { netWorth: {
       ...partialDay.balanceCoverage.netWorth, coveredAccounts: 2, recordedAccounts: 2,
