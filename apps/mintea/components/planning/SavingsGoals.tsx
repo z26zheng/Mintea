@@ -17,6 +17,7 @@ import {
   type EditableSavingsGoal,
   type SavingsContributionRow,
   type SavingsEstimateChange,
+  type SyncedSavingsGoal,
 } from '@mintea/core';
 
 import { BudgetDialog } from '../budget/BudgetDialog';
@@ -62,7 +63,7 @@ type SavingsContributionReview = {
   state: 'checking' | 'ready' | 'unavailable' | 'error';
   receipts?: readonly SavingsContributionRow[];
   onFind: (id: string, cents: number, request: string) => Promise<string | null>;
-  onCheck: (id: string) => Promise<SavingsContributionRow | undefined>;
+  onCheck: (id: string) => Promise<{ goal: SyncedSavingsGoal; receipt?: SavingsContributionRow }>;
   onAcknowledge: (id: string, contributionId: string) => Promise<unknown>;
 };
 const UNCONFIRMED_CONTRIBUTION = 'Couldn’t confirm whether this contribution was recorded.';
@@ -150,6 +151,8 @@ function GoalCard({
     }
   }
   const editingContribution = Boolean(!receipt && contributionDraft && (!funding || pendingContribution));
+  const checkBeforeRetry = pendingContribution && goal.revision !== undefined &&
+    goal.revision > pendingContribution.revision && !receiptError;
   const receiptProblem = receiptError ?? (receipt && unconfirmedAcknowledgment === receipt.id
     ? 'Couldn’t confirm that this receipt was reviewed. Check its status or try Done again.'
     : contributionReview?.state === 'error' ? 'Couldn’t check contribution status.' : undefined);
@@ -223,7 +226,7 @@ function GoalCard({
     const pending = contributionScope ? queryClient.getQueryData<PendingContribution | null>(pendingKey) : undefined;
     const request = contributionDraft?.request;
     const revision = pending?.revision ?? contributionDraft?.revision;
-    if (!request || !active || !visible || disabled || receipt || checkingReceipt || (funding && !pending) || contributing.current ||
+    if (!request || !active || !visible || disabled || receipt || checkingReceipt || checkBeforeRetry || (funding && !pending) || contributing.current ||
         (contributionScope && (!receiptReady || revision === undefined)) || (pending && pending.request !== request)) return;
     const cents = pending?.cents ?? readPlanMoney(amount);
     if (cents === null || cents <= 0) {
@@ -284,8 +287,25 @@ function GoalCard({
     setError(undefined);
     try {
       const current = await contributionReview.onCheck(goal.id);
-      if (pendingContribution && await resolvePending(pendingContribution.request, pendingContribution.cents)) return;
-      if (!current && pendingContribution) setError('No unread receipt found. You can retry the same request.');
+      if (!pendingContribution) return;
+      const { request, cents, revision } = pendingContribution;
+      // Check the exact request after refreshing the goal. A write at the
+      // earlier revision can no longer commit once the goal has moved on.
+      if (await resolvePending(request, cents) || current.receipt) return;
+      if (current.goal.revision > revision) {
+        if (queryClient.getQueryData<PendingContribution | null>(pendingKey)?.request !== request) return;
+        queryClient.setQueryData(pendingKey, null);
+        if (current.goal.funding) {
+          closeContribution();
+          setReceiptError('This goal now tracks an account balance. Your manual contribution wasn’t recorded.');
+          return;
+        }
+        setAmount(formatBudgetAmount(cents));
+        setContributionDraft({ request: requestId('contribution'), revision: current.goal.revision });
+        setError(`This goal changed. Your ${formatMoney(cents)} entry wasn’t recorded. Review the new balance of ${formatMoney(current.goal.savedCents)} before saving.`);
+        return;
+      }
+      setError('No matching entry yet. Retrying uses the same amount and request.');
     } catch {
       setReceiptError('Couldn’t check contribution status. Try again.');
     } finally {
@@ -311,7 +331,7 @@ function GoalCard({
   const renderActions = (separateFromPlan: boolean, setupPlan?: ReactNode) => (
     editingContribution ? (
       <View role="group" accessibilityLabel={`Record a contribution for ${goal.name}`}
-        {...inlineEscape(() => { if (!disabled && !contributing.current) closeContribution(); })} className="gap-2">
+        {...inlineEscape(() => { if (!disabled && !checkingReceipt && !contributing.current) closeContribution(); })} className="gap-2">
         <MoneyField autoFocus
           label="Amount added to savings"
           accessibilityLabel={`Amount added to ${goal.name} savings`}
@@ -322,10 +342,10 @@ function GoalCard({
         />
         {error ? <ErrorNotice message={error} /> : null}
         <View className="flex-row flex-wrap gap-2">
-          <Button label={pendingContribution ? 'Retry same contribution' : 'Save contribution'}
+          {!checkBeforeRetry ? <Button label={pendingContribution ? 'Retry same contribution' : 'Save contribution'}
             onPress={() => { void addContribution(); }} loading={disabled}
-            disabled={checkingReceipt || Boolean(contributionScope && !receiptReady)} />
-          {pendingContribution ? <Button label="Check contribution status" variant="secondary" loading={checkingReceipt}
+            disabled={checkingReceipt || Boolean(contributionScope && !receiptReady)} /> : null}
+          {pendingContribution ? <Button label="Check contribution status" variant={checkBeforeRetry ? 'primary' : 'secondary'} loading={checkingReceipt}
             disabled={disabled} onPress={() => { void checkContribution(); }} /> : null}
           <Button label={pendingContribution ? 'Close' : 'Cancel'} variant="ghost" disabled={disabled || checkingReceipt} onPress={closeContribution} />
         </View>

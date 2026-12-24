@@ -350,11 +350,12 @@ function Plan({ calendar }: { calendar: Calendar }) {
                           ? isSavingsSyncUnavailable(workspace.sync.receiptsError) ? 'unavailable' : 'error'
                           : workspace.sync.receiptsReady ? 'ready' : 'checking',
                         onCheck: async (id) => {
-                          const [result] = await Promise.all([
+                          const [result, goals] = await Promise.all([
                             reloadReceipts({ cancelRefetch: false, throwOnError: true }), reloadGoals({ cancelRefetch: false }),
                           ]);
-                          if (result.isPaused || !result.isSuccess) throw new Error('Could not check contribution status.');
-                          return result.data.find(({ goal_id }) => goal_id === id);
+                          const goal = goals.isSuccess && !goals.isPaused && goals.data.find((row) => row.id === id);
+                          if (result.isPaused || !result.isSuccess || !goal) throw new Error('Could not check contribution status.');
+                          return { goal, receipt: result.data.find(({ goal_id }) => goal_id === id) };
                         },
                         onAcknowledge: (id, contributionId) => workspace.sync.mutate({ kind: 'acknowledge-contribution', id, contributionId }),
                       }}

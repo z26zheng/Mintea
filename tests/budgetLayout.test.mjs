@@ -260,7 +260,8 @@ const privateGoal = {
 
 const privateSavingsProps = {
   goals: [privateGoal], today: '2026-12-21', active: true, saving: false, synced: true, contributionScope: 'owner:household',
-  contributionReview: { state: 'ready', receipts: [], onFind: async () => null, onCheck: async () => undefined, onAcknowledge: async () => {} },
+  contributionReview: { state: 'ready', receipts: [], onFind: async () => null,
+    onCheck: async () => ({ goal: privateGoal }), onAcknowledge: async () => {} },
 };
 
 test('new goal Cancel and modal close keep edited fields until explicit discard', () => {
@@ -407,6 +408,8 @@ test('a reopened private goal retries the original contribution once even when s
   let savedCents = privateGoal.savedCents;
   const props = {
     ...privateSavingsProps,
+    contributionReview: { ...privateSavingsProps.contributionReview,
+      async onFind() { throw new Error('Status unavailable'); } },
     async onContribution(goalId, cents, request, revision) {
       attempts.push({ goalId, cents, request, revision });
       if (journal.has(request)) {
@@ -441,9 +444,10 @@ test('a reopened private goal retries the original contribution once even when s
   reopened.render(updated);
   assert.equal(reopened.fields.get('Amount added to savings').value, '5.00');
   assert.equal(reopened.fields.get('Amount added to savings').editable, false);
+  assert.equal(reopened.buttons.has('Retry same contribution'), false);
   reopened.buttons.get('Check contribution status').onPress();
   await setImmediate();
-  assert.match(reopened.render(updated), /No unread receipt found/);
+  assert.match(reopened.render(updated), /Couldn’t check contribution status/);
   assert.equal(attempts.length, 1);
   reopened.buttons.get('Retry same contribution').onPress();
   await setImmediate();
@@ -507,6 +511,42 @@ test('an equal amount in another tab cannot confirm or dismiss a pending contrib
   view.buttons.get('Retry same contribution').onPress();
   await setImmediate();
   assert.deepEqual(writes, [writes[0], writes[0]]);
+});
+
+test('a changed balance and a verified missing request keep the amount for review without a stale retry', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const view = privateSavingsView(new QueryClient());
+  const initial = { ...privateGoal, savedCents: 1000 };
+  const changed = { ...initial, savedCents: 1500, revision: 2 };
+  const writes = [];
+  const props = { ...privateSavingsProps, goals: [initial],
+    async onContribution(id, cents, request, revision) {
+      writes.push({ id, cents, request, revision });
+      if (revision === 1) throw new Error('Interrupted');
+    },
+    contributionReview: { ...privateSavingsProps.contributionReview, onCheck: async () => ({ goal: changed }) },
+  };
+  view.render(props);
+  view.buttons.get('Add contribution for Emergency savings').onPress();
+  view.render(props);
+  view.fields.get('Amount added to savings').onChange('5.00');
+  view.render(props);
+  view.buttons.get('Save contribution').onPress();
+  await setImmediate();
+  const latest = { ...props, goals: [changed] };
+  view.render(latest);
+  assert.equal(view.buttons.has('Retry same contribution'), false);
+  view.buttons.get('Check contribution status').onPress();
+  await setImmediate();
+  assert.match(view.render(latest), /This goal changed.*\$5\.00.*\$15\.00/);
+  assert.equal(writes.length, 1);
+  assert.equal(view.buttons.has('Retry same contribution'), false);
+  assert.equal(view.fields.get('Amount added to savings').value, '5.00');
+  assert.equal(view.fields.get('Amount added to savings').editable, true);
+  view.buttons.get('Save contribution').onPress();
+  await setImmediate();
+  assert.deepEqual(writes.map(({ revision, cents }) => [revision, cents]), [[1, 500], [2, 500]]);
+  assert.notEqual(writes[0].request, writes[1].request);
 });
 
 test('an unrelated receipt does not discard an unsubmitted contribution draft', async () => {
