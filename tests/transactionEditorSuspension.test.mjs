@@ -39,6 +39,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const editRemovals = [];
   const saves = [];
   const dismissed = [];
+  const keyboardDismissed = [];
   const focusedControls = [];
   const mutations = [];
   let pendingAction;
@@ -74,7 +75,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     layoutSlots.add(hook);
     useEffect(effect, deps);
   };
-  const node = (type, props) => ({ type, props });
+  const node = (type, props, key) => ({ type, props, key });
   const query = () => ({ queryKey: [] });
   const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner, visibility,
     type: 'depository', is_manual: moveTarget, updated_at: 'source-revision', ...bank.account }];
@@ -117,11 +118,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     react: { useState, useEffect, useLayoutEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn,
       useSyncExternalStore: (_, read) => read() },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() {} }, Text: 'Text', View: 'View', ScrollView: 'ScrollView',
+    'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() { keyboardDismissed.push(true); } }, Text: 'Text', View: 'View', ScrollView: 'ScrollView',
       AccessibilityInfo: { sendAccessibilityEvent: (control) => focusedControls.push(control) },
       BackHandler: { addEventListener: () => ({ remove() {} }) } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
     'expo-router': { useRouter: () => ({ replace }), useNavigation: () => navigation, usePathname: () => '/transaction/transaction',
+      useLocalSearchParams: () => ({ id: initial.transaction.id, focus: params.focus, activityEdit }),
       useIsFocused: () => focused, useRoute: () => ({ key: 'transaction' }), useFocusEffect: (effect) => useEffect(effect, [effect]) },
     'expo-crypto': { randomUUID: () => 'fixed-removal-id' },
     'expo-router/react-navigation': { usePreventRemove: (guarded, callback) => useEffect(() => {
@@ -155,7 +157,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
           } : [] });
       },
       useQueryClient: () => ({
-        getQueryData: () => latest, cancelQueries: async () => {}, setQueryData(key, value) { cacheWrites.push({ key, value }); }, invalidateQueries: async () => { bank.invalidations = (bank.invalidations ?? 0) + 1; },
+        getQueryData: () => latest, cancelQueries: async () => { await saveCheck.cancelWait; },
+        setQueryData(key, value) { cacheWrites.push({ key, value }); }, invalidateQueries: async () => { bank.invalidations = (bank.invalidations ?? 0) + 1; },
       }),
       useMutation: (options) => {
         const index = mutationIndex++;
@@ -300,12 +303,14 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     editRemovals,
     saves,
     dismissed,
+    keyboardDismissed,
     focusedControls,
     finishAction: () => pendingAction,
     setFocused(value) { focused = value; },
     setEditAccess(next) { Object.assign(editAccess, next); },
     setMotionAllowed(value) { motionAllowed = value; },
     finishSave(result) { assert.ok(saveRequest); return saveRequest(result); },
+    failEditorRead() { unavailable = true; },
     restoreAccess() { unavailable = false; },
     currentRecord() { return latest.transaction; },
     receiveRevision(changes) { latest = { ...latest, transaction: { ...latest.transaction, ...changes } }; },
@@ -322,6 +327,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     },
     expireTimers() {
       for (const timer of [...timers]) { timers.delete(timer); timer(); }
+    },
+    renderRoute() {
+      hook = 0;
+      return exports.default();
     },
     render() {
       hook = 0;
@@ -396,6 +405,7 @@ test('an invalid edit from Actions reveals the Details errors at the top', () =>
   assert.equal(get('Field', 'Description'), undefined);
 
   get('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.keyboardDismissed, []);
   assert.deepEqual(scrolls, []);
   get = screen.render();
   assert.equal(get('Field', 'Description').error, 'Enter a description.');
@@ -427,6 +437,7 @@ test('a manual correction returns only the confirmed edit to its Activity origin
   screen.render()('Field', 'Amount (CAD)').onChangeText('13.24');
   screen.render()('TransactionFormHeader').onSave();
   assert.deepEqual(screen.saves[0].patch, { amount_cents: -1324 });
+  assert.deepEqual(screen.keyboardDismissed, [true]);
   assert.deepEqual(screen.editDeliveries, []);
   await screen.finishSave();
   let receipt = screen.editDeliveries[0];
@@ -447,6 +458,70 @@ test('a manual correction returns only the confirmed edit to its Activity origin
   screen.setEditAccess({ revision: 4 });
   await screen.finishSave();
   assert.equal(screen.editDeliveries.length, 2);
+});
+
+test('retrying a failed editor read preserves the draft and still checks the saved revision', async () => {
+  for (const changed of [false, true]) {
+    const waiting = Promise.withResolvers();
+    const saveCheck = { wait: () => waiting.promise };
+    const screen = transactionScreen({ saveCheck });
+    screen.render();
+    screen.render()('Field', 'Description').onChangeText('Receipt correction');
+    screen.failEditorRead();
+    const unavailable = screen.render();
+    assert.equal(unavailable('Field', 'Description'), undefined);
+    assert.match(unavailable('ErrorNotice').message, /Your edits are still here/);
+    unavailable('ErrorNotice').onRetry();
+    assert.equal(saveCheck.reads, 1);
+    assert.equal(screen.render()('LedgerActionDialog'), undefined);
+    assert.deepEqual(screen.saves, []);
+
+    if (changed) screen.receiveRevision({ description: 'Corrected elsewhere', updated_at: 'elsewhere' });
+    screen.restoreAccess();
+    waiting.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    const form = screen.render();
+    assert.equal(form('Field', 'Description').value, 'Receipt correction');
+    assert.equal(form('TransactionFormHeader').disabled, changed);
+    if (changed) {
+      const notice = form('ErrorNotice', ({ message }) => /related records changed/.test(message));
+      assert.ok(notice);
+      notice.onRetry();
+      assert.equal(screen.render()('LedgerActionDialog').title, 'Reload latest transaction?');
+    } else {
+      form('TransactionFormHeader').onSave();
+      assert.deepEqual(screen.saves[0].patch, { description: 'Receipt correction' });
+    }
+  }
+});
+
+test('a replacement sign-in remounts the detail editor even for the same user and entry', () => {
+  const bank = {};
+  const screen = transactionScreen({ bank });
+  const before = screen.renderRoute().props.children.key;
+  bank.reader = {};
+  assert.equal(screen.renderRoute(), null);
+  assert.notEqual(screen.renderRoute().props.children.key, before);
+});
+
+test('a late save does not publish a snapshot or Activity confirmation after losing its scope', async () => {
+  for (const change of ['session', 'access']) {
+    const waiting = Promise.withResolvers();
+    const bank = {};
+    const screen = transactionScreen({ bank, activityEdit: 'activity-origin', saveCheck: { cancelWait: waiting.promise } });
+    screen.render();
+    screen.render()('Field', 'Description').onChangeText('Correction');
+    screen.render()('TransactionFormHeader').onSave();
+    const finished = screen.finishSave();
+    if (change === 'session') bank.reader = {};
+    else screen.setEditAccess({ revision: 4 });
+    screen.render();
+    waiting.resolve();
+    await finished;
+    assert.deepEqual(screen.cacheWrites, []);
+    assert.deepEqual(screen.editDeliveries, []);
+    assert.equal(screen.render()('Text', ({ children }) => children === 'Transaction saved.'), undefined);
+  }
 });
 
 test('an uncertain edit checks saved values without replaying or inferring success', async () => {

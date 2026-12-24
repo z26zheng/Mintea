@@ -399,7 +399,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }
 
   function refreshReviewBaseline() {
-    if (navigation.isFocused()) void transaction.refetch();
+    if (navigation.isFocused()) void transaction.refetch({ cancelRefetch: false });
   }
 
   function canCommit(baseline: Baseline) {
@@ -465,13 +465,15 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     }
   }
 
-  async function publishSnapshot(result: Baseline) {
+  async function publishSnapshot(result: Baseline, stillCurrent = () => true) {
     const recordKey = transactionQuery(client, id).queryKey;
     await Promise.all([queryClient.cancelQueries({ queryKey: editorKey, exact: true }),
       queryClient.cancelQueries({ queryKey: recordKey, exact: true })]);
+    if (!stillCurrent()) return false;
     queryClient.setQueryData(recordKey, result.transaction);
     queryClient.setQueryData(editorKey, result);
     initialize(result);
+    return true;
   }
 
   function reportActivityEdit(entry: Baseline['transaction'], result: EditResult, sourceAccountId?: string) {
@@ -489,11 +491,11 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     meta: { refreshOnError: true },
     mutationFn: (input: SaveRequest) => saveTransactionEdit(client, input.baseline.transaction, input.baseline.context, input.patch, input.allowUnlink),
     onSuccess: async (result, request) => {
-      if (!editorAccessIsCurrent(request)) {
+      const stillCurrent = () => editorAccessIsCurrent(request);
+      if (!stillCurrent() || !(await publishSnapshot(result, stillCurrent)) || !stillCurrent()) {
         await queryClient.invalidateQueries();
         return;
       }
-      await publishSnapshot(result);
       setStatus(request.reverse ? 'Previous transaction values restored.' : 'Transaction saved.');
       reportActivityEdit(result.transaction, request.reverse ? 'undone' : 'updated');
       const exactUndo = canUndoTransactionDateEdit(request.baseline.transaction, request.baseline.context, request.patch, paired.data);
@@ -1052,9 +1054,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       <ModalHeader title="Transaction" onClose={() => {
         if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss();
       }} />
-      <ErrorNotice message={receiptRequested ? 'Could not open the transaction to check its receipts.'
+      <ErrorNotice message={review?.unsaved ? 'Could not verify this transaction. Your edits are still here.'
+        : receiptRequested ? 'Could not open the transaction to check its receipts.'
         : splitRequested ? 'Could not open the original transaction to edit its split.' : 'This transaction could not be opened.'}
-        onRetry={busy ? undefined : requestReload} />
+        onRetry={busy ? undefined : review?.unsaved ? refreshReviewBaseline : requestReload} />
       {reloadError && !confirmationOpen ? <ErrorNotice message="Could not reload the latest transaction." /> : null}
     </>
   );
@@ -1190,6 +1193,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     pendingOperation.current = true;
     setDialog(null);
     setStatus(null);
+    if (native) Keyboard.dismiss();
     save.mutate({ baseline: form.baseline, patch, allowUnlink, reader: sessionScope, accessRevision: access?.revision ?? 0 });
   }
 
@@ -2022,7 +2026,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
 export default function TransactionDetailRoute() {
   const { id, focus, activityEdit } = useLocalSearchParams<{ id: string; focus?: string; activityEdit?: string }>();
-  const { session } = useAuth();
+  const { session, sessionScope } = useAuth();
+  const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  if (scene.scope !== sessionScope) {
+    setScene({ scope: sessionScope, revision: scene.revision + 1 });
+    return null;
+  }
   return <RequireAuth><TransactionDetail id={id} focus={focus} activityEdit={typeof activityEdit === 'string' ? activityEdit : undefined}
-    key={`${session?.user.id}:${id}`} /></RequireAuth>;
+    key={`${session?.user.id}:${scene.revision}:${id}`} /></RequireAuth>;
 }
