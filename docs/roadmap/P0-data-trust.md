@@ -65,6 +65,10 @@ active connection and valid consent. A missing, stale or unverified balance
 stays outside the percentage. Credits appear separately and never cancel a
 different card’s debt. Review individual cards for over-limit amounts even
 when combined usage is below 100%. Card usage measures recorded balances.
+On phones, **Accounts** puts search and balances above Credit center and
+card usage. Check the full first row on a short phone with the navigation
+bar visible. Keep the Profile shortcut and both account actions in reach.
+
 Use Credit center to keep a private history of scores
 you enter and mark when you reviewed a report. It has a separate export.
 Enrolled Sandbox testers can authorize one fictional report with MFA. Resolved

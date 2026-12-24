@@ -34,6 +34,9 @@ fresh form.
 
 | Task | Finding and check |
 |---|---|
+| Reach the first balance | In WebKit at 320 × 530, moving credit tools below account groups left the first amount visible but clipped the row. Compact heading and summary spacing let the full row clear navigation. Its lower edge responded to taps with and without a card. |
+| Open an alert on a slow connection | A held inbox refresh no longer delayed the bill after one successful mark-read request. A separate check settled the bill from another session before opening the reminder. The old alert offered a return to Alerts and no second mark-paid action. |
+| Choose a category without a pointer | In a 320 × 530 web viewport, arrows moved between filtered choices and Return focused Groceries. Activating the focused row opened the editor. Escape left the limit count unchanged. |
 | Reach Profile from another tab | WebKit opened Profile from Home, Accounts, Activity, Budget and More. Bills, Plan, Alerts and Reports offered the same shortcut. A failed calendar check on Budget or Plan still left both exits within reach. On mobile web, More identified itself as the current section on its child pages. |
 | Find sign out on a small screen | WebKit verified the labeled compact link from the five phone tabs, plus Bills, Plan, Alerts and Reports. After selecting Profile at 320 pixels, both session actions were on screen and keyboard focus landed on Switch account. |
 | Leave with browser storage full | A confirmed exit could leave a waiting financial request able to use the departing login when neither store accepted the warning. Provider tests now block requests during removal and after failure, even before the view updates. A request sent before confirmation may still complete. |
