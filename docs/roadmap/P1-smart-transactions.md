@@ -89,7 +89,10 @@ both sides of a transfer. Up to eight request keys are kept for at most
 24 hours in the original browser tab or the app on this device. They contain
 no descriptions, amounts or credentials. A new browser tab, a new login,
 cleared storage or an expired check can leave only the Activity list for
-review. Absence of a confirmation is inconclusive.
+review. In the transaction form, choose **Review recent Activity** to
+clear the previous filters and check for a saved entry before typing it
+again. If you started another draft you can keep editing it or explicitly
+discard it before leaving. Absence of a confirmation is inconclusive.
 
 ### Correct the account on a purchase
 
