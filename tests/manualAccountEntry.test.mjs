@@ -1129,7 +1129,7 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
 
 function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility,
   { focus, accountRead = {}, initialSnapshot = null, removeManual, balanceTransport = (commit) => commit(),
-    balanceDeadline = withRequestDeadline, refreshBarrier } = {}) {
+    balanceDeadline = withRequestDeadline, refreshBarrier, canGoBack = false } = {}) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
@@ -1143,6 +1143,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   const balanceFocus = [];
   const switchWrites = [];
   const opened = [];
+  const exits = [];
   const removalEvents = [];
   const nativeFocusEvents = [];
   const entryFrames = new Map();
@@ -1166,6 +1167,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   const profile = { data: { id: 'viewer', household_id: 'home', timezone: 'UTC' }, isSuccess: true, isFetchedAfterMount: true };
   profile.refetch = async () => profile;
   const roster = { isSuccess: true, isFetchedAfterMount: true, ...accountRead };
+  const readAccounts = () => 'data' in roster ? roster.data : [account, ...siblings];
   const today = '2026-12-23';
   const balanceRead = { data: initialSnapshot, isSuccess: true, refetch: async () => balanceRead };
   const accountLabels = load('lib/useAccountDisambiguation.ts', {
@@ -1212,7 +1214,11 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     'expo-router': {
       useLocalSearchParams: () => ({ id: 'card', focus }),
       useIsFocused: () => focused,
-      useRouter: () => ({}),
+      useRouter: () => ({
+        canGoBack: () => canGoBack,
+        back() { dismissed++; exits.push('back'); },
+        replace(href) { dismissed++; exits.push(href); },
+      }),
       useNavigation: () => ({ addListener(event, listener) {
         assert.equal(event, 'blur');
         blurListeners.add(listener);
@@ -1224,7 +1230,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       useQueryClient: () => ({ invalidateQueries: async () => { removalEvents.push('invalidate'); await refreshBarrier; } }),
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile
         : queryKey[0] === 'today-balance' ? balanceRead
-        : { ...roster, data: [account, ...siblings], refetch: async () => ({ data: [account, ...siblings] }) },
+        : { ...roster, data: readAccounts(), refetch: async () => ({ data: readAccounts() }) },
       useMutation(options) {
         const index = position++;
         return {
@@ -1308,12 +1314,12 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': accountLabels,
     '../../lib/auth': { useAuth: () => viewer, useClient: () => client },
-    '../../lib/useDismiss': { useDismiss: () => () => { dismissed++; } },
     '../../lib/routeModal': { useRememberRemovedAccountFocus: () => (receipt) => removalEvents.push(receipt),
       useRouteModal: () => (href) => opened.push(href) },
     '../../lib/manualAccountEntry': { normalizeOpeningBalance },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
   };
+  modules['../../lib/useDismiss'] = load('lib/useDismiss.ts', modules);
   modules['../../lib/useEvidenceFocus'] = load('lib/useEvidenceFocus.ts', modules);
   if (focus === 'balance') {
     modules['../../components/accounts/ConfirmManualBalance'] = load('components/accounts/ConfirmManualBalance.tsx', {
@@ -1375,7 +1381,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   }
   render();
   return {
-    render, writes, confirmations, balanceFocus, switchWrites, opened, roster, profile, viewer, nativeFocusEvents, heading, removalEvents,
+    render, writes, confirmations, balanceFocus, switchWrites, opened, exits, roster, profile, viewer, nativeFocusEvents, heading, removalEvents,
     get removalDone() { return removalDone; },
     get dismissed() { return dismissed; }, get exit() { return exit; },
     paintEntry() {
@@ -1401,6 +1407,32 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     },
   };
 }
+
+test('account details can close while loading or offline, with or without navigation history', () => {
+  for (const platform of ['ios', 'android', 'web']) {
+    for (const isPaused of [false, true]) {
+      for (const canGoBack of [false, true]) {
+        const editor = manualCardEditor('viewer', {}, platform, [], undefined, {
+          accountRead: {
+            data: undefined, isSuccess: false, isFetchedAfterMount: false,
+            isPending: true, isFetching: !isPaused, isPaused,
+          },
+          canGoBack,
+        });
+        const view = editor.render();
+        assert.equal(view('Loading')?.label, isPaused ? undefined : 'Loading account details…');
+        assert.equal(view('ErrorNotice')?.message, isPaused ? 'Reconnect to load this account.' : undefined);
+        assert.equal(view('AccountSummary'), undefined);
+        const header = view('ModalHeader');
+        assert.equal(header.title, 'Account details');
+        assert.equal(header.closeDisabled, false);
+        header.onClose();
+        assert.deepEqual(editor.exits, [canGoBack ? 'back' : '/(tabs)/accounts']);
+        assert.deepEqual(editor.writes, []);
+      }
+    }
+  }
+});
 
 test('native account detail restores its opening shortcut or heading when a child closes', (t) => {
   const frames = new Map();

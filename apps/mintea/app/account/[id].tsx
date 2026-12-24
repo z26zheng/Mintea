@@ -114,9 +114,8 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always' });
   const accountQualifiers = useConfirmedAccountQualifiers(accounts, profile, session?.user.id);
   const account = accounts.data?.find((candidate) => candidate.id === id);
-  const loadingAccount = reviewBalance
-    ? !accounts.isFetchedAfterMount && !accounts.isError && !accounts.isPaused
-    : accounts.isPending;
+  const loadingAccount = !accounts.isPaused &&
+    (reviewBalance ? !accounts.isFetchedAfterMount && !accounts.isError : accounts.isPending);
   const recordActivityButton = useRef<View>(null);
   const statementsButton = useRef<View>(null);
   const historyButton = useRef<View>(null);
@@ -404,22 +403,14 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   }, [reviewBalance, loadingAccount, focused, done]);
 
   if (done) return <Loading />;
-  if (loadingAccount) {
-    if (Platform.OS !== 'web' && !reviewBalance) return <Loading />;
+  if (loadingAccount || !account || (reviewBalance && !canConfirmBalance)) {
     return (
       <Screen>
-        <ModalHeader title={reviewBalance ? 'Update balance' : 'Account details'} onClose={exit.close} closeDisabled={working} />
-        <Loading label="Loading account details…" />
-      </Screen>
-    );
-  }
-  if (!account || (reviewBalance && !canConfirmBalance)) {
-    return (
-      <Screen>
-        <ModalHeader title={reviewBalance ? 'Update balance' : 'Account'} titleRef={heading} onClose={exit.close} closeDisabled={working} />
-        {accounts.isError ? <ErrorNotice message="The account couldn’t load." onRetry={() => void accounts.refetch()} />
-          : reviewBalance && accounts.isPaused ? <ErrorNotice message="Reconnect to review this balance." />
-            : <ErrorNotice message={account ? 'Balance confirmation is unavailable for this account.' : 'This account is no longer available.'} />}
+        <ModalHeader title={reviewBalance ? 'Update balance' : 'Account details'} titleRef={heading} onClose={exit.close} closeDisabled={working} />
+        {loadingAccount ? <Loading label="Loading account details…" />
+          : accounts.isError ? <ErrorNotice message="The account couldn’t load." onRetry={() => void accounts.refetch()} />
+            : accounts.isPaused ? <ErrorNotice message={reviewBalance ? 'Reconnect to review this balance.' : 'Reconnect to load this account.'} />
+              : <ErrorNotice message={account ? 'Balance confirmation is unavailable for this account.' : 'This account is no longer available.'} />}
       </Screen>
     );
   }
