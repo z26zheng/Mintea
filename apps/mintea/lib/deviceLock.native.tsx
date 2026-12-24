@@ -52,13 +52,37 @@ const prompts: Record<DeviceLockAction, string> = {
 
 const DeviceLockContext = createContext<{ controls: DeviceLockControls; covered: boolean } | null>(null);
 
+type LockExit = { scope: object; status: SignInStatus; phase: 'confirm' | 'pending' | 'failed' };
+
 export function useDeviceLock() {
   return useContext(DeviceLockContext)?.controls ?? null;
 }
 
 export function DeviceLockProvider({ children }: PropsWithChildren) {
-  const { session, isLoading } = useAuth();
+  const { session, isLoading, sessionScope } = useAuth();
   const userId = session?.user.id ?? null;
+  const [exit, setExit] = useState<LockExit | null>(null);
+  const exitRef = useRef<LockExit | null>(null);
+  const activeScope = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    activeScope.current = sessionScope;
+    return () => {
+      activeScope.current = null;
+      exitRef.current = null;
+    };
+  }, [sessionScope]);
+
+  function isCurrentExit(expected: LockExit | null) {
+    return activeScope.current === sessionScope && exitRef.current === expected;
+  }
+
+  function changeExit(expected: LockExit | null, next: LockExit | null) {
+    if (!isCurrentExit(expected)) return false;
+    exitRef.current = next;
+    setExit(next);
+    return true;
+  }
+
   const [controller] = useState(() => createDeviceLock({
     appState: appVisibility(AppState.currentState),
     usesSeparateCredentialActivity,
@@ -109,7 +133,10 @@ export function DeviceLockProvider({ children }: PropsWithChildren) {
   useEffect(() => { if (!isLoading || userId) void controller.setUser(userId); }, [controller, userId, isLoading]);
   useEffect(() => () => { void controller.setUser(null); }, [controller]);
 
-  const covered = deviceLockCoversSession(state, userId);
+  // A late preference result may turn the lock off. Keep the review and its
+  // cover in place until the reader cancels it or the current sign-in ends.
+  const currentExit = exit?.scope === sessionScope ? exit : null;
+  const covered = Boolean(userId && currentExit) || deviceLockCoversSession(state, userId);
   const lockDisabled = state.userId === userId && state.preference === 'off' && state.privacyReady && !isLoading;
   const controls = useMemo(() => ({
     ...state,
@@ -127,7 +154,8 @@ export function DeviceLockProvider({ children }: PropsWithChildren) {
   return (
     <DeviceLockContext.Provider value={{ controls, covered }}>
       {children}
-      {covered && userId ? <LockedDevice key={userId} userId={userId} controls={controls} /> : null}
+      {covered && userId ? <LockedDevice key={userId} userId={userId} controls={controls} exit={currentExit}
+        isCurrentExit={isCurrentExit} changeExit={changeExit} /> : null}
       {!covered && lockDisabled && LockResumeMarker && state.nativeResumeGeneration ? (
         <LockResumeMarker generation={state.nativeResumeGeneration} lockDisabled style={resumeMarkerStyle} />
       ) : null}
@@ -185,17 +213,19 @@ export function DeviceLockScene({ children, sensitive }: PropsWithChildren<{ sen
   return sensitive ? <ProtectOlderAndroid>{scene}</ProtectOlderAndroid> : scene;
 }
 
-type LockExit = { status: SignInStatus; phase: 'confirm' | 'pending' | 'failed' };
-
-function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLockControls }) {
-  const { authTask, signOut } = useAuth();
+function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
+  userId: string;
+  controls: DeviceLockControls;
+  exit: LockExit | null;
+  isCurrentExit: (expected: LockExit | null) => boolean;
+  changeExit: (expected: LockExit | null, next: LockExit | null) => boolean;
+}) {
+  const { authTask, signOut, sessionScope } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const heading = useRef<Text>(null);
   const switchButton = useRef<View>(null);
   const signOutButton = useRef<View>(null);
-  const exitRef = useRef<LockExit | null>(null);
-  const [exit, setExit] = useState<LockExit | null>(null);
   const status = exit?.status ?? null;
   const priorStatus = useRef(status);
   const switching = status === 'switch-account';
@@ -205,7 +235,7 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
   const loading = !sameUser || controls.preference === 'loading';
   const unavailable = controls.preference === 'unavailable' || !controls.privacyReady;
   const ready = controls.appState === 'active';
-  const exitDisabled = !ready || loading || enabling || controls.busy === 'disable';
+  const exitDisabled = !ready || !sameUser || enabling || controls.busy === 'disable';
 
   const focusHeading = useCallback(() => {
     if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
@@ -224,42 +254,38 @@ function LockedDevice({ userId, controls }: { userId: string; controls: DeviceLo
   }, [pathname, ready, status]);
 
   function runDeviceAction(action: () => Promise<void>) {
-    if (!exitRef.current) void action();
+    if (isCurrentExit(null)) void action();
   }
 
   function canLeave() {
     const current = controls.getSnapshot();
-    return current.appState === 'active' && current.userId === userId && current.preference !== 'loading' &&
-      current.busy !== 'enable' && current.busy !== 'disable' && deviceLockCoversSession(current, userId);
-  }
-
-  function showExit(next: LockExit | null) {
-    exitRef.current = next;
-    setExit(next);
+    return AppState.currentState === 'active' && current.appState === 'active' && current.userId === userId &&
+      current.busy !== 'enable' && current.busy !== 'disable';
   }
 
   function reviewExit(next: SignInStatus) {
-    if (exitRef.current || !canLeave()) return;
+    if (!canLeave() || !deviceLockCoversSession(controls.getSnapshot(), userId) ||
+        !changeExit(null, { scope: sessionScope, status: next, phase: 'confirm' })) return;
     // Keep the workspace covered throughout the decision, even if a
     // biometric result arrives before the reader confirms.
     controls.cancelUnlock();
-    showExit({ status: next, phase: 'confirm' });
   }
 
   function cancelExit() {
-    if (exitRef.current && exitRef.current.phase !== 'pending') showExit(null);
+    if (exit && exit.phase !== 'pending') changeExit(exit, null);
   }
 
   async function leave(review: LockExit) {
-    if (exitRef.current !== review || review.phase === 'pending' || !canLeave()) return;
-    showExit({ status: review.status, phase: 'pending' });
+    if (review.phase === 'pending' || !canLeave()) return;
+    const pending: LockExit = { ...review, phase: 'pending' };
+    if (!changeExit(review, pending)) return;
     try {
       await authTask.endSession(review.status, signOut);
       if (authTask.signInStatus() === review.status) {
         router.replace({ pathname: '/(auth)/sign-in', params: { status: review.status } });
       }
     } catch {
-      showExit({ status: review.status, phase: 'failed' });
+      changeExit(pending, { ...review, phase: 'failed' });
     }
   }
 

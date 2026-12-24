@@ -144,6 +144,7 @@ test('an older Android receipt window waits for capture protection again after s
 function lockedScreen(platform, { readPreference = async () => true, supported = async () => true, authenticate, signOut }) {
   const reader = { id: 'reader', email: 'reader@example.test' };
   let session = { user: reader };
+  let sessionScope = {};
   const authTask = createAuthTask();
   authTask.setUser(reader.id);
   const destinations = [];
@@ -153,11 +154,19 @@ function lockedScreen(platform, { readPreference = async () => true, supported =
   });
   const preference = lock.setUser(reader.id);
   const state = [];
+  let layoutScope;
+  let cleanUpLayout;
   let slot = 0;
   const jsx = (type, props) => ({ type, props });
   const modules = {
     react: {
       createContext: () => ({ Provider: 'Provider' }), useCallback: (callback) => callback, useEffect() {},
+      useLayoutEffect(setup, [scope]) {
+        if (layoutScope === scope) return;
+        cleanUpLayout?.();
+        layoutScope = scope;
+        cleanUpLayout = setup();
+      },
       useMemo: (create) => create(), useRef: (current) => state[slot++] ??= { current },
       useState(initial) {
         const index = slot++;
@@ -174,12 +183,13 @@ function lockedScreen(platform, { readPreference = async () => true, supported =
     'expo-router': { usePathname: () => '/settings', useRouter: () => ({ replace: (href) => { destinations.push(href); } }) },
     expo: { requireOptionalNativeModule: () => null },
     'expo-secure-store': {},
-    '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', IconBadge: 'IconBadge' },
+    '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', IconBadge: 'IconBadge', Loading: 'Loading' },
     './deviceLockState': { createDeviceLock: () => lock, deviceLockCoversSession },
     './auth': { useAuth: () => ({
-      session, authTask, signOut: async () => {
+      session, sessionScope, authTask, signOut: async () => {
         await signOut();
         session = null;
+        sessionScope = {};
         authTask.setUser(null);
       },
     }) },
@@ -188,6 +198,8 @@ function lockedScreen(platform, { readPreference = async () => true, supported =
   new Function('require', 'exports', outputText)((id) => modules[id] ?? {}, exports);
   return {
     preference, destinations,
+    replaceSession() { sessionScope = {}; },
+    setAppState(next) { modules['react-native'].AppState.currentState = next; },
     status: authTask.signInStatus,
     covered: () => deviceLockCoversSession(lock.getSnapshot(), reader.id),
     render() {
@@ -361,7 +373,7 @@ test('a failed switch can be dismissed and the reader can unlock again', async (
   }
 });
 
-test('a cached session offers both exits once the device lock check resolves, even when it cannot read the setting', async () => {
+test('a slow or unreadable device lock setting keeps the workspace covered with both exits available', async () => {
   for (const platform of ['ios', 'android']) {
     const storedPreference = Promise.withResolvers();
     let exits = 0;
@@ -371,13 +383,15 @@ test('a cached session offers both exits once the device lock check resolves, ev
     });
     const checking = screen.render().buttons;
     for (const label of ['Switch account', 'Sign out']) {
-      assert.equal(checking.get(label).disabled, true, platform);
-      checking.get(label).onPress();
+      assert.equal(checking.get(label).disabled, false, platform);
     }
+    checking.get('Switch account').onPress();
+    assert.match(screen.render().text, /Switch accounts\?/);
     assert.equal(exits, 0, platform);
     storedPreference.reject(new Error('fictional keystore failure'));
     await screen.preference;
     assert.equal(screen.covered(), true, platform);
+    screen.render().buttons.get('Cancel').onPress();
     const unavailable = screen.render().buttons;
     assert.equal(unavailable.get('Sign out').disabled, false, platform);
     assert.equal(unavailable.get('Switch account').disabled, false, platform);
@@ -385,5 +399,99 @@ test('a cached session offers both exits once the device lock check resolves, ev
     screen.render().buttons.get('Switch account').onPress();
     assert.equal(exits, 1, platform);
     await tick();
+  }
+});
+
+test('either reviewed exit survives a late device lock result that would have opened the workspace', async () => {
+  for (const platform of ['ios', 'android']) {
+    for (const [label, status] of [['Switch account', 'switch-account'], ['Sign out', 'signed-out']]) {
+      for (const resultDuringReview of [true, false]) {
+        const storedPreference = Promise.withResolvers();
+        const leaving = Promise.withResolvers();
+        let exits = 0;
+        const screen = lockedScreen(platform, {
+          readPreference: () => storedPreference.promise,
+          signOut: () => { exits++; return leaving.promise; },
+        });
+        const checking = screen.render();
+        assert.equal(checking.node('Loading').label, 'Checking your device lock…');
+        assert.equal(checking.node('Provider').value.covered, true);
+        checking.buttons.get(label).onPress();
+        assert.equal(exits, 0, platform);
+
+        if (resultDuringReview) {
+          storedPreference.resolve(false);
+          await screen.preference;
+        }
+        const review = screen.render();
+        assert.equal(review.node('Provider').value.covered, true);
+        assert.equal(review.buttons.get('Cancel').disabled, false);
+        assert.equal(review.buttons.get(label).disabled, false);
+        review.buttons.get(label).onPress();
+        assert.equal(exits, 1, platform);
+        if (!resultDuringReview) {
+          storedPreference.resolve(false);
+          await screen.preference;
+        }
+        const pending = screen.render();
+        assert.equal(pending.node('Provider').value.covered, true);
+        assert.equal(pending.buttons.get(label).loading, true);
+        assert.equal(pending.buttons.get('Cancel').disabled, true);
+        assert.equal(screen.status(), null);
+        leaving.resolve();
+        await tick();
+        assert.equal(screen.status(), status);
+        assert.deepEqual(screen.destinations, [{ pathname: '/(auth)/sign-in', params: { status } }]);
+        assert.equal(screen.render().node('Provider').value.covered, false);
+      }
+    }
+  }
+});
+
+test('cancelling or replacing a sign-in drops its exit review and ignores the old confirmation', async () => {
+  for (const platform of ['ios', 'android']) {
+    for (const replace of [false, true]) {
+      const storedPreference = Promise.withResolvers();
+      let exits = 0;
+      const screen = lockedScreen(platform, {
+        readPreference: () => storedPreference.promise,
+        signOut: async () => { exits++; },
+      });
+      screen.render().buttons.get('Sign out').onPress();
+      const review = screen.render();
+      storedPreference.resolve(false);
+      await screen.preference;
+      assert.equal(screen.render().node('Provider').value.covered, true);
+      if (replace) screen.replaceSession();
+      else review.buttons.get('Cancel').onPress();
+      assert.equal(screen.render().node('Provider').value.covered, false);
+      review.buttons.get('Sign out').onPress();
+      await tick();
+      assert.equal(exits, 0);
+      assert.deepEqual(screen.destinations, []);
+    }
+  }
+});
+
+test('a retained confirmation cannot sign out when a system activity makes the app inactive', async () => {
+  for (const platform of ['ios', 'android']) {
+    const storedPreference = Promise.withResolvers();
+    let exits = 0;
+    const screen = lockedScreen(platform, {
+      readPreference: () => storedPreference.promise,
+      signOut: async () => { exits++; },
+    });
+    screen.render().buttons.get('Sign out').onPress();
+    const confirm = screen.render().buttons.get('Sign out').onPress;
+    screen.setAppState('inactive');
+    confirm();
+    assert.equal(exits, 0);
+    assert.equal(screen.render().node('Provider').value.covered, true);
+    screen.setAppState('active');
+    confirm();
+    await tick();
+    assert.equal(exits, 1);
+    storedPreference.resolve(false);
+    await screen.preference;
   }
 });
