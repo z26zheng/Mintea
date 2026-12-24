@@ -119,11 +119,19 @@ four deposits, and monthly patterns use three. Nearby, similar posted deposits
 can account for an expected payday. Later cycles stay out after a missed
 cycle without supporting evidence.
 
-If no paycheck can be estimated and activity is verified, enter one expected
-deposit in the selected account or cash pool. Choose a date after today
-within the forecast range. The entry is temporary. A similar posted deposit,
-a usable estimate, or a change in cash scope can stop it from applying.
-Once its date arrives, review current cash.
+Use **Add expected paycheck** to try several dated deposits for a
+verified account or cash pool. Choose a date after today within the
+90-day forecast. An entry outside the displayed window takes effect
+when the window includes that date. Edit or remove entries as plans
+change. These assumptions are temporary and leave Activity untouched.
+
+Use **Review estimates** to adjust an individual payday. Replacing one
+removes its original amount before including the new one. Omitting one
+leaves other dates in the pattern intact. Remove the adjustment to use
+the estimate again. If the original estimate changes, review the new
+forecast. Similar posted, entered and estimated deposits can block a
+duplicate. Compare the daily balance, purchase preview and **Before
+payday** after every change. Once payday arrives, check current cash.
 
 **Before payday** shows the next estimated or entered deposit, the lowest
 closing balance before it, and any earlier first shortfall. Review the day's

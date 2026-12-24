@@ -35,6 +35,11 @@ records local results separately from hosted rollout and device checks.
   date. Choose **Undo mark paid** or **Undo skip**, then **Return to
   Upcoming**. The previous 7, 14 or 30 day window remains selected.
   These actions change a reminder without moving money.
+- **Correct a moved date.** When a date moves outside Upcoming, choose
+  **Review moved date** to open the occurrence in Calendar. **Review move**
+  remains available for a paid, skipped or matched occurrence. Restoring
+  the due date preserves an existing paid or skipped mark. A matched
+  payment can appear on its actual posting day. The series is unchanged.
 - **Check what's due.** Upcoming totals unpaid charges over 7, 14, or 30 days
   by currency. The calendar distinguishes estimates, tracked due dates,
   posted or paid items, and skipped dates. **Today** follows the household

@@ -85,7 +85,12 @@ amount, currency and limit. It also leaves activity intact.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261224040000`. Existing bank purchases must stay unchanged until sync
+`20261224050000`. For a single edit, read the current audience before
+review. Change an account from private to shared while Undo waits. Verify
+that the write stops and earlier private values remain private. Repeat
+after a membership change. [Transaction review](P1-smart-transactions.md)
+
+Existing bank purchases must stay unchanged until sync
 supplies new evidence. Compare a saved date and amount separately. Reject
 a stale review without touching either edit. [Bank import](P1-smart-transactions.md#reviewing-bank-values)
 
@@ -217,8 +222,8 @@ up to the next foreground check to appear.
 
 ## Sign-in and recovery
 
-On a phone, open **Profile** beside Search on Overview or from **More**.
-The label stays visible at 320 pixels. With large text, the shortcuts can
+On a phone, use **Profile & sign out** on Overview, Accounts, Activity
+or Budget, or open **Profile** in More. The label stays visible at 320 pixels. With large text, the shortcuts can
 wrap below the title. On desktop, open **Profile** in the sidebar. It
 stays in view on short windows while the other links scroll. The identity
 card shows **Switch account** and **Sign out**. Both are also available
@@ -227,6 +232,10 @@ user” opens the controls for review. Check the email and the warning about
 unsaved work. **Cancel** keeps the workspace. Switching ends this sign-in
 and opens an empty sign-in form. Browser tabs sharing this login sign out
 together. Other devices and linked banks stay connected.
+
+An explicit exit also retires any invitation associated with a previous
+confirmation or password reset email. Reopening that expired link must
+leave the next user’s form free of the previous invitation.
 
 Settings search and the main Search both understand “log out of this
 phone”. A bank refresh leaves these controls available. During a confirmed

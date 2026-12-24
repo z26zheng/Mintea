@@ -17,7 +17,7 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 224 migrations and contract `20261224040000`. All 61 local API scenarios passed. [Local results](#everyday-checks-december-24) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 225 migrations and contract `20261224050000`. All 61 local API scenarios passed. [Local results](#everyday-checks-december-24) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Sign-in and first use | Every main tab on a phone and the desktop sidebar lead to Profile. The signed-in email appears above both exits. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
@@ -35,12 +35,19 @@ fresh form.
 | Task | Finding and check |
 |---|---|
 | Reach Profile from another tab | WebKit opened Profile from Home, Accounts, Activity, Budget and More. Bills, Plan, Alerts and Reports offered the same shortcut. A failed calendar check on Budget or Plan still left both exits within reach. On mobile web, More identified itself as the current section on its child pages. |
+| Find sign out on a small screen | WebKit verified the labeled compact link from the five phone tabs, plus Bills, Plan, Alerts and Reports. After selecting Profile at 320 pixels, both session actions were on screen and keyboard focus landed on Switch account. |
 | Return after scrolling Settings | Reopening Profile after a long scroll could leave the email and session controls off screen. The page returned to the identity and focused **Switch account**, including in a 280-pixel-high window. |
 | Hand over a phone | Release builds on an iPhone simulator and an Android API 36 emulator opened Profile from Budget and Activity. Cancel kept the first user signed in. Switching opened a blank form. A restart showed only the second household. Signing out and restarting showed neither household. [Mobile checks](IOS_ANDROID_PLAN.md#shared-device-recovery-on-december-24) |
 | Stop a delayed sign-in | On Android, canceling the request could leave the keyboard on the Home link. The corrected build cleared the password, kept the email and sent the next three test characters to the masked password field. The abandoned request did not restore the login after restart. |
+| Reopen an earlier email | A rejected confirmation or recovery link could carry an old Family invitation into another sign-in. Web, iOS and Android auth tests confirmed that an explicit exit retires that invitation. The old link did not start a provider exchange. |
+| Return from confirmation help | Android Back now returns from a pending confirmation resend to the sign-in form with the switch prompt intact. A late response cannot reopen it. This was checked in the component harness. |
 | Leave authenticator setup | With setup waiting for a reply, WebKit closed the dialog and switched users. The old result stayed private after the response and a reload. Separate local GoTrue checks covered enrollment, removal of an unfinished setup and verification. |
 | Update several balances | A two-account household could tell which balance still needed a reading. WebKit saved both separately, checked the intermediate status, reopened the picker by keyboard and verified the result on reload. |
+| Correct a moved bill | A bill could disappear from Upcoming after a date change. Tests verified a direct route to the moved occurrence in Calendar and a return to the original window. Restoring a date preserved existing paid or skipped marks. |
+| Enter a second payday | The forecast accepted only one manual paycheck, and only when it could infer none. Tests now cover multiple dates, replacing or omitting a specific estimate and rejecting a duplicate or changed estimate. These changes stay in the forecast. |
 | Reuse a budget cap | WebKit copied the previous month’s cap into a draft without saving it. Cancel kept an edited amount. Confirming removal cleared only the selected month. Canceling a category limit removal also kept the draft. |
+| Find a purchase after attaching a receipt | A filtered Activity list could hide the new transaction after the receipt editor closed. Component tests verified a direct link to the saved row, including when the account was created during entry. |
+| Correct a recent purchase | After a save, Activity offers **Undo edit** only for a reversible change. Editing a new purchase now gives it one confirmation and keeps the correct balance action. An edit to a different entry keeps its own link. |
 | Start over on a transaction | Escape could miss a newly opened reset confirmation while it animated. Escape now works on entry. Both Escape and **Keep editing** preserved the draft. A confirmed reset left the editor open. These checks made zero ledger writes. |
 | Protect an interrupted exit | A saved login could reopen the old household from the warning without another password. The warning now offers only a retry and help. Login-specific warnings cover other tabs when site storage works. A different login with the same email can still open its own workspace. |
 | Choose a transaction account | A hidden account filter could silently suggest a different account. The composer now requests an explicit choice and preserves the typed amount until the user selects an account. |
@@ -74,6 +81,15 @@ fictional records were added, the upgrade from 209 to 224 kept seven
 accounts, 303 transactions, 2,708 observations and the exact sum of
 balances. All 61 API scenarios passed after updating the test clients
 to send reviewed account visibility and contribution revisions.
+
+A fresh 209-to-225 run retained the same seven accounts, 303 transactions,
+2,708 observations and balance sum. The first pass exposed an older
+client helper that read a transaction without the required audience and
+a test setup that wrote worker logs to a different file. After correcting
+both, all 61 API scenarios passed at `20261224050000`. A separate
+PostgreSQL and PostgREST test delayed Undo until a concurrent sharing
+change committed. The server refused to restore the private text.
+[Release procedure](RELEASE.md#rehearsal-and-verification)
 
 Local Edge checks used simulated providers. The credit flow verified one
 fictional report, denied a repeat request and cleared access on withdrawal.

@@ -13,7 +13,8 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 
 ### Account access and daily use
 
-- Keep Profile labeled beside Search on a 320-pixel phone. With larger
+- Show **Profile & sign out** on the compact shortcut beside Search
+  on a 320-pixel phone. Opening the shortcut leaves the session active. With larger
   text, allow the shortcuts to move below the title. Keep Help beside
   Appearance in the fixed desktop footer and return focus to Help on close.
 - Give the five phone tabs a labeled **Profile** entry. Keep it on Bills,
@@ -64,6 +65,14 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   layout and refresh controls together. Reflow the actions when text grows.
   Show setup first for a new household. Keep the balance action above the
   chart when eligible. Label accounts that still need today’s balance.
+- Use one confirmation when the reader corrects a just-recorded purchase.
+  Keep the direct link and the appropriate balance action. Give **Undo edit**
+  a visible button outline and retire it after use. Leave space for
+  Activity filters and results at enlarged text sizes.
+- On a narrow net worth card, wrap **Update balance** beside the chart
+  options and currency choice. Keep it available before the plot.
+- Keep an exit available while a read stalls. **Stop checking** preserves
+  the draft. Stopping a file check must prevent a late download or share.
 - Ask before removing a saved budget limit or resetting a transaction draft.
   Make **Keep editing** and Escape work as soon as the confirmation opens.
   Animate the transaction confirmation surface independently of keyboard

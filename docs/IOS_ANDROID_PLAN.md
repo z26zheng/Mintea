@@ -243,6 +243,13 @@ key does not verify a hosted login.
 
 ### Shared-device recovery on December 24
 
+The current mobile code labels the compact shortcut **Profile & sign out**.
+Component tests covered Android Back during confirmation resend and
+reopening expired confirmation and recovery links after a switch. A tab
+that fails to render offers a retry and a route out to Profile or Help.
+Check these newer changes in a signed build. The simulator and emulator
+observations below cover the earlier Profile shortcut.
+
 Local Release builds on an iPhone simulator and an Android API 36
 emulator switched between two fictional households. On both platforms the
 first user opened Profile from Budget and the second from Activity.
@@ -643,7 +650,7 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261224040000` and
+1. **Staging.** Rehearse a populated upgrade through `20261224050000` and
    verify row access, authentication assurance, private storage and the
    deployed Edge revision. Verify email delivery and suppression in staging
    before enabling hosted delivery. [Release procedure](RELEASE.md)

@@ -202,7 +202,9 @@ integration can start a production build before GitHub Actions finishes.
    Apply the [contribution lookup](../supabase/migrations/20261224030000_check_savings_contribution.sql).
    Check contract `20261224030000`, then apply the
    [CSV purchase date check](../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql).
-   Verify `20261224040000` and a cleared deployment revision before
+   Check contract `20261224040000`, then apply the
+   [transaction audience check](../supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql).
+   Verify `20261224050000` and a cleared deployment revision before
    deploying workers. Use two clients to submit the same amount from
    the same goal revision with distinct requests. Confirm a single
    increase and one history entry. Only the successful request should
@@ -213,6 +215,10 @@ integration can start a production build before GitHub Actions finishes.
    put it in **Possible matches**. Submit the same separate purchase with
    and without a category from two clients. Confirm one insert. Repeat
    with the other client first. Both previews should then find an exact match.
+   For a transaction edit, save a memo, close the editor and use Undo in
+   Activity. Repeat while another session shares the account or changes
+   membership. The stale write must fail with `40001` and leave the newer
+   record intact. Verify that checking a lost response makes no write.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
    the cleanup migration and service-only access to the completion function.
@@ -223,8 +229,12 @@ integration can start a production build before GitHub Actions finishes.
    name. The CSV check verifies the matching migration, both import signatures,
    argument names and caller permissions. Both imports must run with the
    caller’s privileges. Only the authenticated role among the three API roles
-   may execute these six functions. A missing or failed check stops the job
-   before worker promotion.
+   may execute these six functions. The transaction gate also checks
+   `transaction_edit_audience_stamp`, `read_reviewed_transaction_edit_snapshot`
+   and `save_reviewed_transaction_edit`. Verify one signature per name,
+   the expected arguments and search path, invoker rights on the read,
+   definer rights on the other two functions and authenticated-only API
+   access. A missing or failed check stops the job before worker promotion.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
    integrations for email feedback and native dispatch require their own
@@ -235,7 +245,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261224040000@<full commit SHA>` for the exact build.
+   result must equal `20261224050000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -250,6 +260,14 @@ database from 19 to 209 migrations. After adding test records, the upgrade
 from 209 to 224 preserved seven accounts, 303 transactions, 2,708 balance
 observations and the sum of account balances. All 61 local API scenarios
 passed through PostgREST at contract `20261224040000`.
+
+A second populated run upgraded from 209 to 225 migrations with the same
+counts and balance sum. All 61 scenarios passed at `20261224050000` after
+the core client started fetching the reviewed audience for bank edits
+and category suggestions. Simulated credit, assisted bill and savings
+workflows also passed. The separate ledger fixture held Undo behind a
+concurrent change from private to Family. The old private description and
+memo stayed out of the shared account.
 [Current results](PRODUCT_REVIEW.md#everyday-checks-december-24)
 
 In the previous rehearsal, all 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST

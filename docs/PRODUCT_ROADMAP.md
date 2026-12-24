@@ -11,8 +11,9 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 ## Everyday tasks come first
 
 **Where do I sign out?** In the earlier public build, open **Settings →
-Session**. In the development build, open **Profile** from any main tab or
-from the sidebar. Check your email, then choose **Switch account** or **Sign out**. Wait for sign-in to appear
+Session**. In the development build, the compact shortcut reads **Profile
+& sign out**. Open Profile from a main tab or the sidebar, check the email,
+then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device.
 
 Before expanding a service, verify the following tasks on a phone and a
@@ -38,12 +39,16 @@ after changes to sign-in, navigation or saved drafts.
 | Keep a private file on the right device | Web downloads recheck the original sign-in before the browser takes the file. | Pause a prepared download, switch in another tab and release the request. Verify that no file downloads. Repeat after closing Export and after refreshing the original login. |
 | Find pages in a short window | Use **More links** above Profile to reveal more destinations. Enter or Space moves keyboard focus into the new links. | Reach the last link and return to the top. Resize and verify that Profile remains visible. |
 | Recover a statement import | **Check for imported rows** checks the last selection after a missing reply. A matching bank authorization date can flag a possible duplicate even when the posting date is outside the file. | Hold the reply after saving. Recheck the same file. Verify the new purchase appears once and the bank purchase stays excluded. [CSV review](roadmap/P8-connectivity.md) |
+| Correct a due date | Use **Review moved date** to reach a bill that left Upcoming. **Review move** also works on settled or skipped dates. | Restore the original date. Verify the mark or bank posting and return to the previous Upcoming window. |
+| Plan around payday | Add multiple expected paychecks, or adjust a specific estimate in **Review estimates**. Changes belong to the current forecast. | Replace one deposit. Check that the chart, **Before payday** and the purchase preview all count it once. Remove the adjustment and verify the original date. |
 | Verify a bill mark | If a payment update stalls, use **Check payment status** for that bill and date. | Delay the response after saving. Check the mark, open **Review payment** and undo once. Change the due date in a second session while the first request is waiting. Verify that the old date is unavailable unless the calendar kept a marked occurrence. |
 | Leave a shared Family | Use the [separation review](roadmap/P6-family-accounts.md) to check eligibility and keep eligible personal plans. | Change sign-ins before a delayed departure reply. Verify that the new sign-in stays on its current page. |
 | Return from sign-in help | During verification, open Help and choose **Continue sign-in verification**. **Stop waiting** leaves a slow registration. | Keep a Family invitation in the original flow. Inspect the Help address for private data. Let a delayed registration return after another login. |
 | Open a reset email after a connection problem | If Mintea cannot confirm delivery, check the inbox and spam folder. Open any delivered link in the browser or app that requested it. | Drop the reply after accepting the email. Test the delivered link. Start a second reset and verify the first reply cannot invalidate the new one. |
 | Find everyday numbers | On phones, **Add transaction** and **Weekly review** are labeled. An eligible balance update is above the chart. On larger screens recent activity sits beside net worth when both fit. Help stays beside Appearance in the fixed desktop sidebar. | Resize across the tablet and desktop layouts. Check that Profile remains visible, that long bill names leave room for cents and currency, and that closing Help returns keyboard focus. |
 | Record the right entry | Search for “record income”, “record a refund” or “record a transfer”. Check the selected type before entering the amount. | Close each untouched form. Verify no discard prompt or ledger change. Change an amount and try again. |
+| Recover an edit | **Review latest changes** can keep independent edits. Review the result, then save separately. **Undo edit** remains available in Activity after closing a reversible edit. | Change the memo and description in separate tabs. Verify each saved value, then change who can see the account. An earlier Undo must not restore private text. |
+| Find a recorded purchase | The selected account explains the balance effect before Record. A receipt attachment returns to the exact saved entry even when Activity filters exclude it. | Record an expense from a filtered view. Open the receipt, return to Activity, correct the purchase and check that one confirmation and the right balance action remain. |
 | Keep a draft | **Keep editing** returns to a changed goal. If a transaction check fails, retry the read to recover the editor. | Try Cancel, Escape and Android Back. Change the saved transaction elsewhere. Check the draft stays available and Save waits for a new review. |
 | Check a contribution | A receipt can belong to another tab. Review it and choose **Done**, then **Check contribution status** for the pending entry. If the goal changed, review the updated balance and amount before saving. | Submit equal amounts in two tabs. Drop the first request and save the second. Verify the pending amount survives. Repeat with a lost reply and a receipt already reviewed elsewhere. |
 | Get help before setup | Help explains where to get a free U.S. credit report. Bills offers cancellation and negotiation guides without a saved bill. | Check the official link, provider directory and request templates while signed out. Reading a guide must never request a report or contact a biller. |
@@ -111,8 +116,8 @@ observed results from planned tests. The local rehearsal upgraded a populated
 PostgreSQL 17 database from 19 migrations to 179, including stops on both sides of
 the compatibility cutover and a failed worker rollout with a simulated deployment.
 The [December 24 rehearsal](PRODUCT_REVIEW.md#everyday-checks-december-24)
-covered a populated upgrade from 209 to 224 migrations through contract
-`20261224040000`. The original data counts and balance sum matched, and
+covered a populated upgrade from 209 to 225 migrations through contract
+`20261224050000`. The original data counts and balance sum matched, and
 all 61 local API scenarios passed. Earlier iOS simulator and Android emulator runs each
 switched between two fictional households. Hosted rollout, independent review,
 physical device checks and signed store builds remain open.
@@ -179,7 +184,7 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
-| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261224040000`, [contribution receipts](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
+| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261224050000`, [reviewed transaction edits](roadmap/P1-smart-transactions.md), [contribution receipts](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
 | Service records and deletion | Check that unresolved credit cleanup or a pending test transfer blocks deletion before bank and receipt cleanup. Retry after resolution. Change a household member or replace an account without changing the count. Require another review before unlinking a bank. Verify that another reader’s manual subscription survives with matching paused. [Credit center](CREDIT_CENTER.md) · [Assisted bills](ASSISTED_BILLS.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Matched bank transfers | With [transfer removal review](../supabase/migrations/20261221057000_review_removed_bank_transfers.sql), remove one side of a matched $12 transfer. Confirm that only the owner can approve, withdraw and retry. An unchanged repost should restore the match and zero both totals. A $13 repost should remain separate for review. |
 | Split payments | Divide a posted $140 payment into $85 and $55. Check that Weekly review, the calendar and Before payday still count it as paid. Reject and restore the match, then remove the split. |
