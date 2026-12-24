@@ -1723,6 +1723,10 @@ export type Database = {
         Args: { p_household_id: string; p_id: string; p_revision: string; p_limit: number; p_before_date?: string; p_before_id?: string };
         Returns: TransactionRow[];
       };
+      read_saved_activity_transaction_page_v2: {
+        Args: Database['public']['Functions']['read_saved_activity_transaction_page']['Args'] & { p_before_created_at?: string };
+        Returns: TransactionRow[];
+      };
       apply_reversible_ledger_bulk_action: Database['public']['Functions']['apply_ledger_bulk_action'];
       apply_reviewed_ledger_categories: {
         Args: { p_rows: Json; p_expected_hidden: boolean; p_choice: Json; p_request_id: string };
@@ -2526,6 +2530,10 @@ export type Database = {
       };
       read_ledger_transaction_page_v2: {
         Args: Database['public']['Functions']['read_ledger_transaction_page']['Args'] & { p_currency: string | null };
+        Returns: TransactionRow[];
+      };
+      read_ledger_transaction_page_v3: {
+        Args: Database['public']['Functions']['read_ledger_transaction_page_v2']['Args'] & { p_before_created_at?: string };
         Returns: TransactionRow[];
       };
       transaction_category_suggestion: {
