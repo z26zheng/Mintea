@@ -125,13 +125,15 @@ export async function syncPlaidItem(
 }
 
 export type PlaidDisconnectMode = 'keep' | 'remove';
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
-export async function fetchPlaidDisconnectProgress(client: MinteaClient) {
+export async function fetchPlaidDisconnectProgress(client: MinteaClient, signal?: RequestSignal) {
   return (await readExportPages(async (cursor, limit) => {
     let query = client.rpc('get_plaid_disconnect_progress', {}).order('item_id').limit(limit);
     if (cursor) query = query.gt('item_id', cursor);
+    if (signal) query = query.abortSignal(signal);
     return unwrap(await query).map((item) => ({ ...item, id: item.item_id }));
-  })).map(({ item_id, mode }) => ({ item_id, mode }));
+  }, undefined, { signal })).map(({ item_id, mode }) => ({ item_id, mode }));
 }
 
 export type PlaidDisconnectResult = {
@@ -147,7 +149,8 @@ export const disconnectPlaidItem = (
   itemId: string,
   mode: PlaidDisconnectMode = 'keep',
   options: { expectedLastAccountId?: string } = {},
-) => invoke<PlaidDisconnectResult>(client, 'plaid-remove', { itemId, mode, ...options });
+  signal?: NonNullable<Parameters<MinteaClient['functions']['invoke']>[1]>['signal'],
+) => invoke<PlaidDisconnectResult>(client, 'plaid-remove', { itemId, mode, ...options }, undefined, signal);
 
 export async function removePlaidAccount(
   client: MinteaClient,
@@ -167,31 +170,33 @@ export async function removePlaidAccount(
 export const removePlaidItem = (client: MinteaClient, itemId: string) =>
   disconnectPlaidItem(client, itemId, 'remove');
 
-type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
-
 export async function fetchPlaidActivityReviews(client: MinteaClient, signal?: RequestSignal) {
   const reviews = await readExportPages(async (cursor, limit) => {
     let query = client.rpc('read_plaid_activity_review_page', { p_after_id: cursor ?? null, p_limit: limit });
     if (signal) query = query.abortSignal(signal);
     return unwrap(await query);
-  }, undefined, { pageSize: 100 });
+  }, undefined, { pageSize: 100, signal });
   return reviews.sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
 }
 
 export async function approvePlaidActivityReview(
   client: MinteaClient, review: Pick<PlaidActivityReview, 'id' | 'revision'>, approve: boolean,
+  signal?: RequestSignal,
 ) {
-  const { error } = await client.rpc('set_plaid_activity_review_approval', {
+  const request = client.rpc('set_plaid_activity_review_approval', {
     p_review_id: review.id, p_expected_revision: review.revision, p_approve: approve,
   });
+  const { error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw new Error(error.message);
 }
 
 export async function restorePlaidActivityAllocations(
   client: MinteaClient, review: Pick<PlaidActivityReview, 'id' | 'revision'>,
+  signal?: RequestSignal,
 ) {
-  const { error } = await client.rpc('restore_plaid_activity_allocations', {
+  const request = client.rpc('restore_plaid_activity_allocations', {
     p_review_id: review.id, p_expected_revision: review.revision,
   });
+  const { error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw new Error(error.message);
 }

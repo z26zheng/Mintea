@@ -34,11 +34,17 @@ type GuideProps = { kind: GuideKind; initial: GuideTopic | undefined };
 
 function ConfiguredGuide(props: GuideProps) {
   const { session, isRecoveringPassword, mfaStatus, isLoading, retainingSession } = useAuth();
+  const signInAction = isLoading || retainingSession ? undefined
+    : !session ? 'reset' : mfaStatus !== 'ready' ? 'verify'
+    : isRecoveringPassword ? 'finish-reset' : undefined;
   return <GuideBody {...props} key={session?.user.id}
+    signInAction={signInAction}
     canOpenAccount={Boolean(session && !isLoading && !retainingSession && !isRecoveringPassword && mfaStatus === 'ready')} />;
 }
 
-function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAccount: boolean }) {
+function GuideBody({ kind, initial, canOpenAccount, signInAction }: GuideProps & {
+  canOpenAccount: boolean; signInAction?: 'reset' | 'verify' | 'finish-reset' | undefined;
+}) {
   const dismiss = useDismiss('/');
   const remember = useRememberRouteModal();
   const { colors } = useTheme();
@@ -135,8 +141,14 @@ function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAcco
                 <BillPrivateRequest kind={entry.billGuide} fullWidth />
               </View>
             ) : null}
-            {entry.id === 'sign-in' && isSupabaseConfigured && !canOpenAccount ? (
+            {entry.id === 'sign-in' && signInAction === 'reset' ? (
               <PublicResourceLink href="/(auth)/forgot-password" label="Reset your password" />
+            ) : null}
+            {(entry.id === 'sign-in' || entry.id === 'authenticator') && signInAction === 'verify' ? (
+              <PublicResourceLink href="/(auth)/verify-mfa" label="Continue sign-in verification" />
+            ) : null}
+            {entry.id === 'sign-in' && signInAction === 'finish-reset' ? (
+              <PublicResourceLink href="/(auth)/reset-password" label="Continue password reset" />
             ) : null}
             {action ? (
               <Link href={action.href} asChild>

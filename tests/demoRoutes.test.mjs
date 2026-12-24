@@ -1063,6 +1063,46 @@ test('a public bill guide exposes provider instructions and a template without a
   }
 });
 
+test('public sign-in Help offers only the action available for the current auth state', () => {
+  const session = { user: { id: 'fictional-reader' } };
+  let auth;
+  let topic = 'sign-in';
+  const { Guide } = loadRoute('components/Guide.tsx', {
+    'expo-router': { useFocusEffect: empty, useLocalSearchParams: () => ({ topic }), Link: pass },
+    'react-native': {
+      Platform: { OS: 'web' }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty, Text: pass,
+      Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 2 }),
+    }, 'react-native-safe-area-context': { SafeAreaView: pass },
+    '../lib/auth': { useAuth: () => auth },
+    '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
+    '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/theme': theme,
+    '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty },
+    ...billGuideComponents, './PublicResources': {
+      ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty,
+      PublicResourceLink: ({ href, label }) => createElement('a', { href: typeof href === 'string' ? href : href.pathname }, label),
+    },
+  });
+  const render = () => renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+  auth = { session: null, isLoading: true, mfaStatus: 'checking' };
+  assert.doesNotMatch(render(), /href="\/\(auth\)\/forgot-password"/);
+  auth = { session: null, isLoading: false };
+  assert.match(render(), /href="\/\(auth\)\/forgot-password">Reset your password/);
+  for (const mfaStatus of ['checking', 'required', 'unavailable']) {
+    auth = { session, isLoading: false, mfaStatus };
+    const markup = render();
+    assert.match(markup, /href="\/\(auth\)\/verify-mfa">Continue sign-in verification/);
+    assert.doesNotMatch(markup, /href="\/\(auth\)\/forgot-password"/);
+  }
+  auth = { session, isLoading: false, mfaStatus: 'checking', retainingSession: true };
+  assert.doesNotMatch(render(), /Continue sign-in verification|Reset your password/);
+  auth = { session, isLoading: false, mfaStatus: 'required' };
+  topic = 'authenticator';
+  assert.match(render(), /Continue sign-in verification/);
+  topic = 'sign-in';
+  auth = { session, isLoading: false, mfaStatus: 'ready', isRecoveringPassword: true };
+  assert.match(render(), /href="\/\(auth\)\/reset-password">Continue password reset/);
+});
+
 test('the fictional preview remains available without an account check and private destinations stay gated', () => {
   const screen = createElement(empty);
   for (const platform of ['web', 'ios', 'android']) {

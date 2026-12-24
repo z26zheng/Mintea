@@ -6,13 +6,14 @@ import { PlaidActivityReviews } from './PlaidActivityReviews';
 import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   assessConnection, formatFullDate, formatPlaidPhoneNumber, normalizePlaidPhoneNumber,
-  plaidItemsQuery, profileQuery, queryKeys, disconnectPlaidItem, fetchPlaidDisconnectProgress, type PlaidDisconnectMode,
+  plaidItemsQuery, profileQuery, queryKeys, disconnectPlaidItem, fetchPlaidDisconnectProgress, fetchPlaidItems, type PlaidDisconnectMode,
   tryToIsoDateInTimeZone, updatePlaidItemPhone, type BankConnection,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
 import { bankConnectionLabels } from '../../lib/bankConnectionLabels';
 import { bankConnectionIntent } from '../../lib/bankConnectionNavigation';
+import { withQueryDeadline, withRequestDeadline } from '../../lib/requestDeadline';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { PlaidConnectOptions, PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { LinkAccountButton } from '../PlaidLink';
@@ -24,8 +25,10 @@ import { sameSettingsConnection, type BankPhoneDraft, type SettingsDrafts } from
 import { settingsBankDisconnectKey } from './settingsMutations';
 
 const offlineDisconnect = new Error('Connect to the internet before disconnecting your bank.');
+const unconfirmedDisconnect = 'Could not confirm this disconnection. Check its current status before trying again.';
 
-function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef, refreshing }: {
+function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef,
+  refreshing, verifiedStatus, refreshStatus }: {
   expanded: boolean;
   onToggle: () => void;
   busy: boolean;
@@ -38,10 +41,23 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   onPhoneDraft: (draft?: BankPhoneDraft, expected?: BankPhoneDraft) => void;
   targetRef?: Ref<View>;
   refreshing: boolean;
+  verifiedStatus: boolean;
+  refreshStatus: () => Promise<void>;
 }) {
-  const { client, session } = useAuth();
+  const { client, session, sessionScope } = useAuth();
   const queries = useQueryClient();
   const [action, setAction] = useState<'phone' | 'disconnect' | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const checkInFlight = useRef(false);
+  const reviewedScope = useRef<{ session: object; itemId: string } | null>(null);
+  const running = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    reviewedScope.current = { session: sessionScope, itemId: item.id };
+    return () => { reviewedScope.current = null; };
+  }, [sessionScope, item.id, item.household_id, item.owner_user_id]);
+  const uncertaintyKey = ['unconfirmed-bank-disconnect', item.owner_user_id, item.household_id, item.id] as const;
+  const { data: needsCheck } = useQuery({ queryKey: uncertaintyKey, queryFn: () => false, enabled: false, gcTime: Infinity });
   const health = assessConnection(item, new Date());
   const owner = session?.user.id === item.owner_user_id;
   const snapshot = {
@@ -78,28 +94,65 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
     mutationKey: settingsBankDisconnectKey,
     networkMode: 'always',
     retry: false,
-    mutationFn: async (type: PlaidDisconnectMode) => {
+    mutationFn: async ({ mode, scope }: { mode: PlaidDisconnectMode; scope: object; draft?: BankPhoneDraft }) => {
       if (!owner) throw new Error('Only the connection owner can make this change.');
       if (!onlineManager.isOnline()) throw offlineDisconnect;
-      return disconnectPlaidItem(client, item.id, type);
+      if (reviewedScope.current !== scope) throw new Error('The reviewed bank connection changed.');
+      // Allow the provider's 25-second operation to settle while keeping local exit bounded.
+      const result = await withRequestDeadline((signal) => disconnectPlaidItem(client, item.id, mode, {}, signal), unconfirmedDisconnect, 35_000);
+      if (result?.removed !== true || result.mode !== mode) throw new Error(unconfirmedDisconnect);
+      return result;
     },
-    onSuccess: (result) => {
-      if (result) {
+    onSuccess: (result, { scope, draft: submittedDraft }) => {
+      if (reviewedScope.current === scope) {
         const bank = item.institution_name || 'Bank';
         const count = result.accountsKept + result.accountsRemoved;
         onDisconnected(`${bank} disconnected. ${count} ${count === 1 ? 'account' : 'accounts'} ${result.mode === 'keep' ? 'kept for manual updates' : 'archived'}.`);
+        setAction(null);
+        if (submittedDraft) onPhoneDraft(undefined, submittedDraft);
       }
-      setAction(null);
-      onPhoneDraft();
       // The disconnect is complete. Refresh the workspace without holding the session open.
       void queries.invalidateQueries();
     },
     onError: (error) => {
-      if (error !== offlineDisconnect) void queries.invalidateQueries({ queryKey: ['plaid-disconnect-progress'] });
+      if (error === offlineDisconnect) return;
+      queries.setQueryData(uncertaintyKey, true);
+      void queries.invalidateQueries({ queryKey: ['plaid-disconnect-progress'] });
     },
+    onSettled: (_, _error, { scope }) => { if (running.current === scope) running.current = null; },
   });
   const close = () => { mutation.reset(); phoneEdit.reset(); setAction(null); };
-  const disconnectBusy = mutation.isPending || refreshing;
+  const disconnectBusy = mutation.isPending || refreshing || !verifiedStatus || checking || needsCheck === true;
+  function disconnect(mode: PlaidDisconnectMode) {
+    const scope = reviewedScope.current;
+    if (!scope || scope.session !== sessionScope || scope.itemId !== item.id || !owner || busy || running.current || disconnectBusy ||
+        queries.getQueryData(uncertaintyKey) || (pendingMode && pendingMode !== mode)) return;
+    running.current = scope;
+    mutation.mutate({ mode, scope, ...(draft ? { draft } : {}) });
+  }
+  async function checkDisconnection() {
+    const scope = reviewedScope.current;
+    if (!scope || !owner || running.current || checkInFlight.current) return;
+    if (!onlineManager.isOnline()) {
+      setCheckError('Reconnect to check the disconnection.');
+      return;
+    }
+    checkInFlight.current = true;
+    setChecking(true);
+    setCheckError(null);
+    try {
+      await refreshStatus();
+      if (reviewedScope.current !== scope) return;
+      queries.setQueryData(uncertaintyKey, false);
+      mutation.reset();
+      setAction(null);
+    } catch {
+      if (reviewedScope.current === scope) setCheckError('Could not check this disconnection. Try again.');
+    } finally {
+      checkInFlight.current = false;
+      if (reviewedScope.current === scope) setChecking(false);
+    }
+  }
   const date = item.last_balance_refreshed_at && new Date(item.last_balance_refreshed_at);
   const refreshedOn = date && timeZone ? tryToIsoDateInTimeZone(date, timeZone) : null;
 
@@ -119,6 +172,10 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
         </Text>
       </View>
       {!owner ? <Text className="text-sm text-ink-500 dark:text-ink-400">Managed by the family member who connected this bank.</Text>
+        : needsCheck ? <View className="gap-2">
+          <ErrorNotice message={checkError ?? unconfirmedDisconnect} />
+          <Button label="Check disconnection" variant="secondary" loading={checking} onPress={() => void checkDisconnection()} />
+        </View>
         : pendingMode ? (
           <View className="gap-2">
             <Text className="text-sm text-ink-600 dark:text-ink-400">
@@ -128,7 +185,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
               <Button label="Discard phone draft" variant="ghost" disabled={busy}
                 onPress={() => { onPhoneDraft(); close(); }} />
             ) : null}
-            <Button label="Finish disconnection" loading={mutation.isPending} disabled={disconnectBusy} onPress={() => mutation.mutate(pendingMode)} />
+            <Button label="Finish disconnection" loading={mutation.isPending} disabled={disconnectBusy} onPress={() => disconnect(pendingMode)} />
           </View>
         ) : action === 'phone' ? (
           <View className="gap-3">
@@ -161,7 +218,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
           </View>
         ) : action === 'disconnect' ? (
           <DisconnectBank connectionLabel={label} headingLevel={4} busy={disconnectBusy} submitting={mutation.isPending} onCancel={close}
-            onConfirm={(mode) => mutation.mutate(mode)} />
+            onConfirm={disconnect} />
         ) : (
           <View className="gap-2">
             <View className="flex-row items-center justify-between gap-3">
@@ -181,7 +238,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
             </View>
           </View>
         )}
-      {mutation.isError ? <ErrorNotice message={mutation.error.message} /> : null}
+      {mutation.isError && !needsCheck ? <ErrorNotice message={mutation.error.message} /> : null}
     </SettingsDisclosure>
   );
 }
@@ -193,14 +250,25 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const { client, session } = useAuth();
   const focused = useIsFocused();
   const connectionsHeading = useRef<Text>(null);
-  const items = useQuery(plaidItemsQuery(client));
+  const items = useQuery({ ...plaidItemsQuery(client), refetchOnMount: 'always',
+    queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchPlaidItems(client, current), 'Could not load bank connections.'),
+    networkMode: 'always', retry: false,
+  });
   const progress = useQuery({
     queryKey: ['plaid-disconnect-progress', session?.user.id],
-    queryFn: () => fetchPlaidDisconnectProgress(client),
+    queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchPlaidDisconnectProgress(client, current), 'Could not check bank disconnections.'),
     enabled: Boolean(session),
     refetchOnMount: 'always',
+    networkMode: 'always', retry: false,
   });
-  const pendingModes = new Map(progress.data?.map(({ item_id, mode }) => [item_id, mode]));
+  async function refreshStatus() {
+    const [latestItems, latestProgress] = await Promise.all([items.refetch(), progress.refetch()]);
+    if (!latestItems.isSuccess || !latestProgress.isSuccess || latestItems.isPaused || latestProgress.isPaused) {
+      throw new Error('Could not check bank disconnections.');
+    }
+  }
+  const verifiedStatus = progress.isSuccess && progress.isFetchedAfterMount && !progress.isPaused && !progress.isPlaceholderData;
+  const pendingModes = new Map((verifiedStatus ? progress.data : undefined)?.map(({ item_id, mode }) => [item_id, mode]));
   const [confirmation, setConfirmation] = useState('');
   const [expandedBank, setExpandedBank] = useState<string | null>(null);
   const [arrivalBank, setArrivalBank] = useState<string | null>(null);
@@ -237,7 +305,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     setExpandedBank(incomingBank ?? null);
   }, [focused, incoming, incomingBank, settled, topic, unavailable]);
 
-  const canSync = !!visibleItems?.some((item) => item.owner_user_id === userId && !pendingModes.has(item.id));
+  const canSync = verifiedStatus && !!visibleItems?.some((item) => item.owner_user_id === userId && !pendingModes.has(item.id));
   const refresh = useAccountRefresh(canSync);
   return (
     <View className="gap-3">
@@ -264,6 +332,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         {canSync ? <Button label={refresh.refreshing ? 'Refreshing banks…' : 'Refresh banks'} variant="ghost"
           onPress={refresh.refresh} disabled={busy || refresh.refreshing} /> : null}
       </View>
+      {progress.isError ? <ErrorNotice message="Could not check pending bank disconnections." onRetry={() => void progress.refetch()} /> : null}
       {unavailableDraftIds.length ? (
         <Card className="gap-2 p-4">
           <ErrorNotice message={unavailableDraftIds.length === 1 ? 'A phone draft belongs to a connection you can’t edit here.'
@@ -283,6 +352,8 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                 <Bank item={item} label={connectionLabels.get(item.id) ?? 'Bank connection'}
                   pendingMode={pendingModes.get(item.id)} expanded={displayedBank === item.id && topic !== 'connect'} busy={busy}
                   refreshing={items.isFetching || progress.isFetching}
+                  verifiedStatus={verifiedStatus}
+                  refreshStatus={refreshStatus}
                   targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
                   phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft, expected) => onPhoneDraft(item.id, draft, expected)}
                   onToggle={() => {

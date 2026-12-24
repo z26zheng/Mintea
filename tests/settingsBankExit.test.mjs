@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { bankReviewStatus } from '../apps/mintea/components/settings/bankReviewState.ts';
 import { sameSettingsConnection } from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
+import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 
 function bankAction(file, component) {
   const source = readFileSync(new URL(`../apps/mintea/components/settings/${file}.tsx`, import.meta.url), 'utf8');
@@ -14,15 +15,30 @@ function bankAction(file, component) {
   });
   const queryClient = new QueryClient({ defaultOptions: { mutations: { networkMode: 'online', retry: false } } });
   const requests = [];
+  const signals = [];
+  const slots = [];
+  let cursor = 0;
   let operation;
   let reply;
-  let action = null;
+  let sessionScope = {};
+  const client = {};
   const node = (type, props) => ({ type, props });
   const modules = {
     react: {
       useEffect: () => {},
-      useRef: () => ({ current: null }),
-      useState: () => [action, (next) => { action = next; }],
+      useLayoutEffect(effect, deps) {
+        const index = cursor++;
+        const prior = slots[index];
+        if (prior && deps.every((dependency, i) => Object.is(dependency, prior.deps[i]))) return;
+        prior?.dispose?.();
+        slots[index] = { deps, dispose: effect() };
+      },
+      useRef: (current) => slots[cursor++] ??= { current },
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = initial;
+        return [slots[index], (next) => { slots[index] = next; }];
+      },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
@@ -31,27 +47,30 @@ function bankAction(file, component) {
     '@tanstack/react-query': {
       onlineManager,
       useQueryClient: () => queryClient,
-      useMutation: (options) => ({
-        mutate: (variables) => {
-          const observer = new MutationObserver(queryClient, options);
-          operation = observer.mutate(variables).catch((error) => error);
-        },
-      }),
+      useQuery: ({ queryKey }) => ({ data: queryClient.getQueryData(queryKey) }),
+      useMutation: (options) => {
+        const observer = slots[cursor++] ??= new MutationObserver(queryClient, options);
+        observer.setOptions(options);
+        return { ...observer.getCurrentResult(), mutate: (variables) => { operation = observer.mutate(variables).catch((error) => error); } };
+      },
     },
     '@mintea/core': {
       queryKeys: { plaidItems: ['plaid-items'] },
       assessConnection: () => ({ label: 'Connected' }),
       normalizePlaidPhoneNumber: (phone) => phone,
-      disconnectPlaidItem: (_client, id, mode) => { requests.push([id, mode]); return reply?.(); },
-      approvePlaidActivityReview: (_client, { id }, approved) => { requests.push([id, approved]); return reply?.(); },
+      disconnectPlaidItem: (_client, id, mode, _options, signal) => {
+        requests.push([id, mode]); signals.push(signal); return reply?.(signal);
+      },
+      approvePlaidActivityReview: (_client, { id }, approved, signal) => { requests.push([id, approved]); signals.push(signal); return reply?.(signal); },
       syncPlaidItem: (_client, id, options) => { requests.push([id, options]); return reply?.(); },
       syncIssueNotice: () => null,
       updatePlaidItemPhone: (_client, { id }, phone) => { requests.push([id, phone]); return reply?.(); },
     },
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '../../lib/auth': { useAuth: () => ({ client, sessionScope, session: { user: { id: 'reader' } } }) },
+    '../../lib/requestDeadline': deadlines,
     '../../lib/routeModal': { useRouteModal: () => {} },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../ui': { Button: 'Button' },
+    '../ui': { Button: 'Button', ErrorNotice: 'ErrorNotice' },
     './bankReviewState': { bankReviewStatus },
     './DisconnectBank': { DisconnectBank: 'DisconnectBank' },
     './settingsDrafts': { sameSettingsConnection },
@@ -66,8 +85,9 @@ function bankAction(file, component) {
       if (found) return found;
     }
   }
-  return { queryClient, requests, operation: () => operation, setReply: (next) => { reply = next; },
-    find: (props, ...args) => find(loaded[component](props), ...args) };
+  return { queryClient, requests, signals, operation: () => operation, setReply: (next) => { reply = next; },
+    changeSession() { sessionScope = {}; },
+    find: (props, ...args) => { cursor = 0; return find(loaded[component](props), ...args); } };
 }
 
 test('a pending bank phone save allows local exit and can only clear its submitted draft', async () => {
@@ -97,6 +117,7 @@ test('a pending bank phone save allows local exit and can only clear its submitt
 
 const item = { id: 'bank-item', owner_user_id: 'reader' };
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };
+const disconnected = { removed: true, mode: 'keep', accountsKept: 1, accountsRemoved: 0 };
 
 test('refreshing a reviewed bank leaves local exit available while preventing a competing review action', async () => {
   const bank = bankAction('PlaidActivityReviews', 'ReviewCard');
@@ -127,7 +148,7 @@ test('refreshing a review without a bank connection leaves its approval in place
 for (const [title, start] of [
   ['disconnecting a bank', () => {
     const bank = bankAction('BankSettings', 'Bank');
-    const props = { item, onPhoneDraft: () => {} };
+    const props = { item, verifiedStatus: true, onPhoneDraft: () => {}, onDisconnected: () => {} };
     bank.find(props, 'Button', 'Disconnect').onPress();
     return { ...bank, confirm: () => bank.find(props, 'DisconnectBank').onConfirm('keep'), expected: [[item.id, 'keep']] };
   }],
@@ -159,7 +180,7 @@ for (const [title, start] of [
       const readback = Promise.withResolvers();
       let invalidated = false;
       queryClient.invalidateQueries = () => { invalidated = true; return readback.promise; };
-      reply.resolve();
+      reply.resolve(disconnected);
       const settled = await Promise.race([operation().then(() => true), new Promise((resolve) => setImmediate(() => resolve(false)))]);
       readback.resolve();
       assert.equal(settled, true, 'bank cache readback must not hold the session open');
@@ -173,3 +194,88 @@ for (const [title, start] of [
     }
   });
 }
+
+test('a bank disconnect timeout releases local exit and requires a verified read before another send', async (t) => {
+  const bank = bankAction('BankSettings', 'Bank');
+  const notices = [];
+  const started = Promise.withResolvers();
+  const late = Promise.withResolvers();
+  const status = Promise.withResolvers();
+  const props = { item, verifiedStatus: true, onPhoneDraft: () => {}, onDisconnected: (message) => notices.push(message),
+    refreshStatus: () => status.promise };
+  bank.setReply(() => { started.resolve(); return late.promise; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  bank.find(props, 'Button', 'Disconnect').onPress();
+  const confirmation = bank.find(props, 'DisconnectBank');
+  confirmation.onConfirm('keep');
+  await started.promise;
+  assert.equal(bank.queryClient.isMutating(mutations.sessionExitBlockingMutations), 1);
+  t.mock.timers.tick(35_000);
+  assert.match((await bank.operation()).message, /could not confirm/i);
+  assert.equal(bank.signals[0].aborted, true);
+  assert.equal(bank.queryClient.isMutating(mutations.sessionExitBlockingMutations), 0);
+  assert.equal(bank.find(props, 'DisconnectBank'), undefined);
+  late.resolve(disconnected);
+  await new Promise((resolve) => setImmediate(resolve));
+  confirmation.onConfirm('remove');
+  assert.deepEqual(notices, []);
+  assert.deepEqual(bank.requests, [[item.id, 'keep']]);
+
+  bank.find(props, 'Button', 'Check disconnection').onPress();
+  assert.equal(bank.find(props, 'Button', 'Check disconnection').loading, true);
+  status.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(bank.find(props, 'Button', 'Check disconnection'), undefined);
+  assert.deepEqual(bank.requests, [[item.id, 'keep']]);
+  assert.ok(bank.find({ ...props, pendingMode: 'keep' }, 'Button', 'Finish disconnection'));
+  bank.queryClient.clear();
+});
+
+test('a disconnect transport abort shows uncertainty and never announces success', async () => {
+  const bank = bankAction('BankSettings', 'Bank');
+  const props = { item, verifiedStatus: true, onPhoneDraft: () => {}, onDisconnected: () => assert.fail('Unconfirmed disconnection') };
+  bank.setReply(() => Promise.reject(new DOMException('Transport canceled', 'AbortError')));
+  bank.find(props, 'Button', 'Disconnect').onPress();
+  bank.find(props, 'DisconnectBank').onConfirm('keep');
+  assert.equal((await bank.operation()).name, 'AbortError');
+  assert.ok(bank.find(props, 'Button', 'Check disconnection'));
+  assert.equal(bank.queryClient.isMutating(mutations.sessionExitBlockingMutations), 0);
+  bank.queryClient.clear();
+});
+
+test('a confirmed disconnect that returns after the account changes cannot update the replacement UI', async () => {
+  const bank = bankAction('BankSettings', 'Bank');
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const props = { item, verifiedStatus: true, onPhoneDraft: () => assert.fail('Stale draft clear'),
+    onDisconnected: () => assert.fail('Stale success notice') };
+  bank.setReply(() => { started.resolve(); return reply.promise; });
+  bank.find(props, 'Button', 'Disconnect').onPress();
+  bank.find(props, 'DisconnectBank').onConfirm('keep');
+  await started.promise;
+  bank.changeSession();
+  bank.find(props, 'DisconnectBank');
+  reply.resolve(disconnected);
+  assert.deepEqual(await bank.operation(), disconnected);
+  assert.equal(bank.queryClient.isMutating(mutations.sessionExitBlockingMutations), 0);
+  bank.queryClient.clear();
+});
+
+test('a pending approval readback cannot keep sign-out blocked after the review write deadline', async (t) => {
+  const bank = bankAction('PlaidActivityReviews', 'ReviewCard');
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const props = { review, changed: () => assert.fail('Stale bank approval') };
+  bank.setReply(() => { started.resolve(); return reply.promise; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  bank.find(props, 'Button', 'Approve bank removal').onPress();
+  await started.promise;
+  assert.equal(bank.queryClient.isMutating(mutations.sessionExitBlockingMutations), 1);
+  t.mock.timers.tick(15_000);
+  assert.match((await bank.operation()).message, /could not confirm the bank review change/i);
+  assert.equal(bank.signals[0].aborted, true);
+  assert.equal(bank.queryClient.isMutating(mutations.sessionExitBlockingMutations), 0);
+  reply.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  bank.queryClient.clear();
+});

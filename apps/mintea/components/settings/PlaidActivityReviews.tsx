@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -7,6 +7,7 @@ import {
   reportingTimestampFormatter, syncIssueNotice, syncPlaidItem, type PlaidActivityReview,
 } from '@mintea/core';
 import { useAuth } from '../../lib/auth';
+import { withQueryDeadline, withRequestDeadline } from '../../lib/requestDeadline';
 import { useRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 import { Button, Card, ErrorNotice, Money } from '../ui';
@@ -41,11 +42,17 @@ function ReviewCard({ review, detected, request, changed, fallback, refreshing }
   fallback: () => unknown;
   refreshing: boolean;
 }) {
-  const { client } = useAuth();
+  const { client, sessionScope } = useAuth();
   const cache = useQueryClient();
   const openModal = useRouteModal();
   const transactionButton = useRef<View>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const liveReview = useRef<(Pick<PlaidActivityReview, 'id' | 'revision'> & { session: object }) | null>(null);
+  const submittedScope = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    liveReview.current = { session: sessionScope, id: review.id, revision: review.revision };
+    return () => { liveReview.current = null; };
+  }, [sessionScope, review.id, review.revision]);
   const { colors, isDark } = useTheme();
   const status = bankReviewStatus(review);
   const stateLabel = useRef<Text>(null);
@@ -68,6 +75,7 @@ function ReviewCard({ review, detected, request, changed, fallback, refreshing }
     networkMode: 'always',
     retry: false,
     mutationFn: async (action: BankReviewAction) => {
+      if (!submittedScope.current || liveReview.current !== submittedScope.current) throw new Error('The bank review changed.');
       setNotice(null);
       if (!onlineManager.isOnline()) throw offlineReview;
       if (action === 'sync') {
@@ -76,20 +84,30 @@ function ReviewCard({ review, detected, request, changed, fallback, refreshing }
         if (result.activityReviewsRequired) return 'The bank update changed or another correction needs review.';
         return syncIssueNotice(result)?.message ?? null;
       }
-      if (action === 'restore') await restorePlaidActivityAllocations(client, review);
-      else await approvePlaidActivityReview(client, review, action === 'approve');
+      await withRequestDeadline((signal) => action === 'restore' ? restorePlaidActivityAllocations(client, review, signal)
+        : approvePlaidActivityReview(client, review, action === 'approve', signal),
+      'Could not confirm the bank review change. Check the current review before trying again.');
       return null;
     },
     onSuccess: (message, action) => {
+      if (liveReview.current !== submittedScope.current) return;
       setNotice(message);
       if (!message) changed({ id: review.id, priorState: review.state }, action === 'sync');
     },
     onSettled: (_, error) => {
+      submittedScope.current = null;
       // Keep exit available during readback. The card waits for fresh review data.
       if (error !== offlineReview) void cache.invalidateQueries();
     },
   });
   const busy = mutation.isPending || refreshing;
+  function run(action: BankReviewAction) {
+    const scope = liveReview.current;
+    if (!scope || scope.session !== sessionScope || scope.id !== review.id || scope.revision !== review.revision ||
+        busy || submittedScope.current) return;
+    submittedScope.current = scope;
+    mutation.mutate(action);
+  }
 
   return (
     <Card className="gap-4 p-4 sm:p-5">
@@ -132,11 +150,11 @@ function ReviewCard({ review, detected, request, changed, fallback, refreshing }
       <View className="flex-row flex-wrap gap-2">
         {review.state === 'pending' ? (
           <Button label={isRemoval ? 'Approve bank removal' : 'Approve bank correction'}
-            loading={mutation.isPending} disabled={busy} onPress={() => mutation.mutate('approve')} />
+            loading={mutation.isPending} disabled={busy} onPress={() => run('approve')} />
         ) : review.state === 'approved' ? (
           <>
-            <Button label="Refresh this bank" disabled={busy} onPress={() => mutation.mutate('sync')} />
-            <Button label="Withdraw approval" variant="secondary" disabled={busy} onPress={() => mutation.mutate('revoke')} />
+            <Button label="Refresh this bank" disabled={busy} onPress={() => run('sync')} />
+            <Button label="Withdraw approval" variant="secondary" disabled={busy} onPress={() => run('revoke')} />
           </>
         ) : (
           <>
@@ -144,7 +162,7 @@ function ReviewCard({ review, detected, request, changed, fallback, refreshing }
               onPress={() => openModal({ pathname: '/transaction/[id]', params: { id: review.applied_transaction_id! } },
                 transactionButton.current, fallback)} /> : null}
             {review.can_restore ? <Button label="Restore saved allocations" loading={mutation.isPending} disabled={busy}
-              onPress={() => mutation.mutate('restore')} /> : null}
+              onPress={() => run('restore')} /> : null}
           </>
         )}
       </View>
@@ -158,10 +176,11 @@ export function PlaidActivityReviews({ fallback }: { fallback: () => unknown }) 
   const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
   const reviews = useQuery({
     queryKey: ['plaid-activity-reviews', session?.user.id, householdId],
-    queryFn: ({ signal }) => fetchPlaidActivityReviews(client, signal),
+    queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchPlaidActivityReviews(client, current), 'Could not load bank activity reviews.'),
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
     enabled: Boolean(householdId),
+    retry: false,
   });
   const [showHistory, setShowHistory] = useState(false);
   const [activeLimit, setActiveLimit] = useState(REVIEW_BATCH);

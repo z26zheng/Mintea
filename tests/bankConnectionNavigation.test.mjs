@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { bankConnectionLabels } from '../apps/mintea/lib/bankConnectionLabels.ts';
 import { bankConnectionsHref, createBankConnectionIntent } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import { settingsBankDisconnectKey } from '../apps/mintea/components/settings/settingsMutations.ts';
+import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 
 const reader = { userId: 'reader', householdId: 'current-home' };
 const source = readFileSync(new URL('../apps/mintea/components/settings/BankSettings.tsx', import.meta.url), 'utf8');
@@ -86,6 +87,7 @@ function bankPanel() {
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: data.userId } } }) },
     '../../lib/bankConnectionLabels': { bankConnectionLabels },
     '../../lib/bankConnectionNavigation': { bankConnectionIntent },
+    '../../lib/requestDeadline': deadlines,
     '../ui': { Button: 'Button', Card: 'Card', Divider: 'Divider', ErrorNotice: 'ErrorNotice', Skeleton: 'Skeleton' },
     '../AccountRefresh': { useAccountRefresh: () => ({ refreshing: false }), RefreshFeedback: 'RefreshFeedback' },
     './SettingsLinks': { SettingsDisclosure: 'SettingsDisclosure', SettingsHeading: 'SettingsHeading' },
