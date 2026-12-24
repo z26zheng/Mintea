@@ -1327,6 +1327,15 @@ function Transactions() {
     edited: editedEntry ?? undefined,
   } : {};
   const excludedByFilters = '. Your current Activity filters don’t show it.';
+  // Give the message its own line on phones. Reserve room for the close
+  // target beside the text only, leaving the full row for follow-up actions.
+  const compactConfirmation = !layout.showControlLabels;
+  const confirmationSurface = `mx-4 mb-2 gap-1 rounded-xl border border-mint-200 bg-mint-50 py-2 pl-3 dark:border-mint-900 dark:bg-mint-950/50 ${compactConfirmation
+    ? 'pr-3' : 'flex-row items-center pr-1'}`;
+  const confirmationMessage = `min-w-0 flex-row gap-2 ${compactConfirmation ? 'min-h-9 items-start pr-10' : 'basis-[220px] grow shrink items-center'}`;
+  const confirmationActions = `min-w-0 max-w-full flex-row flex-wrap items-center gap-1 ${compactConfirmation ? '' : 'shrink'}`;
+  const confirmationClose = `h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS} ${CONTROL_FEEDBACK} ${compactConfirmation
+    ? 'absolute right-0 top-0' : ''}`;
 
   function beginActivityEdit(id: string, accountId: string) {
     if (!activityScope) return;
@@ -1503,20 +1512,20 @@ function Transactions() {
         </View>
 
         {recordedEntry && recordedAccount ? (
-          <View className="mx-4 mb-2 flex-row items-center gap-2 rounded-xl border border-mint-200 bg-mint-50 py-1.5 pl-3 pr-1 dark:border-mint-900 dark:bg-mint-950/50">
-            <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2">
-              <View className="min-w-0 flex-1 basis-[160px] flex-row items-center gap-2">
-                <SavedMark small />
-                <View className="min-w-0 flex-1">
-                  <Text role="status" accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-950 dark:text-mint-100">
-                    {(recordedTransfer ? 'Transfer recorded' : 'Transaction recorded') + (recordedReceipt.outsideFilters ? excludedByFilters : '')}
-                  </Text>
-                  <Text className="text-xs leading-4 text-mint-950 dark:text-mint-100">
-                    {recordedActivityBalanceNote(recordedAccount, recordedTransfer)}
-                  </Text>
-                </View>
+          <View className={confirmationSurface}>
+            <View className={confirmationMessage}>
+              <SavedMark small />
+              <View className="min-w-0 flex-1">
+                <Text role="status" accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-950 dark:text-mint-100">
+                  {(recordedTransfer ? 'Transfer recorded' : 'Transaction recorded') + (recordedReceipt.outsideFilters ? excludedByFilters : '')}
+                </Text>
+                <Text className="text-xs leading-4 text-mint-950 dark:text-mint-100">
+                  {recordedActivityBalanceNote(recordedAccount, recordedTransfer)}
+                </Text>
               </View>
-              <BulkButton label={recordedTransfer ? 'View transfer' : 'View transaction'} disabled={false} onPress={(event) => {
+            </View>
+            <View className={confirmationActions}>
+              <BulkButton primary label={recordedTransfer ? 'View transfer' : 'View transaction'} disabled={false} onPress={(event) => {
                 const current = latestReceiptEntries.current.recorded;
                 if (!entryAccessIsCurrent() || current?.id !== recordedEntry.id || current.accountId !== recordedAccount.id) return;
                 const activityEdit = !recordedTransfer && (!recordedReceipt.row || isActivityEditTarget(recordedReceipt.row))
@@ -1535,7 +1544,7 @@ function Transactions() {
               ))}
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss confirmation"
-              className={`h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS} ${CONTROL_FEEDBACK}`}
+              className={confirmationClose}
               onPress={() => {
                 if (confirmationToken) queryClient.removeQueries({ queryKey: recordedActivityKey(confirmationToken), exact: true });
                 setConfirmationToken(null);
@@ -1553,16 +1562,16 @@ function Transactions() {
         ) : null}
 
         {editedEntry?.result ? (
-          <View className="mx-4 mb-2 flex-row items-center gap-2 rounded-xl border border-mint-200 bg-mint-50 py-1.5 pl-3 pr-1 dark:border-mint-900 dark:bg-mint-950/50">
-            <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2">
-              <View className="min-w-0 flex-1 basis-[160px] flex-row items-center gap-2">
-                <SavedMark small />
-                <Text role="status" accessibilityLiveRegion="polite"
-                  className="min-w-0 flex-1 text-sm font-medium text-mint-950 dark:text-mint-100">
-                  {EDIT_CONFIRMATIONS[editedEntry.result] + (editedReceipt.outsideFilters ? excludedByFilters : '')}
-                </Text>
-              </View>
-              <BulkButton label={editedEntry.result === 'moved' ? 'View moved transaction' : 'View updated transaction'} disabled={!online} onPress={(event) => {
+          <View className={confirmationSurface}>
+            <View className={confirmationMessage}>
+              <SavedMark small />
+              <Text role="status" accessibilityLiveRegion="polite"
+                className="min-w-0 flex-1 text-sm font-medium text-mint-950 dark:text-mint-100">
+                {EDIT_CONFIRMATIONS[editedEntry.result] + (editedReceipt.outsideFilters ? excludedByFilters : '')}
+              </Text>
+            </View>
+            <View className={confirmationActions}>
+              <BulkButton primary label={editedEntry.result === 'moved' ? 'View moved transaction' : 'View updated transaction'} disabled={!online} onPress={(event) => {
                 const current = latestReceiptEntries.current.edited;
                 if (!entryAccessIsCurrent() || queryClient.getQueryData(editedActivityKey(editedEntryToken)) !== scopedEdit ||
                     current?.id !== editedEntry.id || current.accountId !== editedEntry.accountId) return;
@@ -1572,7 +1581,7 @@ function Transactions() {
               }} />
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss update confirmation"
-              className={`h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS} ${CONTROL_FEEDBACK}`}
+              className={confirmationClose}
               onPress={() => {
                 if (editToken) queryClient.removeQueries({ queryKey: editedActivityKey(editToken), exact: true });
                 if (previousEditToken) queryClient.removeQueries({ queryKey: editedActivityKey(previousEditToken), exact: true });

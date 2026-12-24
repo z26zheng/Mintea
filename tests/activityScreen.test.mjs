@@ -1067,6 +1067,36 @@ test('Activity displays a saved entry outside the review search without resettin
   assert.equal(screen.action('View transaction'), undefined);
 });
 
+test('compact Activity gives the save message a full row and keeps both actions across resize', () => {
+  for (const fontScale of [1, 1.6]) {
+    const screen = activityScreen({ params: { accountId, review: '1' }, wide: false, width: 320, fontScale });
+    Object.assign(screen.accountCatalog.data[0], {
+      owner_user_id: 'reader', visibility: 'private', is_manual: true, type: 'depository', current_balance_cents: 5000,
+    });
+    screen.render();
+    screen.action('Add transaction').props.onPress({ currentTarget: {} });
+    screen.deliverRecording(screen.opened[0].params.activityReturn, 'saved-transaction');
+    const filters = screen.filters();
+    for (const width of [320, 768, 1190, 390]) {
+      screen.measure(width);
+      screen.render();
+      const target = screen.action('Dismiss confirmation');
+      const surface = screen.find(({ type, props }) => type === 'View' && props.children?.includes?.(target));
+      const [message, actions] = surface.props.children;
+      assert.equal(message.props.children[0].type, 'SavedMark');
+      assert.equal(actions.props.children[0], screen.action('View transaction'));
+      assert.equal(actions.props.children[0].props.primary, true);
+      assert.ok([...elements(actions)].includes(screen.action('Review balance for Checking')));
+      assert.equal(surface.props.className.includes('flex-row'), width / fontScale >= 660);
+      assert.equal(target.props.className.includes('absolute'), width / fontScale < 660);
+      assert.deepEqual(screen.filters(), filters);
+    }
+    screen.action('Dismiss confirmation').props.onPress();
+    screen.render();
+    assert.equal(screen.action('View transaction'), undefined);
+  }
+});
+
 test('the first purchase returns with Activity filters and its exact receipt after the new account rotates access', () => {
   const access = { status: 'ready', revision: 0 };
   const initialScope = {};

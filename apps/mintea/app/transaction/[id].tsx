@@ -1365,7 +1365,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       if (splitEditor.current === target && navigation.isFocused()) {
         scroll.current?.scrollTo({ y, animated: latestMotionAllowed.current });
         if (heading && splitHeading.current === heading) {
-          if (Platform.OS === 'web') heading.focus();
+          // WebKit's automatic focus scroll can cancel the editor reveal.
+          if (Platform.OS === 'web') (heading as unknown as HTMLElement).focus({ preventScroll: true });
           else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
         }
       }
@@ -1409,9 +1410,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           <SegmentedControl options={SECTIONS} value={section} onChange={(next) => {
             if (next === 'details') splitReveal.current = null;
             setSection(next);
-          }} disabled={splitOpen} className="min-w-44" />
-          <View className="flex-row flex-wrap gap-2">
+          }} disabled={splitOpen} className={splitParentId ? 'w-full sm:w-auto sm:min-w-44' : 'min-w-44 max-w-full'} />
+          <View className={splitParentId
+            ? 'w-full min-w-0 max-w-full flex-row flex-wrap gap-2 sm:w-auto'
+            : 'min-w-0 max-w-full flex-row flex-wrap gap-2'}>
             {splitParentId ? <Button ref={splitParentTrigger} label="Open split editor" variant="secondary" disabled={!canOpenSplitParent}
+              className="basis-[150px] grow px-3 sm:basis-auto sm:grow-0"
               onPress={(event) => {
                 if (!canOpenSplitParent || !readOnline() || pendingOperation.current || reloadingRef.current ||
                     !editorAccessIsCurrent({ reader: sessionScope, accessRevision: access?.revision ?? 0 }) ||
@@ -1421,7 +1425,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
               }} /> : null}
             {canManageReceipts ? <Button ref={receiptsTrigger} label="Receipts" variant="secondary"
               disabled={busy} onPress={() => { setAddReceiptOnOpen(false); setDialog('receipt'); }} /> : receiptParentId ? (
-                <Button ref={originalReceiptsTrigger} label="View receipts on original transaction" variant="secondary"
+                <Button ref={originalReceiptsTrigger} label="View receipts" accessibilityLabel="View receipts on original transaction"
+                  variant="secondary" className="basis-[150px] grow px-3 sm:basis-auto sm:grow-0"
                   disabled={busy || !receiptScopeReady || staleSnapshot}
                   onPress={(event) => {
                     if (pendingOperation.current || reloadingRef.current || !navigation.isFocused()) return;

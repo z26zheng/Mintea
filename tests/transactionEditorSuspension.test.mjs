@@ -1040,7 +1040,8 @@ test('an allocation owner can explicitly open the original receipt gallery witho
   get('Field', 'Description').onChangeText('Edited allocation');
   get = allocation.render();
   const opener = {};
-  const button = get('Button', 'View receipts on original transaction');
+  const button = get('Button', 'View receipts');
+  assert.equal(button.accessibilityLabel, 'View receipts on original transaction');
   assert.equal(button.disabled, false);
   button.ref.current = opener;
   button.onPress({ currentTarget: opener });
@@ -1136,6 +1137,29 @@ test('the original editor reveals and focuses the split, and a stale or private 
   assert.deepEqual(original.dismissed, [true]);
 });
 
+test('focusing a web split leaves its scroll animation in control of the viewport', () => {
+  const screen = transactionScreen({ platform: 'web', record: { id: 'purchase', has_splits: true }, focus: 'split' });
+  screen.setMotionAllowed(true);
+  screen.render();
+  const get = screen.render();
+  const editor = get('TransactionSplitEditor');
+  const events = [];
+  const content = {};
+  get('ScrollView').ref.current = { getInnerViewNode: () => content, scrollTo: (options) => events.push(options) };
+  const wrapper = get('View', (props) => props.children?.type === 'TransactionSplitEditor');
+  wrapper.ref.current = { measureLayout: (relative, callback) => {
+    assert.equal(relative, content);
+    callback(0, 460);
+  } };
+  // The loading placeholder has layout but no heading yet.
+  wrapper.onLayout();
+  assert.deepEqual(events, []);
+  editor.headingRef.current = { focus: (options) => events.push(options) };
+  editor.onHeadingLayout();
+  wrapper.onLayout();
+  assert.deepEqual(events, [{ y: 460, animated: true }, { preventScroll: true }]);
+});
+
 test('removal from an allocation still reviews the original and every split part', () => {
   const allocation = transactionScreen({ record: { id: 'allocation', parent_id: 'purchase' }, preview: { splitParts: 2 } });
   allocation.render();
@@ -1154,7 +1178,7 @@ test('receipt requests never open an allocation gallery or expose receipts to a 
   owner.render();
   owner.render();
   const get = owner.render();
-  assert.ok(get('Button', 'View receipts on original transaction'));
+  assert.ok(get('Button', 'View receipts'));
   assert.equal(get('TransactionReceipt'), undefined);
   assert.deepEqual(owner.opened, []);
 
@@ -1163,7 +1187,7 @@ test('receipt requests never open an allocation gallery or expose receipts to a 
     reader.render();
     reader.render();
     const view = reader.render();
-    assert.equal(view('Button', 'View receipts on original transaction'), undefined);
+    assert.equal(view('Button', 'View receipts'), undefined);
     assert.equal(view('Button', 'Receipts'), undefined);
     assert.equal(view('TransactionReceipt'), undefined);
     assert.deepEqual(reader.opened, []);
@@ -1173,7 +1197,7 @@ test('receipt requests never open an allocation gallery or expose receipts to a 
 test('an unavailable original shows receipt recovery and opens the same original after a successful retry', async () => {
   const allocation = transactionScreen({ record: { id: 'allocation', parent_id: 'purchase' } });
   allocation.render();
-  allocation.render()('Button', 'View receipts on original transaction').onPress({ currentTarget: {} });
+  allocation.render()('Button', 'View receipts').onPress({ currentTarget: {} });
   const [[{ params }]] = allocation.opened;
   const missing = transactionScreen({ record: { id: params.id }, focus: params.focus, unavailable: true });
   const view = missing.render();
@@ -1191,7 +1215,7 @@ test('ordinary transactions retain the receipt button and Record and add receipt
   const normal = transactionScreen();
   normal.render();
   const view = normal.render();
-  assert.equal(view('Button', 'View receipts on original transaction'), undefined);
+  assert.equal(view('Button', 'View receipts'), undefined);
   view('Button', 'Receipts').onPress();
   assert.equal(normal.render()('TransactionReceipt').transactionId, 'transaction');
 
