@@ -74,6 +74,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   const cleared = [];
   const captured = [];
   let stage = Promise.resolve();
+  let capture = async () => {};
   const modalOpeners = [];
   const account = (id) => ({ id, household_id: 'household', owner_user_id: 'reader', name: id, currency: 'USD',
     visibility: 'private', type: 'depository', is_manual: true, current_balance_cents: 2500 });
@@ -178,7 +179,10 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     },
     '@mintea/core': { ...manualAccounts, formatExactMoney, formatFullDate, BUDGET_CURRENCY: 'USD', profileQuery: () => ({ key: 'profile' }),
       accountsQuery: () => ({ key: 'accounts' }), categoryTreeQuery: () => ({ key: 'category-tree' }), tagsQuery: () => [], isValidIsoDate,
-      captureManualTransaction: async (_client, input) => { captured.push(input); } },
+      captureManualTransaction: async (_client, input, signal) => {
+        captured.push(input);
+        return capture(input, signal);
+      } },
     '../../lib/useReportingDate': { useReportingDate: () => reportingDay },
     '../../lib/auth': { useAuth: () => ({ client: {}, queryViewer: 'reader', sessionScope }) },
     '../../lib/accountAccessBoundary': { useTransferAccountSetup: () => ({ handoff, scene, monitor, revision: accessRevision }) },
@@ -189,6 +193,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
       remember(scope, requestId) { persisted.push([scope, requestId]); return stage; },
       async forget(scope, requestId) { cleared.push([scope, requestId]); },
     } },
+    '../../lib/requestDeadline': load('lib/requestDeadline.ts', {}, browser, '', timers),
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (accounts, viewerId, householdId) =>
       accountDisambiguation.distinguishAccounts(accounts ?? [], new Map(), { viewerId, householdId }) },
@@ -251,6 +256,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     recordingOutcome: () => cache.getQueryData(recordingOutcome.recordedActivityKey(activityReturn))?.entry,
     recordingCompletedAt: () => cache.getQueryData(recordingOutcome.recordedActivityKey(activityReturn))?.completedAt,
     waitForStage(promise) { stage = promise; },
+    captureWith(run) { capture = run; },
     dispatchCapture() { return mutationOptions.mutationFn(result.variables); },
     retireSetup() { handoff.clear(scene); },
     resetMutation() { Object.assign(result, { status: 'idle', error: undefined, variables: undefined, data: undefined }); },
@@ -2040,6 +2046,51 @@ test('a stalled recovery write releases the draft without sending when storage e
   storage.resolve();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(screen.captured, []);
+});
+
+test('a stalled capture and replay keep the original request and ignore late responses', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const stored = new Map();
+  const signals = [];
+  const delayed = [Promise.withResolvers(), Promise.withResolvers()];
+  screen.captureWith((input, signal) => {
+    signals.push(signal);
+    if (!stored.has(input.requestId)) stored.set(input.requestId, { transaction_id: 'saved-transaction' });
+    return delayed[signals.length - 1]?.promise ?? stored.get(input.requestId);
+  });
+  fillRecording(screen)('Header').onSave();
+  let sending = screen.dispatchCapture();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(screen.render()('Header').busy, true);
+  assert.equal(stored.size, 1);
+
+  for (const index of delayed.keys()) {
+    assert.equal(signals[index].aborted, false);
+    screen.expireTimers();
+    await assert.rejects(sending, (error) => {
+      assert.match(error.message, /Couldn’t confirm this recording/);
+      screen.failed(error);
+      return true;
+    });
+    assert.equal(signals[index].aborted, true);
+    const recoverable = screen.render();
+    assert.equal(recoverable('Header').busy, false);
+    assert.equal(recoverable('Button', 'Close').disabled, false);
+    assert.match(recoverable('ErrorNotice').message, /Retrying uses the original details/);
+    assert.deepEqual(screen.cleared, []);
+    recoverable('Button', 'Retry recording').onPress();
+    sending = screen.dispatchCapture();
+  }
+
+  const receipt = stored.get(screen.requests[0].input.requestId);
+  assert.deepEqual(await sending, receipt);
+  await screen.saved();
+  for (const pending of delayed) pending.resolve(receipt);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stored.size, 1);
+  assert.deepEqual(screen.captured, Array.from({ length: 3 }, () => screen.requests[0].input));
+  assert.deepEqual(screen.cleared, screen.persisted);
+  assert.equal(screen.render()('ModalHeader').title, 'Transaction recorded');
 });
 
 test('an earlier recording blocks both add actions until the user explicitly continues', () => {

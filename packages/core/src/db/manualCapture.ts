@@ -3,6 +3,7 @@ import type { IsoDate } from '../domain/dates';
 import type { AccountVisibility } from '../types/database';
 
 export type ManualCaptureKind = 'expense' | 'income' | 'transfer';
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
 export type ManualCaptureInput = {
   householdId: string;
@@ -22,8 +23,8 @@ export type ManualCaptureInput = {
 };
 
 /** Records the entry, optional second leg, tags, and retry receipt together. */
-export async function captureManualTransaction(client: MinteaClient, input: ManualCaptureInput) {
-  return unwrap(await client.rpc('capture_manual_transaction', {
+export async function captureManualTransaction(client: MinteaClient, input: ManualCaptureInput, signal?: RequestSignal) {
+  const request = client.rpc('capture_manual_transaction', {
     p_household_id: input.householdId,
     p_request_id: input.requestId,
     p_kind: input.kind,
@@ -38,10 +39,9 @@ export async function captureManualTransaction(client: MinteaClient, input: Manu
     p_tag_ids: input.tagIds,
     p_transfer_account_id: input.destinationAccountId,
     p_expected_transfer_visibility: input.destinationVisibility,
-  }).single());
+  });
+  return unwrap(await (signal ? request.abortSignal(signal) : request).single());
 }
-
-type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
 export async function checkManualRecording(
   client: MinteaClient, householdId: string, requestId: string, signal: RequestSignal,

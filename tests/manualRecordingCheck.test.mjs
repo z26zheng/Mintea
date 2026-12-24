@@ -5,6 +5,7 @@ import ts from 'typescript';
 
 import * as refresh from '../apps/mintea/lib/refreshRecordedActivity.ts';
 import { createManualRecordingStore } from '../apps/mintea/lib/manualRecordingStore.ts';
+import * as requestDeadline from '../apps/mintea/lib/requestDeadline.ts';
 
 const scope = 'reader:household:session';
 const other = 'other:household:other-session';
@@ -43,7 +44,7 @@ test('manual recording metadata is scoped, bounded, serialized, expires and surv
   assert.doesNotMatch(storage.getItem(), /amount|private fixture/);
 });
 
-test('the status adapter accepts only one valid transaction ID and surfaces RPC errors', async () => {
+test('manual recording adapters forward abort signals and validate lookup results', async () => {
   const path = '../packages/core/src/db/manualCapture.ts';
   const { outputText } = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     fileName: path, compilerOptions: { module: ts.ModuleKind.CommonJS },
@@ -80,6 +81,23 @@ test('the status adapter accepts only one valid transaction ID and surfaces RPC 
   await assert.rejects(check(), /Query returned no data/);
   response = { data: null, error: { message: 'Denied' } };
   await assert.rejects(check(), /Denied/);
+
+  const captureInput = { householdId: 'home', accountId: 'account', accountVisibility: 'private', currency: 'USD',
+    requestId: first, kind: 'expense', amountCents: 425, date: '2026-12-24', description: 'Tea' };
+  let captureSignal;
+  const recorder = { rpc(name, parameters) {
+    assert.equal(name, 'capture_manual_transaction');
+    assert.equal(parameters.p_request_id, first);
+    assert.equal(parameters.p_amount_cents, 425);
+    return {
+      abortSignal(received) { captureSignal = received; return this; },
+      single: async () => ({ data: { transaction_id: id }, error: null }),
+    };
+  } };
+  assert.deepEqual(await exports.captureManualTransaction(recorder, captureInput), { transaction_id: id });
+  assert.equal(captureSignal, undefined);
+  assert.deepEqual(await exports.captureManualTransaction(recorder, captureInput, signal), { transaction_id: id });
+  assert.equal(captureSignal, signal);
 });
 
 const file = 'components/ManualRecordingCheck.tsx';
@@ -153,6 +171,7 @@ function screen(store, forEntry = false) {
     '../lib/auth': { useAuth: () => ({ session: {}, queryViewer: 'reader' }) },
     '../lib/manualRecording': { manualRecordingScope: () => workspace, manualRecordingStore: store },
     '../lib/refreshRecordedActivity': refresh,
+    '../lib/requestDeadline': requestDeadline,
     '../lib/routeModal': { useRouteModal: () => (route) => opened.push(route) },
     './ui': { Button: 'Button' },
   };
@@ -351,6 +370,35 @@ test('losing focus or account access cancels the status read and ignores a late 
     assert.deepEqual(ui.invalidations(), []);
     assert.equal((await store.latest(scope)).requestId, first);
   }
+});
+
+test('a stalled status lookup releases the check and preserves its marker for retry', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = createManualRecordingStore(disk());
+  await store.remember(scope, first);
+  const ui = screen(store);
+  ui.render();
+  await passEvent();
+
+  const delayed = Promise.withResolvers();
+  ui.respondWith(() => delayed.promise);
+  const checking = ui.render().button('Check recording').onPress();
+  assert.equal(ui.render().button('Check recording').loading, true);
+  context.mock.timers.tick(15_000);
+  await checking;
+  assert.equal(ui.reads[0].signal.aborted, true);
+  assert.match(ui.render().text, /Couldn’t confirm this recording/);
+  assert.equal(ui.render().button('Check again').loading, false);
+  assert.equal((await store.latest(scope)).requestId, first);
+
+  delayed.resolve('late-transaction');
+  await passEvent();
+  assert.equal(ui.render().button('View transaction'), undefined);
+  assert.deepEqual(ui.invalidations(), []);
+  ui.respondWith(async () => 'confirmed-transaction');
+  await ui.render().button('Check again').onPress();
+  assert.deepEqual(ui.reads.map(({ requestId }) => requestId), [first, first]);
+  assert.match(ui.render().text, /Transaction was recorded/);
 });
 
 test('a suspended editor can check again even when it returns with the same scope and focus', async () => {

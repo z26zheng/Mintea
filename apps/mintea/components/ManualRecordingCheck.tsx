@@ -8,6 +8,7 @@ import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { useAuth } from '../lib/auth';
 import { manualRecordingScope, manualRecordingStore } from '../lib/manualRecording';
 import { refreshRecordedActivity } from '../lib/refreshRecordedActivity';
+import { withQueryDeadline } from '../lib/requestDeadline';
 import { useRouteModal } from '../lib/routeModal';
 import { Button } from './ui';
 
@@ -102,7 +103,9 @@ export function useManualRecordingCheck(householdId: string | undefined) {
     const stillReviewing = () => !controller.signal.aborted && marker.expiresAt > Date.now() &&
       onlineManager.isOnline() && isCurrent(target);
     try {
-      const transactionId = await checkManualRecording(client, scene.householdId, marker.requestId, controller.signal);
+      const transactionId = await withQueryDeadline(controller.signal,
+        (signal) => checkManualRecording(client, scene.householdId, marker.requestId, signal),
+        'Couldn’t confirm this recording.');
       if (!stillReviewing()) return;
       setChecked({ marker, result: transactionId ? { kind: 'recorded', transactionId } : { kind: 'unconfirmed' } });
       if (transactionId) refreshRecordedActivity(queries);

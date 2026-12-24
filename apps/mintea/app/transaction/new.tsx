@@ -31,6 +31,7 @@ import { useTransferAccountSetup } from '../../lib/accountAccessBoundary';
 import { refreshRecordedActivity } from '../../lib/refreshRecordedActivity';
 import { deliverRecordedActivity, recordDuringAccountSetup, recordedActivityBalanceNote } from '../../lib/recordedActivityOutcome';
 import { manualRecordingScope, manualRecordingStore } from '../../lib/manualRecording';
+import { withRequestDeadline } from '../../lib/requestDeadline';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { categoryImpact, categoryImpactContext } from '../../lib/categoryImpact';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
@@ -329,7 +330,8 @@ function NewTransaction() {
           clearTimeout(timer);
         }
       }
-      return captureManualTransaction(client, input);
+      return withRequestDeadline((signal) => captureManualTransaction(client, input, signal),
+        'Couldn’t confirm this recording.');
     },
     onSuccess: (_, request) => {
       completedAt.current = Date.now();
