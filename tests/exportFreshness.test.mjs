@@ -4,7 +4,7 @@ import test from 'node:test';
 
 const core = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-  if (specifier === './webDownload' || specifier === './webAuthStorage') return nextResolve(specifier + '.ts', context);
+  if (['./webDownload', './webAuthStorage', './fileHandoff', './requestDeadline'].includes(specifier)) return nextResolve(specifier + '.ts', context);
   const extensionless = context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts');
   return nextResolve(extensionless ? `${specifier}.ts` : specifier, context);
 } });
@@ -71,9 +71,14 @@ test('web export creates a download URL only after verification and a final scop
   const { document, window } = globalThis;
   const { createObjectURL, revokeObjectURL } = URL;
   const actions = [];
+  let lockGate;
   const navigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
-    locks: { request: async (_name, _options, run) => { actions.push('locked'); return run({}); } },
+    locks: { request: async (_name, _options, run) => {
+      actions.push('locked');
+      if (lockGate) { lockGate.entered.resolve(); await lockGate.release.promise; }
+      return run({});
+    } },
   } });
   URL.createObjectURL = () => { actions.push('url'); return 'blob:synthetic'; };
   URL.revokeObjectURL = () => { actions.push('revoke'); };
@@ -105,4 +110,23 @@ test('web export creates a download URL only after verification and a final scop
     actions.push('verified');
   }), true);
   assert.deepEqual(actions, ['verified', 'url', 'locked', 'click', 'revoke']);
+
+  actions.length = 0;
+  lockGate = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
+  const controller = new AbortController();
+  const waiting = saveTextFile('mintea-archive.json', '{}', 'application/json', () => true, async () => {
+    actions.push('verified');
+  }, { signal: controller.signal, timeoutMs: 60_000, onHandoff: () => actions.push('handed off') });
+  await lockGate.entered.promise;
+  controller.abort();
+  lockGate.release.resolve();
+  assert.equal(await waiting, false);
+  assert.deepEqual(actions, ['verified', 'url', 'locked', 'revoke']);
+
+  actions.length = 0;
+  lockGate = undefined;
+  assert.equal(await saveTextFile('mintea-archive.json', '{}', 'application/json', () => true, async () => {
+    actions.push('verified');
+  }, { signal: new AbortController().signal, timeoutMs: 60_000, onHandoff: () => actions.push('handed off') }), true);
+  assert.deepEqual(actions, ['verified', 'url', 'locked', 'click', 'handed off', 'revoke']);
 });

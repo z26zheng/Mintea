@@ -68,7 +68,7 @@ function mockNativeModules() {
         const source = 'const d = globalThis.minteaFileDevice;\n' + fakes[specifier];
         return { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true };
       }
-      if (['./filePolicy', './nativeFiles', './receiptCameraAccess', './webDownload', './webAuthStorage'].includes(specifier)) {
+      if (['./filePolicy', './fileHandoff', './requestDeadline', './nativeFiles', './receiptCameraAccess', './webDownload', './webAuthStorage'].includes(specifier)) {
         return nextResolve(specifier + '.ts', context);
       }
       return nextResolve(specifier, context);
@@ -540,6 +540,50 @@ test('native export validation runs after availability and before any private fi
   }
 });
 
+test('canceling or timing out native export verification releases sharing even when the read ignores abort', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const end of ['cancel', 'timeout']) {
+    const original = new AbortController();
+    const verifying = Promise.withResolvers();
+    const late = Promise.withResolvers();
+    const sharesBefore = device.shared.length;
+    const waiting = saveTextFile('mintea-accounts.csv', 'stale', 'text/csv', () => true, (signal) => {
+      verifying.resolve(signal);
+      return late.promise;
+    }, { signal: original.signal, timeoutMs: 30_000, onHandoff: () => assert.fail('Retired export handed off') });
+    const signal = await verifying.promise;
+    const stopped = assert.rejects(waiting, end === 'cancel' ? /export check ended/ : /took too long/);
+    if (end === 'cancel') original.abort();
+    else t.mock.timers.tick(30_000);
+    await stopped;
+    assert.equal(signal.aborted, true);
+    assert.equal(device.shared.length, sharesBefore);
+    assert.equal(device.storage.size, 0);
+
+    const chooser = Promise.withResolvers();
+    const handoff = Promise.withResolvers();
+    const retry = new AbortController();
+    device.shareGate = chooser.promise;
+    try {
+      const sharing = saveTextFile('mintea-accounts.csv', 'fresh', 'text/csv', () => true, async () => {}, {
+        signal: retry.signal, timeoutMs: 30_000, onHandoff: handoff.resolve,
+      });
+      await handoff.promise;
+      t.mock.timers.tick(60_000);
+      late.resolve();
+      assert.equal(device.shared.length, sharesBefore + 1);
+      assert.equal(device.shared.at(-1).content, 'fresh');
+      assert.equal(device.storage.size, 1);
+      await assert.rejects(saveTextFile('mintea-accounts.csv', 'another'), /Close the current share sheet/);
+      chooser.resolve();
+      assert.equal(await sharing, true);
+      assert.equal(device.storage.size, 0);
+    } finally {
+      delete device.shareGate;
+    }
+  }
+});
+
 test('a CSV handoff checks the caller and foreground again after sharing availability resolves', async () => {
   const shares = device.shared.length;
   try {
@@ -580,7 +624,7 @@ test('a long Android chooser session still gets its full handoff window when a s
   let finish;
   device.shareGate = new Promise((resolve) => { finish = resolve; });
   const waiting = saveTextFile('mintea-accounts.csv', 'first');
-  await Promise.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
   const firstUri = device.shared.at(-1).uri;
   t.mock.timers.tick(90_000);
   finish();
@@ -627,7 +671,7 @@ test('Android gives a completed handoff its remaining read window after process 
   device.shareGate = chooser.promise;
   try {
     const sharing = saveTextFile('mintea-accounts.csv', 'account export');
-    await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
     const { uri } = device.shared.at(-1);
     t.mock.timers.tick(90_000);
     chooser.resolve();

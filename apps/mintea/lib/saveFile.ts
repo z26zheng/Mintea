@@ -1,8 +1,9 @@
 import { sharePrivateFile } from './nativeFiles';
+import type { FileHandoff, FileVerification } from './fileHandoff';
 
 export const canSaveFiles = true;
 
 export async function saveTextFile(filename: string, contents: string, mimeType = 'text/csv',
-  isCurrent?: () => boolean, verifyBeforeHandoff?: () => Promise<void>) {
-  return sharePrivateFile(filename, contents, mimeType, { isCurrent, verifyBeforeHandoff });
+  isCurrent?: () => boolean, verifyBeforeHandoff?: FileVerification, handoff?: FileHandoff) {
+  return sharePrivateFile(filename, contents, mimeType, { isCurrent, verifyBeforeHandoff, handoff });
 }

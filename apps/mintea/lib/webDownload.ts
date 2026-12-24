@@ -2,7 +2,7 @@ import { withBrowserAuthLock } from './webAuthStorage';
 
 /** Preparing a file can take time. Hold the credential lock only for the
  * last synchronous check and browser click, never during data fetching. */
-export async function downloadWebFile(filename: string, contents: Blob, isCurrent?: () => boolean) {
+export async function downloadWebFile(filename: string, contents: Blob, isCurrent?: () => boolean, onHandoff?: () => void) {
   if (isCurrent && !isCurrent()) return false;
   const link = document.createElement('a');
   const url = URL.createObjectURL(contents);
@@ -16,6 +16,7 @@ export async function downloadWebFile(filename: string, contents: Blob, isCurren
       try {
         link.click();
         started = true;
+        onHandoff?.();
         return true;
       } finally {
         link.remove();

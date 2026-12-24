@@ -5,6 +5,7 @@ import * as Sharing from 'expo-sharing';
 import { AppState, Platform } from 'react-native';
 
 import { checkFileSize, ownsPickerCopy, shareOptions } from './filePolicy';
+import { prepareFileHandoff, type FileHandoff, type FileVerification } from './fileHandoff';
 
 export function discardPickerCopy(uri: string) {
   try {
@@ -117,11 +118,11 @@ cleanInterruptedExports();
 
 let sharing = false;
 export async function sharePrivateFile(filename: string, contents: string | Uint8Array, mime: string,
-  { encoding, isCurrent, verifyBeforeHandoff }:
-    { encoding?: 'base64'; isCurrent?: () => boolean; verifyBeforeHandoff?: () => Promise<void> } = {},
+  { encoding, isCurrent, verifyBeforeHandoff, handoff }:
+    { encoding?: 'base64'; isCurrent?: () => boolean; verifyBeforeHandoff?: FileVerification; handoff?: FileHandoff } = {},
 ) {
   const options = shareOptions(filename, mime);
-  const canPresent = () => AppState.currentState === 'active' && (isCurrent?.() ?? true);
+  const canPresent = () => !handoff?.signal.aborted && AppState.currentState === 'active' && (isCurrent?.() ?? true);
   if (!canPresent()) return false;
   if (sharing) throw new Error('Close the current share sheet and try again.');
   sharing = true;
@@ -129,15 +130,17 @@ export async function sharePrivateFile(filename: string, contents: string | Uint
   let opened = false;
   const fileError = 'Could not prepare this file. Check storage space and sharing availability, then try again.';
   try {
-    let available: boolean;
-    try {
-      available = await Sharing.isAvailableAsync();
-    } catch {
-      throw new Error(fileError);
-    }
-    if (!canPresent()) return false;
-    if (!available) throw new Error(fileError);
-    if (verifyBeforeHandoff) await verifyBeforeHandoff();
+    await prepareFileHandoff(async (signal) => {
+      let available: boolean;
+      try {
+        available = await Sharing.isAvailableAsync();
+      } catch {
+        throw new Error(fileError);
+      }
+      if (signal.aborted || !canPresent()) return;
+      if (!available) throw new Error(fileError);
+      if (verifyBeforeHandoff) await verifyBeforeHandoff(signal);
+    }, handoff);
     if (!canPresent()) return false;
     try {
       cleanInterruptedExports();
@@ -148,6 +151,7 @@ export async function sharePrivateFile(filename: string, contents: string | Uint
       file.write(contents, encoding ? { encoding } : undefined);
       if (!file.size) throw new Error(fileError);
       if (!canPresent()) return false;
+      handoff?.onHandoff();
       await Sharing.shareAsync(file.uri, options);
       // Dismissal is also reported on cancellation. Never claim a file was saved.
       opened = true;

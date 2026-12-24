@@ -8,6 +8,7 @@ import { useAuth } from '../../lib/auth';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { ARCHIVE_EXCLUSIONS, ARCHIVE_LIMIT } from '../../lib/archive';
 import { prepareArchive, verifyArchiveBeforeSave } from '../../lib/archiveQueries';
+import { FileVerificationTimeout } from '../../lib/fileHandoff';
 import { saveTextFile } from '../../lib/saveFile';
 import { usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
 import { Badge, Button, Card, ErrorNotice, IconBadge } from '../ui';
@@ -79,19 +80,23 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
   const { client, session, sessionScope, isCurrentSession } = useAuth();
   const { monitor, revision: accessRevision } = useAccountAccess() ?? {};
   const workspace = usePlanningWorkspace();
-  const [preview, setPreview] = useState<Prepared | null>(null);
+  const [prepared, setPreview] = useState<Prepared | null>(null);
   const [approved, setApproved] = useState(false);
-  const [operation, setOperation] = useState<'prepare' | 'save' | null>(null);
+  const [operation, setOperation] = useState<'prepare' | 'save' | 'handoff' | null>(null);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
-  const preparedScope = useRef<object | null>(null);
-  const currentScope = useRef(sessionScope);
-  currentScope.current = sessionScope;
+  const fileHandoff = useRef<AbortController | null>(null);
+  const preparedScope = useRef<{ sessionScope: object; accessRevision: number | undefined } | null>(null);
+  const currentScope = useRef({ sessionScope, accessRevision });
+  currentScope.current = { sessionScope, accessRevision };
+  const preview = preparedScope.current?.sessionScope === sessionScope && preparedScope.current?.accessRevision === accessRevision ? prepared : null;
+  const saving = operation === 'save' || operation === 'handoff';
   useFocusEffect(useCallback(() => () => {
     active.current?.abort();
     active.current = null;
+    fileHandoff.current = null;
     setPreview(null);
     preparedScope.current = null;
     setApproved(false);
@@ -113,6 +118,7 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
   function finish(controller: AbortController) {
     if (active.current !== controller) return;
     active.current = null;
+    fileHandoff.current = null;
     setOperation(null);
   }
 
@@ -129,8 +135,9 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
           : workspace.data.remember ? 'secure_device_storage' : 'current_app_session',
         onProgress: (count) => { if (active.current === controller) setProgress(count); },
       });
-      if (active.current === controller && currentScope.current === sessionScope) {
-        preparedScope.current = sessionScope;
+      if (active.current === controller && currentScope.current.sessionScope === sessionScope &&
+          currentScope.current.accessRevision === accessRevision) {
+        preparedScope.current = { sessionScope, accessRevision };
         setPreview(next);
       }
     } catch (caught) {
@@ -143,17 +150,11 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
 
   async function download() {
     if (active.current || !preview || !approved || readerId !== session?.user.id) return;
-    if (preparedScope.current !== sessionScope) {
-      setPreview(null);
-      setApproved(false);
-      setError('Sign-in changed. Prepare the archive again.');
-      return;
-    }
     const controller = begin('save');
     const isCurrent = () => {
       const access = monitor?.getSnapshot();
       return active.current === controller && !controller.signal.aborted && isCurrentSession() &&
-        currentScope.current === sessionScope &&
+        currentScope.current.sessionScope === sessionScope && currentScope.current.accessRevision === accessRevision &&
         (!access || (access.status === 'ready' && access.revision === accessRevision));
     };
     try {
@@ -161,19 +162,24 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
       const contents = JSON.stringify(preview.archive, null, 2);
       const today = toIsoDateInTimeZone(new Date(preview.archive.created_at), preview.access.timezone);
       const handedOff = await saveTextFile(safeFileName(`mintea-archive-${today}`, 'json'), contents, 'application/json', isCurrent,
-        () => verifyArchiveBeforeSave(client, preview.access, preview.archive.data.account_sharing_history,
-          preview.savingsTransfers, preview.openLots, preview.activitySearches, controller.signal, {
+        (signal) => verifyArchiveBeforeSave(client, preview.access, preview.archive.data.account_sharing_history,
+          preview.savingsTransfers, preview.openLots, preview.activitySearches, signal, {
             irregularFunding: preview.irregularFunding,
             investmentDisposals: preview.investmentDisposals,
             ledger: { revisions: preview.ledgerRevisions, transactions: preview.archive.data.transactions,
               attributions: preview.archive.data.family_attributions, catalog: preview.archive.data },
-          }));
+          }), { signal: controller.signal, timeoutMs: 60_000, onHandoff() {
+          fileHandoff.current = controller;
+          setOperation('handoff');
+        } });
       if (handedOff && isCurrent()) setNotice(Platform.OS === 'web' ? 'Archive download started.'
         : 'Share sheet closed. If you saved a copy, look for it at the destination you chose.');
     } catch (caught) {
       if (active.current === controller) {
-        setPreview(null);
-        setApproved(false);
+        if (!(caught instanceof FileVerificationTimeout) || !isCurrent()) {
+          setPreview(null);
+          setApproved(false);
+        }
         setError(caught instanceof Error ? caught.message : 'Could not verify access or save the archive. Prepare it again.');
       }
     } finally {
@@ -182,13 +188,13 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
     }
   }
 
-  function cancel() {
-    const controller = active.current;
-    if (!controller) return;
+  function cancel(controller: AbortController, next: 'prepare' | 'save') {
+    if (active.current !== controller || fileHandoff.current === controller) return;
     controller.abort();
     finish(controller);
-    setNotice('Archive preparation cancelled.');
+    setNotice(next === 'prepare' ? 'Archive preparation cancelled.' : 'Archive export canceled. Your preview is still available.');
   }
+  const controller = active.current;
 
   return (
     <View className="gap-4">
@@ -211,7 +217,7 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
         <View className="flex-row flex-wrap items-center gap-2">
           <Button label={preview ? 'Prepare again' : 'Prepare archive'} loading={operation === 'prepare'}
             disabled={operation !== null || !workspace.data || Boolean(workspace.error)} onPress={() => { void prepare(); }} />
-          {operation === 'prepare' ? <Button label="Cancel" variant="secondary" onPress={cancel} /> : null}
+          {operation === 'prepare' && controller ? <Button label="Cancel" variant="secondary" onPress={() => cancel(controller, 'prepare')} /> : null}
         </View>
         {operation === 'prepare' ? <Text accessibilityLiveRegion="polite" className={muted}>{progress ? `${progress.toLocaleString()} records loaded` : 'Checking account access…'}</Text> : null}
         {workspace.isPending ? <Text accessibilityLiveRegion="polite" className={muted}>Loading your current workspace…</Text> : null}
@@ -227,8 +233,8 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
             {preview.archive.data.activity_saved_searches.length ? (
               <Text className={muted}>Your archive includes your saved Activity search names and any text entered in those searches.</Text>
             ) : null}
-            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: approved, disabled: operation === 'save' }} aria-checked={approved}
-              disabled={operation === 'save'} onPress={() => setApproved(!approved)}
+            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: approved, disabled: saving }} aria-checked={approved}
+              disabled={saving} onPress={() => setApproved(!approved)}
               className="min-h-11 flex-row items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
               <View aria-hidden className={`h-5 w-5 items-center justify-center rounded border ${approved ? 'border-mint-700 bg-mint-700' : 'border-ink-500 bg-white dark:bg-ink-900'}`}>
                 {approved ? <Ionicons name="checkmark" size={14} color="#fff" /> : null}
@@ -236,8 +242,9 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
               <Text className="min-w-0 flex-1 text-sm font-semibold text-ink-900 dark:text-ink-50">I understand this file contains sensitive information.</Text>
             </Pressable>
           </View>
-          <Button label={Platform.OS === 'web' ? 'Download archive' : 'Save or share archive'} loading={operation === 'save'} disabled={!approved || operation !== null}
+          <Button label={Platform.OS === 'web' ? 'Download archive' : 'Save or share archive'} loading={saving} disabled={!approved || operation !== null}
             onPress={() => { void download(); }} className="self-start" />
+          {operation === 'save' && controller ? <Button label="Cancel archive export" variant="secondary" onPress={() => cancel(controller, 'save')} /> : null}
         </Card>
       ) : null}
       {notice ? <Text accessibilityLiveRegion="polite" className={muted}>{notice}</Text> : null}

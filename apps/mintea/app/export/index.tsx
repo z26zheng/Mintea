@@ -48,7 +48,7 @@ type PreparedExport = {
   count: number;
   accounts: ExportAccountAccess[];
   accountFilter: string | undefined;
-  reader: { id: string | null; sessionScope: object };
+  reader: { id: string | null; sessionScope: object; accessRevision: number | undefined };
   transactions?: { revisions: ExportTransactionRevision[]; references: ReturnType<typeof exportTransactionReferences> };
   scope: string;
   range: DateRange | undefined;
@@ -63,11 +63,11 @@ function accountAccess({ id, household_id, owner_user_id, visibility, merged_int
 
 function Export() {
   const { client, queryViewer, sessionScope, isCurrentSession } = useAuth();
-  const reader = useRef({ id: queryViewer, sessionScope });
-  reader.current = { id: queryViewer, sessionScope };
   const router = useRouter();
   const navigation = useNavigation();
   const { monitor, revision: accessRevision } = useAccountAccess() ?? {};
+  const reader = useRef({ id: queryViewer, sessionScope, accessRevision });
+  reader.current = { id: queryViewer, sessionScope, accessRevision };
   const dismiss = useDismiss('/(tabs)/settings');
   const profile = useQuery({ ...profileQuery(client), enabled: canSaveFiles });
   const timeZone = profile.isSuccess ? profile.data?.timezone : undefined;
@@ -90,7 +90,10 @@ function Export() {
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const [loaded, setLoaded] = useState(0);
+  const [handingOff, setHandingOff] = useState(false);
+  const [downloadCanceled, setDownloadCanceled] = useState(false);
   const activeRead = useRef<AbortController | null>(null);
+  const fileHandoff = useRef<AbortSignal | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -113,6 +116,10 @@ function Export() {
     if (activeRead.current?.signal !== signal) return;
     activeRead.current.abort();
     activeRead.current = null;
+    if (fileHandoff.current === signal) {
+      fileHandoff.current = null;
+      if (mounted.current) setHandingOff(false);
+    }
   }
 
   const prepare = useMutation({
@@ -162,23 +169,24 @@ function Export() {
     mutationFn: async ({ prepared, signal }: { prepared: PreparedExport; signal: AbortSignal }) => {
       const isCurrent = () => {
         const access = monitor?.getSnapshot();
-        return mounted.current && !signal.aborted && navigation.isFocused() && isCurrentSession() &&
+        return mounted.current && activeRead.current?.signal === signal && !signal.aborted && navigation.isFocused() && isCurrentSession() &&
           prepared.reader.id === reader.current.id && prepared.reader.sessionScope === reader.current.sessionScope &&
+          prepared.reader.accessRevision === reader.current.accessRevision &&
           (!access || (access.status === 'ready' && access.revision === accessRevision));
       };
       if (!prepared.reader.id || prepared.reader.id !== reader.current.id || prepared.reader.sessionScope !== reader.current.sessionScope) {
         throw new Error('Sign-in changed. Prepare the CSV again.');
       }
       if (!isCurrent()) return false;
-      return saveTextFile(prepared.filename, prepared.csv, 'text/csv', isCurrent, async () => {
+      return saveTextFile(prepared.filename, prepared.csv, 'text/csv', isCurrent, async (verificationSignal) => {
         const verificationFailed = () => {
           throw new Error('Could not verify account access. Prepare the CSV again.');
         };
         const details = prepared.transactions === undefined
-          ? await fetchAccountsForExport(client, prepared.accountFilter, signal).catch(verificationFailed)
+          ? await fetchAccountsForExport(client, prepared.accountFilter, verificationSignal).catch(verificationFailed)
           : undefined;
-        const current = details ?? await fetchActiveAccountsForExport(client, prepared.accountFilter, signal).catch(verificationFailed);
-        if (!isCurrent()) return;
+        const current = details ?? await fetchActiveAccountsForExport(client, prepared.accountFilter, verificationSignal).catch(verificationFailed);
+        if (verificationSignal.aborted || !isCurrent()) return;
         const currentAccounts = new Map(current.map((row) => [row.id, accountAccess(row)]));
         // Account balances and institution names can change independently of permission or ledger revisions.
         if (prepared.accounts.some((row) => JSON.stringify(currentAccounts.get(row.id)) !== JSON.stringify(row)) ||
@@ -188,17 +196,22 @@ function Export() {
         if (prepared.transactions) {
           const { revisions, references } = prepared.transactions;
           await Promise.all([
-            verifyExportTransactionRevisions(client, revisions, signal),
-            verifyExportTransactionReferences(client, references, signal),
+            verifyExportTransactionRevisions(client, revisions, verificationSignal),
+            verifyExportTransactionReferences(client, references, verificationSignal),
           ]);
         }
-      });
+      }, { signal, timeoutMs: 30_000, onHandoff() {
+        fileHandoff.current = signal;
+        setHandingOff(true);
+      } });
     },
     onSettled: (_result, _error, { signal }) => finishRead(signal),
     gcTime: 0,
   });
   const busy = prepare.isPending || save.isPending;
-  const preview = prepare.data && prepare.data.reader.id === queryViewer && prepare.data.reader.sessionScope === sessionScope
+  const downloadSignal = save.variables?.signal;
+  const preview = prepare.data && prepare.data.reader.id === queryViewer && prepare.data.reader.sessionScope === sessionScope &&
+    prepare.data.reader.accessRevision === accessRevision
     ? prepare.data : undefined;
 
   function resetPreview() {
@@ -206,6 +219,7 @@ function Export() {
     activeRead.current = null;
     prepare.reset();
     save.reset();
+    setDownloadCanceled(false);
     setLoaded(0);
   }
 
@@ -213,13 +227,22 @@ function Export() {
     if (activeRead.current || !canPrepare) return;
     if (Platform.OS !== 'web') Keyboard.dismiss();
     save.reset();
+    setDownloadCanceled(false);
     setLoaded(0);
     prepare.mutate(startRead());
   }
 
   function download() {
     if (activeRead.current || !preview) return;
+    setDownloadCanceled(false);
     save.mutate({ prepared: preview, signal: startRead() });
+  }
+
+  function cancelDownload(signal: AbortSignal) {
+    if (activeRead.current?.signal !== signal || fileHandoff.current === signal) return;
+    finishRead(signal);
+    save.reset();
+    setDownloadCanceled(true);
   }
 
   return (
@@ -336,7 +359,11 @@ function Export() {
                     <View className="flex-row flex-wrap gap-2">
                       <Button label={Platform.OS === 'web' ? 'Download CSV' : 'Save or share CSV'} onPress={download} loading={save.isPending} disabled={busy} />
                       <Button label="Refresh preview" variant="ghost" onPress={previewFile} disabled={busy} />
+                      {save.isPending && !handingOff && downloadSignal ? (
+                        <Button label="Cancel CSV export" variant="secondary" onPress={() => cancelDownload(downloadSignal)} />
+                      ) : null}
                     </View>
+                    {downloadCanceled ? <Text accessibilityLiveRegion="polite" className={muted}>CSV export canceled. Your preview is still available.</Text> : null}
                     {save.isError ? <ErrorNotice message={save.error.message} /> : null}
                     {save.data ? <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-mint-800 dark:text-mint-300">{Platform.OS === 'web' ? 'CSV export requested.' : 'Share sheet closed. If you saved a copy, look for it at the destination you chose.'}</Text> : null}
                   </>

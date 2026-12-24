@@ -123,9 +123,10 @@ function exportScreen({ accounts = [], rows = [], verify = async () => {}, clien
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (rows, viewerId, householdId) =>
       rows && viewerId && householdId ? disambiguation.distinguishAccounts(rows, new Map(), { viewerId, householdId }) : new Map() },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => null },
-    '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, content, mime, isCurrent, verifyBeforeHandoff) => {
-      await verifyBeforeHandoff?.();
+    '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, content, mime, isCurrent, verifyBeforeHandoff, handoff) => {
+      await verifyBeforeHandoff?.(handoff.signal);
       if (!isCurrent()) return false;
+      handoff.onHandoff();
       files.push({ name, content, mime });
       return true;
     } },

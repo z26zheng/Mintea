@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 import * as csv from '../packages/core/src/domain/csv.ts';
+
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  return nextResolve(specifier === './requestDeadline' ? specifier + '.ts' : specifier, context);
+} });
+const fileHandoff = await import('../apps/mintea/lib/fileHandoff.ts');
+hooks.deregister();
 
 const source = new URL('../apps/mintea/app/export/index.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
@@ -25,6 +32,7 @@ function exportScreen(platform) {
   let cursor = 0;
   let pending;
   let beforeRead;
+  let shareSheet;
   let transactionRead;
   function useState(initial) {
     const id = cursor++;
@@ -45,13 +53,15 @@ function exportScreen(platform) {
       useMutation: (options) => {
         const slot = cursor++;
         const state = slots[slot] ??= {};
-        const reset = () => { delete state.data; delete state.error; };
-        return { ...state, reset, isError: !!state.error, mutate: (input) => {
-          reset();
+        const reset = () => { delete state.current; };
+        const current = state.current;
+        return { isPending: false, ...current, reset, isError: !!current?.error, mutate: (input) => {
+          const call = { variables: input, isPending: true };
+          state.current = call;
           pending = (async () => {
-            try { state.data = await options.mutationFn(input); }
-            catch (error) { state.error = error; }
-            finally { options.onSettled(state.data, state.error, input); }
+            try { call.data = await options.mutationFn(input); }
+            catch (error) { call.error = error; }
+            finally { options.onSettled(call.data, call.error, input); call.isPending = false; }
           })();
         } };
       },
@@ -79,12 +89,14 @@ function exportScreen(platform) {
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({}) },
     '../../lib/accountDisambiguation': { accountChoiceLabel: (row) => row.name },
     '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => true, ...session }) },
-    '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (_, contents, mime, isCurrent, verify) => {
+    '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (_, contents, mime, isCurrent, verify, handoff) => {
       assert.equal(mime, 'text/csv');
       if (!isCurrent()) return false;
-      await verify();
+      await fileHandoff.prepareFileHandoff(verify, handoff);
       if (!isCurrent()) return false;
+      handoff.onHandoff();
       copies.push(contents);
+      await shareSheet;
       return true;
     } },
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => new Map() },
@@ -115,6 +127,7 @@ function exportScreen(platform) {
     change: (next) => { rows = next; },
     switchReader: () => { session = { ...session, queryViewer: 'other', sessionScope: {} }; },
     waitForRead: (promise) => { beforeRead = promise; },
+    waitForShare: (promise) => { shareSheet = promise; },
   };
 }
 
@@ -166,4 +179,44 @@ test('a user switch during the final account CSV read retires the preview and pr
   finalRead.resolve();
   await save;
   assert.deepEqual(view.copies, []);
+});
+
+test('canceling a CSV export keeps the preview and a retry must pass a fresh check', async () => {
+  for (const [platform, label] of [['web', 'Download CSV'], ['android', 'Save or share CSV']]) {
+    const view = exportScreen(platform);
+    view.exportAccounts();
+    await view.press('Preview CSV');
+    const read = Promise.withResolvers();
+    view.waitForRead(read.promise);
+    const pending = view.press(label);
+    const cancel = view.button('Cancel CSV export').onPress;
+    cancel();
+    await pending;
+    assert.equal(view.button(label).disabled, false);
+    assert.deepEqual(view.copies, []);
+
+    view.waitForRead(undefined);
+    view.change([{ ...first, name: 'Updated card' }, second]);
+    await view.press(label);
+    assert.match(view.error(), /Account details or access changed/);
+    assert.deepEqual(view.copies, []);
+    await view.press('Refresh preview');
+    const chooser = Promise.withResolvers();
+    const heldRead = Promise.withResolvers();
+    view.waitForRead(heldRead.promise);
+    view.waitForShare(chooser.promise);
+    const retry = view.press(label);
+    const cancelRetry = view.button('Cancel CSV export').onPress;
+    cancel();
+    heldRead.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(view.copies.length, 1);
+    assert.equal(view.button('Cancel CSV export'), undefined);
+    cancelRetry();
+    assert.equal(view.button(label).disabled, true);
+    chooser.resolve();
+    await retry;
+    read.resolve();
+    assert.equal(view.copies.length, 1);
+  }
 });
