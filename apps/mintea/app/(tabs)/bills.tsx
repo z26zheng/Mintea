@@ -92,7 +92,7 @@ type BillMode = (typeof MODES)[number]['value'];
 type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; nominalDate: string } };
 type SubscriptionVisit = SubscriptionTarget | { scope: string; activeVisit: number };
 type PaymentTarget = { scope: string; billId: string; nominalDate: string };
-type PaymentFeedback = { message: string; target: PaymentTarget; status: 'paid' | 'skipped' };
+type PaymentFeedback = { message: string; target: PaymentTarget } & ({ status: 'paid' | 'skipped' } | { movedDate: string | null });
 type PaymentAttempt = {
   target: PaymentTarget;
   name: string;
@@ -259,9 +259,11 @@ export default function Bills() {
   const pendingManual = manualAttempt?.scope === reviewScope ? manualAttempt : null;
   const paymentFeedback = typeof feedback !== 'string' && feedback?.target.scope === reviewScope ? feedback : null;
   const feedbackMessage = typeof feedback === 'string' ? feedback : paymentFeedback?.message;
-  const reviewablePayment = paymentFeedback && focused && !recurring.isError && mode === 'upcoming' ? data?.events.find((event) =>
+  const updatedPayment = paymentFeedback && focused && !recurring.isError ? data?.events.find((event) =>
     event.bill.plan?.id === paymentFeedback.target.billId && event.nominalDate === paymentFeedback.target.nominalDate &&
-    event.status === paymentFeedback.status) : undefined;
+    ('movedDate' in paymentFeedback ? (event.override?.moved_date ?? null) === paymentFeedback.movedDate : event.status === paymentFeedback.status)) : undefined;
+  const reviewablePayment = mode === 'upcoming' ? updatedPayment : undefined;
+  const reviewingMove = paymentFeedback && 'movedDate' in paymentFeedback;
   const paymentLink = mode === 'calendar' && calendarPayment?.scope === reviewScope ? calendarPayment : null;
   const selectedPayment = paymentLink?.target;
   const alertLink = paymentLink?.origin === 'alerts' ? paymentLink : null;
@@ -455,6 +457,13 @@ export default function Bills() {
     });
     return () => cancelAnimationFrame(frame);
   }, [focused, mode, paymentFeedback]);
+  useEffect(() => {
+    if (mode !== 'calendar' || !updatedPayment || !reviewingMove || !paymentFeedback) return;
+    // A matched charge can appear on its posting day instead of the saved due date.
+    setMonthChoice(`${updatedPayment.date.slice(0, 7)}-01`);
+    setSelectedDay(updatedPayment.date);
+    setFeedback((current) => current === paymentFeedback ? paymentFeedback.message : current);
+  }, [mode, updatedPayment, reviewingMove, paymentFeedback]);
   const pendingPaymentAttempt = pendingPayment?.attempt;
   useEffect(() => {
     if (!focused || dialog || !pendingPaymentAttempt) return;
@@ -805,7 +814,7 @@ export default function Bills() {
     setOpened((previous) => closeBillDialog(previous, reviewScope, activeDialog?.id));
   }
 
-  async function change(input: Parameters<typeof recurring.change>[0], message: string | null, close = false) {
+  async function change(input: Parameters<typeof recurring.change>[0], message: string | PaymentFeedback | null, close = false) {
     if (changing.current || recurring.isSaving || recurring.isError || !recurring.hasScope) return false;
     changing.current = true;
     setFeedback(null);
@@ -903,7 +912,7 @@ export default function Bills() {
 
   function move(event: BillEvent, fromReview = false) {
     if (paymentScope.current.attempt) return;
-    setMoveDate(event.date);
+    setMoveDate(event.override?.moved_date ?? event.date);
     openDialog({ kind: 'move', event, fromReview });
   }
 
@@ -990,7 +999,7 @@ export default function Bills() {
   }
 
   function showUpdatedPayment() {
-    if (!paymentFeedback || !reviewablePayment) return;
+    if (!paymentFeedback || !reviewablePayment || !focused || !isCurrentSession() || paymentFeedback.target.scope !== billReader.current) return;
     setCalendarPayment({ review: ++calendarReview.current, scope: reviewScope, target: paymentFeedback.target, origin: 'upcoming', previousMode: mode,
       previousMonth: monthChoice, previousDay: selectedDay });
     setReturnSubscription(null);
@@ -1182,8 +1191,12 @@ export default function Bills() {
   async function saveMove(event: BillEvent, date: string, fromReview: boolean | undefined, restoring = false) {
     const nextMonth = `${date.slice(0, 7)}-01`;
     const isInCalendar = Boolean(today && date >= addBillMonths(today, -12) && date <= addBillMonths(today, 12));
-    const changed = await change({ change: 'occurrence', event, status: 'expected', fromReview, movedDate: date === event.nominalDate ? null : date },
-      `${restoring ? 'Original due date restored to' : 'Due date moved to'} ${formatFullDate(date)}.${isInCalendar ? '' : ' This date is outside Calendar’s current range. Review moved due dates under Manage.'}`, true);
+    const movedDate = date === event.nominalDate ? null : date;
+    const message = `${restoring ? 'Original due date restored to' : 'Due date moved to'} ${formatFullDate(date)}.${isInCalendar ? '' : ' This date is outside Calendar’s current range. Review moved due dates under Manage.'}`;
+    const billId = event.bill.plan?.id;
+    const notice = isInCalendar && billId && (mode === 'calendar' || (mode === 'upcoming' && movedDate))
+      ? { message, movedDate, target: { scope: reviewScope, billId, nominalDate: event.nominalDate } } : message;
+    const changed = await change({ change: 'occurrence', event, status: event.override?.status ?? 'expected', fromReview, movedDate }, notice, true);
     if (changed && mode === 'calendar' && isInCalendar) {
       setMonthChoice(nextMonth);
       setSelectedDay(date);
@@ -1274,8 +1287,9 @@ export default function Bills() {
               <Text ref={savedNotice} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite" className="min-w-0 shrink py-1 text-sm text-mint-900 dark:text-mint-100">
                 {feedbackMessage}
               </Text>
-              {reviewablePayment ? <Button label="Review payment" variant="secondary" onPress={showUpdatedPayment}
-                accessibilityLabel={`Review ${reviewablePayment.bill.name} payment for ${formatFullDate(reviewablePayment.date)}`} /> : null}
+              {reviewablePayment ? <Button label={reviewingMove ? 'Review moved date' : 'Review payment'} variant="secondary" onPress={showUpdatedPayment}
+                accessibilityLabel={reviewingMove ? `Review moved due date for ${reviewablePayment.bill.name}`
+                  : `Review ${reviewablePayment.bill.name} payment for ${formatFullDate(reviewablePayment.date)}`} /> : null}
             </View>
           ) : null}
 

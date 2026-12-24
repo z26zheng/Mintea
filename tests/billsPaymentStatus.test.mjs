@@ -1278,6 +1278,72 @@ test('the payment confirmation is scoped and drops a shortcut when the reviewed 
   assert.doesNotMatch(ui.render().text, /Marked paid\./);
 });
 
+test('a move out of Upcoming opens the exact due date and returns to the original window', async () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const date = '2027-02-10';
+    const due = { bill, nominalDate: plan.anchor_date, date: plan.anchor_date, status: 'expected', amountCents: plan.amount_cents };
+    const moved = { ...due, date, override: { moved_date: date, status: 'expected', updated_at: 'moved' } };
+    const other = { ...moved, nominalDate: '2026-12-24' };
+    const ui = workspace({ platform, historyStatus: 'ready', bills: [bill], events: [due] });
+    const writes = [];
+    ui.result.change = async (input) => {
+      writes.push(input);
+      ui.data.upcoming = [];
+      ui.data.events = [other, moved];
+    };
+    ui.render().find('BillSummary').onDays(7);
+    ui.render().find('BillEvents').onMove(due);
+    ui.render().find('BillDateInput', 'New due date').onChange(date);
+    ui.render().find('Button', 'Save due date').onPress();
+    await new Promise(setImmediate);
+    assert.deepEqual(writes, [{ change: 'occurrence', event: due, status: 'expected', fromReview: false, movedDate: date }]);
+    const confirmation = ui.render();
+    assert.equal(confirmation.find('BillEvents'), undefined);
+    assert.match(confirmation.text, /Due date moved to February 10, 2027/);
+    const action = confirmation.find('Button', 'Review moved date');
+    assert.ok(action);
+
+    action.onPress();
+    const calendarPage = ui.render();
+    assert.equal(calendarPage.find('BillCalendar').selected, date);
+    assert.equal(calendarPage.find('BillEvents').initialExpanded, moved);
+    calendarPage.find('Button', 'Return to Upcoming').onPress();
+    assert.equal(ui.render().find('BillSummary').days, 7);
+    assert.equal(writes.length, 1);
+  }
+});
+
+test('restoring a moved Calendar date keeps its mark and opens the original day', async () => {
+  for (const status of ['paid', 'skipped', 'posted']) {
+    const movedDate = '2027-02-08';
+    const date = status === 'posted' ? '2027-02-10' : movedDate;
+    const mark = status === 'posted' ? 'expected' : status;
+    const moved = { bill, nominalDate: plan.anchor_date, date, status, amountCents: plan.amount_cents,
+      override: { status: mark, moved_date: movedDate, ignored_payment_ids: ['ignored'], updated_at: 'moved' } };
+    const ui = workspace({ historyStatus: 'ready', bills: [bill], events: [moved] });
+    const restoredDay = status === 'posted' ? '2026-12-24' : plan.anchor_date;
+    const writes = [];
+    ui.result.change = async (input) => {
+      writes.push(input);
+      ui.data.events = [{ ...moved, date: restoredDay, status, override: { ...moved.override, moved_date: null } }];
+    };
+    ui.render().find('Pressable', 'Calendar').onPress();
+    ui.render().find('BillCalendar').onMonth('2027-02-01');
+    ui.render().find('BillCalendar').onSelect(date);
+    ui.render().find('BillEvents').onMove(moved);
+    const review = ui.render();
+    assert.equal(review.find('BillDateInput', 'New due date').value, movedDate);
+    review.find('Button', 'Restore original date').onPress();
+    await new Promise(setImmediate);
+    assert.deepEqual(writes, [{ change: 'occurrence', event: moved, status: mark, fromReview: false, movedDate: null }]);
+    ui.render();
+    const restored = ui.render();
+    assert.match(restored.text, /Original due date restored to/);
+    assert.equal(restored.find('BillCalendar').selected, restoredDay);
+    assert.equal(restored.find('BillEvents').events[0].status, status);
+  }
+});
+
 test('uncertain Mark paid, Skip and Undo check the original due date without sending another write', async () => {
   const date = '2026-12-26';
   for (const status of ['paid', 'skipped', 'expected']) {

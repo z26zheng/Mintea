@@ -287,9 +287,14 @@ function BillDetails({
         <View className="flex-row flex-wrap gap-2">
           <Fragment key={onCalendarStatus ? event.status : undefined}>
             {event.status === 'expected' ? (
+              <BillActionButton primary label="Mark paid" onPress={(press) => changePayment('paid', press)} disabled={paymentActionsDisabled} />
+            ) : null}
+            {!statement && (event.status === 'expected' || event.override?.moved_date) ? (
+              <BillActionButton label={event.override?.moved_date ? 'Review move' : 'Move date'}
+                onPress={() => onMove(event)} disabled={paymentActionsDisabled} />
+            ) : null}
+            {event.status === 'expected' ? (
               <>
-                <BillActionButton primary label="Mark paid" onPress={(press) => changePayment('paid', press)} disabled={paymentActionsDisabled} />
-                {statement ? null : <BillActionButton label="Move date" onPress={() => onMove(event)} disabled={paymentActionsDisabled} />}
                 <BillActionButton label="Skip this payment" onPress={(press) => changePayment('skipped', press)} disabled={paymentActionsDisabled} />
                 {event.override?.ignored_payment_ids.length ? (
                   <BillActionButton label="Recheck matches" onPress={() => onMatch(event, false)} disabled={paymentActionsDisabled} />

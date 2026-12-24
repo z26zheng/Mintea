@@ -296,6 +296,14 @@ test('compact bill occurrences prioritize payments and disclose only secondary s
       compact.get('Move date').onPress();
       compact.get('Skip this payment').onPress({ currentTarget: opener });
       assert.deepEqual(calls.splice(0), [['status', due, 'paid', opener], ['move', due], ['status', due, 'skipped', opener]]);
+      for (const status of ['expected', 'paid', 'skipped', 'posted']) {
+        const moved = { ...due, status, paymentId: status === 'posted' ? 'posted-payment' : undefined,
+          override: { moved_date: date, ignored_payment_ids: [] } };
+        const movedActions = render(moved);
+        assert.equal(movedActions.has('Move date'), false);
+        movedActions.get('Review move').onPress();
+        assert.deepEqual(calls.splice(0), [['move', moved]]);
+      }
       options.onPress();
       const open = render(due);
       assert.deepEqual(labels(open), [...labels(compact), 'Edit schedule', 'Compare prices', 'Hide bill']);
