@@ -347,6 +347,38 @@ test('another schedule’s evidence takes precedence, and a moved subscription u
   assert.deepEqual(await listMatches(db), []);
 }));
 
+test('automatic claims include saved payees after renaming and keep genuinely different debits available', () => fixture(async (db) => {
+  const { today, nearby, next_due: nextDue } = await reviewedFixture(db);
+  await asUser(db, a);
+  const original = await matchingPlan(db, today, 'Renamed schedule');
+  const candidate = await matchingPlan(db, today, 'Another schedule', privateAccount, 'once');
+  const source = uuid(826);
+  const evidence = uuid(827);
+  const cancellationPayee = uuid(828);
+  const otherPayment = uuid(829);
+  await db.query(`insert into transactions (id, household_id, account_id, date, amount_cents, description) values
+    ($1, $5, $6, $7::date - 7, -1500, 'Private sample'), ($2, $5, $6, $7::date - 7, -1500, 'Alternate payee'),
+    ($3, $5, $6, $8, -1500, 'Recorded payee'), ($4, $5, $6, $8, -1500, 'Distinct charge')`,
+    [source, evidence, cancellationPayee, otherPayment, household, privateAccount, nearby, today]);
+  await db.query('update transactions set date = $2 where id = $1', [privatePayment, today]);
+  await db.query(`update recurring_bill_plans set source_payment_id = $2, evidence_ids = array[$2::uuid, $3::uuid] where id = $1`,
+    [original.id, source, evidence]);
+  assert.ok(!(await matchCandidates(db, candidate.id, today)).some((item) => item.payment_id === privatePayment));
+
+  await db.query(`update recurring_bill_plans set classification = 'subscription',
+    cancellation_effective_date = $2, cancellation_payee_key = 'recorded payee' where id = $1`, [original.id, nextDue]);
+  await db.query("update transactions set description = 'Alternate payee' where id = $1", [privatePayment]);
+  assert.deepEqual((await matchCandidates(db, candidate.id, today)).map(({ payment_id }) => payment_id), [otherPayment]);
+
+  await db.exec('reset role');
+  const proof = await internalMatchProof(db, candidate.id, today, privatePayment);
+  assert.equal(proof.payment_id, privatePayment);
+  await asUser(db, a);
+  await assert.rejects(saveMatch(db, proof, false, uuid(830)), { code: '23505' });
+  const [unclaimed] = await matchCandidates(db, candidate.id, today);
+  assert.equal((await saveMatch(db, unclaimed, false, uuid(831))).payment_id, otherPayment);
+}));
+
 test('a cancellation retires a match for a nominal date at the cutoff even when moved earlier', () => fixture(async (db) => {
   const { today } = await reviewedFixture(db);
   await asUser(db, a);
