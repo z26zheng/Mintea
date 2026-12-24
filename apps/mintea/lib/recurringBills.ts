@@ -210,10 +210,18 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
       if (signal.aborted) throw new Error(changed);
       const { data: latest } = await tracking.refetch({ throwOnError: true });
       if (signal.aborted || !latest) throw new Error(changed);
+      const plan = latest.plans.find(({ id, state }) => id === target.billId && state === 'tracked');
+      const accounts = plan?.account_id || plan?.card_account_id ? await fetchAccounts(client, signal) : [];
       await verifyWorkspaceScope(changed);
-      if (!latest.plans.some(({ id, state }) => id === target.billId && state === 'tracked')) return null;
-      return latest.overrides.find(({ bill_id, nominal_date }) => bill_id === target.billId &&
-        nominal_date === target.nominalDate)?.status ?? 'expected';
+      if (!plan) return null;
+      // The calendar keeps some marked dates after a schedule edit. Reuse its
+      // occurrence rules while checking only manual marks, without ledger matches.
+      const { events } = buildRecurringWorkspace({
+        plans: [plan], overrides: latest.overrides.filter(({ bill_id }) => bill_id === plan.id), today,
+        accounts: accounts.filter(({ household_id }) => household_id === householdId), detected: [], ledger: [],
+      });
+      const event = events.find(({ nominalDate }) => nominalDate === target.nominalDate);
+      return event ? event.override?.status ?? 'expected' : null;
     }, changed);
   }
 

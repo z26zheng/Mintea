@@ -24,10 +24,10 @@ const node = (type, props, key) => ({ type, props, key });
 const elements = (...names) => Object.fromEntries(names.map((name) => [name, name]));
 const today = '2026-12-21';
 const plan = { id: 'phone', name: 'Phone', state: 'tracked', classification: 'bill', amount_cents: 3200,
-  anchor_date: '2026-12-23', account_id: null, currency: 'USD', updated_at: 'revision' };
+  anchor_date: '2026-12-23', account_id: null, currency: 'USD', updated_at: 'revision', cadence: 'once', evidence_ids: [] };
 const bill = { id: plan.id, name: plan.name, plan, accountId: '', currency: 'USD' };
 
-function billMutation({ saveBillOccurrence, invalidateQueries, refetch }) {
+function billMutation({ saveBillOccurrence, invalidateQueries, refetch, fetchAccounts }) {
   const profile = { id: 'reader', household_id: 'home', timezone: 'UTC' };
   const queryClient = new QueryClient({ defaultOptions: { mutations: { networkMode: 'always', gcTime: 0 } } });
   queryClient.invalidateQueries = invalidateQueries;
@@ -50,11 +50,13 @@ function billMutation({ saveBillOccurrence, invalidateQueries, refetch }) {
       },
     },
     '@mintea/core': {
+      ...recurringBills,
       profileQuery: () => ({ queryKey: ['profile'] }),
       recurringBillsQuery: () => ({ queryKey: ['history'] }),
       billPlansQuery: () => ({ queryKey: ['tracking'] }),
       queryKeys: { notifications: ['notifications'] },
       fetchProfile: async () => profile,
+      fetchAccounts,
       toIsoDateInTimeZone: () => today,
       saveBillOccurrence,
     },
@@ -1374,6 +1376,71 @@ test('a stalled occurrence RPC or post-write refresh releases the mutation and c
     await new Promise(setImmediate);
     assert.equal(writes.length, 1);
     assert.equal(observer.getCurrentResult().isError, true);
+  }
+});
+
+test('checking a stalled payment reports when a schedule edit removed its due date', async () => {
+  const due = { bill, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: plan.amount_cents };
+  const ui = workspace({ historyStatus: 'ready', bills: [bill], events: [due] });
+  let latestPlan = plan;
+  let writes = 0;
+  const { bills } = billMutation({ refetch: async () => ({ data: { plans: [latestPlan], overrides: [] } }) });
+  ui.result.change = async () => { writes++; throw new Error('Uncertain'); };
+  ui.result.checkPaymentStatus = bills.checkPaymentStatus;
+  await ui.render().find('BillEvents').onStatus(due, 'paid');
+  latestPlan = { ...plan, anchor_date: '2026-12-26', updated_at: 'new-revision' };
+  ui.data.events = [{ ...due, date: latestPlan.anchor_date, nominalDate: latestPlan.anchor_date }];
+  ui.data.upcoming = ui.data.events;
+
+  ui.render().find('Button', 'Check payment status').onPress();
+  await new Promise(setImmediate);
+  const checked = ui.render();
+  assert.match(checked.text, /This due date is no longer available/);
+  assert.equal(checked.find('Button', 'Review payment'), undefined);
+  assert.equal(checked.find('BillEvents').paymentStatusPending, false);
+  assert.equal(writes, 1);
+});
+
+test('payment checks keep moved and marked calendar dates and omit stale expected dates', async () => {
+  const moved = { bill_id: plan.id, nominal_date: plan.anchor_date, moved_date: '2026-12-26', status: 'expected', ignored_payment_ids: [] };
+  const rescheduled = { ...plan, anchor_date: '2026-12-25', cadence: 'monthly' };
+  const cases = [
+    [plan, [moved], 'expected'],
+    [rescheduled, [moved], null],
+    [rescheduled, [{ ...moved, status: 'paid' }], 'paid'],
+    [rescheduled, [{ ...moved, moved_date: null, status: 'skipped' }], 'skipped'],
+    [{ ...plan, classification: 'subscription', cancellation_effective_date: plan.anchor_date }, [], null],
+    [{ ...plan, state: 'hidden' }, [{ ...moved, status: 'paid' }], null],
+  ];
+  for (const [latest, overrides, expected] of cases) {
+    const { bills } = billMutation({ refetch: async () => ({ data: { plans: [latest], overrides } }) });
+    const status = await bills.checkPaymentStatus({ billId: plan.id, nominalDate: plan.anchor_date });
+    assert.equal(status, expected, JSON.stringify({ latest, overrides }));
+  }
+});
+
+test('payment checks verify the linked account and statement card are still eligible', async () => {
+  const checking = { id: 'checking', name: 'Checking', household_id: 'home' };
+  const card = { id: 'card', name: 'Card', household_id: 'home' };
+  const latestPlan = { ...plan, account_id: checking.id, card_account_id: card.id };
+  const cases = [
+    [[checking, card], 'expected'],
+    [[checking], null],
+    [[checking, { ...card, is_hidden: true }], null],
+    [[{ ...checking, deleted_at: today }, card], null],
+    [[{ ...checking, merged_into_account_id: 'replacement' }, card], null],
+    [[{ ...checking, household_id: 'another-household' }, card], null],
+  ];
+  for (const [accounts, expected] of cases) {
+    const { bills } = billMutation({
+      refetch: async () => ({ data: { plans: [latestPlan], overrides: [] } }),
+      fetchAccounts: async (_client, signal) => {
+        assert.equal(signal.aborted, false);
+        return accounts;
+      },
+    });
+    const status = await bills.checkPaymentStatus({ billId: plan.id, nominalDate: plan.anchor_date });
+    assert.equal(status, expected, JSON.stringify(accounts));
   }
 });
 
