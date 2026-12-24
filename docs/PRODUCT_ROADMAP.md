@@ -16,13 +16,21 @@ cancel once and switch to a second account. Check both tabs, Back and reload.
 Repeat with browser messaging unavailable and with a failed storage removal.
 The earlier account’s balances, forms and transactions must stay out of the
 new session. After a failed local sign-out, keep the old workspace covered.
-Try **Continue sign-in** only after verifying the same login again. When tab
-storage is available, a reload preserves this warning for that login.
+Choose **Continue sign-in** to verify that the saved login is still current.
+When tab storage is available, a reload preserves this warning for that login.
 Repeat with an expired login while offline. Local sign-out should finish
 without waiting for server revocation. A delayed response must leave the
 next login intact.
-Repeat on iPhone and Android, including a restart after sign-out. Check that
-the Settings label and tap target clear the device’s navigation controls.
+Hold a password, registration or sign-in link response while a different
+browser tab signs out or signs in. Releasing the earlier response must leave
+the newer decision intact. Repeat with a delayed return to a phone.
+
+On iPhone and Android, check that the Settings label and tap target clear
+the device’s navigation controls. Restart after switching and after sign-out.
+Repeat with a failed keystore write. The interrupted exit warning uses a
+login identifier or a generic flag in app storage. If both storage systems
+reject writes, the app can only keep that warning until the process ends.
+Never hand off a device until sign-out succeeds.
 
 These checks take priority over the broader feature sequence below.
 They require no bank connection or changes to the hosted database.

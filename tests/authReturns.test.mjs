@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
+import { forgetLocalSession, guardSessionWrites, webExchangeKey } from '../apps/mintea/lib/authSession.ts';
+import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
+
+const key = 'test-session';
+const verifierKey = key + '-code-verifier';
+const claimKey = webExchangeKey(key);
+const verifier = JSON.stringify('accepted-verifier/recovery');
+const nextVerifier = JSON.stringify('later-verifier');
+const session = (id) => ({
+  user: { id },
+  access_token: id + '-access',
+  refresh_token: id + '-refresh',
+  expires_at: Math.floor(Date.now() / 1000) + 3600,
+  expires_in: 3600,
+  token_type: 'bearer',
+});
+const original = session('original');
+const pending = session('pending');
+const next = session('next');
+const credentials = { email: 'fictional@example.invalid', password: 'fixture' };
+
+function fixture(t, entries = []) {
+  const values = new Map(entries);
+  const storage = () => createWebAuthStorage(() => ({
+    getItem: (name) => values.get(name) ?? null,
+    setItem: (name, value) => { values.set(name, value); },
+    removeItem: (name) => { values.delete(name); },
+  }), async (write) => write());
+  function open(fetch, options = {}) {
+    const guarded = guardSessionWrites(storage(), key, () => new AuthRetryableFetchError('Session changed.', 409), fetch);
+    const auth = new AuthClient({
+      url: 'https://fixture.invalid/auth/v1',
+      storage: guarded, storageKey: key, fetch: guarded.fetch,
+      autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true,
+      persistSession: true, flowType: 'pkce', ...options,
+    });
+    t.after(() => auth.dispose());
+    return auth;
+  }
+  return { values, open, storage: storage() };
+}
+
+for (const kind of ['pkce', 'password']) {
+  for (const replacement of ['signed out', 'switched accounts']) {
+    test(`a held ${kind} reply cannot commit after the reviewed session ${replacement}`, { timeout: 5000 }, async (t) => {
+      const env = fixture(t, [[key, JSON.stringify(original)], [verifierKey, verifier]]);
+      const started = Promise.withResolvers();
+      const reply = Promise.withResolvers();
+      const old = env.open(async (url) => {
+        assert.equal(new URL(url).searchParams.get('grant_type'), kind);
+        started.resolve();
+        return reply.promise;
+      });
+      const request = kind === 'pkce' ? old.exchangeCodeForSession('fixture') : old.signInWithPassword(credentials);
+      await started.promise;
+
+      assert.ok(await forgetLocalSession(env.storage, key, original));
+      if (replacement === 'switched accounts') {
+        const arriving = env.open(async () => Response.json(next));
+        assert.ifError((await arriving.signInWithPassword(credentials)).error);
+        await env.storage.setItem(verifierKey, nextVerifier);
+      }
+      reply.resolve(Response.json(pending));
+
+      assert.match((await request).error?.message, /Session changed/);
+      if (replacement === 'signed out') assert.equal(env.values.size, 0);
+      else {
+        assert.equal(JSON.parse(env.values.get(key)).user.id, next.user.id);
+        assert.equal(env.values.get(verifierKey), nextVerifier);
+        assert.ok(!env.values.has(claimKey));
+      }
+    });
+  }
+}
+
+test('a held password reply stays retired after another login signs out again', { timeout: 5000 }, async (t) => {
+  const env = fixture(t);
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const leaving = env.open(async () => {
+    started.resolve();
+    return reply.promise;
+  });
+  const attempt = leaving.signInWithPassword(credentials);
+  await started.promise;
+  const arriving = env.open(async () => Response.json(next));
+  assert.ifError((await arriving.signInWithPassword(credentials)).error);
+  assert.ok(await forgetLocalSession(env.storage, key, next));
+  reply.resolve(Response.json(pending));
+
+  assert.match((await attempt).error?.message, /Session changed/);
+  assert.equal(env.values.size, 0);
+});
+
+test('a delayed sign-up session cannot overtake a password sign-in in another tab', { timeout: 5000 }, async (t) => {
+  const env = fixture(t);
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const signup = env.open(async (url) => {
+    assert.equal(new URL(url).pathname, '/auth/v1/signup');
+    started.resolve();
+    return reply.promise;
+  });
+  const attempt = signup.signUp(credentials);
+  await started.promise;
+  const arrival = env.open(async () => Response.json(next));
+  assert.ifError((await arrival.signInWithPassword(credentials)).error);
+  reply.resolve(Response.json(pending));
+
+  assert.match((await attempt).error?.message, /Session changed/);
+  assert.equal(JSON.parse(env.values.get(key)).user.id, next.user.id);
+  assert.ok(!env.values.has(claimKey));
+});
+
+test('an email-confirmed sign-up leaves its verifier for the fresh callback', async (t) => {
+  const env = fixture(t);
+  const auth = env.open(async (url) => new URL(url).pathname.endsWith('/signup')
+    ? Response.json({ id: pending.user.id })
+    : Response.json(pending));
+  const { data, error } = await auth.signUp(credentials);
+  assert.ifError(error);
+  assert.equal(data.session, null);
+  assert.ok(env.values.has(verifierKey));
+  assert.ok(!env.values.has(claimKey));
+
+  assert.ifError((await auth.exchangeCodeForSession('fixture')).error);
+  assert.equal(JSON.parse(env.values.get(key)).user.id, pending.user.id);
+  assert.deepEqual([...env.values.keys()], [key]);
+});
+
+for (const successful of [true, false]) {
+  test(`old PKCE ${successful ? 'success' : 'failure'} preserves a newer verifier in the same client`,
+    { timeout: 5000 }, async (t) => {
+      const env = fixture(t, [[verifierKey, verifier]]);
+      const started = Promise.withResolvers();
+      const reply = Promise.withResolvers();
+      const callback = env.open(async (url) => {
+        if (new URL(url).pathname.endsWith('/recover')) return Response.json({});
+        started.resolve();
+        return reply.promise;
+      });
+      const attempt = callback.exchangeCodeForSession('fixture');
+      await started.promise;
+      assert.ifError((await callback.resetPasswordForEmail(credentials.email)).error);
+      const replacement = env.values.get(verifierKey);
+      assert.ok(replacement && replacement !== verifier);
+      reply.resolve(successful ? Response.json(pending) :
+        Response.json({ message: 'Expired callback' }, { status: 400 }));
+
+      assert.ok((await attempt).error);
+      assert.deepEqual([...env.values], [[verifierKey, replacement]]);
+    });
+}
+
+test('a fresh PKCE recovery saves the session and consumes only its verifier', async (t) => {
+  const env = fixture(t, [[verifierKey, verifier]]);
+  const auth = env.open(async (url, options) => {
+    assert.equal(new URL(url).searchParams.get('grant_type'), 'pkce');
+    assert.equal(JSON.parse(options.body).code_verifier, 'accepted-verifier');
+    return Response.json(next);
+  });
+
+  const { data, error } = await auth.exchangeCodeForSession('fixture');
+  assert.ifError(error);
+  assert.equal(data.redirectType, 'recovery');
+  assert.equal(JSON.parse(env.values.get(key)).user.id, next.user.id);
+  assert.deepEqual([...env.values.keys()], [key]);
+});
+
+test('an unsuccessful PKCE callback cleans up its own verifier and claim', async (t) => {
+  const env = fixture(t, [[verifierKey, verifier]]);
+  const auth = env.open(async () => Response.json({ message: 'Expired callback' }, { status: 400 }));
+  assert.match((await auth.exchangeCodeForSession('fixture')).error?.message, /Expired callback/);
+  assert.equal(env.values.size, 0);
+});
+
+for (const replace of [false, true]) {
+  test(`browser initialization's second PKCE save ${replace ? 'cannot displace a newer login' : 'keeps a fresh login'}`, async (t) => {
+    const env = fixture(t, [[verifierKey, verifier]]);
+    const window = {
+      location: { href: 'https://fixture.invalid/reset-password?code=fixture' },
+      history: {
+        replaceState() {
+          if (replace) env.values.set(key, JSON.stringify(next));
+        },
+      },
+    };
+    for (const [name, value] of Object.entries({ window, document: {} })) {
+      const original = Object.getOwnPropertyDescriptor(globalThis, name);
+      t.after(() => {
+        if (original) Object.defineProperty(globalThis, name, original);
+        else delete globalThis[name];
+      });
+      Object.defineProperty(globalThis, name, { value, configurable: true });
+    }
+    const callback = env.open(async () => Response.json(pending), { detectSessionInUrl: true });
+
+    const { error } = await callback.initialize();
+    if (replace) assert.match(error?.message, /Session changed/);
+    else assert.ifError(error);
+    assert.equal(JSON.parse(env.values.get(key)).user.id, replace ? next.user.id : pending.user.id);
+    assert.deepEqual([...env.values.keys()], [key]);
+  });
+}

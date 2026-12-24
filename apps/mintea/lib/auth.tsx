@@ -19,7 +19,7 @@ import {
 } from '@mintea/core';
 
 import { sessionDataClient, supabase } from './supabase';
-import { authSessionKey, nativeExitWarning, sessionStorage } from './sessionStorage';
+import { authSessionKey, nativeExitWarning, sdkSessionStorage, sessionStorage } from './sessionStorage';
 import { createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession } from './authSession';
 import { revokeCurrentDeviceSession, type SignInStatus } from './authFlow';
 import { applySessionEvent, initialSessionState, interruptedExit, observeBrowserSession, rememberExit, storedIdentity } from './sessionState';
@@ -140,10 +140,12 @@ export function AuthProvider({
       const { error } =
         link.kind === 'code'
           ? await client.auth.exchangeCodeForSession(link.code)
-          : await client.auth.setSession({
-              access_token: link.accessToken,
-              refresh_token: link.refreshToken,
-            });
+          : await sdkSessionStorage.withTokenReturn(link.accessToken, () => client.auth.setSession({
+            access_token: link.accessToken,
+            refresh_token: link.refreshToken,
+          })).catch((caught: unknown) => ({
+            error: caught instanceof Error ? caught : new Error('Could not check this sign-in link.'),
+          }));
 
       if (error) {
         if (link.isRecovery) setIsRecoveringPassword(false);

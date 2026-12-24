@@ -92,6 +92,118 @@ test('a native startup refresh retry leaves a newly published recovery verifier 
   }
 });
 
+for (const grant of ['pkce', 'password']) {
+  test(`a held native ${grant} response cannot restore the login after local sign-out`, { timeout: 5000 }, async (t) => {
+    const { storage, open } = fixture();
+    const verifier = key + '-code-verifier';
+    const old = {
+      ...session('old', 'original'), refresh_token: 'fixture-refresh',
+      expires_at: Math.floor(Date.now() / 1000) + 3600, expires_in: 3600,
+    };
+    const returned = { ...old, ...session('old', 'delayed-return') };
+    const replacement = { ...old, ...session('other', 'replacement') };
+    await storage.setItem(key, JSON.stringify(old));
+    await storage.setItem(verifier, JSON.stringify('fixture-verifier'));
+    const started = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409), async (url) => {
+      const requestedGrant = new URL(url).searchParams.get('grant_type');
+      if (requestedGrant === 'password' && grant !== requestedGrant) return Response.json(replacement);
+      assert.equal(requestedGrant, grant);
+      started.resolve();
+      return reply.promise;
+    });
+    const auth = new AuthClient({
+      url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
+      autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true,
+      flowType: 'pkce', fetch: guarded.fetch,
+    });
+    t.after(() => auth.dispose());
+    const credentials = { email: 'fictional@example.invalid', password: 'fixture' };
+    const attempt = grant === 'pkce' ? auth.exchangeCodeForSession('fixture') : auth.signInWithPassword(credentials);
+    await started.promise;
+    assert.ok(await forgetLocalSession(storage, key, old));
+    reply.resolve(Response.json(returned));
+    assert.match((await attempt).error?.message, /Session changed/);
+    assert.equal(await open().getItem(key), null);
+    assert.equal(await open().getItem(verifier), null);
+
+    // A new callback or password login must still be able to write through
+    // the native removal fence after a successful sign-out.
+    if (grant === 'pkce') {
+      assert.ifError((await auth.signInWithPassword(credentials)).error);
+      assert.equal(JSON.parse(await open().getItem(key)).user.id, 'other');
+    }
+  });
+}
+
+test('a fresh native recovery callback saves a login and consumes only its verifier', async (t) => {
+  const { storage } = fixture();
+  const verifier = key + '-code-verifier';
+  const previous = session('old', 'signed-out');
+  await storage.setItem(key, JSON.stringify(previous));
+  assert.ok(await forgetLocalSession(storage, key, previous));
+  await storage.setItem(verifier, JSON.stringify('fresh-verifier/recovery'));
+  const fresh = { ...session('fresh', 'callback'), refresh_token: 'fixture-refresh', expires_in: 3600 };
+  const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409), async (url, options) => {
+    assert.equal(new URL(url).searchParams.get('grant_type'), 'pkce');
+    assert.equal(JSON.parse(options.body).code_verifier, 'fresh-verifier');
+    return Response.json(fresh);
+  });
+  const auth = new AuthClient({
+    url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
+    autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true,
+    flowType: 'pkce', fetch: guarded.fetch,
+  });
+  t.after(() => auth.dispose());
+  const result = await auth.exchangeCodeForSession('fixture');
+  assert.ifError(result.error);
+  assert.equal(result.data.redirectType, 'recovery');
+  assert.equal(JSON.parse(await storage.getItem(key)).user.id, 'fresh');
+  assert.equal(await storage.getItem(verifier), null);
+});
+
+for (const leaving of [false, true]) {
+  test(`a native token link ${leaving ? 'cannot restore access after sign-out' : 'establishes a fresh login'}`,
+    { timeout: 5000 }, async (t) => {
+      const { storage, open } = fixture();
+      const old = session('old', 'reviewed');
+      if (leaving) await storage.setItem(key, JSON.stringify(old));
+      const expiry = Math.floor(Date.now() / 1000) + 3600;
+      const toBase64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+      const token = `${toBase64({ alg: 'HS256' })}.${toBase64({ sub: 'fresh', session_id: 'token-link', exp: expiry })}.fixture`;
+      const started = Promise.withResolvers();
+      const response = Promise.withResolvers();
+      const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409), async (url, options) => {
+        assert.equal(new URL(url).pathname, '/auth/v1/user');
+        assert.equal(new Headers(options.headers).get('authorization'), `Bearer ${token}`);
+        started.resolve();
+        return response.promise;
+      });
+      const auth = new AuthClient({
+        url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
+        autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true,
+        flowType: 'pkce', fetch: guarded.fetch,
+      });
+      t.after(() => auth.dispose());
+      const attempt = guarded.withTokenReturn(token, () => auth.setSession({
+        access_token: token,
+        refresh_token: 'fixture-refresh',
+      }));
+      await started.promise;
+      if (leaving) assert.ok(await forgetLocalSession(storage, key, old));
+      response.resolve(Response.json({ id: 'fresh' }));
+      const { error } = await attempt;
+      if (leaving) {
+        assert.match(error?.message, /Session changed/);
+        assert.equal(await open().getItem(key), null);
+      } else {
+        assert.ifError(error);
+        assert.equal(JSON.parse(await open().getItem(key)).user.id, 'fresh');
+      }
+    });
+}
+
 test('older numeric chunks remain readable and the next write retires them and plaintext', async () => {
   const { secure, legacy, storage, open } = fixture();
   const chunks = splitIntoChunks(oldValue);

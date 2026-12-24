@@ -81,6 +81,11 @@ type LocalStorage = {
   removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[], onCommit?: () => void): Promise<boolean>;
 };
 
+type AuthReturn = { claim: string; previousLogin: string | null; verifier?: string };
+// A native HTTP request lives only as long as this process. The keystore's
+// conditional update rechecks the claim before publishing the active pointer.
+const nativeReturns = new WeakMap<LocalStorage['removeIfCurrent'], AuthReturn>();
+
 export function storedAccessToken(serialized: string | null): string | null {
   try {
     const value = serialized && JSON.parse(serialized)?.access_token;
@@ -111,11 +116,13 @@ export async function forgetLocalSession(
   // Re-read under the same storage lock as credential and verifier writes.
   // Native storage's public read can mask a failed durable deletion.
   let accessToken: string | null = null;
+  const browser = 'readSessionSnapshot' in storage;
   const removed = await storage.removeIfCurrent(key, (raw) => {
     if (!isCurrent() || !matchesStoredSession(raw, expected)) return false;
+    if (!browser) nativeReturns.delete(storage.removeIfCurrent);
     accessToken = storedAccessToken(raw);
     return true;
-  }, [`${key}-code-verifier`, ...related], onCommit);
+  }, [`${key}-code-verifier`, ...(browser ? [webExchangeKey(key)] : []), ...related], onCommit);
   return removed ? { accessToken } : null;
 }
 
@@ -129,8 +136,11 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   const observed = new Set<string>();
   const verifierKey = sessionKey + '-code-verifier';
   const userKey = sessionKey + '-user';
-  // Implicit SDK sign-out (expiry or revocation) also retires browser returns.
-  const browserExit: AuthStorageEntry[] = 'readSessionSnapshot' in storage ? [[webExchangeKey(sessionKey), null]] : [];
+  const browser = 'readSessionSnapshot' in storage;
+  const returnKey = webExchangeKey(sessionKey);
+  const returns = new Map<string, AuthReturn>();
+  const installingTokens = new Set<string>();
+  const browserExit: AuthStorageEntry[] = browser ? [[returnKey, null]] : [];
   let lastRead: string | null = null;
   let verifier: string | null = null;
   let failedRefresh: CleanupSnapshot | null = null;
@@ -196,10 +206,130 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     return response;
   }
 
+  async function removeVerifier(expected: string | null) {
+    if (expected !== null) await storage.removeIfCurrent(verifierKey, (raw) => raw === expected, []);
+  }
+
+  async function beginReturn(expectedVerifier?: string): Promise<AuthReturn> {
+    const attempt: AuthReturn = { claim: '', previousLogin: null, verifier: expectedVerifier };
+    if (!browser) {
+      nativeReturns.set(storage.removeIfCurrent, attempt);
+      attempt.previousLogin = loginId(await storage.getItem(sessionKey));
+      if (nativeReturns.get(storage.removeIfCurrent) !== attempt) throw staleWrite();
+      return attempt;
+    }
+
+    attempt.claim = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}:${Math.random()}`;
+    const claimed = await storage.updateIfCurrent(sessionKey, (raw) => {
+      attempt.previousLogin = loginId(raw);
+      return true;
+    }, [[returnKey, attempt.claim]], expectedVerifier ? [[verifierKey, expectedVerifier]] : []);
+    if (!claimed) throw staleWrite();
+    return attempt;
+  }
+
+  async function retireReturn(attempt: AuthReturn, cleanVerifier: boolean) {
+    if (!browser) {
+      if (nativeReturns.get(storage.removeIfCurrent) !== attempt) return;
+      nativeReturns.delete(storage.removeIfCurrent);
+      if (cleanVerifier && attempt.verifier) await removeVerifier(attempt.verifier);
+      return;
+    }
+    const ownsClaim = (raw: string | null) => raw === attempt.claim;
+    try {
+      if (cleanVerifier && attempt.verifier) {
+        await storage.updateIfCurrent(returnKey, ownsClaim, [[verifierKey, null]], [[verifierKey, attempt.verifier]]);
+      }
+    } finally {
+      await storage.removeIfCurrent(returnKey, ownsClaim, []);
+    }
+  }
+
+  async function sendSignIn(input: RequestInfo | URL, init: RequestInit, kind: 'pkce' | 'password' | 'signup') {
+    let submittedVerifier: string | undefined;
+    // Match the verifier in the SDK's actual request. Its prior storage read
+    // can already be stale by the time fetch starts.
+    if (kind === 'pkce') {
+      const raw = await storage.getItem(verifierKey);
+      const codeVerifier = raw && JSON.parse(raw)?.split('/')[0];
+      if (!raw || !codeVerifier || codeVerifier !== JSON.parse(String(init.body)).code_verifier) throw staleWrite();
+      submittedVerifier = raw;
+    }
+
+    const signupVerifier = kind === 'signup' ? verifier : null;
+    const attempt = await beginReturn(submittedVerifier);
+
+    let response: Response | undefined;
+    let expectsSave = false;
+    try {
+      response = await send(input, init);
+      if (response.ok) {
+        const data = await response.clone().json();
+        if (typeof data?.access_token === 'string' && data.access_token && data.refresh_token && data.expires_in &&
+            (kind === 'signup' || data.user || typeof data.id === 'string')) {
+          returns.set(data.access_token, attempt);
+          expectsSave = true;
+        }
+      }
+      return response;
+    } finally {
+      if (!expectsSave) {
+        try {
+          if (!response?.ok) await removeVerifier(signupVerifier);
+        } finally {
+          // The SDK requests unconditional verifier deletion on failure.
+          // Remove only the verifier owned by this attempt.
+          await retireReturn(attempt, true);
+        }
+      }
+    }
+  }
+
+  async function sendRecoveryRequest(input: RequestInfo | URL, init: RequestInit) {
+    const expected = verifier;
+    let response: Response | undefined;
+    try {
+      response = await send(input, init);
+      return response;
+    } finally {
+      if (!response?.ok) await removeVerifier(expected);
+    }
+  }
+
+  async function saveReturn(value: string, attempt: AuthReturn) {
+    const expected: AuthStorageEntry[] = attempt.verifier ? [[verifierKey, attempt.verifier]] : [];
+    const updates: AuthStorageEntry[] = [[sessionKey, value]];
+    const isCurrent = (raw: string | null) => loginId(raw) === attempt.previousLogin &&
+      (browser || nativeReturns.get(storage.removeIfCurrent) === attempt);
+    if (browser) {
+      expected.push([returnKey, attempt.claim]);
+      updates.unshift([returnKey, null]);
+      if (attempt.verifier) updates.unshift([verifierKey, null]);
+    }
+    try {
+      if (!await storage.updateIfCurrent(sessionKey, isCurrent, updates, expected)) throw staleWrite();
+    } catch (error) {
+      await retireReturn(attempt, false);
+      throw error;
+    }
+    if (!browser) {
+      // The session is already durable. A cleanup failure cannot undo it.
+      await retireReturn(attempt, true).catch(() => {});
+    }
+  }
+
   // Supabase coalesces refreshes per client. Its final read after a rejection
   // can already see a *different* expired login. Bind cleanup to the submitted
   // refresh token before the network call, not whichever record it reads last.
   const guardedFetch: typeof fetch = async (input, init) => {
+    if (init?.method === 'POST') {
+      const url = String(input);
+      const grant = /\/auth\/v1\/token\?.*\bgrant_type=(pkce|password)(?:&|$)/.exec(url)?.[1];
+      if (grant === 'pkce' || grant === 'password') return sendSignIn(input, init, grant);
+      if (/\/auth\/v1\/signup(?:\?|$)/.test(url)) return sendSignIn(input, init, 'signup');
+      if (/\/auth\/v1\/recover(?:\?|$)/.test(url)) return sendRecoveryRequest(input, init);
+    }
+
     if (init?.method !== 'POST' || typeof init.body !== 'string' ||
         !/[?&]grant_type=refresh_token(?:&|$)/.test(String(input))) return sendOtherRequest(input, init);
     const original = retry?.body === init.body && Date.now() < retry.retryUntil ? retry : null;
@@ -226,10 +356,10 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       throw error;
     }
   };
-  function sessionId(raw: string | null): string | null {
+  function loginId(raw: string | null): string | null {
     try {
       const session: Session | null = raw === null ? null : JSON.parse(raw);
-      return session ? localSessionId(session) : null;
+      return session ? localSessionId(session) ?? storedAccessToken(raw) : null;
     } catch {
       return null;
     }
@@ -237,25 +367,53 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   return {
     ...storage,
     fetch: guardedFetch,
+    async withTokenReturn<T>(token: string, install: () => Promise<T>): Promise<T> {
+      // The native compatibility link supplies the access token itself. Its
+      // GET /user is otherwise indistinguishable from an ordinary user read.
+      if (installingTokens.has(token)) throw staleWrite();
+      installingTokens.add(token);
+      let attempt: AuthReturn | undefined;
+      try {
+        attempt = await beginReturn();
+        returns.set(token, attempt);
+        return await install();
+      } finally {
+        installingTokens.delete(token);
+        if (attempt && returns.get(token) === attempt) {
+          returns.delete(token);
+          await retireReturn(attempt, false);
+        }
+      }
+    },
     async getItem(key: string) {
       const raw = await storage.getItem(key);
-      if (key === verifierKey) verifier = raw;
       if (key === sessionKey) {
         lastRead = raw;
-        const id = sessionId(raw);
+        const id = loginId(raw);
         if (id) observed.add(id);
       }
       return raw;
     },
     async setItem(key: string, value: string) {
-      const id = key === sessionKey ? sessionId(value) : null;
-      if (key === sessionKey && rotated && storedAccessToken(value) === rotated.token) {
+      if (key === verifierKey && !browser && nativeReturns.get(storage.removeIfCurrent)?.verifier) {
+        nativeReturns.delete(storage.removeIfCurrent);
+      }
+      const id = key === sessionKey ? loginId(value) : null;
+      const token = key === sessionKey ? storedAccessToken(value) : null;
+      const returning = token ? returns.get(token) : undefined;
+      if (returning && token) {
+        returns.delete(token);
+        await saveReturn(value, returning);
+        // Browser initialization saves the callback twice. Its second write
+        // must still match the login that was just committed.
+        if (id) observed.add(id);
+      } else if (key === sessionKey && rotated && token === rotated.token) {
         const { original } = rotated;
         rotated = null;
         if (!original || !await storage.setIfCurrent(key, value, (raw) => raw === original)) throw staleWrite();
       } else if (id && observed.has(id)) {
         // Other updates (e.g. MFA) must still belong to the current login.
-        if (!await storage.setIfCurrent(key, value, (raw) => sessionId(raw) === id)) throw staleWrite();
+        if (!await storage.setIfCurrent(key, value, (raw) => loginId(raw) === id)) throw staleWrite();
       } else await storage.setItem(key, value);
       if (key === sessionKey) lastRead = value;
       if (key === verifierKey) verifier = value;
@@ -263,13 +421,9 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     async removeItem(key: string) {
       // _removeSession asks for all three keys in order. Only the first call
       // can delete the group. Never repeat its cleanup against a newer flow.
-      if (key === userKey) return;
-      if (key === verifierKey) {
-        const expected = verifier;
-        verifier = null;
-        if (expected !== null) await storage.removeIfCurrent(key, (value) => value === expected, []);
-        return;
-      }
+      // Verifier deletion is scoped to the originating HTTP request or
+      // included in an atomic session removal. SDK callbacks are unscoped.
+      if (key === userKey || key === verifierKey) return;
       if (key !== sessionKey) return storage.removeItem(key);
       const attempt = revokedUser ?? failedRefresh;
       const expected = attempt ? attempt.raw : lastRead;
@@ -279,7 +433,11 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       lastRead = null;
       verifier = null;
       if (expected === null) return;
-      await storage.updateIfCurrent(key, (raw) => raw === expected,
+      await storage.updateIfCurrent(key, (raw) => {
+        if (raw !== expected) return false;
+        if (!browser) nativeReturns.delete(storage.removeIfCurrent);
+        return true;
+      },
         [...browserExit, [key, null], [verifierKey, null], [userKey, null]],
         attempt ? [[verifierKey, attempt.verifier]] : []);
     },
