@@ -37,7 +37,9 @@ export async function prepareCsvImport(
   client: MinteaClient,
   input: CsvImportInput,
   approval?: CsvImportApproval,
+  signal?: RequestSignal,
 ): Promise<{ plan: ImportPlan; imported: number; changed: boolean }> {
+  if (signal?.aborted) throw new Error('Import canceled.');
   const args = {
     p_account_id: input.accountId,
     p_currency: input.currency,
@@ -57,8 +59,8 @@ export async function prepareCsvImport(
     } : {}),
   };
   const categoryReview = approval?.categoryReview;
-  const { data, error } = approval && categoryReview?.assignments.length
-    ? await client.rpc('import_reviewed_csv_transactions_v4', {
+  const request = approval && categoryReview?.assignments.length
+    ? client.rpc('import_reviewed_csv_transactions_v4', {
       ...args,
       p_approved_lines: approval.approved,
       p_reviewed_possible_lines: approval.reviewedPossible,
@@ -77,8 +79,10 @@ export async function prepareCsvImport(
           group_id: choice.groupId, group_name: choice.groupName, group_type: choice.groupType,
         })),
       },
-    }).single()
-    : await client.rpc('import_reviewed_csv_transactions_v3', args).single();
+    })
+    : client.rpc('import_reviewed_csv_transactions_v3', args);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request).single();
+  if (signal?.aborted) throw new Error('Import canceled.');
   if (error) {
     if (categoryReview?.assignments.length && ['PGRST202', '42883'].includes(error.code)) {
       throw new Error('Reviewed categories are currently unavailable. Your import was not saved.');

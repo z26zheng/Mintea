@@ -31,6 +31,7 @@ import {
   type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress, type CsvStatementFormat,
 } from '../../lib/csvImportChecklist';
 import { useRouteModal } from '../../lib/routeModal';
+import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useDismiss } from '../../lib/useDismiss';
 import { useInlineFocus } from '../../lib/useInlineFocus';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
@@ -73,6 +74,7 @@ type SourceFile = ReturnType<typeof parseTransactionCsvFile> & { name: string; r
 type DescriptionChoice = 'skip-rows' | 'full-text';
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput };
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number };
+type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; attempt: string; controller: AbortController };
 type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
 
 function Import() {
@@ -146,6 +148,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [acknowledgedOverlap, setAcknowledgedOverlap] = useState<string | null>(null);
   const [reviewRevision, setReviewRevision] = useState(0);
   const activeRequest = useRef(false);
+  const importController = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => {
+    const controller = importController.current;
+    importController.current = null;
+    controller?.abort();
+  }, []);
   const fileRevision = useRef(source?.revision ?? 0);
   const manualAccountTrigger = useRef<View>(null);
   const destinationTrigger = useRef<View>(null);
@@ -312,16 +320,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [accounts.isSuccess, accounts.isFetching, accounts.isPaused, importable]);
 
   const run = useMutation({
-    mutationFn: async ({ input, approval, scope }: { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval }) => {
-      const [reader, [destination]] = await Promise.all([fetchProfile(client), fetchActiveAccountsForExport(client, input.accountId)]);
-      if (reader.id !== readerId || reader.household_id !== householdId || !destination ||
+    // An offline review must not become a queued write when the connection returns.
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async ({ input, approval, scope, attempt, controller }: ImportRequest) => {
+      const [reader, [destination]] = await withRequestDeadline((signal) => Promise.all([
+        fetchProfile(client, signal), fetchActiveAccountsForExport(client, input.accountId, signal),
+      ]), 'The destination check took too long. No import started.', 15_000, controller);
+      if (controller.signal.aborted || currentReview.current !== attempt ||
+          reader.id !== readerId || reader.household_id !== householdId || !destination ||
           !manualActivityAccounts([destination], householdId, readerId).eligible.length ||
           destination.name !== scope.destination.name || csvImportDestinationIdentity(destination) !== scope.destination.identity) {
         throw new Error('The destination or your household access changed. Choose the account and review the import again.');
       }
-      return prepareCsvImport(client, input, approval);
+      return withRequestDeadline((signal) => prepareCsvImport(client, input, approval, signal), approval
+        ? 'Mintea couldn’t confirm the import. The rows may already be in Activity.'
+        : 'The preview took too long. Your file and settings are still here.', 15_000, controller);
     },
-    onSuccess: async (result, { input, scope, approval }) => {
+    onSuccess: (result, { input, scope, approval, controller }) => {
+      if (importController.current !== controller) return;
       setChoices(new Map());
       if (result.changed) {
         recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
@@ -329,7 +346,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         setOverrides([]);
         setReviewRevision((revision) => revision + 1);
         setError('The ledger changed since your preview. Review the updated rows and any category choices before importing again.');
-        await queryClient.invalidateQueries();
+        void queryClient.invalidateQueries();
       } else if (approval) {
         receipt.clearStatement();
         const lines = new Set(approval.approved);
@@ -339,7 +356,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         setDone({ count: result.imported, categorized: totals ? approval.categoryReview?.assignments.length ?? 0 : 0,
           currency: input.currency, scope, totals, outcome });
         setReview(null);
-        await queryClient.invalidateQueries();
+        void queryClient.invalidateQueries();
       } else {
         recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
         setDone(null);
@@ -348,16 +365,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         setReviewRevision((revision) => revision + 1);
       }
     },
-    onError: (caught, { approval, scope }) => {
+    onError: (caught, { approval, scope, controller }) => {
+      if (importController.current !== controller) return;
       recordMapping(scope.sourceKey, scope.destination);
       setError(!approval ? caught.message : `${caught.message} Preview again before retrying.`);
       if (approval) {
+        // The server may already have committed. Retire even a previously
+        // captured submit handler and ask the matcher before offering Save.
+        currentReview.current = null;
+        setReviewRevision((revision) => revision + 1);
         setReview(null);
         setOverrides([]);
         setChoices(new Map());
+        void queryClient.invalidateQueries({ refetchType: 'none' });
       }
     },
-    onSettled: () => { activeRequest.current = false; },
+    onSettled: () => {
+      importController.current = null;
+      activeRequest.current = false;
+    },
     gcTime: 0,
   });
   const busy = choosingFile || run.isPending;
@@ -559,7 +585,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     activeRequest.current = true;
     focus.request('response');
     setError(null);
+    const controller = new AbortController();
+    importController.current = controller;
     run.mutate({
+      controller, attempt: reviewAttempt,
       input: commit && activeReview ? activeReview.input : { accountId: selected.id, currency: selected.currency, rows: parsed.rows },
       scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
         identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
@@ -584,7 +613,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       ) : null}
       {canPickCsvFiles ? (
         <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
-          {error ? <View ref={focus.target('response')} tabIndex={-1}><ErrorNotice message={maskCsvAccountText(error, sourceNumber)} /></View> : null}
+          {error ? <View ref={focus.target('response')} tabIndex={-1} className="gap-2">
+            <ErrorNotice message={maskCsvAccountText(error, sourceNumber)} />
+            {run.isError && canPreview && !busy && !plan && !done && run.variables?.scope.key === reviewKey ? (
+              <Button label={run.variables.approval ? 'Check for imported rows' : 'Retry preview'} variant="secondary"
+                className="self-start" onPress={() => submit(false)} />
+            ) : null}
+          </View> : null}
           {multiSource && sourceAccounts ? (
             <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings} headingRef={focus.target('file')}
               qualifiers={accountQualifiers}
@@ -1018,7 +1053,7 @@ function ImportPreview({
         <Text className={detailText}>These rows may match pending bank activity. Preview again after the bank posts the hold or after the retry date shown for a removed hold.</Text>
       ) : null}
       {current === 'possible' && possible.length ? (
-        <Text className={detailText}>A posted entry has the same date and amount but a different description. Include a row only if you’ve checked that it represents a separate transaction.</Text>
+        <Text className={detailText}>A posted entry matches the amount and either the posting date or the bank’s purchase date. Include a row only if you’ve checked that it represents a separate transaction.</Text>
       ) : null}
       {list.length ? (
         <View>

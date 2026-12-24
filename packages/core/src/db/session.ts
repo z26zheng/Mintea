@@ -2,6 +2,8 @@ import type { MinteaClient } from './client';
 import { invokeFunction, unwrap } from './client';
 import type { ProfileRow } from '../types/database';
 
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+
 export type DeleteAccountResult = {
   deleted: true;
   /**
@@ -45,27 +47,25 @@ export const deleteAccount = (client: MinteaClient, accessToken: string, reviewR
  * needs. Created automatically by the `on_auth_user_created` trigger, so it
  * always exists for an authenticated user.
  */
-export async function fetchProfile(client: MinteaClient): Promise<ProfileRow> {
+export async function fetchProfile(client: MinteaClient, signal?: RequestSignal): Promise<ProfileRow> {
+  if (signal?.aborted) throw new Error('Profile check canceled.');
   const { data: auth } = await client.auth.getUser();
 
+  if (signal?.aborted) throw new Error('Profile check canceled.');
   if (!auth.user) {
     throw new Error('Not signed in');
   }
 
-  const profile = unwrap(
-    await client.from('profiles').select('*').eq('id', auth.user.id).single(),
-  );
+  const profileQuery = client.from('profiles').select('*').eq('id', auth.user.id);
+  const profile = unwrap(await (signal ? profileQuery.abortSignal(signal) : profileQuery).single());
+  if (signal?.aborted) throw new Error('Profile check canceled.');
 
   // Household time is canonical. Keeping the profile column mirrored makes it
   // convenient to inspect, but this read prevents an out-of-band profile edit
   // from making the UI disagree with server-side Plaid syncs.
-  const household = unwrap(
-    await client
-      .from('households')
-      .select('timezone')
-      .eq('id', profile.household_id)
-      .single(),
-  );
+  const homeQuery = client.from('households').select('timezone').eq('id', profile.household_id);
+  const household = unwrap(await (signal ? homeQuery.abortSignal(signal) : homeQuery).single());
+  if (signal?.aborted) throw new Error('Profile check canceled.');
 
   return { ...profile, timezone: household.timezone };
 }

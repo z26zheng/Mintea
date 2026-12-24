@@ -9,6 +9,7 @@ import { centsToCsvAmount } from '../packages/core/src/domain/csv.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
@@ -54,6 +55,12 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   let sessionScope = {};
   let workflowKey;
   let pending = false;
+  let failed = false;
+  const backend = {
+    profile: async () => profile.data,
+    accounts: async () => accounts,
+    import: () => { throw new Error('Unexpected import RPC'); },
+  };
   let queryRefresh = Promise.resolve();
   const requests = [];
   const destinations = [];
@@ -155,13 +162,16 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       useMutation: (options) => {
         handlers = options;
         return {
-          isPending: pending, variables: requests.at(-1),
-          reset() { pending = false; },
-          mutate(request) { pending = true; requests.push(request); },
+          isPending: pending, isError: failed, variables: requests.at(-1),
+          reset() { pending = failed = false; },
+          mutate(request) { pending = true; failed = false; requests.push(request); },
         };
       },
     },
     '@mintea/core': { ...csv, ...manualAccounts, centsToCsvAmount, accountsQuery: () => ({ queryKey: ['accounts'] }),
+      fetchProfile: (...args) => backend.profile(...args),
+      fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
+      prepareCsvImport: (...args) => backend.import(...args),
       profileQuery: () => ({ queryKey: ['profile'] }), categoryTreeQuery: () => ({ queryKey: ['categoryTree'] }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/CsvColumnMapping': { CsvColumnMapping: 'CsvColumnMapping' },
@@ -180,6 +190,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../lib/accountAccessBoundary': { useStatementSetup: () => setup },
     '../../lib/csvImportChecklist': checklist,
     '../../lib/csvCategoryReview': categoryReview,
+    '../../lib/requestDeadline': { withRequestDeadline },
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => modalOpeners.push({ href, opener, fallback }) },
     '../../lib/useDismiss': { useDismiss: () => dismiss },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({
@@ -196,6 +207,23 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   }
   return {
     requests,
+    backend,
+    async runRequest() {
+      const current = handlers;
+      const variables = requests.at(-1);
+      assert.equal(current.networkMode, 'always');
+      assert.equal(current.retry, false);
+      assert.ok(pending);
+      try {
+        await current.onSuccess(await current.mutationFn(variables), variables);
+      } catch (error) {
+        failed = true;
+        await current.onError(error, variables);
+      } finally {
+        current.onSettled();
+        pending = false;
+      }
+    },
     rotateAccess() {
       for (const slot of slots) slot?.cleanup?.();
       slots.length = 0;
@@ -1038,6 +1066,7 @@ async function previewExitFile(os, outcome) {
 test('web Escape and Back preserve a possible-match review until discard is confirmed', async () => {
   const { view } = await previewExitFile('web', ([possible, exact]) => ({ possibleMatches: [possible], duplicates: [exact] }));
   const reviewing = view.show();
+  assert.match(reviewing.previewText(), /posting date or the bank’s purchase date/);
   assert.equal(reviewing.button('Import 1 transaction'), undefined);
   assert.equal(view.reload(), false);
   assert.equal(view.escape(), false);
@@ -1313,6 +1342,122 @@ test('sign-out and replacement sign-in remove the receipt, draft and any discard
     assert.equal(view.guarded, false);
     assert.deepEqual(view.departures, []);
   }
+});
+
+test('a timed out verification cannot submit a CSV after another review has started', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { view, plan } = await previewExitFile('android', (rows) => ({ toImport: rows }));
+  const profile = Promise.withResolvers();
+  let rpcCount = 0;
+  view.backend.profile = () => profile.promise;
+  view.backend.import = async () => { rpcCount++; return { plan, imported: 2, changed: false }; };
+  const prior = view.show().button('Import 2 transactions');
+  prior.onPress();
+  const verify = view.runRequest();
+  assert.equal(view.show().close.closeDisabled, true);
+  t.mock.timers.tick(15_000);
+  await verify;
+  const retry = view.show();
+  assert.match(retry.error.message, /No import started/);
+  assert.equal(retry.close.closeDisabled, false);
+  assert.equal(retry.button('Import 2 transactions'), undefined);
+  prior.onPress();
+  assert.equal(view.requests.length, 2);
+  retry.button('Check for imported rows').onPress();
+  assert.equal(view.requests.at(-1).approval, undefined);
+  profile.resolve(view.profile.data);
+  await new Promise(setImmediate);
+  assert.equal(rpcCount, 0);
+  assert.equal(view.show().button('Import 2 transactions'), undefined);
+});
+
+test('a stalled CSV preview releases the editor and preserves the original file and format', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = workflow();
+  await view.show().button('Choose CSV file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().control('mdy').onChange('mdy');
+  view.show().button('Preview import').onPress();
+  const held = Promise.withResolvers();
+  let transport;
+  view.backend.import = (_client, _input, _approval, signal) => {
+    transport = signal;
+    return held.promise;
+  };
+  const preview = view.runRequest();
+  await new Promise(setImmediate);
+  assert.equal(transport.aborted, false);
+  t.mock.timers.tick(15_000);
+  await preview;
+  assert.equal(transport.aborted, true);
+  const retry = view.show();
+  assert.match(retry.error.message, /preview took too long/);
+  assert.equal(retry.control('mdy').value, 'mdy');
+  assert.equal(retry.close.closeDisabled, false);
+  retry.button('Retry preview').onPress();
+  assert.deepEqual(view.requests.at(-1).input, view.requests[0].input);
+  held.reject(new Error('Late reply'));
+  await new Promise(setImmediate);
+  assert.equal(view.show().error, undefined);
+  assert.equal(view.show().close.closeDisabled, true);
+});
+
+test('a missing CSV commit receipt requires a read-only preview before another save', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { view, plan } = await previewExitFile('web', (rows) => ({ toImport: rows }));
+  const held = Promise.withResolvers();
+  const attempts = [];
+  view.backend.import = (_client, input, approval, signal) => {
+    attempts.push({ approval, signal });
+    assert.deepEqual(input, view.requests[0].input);
+    return approval ? held.promise : Promise.resolve({
+      plan: { ...plan, toImport: [], duplicates: plan.rows }, imported: 0, changed: false,
+    });
+  };
+  const original = view.show().button('Import 2 transactions');
+  original.onPress();
+  const post = view.runRequest();
+  await new Promise(setImmediate);
+  t.mock.timers.tick(15_000);
+  await post;
+  const retry = view.show();
+  assert.match(retry.error.message, /may already be in Activity/);
+  assert.equal(retry.close.closeDisabled, false);
+  assert.equal(retry.button('Import 2 transactions'), undefined);
+  assert.equal(attempts[0].signal.aborted, true);
+  original.onPress();
+  assert.equal(view.requests.length, 2);
+  retry.button('Check for imported rows').onPress();
+  await view.runRequest();
+  held.resolve({ plan, imported: 2, changed: false });
+  await new Promise(setImmediate);
+  const checked = view.show();
+  assert.deepEqual(attempts.map(({ approval }) => Boolean(approval)), [true, false]);
+  assert.equal(checked.preview.plan.duplicates.length, 2);
+  assert.equal(checked.button('Import 2 transactions'), undefined);
+  assert.equal(checked.button('Done'), undefined);
+  assert.equal(checked.error, undefined);
+  assert.equal(checked.close.closeDisabled, false);
+});
+
+test('switching sign-ins stops an import during destination verification', async () => {
+  const { view } = await previewExitFile('ios', (rows) => ({ toImport: rows }));
+  const held = Promise.withResolvers();
+  let writes = 0;
+  view.backend.accounts = () => held.promise;
+  view.backend.import = () => { writes++; };
+  view.show().button('Import 2 transactions').onPress();
+  const posting = view.runRequest();
+  view.replaceReader('another-reader');
+  view.show();
+  const other = view.show();
+  assert.equal(view.requests.at(-1).controller.signal.aborted, true);
+  held.resolve([account]);
+  await posting;
+  assert.equal(writes, 0);
+  assert.equal(other.preview, undefined);
+  assert.equal(view.show().error, undefined);
 });
 
 test('a posting import blocks removal until its receipt appears, even if cache refresh is pending', async () => {
