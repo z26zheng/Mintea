@@ -215,6 +215,66 @@ test('reviewed matches require a private eligible debit and mask stale reference
   await assert.rejects(saveMatch(db, updated, false, uuid(433)), { code: '40001' });
 }));
 
+test('a weekly debit cannot be taken from the adjacent date it already explains', () => fixture(async (db) => {
+  const { today, nearby } = await reviewedFixture(db);
+  await asUser(db, a);
+  const plan = await matchingPlan(db, nearby, 'Private sample');
+  assert.deepEqual(await matchCandidates(db, plan.id, today), []);
+  const [correct] = await matchCandidates(db, plan.id, nearby);
+  assert.equal(correct.payment_id, privatePayment);
+
+  // Obtain the otherwise valid evidence as the fixture owner. The save must
+  // repeat the adjacent-date check even if a client submits a matching proof.
+  await db.exec('reset role');
+  const { rows: [adjacent] } = await db.query(`select ${matchProjection.split(', ').map((column) => 'proof.' + column).join(', ')}
+    from public.recurring_bill_plans plan
+    join public.accounts account on account.id = plan.account_id
+    join public.transactions payment on payment.id = $3
+    join public.households household on household.id = plan.household_id
+    join public.household_members member on member.household_id = household.id and member.user_id = plan.user_id
+    cross join lateral public.reviewed_bill_payment_evidence(
+      plan, null, account, payment, $2, member.membership_token, household.timezone, false
+    ) proof
+    where plan.id = $1`, [plan.id, today, privatePayment]);
+  assert.equal(adjacent.payment_id, privatePayment);
+  await asUser(db, a);
+  await assert.rejects(saveMatch(db, adjacent, false, uuid(434)), { code: '23505' });
+  assert.deepEqual(await listMatches(db), []);
+  assert.equal((await saveMatch(db, correct, false, uuid(435))).nominal_date, nearby);
+}));
+
+test('overlapping moved dates on one schedule can still be resolved by an explicit match', () => fixture(async (db) => {
+  const { today, nearby } = await reviewedFixture(db);
+  await asUser(db, a);
+  const plan = await matchingPlan(db, nearby, 'Private sample');
+  await db.query('update transactions set date = $2 where id = $1', [privatePayment, today]);
+  await db.query(`insert into recurring_bill_occurrences (bill_id, nominal_date, moved_date)
+    values ($1, $2, $3::date - 1)`, [plan.id, nearby, today]);
+  assert.equal((await matchCandidates(db, plan.id, nearby))[0].payment_id, privatePayment);
+  const [candidate] = await matchCandidates(db, plan.id, today);
+  assert.equal(candidate.payment_id, privatePayment);
+  assert.equal((await saveMatch(db, candidate, false, uuid(436))).nominal_date, today);
+  assert.deepEqual(await matchCandidates(db, plan.id, nearby), []);
+}));
+
+test('an adjacent date with its own reviewed payment leaves a separate debit available', () => fixture(async (db) => {
+  const { today, nearby } = await reviewedFixture(db);
+  await asUser(db, a);
+  const plan = await matchingPlan(db, nearby, 'Private sample');
+  const secondDebit = uuid(437);
+  await db.query(`insert into transactions (id, household_id, account_id, date, amount_cents, description)
+    values ($1, $2, $3, $4, -1500, 'Private sample')`, [secondDebit, household, privateAccount, nearby]);
+
+  assert.deepEqual(await matchCandidates(db, plan.id, today), []);
+  const prior = (await matchCandidates(db, plan.id, nearby)).find((candidate) => candidate.payment_id === privatePayment);
+  await saveMatch(db, prior, false, uuid(438));
+  const [chosen] = await matchCandidates(db, plan.id, today);
+  assert.equal(chosen.payment_id, secondDebit);
+  await saveMatch(db, chosen, false, uuid(439));
+  assert.deepEqual((await listMatches(db)).map(({ nominal_date, payment_id }) => [nominal_date, payment_id]),
+    [[nearby, privatePayment], [today, secondDebit]]);
+}));
+
 test('another schedule’s evidence takes precedence, and a moved subscription uses its original price', () => fixture(async (db) => {
   const { today } = await reviewedFixture(db);
   await asUser(db, a);

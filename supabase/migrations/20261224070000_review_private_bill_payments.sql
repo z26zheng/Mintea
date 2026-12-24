@@ -119,10 +119,32 @@ as $$
     ));
 $$;
 
+create function public.current_reviewed_bill_payment_evidence(
+  p_household_id uuid, p_payment_id uuid
+)
+returns setof public.reviewed_bill_payment_proof language sql stable set search_path = ''
+as $$
+  select proof.*
+  from public.family_bill_member(p_household_id) viewer
+  join public.reviewed_bill_payment_matches match on match.reader_id = viewer.user_id
+    and match.membership_token = viewer.membership_token and match.household_id = p_household_id
+    and match.retired_at is null and (p_payment_id is null or match.payment_id = p_payment_id)
+  join public.recurring_bill_plans plan on plan.id = match.bill_id
+    and plan.user_id = viewer.user_id and plan.household_id = p_household_id
+  join public.accounts account on account.id = match.account_id
+  join public.transactions payment on payment.id = match.payment_id and payment.updated_at = match.payment_revision
+  left join public.recurring_bill_occurrences occurrence on occurrence.bill_id = plan.id and occurrence.nominal_date = match.nominal_date
+  cross join lateral public.reviewed_bill_payment_evidence(
+    plan, occurrence, account, payment, match.nominal_date, viewer.membership_token, viewer.timezone, false
+  ) proof
+  where occurrence.updated_at is not distinct from match.occurrence_revision;
+$$;
+
 -- Automatic matching derives claims from visible data and does not persist them.
 -- Keep a reviewed match from taking a payment another schedule already explains.
+-- On the same schedule, overlapping automatic windows still require a reader's choice.
 create function public.reviewed_bill_payment_other_claim(
-  plan public.recurring_bill_plans, payment public.transactions
+  plan public.recurring_bill_plans, payment public.transactions, p_nominal_date date
 )
 returns boolean language sql stable set search_path = ''
 as $$
@@ -140,13 +162,27 @@ as $$
     cross join lateral (select coalesce(mark.moved_date, dates.nominal_date) as date,
       public.recurring_bill_normalized_payee(coalesce(merchant.name, nullif(btrim(payment.original_description), ''), payment.description)) as payee
     ) details
-    where other.id <> plan.id and other.user_id = plan.user_id and other.household_id = plan.household_id
+    cross join lateral (
+      select case other.cadence when 'once' then 3 when 'weekly' then 1
+        when 'biweekly' then 2 when 'monthly' then 4 else 5 end as days
+    ) tolerance
+    where other.user_id = plan.user_id and other.household_id = plan.household_id
       and other.account_id = payment.account_id and other.currency = plan.currency
+      and (other.id <> plan.id or (
+        dates.nominal_date <> p_nominal_date
+        and abs(payment.date - coalesce((
+          select selected.moved_date from public.recurring_bill_occurrences selected
+          where selected.bill_id = plan.id and selected.nominal_date = p_nominal_date
+        ), p_nominal_date)) > tolerance.days
+        and not exists (
+          select 1 from public.current_reviewed_bill_payment_evidence(plan.household_id, null) reviewed
+          where reviewed.bill_id = other.id and reviewed.nominal_date = dates.nominal_date
+        )
+      ))
       and expected.cents is not null and coalesce(mark.status, 'expected') <> 'skipped'
       and not (payment.id = any(coalesce(mark.ignored_payment_ids, '{}'::uuid[])))
       and (other.cancellation_effective_date is null or details.date < other.cancellation_effective_date)
-      and abs(payment.date - details.date) <= case other.cadence when 'once' then 3 when 'weekly' then 1
-        when 'biweekly' then 2 when 'monthly' then 4 else 5 end
+      and abs(payment.date - details.date) <= tolerance.days
       and (
         payment.id = other.source_payment_id or payment.id = any(other.evidence_ids)
         or (case when other.cancellation_payee_key is not null
@@ -223,27 +259,6 @@ after update on public.recurring_bill_plans for each row when (
     new.source_payment_id, new.amount_cents, new.subscription_price_history)
 ) execute function public.retire_reviewed_bill_payment_matches();
 
-create function public.current_reviewed_bill_payment_evidence(
-  p_household_id uuid, p_payment_id uuid
-)
-returns setof public.reviewed_bill_payment_proof language sql stable set search_path = ''
-as $$
-  select proof.*
-  from public.family_bill_member(p_household_id) viewer
-  join public.reviewed_bill_payment_matches match on match.reader_id = viewer.user_id
-    and match.membership_token = viewer.membership_token and match.household_id = p_household_id
-    and match.retired_at is null and (p_payment_id is null or match.payment_id = p_payment_id)
-  join public.recurring_bill_plans plan on plan.id = match.bill_id
-    and plan.user_id = viewer.user_id and plan.household_id = p_household_id
-  join public.accounts account on account.id = match.account_id
-  join public.transactions payment on payment.id = match.payment_id and payment.updated_at = match.payment_revision
-  left join public.recurring_bill_occurrences occurrence on occurrence.bill_id = plan.id and occurrence.nominal_date = match.nominal_date
-  cross join lateral public.reviewed_bill_payment_evidence(
-    plan, occurrence, account, payment, match.nominal_date, viewer.membership_token, viewer.timezone, false
-  ) proof
-  where occurrence.updated_at is not distinct from match.occurrence_revision;
-$$;
-
 create function public.guard_reviewed_bill_payment_occurrence()
 returns trigger language plpgsql security definer set search_path = ''
 as $$
@@ -307,7 +322,7 @@ begin
     plan, occurrence, account, payment, p_nominal_date, viewer.membership_token, viewer.timezone, false
   ) proof
   where p_nominal_date between date '1900-01-01' and date '9999-12-31'
-    and not public.reviewed_bill_payment_other_claim(plan, payment)
+    and not public.reviewed_bill_payment_other_claim(plan, payment, p_nominal_date)
     and not exists (select 1 from active claim where claim.payment_id = payment.id
       or (claim.bill_id = plan.id and claim.nominal_date = p_nominal_date))
   order by abs(payment.date - coalesce(occurrence.moved_date, p_nominal_date)), payment.date desc, payment.id
@@ -458,7 +473,7 @@ begin
       plan, occurrence, account, payment, p_nominal_date, membership, reporting_timezone, true
     );
   else
-    if public.reviewed_bill_payment_other_claim(plan, payment) or exists (
+    if public.reviewed_bill_payment_other_claim(plan, payment, p_nominal_date) or exists (
       select 1 from public.current_reviewed_bill_payment_evidence(p_household_id, null) active
       where active.payment_id = p_payment_id or (active.bill_id = p_bill_id and active.nominal_date = p_nominal_date)
     ) then raise exception 'This due date or payment already has a reviewed match.' using errcode = '23505'; end if;
@@ -494,7 +509,7 @@ $$;
 
 revoke all on function public.reviewed_bill_payment_amount(public.recurring_bill_plans, date),
   public.reviewed_bill_payment_evidence(public.recurring_bill_plans, public.recurring_bill_occurrences, public.accounts, public.transactions, date, uuid, text, boolean),
-  public.reviewed_bill_payment_other_claim(public.recurring_bill_plans, public.transactions),
+  public.reviewed_bill_payment_other_claim(public.recurring_bill_plans, public.transactions, date),
   public.retire_reviewed_bill_payment_matches(), public.guard_reviewed_bill_payment_occurrence(),
   public.current_reviewed_bill_payment_evidence(uuid, uuid)
   from public, anon, authenticated, service_role;
