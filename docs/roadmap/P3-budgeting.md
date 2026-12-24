@@ -160,6 +160,11 @@ deleted tag leaves its plan under **Unavailable tag** for its owner to remove.
   Before the due month it reserves the planned set-aside. In the due month
   it reserves the expense. Where a regular category limit also applies, the
   larger commitment contributes once after net posted spending.
+- **Keep a target draft.** Closing the editor or opening **Monthly limit**
+  asks you to confirm if you have unsaved target changes. **Keep editing**
+  preserves the draft. **Discard changes** continues to the screen you chose.
+  In the repeating target review, **Back** returns to the draft.
+  [Monthly limits and carry](#p32--rollover-and-flexible-planning)
 - **Set dates and repeats.** A target uses month end unless you choose a day
   in its due month. Clear that day before moving the target to another month.
   A series can cover two to five cycles, repeated every three, six, or

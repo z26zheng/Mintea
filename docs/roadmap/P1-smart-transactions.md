@@ -53,12 +53,14 @@ In Overview, Recent activity groups the two sides of a verified transfer
 when both are available. Choose **From** or **To** to open the corresponding
 entry. Unmatched rows keep their own links.
 
-Recording activity leaves manual balances unchanged. When Activity offers
-**Review balance**, it opens the account used for this entry. A transfer
-can offer **Source balance** and **Destination balance** separately.
-Check each balance against the corresponding statement before changing it.
-An entry added manually to a connected account may duplicate the next
-bank import.
+Before you record an expense, income, refund, or transfer, the selected
+manual account explains that recording leaves its balance unchanged. A
+transfer leaves both balances unchanged. Update balances in Accounts.
+When Activity offers **Review balance**, it opens the account used for the
+entry. A transfer can offer **Source balance** and **Destination balance**
+separately. Check each balance against the corresponding statement before
+changing it. For a connected account, the bank updates the balance and a
+manually recorded entry can duplicate a later bank import.
 
 While a search changes, Activity clears the previous matches and pauses
 pagination. Returning from a purchase on the web restores focus to its row
@@ -621,22 +623,36 @@ automation change together. A stale transaction, set of tags, split, or rule
 requires a fresh review before saving. The review switch and report visibility
 save with the other changes.
 
+When the saved transaction changes on another device, choose **Review
+latest changes**. The review shows what changed, which independent edits
+it can keep, and which fields need a new decision. For example, a saved
+category change can coexist with your unsaved memo. Choose **Use latest and
+keep edits** or **Use latest saved values**, then review the draft before
+choosing **Save**. If account access changed, check who can see the
+transaction before re-entering your edits.
+[Reviewed audience check](../../supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql)
+
 If the editor loses the response, **Check saved transaction** reloads
-the stored record without repeating the write. Compare the saved values
-before making any new edit. When a corrected description stops matching
-the current Activity filters, **View updated transaction** opens that row
-without clearing the filters.
+the stored record without repeating the write. **Stop checking** cancels a
+pending read and keeps your draft. An interrupted save still needs checking.
+Compare the saved values before making another edit. When a corrected
+description stops matching the current Activity filters, **View updated
+transaction** opens that row without clearing the filters.
 
 For eligible private, posted money in without a category, choose
 **Categorize as refund**, review the original expense category and save.
 A $5 return on $40 in groceries leaves $35 of spending and the same net
 cash movement. The general category chooser stays available for other edits.
 
-The editor can restore the bank description where it is available
-and undo the most recent save while the editor is open. Undo restores the
-original category and review choices, including how later automation treats
-them. Undo is available for
-edits that leave automation and transfer links in place.
+The editor can restore the bank description where it is available. An
+eligible save offers **Undo last save** in the editor. When you opened the
+entry from Activity, the update confirmation can offer **Undo edit** after
+you return, including when your filters exclude the entry. Undo checks the
+same sign-in, account access and saved version, including related records.
+It can restore a changed memo or category. Edits that change tags, review
+status, report visibility, rules, merchant names, or transfer links do not
+offer this Undo. If Mintea cannot confirm an Undo it sent, open the
+transaction to check its saved values.
 
 Changing the amount or date of an owner-recorded manual transfer updates both
 entries. Changing the amount, date, or visibility of other linked entries
@@ -822,9 +838,13 @@ receipt permanently deletes it. A receipt remains attached through a soft
 transaction removal so it is available after restoring that transaction.
 Confirmed account deletion removes the corresponding receipt files before
 committing the ledger deletion. The editor opens Receipt beside the
-Details and Actions controls. Record and add receipt first saves the activity,
-then opens its receipt dialog on an eligible account you own. Manual
-transfers use the standard two-entry recording flow.
+Details and Actions controls. **Record and add receipt** first saves the
+activity, then opens its receipt dialog on an eligible account you own.
+If you started from Activity, closing the editor returns to its save
+confirmation. **View transaction** opens the entry even if you skipped
+the attachment or your current filters exclude it. This also works when
+you created your first account from Activity. Manual transfers use the
+standard two-entry recording flow.
 
 In a split allocation you own, choose **View receipts on original
 transaction** to open the original's private gallery. Close it to return to

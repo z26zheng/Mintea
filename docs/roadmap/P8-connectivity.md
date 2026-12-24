@@ -158,9 +158,13 @@ after the reader has switched households.
 
 Close, Escape and Back offer to keep or discard a mapping or unfinished
 review. The prompt also appears when another mapped source has an
-unfinished review. Picking a file or source alone leaves the draft
-clean. A completed import receipt can be closed
-directly. The file and draft are held in memory.
+unfinished review. **Change source account** also asks before clearing
+the current source’s row, category, or description choices. **Keep editing**
+returns to that review. **Discard changes** opens the new source for a
+fresh preview. Mintea keeps each source’s format and destination, and the
+checklist keeps completed results. Picking a file or source alone leaves
+the draft clean. A completed receipt with no other unfinished source can
+close directly. Mintea holds the file and draft in memory.
 
 ### Reconcile the result
 
@@ -231,6 +235,14 @@ A local database test found a December 3 authorization from a December 18–21
 posting review. Hiding and undoing the extra entry preserved the bank posting
 and restored the review pair. After a competing charge appeared, the server
 withheld the pair and rejected a stale hide confirmation.
+
+## Cancel an export during verification
+
+Choose **Cancel CSV export** or **Cancel archive export** while Mintea checks
+the preview one last time. Canceling keeps the preview for another attempt.
+The control is available until the browser download starts or the system
+share sheet opens. After handoff, use the browser or system controls.
+[CSV export](P2-reports.md#csv-export) · [Portable JSON archive](P2-reports.md#portable-json-archive)
 
 ## Review a bank correction
 
