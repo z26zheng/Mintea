@@ -63,6 +63,54 @@ function deferred() {
   return { promise, resolve };
 }
 
+for (const scenario of ['replacement session', 'verifier removal fails']) {
+  test(`SDK revocation with conditional cleanup (${scenario})`, { timeout: 5000 }, async (t) => {
+    const { secure, storage, open } = fixture();
+    const verifier = key + '-code-verifier';
+    const user = key + '-user';
+    const first = { ...session('first', 'first'), refresh_token: 'first', expires_at: Math.floor(Date.now() / 1000) + 3600 };
+    const next = { ...first, ...session('second', 'next'), refresh_token: 'second' };
+    await storage.setItem(key, JSON.stringify(first));
+    await storage.setItem(user, 'previous user');
+    await storage.setItem(verifier, 'previous verifier');
+    const entered = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409),
+      async (url, init) => {
+        assert.equal(new URL(url).pathname, '/auth/v1/user');
+        assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer ' + first.access_token);
+        entered.resolve();
+        return reply.promise;
+      });
+    const auth = new AuthClient({ url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
+      autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true, persistSession: true, fetch: guarded.fetch });
+    t.after(() => auth.dispose());
+    const events = [];
+    auth.onAuthStateChange((event) => { events.push(event); });
+    const check = auth.getUser(first.access_token);
+    await entered.promise;
+    if (scenario === 'replacement session') {
+      await storage.setItem(key, JSON.stringify(next));
+    } else {
+      secure.before = async (action, name) => {
+        if (name === verifier && action !== 'get') throw new Error('Verifier is locked');
+      };
+    }
+    reply.resolve(Response.json({ code: 'session_not_found', message: 'Expired' },
+      { status: 401, headers: { 'X-Supabase-Api-Version': '2024-01-01' } }));
+    assert.equal((await check).error?.name, 'AuthSessionMissingError');
+    assert.ok(events.includes('SIGNED_OUT'), 'The SDK emits even when the original credential was replaced');
+    if (scenario === 'replacement session') {
+      assert.equal(await open().getItem(key), JSON.stringify(next));
+      assert.equal(await storage.getItem(verifier), 'previous verifier');
+    } else {
+      assert.equal(await open().getItem(key), null);
+      assert.equal(await open().getItem(user), null);
+      assert.equal(await storage.getItem(verifier), null);
+    }
+  });
+}
+
 test('a native startup refresh retry leaves a newly published recovery verifier intact', async () => {
   const { storage, open } = fixture();
   const verifier = key + '-code-verifier';

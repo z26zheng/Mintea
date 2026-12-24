@@ -453,11 +453,12 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
         if (!matches(raw)) return false;
         // Keep the values checked before staging. Related keys can be updated
         // by a new password reset or sign-up while the session pointer commits.
+        const related: RelatedRemoval[] = [];
         if (cleanupValues) {
           for (const [name, value] of updates) {
-            if (name !== key && value === null && !cleanupValues.has(name)) {
-              cleanupValues.set(name, await readRelated(name).catch(() => undefined));
-            }
+            if (name === key || value !== null) continue;
+            if (!cleanupValues.has(name)) cleanupValues.set(name, await readRelated(name).catch(() => undefined));
+            related.push([name, cleanupValues.get(name)]);
           }
         }
         const fence = removalFences.get(key);
@@ -473,10 +474,12 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
               },
             })) return false;
           } else if (name === key) {
-            if (!await removeChecked(key, previousPointer, previous, raw, canPublish)) return false;
+            // Once the credential is gone, finishRemoval attempts all matching
+            // records independently. One failed deletion must not suppress the
+            // SDK's sign-out event or prevent the next record from clearing.
+            if (!await removeChecked(key, previousPointer, previous, raw, canPublish, related)) return false;
           } else if (value === null) {
-            if (cleanupValues) await removeRelated([name, cleanupValues.get(name)]);
-            else await storage.removeItem(name);
+            if (!cleanupValues) await storage.removeItem(name);
           } else await storage.setItem(name, value);
         }
         return true;
