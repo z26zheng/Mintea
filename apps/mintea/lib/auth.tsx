@@ -671,6 +671,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const [closing, setClosing] = useState<{ scope: object } | null>(null);
   const [verificationExit, setVerificationExit] = useState<VerificationExit | null>(null);
   const pendingExitWarning = useRef<{ scope: object; hadWarning: boolean } | null>(null);
+  // The saved token may still be readable when both warning stores are full.
+  // Keep this reader retired until the auth boundary installs a different login.
+  const departingReader = useRef<object | null>(null);
   const passwordWrite = useRef<object | null>(null);
   const [passwordWriteScope, setPasswordWriteScope] = useState<object | null>(null);
   const [{ session, credentialScope }, setCredential] = useState<CredentialState<Session | null>>({
@@ -738,7 +741,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const [assurance, setAssurance] = useState<Assurance | null>(null);
   const [mfaCheck, setMfaCheck] = useState(0);
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
+    const leaving = () => departingReader.current === dataScope || pendingExitWarning.current?.scope === dataScope;
+    if (leaving()) throw new AuthActionError('Your session changed. Try again.');
     const { data, error } = await client.auth.getSession();
+    if (leaving()) throw new AuthActionError('Your session changed. Try again.');
     if (error) throw error;
     if (sessionRequiresPasswordRecovery(data.session)) throw new AuthActionError('Your session changed. Try again.');
     const login = data.session && localSessionId(data.session);
@@ -1616,7 +1622,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     // A Family handoff must keep verifying its focused invitation up to the
     // storage commit. Ordinary exits can cover all financial scenes immediately.
     const cover = initial.session && !preservingInvite ? { scope: dataScope } : null;
-    if (cover) setClosing(cover);
+    if (cover) {
+      departingReader.current = dataScope;
+      setClosing(cover);
+    }
     const switching = !keepInvite && authTask.switchingAccount();
     const cancelCheck: VerificationExit | null = initial.session && mfaStatus === 'checking' && !retainingSession
       ? { scope: dataScope, phase: 'pending', switching } : null;
@@ -1644,11 +1653,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (warningAttempt && pendingExitWarning.current === warningAttempt) {
         pendingExitWarning.current = null;
         if (abandoned && !warningAttempt.hadWarning && isCurrent()) rememberExitWarning(null);
-        if (preservingInvite && !abandoned && isCurrent()) shared?.mark(switching ? 'switch-account' : 'signed-out');
+        if (preservingInvite && !abandoned && isCurrent()) {
+          departingReader.current = dataScope;
+          shared?.mark(switching ? 'switch-account' : 'signed-out');
+        }
         if (!cancelCheck && !abandoned && isCurrent()) {
           // Even after showing an inline error, browser Back could reveal a
           // balance from the login we failed to remove. Gate every route until
-          // the reader retries or explicitly starts a fresh access check.
+          // the reader finishes signing out.
           setAssurance(null);
           setVerificationExit({ scope: dataScope, phase: 'failed', switching });
         }
@@ -1878,7 +1890,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const active = boundary.snapshot();
       if (!session || !queryViewer || !active.session || active.scope !== dataScope || active.recovering ||
           closing?.scope === dataScope || pausedExit || priorPause.current?.scope === dataScope ||
-          pendingExitWarning.current?.scope === dataScope) return false;
+          pendingExitWarning.current?.scope === dataScope || departingReader.current === dataScope) return false;
       const login = localSessionId(active.session);
       if (login && hasExitWarning(login)) return false;
       if (Platform.OS !== 'web') return true;
@@ -1891,7 +1903,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     verificationExit: pausedExit?.phase ?? null,
     retryingAccountSwitch: pausedExit?.phase === 'failed' && pausedExit.switching,
     dismissExitWarning: () => {
-      if (!pausedExit && !closing && pendingExitWarning.current?.scope !== dataScope && boundary.snapshot().scope === dataScope) {
+      if (!pausedExit && !closing && pendingExitWarning.current?.scope !== dataScope &&
+          departingReader.current !== dataScope && boundary.snapshot().scope === dataScope) {
         rememberExitWarning(null);
       }
     },
@@ -2248,7 +2261,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const current = boundary.snapshot();
         return !!receiveSession.current && current.scope === dataScope && current.recovering && !!current.session && sameLogin(current.session) &&
           !closing && !pausedExit && priorPause.current?.scope !== dataScope && pendingExitWarning.current?.scope !== dataScope &&
-          !hasExitWarning(sessionId);
+          departingReader.current !== dataScope && !hasExitWarning(sessionId);
       };
       if (!isCurrent()) throw changed();
       if (passwordWrite.current === dataScope) {

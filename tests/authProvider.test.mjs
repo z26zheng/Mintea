@@ -774,6 +774,55 @@ test('an interrupted Profile retry cannot remove a different stored login for th
   assert.equal(view.items.get(view.key), JSON.stringify(replacement));
 });
 
+test('when neither warning can persist, a confirmed exit still retires in-flight and queued financial reads', async () => {
+  for (const status of ['signed-out', 'switch-account']) {
+    const original = knownSession('reader', 1, randomUUID());
+    const removal = Promise.withResolvers();
+    const read = Promise.withResolvers();
+    let holdRead = false;
+    let blocked = false;
+    const view = authProvider('/settings', original, null, {
+      afterSessionRead() { if (holdRead) return read.promise; },
+      async beforeStorageWrite() {
+        if (blocked) { await removal.promise; throw new Error('storage busy'); }
+      },
+    });
+    view.render();
+    await tick();
+    view.render();
+    await tick();
+    const active = view.render();
+    assert.equal(active.queryViewer, 'reader');
+    assert.equal(await active.client.accessToken(), original.access_token);
+    const noSpace = () => { throw new Error('Storage full'); };
+    view.browser.localStorage.setItem = noSpace;
+    view.browser.sessionStorage.setItem = noSpace;
+    holdRead = true;
+    const underway = active.client.accessToken();
+    await tick();
+    holdRead = false;
+    blocked = true;
+    const exit = assert.rejects(active.authTask.endSession(status, active.signOut), /sign-in storage/);
+    await tick();
+    read.resolve();
+    await assert.rejects(underway, /session changed/);
+    await assert.rejects(active.client.accessToken(), /session changed/);
+    removal.resolve();
+    await exit;
+    assert.equal(active.isCurrentSession(), false);
+    await assert.rejects(active.client.accessToken(), /session changed/);
+    const failed = view.render();
+    assert.equal(failed.verificationExit, 'failed');
+    assert.equal(failed.queryViewer, null);
+    assert.equal(failed.retryingAccountSwitch, status === 'switch-account');
+    assert.equal('resumeVerification' in failed, false);
+    await assert.rejects(failed.client.accessToken(), /session changed/);
+    blocked = false;
+    await failed.authTask.endSession(status, failed.signOut);
+    assert.equal(view.render().session, null);
+  }
+});
+
 test('denied tab storage still keeps the interrupted verification private in memory and permits retry', async () => {
   let locked = false;
   const view = authProvider('/sign-in', knownSession('reader'), null, {
