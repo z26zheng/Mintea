@@ -86,6 +86,11 @@ type EditorForm = { baseline: Baseline; draft: Draft };
 type EditorAccess = { reader: object; accessRevision: number };
 type ResetReview = EditorAccess & { form: EditorForm };
 type SaveRequest = EditorAccess & { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
+type DraftReview = EditorAccess & {
+  form: EditorForm;
+  check: SaveRequest | null;
+  decision?: { latest: Baseline; merge: ReturnType<typeof mergeDraft> };
+};
 type RemovalRequest = { accountRevision: string; revision: string; requestId: string; startedAt: number };
 type EditorAction = (ReviewedTransactionAction & { removal?: RemovalRequest; activityScope?: ActivityScope }) |
   { kind: 'remove-transfer'; transferRemoval: { reviewRevision: string; requestId: string }; removal?: never; counterpartId?: never };
@@ -182,6 +187,86 @@ function reviewDraft({ baseline, draft }: EditorForm, newTags: TagRow[]) {
     signedAmount, canAutomate, labelsChanged, hasAutomationAction, reviewCategory };
 }
 
+// Carry draft fields over independently only where the latest revision leaves
+// the meaning of the edit intact. The user reviews the result before any write.
+function mergeDraft(form: EditorForm, latest: Baseline, newTags: TagRow[]) {
+  const { baseline, draft: mine } = form;
+  const before = baseline.transaction;
+  const saved = latest.transaction;
+  const oldDraft = draftFrom(baseline);
+  const savedDraft = draftFrom(latest);
+  const draft = { ...savedDraft };
+  const kept: string[] = [];
+  const replaced: string[] = [];
+  const changed: string[] = [];
+  const { amountValid, signedAmount } = reviewDraft(form, newTags);
+
+  const identityChanged = before.account_id !== saved.account_id || before.household_id !== saved.household_id ||
+    before.currency !== saved.currency || before.plaid_transaction_id !== saved.plaid_transaction_id;
+  const structureChanged = before.parent_id !== saved.parent_id || before.has_splits !== saved.has_splits ||
+    before.plaid_split_adjustment !== saved.plaid_split_adjustment || before.transfer_pair_id !== saved.transfer_pair_id ||
+    baseline.context.counterpart_updated_at !== latest.context.counterpart_updated_at ||
+    baseline.context.manually_recorded_pair !== latest.context.manually_recorded_pair;
+  const postingChanged = before.is_pending !== saved.is_pending;
+  const bankDescriptionChanged = before.original_description !== saved.original_description;
+  const movementChanged = before.amount_cents !== saved.amount_cents || before.date !== saved.date ||
+    before.amount_overridden !== saved.amount_overridden || before.date_overridden !== saved.date_overridden;
+  const visibilityChanged = before.is_hidden !== saved.is_hidden;
+  const categoryChanged = before.category_id !== saved.category_id || before.category_overridden !== saved.category_overridden;
+  const merchantChanged = before.merchant_id !== saved.merchant_id || before.merchant_overridden !== saved.merchant_overridden;
+  const ruleChanged = baseline.context.rule_id !== latest.context.rule_id ||
+    baseline.context.rule_enabled !== latest.context.rule_enabled ||
+    baseline.context.rule_updated_at !== latest.context.rule_updated_at;
+  const transferStatusChanged = Boolean(isProviderTransfer(before)) !== Boolean(isProviderTransfer(saved));
+  const financialContextChanged = structureChanged || transferStatusChanged || postingChanged || visibilityChanged ||
+    movementChanged || categoryChanged;
+
+  if (identityChanged) changed.push('Account or source');
+  if (structureChanged || transferStatusChanged) changed.push('Transfer or split details');
+  if (postingChanged) changed.push('Posting status');
+
+  function matches(value: Draft, key: keyof Draft) {
+    return key === 'tags' ? sameTransactionTags(mine.tags, value.tags) : mine[key] === value[key];
+  }
+
+  function copy<Key extends keyof Draft>(key: Key) {
+    draft[key] = mine[key];
+  }
+
+  function reviewField(label: string, keys: (keyof Draft)[], savedChanged: boolean, contextChanged = false, matchesSaved?: boolean) {
+    if (savedChanged) changed.push(label);
+    if (keys.every((key) => matches(oldDraft, key))) return;
+    if (matchesSaved ?? keys.every((key) => matches(savedDraft, key))) return;
+    if (identityChanged || savedChanged || contextChanged) {
+      replaced.push(label);
+      return;
+    }
+    kept.push(label);
+    keys.forEach(copy);
+  }
+
+  reviewField('Description', ['description'], before.description !== saved.description || bankDescriptionChanged, false,
+    mine.description.trim() === saved.description);
+  reviewField('Memo', ['notes'], before.notes !== saved.notes, false, (mine.notes.trim() || null) === saved.notes);
+  reviewField('Amount and date', ['amount', 'direction', 'date'], movementChanged, financialContextChanged,
+    amountValid && signedAmount === saved.amount_cents && mine.date === saved.date);
+  reviewField('Visibility', ['hidden'], visibilityChanged, financialContextChanged);
+  // Refund and suggested-category choices need fresh evidence from the new revision.
+  reviewField('Category', ['categoryId', 'categorySuggestionCount', 'refund'], categoryChanged,
+    financialContextChanged || bankDescriptionChanged || merchantChanged || ruleChanged || mine.refund || mine.categorySuggestionCount !== null);
+  reviewField('Merchant', ['merchantId', 'merchantName'], merchantChanged, structureChanged || postingChanged ||
+    bankDescriptionChanged || ruleChanged);
+  reviewField('Tags', ['tags'], !sameTransactionTags(baseline.context.tag_ids, latest.context.tag_ids));
+  reviewField('Needs review', ['needsReview'], before.needs_review !== saved.needs_review ||
+    before.review_overridden !== saved.review_overridden, financialContextChanged);
+  // Rule decisions depend on both the original bank description and the
+  // current merchant and category. Require a fresh choice on a new revision.
+  reviewField('Automation', ['automation', 'updateRule'], ruleChanged, true);
+
+  const stagedTags = newTags.filter((tag) => draft.tags.includes(tag.id));
+  return { draft, changed, kept, replaced, stagedTags };
+}
+
 function EditorChoice({ label, value, onPress, disabled, buttonRef, children }: {
   label: string; value: string; onPress: () => void; disabled?: boolean; buttonRef?: RefObject<View | null>; children?: ReactNode;
 }) {
@@ -248,6 +333,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const blockedTraversal = useRef<number | null>(null);
   const confirmedTraversal = useRef<number | null>(null);
   const resetReview = useRef<ResetReview | null>(null);
+  const liveDraftReview = useRef<DraftReview | null>(null);
+  const reviewTrigger = useRef<View>(null);
   const tagSerial = useRef(0);
 
   const editorKey = ['transactions', 'editor', session?.user.id, id] as const;
@@ -282,6 +369,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   });
 
   const [form, setForm] = useState<EditorForm | null>(null);
+  const [draftReview, setDraftReview] = useState<DraftReview | null>(null);
   const [newTags, setNewTags] = useState<TagRow[]>([]);
   const [picker, setPicker] = useState<'category' | 'refund' | 'tags' | 'merchant' | null>(null);
   const [section, setSection] = useState<EditorSection>(focus === 'split' ? 'actions' : 'details');
@@ -323,6 +411,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const [reloadError, setReloadError] = useState(false);
   const [unconfirmedSave, setUnconfirmedSave] = useState<SaveRequest | null>(null);
   const uncheckedSave = useRef<SaveRequest | null>(null);
+  const rejectedSave = useRef<EditorAccess | null>(null);
   const [updateBlocked, setUpdateBlocked] = useState<string | null>(null);
   const removal = useQuery({
     queryKey: ['transaction-removal-preview', session?.user.id, id, form?.baseline.transaction.updated_at, removalAttempt],
@@ -351,10 +440,17 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     retry: false,
   });
 
-  function initialize(baseline: Baseline) {
+  function updateDraftReview(request: DraftReview | null) {
+    liveDraftReview.current = request;
+    setDraftReview(request);
+  }
+
+  function initialize(baseline: Baseline, draft = draftFrom(baseline), stagedTags: TagRow[] = []) {
     resetReview.current = null;
-    setForm({ baseline, draft: draftFrom(baseline) });
-    setNewTags([]);
+    updateDraftReview(null);
+    rejectedSave.current = null;
+    setForm({ baseline, draft });
+    setNewTags(stagedTags);
     setInvalidAttempts(0);
     setDialog(null);
     setBankRequest(null);
@@ -399,7 +495,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [focused, form, navigation, splitRequested, transaction.isFetching, transaction.isPaused, transaction.isSuccess]);
 
   function change(patch: Partial<Draft>) {
-    if (uncheckedSave.current || pendingOperation.current || reloadingRef.current || splitOpen) return;
+    if (uncheckedSave.current || pendingOperation.current || reloadingRef.current || liveDraftReview.current || splitOpen) return;
     setForm((current) => current ? { ...current, draft: { ...current.draft, ...patch } } : null);
   }
 
@@ -408,7 +504,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }
 
   function canCommit(baseline: Baseline) {
-    if (uncheckedSave.current || pendingOperation.current || reloadingRef.current || splitOpen || !navigation.isFocused()) return false;
+    if (uncheckedSave.current || pendingOperation.current || reloadingRef.current || liveDraftReview.current || splitOpen || !navigation.isFocused()) return false;
+    if (rejectedSave.current && editorScopeIsCurrent(rejectedSave.current)) return false;
     if (!onlineManager.isOnline() || transaction.isPaused) {
       setUpdateBlocked('Reconnect before updating this transaction.');
       return false;
@@ -419,6 +516,11 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     }
     setUpdateBlocked(null);
     return true;
+  }
+
+  function usableSnapshot(record: Awaited<ReturnType<typeof transaction.refetch>>) {
+    if (record.isError || record.isPaused || record.isFetching || record.isPlaceholderData) return;
+    return record.data;
   }
 
   async function reload(resetAction = true, stillCurrent = () => true) {
@@ -437,23 +539,23 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     setReloading(true);
     setReloadError(false);
     try {
-      const record = await transaction.refetch();
+      const latest = usableSnapshot(await transaction.refetch());
       if (!stillCurrent() || (check && (!editorAccessIsCurrent(check) || uncheckedSave.current !== check))) return;
-      if (record.isError || record.isPaused || record.isFetching || record.isPlaceholderData || !record.data) {
+      if (!latest) {
         setReloadError(true);
         return;
       }
       if (check) {
         uncheckedSave.current = null;
         setUnconfirmedSave(null);
-        if (sameTransactionEditorSnapshot(check.baseline, record.data)) {
+        if (sameTransactionEditorSnapshot(check.baseline, latest)) {
           setStatus('The saved transaction is unchanged. Review your edits before trying again.');
           setUpdateBlocked(null);
           save.reset();
-          return record.data.transaction;
+          return latest.transaction;
         }
       }
-      initialize(record.data);
+      initialize(latest);
       setBankProblem(null);
       setDescriptionIssue(null);
       setStatus(check ? 'Latest saved values loaded. Review them before editing again.' : null);
@@ -461,7 +563,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       setUndo(null);
       save.reset();
       if (resetAction) action.reset();
-      return record.data.transaction;
+      return latest.transaction;
     } catch {
       if (stillCurrent()) setReloadError(true);
     } finally {
@@ -518,7 +620,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       await queryClient.invalidateQueries();
     },
     onError: (error, request) => {
-      if (DEFINITIVE_SAVE_FAILURES.has((error as { code?: string } | null)?.code ?? '')) return;
+      const code = (error as { code?: string } | null)?.code ?? '';
+      if (!editorScopeIsCurrent(request)) return;
+      if (code === '40001') rejectedSave.current = { reader: request.reader, accessRevision: request.accessRevision };
+      if (DEFINITIVE_SAVE_FAILURES.has(code)) return;
       uncheckedSave.current = request;
       setUnconfirmedSave(request);
       void queryClient.invalidateQueries();
@@ -934,7 +1039,13 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [bankIssue, descriptionIssue, focused, removalStatus, unconfirmedSave]);
   const resetOpen = dialog === 'reset';
   const resetRequest = resetOpen ? resetReview.current : null;
-  const confirmationOpen = dialog === 'discard' || dialog === 'reload' || resetOpen;
+  const draftReviewOpen = dialog === 'reload';
+  const latestReview = draftReviewOpen ? draftReview : null;
+  const currentReview = latestReview && editorAccessIsCurrent(latestReview) ? latestReview.decision : null;
+  const reviewedLatest = currentReview?.latest;
+  const latestReviewStale = Boolean(reviewedLatest && (!transaction.isSuccess || transaction.isPaused ||
+    transaction.isPlaceholderData || !sameTransactionEditorSnapshot(reviewedLatest, transaction.data)));
+  const confirmationOpen = dialog === 'discard' || draftReviewOpen || resetOpen;
   const activeDialog = confirmationOpen || (!loadError && (dialog !== 'receipt' || canManageReceipts)) ? dialog : null;
   const blocksExit = busy || leaving || Boolean(!loadError && picker) || Boolean(activeDialog && activeDialog !== 'discard');
   const exit = transactionEditorExit({ unsaved: review?.unsaved ?? false, blocked: blocksExit });
@@ -946,8 +1057,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     const release = guardEditorHistory(window, editorBrowserEntry, (distance) => {
       if (pendingOperation.current || reloadingRef.current ||
           blockedAction.current || blockedTraversal.current !== null) return;
-      if (resetOpen) {
+      if (resetOpen || draftReviewOpen) {
         resetReview.current = null;
+        updateDraftReview(null);
         setDialog(null);
         return;
       }
@@ -960,7 +1072,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       releaseUnload?.();
       release?.();
     };
-  }, [guarded, exit, warnBeforeUnload, focus, pathname, resetOpen]));
+  }, [guarded, exit, warnBeforeUnload, focus, pathname, resetOpen, draftReviewOpen]));
 
   useEffect(() => {
     if (Platform.OS !== 'web' || !focused || guarded || confirmedTraversal.current === null) return;
@@ -1020,6 +1132,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   function keepEditing() {
     if (reloadingRef.current || leaving) return;
     resetReview.current = null;
+    updateDraftReview(null);
     const intended = blockedAction.current;
     if (intended && isNativeTabRemoval(intended)) nativeTabHandoff.resolve(intended, false);
     blockedAction.current = null;
@@ -1055,10 +1168,88 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     } else finishDiscard();
   }
 
+  function finishDraftReview(request: DraftReview, latest: Baseline, merge?: ReturnType<typeof mergeDraft>) {
+    if (!draftReviewIsCurrent(request)) return;
+    if (request.check) {
+      uncheckedSave.current = null;
+      setUnconfirmedSave(null);
+    }
+    if (merge) {
+      initialize(latest, merge.draft, merge.stagedTags);
+      setUndo(null);
+      setStatus(merge.kept.length ? 'Review your remaining edits before saving.' :
+        'Latest saved values loaded. Review them before editing again.');
+    } else {
+      updateDraftReview(null);
+      rejectedSave.current = null;
+      setDialog(null);
+      setStatus('The saved transaction is unchanged. Review your edits before trying again.');
+    }
+    setReloadError(false);
+    setUpdateBlocked(null);
+    save.reset();
+    action.reset();
+  }
+
+  function draftReviewIsCurrent(request: DraftReview) {
+    return liveDraftReview.current === request && request.form === form && request.check === uncheckedSave.current &&
+      editorAccessIsCurrent(request);
+  }
+
+  async function readDraftReview(request: DraftReview) {
+    if (!draftReviewIsCurrent(request) || pendingOperation.current || reloadingRef.current) return;
+    const pending = { ...request, decision: undefined };
+    updateDraftReview(pending);
+    setReloadError(false);
+    if (!onlineManager.isOnline()) {
+      setReloadError(true);
+      return;
+    }
+    reloadingRef.current = true;
+    setReloading(true);
+    try {
+      const latest = usableSnapshot(await transaction.refetch());
+      if (!draftReviewIsCurrent(pending)) return;
+      if (!latest || latest.transaction.id !== pending.form.baseline.transaction.id || latest.transaction.deleted_at) {
+        setReloadError(true);
+        return;
+      }
+      if (sameTransactionEditorSnapshot(pending.form.baseline, latest)) {
+        finishDraftReview(pending, latest);
+        return;
+      }
+      updateDraftReview({ ...pending, decision: { latest, merge: mergeDraft(pending.form, latest, newTags) } });
+    } catch {
+      if (draftReviewIsCurrent(pending)) setReloadError(true);
+    } finally {
+      reloadingRef.current = false;
+      setReloading(false);
+    }
+  }
+
+  function acceptDraftReview(request: DraftReview) {
+    if (!draftReviewIsCurrent(request) || pendingOperation.current || reloadingRef.current || !request.decision) return;
+    const { latest, merge } = request.decision;
+    if (!onlineManager.isOnline() || !transaction.isSuccess || transaction.isFetching || transaction.isPaused ||
+        transaction.isPlaceholderData || !sameTransactionEditorSnapshot(latest, queryClient.getQueryData(editorKey))) {
+      setReloadError(true);
+      return;
+    }
+    finishDraftReview(request, latest, merge);
+  }
+
   function requestReload() {
-    if (pendingOperation.current || reloadingRef.current || busy) return;
-    if (review?.unsaved) setDialog('reload');
-    else void reload();
+    if (pendingOperation.current || reloadingRef.current || liveDraftReview.current || busy) return;
+    if ((!review?.unsaved && !uncheckedSave.current) || !form || uncheckedSave.current?.reverse) {
+      void reload();
+      return;
+    }
+    const request = { form, check: uncheckedSave.current, reader: sessionScope, accessRevision: access?.revision ?? 0 };
+    if (!editorAccessIsCurrent(request) || (request.check && !editorAccessIsCurrent(request.check))) return;
+    if (native) Keyboard.dismiss();
+    updateDraftReview(request);
+    setDialog('reload');
+    void readDraftReview(request);
   }
 
   function requestReset() {
@@ -1087,8 +1278,46 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     setStatus('Unsaved edits discarded.');
   }
 
-  const confirmation = confirmationOpen ? (
-    <LedgerActionDialog key={discardAttempt} title={resetOpen ? 'Reset transaction form?' : dialog === 'reload' ? 'Reload latest transaction?'
+  const confirmation = draftReviewOpen ? (
+    <LedgerActionDialog title="Review latest transaction" onClose={keepEditing}>
+      <DialogFocusReturn fallback={reviewTrigger} section={bankReturnTarget} />
+      {reloading ? <Loading label="Checking the saved transaction" /> : null}
+      {!reloading && latestReviewStale ? <ErrorNotice message="The saved transaction changed again. Check the latest values." />
+        : !reloading && reloadError ? <ErrorNotice message={online ? 'Could not check the latest transaction. Your edits are still here.' :
+          'Reconnect to check the saved transaction. Your edits are still here.'} /> : null}
+      {!reloading && !reloadError && !latestReviewStale && currentReview && reviewedLatest ? (
+        <>
+          <Text className="text-sm font-medium text-ink-900 dark:text-ink-100" numberOfLines={3}>
+            {reviewedLatest.transaction.description}
+          </Text>
+          <Text className="text-sm text-ink-700 dark:text-ink-200">
+            {formatMoney(reviewedLatest.transaction.amount_cents, { currency: reviewedLatest.transaction.currency })}
+            {' · '}{formatFullDate(reviewedLatest.transaction.date)}
+          </Text>
+          {currentReview.merge.changed.includes('Memo') ? <Text className="text-sm text-ink-700 dark:text-ink-200" numberOfLines={3}>
+            {reviewedLatest.transaction.notes || 'No saved memo'}
+          </Text> : null}
+          <Text className="text-sm text-ink-700 dark:text-ink-200">
+            {currentReview.merge.changed.length ? `Changed in the saved transaction · ${currentReview.merge.changed.join(', ')}` :
+              'A newer version of this transaction is saved.'}
+          </Text>
+          {currentReview.merge.kept.length ? <Text className="text-sm text-ink-700 dark:text-ink-200">
+            {`Keep your edits to ${currentReview.merge.kept.join(', ')}.`}
+          </Text> : null}
+          {currentReview.merge.replaced.length ? <Text className="text-sm text-ink-700 dark:text-ink-200">
+            {`Use saved values for ${currentReview.merge.replaced.join(', ')}. Re-enter your edits to these fields if needed.`}
+          </Text> : null}
+          <Button label={currentReview.merge.kept.length ? 'Use latest and keep edits' : 'Use latest saved values'}
+            disabled={transaction.isFetching || !latestReview || !editorAccessIsCurrent(latestReview)}
+            onPress={() => { if (latestReview) acceptDraftReview(latestReview); }} />
+        </>
+      ) : null}
+      {!reloading && (reloadError || latestReviewStale) && latestReview && editorAccessIsCurrent(latestReview) ?
+        <Button label="Check again" onPress={() => void readDraftReview(latestReview)} /> : null}
+      <Button label="Keep draft as is" variant="secondary" disabled={reloading} onPress={keepEditing} />
+    </LedgerActionDialog>
+  ) : confirmationOpen ? (
+    <LedgerActionDialog key={discardAttempt} title={resetOpen ? 'Reset transaction form?'
       : unconfirmedSave ? 'Close without checking?' : 'Discard changes?'}
       visible={!leaving} onClose={keepEditing} onDismiss={() => {
         if (leaving && completeDiscardTransition(discardAttempt)) finishDiscard();
@@ -1099,12 +1328,11 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           : unconfirmedSave ? 'Closing clears this draft. If the save reached Mintea, the saved changes will stay.'
             : 'Confirm to discard your unsaved edits.'}
       </Text>
-      {(dialog === 'reload' || resetOpen) && reloadError ? <ErrorNotice message="Could not reload the latest transaction. Your edits are still here." /> : null}
+      {resetOpen && reloadError ? <ErrorNotice message="Could not reload the latest transaction. Your edits are still here." /> : null}
       <Button label="Keep editing" variant="secondary" disabled={pending || leaving} onPress={keepEditing} />
       {resetOpen ? <Button label="Discard edits and reset" variant="danger" loading={reloading}
         disabled={pending || !resetRequest || !editorAccessIsCurrent(resetRequest)} onPress={() => { if (resetRequest) void resetForm(resetRequest); }} />
-        : dialog === 'reload' ? <Button label="Reload and discard edits" variant="danger" loading={reloading} onPress={() => void reload()} />
-          : <Button label={unconfirmedSave ? 'Close transaction' : 'Discard changes'} variant="danger" disabled={pending || leaving} onPress={discardChanges} />}
+        : <Button label={unconfirmedSave ? 'Close transaction' : 'Discard changes'} variant="danger" disabled={pending || leaving} onPress={discardChanges} />}
     </LedgerActionDialog>
   ) : null;
 
@@ -1166,11 +1394,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       <ModalHeader title={bankIssue ? 'Check this purchase' : 'Check this transaction'} titleRef={outcomeHeading} onClose={dismiss} closeDisabled={reloading} />
       <View className="gap-3 p-4 sm:p-6">
         <ErrorNotice message={reloadIssue} />
-        {unconfirmedSave && review?.unsaved ? <Text className="text-sm text-ink-600 dark:text-ink-300">
-          If the saved transaction changed, checking replaces this draft with the latest values.
-        </Text> : null}
-        {reloadError ? <ErrorNotice message="Could not reload the transaction. Check your connection and try again." /> : null}
-        {unconfirmedSave ? <Button label="Check saved transaction" loading={reloading} onPress={() => { void reload(); }} />
+        {!draftReviewOpen && reloadError ? <ErrorNotice message="Could not reload the transaction. Check your connection and try again." /> : null}
+        {unconfirmedSave ? <Button ref={reviewTrigger} label="Check saved transaction" loading={reloading} onPress={requestReload} />
           : bankIssue ? <Button label="Reload transaction" loading={reloading}
             onPress={() => { void reload(true, () => editorAccessIsCurrent(bankIssue)); }} />
           : <Button label="Reload transaction" loading={reloading} onPress={requestReload} />}
@@ -1236,7 +1461,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     : selectedTags.length ? selectedTags.map((tag) => tag.name).join(', ') : 'Add tags';
   const merchantLabel = draft.merchantName || merchants.data?.find((merchant) => merchant.id === draft.merchantId)?.name
     || (draft.merchantId ? 'Saved merchant' : 'No merchant');
-  const stale = (save.error as (Error & { code?: string }) | null)?.code === '40001';
+  const stale = Boolean(rejectedSave.current && editorScopeIsCurrent(rejectedSave.current));
   const staleAction = (action.error as (Error & { code?: string }) | null)?.code === '40001';
 
   function submit(allowUnlink = false) {
@@ -1444,7 +1669,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const editor = (
     <>
       <TransactionFormHeader title="Edit transaction" subtitle={record.is_pending ? 'Pending activity' : 'Posted activity'}
-        label={save.isPending ? 'Saving…' : reloading ? 'Reloading…' : 'Save'} disabled={!dirty || staleSnapshot || refundNeedsReview} busy={pending} locked={splitOpen} onClose={() => { if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss(); }}
+        label={save.isPending ? 'Saving…' : reloading ? 'Reloading…' : 'Save'} disabled={!dirty || staleSnapshot || stale || refundNeedsReview} busy={pending} locked={splitOpen} onClose={() => { if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss(); }}
         onSave={() => submit()} shortcutEnabled={!picker && !activeDialog && !splitOpen} />
       <ScrollView ref={scroll} innerViewRef={scrollContent as RefObject<View>} keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
@@ -1510,16 +1735,18 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
             <ErrorNotice message="Could not check receipt access." onRetry={() => { void accounts.refetch(); }} />
           ) : null}
         {status ? <Text ref={bankReturnTarget} tabIndex={-1} accessibilityLiveRegion="polite" className="text-sm font-medium text-mint-800 dark:text-mint-300">{status}</Text> : null}
-        {staleSnapshot ? <ErrorNotice message="The transaction or its related records changed. Review the latest details to continue."
-          onRetry={busy ? undefined : requestReload} /> : null}
-        {updateBlocked && !staleSnapshot ? <ErrorNotice message={updateBlocked} /> : null}
-        {save.error ? <ErrorNotice message={save.error.message} onRetry={stale && !busy ? requestReload : undefined} /> : null}
+        {staleSnapshot || stale ? <View className="items-start gap-2">
+          <ErrorNotice message="The transaction or its related records changed. Review the latest details to continue." />
+          <Button ref={reviewTrigger} label="Review latest changes" variant="secondary" disabled={busy} onPress={requestReload} />
+        </View> : null}
+        {updateBlocked && !staleSnapshot && !stale ? <ErrorNotice message={updateBlocked} /> : null}
+        {save.error && (save.error as Error & { code?: string }).code !== '40001' ? <ErrorNotice message={save.error.message} /> : null}
         {categories.isError ? <ErrorNotice message="Could not load category names." onRetry={() => void categories.refetch()} /> : null}
         {tags.isError ? <ErrorNotice message="Could not load tag names." onRetry={() => void tags.refetch()} /> : null}
         {action.error && dialog !== 'remove' && dialog !== 'unlink-match' ? (
           <ErrorNotice message={action.error.message} onRetry={staleAction && !busy ? requestReload : undefined} />
         ) : null}
-        {undo && !dirty && !staleSnapshot ? <View className="self-start"><Button label="Undo last save" variant="secondary" disabled={busy}
+        {undo && !dirty && !staleSnapshot && !stale ? <View className="self-start"><Button label="Undo last save" variant="secondary" disabled={busy}
           onPress={() => { if (canCommit(undo.baseline)) { pendingOperation.current = true; save.mutate(undo); } }} /></View> : null}
         {section === 'details' && (canChooseRefund || draft.refund) ? (
           <Card className="items-start gap-2 p-4">

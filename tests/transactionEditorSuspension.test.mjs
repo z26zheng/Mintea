@@ -319,6 +319,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     restoreAccess() { unavailable = false; },
     currentRecord() { return latest.transaction; },
     receiveRevision(changes) { latest = { ...latest, transaction: { ...latest.transaction, ...changes } }; },
+    receiveContext(changes) { latest = { ...latest, context: { ...latest.context, ...changes } }; },
     back(action) { assert.ok(removeGuard); removeGuard({ data: { action } }); },
     browserBack() {
       const event = Object.assign(new Event('navigate', { cancelable: true }), {
@@ -501,8 +502,9 @@ test('retrying a failed editor read preserves the draft and still checks the sav
     if (changed) {
       const notice = form('ErrorNotice', ({ message }) => /related records changed/.test(message));
       assert.ok(notice);
-      notice.onRetry();
-      assert.equal(screen.render()('LedgerActionDialog').title, 'Reload latest transaction?');
+      form('Button', 'Review latest changes').onPress();
+      assert.equal(screen.render()('LedgerActionDialog').title, 'Review latest transaction');
+      await new Promise((resolve) => setImmediate(resolve));
     } else {
       form('TransactionFormHeader').onSave();
       assert.deepEqual(screen.saves[0].patch, { description: 'Receipt correction' });
@@ -560,6 +562,10 @@ test('an uncertain edit checks saved values without replaying or inferring succe
   await new Promise((resolve) => setImmediate(resolve));
   view = screen.render();
   assert.equal(saveCheck.reads, 1);
+  assert.equal(view('Field', 'Description'), undefined);
+  assert.ok(view('Text', ({ children }) => children === 'Edited description'));
+  view('Button', 'Use latest saved values').onPress();
+  view = screen.render();
   assert.equal(view('Field', 'Description').value, 'Edited description');
   assert.ok(view('Text', ({ children }) => children === 'Latest saved values loaded. Review them before editing again.'));
   assert.equal(view('Button', 'Undo last save'), undefined);
@@ -594,8 +600,11 @@ test('a failed read-back keeps the check available and an unchanged revision kee
   screen.render()('Button', 'Check saved transaction').onPress();
   await new Promise((resolve) => setImmediate(resolve));
   let view = screen.render();
-  assert.ok(view('ErrorNotice', ({ message }) => /Could not reload the transaction/.test(message)));
+  assert.ok(view('ErrorNotice', ({ message }) => /Your edits are still here/.test(message)));
+  assert.ok(view('Button', 'Check again'));
   assert.equal(view('TransactionFormHeader'), undefined);
+  view('Button', 'Keep draft as is').onPress();
+  screen.render();
   screen.back({ type: 'GO_BACK' });
   view = screen.render();
   assert.equal(view('LedgerActionDialog').title, 'Close without checking?');
@@ -616,17 +625,28 @@ test('a failed read-back keeps the check available and an unchanged revision kee
   assert.equal(screen.editDeliveries[0].result, 'updated');
 });
 
-test('a stale server rejection still offers the ordinary reload review', async () => {
+test('a stale server rejection blocks retrying the old save and offers a draft review', async () => {
   const screen = transactionScreen();
   screen.render();
   screen.render()('Field', 'Description').onChangeText('Edited description');
-  screen.render()('TransactionFormHeader').onSave();
+  const submit = screen.render()('TransactionFormHeader').onSave;
+  submit();
   await screen.finishSave({ error: Object.assign(new Error('Transaction changed'), { code: '40001' }) });
   const view = screen.render();
   assert.equal(view('Field', 'Description').value, 'Edited description');
   assert.equal(view('Button', 'Check saved transaction'), undefined);
-  view('ErrorNotice').onRetry();
-  assert.equal(screen.render()('LedgerActionDialog').title, 'Reload latest transaction?');
+  assert.equal(view('TransactionFormHeader').disabled, true);
+  submit();
+  assert.equal(screen.saves.length, 1);
+  screen.receiveRevision({ notes: 'Saved elsewhere', updated_at: 'newer-revision' });
+  view('Button', 'Review latest changes').onPress();
+  assert.equal(screen.render()('LedgerActionDialog').title, 'Review latest transaction');
+  await new Promise((resolve) => setImmediate(resolve));
+  screen.render()('Button', 'Use latest and keep edits').onPress();
+  const updated = screen.render();
+  assert.equal(updated('Field', 'Description').value, 'Edited description');
+  assert.equal(updated('Field', 'Memo').value, 'Saved elsewhere');
+  assert.equal(screen.saves.length, 1);
 });
 
 test('a save check cannot publish values after the account access revision changes', async () => {
@@ -646,6 +666,124 @@ test('a save check cannot publish values after the account access revision chang
   assert.equal(screen.render()('Field', 'Description'), undefined);
   assert.deepEqual(screen.editDeliveries, []);
   assert.deepEqual(screen.cacheWrites, []);
+});
+
+async function reviewLatestDraft(screen, label = 'Review latest changes') {
+  screen.render()('Button', label).onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  return screen.render();
+}
+
+test('a draft review keeps a memo and staged tag when bank amounts and dates change', async () => {
+  const screen = transactionScreen({
+    record: { plaid_transaction_id: 'purchase' }, context: { tag_ids: ['saved-tag'] },
+  });
+  screen.render();
+  screen.render()('Field', 'Memo').onChangeText('Trip receipt');
+  screen.render()('EditorChoice', 'Tags').onPress();
+  const stagedId = screen.render()('TagPicker').onStageTag('Travel');
+  const picker = screen.render()('TagPicker');
+  picker.onChange(['saved-tag', stagedId]);
+  picker.onClose();
+  screen.receiveRevision({ amount_cents: -1595, date: '2026-12-22', updated_at: 'bank-revision' });
+
+  const review = await reviewLatestDraft(screen);
+  assert.equal(review('Field', 'Memo').value, 'Trip receipt');
+  assert.equal(review('Field', 'Amount (USD)').value, '12.00');
+  assert.equal(review('TransactionFormHeader').disabled, true);
+  assert.ok(review('Text', ({ children }) => children === 'Keep your edits to Memo, Tags.'));
+  review('Button', 'Use latest and keep edits').onPress();
+
+  const updated = screen.render();
+  assert.equal(updated('Field', 'Amount (USD)').value, '15.95');
+  assert.equal(updated('BillDateInput').value, '2026-12-22');
+  assert.equal(updated('Field', 'Memo').value, 'Trip receipt');
+  assert.deepEqual(updated('TagPicker').selected, ['saved-tag', stagedId]);
+  assert.equal(screen.saves.length, 0);
+  updated('TransactionFormHeader').onSave();
+  assert.equal(screen.saves[0].baseline.transaction.updated_at, 'bank-revision');
+  assert.deepEqual(screen.saves[0].patch, { notes: 'Trip receipt', tag_ids: ['saved-tag'], new_tag_names: ['Travel'] });
+});
+
+test('an overlap review gets refreshed after a tag-only update and preserves the whole draft when canceled', async () => {
+  const screen = transactionScreen({ context: { tag_ids: ['saved-tag'] } });
+  screen.render();
+  screen.render()('Field', 'Description').onChangeText('Draft description');
+  screen.render()('Field', 'Memo').onChangeText('Retain this note');
+  screen.render()('EditorChoice', 'Tags').onPress();
+  const firstPicker = screen.render()('TagPicker');
+  firstPicker.onChange(['draft-tag']);
+  firstPicker.onClose();
+  screen.receiveRevision({ description: 'Saved description', updated_at: 'newer-revision' });
+
+  let review = await reviewLatestDraft(screen);
+  const retired = review('Button', 'Use latest and keep edits').onPress;
+  screen.receiveContext({ tag_ids: ['shared-tag'] });
+  retired();
+  review = screen.render();
+  assert.equal(review('Button', 'Use latest and keep edits'), undefined);
+  assert.ok(review('ErrorNotice', ({ message }) => message.includes('changed again')));
+  assert.deepEqual(screen.saves, []);
+  review = await reviewLatestDraft(screen, 'Check again');
+  assert.ok(review('Text', ({ children }) => String(children).startsWith('Use saved values for Description, Tags.')));
+  review('Button', 'Keep draft as is').onPress();
+  retired();
+  let view = screen.render();
+  assert.equal(view('Field', 'Description').value, 'Draft description');
+  assert.deepEqual(view('TagPicker').selected, ['draft-tag']);
+
+  review = await reviewLatestDraft(screen);
+  review('Button', 'Use latest and keep edits').onPress();
+  view = screen.render();
+  assert.equal(view('Field', 'Description').value, 'Saved description');
+  assert.deepEqual(view('TagPicker').selected, ['shared-tag']);
+  assert.equal(view('Field', 'Memo').value, 'Retain this note');
+  view('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.saves[0].patch, { notes: 'Retain this note' });
+});
+
+test('financial edits carry over independent changes and require a new decision when split or transfer details change', async () => {
+  for (const related of [null, 'split', 'transfer']) {
+    const transfer = related === 'transfer';
+    const screen = transactionScreen({
+      record: transfer ? { transfer_pair_id: 'other-leg' } : {},
+      context: transfer ? { manually_recorded_pair: true, counterpart_updated_at: 'reviewed-pair' } : {},
+    });
+    screen.render();
+    screen.render()('Field', 'Amount (USD)').onChangeText('13.25');
+    screen.render()('BillDateInput').onChange('2026-12-23');
+    screen.render()('Field', 'Description').onChangeText('Retained description');
+    if (related === 'split') screen.receiveRevision({ has_splits: true, updated_at: 'split-revision' });
+    else if (transfer) screen.receiveContext({ counterpart_updated_at: 'changed-pair' });
+    else screen.receiveRevision({ notes: 'Other memo', updated_at: 'memo-revision' });
+
+    const review = await reviewLatestDraft(screen);
+    assert.equal(Boolean(review('Text', ({ children }) => String(children).startsWith('Use saved values for Amount and date.'))), Boolean(related));
+    review('Button', 'Use latest and keep edits').onPress();
+    const view = screen.render();
+    view('TransactionFormHeader').onSave();
+    assert.deepEqual(screen.saves[0].patch, related ? { description: 'Retained description' } :
+      { description: 'Retained description', amount_cents: -1325, date: '2026-12-23' });
+  }
+});
+
+test('a checked uncertain save shows independent draft edits without replay or an Undo promise', async () => {
+  const screen = transactionScreen({ activityEdit: 'activity-origin' });
+  screen.render();
+  screen.render()('Field', 'Memo').onChangeText('Unsaved note');
+  screen.render()('TransactionFormHeader').onSave();
+  await screen.finishSave({ error: new Error('Reply unavailable'), committed: false });
+  screen.receiveRevision({ description: 'Another reader’s description', updated_at: 'next-revision' });
+
+  const review = await reviewLatestDraft(screen, 'Check saved transaction');
+  assert.ok(review('Text', ({ children }) => children === 'Another reader’s description'));
+  review('Button', 'Use latest and keep edits').onPress();
+  const view = screen.render();
+  assert.equal(view('Field', 'Memo').value, 'Unsaved note');
+  assert.equal(view('Field', 'Description').value, 'Another reader’s description');
+  assert.equal(view('Button', 'Undo last save'), undefined);
+  assert.deepEqual(screen.editDeliveries, []);
+  assert.equal(screen.saves.length, 1);
 });
 
 test('manual transfer Details identify both accounts before a correction, from either leg', () => {
@@ -735,6 +873,28 @@ test('a refund previews its expense credit, can be canceled, and uses the regula
   assert.equal(details('Button', 'Categorize as refund'), undefined);
   details('Button', 'Undo last save').onPress();
   assert.deepEqual(screen.saves[1].patch, { category_id: null, category_overridden: false });
+});
+
+test('a newer transaction revision requires a fresh refund choice while preserving an independent edit', async () => {
+  const dining = { id: 'dining', name: 'Dining', system_key: null };
+  const screen = transactionScreen({ record: { amount_cents: 578 }, categoryGroups: [
+    { type: 'expense', categories: [dining] },
+  ] });
+  screen.render();
+  screen.render()('Button', 'Categorize as refund').onPress();
+  const picker = screen.render()('CategoryPicker', ({ visible, expenseOnly }) => visible && expenseOnly);
+  picker.onSelect(dining);
+  picker.onClose();
+  screen.render()('Field', 'Description').onChangeText('Local edit');
+  screen.receiveRevision({ notes: 'Concurrent memo', updated_at: 'next-revision' });
+
+  const review = await reviewLatestDraft(screen);
+  assert.ok(review('Text', ({ children }) => String(children).startsWith('Use saved values for Category.')));
+  review('Button', 'Use latest and keep edits').onPress();
+  const view = screen.render();
+  assert.equal(view('Button', 'Cancel refund'), undefined);
+  view('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.saves[0].patch, { description: 'Local edit' });
 });
 
 test('receipt-enabled editors refresh when choosing a refund and reject unverified choices without closing', () => {
