@@ -50,7 +50,7 @@ function authProvider(path, first, callback, {
   platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
-  resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp,
+  resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp, openBrowser,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = sharedItems ?? new Map(stored);
@@ -232,7 +232,7 @@ function authProvider(path, first, callback, {
       assert.match(args[0], /^https:\/\/example\.test\/auth\/v1\/authorize\?/);
       assert.equal(args[1], native.NATIVE_OAUTH_CALLBACK);
       browserOpen.options = args[2];
-      return browserOpen.promise;
+      return openBrowser ? openBrowser() : browserOpen.promise;
     } },
     '@mintea/core': { authenticatorErrorMessage, isAuthenticatorCode, parseAuthLink, readMfaStatus: readAssurance ? readMfaStatus : async () => mfaStatus, getDeviceTimeZone: () => 'UTC' },
     './authFlow': flow, './authSession': boundaries, './assuranceState': assurance, './signInEmailChange': signInEmail,
@@ -3994,6 +3994,40 @@ function mockAndroidReturnClock(t) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 });
   t.mock.method(performance, 'now', () => Date.now());
 }
+
+test('an old Android browser success leaves the retry waiting for its own return', async (t) => {
+  mockAndroidReturnClock(t);
+  const firstBrowser = Promise.withResolvers();
+  const retryBrowser = Promise.withResolvers();
+  const browsers = [firstBrowser, retryBrowser];
+  const view = authProvider('/', null, knownSession('google-reader'), { ...android, openBrowser: () => browsers.shift().promise });
+  view.render();
+  await tick();
+
+  const first = view.render().signInWithProvider('google', null, true);
+  await tick();
+  const stale = `${view.authorizations[0].options.redirectTo}&code=first-attempt`;
+  firstBrowser.resolve({ type: 'cancel' });
+  await first;
+
+  const retry = view.render().signInWithProvider('google', null, true).then(() => null, (error) => error);
+  await tick();
+  const { attempt } = native.readNativeOAuthReturn(view.authorizations[1].options.redirectTo);
+  assert.notEqual(attempt, native.readNativeOAuthReturn(stale).attempt);
+  retryBrowser.resolve({ type: 'success', url: stale });
+  view.cacheLink(stale);
+  await tick();
+  assert.deepEqual(view.calls, []);
+  assert.equal(view.render().session, null);
+  assert.equal(JSON.parse(view.items.get(`${view.key}-native-oauth`) ?? 'null')?.id, attempt);
+  assert.equal(view.items.get(`${view.key}-code-verifier`), 'fixture-verifier');
+
+  t.mock.timers.tick(500);
+  view.link(`${native.NATIVE_OAUTH_CALLBACK}?code=retry-attempt&attempt=${attempt}&flow=oauth`);
+  assert.equal(await Promise.race([retry, tick().then(() => 'still waiting')]), null);
+  assert.deepEqual(view.calls.map(([code]) => code), ['retry-attempt']);
+  assert.equal(view.render().session.user.id, 'google-reader');
+});
 
 test('Android receives a cache-only return that arrives late in the dismissal window', async (t) => {
   mockAndroidReturnClock(t);

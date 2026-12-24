@@ -2037,14 +2037,16 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           preferEphemeralSession: switching,
         });
         if (!isCurrent()) return;
-        if (result.type === 'success') {
-          if (readNativeOAuthReturn(result.url)?.attempt !== id) throw new AuthActionError(failed);
-          await receiveNativeLink(result.url);
-        } else if (result.type === 'dismiss' && androidReturn) {
+        const matchingUrl = result.type === 'success' && readNativeOAuthReturn(result.url)?.attempt === id ? result.url : null;
+        if (matchingUrl) {
+          await receiveNativeLink(matchingUrl);
+        } else if (androidReturn && (result.type === 'dismiss' || result.type === 'success')) {
+          // Expo's Android prefix check can report an older attempt as a
+          // success. Keep waiting for this attempt's URL as on Activity resume.
           const url = await androidReturn.afterDismiss();
-          if (!isCurrent() || boundary.snapshot().session) return;
+          if (!isCurrent()) return;
           if (url) await receiveNativeLink(url);
-          else {
+          else if (!boundary.snapshot().session) {
             throw new AuthActionError('Google sign-in didn’t finish. Try again and wait for Mintea to reopen.');
           }
         } else if (result.type === 'cancel' || result.type === 'dismiss') {
