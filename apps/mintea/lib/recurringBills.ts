@@ -379,7 +379,8 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     });
     return {
       ...workspace,
-      reviewedPaymentMatches: historyStatus === 'ready' ? tracking.data.reviewedPaymentMatches : undefined,
+      // A capped history can still show and remove an exact server-confirmed match.
+      reviewedPaymentMatches: currentHistory ? tracking.data.reviewedPaymentMatches : undefined,
       occurrenceMarks: tracking.data.overrides,
       movedDates: currentHistory ? movedBillDatesOutsideCalendar(workspace.tracked, tracking.data.overrides, today) : [],
       today,

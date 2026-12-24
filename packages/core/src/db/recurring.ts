@@ -288,7 +288,7 @@ export async function fetchReviewedBillPaymentCandidates(client: MinteaClient, s
   return rows;
 }
 
-type BillPaymentChoice = ReviewedBillPaymentMatch & { distinction?: string; indistinguishable?: boolean };
+export type BillPaymentChoice = ReviewedBillPaymentMatch & { distinction?: string; indistinguishable?: boolean };
 
 function paymentChoiceText(text: string) {
   return text.trim().replace(/\s+/g, ' ');

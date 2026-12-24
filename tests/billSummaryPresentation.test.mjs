@@ -296,6 +296,22 @@ test('compact bill occurrences prioritize payments and disclose only secondary s
       compact.get('Move date').onPress();
       compact.get('Skip this payment').onPress({ currentTarget: opener });
       assert.deepEqual(calls.splice(0), [['status', due, 'paid', opener], ['move', due], ['status', due, 'skipped', opener]]);
+      const paymentReview = (event) => ({ dates: new Map([[event.bill.id, [event]]]), open: (entry) => calls.push(['review', entry]) });
+      const choices = render(due, { paymentReview: paymentReview(due) });
+      assert.ok(choices.has('Mark paid'));
+      choices.get('Match posted payment').onPress();
+      assert.deepEqual(calls.splice(0), [['review', due]]);
+      const confirmed = {
+        ...due, status: 'posted', paymentId: 'posted', override: { moved_date: date, ignored_payment_ids: [] },
+        reviewedPaymentMatch: { payment_date: date, payment_id: 'posted', amount_cents: 3725 },
+      };
+      const matched = render(confirmed, { paymentReview: paymentReview(confirmed) });
+      for (const label of ['Not this payment', 'Review move', 'Mark paid', 'Skip this payment', 'Match posted payment']) {
+        assert.equal(matched.has(label), false, label);
+      }
+      matched.get('Remove match').onPress();
+      assert.deepEqual(calls.splice(0), [['review', confirmed]]);
+      assert.equal(render(confirmed, { paymentStatusPending: true, paymentReview: paymentReview(confirmed) }).get('Remove match').disabled, true);
       for (const status of ['expected', 'paid', 'skipped', 'posted']) {
         const moved = { ...due, status, paymentId: status === 'posted' ? 'posted-payment' : undefined,
           override: { moved_date: date, ignored_payment_ids: [] } };

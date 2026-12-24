@@ -45,6 +45,20 @@ const reviewedPayment = {
   payment_description: 'Payment', review_token: 'review-proof',
 };
 
+test('a single exact inferred debit can be confirmed from the real due date only on a private account', () => {
+  const current = workspace({ plans: [plan({ updated_at: billRevision, cadence: 'once' })],
+    reviewedPaymentMatches: [], ledger: [payment()], accounts: [privateChecking] });
+  const event = current.events.find((item) => item.nominalDate === '2026-12-23');
+  assert.equal(event.status, 'posted');
+  assert.equal(event.date, TODAY);
+  assert.equal(event.reviewedPaymentMatch, undefined);
+  assert.equal(canReviewBillPaymentMatch(event, privateChecking), true);
+  assert.equal(canReviewBillPaymentMatch({ ...event, amountCents: 1400 }, privateChecking), false);
+  assert.equal(canReviewBillPaymentMatch({ ...event, status: 'paid' }, privateChecking), false);
+  assert.equal(canReviewBillPaymentMatch({ ...event, override: { status: 'expected', moved_date: '2026-12-29' } }, privateChecking), false);
+  assert.equal(canReviewBillPaymentMatch(event, { ...privateChecking, visibility: 'family' }), false);
+});
+
 test('one explicit payment settles its reviewed occurrence before inference, even without heuristic history', () => {
   const first = plan({ name: 'Reviewed bill', updated_at: billRevision, cadence: 'once' });
   const other = plan({ id: 'automatic-bill', updated_at: billRevision, cadence: 'once' });

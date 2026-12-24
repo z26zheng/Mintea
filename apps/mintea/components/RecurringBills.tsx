@@ -29,6 +29,10 @@ type CalendarStatusChange = (event: BillEvent, status: BillPaymentStatus, opener
 export type BillActions = {
   isSaving: boolean;
   paymentStatusPending?: boolean;
+  paymentReview?: {
+    dates: ReadonlyMap<string, BillEvent[]>;
+    open: (event: BillEvent) => void;
+  } | undefined;
   onTrackSubscription?: (bill: VisibleBill) => void;
   onEdit: (bill: VisibleBill) => void;
   onComparePrices: (bill: VisibleBill) => void;
@@ -161,6 +165,7 @@ function BillDetails({
   priceReview,
   isSaving,
   paymentStatusPending,
+  paymentReview,
   onTrackSubscription,
   onEdit,
   onComparePrices,
@@ -187,7 +192,14 @@ function BillDetails({
   const canceled = Boolean(bill.plan?.cancellation_effective_date);
   const tracked = bill.plan?.state === 'tracked';
   const statement = isCardStatementPlan(bill.plan) ? bill.plan : null;
-  const eventPayment = event?.paymentId ? bill.payments.find(({ id }) => id === event.paymentId) : undefined;
+  const reviewed = event?.reviewedPaymentMatch;
+  const eventPayment = reviewed ? {
+    id: reviewed.payment_id, date: reviewed.payment_date, amountCents: reviewed.amount_cents,
+  } : event?.paymentId ? bill.payments.find(({ id }) => id === event.paymentId) : undefined;
+  const dates = paymentReview?.dates.get(bill.id) ?? [];
+  const [dateCount, setDateCount] = useState(0);
+  const datesId = useId();
+  const canMatch = event && dates.some((entry) => entry.nominalDate === event.nominalDate);
   const possiblePayments = event?.status === 'expected' ? event.possiblePayments ?? [] : [];
   const pastPayments = bill.payments.filter(({ id }) => id !== eventPayment?.id && !possiblePayments.some((payment) => payment.id === id));
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -232,7 +244,9 @@ function BillDetails({
           ? statement ? 'No confirmed transfer matches this statement.' : 'No matching payment found on the linked account.'
           : 'This schedule has no linked account. Check whether you paid it.'}</Text>
       ) : null}
-      {event?.override?.moved_date ? (
+      {reviewed && event ? (
+        <Text className={SUBTLE_TEXT}>Confirmed payment for {formatFullDate(event.override?.moved_date ?? event.nominalDate)}.</Text>
+      ) : event?.override?.moved_date ? (
         <Text className={SUBTLE_TEXT}>Originally due {formatFullDate(event.nominalDate)}.</Text>
       ) : null}
       {change ? (
@@ -289,7 +303,11 @@ function BillDetails({
             {event.status === 'expected' ? (
               <BillActionButton primary label="Mark paid" onPress={(press) => changePayment('paid', press)} disabled={paymentActionsDisabled} />
             ) : null}
-            {!statement && (event.status === 'expected' || event.override?.moved_date) ? (
+            {canMatch && paymentReview ? (
+              <BillActionButton label={reviewed ? 'Remove match' : event.status === 'posted' ? 'Review payment match' : 'Match posted payment'}
+                onPress={() => paymentReview.open(event)} disabled={paymentActionsDisabled} />
+            ) : null}
+            {!statement && !reviewed && (event.status === 'expected' || event.override?.moved_date) ? (
               <BillActionButton label={event.override?.moved_date ? 'Review move' : 'Move date'}
                 onPress={() => onMove(event)} disabled={paymentActionsDisabled} />
             ) : null}
@@ -303,7 +321,7 @@ function BillDetails({
             ) : event.status === 'paid' || event.status === 'skipped' ? (
               <BillActionButton label={event.status === 'paid' ? 'Undo mark paid' : 'Undo skip'}
                 onPress={(press) => changePayment('expected', press)} disabled={paymentActionsDisabled} />
-            ) : event.paymentId ? (
+            ) : event.paymentId && !reviewed ? (
               <BillActionButton label="Not this payment" onPress={() => onMatch(event, true)} disabled={paymentActionsDisabled} />
             ) : null}
           </Fragment>
@@ -319,6 +337,33 @@ function BillDetails({
               <Ionicons name={optionsOpen ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
             </Pressable>
           </> : null}
+        </View>
+      ) : null}
+      {!event && paymentReview && dates.length > 0 ? (
+        <View className="gap-2">
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: dateCount > 0 }}
+            aria-expanded={dateCount > 0} aria-controls={dateCount > 0 ? datesId : undefined}
+            onPress={() => setDateCount((count) => count ? 0 : 3)}
+            className={`min-h-11 flex-row items-center justify-between gap-2 rounded-xl px-2 hover:bg-ink-100 dark:hover:bg-ink-800 ${BUTTON_FOCUS}`}>
+            <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">Payment matches</Text>
+            <Ionicons name={dateCount ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} accessible={false} aria-hidden />
+          </Pressable>
+          {dateCount > 0 ? (
+            <View nativeID={datesId} className="items-start gap-2">
+              {dates.slice(0, dateCount).map((entry) => {
+                const due = entry.override?.moved_date ?? entry.nominalDate;
+                const command = entry.reviewedPaymentMatch ? 'Remove match' : entry.status === 'posted' ? 'Review payment match' : 'Match posted payment';
+                const original = due === entry.nominalDate ? '' : ` · Originally due ${formatFullDate(entry.nominalDate)}`;
+                return (
+                  <BillActionButton key={entry.nominalDate} disabled={paymentActionsDisabled}
+                    label={`${command} · Due ${formatFullDate(due)}${original}`}
+                    onPress={() => paymentReview.open(entry)} />
+                );
+              })}
+              {dates.length > dateCount ? <Button label="Show earlier dates" variant="ghost"
+                onPress={() => setDateCount((count) => count + 6)} /> : null}
+            </View>
+          ) : null}
         </View>
       ) : null}
       {event && onDismiss ? (
@@ -413,7 +458,7 @@ function BillRow({
     ? priceReview.possible ? 'Possible price increase' : 'Higher charge posted'
     : 'Review amount change' : null;
   const amountChanged = bill.plan?.classification !== 'subscription' && Boolean(bill.amountChange);
-  const status = event ? event.status === 'expected' && event.hasPossibleMatch ? 'Check possible match'
+  const status = event?.reviewedPaymentMatch ? 'Payment confirmed' : event ? event.status === 'expected' && event.hasPossibleMatch ? 'Check possible match'
     : event.hasPossibleScheduleOverlap ? 'Possible schedule overlap'
       : billScheduleStatus(event.status, Boolean(bill.plan), event.date, today ?? event.date, completeHistory)
     : bill.plan?.cancellation_effective_date ? 'Cancellation recorded'
@@ -445,6 +490,7 @@ function BillRow({
         accessibilityLabel={[
           bill.name, formatMoney(amount, { currency: bill.currency }),
           event ? formatFullDate(event.date) : null,
+          event?.override?.moved_date ? `Originally due ${formatFullDate(event.nominalDate)}` : null,
           description, status, priceStatus ?? (amountChanged ? 'Amount changed' : null),
         ].filter(Boolean).join(', ')}
         className={`min-h-[62px] flex-row items-center gap-2.5 px-3.5 py-2.5 hover:bg-ink-50 dark:hover:bg-ink-800 ${BUTTON_FOCUS}`}

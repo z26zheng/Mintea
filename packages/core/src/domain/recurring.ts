@@ -416,13 +416,19 @@ function isReviewedBillPaymentAccount(plan: BillPlanRow, account?: BillAccount) 
     account.currency?.trim().toUpperCase() === plan.currency;
 }
 
-/** Only open dates and their explicit, currently visible matches may be reviewed. */
+/** A single inferred payment still needs an explicit way to confirm it. */
 export function canReviewBillPaymentMatch(event: BillEvent, account?: BillAccount): boolean {
   const plan = event.bill.plan;
   if (!plan || plan.state !== 'tracked' || !isReviewedBillPaymentAccount(plan, account)) return false;
   if (event.reviewedPaymentMatch) return true;
+  const due = event.override?.moved_date ?? event.nominalDate;
   const cutoff = plan.cancellation_effective_date;
-  return event.status === 'expected' && (!cutoff || (event.nominalDate < cutoff && event.date < cutoff));
+  if (cutoff && (event.nominalDate >= cutoff || due >= cutoff)) return false;
+  if (event.status === 'expected') return true;
+  return event.status === 'posted' && Boolean(event.paymentId) &&
+    (!event.override || event.override.status === 'expected') &&
+    event.amountCents === occurrenceMatchAmount(plan, event.nominalDate) &&
+    Math.abs(dayNumber(event.date) - dayNumber(due)) <= 7;
 }
 
 export type SubscriptionAmountEvidence = BillPayment & { nominalDate?: IsoDate; dueDate?: IsoDate };

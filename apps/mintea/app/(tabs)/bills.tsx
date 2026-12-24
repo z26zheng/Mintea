@@ -12,6 +12,7 @@ import {
   billCalendarFile,
   canCompareBill,
   canRecordBillCancellation,
+  canReviewBillPaymentMatch,
   formatFullDate,
   isCardStatementPlan,
   isValidIsoDate,
@@ -55,6 +56,7 @@ import {
   type BillCancellationFocus,
 } from '../../components/RecurringBills';
 import { BillDateInput } from '../../components/BillDateInput';
+import { BillPaymentDialog } from '../../components/BillPaymentDialog';
 import { BillDialog, BillEditor, type BillCreationCheck } from '../../components/BillEditor';
 import { FamilyBillSchedules } from '../../components/FamilyBillSchedules';
 import { BillCalendar } from '../../components/BillCalendar';
@@ -92,7 +94,8 @@ type BillMode = (typeof MODES)[number]['value'];
 type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; nominalDate: string } };
 type SubscriptionVisit = SubscriptionTarget | { scope: string; activeVisit: number };
 type PaymentTarget = { scope: string; billId: string; nominalDate: string };
-type PaymentFeedback = { message: string; target: PaymentTarget } & ({ status: 'paid' | 'skipped' } | { movedDate: string | null });
+type PaymentFeedback = { message: string; target: PaymentTarget } &
+  ({ status: 'paid' | 'skipped' } | { movedDate: string | null } | { match: string | null });
 type PaymentAttempt = {
   target: PaymentTarget;
   name: string;
@@ -119,6 +122,7 @@ type CalendarStatusFocus = {
 type BillAlertArrival = { request: string; origin: HTMLElement | null; cancelled: boolean; cancel: () => void };
 type ManualBillAttempt = { scope: string; id: string; check: BillCreationCheck; input?: BillPlanInput; deviceOnly?: boolean; error?: string };
 type Dialog =
+  | { kind: 'payment-match'; event: BillEvent }
   | { kind: 'schedule'; title: string; input: BillPlanInput; id?: string; editedAt?: string; manual?: true; estimate?: VisibleBill; draftVersion?: number }
   | { kind: 'move'; event: BillEvent; fromReview?: boolean }
   | { kind: 'restore-moved-date'; move: MovedBillDate }
@@ -261,7 +265,9 @@ export default function Bills() {
   const feedbackMessage = typeof feedback === 'string' ? feedback : paymentFeedback?.message;
   const updatedPayment = paymentFeedback && focused && !recurring.isError ? data?.events.find((event) =>
     event.bill.plan?.id === paymentFeedback.target.billId && event.nominalDate === paymentFeedback.target.nominalDate &&
-    ('movedDate' in paymentFeedback ? (event.override?.moved_date ?? null) === paymentFeedback.movedDate : event.status === paymentFeedback.status)) : undefined;
+    ('movedDate' in paymentFeedback ? (event.override?.moved_date ?? null) === paymentFeedback.movedDate
+      : 'match' in paymentFeedback ? (event.reviewedPaymentMatch?.payment_id ?? null) === paymentFeedback.match
+        : event.status === paymentFeedback.status)) : undefined;
   const reviewablePayment = mode === 'upcoming' ? updatedPayment : undefined;
   const reviewingMove = paymentFeedback && 'movedDate' in paymentFeedback;
   const paymentLink = mode === 'calendar' && calendarPayment?.scope === reviewScope ? calendarPayment : null;
@@ -316,7 +322,7 @@ export default function Bills() {
   const visibleAccounts = new Set(data?.accounts.map(({ id }) => id));
   const dialogAccount = dialog?.kind === 'schedule' ? dialog.manual ? null : dialog.input.account_id
     : dialog?.kind === 'remove' ? dialog.plan.account_id
-      : dialog?.kind === 'move' ? dialog.event.bill.accountId
+      : dialog?.kind === 'move' || dialog?.kind === 'payment-match' ? dialog.event.bill.accountId
         : dialog?.kind === 'restore-moved-date' ? dialog.move.plan.account_id
           : dialog?.kind === 'cancel-subscription' || dialog?.kind === 'assisted-intake' ? dialog.bill.accountId : undefined;
   const dialogAccountUnavailable = Boolean(dialogAccount && data && historyChecked && !visibleAccounts.has(dialogAccount));
@@ -458,7 +464,7 @@ export default function Bills() {
     return () => cancelAnimationFrame(frame);
   }, [focused, mode, paymentFeedback]);
   useEffect(() => {
-    if (mode !== 'calendar' || !updatedPayment || !reviewingMove || !paymentFeedback) return;
+    if (mode !== 'calendar' || !updatedPayment || !paymentFeedback || (!reviewingMove && !('match' in paymentFeedback))) return;
     // A matched charge can appear on its posting day instead of the saved due date.
     setMonthChoice(`${updatedPayment.date.slice(0, 7)}-01`);
     setSelectedDay(updatedPayment.date);
@@ -1059,9 +1065,45 @@ export default function Bills() {
     }, navigation);
   }
 
+  const matchDates = useMemo(() => {
+    if (!data?.reviewedPaymentMatches) return;
+    const accounts = new Map(data.accounts.map((account) => [account.id, account]));
+    const dates = new Map<string, BillEvent[]>();
+    const lastDue = addBillDays(data.today, 7);
+    for (const event of data.events) {
+      const { bill } = event;
+      if (!event.reviewedPaymentMatch && (!completeHistory || (event.override?.moved_date ?? event.nominalDate) > lastDue)) continue;
+      if (!canReviewBillPaymentMatch(event, accounts.get(bill.accountId))) continue;
+      const group = dates.get(bill.id) ?? [];
+      group.push(event);
+      dates.set(bill.id, group);
+    }
+    for (const group of dates.values()) {
+      group.sort((a, b) => (b.override?.moved_date ?? b.nominalDate).localeCompare(a.override?.moved_date ?? a.nominalDate));
+    }
+    return dates;
+  }, [completeHistory, data]);
+
+  function currentMatchDate(event: BillEvent) {
+    return matchDates?.get(event.bill.id)?.find((item) => item.nominalDate === event.nominalDate);
+  }
+
   const actions: BillActions = {
     isSaving: recurring.isSaving,
     paymentStatusPending: Boolean(paymentScope.current.attempt),
+    paymentReview: matchDates && recurring.verifiedScope ? {
+      dates: matchDates,
+      open: (event) => {
+        if (!focused || dialog || changing.current || recurring.isSaving || paymentScope.current.attempt || !isCurrentSession()) return;
+        const current = currentMatchDate(event);
+        if (!current || current.bill.plan?.updated_at !== event.bill.plan?.updated_at ||
+            current.override?.updated_at !== event.override?.updated_at || current.paymentId !== event.paymentId) {
+          setFeedback('This payment changed. Check the latest due date.');
+          return;
+        }
+        openDialog({ kind: 'payment-match', event: current });
+      },
+    } : undefined,
     onComparePrices: (bill) => {
       if (data && bill.plan && canOpenBillSavings(bill)) {
         openDialog({ kind: 'compare-prices', scope: reviewScope, billId: bill.id, revision: bill.plan.updated_at, openedOn: data.today });
@@ -1682,6 +1724,25 @@ export default function Bills() {
               : parent === 'assisted-intake' ? 'Back to concierge options' : undefined;
           return (
             <Fragment key={id}>
+              {dialog.kind === 'payment-match' && recurring.verifiedScope && data ? (
+                <BillPaymentDialog event={dialog.event} latest={currentMatchDate(dialog.event)} scope={recurring.verifiedScope}
+                  today={data.today} visible={active && focused && !dialogAccountUnavailable}
+                  refreshing={recurring.isRefreshing || recurring.historyStatus === 'checking'}
+                  unavailable={recurring.isError || recurring.historyStatus === 'unavailable'}
+                  onRetry={() => void recurring.refetch()} onClose={closeDialog}
+                  onInspect={(paymentId) => {
+                    if (!isCurrentSession() || !focused || billReader.current !== reviewScope) return;
+                    closeDialog();
+                    actions.onOpenTransaction(paymentId);
+                  }}
+                  onDone={(message, match) => {
+                    if (billReader.current !== reviewScope || !isCurrentSession()) return;
+                    setOpened((previous) => closeBillDialog(previous, reviewScope, id));
+                    setFeedback({ message, match, target: {
+                      scope: reviewScope, billId: dialog.event.bill.plan!.id, nominalDate: dialog.event.nominalDate,
+                    } });
+                  }} />
+              ) : null}
               {dialog.kind === 'assisted-history' ? (
                 <AssistedBillHistory key={dialog.initialId ?? reviewScope} initialId={dialog.initialId} close={closeDialog} visible={active && canShowRequests}
                   backLabel={backLabel} notice={active ? feedbackMessage : null}

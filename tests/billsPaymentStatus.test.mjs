@@ -194,6 +194,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/RecurringBills': elements('BillEvents', 'BillScheduleRows', 'BillSummary'),
     '../../components/BillDateInput': elements('BillDateInput'),
     '../../components/BillEditor': elements('BillDialog', 'BillEditor'),
+    '../../components/BillPaymentDialog': elements('BillPaymentDialog'),
     '../../components/FamilyBillSchedules': elements('FamilyBillSchedules'),
     '../../components/BillCalendar': elements('BillCalendar'),
     '../../components/BillCancellationDialog': elements('BillCancellationDialog'),
@@ -253,6 +254,55 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     },
   };
 }
+
+test('a private posted-payment review is available from Upcoming and Manage and never outlives its scope', () => {
+  const account = { id: 'debit', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
+  const item = { ...bill, accountId: account.id, plan: { ...plan, account_id: account.id, user_id: 'reader', household_id: 'home' } };
+  const event = { bill: item, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: 3200 };
+  const far = { ...event, date: '2027-01-23', nominalDate: '2027-01-23' };
+  const ui = workspace({ historyStatus: 'ready', bills: [item], events: [event, far] });
+  ui.data.accounts = [account];
+  assert.equal(ui.render().find('BillEvents').paymentReview, undefined);
+  ui.data.reviewedPaymentMatches = [];
+  const upcoming = ui.render().find('BillEvents').paymentReview;
+  assert.deepEqual(upcoming.dates.get(item.id), [event]);
+  upcoming.open(event);
+  const review = ui.render().find('BillPaymentDialog');
+  assert.equal(review.visible, true);
+  assert.equal(review.latest, event);
+  review.onClose();
+  ui.render().find('Pressable', 'Manage').onPress();
+  const manage = ui.render().find('BillScheduleRows').paymentReview;
+  manage.open(event);
+  const reopened = ui.render().find('BillPaymentDialog');
+  assert.equal(reopened.event, event);
+  ui.result.reviewScope = 'other.other-home';
+  ui.result.verifiedScope = { userId: 'other', householdId: 'other-home' };
+  assert.equal(ui.render().find('BillPaymentDialog'), undefined);
+  reopened.onDone('Original household matched a payment', 'payment');
+  assert.doesNotMatch(ui.render().text, /Original household/);
+});
+
+test('partial history permits only existing verified payment removals and hides new choices', () => {
+  const account = { id: 'debit', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
+  const item = { ...bill, accountId: account.id, plan: { ...plan, account_id: account.id, user_id: 'reader', household_id: 'home' } };
+  const event = { bill: item, date: today, nominalDate: today, status: 'posted', amountCents: 3200,
+    paymentId: 'debit', reviewedPaymentMatch: { payment_id: 'debit' } };
+  const open = { bill: item, date: plan.anchor_date, nominalDate: plan.anchor_date, amountCents: 3200, status: 'expected' };
+  const ui = workspace({ historyStatus: 'partial', bills: [item], events: [event, open] });
+  ui.data.accounts = [account];
+  ui.data.reviewedPaymentMatches = [event.reviewedPaymentMatch];
+  ui.render().find('Pressable', 'Manage').onPress();
+  const review = ui.render().find('BillScheduleRows').paymentReview;
+  assert.deepEqual(review.dates.get(item.id), [event]);
+  review.open(event);
+  assert.equal(ui.render().find('BillPaymentDialog').visible, true);
+  ui.result.historyStatus = 'checking';
+  ui.data.accounts = [];
+  const checking = ui.render().find('BillPaymentDialog');
+  assert.equal(checking.visible, true);
+  assert.equal(checking.refreshing, true);
+});
 
 test('Bill Search tasks open contextual views and keep the choice of bill with the reader', () => {
   const ui = workspace({ historyStatus: 'ready', bills: [bill] });
