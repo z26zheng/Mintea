@@ -36,7 +36,10 @@ function loadOverview(file, modules, globals = {}) {
   }).outputText;
   const require = createRequire(import.meta.url);
   const exports = {};
-  if (file === 'TrendPanel.tsx') modules['../../lib/useMotionAllowed'] = loadMotionHook({ react: require('react'), ...modules });
+  if (file === 'TrendPanel.tsx') {
+    modules['../../lib/useMotionAllowed'] = loadMotionHook({ react: require('react'), ...modules });
+    modules['../../lib/overviewLayout'] = overviewLayout;
+  }
   new Function('require', 'exports', ...Object.keys(globals), compiled)(
     (id) => modules[id] ?? require(id), exports, ...Object.values(globals),
   );
@@ -1966,7 +1969,7 @@ test('no included balances is unavailable while zero is still a recorded amount'
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': {
       buildFinancialChartSeries: () => [], financialMetricHeadline: () => null, balanceTrendComparison: () => ({ observations: 0 }),
-      FINANCIAL_METRIC_DEFINITIONS: { netWorth: { emptyMessage: 'No balance snapshots yet.' } }, RANGE_PRESETS: ['6M'],
+      FINANCIAL_METRIC_DEFINITIONS: { netWorth: { emptyMessage: 'No balance snapshots yet.' } }, RANGE_PRESETS: ['6M'], formatMoney,
     },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/choiceKeyboard': { moveInlineRadio: () => {} },

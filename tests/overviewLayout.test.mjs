@@ -2,9 +2,29 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createOverviewPrivacy } from '../apps/mintea/lib/overviewPrivacy.ts';
 import {
-  DEFAULT_OVERVIEW, OVERVIEW_CARDS, moveOverviewCard, overviewCardsForActivity, overviewRowLayout, overviewRows,
+  DEFAULT_OVERVIEW, OVERVIEW_CARDS, moveOverviewCard, overviewBalanceFooter, overviewCardsForActivity, overviewRowLayout, overviewRows,
   overviewStorageKey, parseOverviewLayout, toggleOverviewCard, fitsDefaultOverviewGrid, visibleOverviewCards,
 } from '../apps/mintea/lib/overviewLayout.ts';
+
+test('Overview gives account figures room before bringing the footer actions inline', () => {
+  const actionWidth = 264;
+  assert.deepEqual(overviewBalanceFooter(462, 1, '$4,321.98'.length, actionWidth), {
+    columns: true, inlineActions: false, fontSize: 20,
+  });
+  assert.deepEqual(overviewBalanceFooter(634, 1, '$4,321.98'.length, actionWidth), {
+    columns: true, inlineActions: true, fontSize: 20,
+  });
+  assert.deepEqual(overviewBalanceFooter(252, 1, '$4,321.98'.length, actionWidth), {
+    columns: true, inlineActions: false, fontSize: 14,
+  });
+  const maxCadAmount = 'CA$90,071,992,547,409.91';
+  assert.deepEqual(overviewBalanceFooter(252, 1, maxCadAmount.length, actionWidth), {
+    columns: false, inlineActions: false, fontSize: 14,
+  });
+  assert.deepEqual(overviewBalanceFooter(252, 1.8, maxCadAmount.length, actionWidth), {
+    columns: false, inlineActions: false, fontSize: 8,
+  });
+});
 
 test('Overview conceals details before load, remembers only the choice and keeps each reader separate', async () => {
   const saved = new Map();

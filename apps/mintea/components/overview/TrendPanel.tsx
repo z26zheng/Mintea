@@ -23,6 +23,7 @@ import { Card, ErrorNotice, Money } from '../ui';
 import { FinancialChart, balancePointStatus } from '../FinancialChart';
 import { TrendControls, type TrendDisplay } from './TrendControls';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
+import { overviewBalanceFooter } from '../../lib/overviewLayout';
 import type { overviewHistoryScope } from './overviewReadScope';
 
 const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset';
@@ -68,6 +69,7 @@ export function TrendPanel({
   const startingHistory = currentTotal !== null;
   const setDisplay = onDisplay ?? setLocalDisplay;
   const [panelWidth, setPanelWidth] = useState(0);
+  const [footerWidth, setFooterWidth] = useState(0);
   const readableWidth = (panelWidth || windowWidth || 0) / Math.max(1, fontScale);
   const small = readableWidth < 440;
   const narrow = readableWidth < 340;
@@ -242,7 +244,19 @@ export function TrendPanel({
   const ongoingAction = metric === 'netWorth' && !error && !balancesStale && !noBalanceScope &&
     !startingHistory && !todayBalance
     ? updateBalance : undefined;
-  const inlineUpdate = ongoingAction && (!small || !accountTotals);
+  const accountLabel = !summary || currencies.length > 1 ? `View accounts in ${currency}` : 'View accounts';
+  const totals = accountTotals ? [
+    { label: 'Assets', cents: accountTotals.assetsCents },
+    { label: (accountTotals.liabilitiesCents ?? 0) > 0 ? 'Net credit' : 'Liabilities',
+      cents: accountTotals.liabilitiesCents === null ? null : Math.abs(accountTotals.liabilitiesCents) },
+  ].map(({ label, cents }) => ({ label, amount: cents !== null && Number.isSafeInteger(cents) ? formatMoney(cents, { currency }) : null })) : [];
+  const { columns, inlineActions, fontSize } = overviewBalanceFooter(
+    footerWidth || (panelWidth || windowWidth || 0) - 24, fontScale,
+    Math.max(1, ...totals.map(({ amount }) => (amount ?? 'Out of range').length)),
+    accountLabel.length * 8 + 24 + (ongoingAction ? ongoingAction.label.length * 8 + 24 : 0),
+  );
+  const inlineUpdate = ongoingAction && (!accountTotals || inlineActions);
+  const inlineAccounts = accountTotals ? inlineActions : !small;
 
   return (
     <Card className="grow overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
@@ -329,28 +343,31 @@ export function TrendPanel({
         balanceEndpoints.first.date < balanceEndpoints.last.date
         ? balanceDetails({ metric, currency, first: balanceEndpoints.first, last: balanceEndpoints.last }) : null}
       {!balancesStale ? (
-        <View className={`mx-3 border-t border-ink-100 dark:border-ink-800 ${inlineUpdate ? 'flex-row flex-wrap items-center gap-x-2' : ''}`}>
+        <View onLayout={(event) => setFooterWidth(event.nativeEvent.layout.width)}
+          className={`mx-3 border-t border-ink-100 dark:border-ink-800 ${inlineUpdate ? 'flex-row flex-wrap items-center gap-x-2' : ''}`}>
           <Pressable accessibilityRole="button" onPress={openAccounts} accessibilityHint={`Open account balances in ${currency}.`}
-            className={`min-h-11 gap-2 rounded-lg px-1 py-2.5 hover:bg-ink-50 sm:py-3 dark:hover:bg-ink-800 ${small ? 'items-stretch' : 'flex-row items-center'} ${inlineUpdate ? 'min-w-0 grow' : ''} ${focus}`}>
+            className={`min-h-11 gap-2 rounded-lg px-1 py-2.5 hover:bg-ink-50 sm:py-3 dark:hover:bg-ink-800 ${inlineAccounts ? 'flex-row items-center' : 'items-stretch'} ${inlineUpdate ? 'min-w-0 grow' : ''} ${focus}`}>
             {accountTotals ? (
-              <View className={`min-w-0 gap-1.5 ${small ? '' : 'flex-1'}`}>
+              <View className={`min-w-0 gap-1.5 ${inlineAccounts ? 'flex-1' : ''}`}>
                 {showCurrentTotals ? <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Current account totals</Text> : null}
-                <View className={`gap-2 ${readableWidth < 250 ? '' : 'flex-row'}`}>
-                  {[
-                    { label: 'Assets', amount: accountTotals.assetsCents },
-                    { label: (accountTotals.liabilitiesCents ?? 0) > 0 ? 'Net credit' : 'Liabilities', amount: accountTotals.liabilitiesCents === null ? null : Math.abs(accountTotals.liabilitiesCents) },
-                  ].map(({ label, amount }) => (
-                    <View key={label} className={`min-w-0 gap-1 ${readableWidth < 250 ? '' : 'flex-1'}`}>
+                <View className={`gap-2 ${columns ? 'flex-row' : ''}`}>
+                  {totals.map(({ label, amount }) => (
+                    <View key={label} className={`min-w-0 gap-1 ${columns ? 'flex-1' : ''}`}>
                       <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{showCurrentTotals ? label : `Latest ${label.toLowerCase()}`}</Text>
-                      <Money cents={amount} currency={currency} size={panelWidth > 440 ? 'lg' : 'sm'} />
+                      {amount === null ? <Money cents={null} currency={currency} size="sm" /> : (
+                        <Text accessibilityLabel={amount} style={{ fontSize, lineHeight: Math.ceil(fontSize * 1.25) }}
+                          className="max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                          {amount}
+                        </Text>
+                      )}
                     </View>
                   ))}
                 </View>
               </View>
             ) : null}
-            <View className={`max-w-full flex-row items-center gap-1 ${small || !accountTotals ? 'justify-between' : ''} ${compactBalance && !accountTotals && !small ? 'flex-1' : ''}`}>
+            <View className={`max-w-full flex-row items-center gap-1 ${!inlineAccounts || !accountTotals ? 'justify-between' : ''} ${compactBalance && !accountTotals && !small ? 'flex-1' : ''}`}>
               <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
-                {!summary || currencies.length > 1 ? `View accounts in ${currency}` : 'View accounts'}
+                {accountLabel}
               </Text>
               <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
             </View>
