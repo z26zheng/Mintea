@@ -140,7 +140,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     }
     const budgetFile = module === './useBudgetDialogHandoff' ? 'useBudgetDialogHandoff.ts'
       : module === './BudgetRefillCalculator' ? 'BudgetRefillCalculator.tsx'
-        : module === './BudgetLimitDialog' ? 'BudgetLimitDialog.tsx' : null;
+        : module === './BudgetLimitDialog' || module === '../budget/BudgetLimitDialog' ? 'BudgetLimitDialog.tsx' : null;
     if (budgetFile) {
       if (!local.has(module)) local.set(module, loadView(budgetFile, budgetComponents, resolve, requestFrame, cancelFrame, browser));
       return local.get(module);
@@ -195,7 +195,7 @@ function draftReloadBrowser() {
 const semanticText = ({ children, accessibilityRole, 'aria-level': level }) =>
   accessibilityRole === 'header' ? createElement(`h${level ?? 1}`, null, children) : children;
 
-function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform = 'web' } = {}) {
+function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform = 'web', browser, modules = {} } = {}) {
   let view;
   const views = [];
   const charts = [];
@@ -227,11 +227,12 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
     } },
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({ remember: (target) => nativeReturns.push(target) }) },
     '../budget/BudgetDialog': { BudgetDialog: pass },
-    '../DateInput': { DateInput: empty },
+    '../DateInput': { DateInput: (props) => { view.fields.set(props.label, props); return null; } },
     '../FinancialChart': { FinancialChart: (props) => { charts.push(props); return props.label; } },
     '../ui': {
       Button: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
-      Card: pass, DecorativeIcon: empty, ErrorNotice: ({ message }) => message, Field: empty, IconBadge: empty,
+      Card: pass, DecorativeIcon: empty, ErrorNotice: ({ message }) => message, IconBadge: empty,
+      Field: (props) => { view.fields.set(props.label, props); return null; },
     },
     './ContributionHistory': { ContributionHistory: ({ expanded }) => expanded ? 'Contribution history open' : 'Goal activity' },
     './GoalProgress': { GoalProgress: empty },
@@ -244,7 +245,8 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
     './SavingsDeadlineDialog': { SavingsDeadlineDialog: empty, SAVINGS_DEADLINE_LABELS: {} },
     './SavingsTransferEvidence': { SavingsTransferEvidence: empty },
     './usePlanAccounts': { usePlanAccounts: (active) => active ? fundingAccess : {} },
-  }, 'SavingsGoals', planningComponents);
+    ...modules,
+  }, 'SavingsGoals', planningComponents, browser);
   return { ...view, views, charts, routes, modalFocus, nativeReturns, fundingAccess,
     render(props) { views.length = 0; charts.length = 0; return view.render(props); } };
 }
@@ -258,6 +260,142 @@ const privateSavingsProps = {
   goals: [privateGoal], today: '2026-12-21', active: true, saving: false, synced: true, contributionScope: 'owner:household',
   contributionReview: { state: 'ready', receipts: [], onCheck: async () => undefined, onAcknowledge: async () => {} },
 };
+
+test('new goal Cancel and modal close keep edited fields until explicit discard', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  for (const platform of ['web', 'android']) {
+    const view = privateSavingsView(new QueryClient(), { platform });
+    const props = { ...privateSavingsProps, synced: platform === 'web', goals: [] };
+    const render = () => view.render(props);
+    const press = (label) => view.buttons.get(label).onPress();
+    const begin = () => { press('New goal'); render(); };
+    const name = () => view.fields.get('Goal name');
+    render();
+    begin();
+    press('Cancel');
+    assert.doesNotMatch(render(), /Discard changes/);
+    assert.equal(name(), undefined);
+
+    begin();
+    name().onChangeText('Emergency fund');
+    view.fields.get('Target amount').onChange('175.00');
+    render();
+    assert.equal(view.getDialog().dismissOnBackdrop, false);
+    press('Cancel');
+    assert.match(render(), /Your unsaved goal changes will be cleared/);
+    assert.ok(view.getDialog().focusTarget);
+    press('Keep editing');
+    render();
+    assert.equal(name().value, 'Emergency fund');
+    assert.equal(view.fields.get('Target amount').value, '175.00');
+
+    view.getDialog().close();
+    assert.match(render(), /Keep editing/);
+    view.getDialog().close();
+    render();
+    assert.equal(name().value, 'Emergency fund');
+
+    name().onChangeText('');
+    view.fields.get('Target amount').onChange('');
+    view.fields.get('Monthly amount for estimate').onChange('0.00');
+    render();
+    view.getDialog().close();
+    assert.doesNotMatch(render(), /Discard changes/);
+    assert.equal(name(), undefined);
+
+    begin();
+    view.fields.get('Target date (optional)').onChange('2027-06-30');
+    render();
+    view.getDialog().close();
+    assert.match(render(), /Discard changes/);
+    press('Discard changes');
+    render();
+    begin();
+    assert.equal(view.fields.get('Target date (optional)').value, '');
+    view.unmount();
+  }
+});
+
+test('goal exit follows browser Back only after discard and keeps the draft through a pending or failed save', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  let back;
+  const visits = [];
+  const browser = { ...draftReloadBrowser(), location: { pathname: '/plan' }, history: {
+    go(distance) { assert.equal(back, undefined); visits.push(distance); },
+  } };
+  const authTask = { isUser: (reader) => reader === 'owner', getEpoch: () => 0 };
+  const sessionScope = {};
+  const view = privateSavingsView(new QueryClient(), { browser, modules: {
+    './auth': { useAuth: () => ({ authTask, queryViewer: 'owner', sessionScope, mfaStatus: 'ready' }) },
+    'expo-router': { useIsFocused: () => true, usePathname: () => '/plan' },
+    '../../lib/transactionEditorExit': { guardEditorHistory: (_target, _entry, attempt) => {
+      back = attempt;
+      return () => { back = undefined; };
+    } },
+  } });
+  const write = Promise.withResolvers();
+  const attempts = [];
+  const props = { ...privateSavingsProps, goals: [], onSave(goal) { attempts.push(goal); return write.promise; } };
+  view.render(props);
+  view.buttons.get('New goal').onPress();
+  view.render(props);
+  view.fields.get('Goal name').onChangeText('New goal');
+  view.fields.get('Target amount').onChange('175.00');
+  view.render(props);
+  view.buttons.get('Save synced goal').onPress();
+  assert.deepEqual(attempts.map(({ name, targetCents }) => ({ name, targetCents })), [{ name: 'New goal', targetCents: 17500 }]);
+  view.render({ ...props, saving: true });
+  back(-1);
+  view.getDialog().close();
+  assert.doesNotMatch(view.render({ ...props, saving: true }), /Discard changes/);
+  assert.equal(view.fields.get('Goal name').value, 'New goal');
+
+  write.reject(new Error('Could not confirm goal save'));
+  await setImmediate();
+  assert.match(view.render(props), /Could not confirm goal save/);
+  assert.equal(browser.warnsOnReload(), true);
+  back(-1);
+  assert.match(view.render(props), /Keep editing/);
+  view.render({ ...props, visible: false });
+  assert.equal(view.getDialog().visible, false);
+  assert.equal(browser.warnsOnReload(), false);
+  assert.doesNotMatch(view.render(props), /Discard changes/);
+  assert.equal(view.fields.get('Goal name').value, 'New goal');
+
+  back(-1);
+  assert.match(view.render(props), /Keep editing/);
+  view.buttons.get('Discard changes').onPress();
+  assert.deepEqual(visits, [-1]);
+  view.unmount();
+});
+
+test('editing a saved goal compares dates and amounts with the values that opened the form', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  let review;
+  const view = privateSavingsView(new QueryClient(), { modules: {
+    '../budget/BudgetLimitDialog': { DraftReviewDialog: (props) => {
+      review = props;
+      return props.children(empty, props.close);
+    } },
+  } });
+  const goal = { ...privateGoal, targetCents: 12500, savedCents: 0, monthlyCents: 2500, targetDate: '2027-06-30' };
+  const props = { ...privateSavingsProps, goals: [goal] };
+  const render = () => view.render(props);
+  render();
+  view.buttons.get(`Goal options for ${goal.name}`).onPress();
+  render();
+  view.buttons.get(`Edit goal for ${goal.name}`).onPress();
+  render();
+  view.fields.get('Target amount').onChange('125');
+  view.fields.get('Current savings').onChange('');
+  view.fields.get('Target date (optional)').onChange('2027-07-01');
+  render();
+  assert.equal(review.dirty, true);
+  view.fields.get('Target date (optional)').onChange(goal.targetDate);
+  render();
+  assert.equal(review.dirty, false);
+  view.unmount();
+});
 
 test('a reopened private goal retries the original contribution once even when savings reached the limit', async () => {
   const { QueryClient } = require('@tanstack/react-query');

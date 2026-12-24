@@ -20,6 +20,7 @@ import {
 } from '@mintea/core';
 
 import { BudgetDialog } from '../budget/BudgetDialog';
+import { DraftReviewDialog } from '../budget/BudgetLimitDialog';
 import { AutomatedSavings } from './AutomatedSavings';
 import { ContributionHistory } from './ContributionHistory';
 import { DateInput } from '../DateInput';
@@ -38,16 +39,20 @@ import { SavingsTransferEvidence } from './SavingsTransferEvidence';
 import { SAVINGS_DEADLINE_LABELS, SavingsDeadlineDialog } from './SavingsDeadlineDialog';
 import { usePlanAccounts } from './usePlanAccounts';
 
-type Draft = {
-  id: string;
-  revision?: number;
-  editing: boolean;
+type GoalFields = {
   name: string;
   target: string;
   saved: string;
   monthly: string;
   targetDate: string;
-  linked?: boolean;
+};
+
+type Draft = GoalFields & {
+  id: string;
+  revision?: number;
+  editing: boolean;
+  linked: boolean;
+  original: GoalFields;
 };
 
 type EditorErrors = Partial<Record<'name' | 'target' | 'saved' | 'monthly' | 'targetDate', string>>;
@@ -66,8 +71,12 @@ function requestId(prefix: 'goal' | 'contribution'): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function newDraft(): Draft {
-  return { id: requestId('goal'), editing: false, name: '', target: '', saved: '', monthly: '', targetDate: '' };
+function sameGoalAmount(value: string, original: string, optional = false) {
+  const entered = value.trim() || (optional ? '0' : '');
+  const start = original.trim() || (optional ? '0' : '');
+  if (entered === start) return true;
+  const cents = readPlanMoney(entered);
+  return cents !== null && cents === readPlanMoney(start);
 }
 
 function GoalCard({
@@ -506,6 +515,11 @@ export function SavingsGoals({
   const latest = draft?.editing ? goals.find((goal) => goal.id === draft.id) : undefined;
   const conflict = Boolean(synced && draft?.editing && latest?.revision !== draft.revision);
   const canAdd = maxGoals === undefined || goals.length < maxGoals;
+  const dirty = draft !== null && (
+    draft.name.trim() !== draft.original.name.trim() || draft.targetDate.trim() !== draft.original.targetDate.trim() ||
+    !sameGoalAmount(draft.target, draft.original.target) || !sameGoalAmount(draft.monthly, draft.original.monthly, true) ||
+    (!draft.linked && !sameGoalAmount(draft.saved, draft.original.saved, true))
+  );
 
   function begin(goal?: EditableSavingsGoal, trigger?: RefObject<View | null>) {
     if (trigger) editTrigger.current = trigger;
@@ -514,17 +528,15 @@ export function SavingsGoals({
     setConfirmRemoval(false);
     setWriteError(undefined);
     setNotice(undefined);
-    setDraft(goal ? {
-      id: goal.id,
-      revision: goal.revision,
-      editing: true,
+    const original = goal ? {
       name: goal.name,
       target: formatBudgetAmount(goal.targetCents),
       saved: formatBudgetAmount(goal.savedCents),
       monthly: formatBudgetAmount(goal.monthlyCents),
       targetDate: goal.targetDate ?? '',
-      linked: Boolean(goal.funding),
-    } : newDraft());
+    } : { name: '', target: '', saved: '', monthly: '', targetDate: '' };
+    setDraft({ ...original, original, id: goal?.id ?? requestId('goal'), revision: goal?.revision,
+      editing: !!goal, linked: !!goal?.funding });
   }
 
   function update(key: keyof EditorErrors, value: string) {
@@ -599,51 +611,56 @@ export function SavingsGoals({
       {draft && active ? (
         <>
           <DialogFocusReturn fallback={editTrigger.current ?? addTrigger} section={section} />
-          <BudgetDialog visible={visible} headingLevel={2} title={draft.editing ? 'Edit savings goal' : synced ? 'New synced goal' : 'New local goal'}
+          <DraftReviewDialog visible={visible} dirty={dirty} dismissOnBackdrop={false} discardMessage="Your unsaved goal changes will be cleared."
+            headingLevel={2} title={draft.editing ? 'Edit savings goal' : synced ? 'New synced goal' : 'New local goal'}
             subtitle={`${synced ? 'Private sync' : storageLabel ?? 'Local goal'} · USD`} busy={saving}
             close={() => { if (!saving) setDraft(null); }}>
-            {writeError ? <ErrorNotice message={writeError} /> : null}
-            {conflict ? (
-              <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-                <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
-                  {latest ? 'This goal changed on another device. Load the latest version to continue.' : 'This goal was removed or is no longer available.'}
-                </Text>
-                {latest ? <Button label="Load latest goal" variant="secondary" disabled={saving} onPress={() => begin(latest)} className="self-start" /> : null}
-              </View>
-            ) : null}
-            <Field label="Goal name" accessibilityLabel="Goal name" value={draft.name} onChangeText={(value) => update('name', value)} error={errors.name} maxLength={40} placeholder="Emergency fund" editable={!saving} />
-            <View className="flex-row flex-wrap gap-3">
-              <MoneyField label="Target amount" value={draft.target} onChange={(value) => update('target', value)} error={errors.target} editable={!saving} />
-              {!draft.linked ? <MoneyField label="Current savings" value={draft.saved} onChange={(value) => update('saved', value)} error={errors.saved} editable={!saving} /> : null}
-            </View>
-            <View className="flex-row flex-wrap gap-3">
-              <MoneyField label="Monthly amount for estimate" value={draft.monthly} onChange={(value) => update('monthly', value)} error={errors.monthly} editable={!saving} />
-              <View className="min-w-[172px] flex-1">
-                <DateInput label="Target date (optional)" value={draft.targetDate} onChange={(value) => update('targetDate', value)}
-                  today={today} optional editable={!saving} error={errors.targetDate} />
-              </View>
-            </View>
-            <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
-              {draft.linked ? 'Your linked account supplies the current savings amount.' : 'Enter your current savings. You can update this amount after a withdrawal.'}
-              {' The monthly amount is used for the goal’s completion estimate.'}
-            </Text>
-            <View className="flex-row flex-wrap gap-2">
-              <Button label={synced ? "Save synced goal" : "Save goal"} disabled={conflict} loading={saving} onPress={() => { void submit(); }} />
-              <Button label="Cancel" variant="ghost" disabled={saving} onPress={() => setDraft(null)} />
-              {draft.editing ? <Button label="Remove goal" variant="ghost" disabled={saving || conflict} onPress={() => setConfirmRemoval(true)} /> : null}
-            </View>
-            {confirmRemoval && draft.editing && !conflict ? (
-              <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-                <Text className="text-sm text-ink-600 dark:text-ink-300">{synced
-                  ? 'Remove this goal and release its account link on all synced devices? Any automated savings schedule for this goal will end.'
-                  : 'Remove this local goal and its tracked savings?'}</Text>
-                <View className="flex-row flex-wrap gap-2">
-                  <Button label="Remove" variant="danger" disabled={saving} onPress={() => { void remove(); }} />
-                  <Button label="Keep goal" variant="ghost" disabled={saving} onPress={() => setConfirmRemoval(false)} />
+            {(_requestRemoval, requestClose) => (
+              <>
+                {writeError ? <ErrorNotice message={writeError} /> : null}
+                {conflict ? (
+                  <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+                    <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
+                      {latest ? 'This goal changed on another device. Load the latest version to continue.' : 'This goal was removed or is no longer available.'}
+                    </Text>
+                    {latest ? <Button label="Load latest goal" variant="secondary" disabled={saving} onPress={() => begin(latest)} className="self-start" /> : null}
+                  </View>
+                ) : null}
+                <Field label="Goal name" accessibilityLabel="Goal name" value={draft.name} onChangeText={(value) => update('name', value)} error={errors.name} maxLength={40} placeholder="Emergency fund" editable={!saving} />
+                <View className="flex-row flex-wrap gap-3">
+                  <MoneyField label="Target amount" value={draft.target} onChange={(value) => update('target', value)} error={errors.target} editable={!saving} />
+                  {!draft.linked ? <MoneyField label="Current savings" value={draft.saved} onChange={(value) => update('saved', value)} error={errors.saved} editable={!saving} /> : null}
                 </View>
-              </View>
-            ) : null}
-          </BudgetDialog>
+                <View className="flex-row flex-wrap gap-3">
+                  <MoneyField label="Monthly amount for estimate" value={draft.monthly} onChange={(value) => update('monthly', value)} error={errors.monthly} editable={!saving} />
+                  <View className="min-w-[172px] flex-1">
+                    <DateInput label="Target date (optional)" value={draft.targetDate} onChange={(value) => update('targetDate', value)}
+                      today={today} optional editable={!saving} error={errors.targetDate} />
+                  </View>
+                </View>
+                <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
+                  {draft.linked ? 'Your linked account supplies the current savings amount.' : 'Enter your current savings. You can update this amount after a withdrawal.'}
+                  {' The monthly amount is used for the goal’s completion estimate.'}
+                </Text>
+                <View className="flex-row flex-wrap gap-2">
+                  <Button label={synced ? "Save synced goal" : "Save goal"} disabled={conflict} loading={saving} onPress={() => { void submit(); }} />
+                  <Button label="Cancel" variant="ghost" disabled={saving} onPress={requestClose} />
+                  {draft.editing ? <Button label="Remove goal" variant="ghost" disabled={saving || conflict} onPress={() => setConfirmRemoval(true)} /> : null}
+                </View>
+                {confirmRemoval && draft.editing && !conflict ? (
+                  <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+                    <Text className="text-sm text-ink-600 dark:text-ink-300">{synced
+                      ? 'Remove this goal and release its account link on all synced devices? Any automated savings schedule for this goal will end.'
+                      : 'Remove this local goal and its tracked savings?'}</Text>
+                    <View className="flex-row flex-wrap gap-2">
+                      <Button label="Remove" variant="danger" disabled={saving} onPress={() => { void remove(); }} />
+                      <Button label="Keep goal" variant="ghost" disabled={saving} onPress={() => setConfirmRemoval(false)} />
+                    </View>
+                  </View>
+                ) : null}
+              </>
+            )}
+          </DraftReviewDialog>
         </>
       ) : null}
       {notice ? <Text accessibilityLiveRegion="polite" className="text-sm text-mint-800 dark:text-mint-200">{notice}</Text> : null}

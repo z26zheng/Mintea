@@ -15,11 +15,13 @@ export function hasBudgetAmountDraft(draft: string, amount: number | null, saved
 }
 
 /** The editor owns its values while the dialog asks what to do with them. */
-export function BudgetLimitDialog({ dirty, busy = false, close, remove, children, focusTarget, focusTargetId, title, ...dialog }:
-  Pick<ComponentProps<typeof BudgetDialog>, 'title' | 'subtitle' | 'headingLevel' | 'close' | 'busy' | 'focusTarget' | 'focusTargetId'> & {
+export function DraftReviewDialog({ dirty, busy = false, close, remove, children, focusTarget, focusTargetId, title,
+  visible: requestedVisible = true, dismissOnBackdrop = true, discardMessage = 'Your unsaved budget changes will be cleared.', ...dialog }:
+  Pick<ComponentProps<typeof BudgetDialog>, 'title' | 'subtitle' | 'headingLevel' | 'close' | 'busy' | 'focusTarget' | 'focusTargetId' | 'visible' | 'dismissOnBackdrop'> & {
     dirty: boolean;
+    discardMessage?: string;
     remove?: () => void;
-    children: (requestRemoval: () => void) => ComponentProps<typeof BudgetDialog>['children'];
+    children: (requestRemoval: () => void, requestClose: () => void) => ComponentProps<typeof BudgetDialog>['children'];
   }) {
   const focused = useIsFocused();
   const calendarReady = useHouseholdCalendarReady();
@@ -29,7 +31,7 @@ export function BudgetLimitDialog({ dirty, busy = false, close, remove, children
   const keepEditing = useRef<View>(null);
   const writing = useRef(busy);
   writing.current = busy;
-  const visible = focused && calendarReady;
+  const visible = requestedVisible && focused && calendarReady;
   const guarded = visible && (dirty || busy);
   useWebDraftReloadGuard(guarded);
 
@@ -80,19 +82,21 @@ export function BudgetLimitDialog({ dirty, busy = false, close, remove, children
 
   return (
     <BudgetDialog {...dialog} title={review ? 'Discard changes?' : title}
-      close={requestClose} busy={busy} visible={visible} dismissOnBackdrop
+      close={requestClose} busy={busy} visible={visible} dismissOnBackdrop={dismissOnBackdrop}
       focusTarget={review ? keepEditing : focusTarget} focusTargetId={review ? undefined : focusTargetId}>
       {review ? (
         <>
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-            {review.kind === 'remove' ? 'Removing the saved amount also discards the changes you entered.' : 'Your unsaved budget changes will be cleared.'}
+            {review.kind === 'remove' ? 'Removing the saved amount also discards the changes you entered.' : discardMessage}
           </Text>
           <View className="flex-row flex-wrap justify-end gap-2">
             <Button ref={keepEditing} label="Keep editing" variant="secondary" onPress={() => setReview(null)} />
             <Button label={review.kind === 'remove' ? 'Discard changes and remove' : 'Discard changes'} variant="danger" onPress={confirm} />
           </View>
         </>
-      ) : children(requestRemoval)}
+      ) : children(requestRemoval, requestClose)}
     </BudgetDialog>
   );
 }
+
+export { DraftReviewDialog as BudgetLimitDialog };
