@@ -35,7 +35,7 @@ function load(name, modules, browser, extra = '', timers = { setTimeout, clearTi
 }
 
 function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, categoryGroups = [], bottomInset = 42,
-  activityReturn, accountSetupReturn } = {}) {
+  activityReturn, accountSetupReturn, entryKind } = {}) {
   const slots = [];
   const commands = [];
   const hardware = new Set();
@@ -123,7 +123,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     dispatch: (action) => { assert.equal(removeGuard, null); commands.push(['dispatch', action]); } };
   const expo = {
     useIsFocused: () => focused,
-    useLocalSearchParams: () => ({ accountId: link, activityReturn, accountSetupReturn }),
+    useLocalSearchParams: () => ({ accountId: link, activityReturn, accountSetupReturn, entryKind }),
     usePathname: () => '/transaction/new',
     useNavigation: () => navigation,
     useRoute: () => ({ key: 'new-transaction' }),
@@ -262,6 +262,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     setMotionAllowed(value) { motionAllowed = value; },
     setReportingDay(value) { reportingDay = value; },
     setOnline(value) { online = value; },
+    setEntryKind(value) { entryKind = value; },
     blockEarlierRecording(value) { blocksEarlierRecording = value; },
     changeSession() { sessionScope = {}; },
     renderRoute() { at = 0; return NewTransactionRoute(); },
@@ -315,6 +316,81 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     },
   };
 }
+
+test('an explicit entry mode and a single eligible account start clean', () => {
+  for (const [os, entryKind] of [['web', 'income'], ['ios', 'refund'], ['android', 'transfer']]) {
+    const screen = draftScreen(os, { entryKind });
+    screen.catalog.data = [screen.catalog.data[0]];
+    let form = screen.render();
+    const accountLabel = entryKind === 'transfer' ? 'From account' : 'Account';
+    assert.equal(form('SegmentedControl').value, entryKind);
+    assert.equal(form('PickerField', accountLabel).value, 'checking');
+    assert.equal(Boolean(form('PickerField', 'Original expense category (required)')), entryKind === 'refund');
+    assert.equal(Boolean(form('PickerField', 'To account')), entryKind === 'transfer');
+    assert.equal(screen.guarded, false);
+    assert.deepEqual(screen.requests, []);
+
+    form('SegmentedControl').onChange('expense');
+    form = screen.render();
+    assert.equal(screen.guarded, true);
+    form('SegmentedControl').onChange(entryKind);
+    form = screen.render();
+    assert.equal(screen.guarded, false);
+
+    form('Field', 'Amount (USD)').onChangeText('12.34');
+    form = screen.render();
+    assert.equal(screen.guarded, true);
+    form('Field', 'Amount (USD)').onChangeText('');
+    form = screen.render();
+    assert.equal(screen.guarded, false);
+    form('Header').onClose();
+    assert.deepEqual(screen.commands.at(-1), ['dismiss']);
+    assert.deepEqual(screen.requests, []);
+  }
+});
+
+test('entry kind accepts only a single supported value and route changes never replace an open draft', () => {
+  for (const entryKind of [undefined, '', 'Income', 'transfer income', '42', ['income'], ['refund', 'transfer']]) {
+    const screen = draftScreen('web', { entryKind });
+    assert.equal(screen.render()('SegmentedControl').value, 'expense');
+    assert.equal(screen.guarded, false);
+    assert.deepEqual(screen.requests, []);
+  }
+  const screen = draftScreen('web', { entryKind: 'income' });
+  screen.render()('Field', 'Description').onChangeText('Paycheck');
+  screen.setEntryKind('refund');
+  const form = screen.render();
+  assert.equal(form('SegmentedControl').value, 'income');
+  assert.equal(form('Field', 'Description').value, 'Paycheck');
+  assert.equal(screen.guarded, true);
+  assert.deepEqual(screen.requests, []);
+});
+
+test('a direct transfer leaves a suggested source clean and preserves its scope once edited', () => {
+  const screen = draftScreen('web', { entryKind: 'transfer' });
+  const [checking, savings] = screen.catalog.data;
+  screen.catalog.data = [checking];
+  screen.render()('PickerField', 'From account').onPress();
+  const picker = screen.render()('AccountPicker');
+  assert.equal(picker.selectedId, checking.id);
+  picker.onSelect(checking);
+  picker.onClose();
+  let form = screen.render();
+  assert.equal(screen.guarded, false);
+  form('Field', 'Amount (USD)').onChangeText('12.34');
+  form = screen.render();
+  assert.equal(screen.guarded, true);
+
+  for (const available of [savings, { ...checking, currency: 'CAD' }]) {
+    screen.catalog.data = [available];
+    form = screen.render();
+    assert.equal(form('PickerField', 'From account').value, 'Choose an account');
+    assert.match(form('PickerField', 'From account').error, /changed or is unavailable/);
+    assert.equal(form('Header').disabled, true);
+    form('Header').onSave();
+  }
+  assert.deepEqual(screen.requests, []);
+});
 
 test('an invalid new transaction reveals its errors after render and uses the current motion preference', () => {
   const screen = draftScreen('web');
@@ -453,13 +529,12 @@ test('returning after a transfer setup disappears always releases editing and Cl
   }
 });
 
-test('an exact new Family destination survives the access remount and updates the audience before recording', async () => {
-  const screen = draftScreen('web', { link: 'checking' });
+test('an exact new Family destination survives a direct transfer access remount and updates the audience before recording', async () => {
+  const screen = draftScreen('web', { link: 'checking', entryKind: 'transfer' });
   const [checking, savings] = screen.catalog.data;
   screen.catalog.data = [{ ...checking, currency: 'CAD' },
     { ...checking, id: 'euro-checking', name: 'Euro checking', currency: 'EUR' },
     { ...savings, id: 'euro-savings', name: 'Euro savings', currency: 'EUR' }];
-  screen.render()('SegmentedControl').onChange('transfer');
   assert.equal(screen.render()('PickerField', 'From account').value, checking.name);
   assert.equal(screen.render()('Header').disabled, true);
   screen.render()('Field', 'Amount (CAD)').onChangeText('12.37');

@@ -108,6 +108,32 @@ test('common tasks lead to the right workspace, with explicit combined currency 
   ]) assert.equal(searchWorkspaceCommands(phrase)[0]?.id, id, phrase);
 });
 
+test('explicit record commands open a fixed transaction mode on web and native', () => {
+  for (const native of [false, true]) {
+    for (const [entryKind, phrases] of [
+      ['income', ['record income', 'add my income', 'How do I enter my income?']],
+      ['refund', ['record a refund', 'add a refund', 'log a refund']],
+      ['transfer', ['record a transfer', 'enter a transfer', 'record a transfer between accounts']],
+    ]) {
+      const expected = { pathname: '/transaction/new', params: { entryKind } };
+      for (const phrase of phrases) {
+        const search = (text) => searchWorkspaceCommands(text, native);
+        assert.deepEqual(search(phrase)[0]?.href, expected, phrase);
+        assert.deepEqual(submittedSearchResult(phrase, '', 0, [], search)?.href, expected, phrase);
+      }
+    }
+  }
+  for (const phrase of ['add transaction', 'record activity', 'record a purchase']) {
+    assert.equal(searchWorkspaceCommands(phrase)[0]?.href, '/transaction/new', phrase);
+  }
+  for (const phrase of [
+    'income report', 'find refund', 'categorize a transfer', 'track a bill', 'recurring savings transfer',
+    'stop transfer', 'test savings transfers', 'record transfer receipt', 'record income checking 123',
+  ]) {
+    assert.ok(!searchWorkspaceCommands(phrase).some(({ id }) => /^record-(income|refund|transfer)$/.test(id)), phrase);
+  }
+});
+
 test('first-time bill, subscription and goal searches open their setup destinations', () => {
   for (const [phrases, pathname, params] of [
     [['track a bill', 'track a recurring bill', 'add a bill'], '/(tabs)/bills', { fromOverview: 'add' }],

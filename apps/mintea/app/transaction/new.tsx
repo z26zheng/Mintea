@@ -137,8 +137,8 @@ function NewTransaction() {
   const motionAllowed = useMotionAllowed();
   const scroll = useRef<ScrollView>(null);
   const dismiss = useDismiss('/(tabs)/transactions');
-  const { accountId: linkedAccountId, activityReturn, accountSetupReturn } = useLocalSearchParams<{
-    accountId?: string; activityReturn?: string; accountSetupReturn?: string;
+  const { accountId: linkedAccountId, activityReturn, accountSetupReturn, entryKind } = useLocalSearchParams<{
+    accountId?: string; activityReturn?: string; accountSetupReturn?: string; entryKind?: string | string[];
   }>();
   const queryClient = useQueryClient();
   const { width, fontScale } = useWindowDimensions();
@@ -161,10 +161,14 @@ function NewTransaction() {
   const householdDay = useReportingDate(profile.data?.timezone ?? 'UTC');
   const today = ownerId === queryViewer && profile.data?.timezone && profile.isSuccess ? householdDay : '';
 
-  const [kind, setKind] = useState<EntryKind>('expense');
+  const initialKind = useRef<EntryKind>(
+    entryKind === 'income' || entryKind === 'refund' || entryKind === 'transfer' ? entryKind : 'expense',
+  ).current;
+  const [kind, setKind] = useState(initialKind);
   const initialAccountId = useRef(typeof linkedAccountId === 'string' ? linkedAccountId : null).current;
   const [accountId, setAccountId] = useState<string | null>(initialAccountId);
   const suggested = useRef<string | null>(null);
+  const suggestedTransfer = useRef<Pick<AccountRow, 'id' | 'currency'> | undefined>(undefined);
   // A connected account can hold a purchase draft even when it cannot be used for transfers.
   const [transferSourceId, setTransferSourceId] = useState<string | null>(null);
   const [transferCurrency, setTransferCurrency] = useState<string | undefined>();
@@ -250,7 +254,7 @@ function NewTransaction() {
   const entry = accounts.data && !accounts.isPlaceholderData && !profile.isPlaceholderData && householdId && ownerId && ownerId === queryViewer
     ? manualActivityAccounts(accounts.data, householdId, ownerId) : null;
   const eligible = entry?.eligible ?? [];
-  const dirty = Boolean(amount || description || notes || tagIds.length || category || kind !== 'expense'
+  const dirty = Boolean(amount || description || notes || tagIds.length || category || kind !== initialKind
     || accountId !== initialAccountId || transferSourceChosen || destinationId !== null || (dateOverride !== null && dateOverride !== today));
   // Keep the displayed date once a draft has begun, including across midnight.
   useEffect(() => {
@@ -261,16 +265,24 @@ function NewTransaction() {
     account.owner_user_id === ownerId && account.is_manual && !account.plaid_item_id && !account.plaid_account_id,
   );
   const sourceOptions = isTransfer ? ownedManual : eligible;
-  // A refresh must never move a draft to a different account simply because
-  // it became the only one left. Keep the original suggestion until picked.
+  // Account suggestions can follow the list while the form is clean. Hold
+  // them once editing starts so a refresh cannot change the draft's account.
   const singleId = eligible.length === 1 ? eligible[0]?.id ?? null : null;
+  const initialTransferSource = initialKind === 'transfer'
+    ? ownedManual.find((account) => account.id === (initialAccountId ?? singleId)) : undefined;
   useEffect(() => {
-    if (!dirty) suggested.current = singleId;
-  }, [dirty, singleId]);
+    if (!dirty) {
+      suggested.current = singleId;
+      suggestedTransfer.current = initialTransferSource && { id: initialTransferSource.id, currency: initialTransferSource.currency };
+    }
+  }, [dirty, initialTransferSource, singleId]);
   const transactionAccountId = accountId ?? (dirty ? suggested.current : singleId);
-  const selectedId = isTransfer ? transferSourceId : transactionAccountId;
+  const suggestedTransferSource = dirty ? suggestedTransfer.current : initialTransferSource;
+  const transferAccountId = transferSourceId ?? suggestedTransferSource?.id ?? null;
+  const expectedTransferCurrency = transferSourceId === null ? suggestedTransferSource?.currency : transferCurrency;
+  const selectedId = isTransfer ? transferAccountId : transactionAccountId;
   const transferSource = ownedManual.find((account) =>
-    account.id === transferSourceId && (!transferCurrency || account.currency === transferCurrency));
+    account.id === transferAccountId && (!expectedTransferCurrency || account.currency === expectedTransferCurrency));
   const source = isTransfer ? transferSource : eligible.find((account) => account.id === transactionAccountId);
   const transferDestinations = source ? ownedManual.filter((account) =>
     account.id !== source.id && account.currency === source.currency,
@@ -538,8 +550,10 @@ function NewTransaction() {
       }
       const selectedSource = ownedManual.find((account) => account.id === source?.id);
       if (selectedSource) {
-        setTransferSourceId(selectedSource.id);
-        setTransferCurrency(selectedSource.currency);
+        if (selectedSource.id !== suggestedTransferSource?.id || selectedSource.currency !== suggestedTransferSource.currency) {
+          setTransferSourceId(selectedSource.id);
+          setTransferCurrency(selectedSource.currency);
+        }
         changeAmountCurrency(selectedSource.currency);
       }
     } else if (isTransfer) {
@@ -632,7 +646,7 @@ function NewTransaction() {
     if (native) Keyboard.dismiss();
     if (isTransfer && scope && ownerId && householdId) {
       const transferSetup = handoff.begin(scene, ownerId, householdId, revision, scope, {
-        accountId: selectedId, destinationId, sourceCurrency: transferCurrency, amountCurrency: amountDraft.currency,
+        accountId: selectedId, destinationId, sourceCurrency: expectedTransferCurrency, amountCurrency: amountDraft.currency,
         sourceChosen: transferSourceChosen,
         transactionAccount: { id: accountId, suggestedId: suggested.current },
         amount, description, date, tagIds: [...tagIds], notes, showDetails,
@@ -964,9 +978,12 @@ function NewTransaction() {
           else {
             changeAmountCurrency(account.currency);
             if (isTransfer) {
-              setTransferCurrency(account.currency);
-              setTransferSourceId(account.id);
-              setTransferSourceChosen(true);
+              if (initialKind === 'transfer' && account.id === source?.id && account.currency === source.currency) return;
+              const differsFromSuggestion = account.id !== suggestedTransferSource?.id ||
+                account.currency !== suggestedTransferSource.currency;
+              setTransferCurrency(differsFromSuggestion ? account.currency : undefined);
+              setTransferSourceId(differsFromSuggestion ? account.id : null);
+              setTransferSourceChosen(differsFromSuggestion);
               if (account.id !== source?.id) setDestinationId(null);
             } else {
               setAccountId(account.id);

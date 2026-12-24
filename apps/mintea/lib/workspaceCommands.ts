@@ -10,6 +10,7 @@ export type WorkspaceCommand = {
   href: Href;
   keywords: string;
   exactAliases?: readonly string[];
+  exactMatchOnly?: boolean;
   platform?: 'native' | 'web';
   quick?: boolean;
 };
@@ -24,6 +25,15 @@ export const findTransactionCommand: WorkspaceCommand = {
 // This catalog contains only app destinations. A command never runs a mutation.
 export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'add-transaction', label: 'Add transaction', detail: 'Open a new transaction form', icon: 'add-circle-outline', href: '/transaction/new', keywords: 'record enter manual purchase income expense refund transfer', exactAliases: ['record activity', 'add activity', 'record transaction'], quick: true },
+  { id: 'record-income', label: 'Record income', detail: 'Open a new income form', icon: 'add-circle-outline',
+    href: { pathname: '/transaction/new', params: { entryKind: 'income' } }, keywords: '', exactMatchOnly: true,
+    exactAliases: ['record income', 'add income', 'enter income', 'log income', 'new income'] },
+  { id: 'record-refund', label: 'Record a refund', detail: 'Open a refund form for an expense category', icon: 'add-circle-outline',
+    href: { pathname: '/transaction/new', params: { entryKind: 'refund' } }, keywords: '', exactMatchOnly: true,
+    exactAliases: ['record refund', 'add refund', 'enter refund', 'log refund', 'new refund'] },
+  { id: 'record-transfer', label: 'Record a transfer', detail: 'Open a transfer form for your manual accounts', icon: 'swap-horizontal-outline',
+    href: { pathname: '/transaction/new', params: { entryKind: 'transfer' } }, keywords: '', exactMatchOnly: true,
+    exactAliases: ['record transfer', 'add transfer', 'enter transfer', 'log transfer', 'new transfer', 'record transfer between accounts'] },
   { id: 'overview', label: 'Overview', detail: 'Balances and recent activity', icon: 'grid-outline', href: '/(tabs)/dashboard', keywords: 'home dashboard net worth balance chart', exactAliases: ['home'], quick: true },
   { id: 'transactions', label: 'Transactions', detail: 'Find and review posted activity', icon: 'swap-horizontal-outline', href: '/(tabs)/transactions', keywords: 'activity ledger purchases transaction expenses history saved searches receipts split filters undo bulk edit', exactAliases: ['activity'], quick: true },
   findTransactionCommand,
@@ -143,13 +153,15 @@ export function searchWorkspaceCommands(query: string, native = false): Workspac
   const allWords = text.split(' ');
   const words = allWords.length === 1 ? allWords : allWords.filter((word) => !conversationalWords.has(word));
   if (!words.length) return [];
+  const phrase = words.join(' ');
   const matches = (words: string[], terms: string[]) =>
     words.every((word) => terms.some((term) => term.startsWith(word)));
   return indexed.flatMap(({ command, title, terms }) => {
     if (!supported(command)) return [];
-    // A test-report query leads to the neutral Credit center. The protected
-    // report card verifies eligibility there before showing any test option.
-    if (command.exactAliases?.includes(words.join(' '))) return [{ command, rank: 1 }];
+    if (command.exactAliases?.includes(phrase)) return [{ command, rank: 1 }];
+    // Require an explicit entry request so searches for existing activity or
+    // managing savings transfers do not offer a new entry by default.
+    if (command.exactMatchOnly && title !== text) return [];
     if (!matches(words, terms)) return [];
     const rank = title === text ? 0 : title.startsWith(text) ? 1
       : matches(words, title.split(' ')) ? 2 : 3;
