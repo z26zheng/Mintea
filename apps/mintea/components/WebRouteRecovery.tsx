@@ -1,13 +1,9 @@
 import { useEffect } from 'react';
 import { useRouter, useSegments, type ErrorBoundaryProps } from 'expo-router';
-import { profileIdentityHref } from '../lib/appDestinations';
+import { canRecoverToProfile, profileIdentityHref } from '../lib/appDestinations';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { recoverSignedOutWebLogin } from '../lib/webSignInRecovery';
 
-const workspaceScreens = new Set([
-  'account', 'billing', 'categories', 'credit', 'export', 'family', 'holdings', 'import',
-  'review', 'rules', 'service-desk', 'tags', 'transaction',
-]);
 const signInScreens = new Set(['/sign-in', '/forgot-password', '/reset-password', '/verify-mfa', '/family/accept']);
 const profile = { href: `/settings?${new URLSearchParams(profileIdentityHref.params)}`, label: 'Open Profile' };
 const home = { href: '/', label: 'Go to Mintea home' };
@@ -24,11 +20,9 @@ export function finishWebStartup() {
 export function WebScreenError(props: ErrorBoundaryProps) {
   const router = useRouter();
   const segments: readonly string[] = useSegments();
-  const [section, page] = segments;
   // The surrounding calendar boundary can take the reader directly to Settings.
   if (props.error?.name === 'ReportingTimeZoneError') throw props.error;
-  const canOpenProfile = isSupabaseConfigured && (section === '(tabs)' ? page !== 'settings'
-    : workspaceScreens.has(section ?? '') && !(section === 'family' && page === 'accept'));
+  const canOpenProfile = isSupabaseConfigured && canRecoverToProfile(segments);
   return <WebRouteRecovery {...props} onBack={router.canGoBack() ? () => {
     if (router.canGoBack()) router.back();
   } : undefined} canOpenProfile={canOpenProfile} />;

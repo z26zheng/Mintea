@@ -12,6 +12,7 @@ import { SavedSignInBoundary } from "../components/SavedSignInBoundary";
 import { WebDetailScene } from "../components/WebDetailScene";
 import { WebDestinationTitle } from "../components/WebDestinationTitle";
 import { finishWebStartup, WebRouteRecovery, WebScreenError } from "../components/WebRouteRecovery";
+import { NativeRootRecovery, NativeScreenError } from "../components/NativeRouteRecovery";
 
 import { AuthProvider } from "../lib/auth";
 import { AccountAccessQueries, AccountAccessScene } from "../lib/accountAccessBoundary";
@@ -24,10 +25,10 @@ import { useHomeShortcuts } from "../lib/useHomeShortcuts";
 import { createTabRefreshMutationCache } from "../lib/tabRefresh";
 import { trackEditorBrowserHistory } from "../lib/transactionEditorExit";
 
-// Production web routes load on demand. Handle a missing page inside its
-// navigator, and keep a separate fallback for a missing nested layout.
-export const unstable_settings = Platform.OS === "web" ? { screenErrorBoundary: WebScreenError } : {};
-export const ErrorBoundary = Platform.OS === "web" ? WebRouteRecovery : undefined;
+// A failing page can recover inside its navigator. If a layout itself
+// fails the outer fallback can't assume a working router or providers.
+export const unstable_settings = { screenErrorBoundary: Platform.OS === "web" ? WebScreenError : NativeScreenError };
+export const ErrorBoundary = Platform.OS === "web" ? WebRouteRecovery : NativeRootRecovery;
 
 function makeQueryClient() {
   return new QueryClient({

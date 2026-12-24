@@ -28,6 +28,18 @@ export const inbox = { route: 'notifications', label: 'Alerts', icon: 'notificat
 export const settings = { route: 'settings', label: 'Settings', icon: 'settings-outline', selectedIcon: 'settings', detail: 'Banks, categories and security' } as const;
 export const help = { route: 'help', label: 'Help', icon: 'help-circle-outline', selectedIcon: 'help-circle', modal: '/help', detail: 'Guides and support' } as const;
 export const profileIdentityHref = { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } } as const satisfies Href;
+
+// A failed signed-in page may offer a way to leave the account. Don't
+// redirect a failed Settings screen to itself or interrupt a sign-in link.
+const workspaceSections = new Set([
+  'account', 'billing', 'categories', 'credit', 'export', 'family', 'holdings', 'import',
+  'review', 'rules', 'service-desk', 'tags', 'transaction',
+]);
+export function canRecoverToProfile([section, page]: readonly string[]): boolean {
+  return section === '(tabs)' ? page !== 'settings'
+    : workspaceSections.has(section ?? '') && !(section === 'family' && page === 'accept');
+}
+
 export const more = { route: 'more', label: 'More', icon: 'ellipsis-horizontal', selectedIcon: 'ellipsis-horizontal-circle' } as const;
 
 const investments = { route: 'holdings', label: 'Investments', short: 'Portfolio', modal: '/holdings', icon: 'trending-up-outline',

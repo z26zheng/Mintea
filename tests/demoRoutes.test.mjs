@@ -119,7 +119,8 @@ function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
   const ReportingTimeZoneBoundary = client ? ({ children }) => children : unexpected;
   const SavedSignInBoundary = client ? ({ children }) => children : unexpected;
   const WebDetailScene = ({ children }) => children;
-  const { default: Root } = loadRoute('app/_layout.tsx', {
+  const nativeRecovery = { NativeRootRecovery: () => null, NativeScreenError: () => null };
+  const { default: Root, ErrorBoundary, unstable_settings } = loadRoute('app/_layout.tsx', {
     'expo-router': {
       Stack, Redirect, DefaultTheme: { dark: false }, DarkTheme: { dark: true },
       ThemeProvider: ({ value, children }) => { navigationThemes.push(value); return children; },
@@ -140,6 +141,7 @@ function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
     '../components/WebDetailScene': { WebDetailScene },
     '../components/WebDestinationTitle': { WebDestinationTitle: () => { titleWriters++; return null; } },
     '../components/WebRouteRecovery': { WebScreenError: empty, WebRouteRecovery: empty, finishWebStartup: empty },
+    '../components/NativeRouteRecovery': nativeRecovery,
     '../lib/deviceLock': { DeviceLockProvider: client ? pass : unexpected, DeviceLockScene: client ? pass : unexpected },
     '../lib/nativePush': { NativePushProvider: client ? pass : unexpected },
     '../lib/supabase': { supabase: client },
@@ -149,12 +151,93 @@ function loadRoot(platform, client, onShortcut = unexpected, isDark = false) {
     '../lib/useHomeShortcuts': { useHomeShortcuts: onShortcut },
     '../lib/theme': { ThemeProvider: pass, useTheme: () => ({ isDark, colors }) },
   });
+  assert.equal(ErrorBoundary, platform === 'web' ? empty : nativeRecovery.NativeRootRecovery);
+  assert.equal(unstable_settings.screenErrorBoundary, platform === 'web' ? empty : nativeRecovery.NativeScreenError);
   // Render the layout through React so setup hooks run in their normal context.
   renderToStaticMarkup(createElement(Root));
   assert.equal(titleWriters, platform === 'web' ? 1 : 0, platform);
   assert.equal(typeof layout, 'function');
   return { layout, Redirect, AccountAccessScene, ReportingTimeZoneBoundary, SavedSignInBoundary, WebDetailScene, navigationThemes };
 }
+
+function nativeRecoveryScreen(segments, { configured = true, history = false, root = false, errorName = 'Error' } = {}) {
+  const events = [];
+  let focused = true;
+  let back = history;
+  const actions = new Map();
+  const router = {
+    canGoBack: () => back,
+    back: () => events.push('back'),
+    navigate: (href) => events.push(['navigate', href]),
+    replace: (href) => events.push(['replace', href]),
+  };
+  const ui = loadRoute('components/NativeRouteRecovery.tsx', {
+    'expo-router': root ? { useNavigation: unexpected, useRouter: unexpected, useSegments: unexpected }
+      : { useRouter: () => router, useSegments: () => segments, useNavigation: () => ({ isFocused: () => focused }) },
+    'react-native-safe-area-context': { SafeAreaProvider: pass, SafeAreaView: pass },
+    'react-native': {
+      View: pass, ScrollView: pass,
+      Text: ({ accessibilityRole, children }) => createElement('span', { role: accessibilityRole }, children),
+      Pressable: ({ onPress, accessibilityRole, children }) => {
+        assert.equal(accessibilityRole, 'button');
+        actions.set(children.props.children, onPress);
+        return createElement('button', null, children);
+      },
+    },
+    '../lib/appDestinations': appDestinations,
+    '../lib/supabase': { isSupabaseConfigured: configured },
+  });
+  const html = renderToStaticMarkup(createElement(root ? ui.NativeRootRecovery : ui.NativeScreenError, {
+    error: Object.assign(new Error('private diagnosis'), { name: errorName, request: '/private?credential=secret' }),
+    retry: async () => { events.push('retry'); },
+  }));
+  assert.match(html, /role="alert".*Unsaved edits.*before saving again/);
+  assert.doesNotMatch(html, /private|credential|secret/);
+  assert.deepEqual(events, []);
+  return { html, actions, events, blur: () => { focused = false; }, loseHistory: () => { back = false; } };
+}
+
+test('a failed native workspace page can retry, go back or open Profile without reusing route data', () => {
+  for (const segments of [['account', '[id]'], ['transaction', 'private'], ['(tabs)', 'budget'], ['family', 'index']]) {
+    const screen = nativeRecoveryScreen(segments, { history: true });
+    const { actions, events } = screen;
+    assert.deepEqual([...actions.keys()], ['Try again', 'Go back', 'Open Profile']);
+    actions.get('Try again')();
+    actions.get('Go back')();
+    screen.loseHistory();
+    actions.get('Go back')();
+    actions.get('Open Profile')();
+    screen.blur();
+    for (const press of actions.values()) press();
+    assert.deepEqual(events, ['retry', 'back', ['navigate', appDestinations.profileIdentityHref]]);
+    const direct = nativeRecoveryScreen(segments);
+    assert.deepEqual([...direct.actions.keys()], ['Try again', 'Open Profile']);
+  }
+});
+
+test('native recovery leaves sign-in links, Settings, public guides and demos through safe destinations', () => {
+  for (const [segments, configured, destination] of [
+    [[], true, '/help'], [['(auth)', 'reset-password'], true, '/help'], [['security', 'mfa'], true, '/help'],
+    [['family', 'accept'], true, '/help'], [['(tabs)', 'settings'], true, '/'], [['help'], true, '/'],
+    [['preview'], false, '/'], [['account', '[id]'], false, '/'],
+  ]) {
+    const { actions, events } = nativeRecoveryScreen(segments, { configured });
+    const label = destination === '/' ? 'Go to Mintea home' : 'Open Mintea Help';
+    assert.deepEqual([...actions.keys()], ['Try again', label]);
+    actions.get(label)();
+    assert.deepEqual(events, [['replace', destination]]);
+  }
+  assert.throws(() => nativeRecoveryScreen(['(tabs)', 'budget'], { errorName: 'ReportingTimeZoneError' }),
+    (error) => error.name === 'ReportingTimeZoneError');
+});
+
+test('native layout failure can recover without a navigator or a working workspace provider', () => {
+  const { html, actions, events } = nativeRecoveryScreen([], { root: true });
+  assert.match(html, /close the app and reopen it/);
+  assert.deepEqual([...actions.keys()], ['Try again']);
+  actions.get('Try again')();
+  assert.deepEqual(events, ['retry']);
+});
 
 test('closing an invitation returns to Family, with Overview as the fallback for a direct link', () => {
   for (const hasBack of [true, false]) {
