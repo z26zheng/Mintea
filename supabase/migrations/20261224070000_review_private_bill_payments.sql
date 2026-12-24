@@ -41,6 +41,13 @@ alter table public.reviewed_bill_payment_requests enable row level security;
 revoke all on public.reviewed_bill_payment_matches, public.reviewed_bill_payment_requests
   from public, anon, authenticated, service_role;
 
+-- Keep the common assurance check independent of the RPC-only access model.
+-- Neither restrictive policy grants a reader direct access to these journals.
+create policy financial_mfa_gate on public.reviewed_bill_payment_matches as restrictive for all to authenticated
+  using ((select public.financial_mfa_authorized())) with check ((select public.financial_mfa_authorized()));
+create policy financial_mfa_gate on public.reviewed_bill_payment_requests as restrictive for all to authenticated
+  using ((select public.financial_mfa_authorized())) with check ((select public.financial_mfa_authorized()));
+
 create type public.reviewed_bill_payment_proof as (
   bill_id uuid, nominal_date date, payment_id uuid, payment_date date, amount_cents bigint,
   plan_revision timestamptz, occurrence_revision timestamptz, payment_revision timestamptz,

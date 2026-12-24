@@ -270,6 +270,14 @@ export const releasedSchemaSql = `
       ) as storage(relation)
       left join pg_catalog.pg_class rel on rel.oid = to_regclass(storage.relation)
       where rel.oid is null or rel.relkind <> 'r' or not rel.relrowsecurity
+        or not exists (
+          select 1 from pg_catalog.pg_policy gate
+          where gate.polrelid = rel.oid and gate.polname = 'financial_mfa_gate'
+            and not gate.polpermissive and gate.polcmd = '*'
+            and 'authenticated'::regrole::oid = any(gate.polroles)
+            and pg_catalog.pg_get_expr(gate.polqual, gate.polrelid) like '%financial_mfa_authorized()%'
+            and pg_catalog.pg_get_expr(gate.polwithcheck, gate.polrelid) like '%financial_mfa_authorized()%'
+        )
         or exists (
           select 1 from (values ('anon'), ('authenticated'), ('service_role')) as api(role)
           where has_table_privilege(api.role, rel.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')

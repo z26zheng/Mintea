@@ -694,6 +694,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       alteredBillReader({ defaultValue: ' default null' }),
       ...billPaymentRelations.flatMap((relation) => [
         `alter table ${relation} disable row level security`,
+        `drop policy financial_mfa_gate on ${relation}`,
+        `alter policy financial_mfa_gate on ${relation} to anon`,
+        `alter policy financial_mfa_gate on ${relation} using (true)`,
+        `alter policy financial_mfa_gate on ${relation} with check (true)`,
         `grant select on ${relation} to public`,
         `grant insert on ${relation} to authenticated`,
         `grant update on ${relation} to service_role`,
