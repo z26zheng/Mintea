@@ -2586,7 +2586,11 @@ test('a password reset accepts refreshes of the same login before its verifier i
 });
 
 test('a pending reset across tabs cannot replace a newer reset or clear its verifier on error', async () => {
-  for (const waitingFor of ['verifier', 'response']) {
+  for (const [waitingFor, responseError, message] of [
+    ['verifier', { status: 429, message: 'Rate limit' }, /session changed/i],
+    ['response', { status: 429, message: 'Rate limit' }, /too many attempts/i],
+    ['response', { status: 502, message: 'Bad gateway' }, /confirm the reset email/i],
+  ]) {
     const first = knownSession('first');
     const oldStarted = Promise.withResolvers();
     const releaseOld = Promise.withResolvers();
@@ -2603,18 +2607,50 @@ test('a pending reset across tabs cannot replace a newer reset or clear its veri
     oldView.render();
     newView.render();
     await tick();
-    const old = assert.rejects(oldView.render().requestPasswordReset(first.user.email), /session changed|reset link/i);
+    const old = assert.rejects(oldView.render().requestPasswordReset(first.user.email), message);
     await oldStarted.promise;
     await newView.render().requestPasswordReset(first.user.email);
     const newerReset = sharedItems.get('mintea.auth-signed-in-reset');
     assert.ok(newerReset);
     assert.equal(sharedItems.get(`${newView.key}-code-verifier`), 'newer-verifier');
-    releaseOld.resolve({ error: { message: 'Request failed' } });
+    releaseOld.resolve({ error: responseError });
     await old;
     assert.equal(sharedItems.get('mintea.auth-signed-in-reset'), newerReset);
     assert.equal(sharedItems.get(`${newView.key}-code-verifier`), 'newer-verifier');
     assert.equal(oldView.calls.length, waitingFor === 'verifier' ? 0 : 1);
   }
+});
+
+test('an unconfirmed reset email remains usable in the browser that requested it', async () => {
+  for (const [status, message] of [[0, 'Failed to fetch'], [408, 'Request timeout'], [502, 'Bad gateway']]) {
+    const view = authProvider('/forgot-password', null, null, {
+      resetRequest: () => ({ error: { status, message } }),
+    });
+    view.render();
+    await tick();
+    await assert.rejects(view.render().requestPasswordReset('reader@example.test'), /confirm the reset email.*check your inbox/i);
+    assert.equal(view.items.get(`${view.key}-code-verifier`), 'recovery-verifier');
+
+    const [[, redirectTo]] = view.calls;
+    const link = new URL(redirectTo);
+    link.searchParams.set('code', 'fixture-code');
+    const returned = authProvider(link.pathname + link.search, null, knownSession('reader'), { sharedItems: view.items });
+    returned.render();
+    await tick();
+    assert.deepEqual(returned.storedCodeExchanges, [['fixture-code', 'recovery-verifier']]);
+    assert.equal(returned.render().isRecoveringPassword, true);
+  }
+});
+
+test('a rejected reset email clears its own verifier and reports the server rejection', async () => {
+  const view = authProvider('/forgot-password', null, null, {
+    resetRequest: () => ({ error: { status: 429, code: 'over_email_send_rate_limit', message: 'Rate limit' } }),
+  });
+  view.render();
+  await tick();
+  await assert.rejects(view.render().requestPasswordReset('reader@example.test'), /too many attempts/i);
+  assert.equal(view.items.has('mintea.auth-signed-in-reset'), false);
+  assert.equal(view.items.has(`${view.key}-code-verifier`), false);
 });
 
 test('stalled reset mail stops waiting on timeout and leaves its issued link usable', async (t) => {

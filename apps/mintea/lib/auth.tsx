@@ -395,6 +395,10 @@ async function requestNativePasswordSignIn(credentials: { email: string; passwor
   return result;
 }
 
+function emailRequestRejected(status: number | undefined) {
+  return status !== undefined && status >= 400 && status < 500 && status !== 408;
+}
+
 // Keep signup and resend writes private until we can publish the new request
 // and its verifier together. An SDK error must not clear another tab's link.
 async function requestConfirmation(email: string, password: string | null, invite: string | null,
@@ -451,7 +455,7 @@ async function requestConfirmation(email: string, password: string | null, invit
       // Keep signup indistinguishable for existing and newly invited users.
       if (error && (password === null || error.code !== 'user_already_exists')) {
         // An ambiguous or abandoned request may already have sent its email.
-        if (error.status && error.status >= 400 && error.status < 500 && error.status !== 408 && published &&
+        if (emailRequestRejected(error.status) && published &&
             await sessionStorage.updateIfCurrent(authSessionKey, vacant,
               [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null], [INTENT_KEY, null]], matches()).catch(() => false)) {
           await writeAuthTaskIntent(null, current);
@@ -2050,6 +2054,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
     requestPasswordReset: async (email, invite, signal) => {
       const changed = () => new AuthActionError('Your session changed. Open password reset again.');
+      const unconfirmed = () => new AuthActionError('Couldn’t confirm the reset email. Check your inbox and spam before requesting another link.');
       const address = normalizeEmail(email);
       const expectedCallback = callbackEpoch.current;
       const controller = new AbortController();
@@ -2078,40 +2083,45 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const { redirectTo, emailRecord, inviteRecord, taskIntent } = prepareAuthRedirect(
           'recovery', session ? null : invite ?? null, authTask, { resetSessionId });
         let published: string | null = null;
-        try {
-          // The isolated client awaits the local verifier write before sending
-          // the email. Only the local preparation needs the auth command lock.
-          const { error } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
-            (verifier) => runAuthCommand(async () => {
-              const updates = [[returnKey, null], [NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord],
-                [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]] as const;
-              if (!isCurrent() || !await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, expected)) throw changed();
-              published = verifier;
-              await verifyReader();
-              if (!isCurrent()) throw changed();
-              if (Platform.OS === 'web') {
-                clearWebOAuthAttempt();
-                authTask.discardPublicTask();
-              } else nativeReturns.cancel();
-              await writeAuthTaskIntent(taskIntent, isCurrent);
-              if (!isCurrent()) throw changed();
-            }), controller.signal);
-          if (error) throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
-        } catch (error) {
-          // A request that stopped waiting may already have sent its email.
-          // Keep that verifier. A failed response can clear only its exact record.
-          if (published && isCurrent()) await sessionStorage.updateIfCurrent(authSessionKey, matches,
+        async function clearFailedAttempt() {
+          if (!published || !isCurrent()) return;
+          await sessionStorage.updateIfCurrent(authSessionKey, matches,
             [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null]],
             [[NATIVE_VERIFIER_KEY, published], [EMAIL_LINK_KEY, emailRecord]]).catch(() => {});
+        }
+        // The isolated client awaits the local verifier write before sending
+        // the email. Only the local preparation needs the auth command lock.
+        const { error } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
+          (verifier) => runAuthCommand(async () => {
+            const updates = [[returnKey, null], [NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord],
+              [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]] as const;
+            if (!isCurrent() || !await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, expected)) throw changed();
+            published = verifier;
+            await verifyReader();
+            if (!isCurrent()) throw changed();
+            if (Platform.OS === 'web') {
+              clearWebOAuthAttempt();
+              authTask.discardPublicTask();
+            } else nativeReturns.cancel();
+            await writeAuthTaskIntent(taskIntent, isCurrent);
+            if (!isCurrent()) throw changed();
+          }), controller.signal).catch(async (error: unknown) => {
+          await clearFailedAttempt();
           throw error;
+        });
+        if (error) {
+          if (!isCurrent()) throw changed();
+          // The service can send the email before the response is lost.
+          if (!emailRequestRejected(error.status)) throw unconfirmed();
+          await clearFailedAttempt();
+          throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
         }
         await verifyReader();
         return true;
       }
       try {
         if (!await waitForPrivateAuth(send, controller.signal)) {
-          throw new AuthActionError(signal?.aborted ? 'Stopped waiting for the reset link.'
-            : 'Couldn’t confirm the reset email. Check your inbox and spam before requesting another link.');
+          throw signal?.aborted ? new AuthActionError('Stopped waiting for the reset link.') : unconfirmed();
         }
       } finally {
         stop();
