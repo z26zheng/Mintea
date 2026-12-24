@@ -1428,7 +1428,7 @@ for (const [platform, label, status] of [
     const invite = 'f'.repeat(64);
     const actions = [];
     const screen = view('app/(auth)/reset-password.tsx', { platform, auth: {
-      session: { user: { id: 'reader' } }, mfaStatus: 'ready', isRecoveringPassword: true,
+      session: { user: { id: 'reader', email: 'reader@example.test' } }, mfaStatus: 'ready', isRecoveringPassword: true,
       authTask, authReturn: { flow: 'recovery', invite },
       resumeInvite: (token) => actions.push(['resume', token]),
       signOut: async () => {
@@ -1436,13 +1436,13 @@ for (const [platform, label, status] of [
         authTask.setUser(null);
       },
     } });
-    screen.render();
+    assert.match(screen.render(), /Resetting the password for reader@example\.test/);
     assert.ok(screen.actions.has('Sign out'));
     assert.ok(screen.actions.has('Switch account'));
     const draft = 'Fixture Password!';
     screen.fields.get('New password').onChangeText(draft);
     screen.actions.get(label).onPress();
-    assert.match(screen.render(), /discard your password draft/);
+    assert.match(screen.render(), /reader@example\.test.*discard your password draft/);
     assert.equal(screen.fields.size, 0);
     assert.deepEqual(actions, []);
     screen.focusCurrentRoute();

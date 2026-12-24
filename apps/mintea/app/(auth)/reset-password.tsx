@@ -203,7 +203,8 @@ function PasswordResetForm() {
   if (review) {
     const switching = review.status === 'switch-account';
     return (
-      <AuthFrame title={switching ? 'Switch accounts?' : 'Sign out of Mintea?'} glyph="log-out-outline">
+      <AuthFrame title={switching ? 'Switch accounts?' : 'Sign out of Mintea?'} glyph="log-out-outline"
+        description={session.user.email}>
         <View className="gap-3" onAccessibilityEscape={cancelReview}>
           <AuthNotice>
             {Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out.' : 'You’ll sign out on this device.'}
@@ -222,7 +223,8 @@ function PasswordResetForm() {
   const passwordError = passwordTouched ? validateAuthPassword(password, true) : undefined;
   const confirmError = confirmationTouched ? validateConfirmation(password, confirmation) : undefined;
   return (
-    <AuthFrame title="Choose a new password" glyph="lock-closed-outline">
+    <AuthFrame title="Choose a new password" glyph="lock-closed-outline"
+      description={session.user.email ? `Resetting the password for ${session.user.email}` : undefined}>
       <AuthPasswordField
         ref={passwordInput}
         label="New password"
