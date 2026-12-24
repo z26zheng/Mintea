@@ -17,13 +17,14 @@ import { IconBadge } from './ui';
 type Props = {
   name?: string | null;
   fromDashboard: boolean;
-  busy: boolean;
+  busy?: boolean;
+  busyMessage?: string;
   revealReview: (y: number, height: number) => void;
   recovery?: boolean;
   onReviewChange?: (active: boolean) => void;
 };
 
-export function ProfileAccess({ name, fromDashboard, busy, revealReview, recovery = false, onReviewChange }: Props) {
+export function ProfileAccess({ name, fromDashboard, busy = false, busyMessage, revealReview, recovery = false, onReviewChange }: Props) {
   const { session, signOut } = useAuth();
   const focused = useIsFocused();
   const { width, fontScale } = useWindowDimensions();
@@ -38,6 +39,9 @@ export function ProfileAccess({ name, fromDashboard, busy, revealReview, recover
   const previous = useRef<SignInStatus | null>(null);
   const switching = choice === 'switch-account';
   const web = Platform.OS === 'web';
+  const blocker = busyMessage ?? (busy ? 'Wait for your password to finish saving before signing out or switching accounts.' : undefined);
+  const blocked = Boolean(blocker);
+  const inlineProfile = inline && !choice && !blocked;
   useEffect(() => { onReviewChange?.(Boolean(choice)); }, [choice, onReviewChange]);
 
   function cancel() {
@@ -75,7 +79,7 @@ export function ProfileAccess({ name, fromDashboard, busy, revealReview, recover
   }, [choice, focused]);
 
   async function confirm() {
-    if (!choice || !focused || busy || submitting.current) return;
+    if (!choice || !focused || blocked || submitting.current) return;
     submitting.current = true;
     setPending(true);
     setFailed(false);
@@ -99,7 +103,7 @@ export function ProfileAccess({ name, fromDashboard, busy, revealReview, recover
 
   const button = `min-h-[48px] max-w-full items-center justify-center rounded-xl px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-200 ${inline ? 'min-w-[120px]' : 'grow'}`;
   const secondary = 'border border-mint-300 bg-white hover:bg-mint-100 active:bg-mint-200 dark:border-mint-700 dark:bg-mint-900 dark:hover:bg-mint-800';
-  const disabled = pending || busy;
+  const disabled = pending || blocked;
   const firstDisabled = choice ? pending : disabled;
 
   return (
@@ -107,8 +111,8 @@ export function ProfileAccess({ name, fromDashboard, busy, revealReview, recover
       onLayout={({ nativeEvent: { layout } }) => {
         if (focused && choice) revealReview(layout.y, layout.height);
       }}
-      className={`gap-4 rounded-2xl border border-mint-200 bg-mint-50 p-4 dark:border-mint-800 dark:bg-mint-950 ${recovery ? 'mt-6' : 'mx-4 mb-6'} ${inline && !choice ? 'flex-row items-center' : ''}`}>
-      <View className={`flex-row items-center gap-3 ${inline && !choice ? 'min-w-0 flex-1' : ''}`}>
+      className={`gap-4 rounded-2xl border border-mint-200 bg-mint-50 p-4 dark:border-mint-800 dark:bg-mint-950 ${recovery ? 'mt-6' : 'mx-4 mb-6'} ${inlineProfile ? 'flex-row items-center' : ''}`}>
+      <View className={`flex-row items-center gap-3 ${inlineProfile ? 'min-w-0 flex-1' : ''}`}>
         <IconBadge name="person-outline" size={40} />
         <View className="min-w-0 flex-1 gap-1">
           <Text ref={heading} tabIndex={-1} accessibilityRole="header"
@@ -128,6 +132,11 @@ export function ProfileAccess({ name, fromDashboard, busy, revealReview, recover
           {recovery
             ? ' Leaving will discard anything you entered here. Request a new reset link to start again.'
             : ' Unsaved changes will be lost. Other devices stay signed in and banks stay connected.'}
+        </Text>
+      ) : null}
+      {blocker ? (
+        <Text role="status" accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+          {blocker}
         </Text>
       ) : null}
       {failed ? (

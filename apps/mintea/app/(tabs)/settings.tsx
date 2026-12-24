@@ -212,6 +212,13 @@ export default function Settings() {
     }
   };
 
+  const deletingAccount = deleteAccountMutation.isPending && !deleteAccountMutation.isPaused;
+  const exitBlockedMessage = deletingAccount
+    ? "Wait for account deletion to finish before signing out or switching accounts."
+    : removingId !== null
+      ? "Wait for the bank disconnection to finish before signing out or switching accounts."
+      : undefined;
+
   return (
     <ScrollView
       ref={scroll}
@@ -231,10 +238,7 @@ export default function Settings() {
               scroll.current?.scrollTo({ y, animated: false });
             }
           }}
-          busy={removingId !== null ||
-            [deleteAccountMutation, timezoneMutation, phoneMutation].some(
-              (mutation) => mutation.isPending && !mutation.isPaused,
-            )}
+          busyMessage={exitBlockedMessage}
         />
 
         {error ? <ErrorNotice message={error} /> : null}
