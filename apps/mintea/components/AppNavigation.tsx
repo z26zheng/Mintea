@@ -96,9 +96,9 @@ export function ProfileShortcut({ placement, current, compact = false }: {
     return (
       <Link href={profileIdentityHref} asChild>
         <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
-          className={`min-h-[44px] min-w-[44px] shrink-0 flex-row items-center justify-center gap-1.5 rounded-full bg-mint-100 py-2 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800 ${compact ? '' : 'px-2.5'} ${focus}`}>
-          <Ionicons name="person-outline" size={compact ? 20 : 18} color={colors.accent} accessible={false} aria-hidden />
-          {!compact ? <Text className="text-sm font-semibold text-mint-900 dark:text-mint-100">Profile</Text> : null}
+          className={`min-h-[44px] min-w-[44px] max-w-full flex-row items-center justify-center gap-1.5 rounded-full bg-mint-100 px-2.5 py-2 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800 ${focus}`}>
+          <Ionicons name="person-outline" size={18} color={colors.accent} accessible={false} aria-hidden />
+          <Text className="min-w-0 shrink text-sm font-semibold text-mint-900 dark:text-mint-100 web:[overflow-wrap:anywhere]">Profile</Text>
         </Pressable>
       </Link>
     );

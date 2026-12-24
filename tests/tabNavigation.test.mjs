@@ -211,7 +211,7 @@ test('phone Overview links directly to Profile without disclosing the signed-in 
       assert.equal(button.accessibilityLabel, 'Profile. Switch account or sign out.');
       assert.match(button.className, /min-h-\[44px\].*min-w-\[44px\]/);
       assert.doesNotMatch(JSON.stringify(button), /reader|taylor/);
-      assert.equal(JSON.stringify(button.children).includes('"children":"Profile"'), !compact);
+      assert.ok(JSON.stringify(button.children).includes('"children":"Profile"'));
     }
   }
 });

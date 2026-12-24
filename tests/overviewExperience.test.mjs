@@ -1070,8 +1070,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.match(privateOverview, /Search icon<\/button>.*Profile<\/a>.*Show overview details.*Edit overview.*Refresh overview/);
   assert.doesNotMatch(privateOverview, /AddWeek recap|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
   assert.equal(focused.at(-1), 'Show overview details');
-  fontScale = 1.8;
-  assert.match(render(), /Search icon<\/button>.*Profile icon.*Show overview details/);
+  for (const scale of [1.3, 1.8, 2.5]) {
+    fontScale = scale;
+    assert.match(render(), /Search icon<\/button>.*Profile<\/a>.*Show overview details/);
+  }
   fontScale = 1;
   actions.get('Show overview details')();
   render();
