@@ -22,6 +22,10 @@ const importRpcs = [
   'public.import_reviewed_csv_transactions_v3(uuid,text,jsonb,integer[],integer[],integer[],integer[])',
   'public.import_reviewed_csv_transactions_v4(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb)',
 ];
+const audienceStamp = 'public.transaction_edit_audience_stamp(uuid)';
+const reviewedRead = 'public.read_reviewed_transaction_edit_snapshot(uuid)';
+const reviewedEditWrite = 'public.save_reviewed_transaction_edit(uuid,timestamptz,text,uuid[],jsonb,timestamptz,boolean,boolean)';
+const editRpcs = [audienceStamp, reviewedRead, reviewedEditWrite];
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
   const observed = [];
@@ -58,12 +62,16 @@ test('web promotion verifies the exact schema and all client endpoints without s
     '20261222146000@' + revision, '20261222150000@' + revision, '20261222151000@' + revision,
     '20261222152000@' + revision, '20261222153000@' + revision, '20261222154000@' + revision, '20261222155000@' + revision,
     '20261222160000@' + revision, '20261222161000@' + revision, '20261223013000@' + revision, '20261223022000@' + revision,
-    '20261223033000@' + revision, '20261224020000@' + revision, '20261224030000@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    '20261223033000@' + revision, '20261224020000@' + revision, '20261224030000@' + revision, '20261224040000@' + revision,
+    release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
   assert.equal(await ready(env, async (url, init) => url.endsWith('plaid-sync')
     ? new Response(null, { headers: { 'X-Mintea-Release': release + '@' + 'a'.repeat(40) } })
+    : request(url, init)), false);
+  assert.equal(await ready(env, async (url, init) => url.endsWith('plaid-sync')
+    ? new Response(null, { headers: { 'X-Mintea-Release': '20261224040000@' + revision } })
     : request(url, init)), false);
   assert.equal(await ready(env, async () => new Response('interrupted')), false);
   assert.equal(await ready(env, async () => { throw new TypeError('offline'); }), false);
@@ -144,11 +152,12 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223014000'/);
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223015000'/);
       assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? '20261224040000' : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
-        savings_guard: fail === 'missing-savings-result' ? undefined : fail !== 'missing-savings-guard' }]);
+        savings_guard: fail === 'missing-savings-result' ? undefined : fail !== 'missing-savings-guard',
+        transaction_edit_guard: fail === 'missing-edit-result' ? undefined : fail !== 'missing-edit-guard' }]);
     }
     if (capture) return stdout([{ populated, upgraded, compatible, protected: upgraded && hook }]);
     let command = args.slice(0, 2).join(' ');
@@ -229,7 +238,7 @@ test('failures and unclear remote state stop before the next deployment step', a
     assert.equal(rehearsal.order.includes('confirm-revision'), false);
     assert.equal(rehearsal.clean(), true);
   }
-  for (const fail of ['incomplete', 'held', 'missing-bill-guard', 'missing-deletion-guard', 'missing-capture-guard']) {
+  for (const fail of ['incomplete', 'previous-contract', 'held', 'missing-bill-guard', 'missing-deletion-guard', 'missing-capture-guard']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /expected Mintea schema/);
     assert.equal(interrupted.order.at(-1), 'verify-schema');
@@ -242,6 +251,11 @@ test('failures and unclear remote state stop before the next deployment step', a
   for (const fail of ['missing-csv-guard', 'missing-csv-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the CSV import migration and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-edit-guard', 'missing-edit-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the transaction editing migration and RPCs/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   const unclearedRevision = harness({ upgraded: true, fail: 'invalidate-revision' });
@@ -353,7 +367,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= '20261224030000' ? '20261224030000'
+        const expected = step >= '20261224040000' ? '20261224040000'
+          : step >= '20261224030000' ? '20261224030000'
           : step >= '20261224020000' ? '20261224020000'
           : step >= '20261223033000' ? '20261223033000'
           : step >= '20261223022000' ? '20261223022000'
@@ -375,9 +390,24 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           : step >= '20261222130000' ? '20261222130000'
           : step > '20261221057000' ? '20261221057000' : step;
         assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: expected }]);
-        if (step === '20261222161000' || step === '20261223033000' || step === '20261224020000') {
+        if (step === '20261222161000' || step === '20261223033000' || step === '20261224020000' || step === '20261224040000') {
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${expected}@${revision}` }]);
+        }
+        if (step === '20261224040000') {
+          assert.deepEqual(await rows(db, releasedSchemaSql), [{
+            contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
+            savings_guard: true, csv_guard: true, transaction_edit_guard: false,
+          }]);
+          const marker = readFileSync('supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql', 'utf8');
+          await db.exec('begin');
+          try {
+            await db.exec("update mintea_deploy.backend set contract = '20261224030000'");
+            await assert.rejects(db.exec(marker), /Could not verify the previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
         }
         if (step === '20261222153000') {
           const marker = readFileSync('supabase/migrations/20261222154000_avoid_deletion_lock_inversion.sql', 'utf8');
@@ -450,7 +480,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     try { assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: release }]); }
     finally { await db.exec('reset role'); }
     const expectedSchema = {
-      contract: release, released: true, bill_guard: true, deletion_guard: true, capture_guard: true, savings_guard: true, csv_guard: true,
+      contract: release, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
+      savings_guard: true, csv_guard: true, transaction_edit_guard: true,
     };
     assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
     const checks = [
@@ -495,6 +526,36 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       try {
         await db.exec(drift);
         assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, csv_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261224050000'",
+      ...editRpcs.flatMap((rpc) => [
+        `drop function ${rpc}`,
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to service_role`,
+        `grant execute on function ${rpc} to public`,
+        `alter function ${rpc} reset search_path`,
+        `alter function ${rpc} ${rpc === reviewedRead ? 'security definer' : 'security invoker'}`,
+        `create function ${rpc.split('(')[0]}(text) returns text language sql as $$ select ''::text $$`,
+      ]),
+      `drop function ${reviewedRead};
+        create function public.read_reviewed_transaction_edit_snapshot(wrong_argument uuid)
+          returns table (transaction jsonb, context jsonb) language sql set search_path = ''
+          as $$ select null::jsonb, null::jsonb $$;
+        revoke all on function ${reviewedRead} from public, anon, authenticated, service_role;
+        grant execute on function ${reviewedRead} to authenticated`,
+      `create or replace function public.read_reviewed_transaction_edit_snapshot(p_transaction_id uuid default null)
+        returns table (transaction jsonb, context jsonb) language sql set search_path = ''
+        as $$ select null::jsonb, null::jsonb $$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, transaction_edit_guard: false }], drift);
       } finally {
         await db.exec('rollback');
       }

@@ -204,7 +204,31 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    ) as csv_guard
+    ) as csv_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224050000'
+    ) and not exists (
+      select 1
+      from (values
+        ('public.read_reviewed_transaction_edit_snapshot(uuid)', array['p_transaction_id'], false, 0),
+        ('public.save_reviewed_transaction_edit(uuid,timestamptz,text,uuid[],jsonb,timestamptz,boolean,boolean)',
+          array['p_transaction_id', 'p_expected_updated_at', 'p_expected_audience_stamp', 'p_expected_tag_ids', 'p_patch',
+            'p_expected_counterpart_updated_at', 'p_allow_unlink', 'p_is_undo'], true, 3),
+        ('public.transaction_edit_audience_stamp(uuid)', array['p_transaction_id'], true, 0)
+      ) as edit(signature, argument_names, security_definer, default_count)
+      left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(edit.signature)
+      where rpc.oid is null or rpc.prokind <> 'f' or rpc.prosecdef <> edit.security_definer
+        or rpc.proargnames[1:rpc.pronargs] is distinct from edit.argument_names
+        or rpc.pronargdefaults <> edit.default_count
+        or ('search_path=""' = any(rpc.proconfig)) is distinct from true
+        or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        or has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        or exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    ) as transaction_edit_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -240,6 +264,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].csv_guard !== true) {
     throw new Error('Could not verify the CSV import migration and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].transaction_edit_guard !== true) {
+    throw new Error('Could not verify the transaction editing migration and RPCs. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
