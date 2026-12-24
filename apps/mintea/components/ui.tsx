@@ -463,6 +463,8 @@ export function Field({
   const messageId = useId();
   const message = error || description;
   const { colors } = useTheme();
+  const surface = props.readOnly || props.editable === false ? 'bg-ink-100 dark:bg-ink-800' : 'bg-white dark:bg-ink-900';
+  const border = error ? 'border-negative dark:border-red-300' : 'border-field-outline focus:border-mint-600 dark:focus:border-mint-300';
   const input = (
     <TextInput
       accessibilityLabel={label || props.placeholder}
@@ -470,9 +472,7 @@ export function Field({
       placeholderTextColor={colors.textMuted}
       {...(Platform.OS === 'web' && message ? { 'aria-describedby': messageId } : {})}
       {...(Platform.OS === 'web' && error ? { 'aria-invalid': true } : {})}
-      className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] px-4 py-2.5 rounded-xl bg-white dark:bg-ink-900 border text-base text-ink-900 dark:text-ink-50 focus:border-mint-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500/30 ${
-        error ? 'border-negative' : 'border-ink-300 dark:border-ink-700'
-      }`}
+      className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] px-4 py-2.5 rounded-xl border ios:focus:border-2 android:focus:border-2 text-base text-ink-900 dark:text-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-900 ${surface} ${border}`}
       {...props}
       {...formSubmitProps(Platform.OS, submitBehavior)}
     />

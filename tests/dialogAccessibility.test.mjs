@@ -610,3 +610,52 @@ test('authentication submissions preserve editable web focus and can dismiss the
   dismissNativeAuthKeyboard();
   assert.equal(dismissals, 1);
 });
+
+test('fields use distinct boundaries and focus while keeping errors and read-only inputs legible', () => {
+  const Platform = { OS: 'web' };
+  const { Field } = load('components/ui.tsx', {
+    react: { useId: () => 'email-feedback' },
+    'react-native': { Animated: { View: 'animated' }, Platform, TextInput: 'input', Text: 'text', View: 'view' },
+    'react-native-safe-area-context': {}, '@expo/vector-icons/Ionicons': {}, '@mintea/core': {},
+    nativewind: { cssInterop: (component) => component }, '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useMotionAllowed': {}, '../lib/formKeyboard': { formSubmitProps: () => ({}) }, '../lib/segmentStyles': {},
+  });
+  const inspect = (options) => find(Field({ label: 'Email address', ...options }), ({ accessibilityLabel }) => accessibilityLabel === 'Email address');
+  for (const os of ['web', 'ios', 'android']) {
+    Platform.OS = os;
+    const editable = inspect({});
+    assert.match(editable.className, /bg-white dark:bg-ink-900/);
+    assert.match(editable.className, /border-field-outline focus:border-mint-600 dark:focus:border-mint-300/);
+    for (const props of [{ readOnly: true }, { editable: false }]) {
+      const readOnly = inspect(props);
+      assert.match(readOnly.className, /bg-ink-100 dark:bg-ink-800/);
+      assert.match(readOnly.className, /border-field-outline/);
+      for (const [name, value] of Object.entries(props)) assert.equal(readOnly[name], value);
+    }
+    const invalid = inspect({ error: 'Enter a valid email address.' });
+    assert.match(invalid.className, /border-negative dark:border-red-300/);
+    assert.doesNotMatch(invalid.className, /focus:border-mint/);
+    assert.match(invalid.className, /focus-visible:ring-mint-600.*dark:focus-visible:ring-mint-300/);
+    assert.equal(invalid.accessibilityHint, 'Enter a valid email address.');
+    assert.equal(invalid['aria-invalid'], os === 'web' ? true : undefined);
+    assert.equal(invalid['aria-describedby'], os === 'web' ? 'email-feedback' : undefined);
+  }
+});
+
+test('the password visibility button keeps its input outline while the form is disabled', () => {
+  const { AuthPasswordField } = load('components/auth/AuthPasswordField.tsx', {
+    react: { useState: (initial) => [initial, () => {}], useEffect: () => {} },
+    'react-native': { Pressable: 'pressable', View: 'view', Text: 'text' },
+    '../ui': { Field: 'field', DecorativeIcon: 'icon' }, '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './AuthFrame': { authKeyboardSubmit: {} }, './useClearOnLeave': { useClearOnLeave: () => {} },
+  });
+  for (const editable of [true, false]) {
+    const field = AuthPasswordField({ label: 'Password', editable });
+    const control = field.props.accessory.props;
+    assert.equal(control.accessibilityLabel, 'Show password');
+    assert.equal(control.disabled, !editable);
+    assert.match(control.className, /border-field-outline/);
+    assert.match(control.className, /focus-visible:ring-mint-600.*dark:focus-visible:ring-mint-300/);
+    assert.match(control.className, editable ? /bg-white hover:bg-ink-100 dark:bg-ink-900/ : /bg-ink-100 dark:bg-ink-800/);
+  }
+});

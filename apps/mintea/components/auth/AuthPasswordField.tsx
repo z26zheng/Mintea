@@ -15,6 +15,7 @@ export function AuthPasswordField({ label, error, description, ref, ...props }: 
   const { colors } = useTheme();
   const disabled = props.editable === false;
   const revealed = visible && !disabled;
+  const toggleSurface = disabled ? 'bg-ink-100 dark:bg-ink-800' : 'bg-white hover:bg-ink-100 dark:bg-ink-900 dark:hover:bg-ink-800';
   useClearOnLeave(() => setVisible(false));
   useEffect(() => {
     if (!props.value || disabled) setVisible(false);
@@ -44,7 +45,7 @@ export function AuthPasswordField({ label, error, description, ref, ...props }: 
           accessibilityLabel={`${revealed ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
           accessibilityState={{ disabled }} disabled={disabled}
           onPress={() => setVisible((current) => !current)}
-          className="min-h-12 min-w-12 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-300 bg-white px-2.5 hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:focus-visible:ring-mint-300"
+          className={`min-h-12 min-w-12 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] flex-row items-center justify-center gap-1.5 rounded-xl border border-field-outline px-2.5 focus:border-mint-600 dark:focus:border-mint-300 ios:focus:border-2 android:focus:border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-900 ${toggleSurface}`}
         >
           <View className="hidden sm:flex">
             <DecorativeIcon name={revealed ? 'eye-off-outline' : 'eye-outline'} size={17} color={colors.textMuted} />

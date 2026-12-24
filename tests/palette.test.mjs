@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import colors from 'tailwindcss/colors.js';
 import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 
 function luminance(hex) {
@@ -8,6 +9,11 @@ function luminance(hex) {
     return sum + [0.2126, 0.7152, 0.0722][index] *
       (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   }, 0);
+}
+
+function contrast(first, second) {
+  const levels = [luminance(first), luminance(second)];
+  return (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05);
 }
 
 test('semantic colors for regular text reach WCAG AA on their surfaces', () => {
@@ -20,9 +26,21 @@ test('semantic colors for regular text reach WCAG AA on their surfaces', () => {
     [[mint[900]], [mint[200]]],
   ]) {
     for (const surface of surfaces) for (const text of texts) {
-      const levels = [luminance(surface), luminance(text)];
-      const contrast = (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05);
-      assert.ok(contrast >= 4.5, `${text} on ${surface} has contrast ${contrast}`);
+      const ratio = contrast(surface, text);
+      assert.ok(ratio >= 4.5, `${text} on ${surface} has contrast ${ratio}`);
+    }
+  }
+});
+
+test('field boundaries, focus rings and error borders contrast with both themes and read-only fills', () => {
+  const { ink, mint, white, negative } = palette;
+  for (const [surfaces, focus, error] of [
+    [[white, ink[50], ink[100]], mint[600], negative],
+    [[ink[900], ink[950], ink[800]], mint[300], colors.red[300]],
+  ]) {
+    for (const surface of surfaces) for (const outline of [palette['field-outline'], focus, error]) {
+      const ratio = contrast(surface, outline);
+      assert.ok(ratio >= 3, `${outline} on ${surface} has contrast ${ratio}`);
     }
   }
 });
