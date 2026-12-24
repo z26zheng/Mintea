@@ -26,7 +26,7 @@ const workspaceModules = {
   'react-native': 'export const Platform = { get OS() { return device.platform; } };',
   '@mintea/core': `export { isPlanningAmount, readCashFlowScenarios } from ${JSON.stringify(planning)};
     export const acknowledgeSavingsContribution = null, checkSavingsContribution = null, deleteSyncedSavingsGoal = null,
-    fetchProfile = null, fetchSyncedSavingsGoals = null,
+    fetchProfile = null, fetchSyncedSavingsGoals = null, fetchReviewedSavingsContributions = (...args) => device.history(...args),
     isSavingsSyncUnavailable = null, listUnreadSavingsContributions = null, recordReviewedSavingsContribution = null, saveSyncedSavingsGoal = null,
     isValidIsoDate = () => true, queryKeys = { profile: ['profile'] }, syncedSavingsGoalsKey = () => ['synced'];`,
   './auth': 'export const useAuth = () => ({ session: { user: { id: device.profile.id } } });',
@@ -139,6 +139,33 @@ test('a first device-plan read runs offline with a verified calendar while synce
   native.calendar.ready = false;
   usePlanningWorkspace();
   assert.equal(queries.get('personal-plans').enabled, false);
+});
+
+test('the repeat check reads a verified goal revision and drops old entries without saving amounts locally', async (t) => {
+  native.platform = 'web';
+  native.profile = { id: 'current', household_id: 'household' };
+  native.calendar = { ready: true, profile: { data: native.profile, isSuccess: true } };
+  t.after(() => { delete native.calendar; delete native.history; });
+  const { recentContributions } = usePlanningWorkspace().sync;
+  const entry = { id: 'one', goal_id: 'goal', amount_cents: 1250, created_at: new Date().toISOString() };
+  const older = { ...entry, id: 'two', created_at: new Date(Date.now() - 86401000).toISOString() };
+  const controller = new AbortController();
+  let reads = 0;
+  native.history = async (_client, scope, goal, signal) => {
+    reads++;
+    assert.deepEqual(scope, { userId: 'current', householdId: 'household' });
+    assert.deepEqual(goal, { id: 'goal', revision: 3 });
+    assert.equal(signal.aborted, false);
+    return [entry, older];
+  };
+  assert.deepEqual(await recentContributions('goal', 3, controller.signal), [entry]);
+  controller.abort();
+  await assert.rejects(recentContributions('goal', 3, controller.signal), /Couldn’t check/);
+  assert.equal(reads, 1);
+  native.calendar.profile.data = { id: 'another', household_id: 'household' };
+  await assert.rejects(usePlanningWorkspace().sync.recentContributions('goal', 3, new AbortController().signal),
+    /Verify your savings workspace/);
+  assert.equal(reads, 1);
 });
 
 test('deleting an account clears plans even when a legacy copy was being loaded', async () => {

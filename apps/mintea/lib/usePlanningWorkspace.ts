@@ -7,6 +7,7 @@ import {
   checkSavingsContribution,
   deleteSyncedSavingsGoal,
   fetchProfile,
+  fetchReviewedSavingsContributions,
   fetchSyncedSavingsGoals,
   isPlanningAmount,
   isSavingsSyncUnavailable,
@@ -291,6 +292,16 @@ export function usePlanningWorkspace({ reviewContributions = false } = {}) {
       receipts: receipts.data,
       receiptsReady: receipts.isSuccess && !receipts.isPaused && !receipts.isFetching,
       receiptsError: receipts.error,
+      recentContributions: async (id: string, revision: number, signal: AbortSignal) => {
+        requireCalendar();
+        if (!syncScope || !userId || !householdId) throw new Error('Verify your savings workspace.');
+        const entries = await withQueryDeadline(signal, (timeout) =>
+          fetchReviewedSavingsContributions(client, { userId, householdId }, { id, revision }, timeout),
+        'Couldn’t check recent contributions.');
+        requireCalendar();
+        const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+        return entries.filter((entry) => Date.parse(entry.created_at) >= cutoff);
+      },
       findContribution: async (id: string, cents: number, request: string) => {
         requireCalendar();
         if (!syncScope || !householdId || !onlineManager.isOnline()) throw new Error('Connect to check your contribution.');
