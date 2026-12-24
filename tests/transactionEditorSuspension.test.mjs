@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import * as exit from '../apps/mintea/lib/transactionEditorExit.ts';
+import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
@@ -133,6 +134,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => !bank.offline },
       useQuery: (options) => { const { queryKey } = options;
+        if (queryKey[1] === 'category-suggestion') return { data: saveCheck.suggestion, isSuccess: true };
         return queryKey[0] === 'bank-restore-preview' ? bankRead(options) : queryKey[1] === 'editor' ? editorResult()
         : queryKey[0] === 'manual-description-review' ? {
           isSuccess: true, data: manualDescription.preview, ...manualDescription.read,
@@ -157,7 +159,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
           } : [] });
       },
       useQueryClient: () => ({
-        getQueryData: () => latest, cancelQueries: async () => { await saveCheck.cancelWait; },
+        getQueryData: () => latest, cancelQueries: async () => {
+          saveCheck.canceled = (saveCheck.canceled ?? 0) + 1;
+          await saveCheck.cancelWait;
+        },
         setQueryData(key, value) { cacheWrites.push({ key, value }); }, invalidateQueries: async () => { bank.invalidations = (bank.invalidations ?? 0) + 1; },
       }),
       useMutation: (options) => {
@@ -273,6 +278,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     },
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-21' },
     '../../lib/transactionEditorExit': { ...exit, editorBrowserEntry: () => exit.editorBrowserEntry(browser) },
+    '../../lib/requestDeadline': deadlines,
     '../../lib/webSignInRecovery': webRecovery,
     '../../lib/nativeTabIntent': nativeTabIntent,
     '../../lib/formKeyboard': formKeyboard,
@@ -673,6 +679,75 @@ async function reviewLatestDraft(screen, label = 'Review latest changes') {
   await new Promise((resolve) => setImmediate(resolve));
   return screen.render();
 }
+
+test('a stopped review leaves the draft intact and the old reply cannot dismiss a second review', async () => {
+  for (const exit of ['stop', 'close', 'browser']) {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const saveCheck = { wait: () => first.promise };
+    const screen = transactionScreen({ platform: exit === 'browser' ? 'web' : 'android', saveCheck });
+    screen.render();
+    screen.render()('Field', 'Memo').onChangeText('Travel receipt');
+    screen.receiveRevision({ description: 'Fresh description', updated_at: 'saved' });
+    screen.render()('Button', 'Review latest changes').onPress();
+    const pending = screen.render();
+    assert.ok(pending('Button', 'Stop checking'));
+    if (exit === 'stop') pending('Button', 'Stop checking').onPress();
+    if (exit === 'close') pending('LedgerActionDialog').onClose();
+    if (exit === 'browser') assert.equal(screen.browserBack(), false);
+    assert.equal(screen.render()('LedgerActionDialog'), undefined, exit);
+    assert.equal(screen.render()('Field', 'Memo').value, 'Travel receipt');
+    assert.equal(saveCheck.canceled, 1);
+    saveCheck.wait = () => second.promise;
+    screen.render()('Button', 'Review latest changes').onPress();
+    first.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(screen.render()('Button', 'Stop checking'));
+    second.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    screen.render()('Button', 'Use latest and keep edits').onPress();
+    assert.equal(screen.render()('Field', 'Memo').value, 'Travel receipt');
+    assert.equal(screen.render()('Field', 'Description').value, 'Fresh description');
+    assert.deepEqual(screen.saves, []);
+  }
+});
+
+test('stopping a read after an uncertain write preserves the check without enabling another save', async () => {
+  const waiting = Promise.withResolvers();
+  const screen = transactionScreen({ saveCheck: { wait: () => waiting.promise } });
+  screen.render();
+  screen.render()('Field', 'Memo').onChangeText('Travel receipt');
+  screen.render()('TransactionFormHeader').onSave();
+  await screen.finishSave({ error: new Error('Lost reply'), committed: true });
+  screen.render()('Button', 'Check saved transaction').onPress();
+  screen.render()('Button', 'Stop checking').onPress();
+  waiting.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  const view = screen.render();
+  assert.equal(view('TransactionFormHeader'), undefined);
+  assert.ok(view('Button', 'Check saved transaction'));
+  assert.equal(screen.saves.length, 1);
+});
+
+test('a stale category suggestion retires even when the edited row did not change', async () => {
+  const screen = transactionScreen({
+    record: { plaid_transaction_id: 'purchase', merchant_id: 'market', original_description: 'Card charge', needs_review: true },
+    categoryGroups: [{ categories: [{ id: 'food', name: 'Food' }] }],
+    saveCheck: { suggestion: { category_id: 'food', correction_count: 3 } },
+  });
+  screen.render();
+  screen.render()('Button', 'Use suggested category').onPress();
+  screen.render()('Field', 'Memo').onChangeText('Travel receipt');
+  screen.render()('TransactionFormHeader').onSave();
+  assert.equal(screen.saves[0].patch.category_suggestion_count, 3);
+  await screen.finishSave({ error: Object.assign(new Error('Category evidence changed'), { code: '40001' }) });
+  const view = await reviewLatestDraft(screen);
+  assert.equal(view('Field', 'Memo').value, 'Travel receipt');
+  assert.ok(view('Text', ({ children }) => String(children).startsWith('The category suggestion changed.')));
+  assert.equal(view('Button', 'Clear category'), undefined);
+  view('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.saves[1].patch, { notes: 'Travel receipt' });
+});
 
 test('a draft review keeps a memo and staged tag when bank amounts and dates change', async () => {
   const screen = transactionScreen({

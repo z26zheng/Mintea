@@ -18,6 +18,7 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
+import { withQueryDeadline, withRequestDeadline } from '../../lib/requestDeadline';
 import { deliverEditedActivity, updateEditedActivityRemoval, type ActivityEditUndo, type EditResult } from '../../lib/editedActivityOutcome';
 import type { ActivityScope } from '../../lib/recordedActivityOutcome';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
@@ -334,13 +335,15 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const confirmedTraversal = useRef<number | null>(null);
   const resetReview = useRef<ResetReview | null>(null);
   const liveDraftReview = useRef<DraftReview | null>(null);
+  const pendingDraftRead = useRef<AbortController | null>(null);
   const reviewTrigger = useRef<View>(null);
   const tagSerial = useRef(0);
 
   const editorKey = ['transactions', 'editor', session?.user.id, id] as const;
   const transaction = useQuery({
     queryKey: editorKey,
-    queryFn: ({ signal }) => fetchTransactionEditorSnapshot(client, id, signal),
+    queryFn: ({ signal }) => withQueryDeadline(signal,
+      (request) => fetchTransactionEditorSnapshot(client, id, request), 'Could not check this transaction.'),
     staleTime: 0,
     retry: false,
     refetchOnMount: 'always',
@@ -411,7 +414,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const [reloadError, setReloadError] = useState(false);
   const [unconfirmedSave, setUnconfirmedSave] = useState<SaveRequest | null>(null);
   const uncheckedSave = useRef<SaveRequest | null>(null);
-  const rejectedSave = useRef<EditorAccess | null>(null);
+  const rejectedSave = useRef<(EditorAccess & { suggestion: boolean }) | null>(null);
   const [updateBlocked, setUpdateBlocked] = useState<string | null>(null);
   const removal = useQuery({
     queryKey: ['transaction-removal-preview', session?.user.id, id, form?.baseline.transaction.updated_at, removalAttempt],
@@ -622,7 +625,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     onError: (error, request) => {
       const code = (error as { code?: string } | null)?.code ?? '';
       if (!editorScopeIsCurrent(request)) return;
-      if (code === '40001') rejectedSave.current = { reader: request.reader, accessRevision: request.accessRevision };
+      if (code === '40001') rejectedSave.current = {
+        reader: request.reader, accessRevision: request.accessRevision,
+        suggestion: request.patch.category_suggestion_count !== undefined,
+      };
       if (DEFINITIVE_SAVE_FAILURES.has(code)) return;
       uncheckedSave.current = request;
       setUnconfirmedSave(request);
@@ -1055,12 +1061,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   useFocusEffect(useCallback(() => {
     if (!guarded || Platform.OS !== 'web') return;
     const release = guardEditorHistory(window, editorBrowserEntry, (distance) => {
-      if (pendingOperation.current || reloadingRef.current ||
+      if (pendingOperation.current || (reloadingRef.current && !pendingDraftRead.current) ||
           blockedAction.current || blockedTraversal.current !== null) return;
       if (resetOpen || draftReviewOpen) {
-        resetReview.current = null;
-        updateDraftReview(null);
-        setDialog(null);
+        keepEditing();
         return;
       }
       if (exit !== 'confirm') return;
@@ -1130,7 +1134,16 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [closeAfterRemoval, focused, dismiss]);
 
   function keepEditing() {
-    if (reloadingRef.current || leaving) return;
+    if (leaving || (reloadingRef.current && !pendingDraftRead.current)) return;
+    // This only cancels a read. An uncertain write still requires a check.
+    const read = pendingDraftRead.current;
+    if (read) {
+      pendingDraftRead.current = null;
+      reloadingRef.current = false;
+      setReloading(false);
+      read.abort();
+      void queryClient.cancelQueries({ queryKey: editorKey, exact: true });
+    }
     resetReview.current = null;
     updateDraftReview(null);
     const intended = blockedAction.current;
@@ -1180,10 +1193,19 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       setStatus(merge.kept.length ? 'Review your remaining edits before saving.' :
         'Latest saved values loaded. Review them before editing again.');
     } else {
+      // A category suggestion depends on other purchases. Its evidence
+      // can change even when this transaction's own revision is unchanged.
+      const staleSuggestion = rejectedSave.current?.suggestion && request.form.draft.categorySuggestionCount !== null;
       updateDraftReview(null);
       rejectedSave.current = null;
       setDialog(null);
-      setStatus('The saved transaction is unchanged. Review your edits before trying again.');
+      if (staleSuggestion) {
+        setForm({ baseline: latest, draft: { ...request.form.draft,
+          categoryId: latest.transaction.category_id, categorySuggestionCount: null } });
+        setStatus('The category suggestion changed. Choose a category again. Your other edits are still here.');
+      } else {
+        setStatus('The saved transaction is unchanged. Review your edits before trying again.');
+      }
     }
     setReloadError(false);
     setUpdateBlocked(null);
@@ -1205,10 +1227,13 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       setReloadError(true);
       return;
     }
+    const read = new AbortController();
+    pendingDraftRead.current = read;
     reloadingRef.current = true;
     setReloading(true);
     try {
-      const latest = usableSnapshot(await transaction.refetch());
+      const latest = usableSnapshot(await withRequestDeadline(() => transaction.refetch(),
+        'Could not check this transaction.', 15_000, read));
       if (!draftReviewIsCurrent(pending)) return;
       if (!latest || latest.transaction.id !== pending.form.baseline.transaction.id || latest.transaction.deleted_at) {
         setReloadError(true);
@@ -1220,10 +1245,16 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       }
       updateDraftReview({ ...pending, decision: { latest, merge: mergeDraft(pending.form, latest, newTags) } });
     } catch {
-      if (draftReviewIsCurrent(pending)) setReloadError(true);
+      if (draftReviewIsCurrent(pending)) {
+        if (read.signal.aborted) void queryClient.cancelQueries({ queryKey: editorKey, exact: true });
+        setReloadError(true);
+      }
     } finally {
-      reloadingRef.current = false;
-      setReloading(false);
+      if (pendingDraftRead.current === read) {
+        pendingDraftRead.current = null;
+        reloadingRef.current = false;
+        setReloading(false);
+      }
     }
   }
 
@@ -1314,7 +1345,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       ) : null}
       {!reloading && (reloadError || latestReviewStale) && latestReview && editorAccessIsCurrent(latestReview) ?
         <Button label="Check again" onPress={() => void readDraftReview(latestReview)} /> : null}
-      <Button label="Keep draft as is" variant="secondary" disabled={reloading} onPress={keepEditing} />
+      <Button label={reloading ? 'Stop checking' : 'Keep draft as is'} variant="secondary" onPress={keepEditing} />
     </LedgerActionDialog>
   ) : confirmationOpen ? (
     <LedgerActionDialog key={discardAttempt} title={resetOpen ? 'Reset transaction form?'
