@@ -155,6 +155,9 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
             const opener = launcher?.current;
             focusDestinationTab('plan', previous ?? (opener instanceof HTMLElement ? opener : null), false, `#${planTask}`);
           }
+          if (Platform.OS === 'web' && command.id === 'overview-privacy') {
+            focusDestinationTab('dashboard', previous, false, '#overview-privacy-control');
+          }
           // Settings disclosures and other task-specific routes own their focus.
           const findEntry = command.id === 'find-transaction';
           if (Platform.OS === 'web' && (typeof command.href === 'string' || (findEntry && !closing.activityQuery))) {

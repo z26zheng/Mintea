@@ -136,6 +136,17 @@ test('device lock searches lead to the native control or the browser privacy gui
   assert.deepEqual(searchSettings('fingerprint', false), []);
 });
 
+test('screen privacy searches open the same Overview control on web and native', () => {
+  const overview = { pathname: '/(tabs)/dashboard', params: { task: 'overview-privacy' } };
+  for (const phrase of ['hide balance', 'hide balances', 'Show balances', 'How do I hide my balances?',
+    'hide overview details', 'mask balances', 'screen privacy', 'privacy mode']) {
+    for (const native of [true, false]) {
+      assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href, overview, phrase);
+      assert.deepEqual(searchSettings(phrase, native)[0]?.path, overview, phrase);
+    }
+  }
+});
+
 test('discarding one bank phone draft preserves the other connection and profile drafts', () => {
   const blank = { bankPhones: {} };
   assert.equal(settingsDraftCount(blank), 0);

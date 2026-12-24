@@ -22,6 +22,8 @@ import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
 import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
+import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+import { focusNativeSetting } from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
 
 const account = (id, extra = {}) => ({ id, name: id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
 const pass = ({ children }) => children;
@@ -732,6 +734,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const slots = [];
   const effects = [];
   const focused = [];
+  const scrolled = [];
   const routeFocus = [];
   const historyFrames = new Map();
   let frameId = 0;
@@ -742,7 +745,26 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let fontScale = 1;
   let measureContent;
   let reportingDate = '2026-12-21';
-  const setFocus = (name) => ({ focus: () => focused.push(name) });
+  let dashboardFocused = true;
+  let dashboardTask;
+  let privacyReady = true;
+  let toolbarOffset = 140;
+  const privacyWrites = [];
+  const document = { visibilityState: 'visible', querySelectorAll: () => [] };
+  class Control {
+    constructor(name, id = '') { this.name = name; this.id = id; }
+    ownerDocument = document;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus() { document.activeElement = this; focused.push(this.name); }
+    scrollIntoView() { scrolled.push(this.name); }
+    measureLayout(_content, callback) { callback(0, toolbarOffset); }
+  }
+  document.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
+  document.body = new Control('body');
+  document.activeElement = document.body;
+  const setFocus = (name) => new Control(name);
   const attach = (ref, name) => {
     if (typeof ref === 'function') ref(setFocus(name));
     else if (ref) ref.current = setFocus(name);
@@ -787,7 +809,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   };
   const native = {
     Platform: { OS: 'web' }, Keyboard: { dismiss: empty },
-    View: ({ className, onLayout, children }) => {
+    View: ({ className, onLayout, children, ref }) => {
+      if (ref) ref.current = {};
       if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
       if (className?.includes('gap-y-3 pt-4')) return createElement('header', { 'data-overview-toolbar': true }, children);
       if (className === 'gap-3 sm:gap-5' && onLayout) measureContent = onLayout;
@@ -795,7 +818,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       if (className === 'gap-3 sm:gap-5 ') return createElement('section', { 'data-overview-row': 'stacked' }, children);
       return children;
     },
-    ScrollView: pass, RefreshControl: empty,
+    ScrollView: ({ children, ref }) => {
+      if (ref) ref.current = { scrollTo: (options) => scrolled.push(options) };
+      return children;
+    }, RefreshControl: empty,
+    AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focused.push([target.name, event]) },
     Text: ({ children, ref }) => { attach(ref, children); return children; },
     Pressable: ({ children, onPress, accessibilityLabel }) => {
       if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
@@ -814,9 +841,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     summarizeNetWorth: () => ({}), hydrateTransactions: (rows) => rows,
   };
   const read = ({ queryKey: [name], enabled }) => { calls.set(name, enabled); return reads[name] ?? successful(undefined); };
+  const router = { navigate: (href) => routes.push(href), setParams: ({ task }) => { dashboardTask = task; } };
   const shared = {
     react, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
-    'expo-router': { useRouter: () => ({ navigate: (href) => routes.push(href) }), useIsFocused: () => true },
+    'expo-router': { useRouter: () => router, useIsFocused: () => dashboardFocused, useLocalSearchParams: () => ({ task: dashboardTask }),
+      useFocusEffect: (effect) => { if (dashboardFocused) effects.push(effect); } },
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => {
       routeFocus.push({ opener, fallback });
       routes.push(href);
@@ -848,6 +877,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read },
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
     '../../lib/breakpoints': breakpoints,
+    '../../lib/modalRouteFocus': modalRouteFocus,
+    '../../components/settings/nativeSettingsFocus': { focusNativeSetting },
     '../../lib/recentManualAccountRemovals': removalQueries,
     '../../lib/overview': overview, '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
     '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery: (attempt, cancel) => {
@@ -870,8 +901,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       createElement('button', { 'data-placement': placement }, short ? 'Search icon' : 'Search') },
     '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
     '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewLayout.DEFAULT_OVERVIEW }) },
-    '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: true, hidden: hideDetails,
-      setHidden: (next) => { hideDetails = next; } }) },
+    '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: privacyReady, hidden: hideDetails,
+      setHidden: (next) => { hideDetails = next; privacyWrites.push(next); } }) },
     '../../components/overview/PrivateOverview': { PrivateOverview: () => 'Details hidden' },
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
@@ -902,6 +933,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
   }, {
+    document, HTMLElement: Control,
     requestAnimationFrame: (callback) => { historyFrames.set(++frameId, callback); return frameId; },
     cancelAnimationFrame: (frame) => historyFrames.delete(frame),
   });
@@ -1070,6 +1102,65 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.match(privateOverview, /Search icon<\/button>.*Profile<\/a>.*Show overview details.*Edit overview.*Refresh overview/);
   assert.doesNotMatch(privateOverview, /AddWeek recap|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
   assert.equal(focused.at(-1), 'Show overview details');
+  await context.test('a privacy destination reveals and focuses the live control without changing visibility', () => {
+    function nextFrame() {
+      for (const [id, callback] of [...historyFrames]) if (historyFrames.delete(id)) callback();
+    }
+    const writes = privacyWrites.length;
+    dashboardTask = 'overview-privacy';
+    dashboardFocused = false;
+    render();
+    assert.equal(historyFrames.size, 0);
+    dashboardFocused = true;
+    privacyReady = false;
+    render();
+    assert.equal(historyFrames.size, 0);
+    assert.equal(dashboardTask, 'overview-privacy');
+    privacyReady = true;
+    const launcher = new Control('sidebar Search', 'workspace-search-launcher');
+    document.activeElement = launcher;
+    render();
+    assert.equal(document.activeElement, launcher);
+    nextFrame();
+    assert.equal(focused.at(-1), 'Show overview details');
+    assert.equal(scrolled.at(-1), 'Show overview details');
+    assert.equal(dashboardTask, undefined);
+    assert.match(render(), /Show overview details.*Details hidden/);
+
+    dashboardTask = 'overview-privacy';
+    const unrelated = new Control('Another control');
+    document.activeElement = unrelated;
+    render();
+    nextFrame();
+    assert.equal(document.activeElement, unrelated);
+    assert.equal(dashboardTask, undefined);
+
+    for (const platform of ['ios', 'android']) {
+      native.Platform.OS = platform;
+      dashboardTask = 'overview-privacy';
+      fontScale = 2;
+      toolbarOffset = platform === 'ios' ? 350 : 520;
+      render();
+      nextFrame();
+      assert.deepEqual(scrolled.at(-1), { y: toolbarOffset - 8, animated: false });
+      assert.deepEqual(focused.at(-1), ['Show overview details', 'focus']);
+      assert.equal(dashboardTask, undefined);
+    }
+    native.Platform.OS = 'web';
+    fontScale = 1;
+    assert.equal(privacyWrites.length, writes);
+    assert.equal(hideDetails, true);
+
+    hideDetails = false;
+    dashboardTask = 'overview-privacy';
+    document.activeElement = document.body;
+    assert.match(render(), /Hide overview details/);
+    nextFrame();
+    assert.equal(focused.at(-1), 'Hide overview details');
+    assert.equal(privacyWrites.length, writes);
+    assert.equal(hideDetails, false);
+    hideDetails = true;
+  });
   for (const scale of [1.3, 1.8, 2.5]) {
     fontScale = scale;
     assert.match(render(), /Search icon<\/button>.*Profile<\/a>.*Show overview details/);

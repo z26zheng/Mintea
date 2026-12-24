@@ -813,6 +813,25 @@ test('both savings guides take focus from the sidebar Search opener when their h
   }
 });
 
+test('Workspace Search focuses the Overview privacy control from the original keyboard location', () => {
+  const search = workspaceSearch('web');
+  search.setBlocked(false);
+  const prior = search.node('Add transaction');
+  const overview = search.node('Overview', 'dashboard');
+  const control = search.node('Show overview details');
+  search.setFallback('mintea-content', overview);
+  search.document.activeElement = prior;
+  overview.querySelector = () => null;
+  selectWorkspaceCommand(search, 'overview-privacy');
+  search.nextFrame();
+  assert.deepEqual(search.visit(), [{ pathname: '/(tabs)/dashboard', params: { task: 'overview-privacy' } }]);
+  search.nextFrame();
+  assert.deepEqual(search.focusChanges, []);
+  overview.querySelector = (selector) => selector === '#overview-privacy-control' ? control : null;
+  search.nextFrame();
+  assert.deepEqual(search.focusChanges, [control.name]);
+});
+
 test('destination focus leaves task prompts and newer interactions alone', () => {
   const search = workspaceSearch('web');
   search.setBlocked(false);
@@ -1019,8 +1038,11 @@ test('submitting privacy tasks selects a destination for the current platform', 
     panel.render().input.onSubmitEditing({ nativeEvent: { text: 'Lock Mintea' } });
     panel.render().input.onChangeText('make account private');
     panel.render().input.onSubmitEditing({ nativeEvent: { text: 'make account private' } });
-    assert.deepEqual(panel.selections.map(({ id }) => id), [platform === 'web' ? 'browser-privacy' : 'device-lock', 'account-sharing']);
-    assert.deepEqual(panel.activityQueries, [undefined, undefined]);
+    panel.render().input.onChangeText('hide balances');
+    panel.render().input.onSubmitEditing({ nativeEvent: { text: 'hide balances' } });
+    assert.deepEqual(panel.selections.map(({ id }) => id),
+      [platform === 'web' ? 'browser-privacy' : 'device-lock', 'account-sharing', 'overview-privacy']);
+    assert.deepEqual(panel.activityQueries, [undefined, undefined, undefined]);
   }
 });
 

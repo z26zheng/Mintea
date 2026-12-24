@@ -3,8 +3,8 @@ import { useReportingDate } from '../../lib/useReportingDate';
 import { CombinedBalanceLink } from '../../components/overview/TrendControls';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Keyboard, Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
-import { useIsFocused, useRouter } from 'expo-router';
+import { AccessibilityInfo, Keyboard, Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -23,6 +23,7 @@ import { useAuth, useClient } from '../../lib/auth';
 import { accountChoiceLabel, activityAccountCatalog } from '../../lib/accountDisambiguation';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useTheme } from '../../lib/theme';
 import { useRouteModal } from '../../lib/routeModal';
 import { recentManualAccountRemovalsQuery } from '../../lib/recentManualAccountRemovals';
@@ -35,6 +36,7 @@ import { Button, Card, ErrorNotice, IconButton, PageHeader, Screen, Skeleton } f
 import { ProfileShortcut } from '../../components/AppNavigation';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
+import { focusNativeSetting } from '../../components/settings/nativeSettingsFocus';
 import { overviewCardsForActivity, overviewRowLayout, overviewRows, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
 import { useOverviewLayout } from '../../components/overview/OverviewLayoutEditor';
 import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyProvider';
@@ -128,7 +130,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
 }) {
   const router = useRouter();
   const focused = useIsFocused();
+  const { task } = useLocalSearchParams<{ task?: string }>();
   const open = useRouteModal();
+  const scroll = useRef<ScrollView>(null);
+  const scrollContent = useRef<View>(null);
+  const privacyControl = useRef<View>(null);
   const importTrigger = useRef<View>(null);
   const todayBalanceTrigger = useRef<View>(null);
   const updateBalanceTrigger = useRef<View>(null);
@@ -154,6 +160,35 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const [skipSetup, setSkipSetup] = useState(false);
   const hasAccounts = accounts.length > 0;
   const details = privacy.ready && !privacy.hidden;
+  useFocusEffect(useCallback(() => {
+    if (task !== 'overview-privacy' || !privacy.ready) return;
+    let live = true;
+    const frame = requestAnimationFrame(() => {
+      const control = privacyControl.current;
+      if (!control) return;
+      if (Platform.OS === 'web') {
+        const active = document.activeElement;
+        // The persistent sidebar can get its Search launcher back as the dialog closes.
+        const launcher = active instanceof HTMLElement && active.id.startsWith('workspace-search-') ? active : null;
+        focusReturnedControl({ opener: control, fallback: () => null, replaceFocus: launcher }, document);
+        router.setParams({ task: undefined });
+        return;
+      }
+      const viewport = scroll.current;
+      const content = scrollContent.current;
+      const announce = () => {
+        AccessibilityInfo.sendAccessibilityEvent(control, 'focus');
+        router.setParams({ task: undefined });
+      };
+      if (viewport && content) focusNativeSetting(control, viewport, content, null,
+        () => live && privacyControl.current === control && scroll.current === viewport && scrollContent.current === content, announce);
+      else announce();
+    });
+    return () => {
+      live = false;
+      cancelAnimationFrame(frame);
+    };
+  }, [privacy.ready, router, task]));
   const client = useClient();
   const checkRemovals = focused && verified && details && !hasAccounts && !skipSetup;
   const removalList = useInfiniteQuery({
@@ -422,9 +457,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const emptyReview = details && !hasAccounts;
   const compactSetupToolbar = Boolean(shortcuts && emptyReview);
   const setupReviewLabels = compactSetupToolbar && headerWidth < 340 ? weeklyReviewLabels.compact : weeklyReviewLabels.full;
+  const returnPrivacyFocus = privacyFocus.target('privacy');
   const settingsControls = (
     <>
-      <IconButton ref={privacyFocus.target('privacy')} label={details ? 'Hide overview details' : 'Show overview details'}
+      <IconButton nativeID="overview-privacy-control" ref={(node) => { privacyControl.current = node; returnPrivacyFocus(node); }}
+        label={details ? 'Hide overview details' : 'Show overview details'}
         className={controlTarget} name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
         disabled={!privacy.ready} onPress={() => {
           if (shortcuts && hasAccounts) privacyFocus.request('privacy');
@@ -570,9 +607,9 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   };
   return <SpendingEvidenceAccounts accounts={verified ? accounts : undefined} viewerId={profile.id} householdId={household}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
-      <ScrollView contentContainerClassName="pb-16"
+      <ScrollView ref={scroll} contentContainerClassName="pb-16"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
-        <View className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
+        <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
           <View className={`flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 ${shortcuts ? 'gap-x-2 pb-2' : 'gap-x-3 pb-3 sm:pb-5'}`}>
             <View className="min-w-[112px] max-w-full flex-1">
               <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}

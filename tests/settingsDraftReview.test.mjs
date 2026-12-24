@@ -249,6 +249,7 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   const fields = new Map();
   const buttons = new Map();
   const results = new Map();
+  const visits = [];
   const panels = {};
   const dimensions = { width: 320, height: 530, fontScale: 1 };
   const slots = [];
@@ -269,13 +270,14 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
     },
     'react-native': {
       Platform: { OS: 'web' }, useWindowDimensions: () => dimensions,
+      Keyboard: { dismiss: empty },
       Text: pass, ScrollView: ({ children }) => createElement('section', null, children), View: pass,
       TextInput: (props) => { fields.set(props.accessibilityLabel, props); return props.accessibilityLabel; },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
     },
     'expo-router': {
       useIsFocused: () => true, useLocalSearchParams: () => params,
-      useRouter: () => ({ setParams: (next) => Object.assign(params, next) }),
+      useRouter: () => ({ setParams: (next) => Object.assign(params, next), navigate: (path) => visits.push(path) }),
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@tanstack/react-query': { useIsMutating: (filters) => filters === mutations.settingsNavigationBlockingMutations
@@ -308,6 +310,17 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   render();
   assert.equal(buttons.has('Review 1 draft'), false);
   assert.equal(panels.profile.hasDrafts, false);
+  for (const platform of ['web', 'ios', 'android']) {
+    modules['react-native'].Platform.OS = platform;
+    render();
+    fields.get('Search settings').onChangeText('hide balances');
+    render();
+    results.get('Overview privacy').onPress();
+    assert.deepEqual(visits.at(-1), { pathname: '/(tabs)/dashboard', params: { task: 'overview-privacy' } });
+    fields.get('Search settings').onChangeText('');
+  }
+  modules['react-native'].Platform.OS = 'web';
+  render();
   for (const title of ['Profile', 'Banks', 'Tools', 'Access']) {
     assert.match(buttons.get(title).className, /basis-\[46%\]/);
     assert.match(buttons.get(title).className, /web:motion-safe:transition-colors/);

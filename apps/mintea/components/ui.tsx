@@ -207,6 +207,7 @@ export function IconBadge({
 
 export function IconButton({
   ref,
+  nativeID,
   name,
   label,
   onPress,
@@ -215,6 +216,7 @@ export function IconButton({
   className = '',
 }: {
   ref?: Ref<View>;
+  nativeID?: string;
   name: IconName;
   label: string;
   onPress: () => void;
@@ -240,6 +242,7 @@ export function IconButton({
   return (
     <Pressable
       ref={ref}
+      nativeID={nativeID}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled }}

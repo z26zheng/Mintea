@@ -157,7 +157,8 @@ function SettingsWorkspace() {
     if (!canChoose(result)) return;
     if ('path' in result) {
       if (!isWeb) Keyboard.dismiss();
-      if (typeof result.path === 'string' && result.path.startsWith('/(tabs)/')) router.navigate(result.path);
+      const path = typeof result.path === 'string' ? result.path : result.path.pathname;
+      if (path.startsWith('/(tabs)/')) router.navigate(result.path);
       else {
         remember(result.path, input.current, () => input.current);
         router.push(result.path);
