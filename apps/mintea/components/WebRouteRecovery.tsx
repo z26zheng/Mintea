@@ -42,6 +42,7 @@ export function WebRouteRecovery({ error, retry, onBack, canOpenProfile }: Error
   // download fails. Help remains public during password and email recovery.
   const path = typeof window === 'undefined' ? '' : window.location.pathname.replace(/\/+$/, '');
   const destination = !path || path.startsWith('/auth/') || signInScreens.has(path) ? help : canOpenProfile ? profile : home;
+  const showDestination = !onBack || destination === profile;
   return (
     <div className="mintea-recovery">
       <div>
@@ -51,11 +52,11 @@ export function WebRouteRecovery({ error, retry, onBack, canOpenProfile }: Error
           <p>{missingScript ? 'Check your connection. A newer version of Mintea may also be available.'
             : 'Try opening this page again. If it still won’t open, reload Mintea.'}</p>
         </div>
-        <p>{onBack ? 'Reloading' : 'Leaving this page or reloading'} can discard unsaved changes in this tab.</p>
+        <p>{showDestination ? 'Leaving this page or reloading' : 'Reloading'} can discard unsaved changes in this tab.</p>
         <div className="mintea-recovery-actions">
           {!missingScript ? <button type="button" onClick={() => { void retry(); }}>Try again</button> : null}
-          {onBack ? <button type="button" onClick={onBack}>Go back</button>
-            : <a href={destination.href} referrerPolicy="no-referrer">{destination.label}</a>}
+          {onBack ? <button type="button" onClick={onBack}>Go back</button> : null}
+          {showDestination ? <a href={destination.href} referrerPolicy="no-referrer">{destination.label}</a> : null}
           <button type="button" onClick={() => window.location.reload()}>Reload Mintea</button>
         </div>
       </div>

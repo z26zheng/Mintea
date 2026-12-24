@@ -1250,6 +1250,27 @@ test('submitting privacy tasks selects a destination for the current platform', 
   }
 });
 
+test('workspace sign-out phrases open the correct Access review instead of searching Activity', () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    for (const [text, task, label] of [
+      ['sign out all tabs', 'session', 'Sign out or switch account'],
+      ['log out of all tabs', 'session', 'Sign out or switch account'],
+      ['sign out on another device', 'other-sessions', 'Sign out other devices'],
+      ['logout all devices', 'other-sessions', 'Sign out other devices'],
+    ]) {
+      const panel = searchPanel(platform);
+      panel.render().input.onChangeText(text);
+      const results = panel.render();
+      assert.ok(results.button(label), text);
+      results.input.onSubmitEditing({ nativeEvent: { text } });
+      assert.deepEqual(panel.selections.map(({ href }) => href), [
+        { pathname: '/(tabs)/settings', params: { section: 'access', task } },
+      ], text);
+      assert.deepEqual(panel.activityQueries, [undefined]);
+    }
+  }
+});
+
 test('a merchant that also matches a task is reachable without overriding the first command', () => {
   const panel = searchPanel();
   panel.render().input.onChangeText('Target');

@@ -34,6 +34,8 @@ fresh form.
 
 | Task | Finding and check |
 |---|---|
+| Sign out on shared devices | At 320 × 530, opening the other-device review originally showed only its heading. The next action could also land behind navigation. WebKit verified the full review and **Sign out here too** from Search and Settings search. A test server recorded separate requests for other devices and for this login. Escape canceled the local review without a request. |
+| Leave a stalled sign-in | Mobile provider tests covered Cancel before a browser opened and while it was pending. The next login kept its own destination and credentials. Web recovery tests kept **Open Profile** available when **Go back** was also available. Live provider returns still need a configured build. |
 | Reach the first balance | In WebKit at 320 × 530, moving credit tools below account groups left the first amount visible but clipped the row. Compact heading and summary spacing let the full row clear navigation. Its lower edge responded to taps with and without a card. |
 | Open an alert on a slow connection | A held inbox refresh no longer delayed the bill after one successful mark-read request. A separate check settled the bill from another session before opening the reminder. The old alert offered a return to Alerts and no second mark-paid action. |
 | Choose a category without a pointer | In a 320 × 530 web viewport, arrows moved between filtered choices and Return focused Groceries. Activating the focused row opened the editor. Escape left the limit count unchanged. |

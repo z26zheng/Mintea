@@ -243,6 +243,17 @@ key does not verify a hosted login.
 
 ### Shared-device recovery on December 24
 
+In a configured build, cancel a pending Google or Apple sign-in before
+the provider opens. Reopen sign-in and check the email and intended
+destination. Test a delayed return from an older attempt. It must leave
+the new sign-in alone. iOS can request dismissal of its browser session.
+Android controls dismissal of its browser tab. Provider behavior on
+physical devices remains unverified.
+
+From Settings, review signing out other devices. After success choose
+**Sign out here too**. Confirm that Cancel leaves this sign-in and any
+unsaved draft available. A lost reply must leave the outcome unconfirmed.
+
 The current mobile code labels the compact shortcut **Profile & sign out**.
 Component tests covered Android Back during confirmation resend and
 reopening expired confirmation and recovery links after a switch. A tab

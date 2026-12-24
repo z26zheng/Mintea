@@ -142,7 +142,7 @@ function SettingsWorkspace() {
         panel.current?.getScrollableNode());
       return;
     }
-    const reveal = currentTopic === 'session' ? node : visibleControl;
+    const reveal = currentTopic === 'session' || currentTopic === 'other-sessions' ? node : visibleControl;
     reveal.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current.key, currentTopic, focused, isWeb, mountedTarget, requestedFocus, searching]);
 
@@ -211,7 +211,9 @@ function SettingsWorkspace() {
     revealSession,
     topic: currentTopic,
     onTopic: (next: SettingsTopic | null) => {
-      setRequestedFocus(null);
+      // The other-device result disappears when opening this sign-in's controls.
+      // Follow it to the new disclosure, including on short access panels.
+      setRequestedFocus(currentTopic === 'other-sessions' && next === 'session' ? current.key : null);
       setTopic(next);
     },
   };

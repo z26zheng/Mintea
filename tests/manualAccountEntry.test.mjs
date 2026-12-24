@@ -1129,7 +1129,7 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
 
 function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility,
   { focus, accountRead = {}, initialSnapshot = null, removeManual, balanceTransport = (commit) => commit(),
-    balanceDeadline = withRequestDeadline, refreshBarrier, canGoBack = false } = {}) {
+    balanceDeadline = withRequestDeadline, refreshBarrier, canGoBack = false, readBalance, reportingDate } = {}) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
@@ -1335,6 +1335,9 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
         accountBalanceHistoryKey: ['account-balance-history'], historicalCurrencyBalancesKey: ['historical-balances'],
         cardUsageBalancesKey: ['accounts', 'card-usage'], syncedSavingsGoalsKey: () => ['accounts', 'synced-savings-goals'],
         currentManualBalanceQuery: () => ({ queryKey: ['today-balance'] }),
+        readCurrentManualBalance: async (_, reviewed, date, signal) =>
+          readBalance ? readBalance({ reviewed, date, signal, data: balanceRead.data }) : balanceRead.data,
+        tryToIsoDateInTimeZone: () => reportingDate?.() ?? today,
         async confirmManualAccountBalance(_, reviewed, date, snapshot) {
           confirmations.push({ reviewed, date, snapshot });
           if (balanceFailure) throw balanceFailure;
@@ -1374,7 +1377,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     }
     visit(Route());
     effects.splice(0).forEach((effect) => effect());
-    const matching = (label) => ({ type, props }) => [type, props.label, props.accessibilityLabel, props.children].includes(label);
+    const matching = (label) => ({ type, props }) => [type, props.label, props.accessibilityLabel, props.children, props.message].includes(label);
     const find = (label) => nodes.find(matching(label))?.props;
     find.count = (label) => nodes.filter(matching(label)).length;
     return find;
@@ -1794,6 +1797,51 @@ test('a stalled balance save unlocks Close and checks the committed balance with
     assert.equal(editor.writes.length, Number(changed));
     assert.equal(editor.confirmations.length, Number(!changed));
     assert.deepEqual(editor.balanceFocus, ['check', 'done']);
+  }
+});
+
+test('a changed account revision cannot cancel an in-flight observation check, even across reporting midnight', async () => {
+  for (const midnight of [false, true]) {
+    let date = '2026-12-23';
+    const deadlines = [];
+    const pendingRead = Promise.withResolvers();
+    const observed = [];
+    const editor = manualCardEditor('viewer', {}, 'ios', [], undefined, {
+      focus: 'balance', reportingDate: () => date,
+      balanceTransport(commit) { commit(); return new Promise(() => {}); },
+      balanceDeadline(run, message, milliseconds, controller) {
+        deadlines.push(controller);
+        return withRequestDeadline(run, message, milliseconds, controller);
+      },
+      readBalance(input) {
+        observed.push(input);
+        return pendingRead.promise;
+      },
+    });
+    editor.render()('Amount owed or credit (CAD)').onChangeText('15.25');
+    editor.render()('Save balance change').onPress();
+    deadlines[0].abort();
+    await flushReceiptReads();
+    editor.render()('Check saved balance').onPress();
+    await flushReceiptReads();
+    assert.equal(observed.length, 1);
+    assert.equal(observed[0].reviewed.updated_at, 'revision');
+    assert.equal(observed[0].date, date);
+    const checking = editor.render();
+    assert.equal(checking('This account changed while you were editing. Reload to see the latest details.'), undefined);
+    assert.equal(observed[0].signal.aborted, false);
+    if (midnight) date = '2026-12-24';
+    pendingRead.resolve(observed[0].data);
+    await flushReceiptReads();
+    const result = editor.render();
+    assert.equal(editor.writes.length, 1);
+    if (midnight) {
+      assert.equal(result('Done'), undefined);
+      assert.ok(result('The account or reporting date changed. Close this form and check Balance history before trying again.'));
+    } else {
+      assert.ok(result('Balance updated to CA$15.25 owed.'));
+      assert.equal(result('Done').disabled, false);
+    }
   }
 });
 

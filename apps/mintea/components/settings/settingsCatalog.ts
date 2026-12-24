@@ -22,8 +22,29 @@ export const settingsTopics = {
     exactAliases: ['sign out here', 'log out here', 'sign out on this device', 'log out on this device',
       'sign out of this device', 'log out of this device', 'sign out of this browser', 'log out of this browser',
       'sign out of mintea', 'switch to another account', 'sign out on this computer', 'sign out of this computer',
-      'sign out on this phone', 'log out on this phone', 'sign out on this browser', 'log out on this browser'] },
-  'other-sessions': { label: 'Sign out other devices', detail: 'Keep this sign-in and end your other Mintea sessions.', section: 'access', icon: 'shield-checkmark-outline', keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left' },
+      'sign out on this phone', 'log out on this phone', 'sign out on this browser', 'log out on this browser',
+      'sign out all tabs', 'log out all tabs', 'logout all tabs', 'log off all tabs',
+      'sign out all browser tabs', 'log out all browser tabs', 'logout all browser tabs',
+      'sign out all tabs in this browser', 'log out all tabs in this browser', 'logout all tabs in this browser',
+      'sign out every tab', 'log out every tab', 'logout every tab',
+      'sign out only this browser', 'log out only this browser',
+      'sign out here too', 'log out here too', 'switch user without signing out'] },
+  'other-sessions': { label: 'Sign out other devices', detail: 'Keep this sign-in and end your other Mintea sessions.', section: 'access', icon: 'shield-checkmark-outline',
+    keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left',
+    exactAliases: ['sign out on another device', 'log out on another device', 'logout on another device',
+      'sign out another device', 'log out another device', 'logout another device',
+      'sign out from another device', 'log out from another device',
+      'sign out on another phone', 'log out on another phone', 'logout on another phone',
+      'sign out on another computer', 'log out on another computer', 'logout on another computer',
+      'sign out all devices', 'log out all devices', 'logout all devices',
+      'sign out on all devices', 'log out on all devices', 'logout on all devices',
+      'sign out on other devices', 'log out on other devices', 'logout on other devices',
+      'sign out every device', 'log out every device', 'logout every device',
+      'sign out all sessions', 'log out all sessions', 'logout all sessions',
+      'sign out everywhere', 'log out everywhere', 'logout everywhere', 'log off everywhere',
+      'sign out everywhere except here', 'log out everywhere except here', 'logout everywhere except here',
+      'sign out everywhere except this device', 'log out everywhere except this device', 'logout everywhere except this device',
+      'sign out all tabs on another device', 'log out all tabs on another device', 'logout all tabs on another device'] },
   connect: { label: 'Connect a bank', detail: 'Link through Plaid.', section: 'banks', icon: 'add-circle-outline', keywords: 'add link plaid institution account different phone' },
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
   email: { label: 'Sign-in email', detail: 'Review the email you use for Mintea.', section: 'access', icon: 'mail-outline', keywords: 'email address change update new login mail confirmation verify' },
@@ -148,7 +169,7 @@ export function searchSettings(query: string, native: boolean, drafts?: Settings
     if (entry.exactAliases?.includes(text) || entry.exactAliases?.includes(task)) return [{ entry, rank: 1 }];
     const title = normalize(entry.label);
     const titleWords = title.split(' ');
-    const queryWords = entry.id === 'session' ? taskWords : words;
+    const queryWords = entry.id === 'session' || entry.id === 'other-sessions' ? taskWords : words;
     if (!queryWords.length) return [];
     const matches = (terms: string[]) => queryWords.every((word) => terms.some((term) => term.startsWith(word)));
     if (!matches([...titleWords, ...normalize(entry.keywords).split(' ')])) return [];

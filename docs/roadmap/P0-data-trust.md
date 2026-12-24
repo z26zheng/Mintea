@@ -250,6 +250,14 @@ Switching ends this sign-in
 and opens an empty sign-in form. Browser tabs sharing this login sign out
 together. Other devices and linked banks stay connected.
 
+Search for “log out of all tabs” to review this browser’s sign-in.
+“Sign out on another device” and “logout everywhere” open the other-device
+review. Confirming there ends renewal of other sign-ins. Already issued
+access can last until it expires. If the response is lost, Mintea reports
+that it could not confirm the result. Only an explicit retry sends a new
+request. After success, **Sign out here too** opens the separate review
+for this login. Cancel there to stay signed in on this device.
+
 An explicit exit also retires any invitation associated with a previous
 confirmation or password reset email. Reopening that expired link must
 leave the next user’s form free of the previous invitation.

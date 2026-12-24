@@ -6,6 +6,7 @@ export type GuideTopic = {
   title: string;
   paragraphs: readonly string[];
   aliases?: string;
+  exactAliases?: readonly string[];
   command?: string;
   billGuide?: 'cancel' | 'negotiate';
   creditReportLinkLabel?: string;
@@ -229,6 +230,14 @@ const help: readonly GuideTopic[] = [
   {
     id: 'session', group: 'Sign-in and access', title: 'How do I sign out or switch accounts?',
     aliases: 'logout log off signout logoff switch user users change account profile session this device phone',
+    exactAliases: ['sign out', 'log out', 'logout', 'log off', 'switch user', 'switch users',
+      'switch account', 'switch accounts', 'switch to another account', 'switch to a different account', 'sign in as a different user', 'sign in with another account',
+      'sign out all tabs', 'log out all tabs', 'logout all tabs', 'log off all tabs',
+      'sign out all browser tabs', 'log out all browser tabs', 'logout all browser tabs',
+      'sign out all tabs in this browser', 'log out all tabs in this browser', 'logout all tabs in this browser',
+      'sign out every tab', 'log out every tab', 'logout every tab',
+      'sign out only this browser', 'log out only this browser',
+      'sign out here too', 'log out here too', 'switch user without signing out'],
     paragraphs: [
       'Open Profile in the sidebar or More → Profile on a phone. Choose Sign out or Switch account next to your name. Check the email and confirm. You can also find both actions in Settings → Access.',
       'If Mintea is locked on your phone, choose Switch account or Sign out on the lock screen. You can leave without unlocking the previous account.',
@@ -240,8 +249,20 @@ const help: readonly GuideTopic[] = [
   {
     id: 'other-sessions', group: 'Sign-in and access', title: 'Can I sign out other devices?',
     aliases: 'remote signout logout everywhere shared computer stolen phone forgot left',
+    exactAliases: ['sign out another device', 'log out another device', 'logout another device',
+      'sign out another phone', 'log out another phone', 'logout another phone',
+      'sign out another computer', 'log out another computer', 'logout another computer',
+      'sign out all devices', 'log out all devices', 'logout all devices',
+      'sign out other devices', 'log out other devices', 'logout other devices',
+      'sign out every device', 'log out every device', 'logout every device',
+      'sign out all sessions', 'log out all sessions', 'logout all sessions',
+      'sign out everywhere', 'log out everywhere', 'logout everywhere', 'log off everywhere',
+      'sign out everywhere except here', 'log out everywhere except here', 'logout everywhere except here',
+      'sign out everywhere except this device', 'log out everywhere except this device', 'logout everywhere except this device',
+      'sign out all tabs on another device', 'log out all tabs on another device', 'logout all tabs on another device'],
     paragraphs: [
       'From a device you trust, open Settings → Access → Sign out other devices. Review your email and choose Confirm sign-out. This browser or app and tabs sharing this login stay signed in.',
+      'To sign out everywhere, choose Sign out here too after Mintea confirms the other-device sign-out. This opens the usual sign-out review for this device. Check your email and confirm when you’re ready.',
       'Other sessions cannot renew. They may still work until their current access expires. This does not erase files saved on another device or sign you out of Google or Apple.',
       'If someone else might know your password, change it as well. Use Password and sign-in for a Mintea password, or secure your account with the provider you use to sign in.',
     ], command: 'other-sessions',
@@ -390,11 +411,14 @@ const privacy: readonly GuideTopic[] = [
 export const guides = { help, privacy };
 const normalize = (value: string) => value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
   .replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const filler = new Set(['a', 'an', 'and', 'can', 'do', 'does', 'for', 'how', 'i', 'is', 'mintea', 'my', 'the', 'to', 'what', 'why']);
+const aliasFiller = new Set([...filler, 'as', 'from', 'me', 'of', 'on', 'please', 'with']);
+const aliasPhrase = (text: string) => text.split(' ').filter((word) => !aliasFiller.has(word)).join(' ');
 const index = new Map([...help, ...privacy].map((entry) => [entry, {
   title: normalize(entry.title).split(' '),
   terms: normalize([entry.group, entry.aliases, ...entry.paragraphs].join(' ')).split(' '),
+  exactAliases: entry.exactAliases?.map((alias) => aliasPhrase(normalize(alias))),
 }]));
-const filler = new Set(['a', 'an', 'and', 'can', 'do', 'does', 'for', 'how', 'i', 'is', 'mintea', 'my', 'the', 'to', 'what', 'why']);
 
 export function guideResults(kind: GuideKind, value: string) {
   const query = normalize(value);
@@ -402,8 +426,10 @@ export function guideResults(kind: GuideKind, value: string) {
   const words = query.split(' ').filter((word) => !filler.has(word));
   if (!words.length) return guides[kind];
   const topics = kind === 'help' ? [...help, ...privacy] : privacy;
+  const phrase = aliasPhrase(query);
   return topics.flatMap((entry) => {
-    const { title, terms } = index.get(entry)!;
+    const { title, terms, exactAliases } = index.get(entry)!;
+    if (exactAliases?.includes(phrase)) return [{ entry, score: Number.MAX_SAFE_INTEGER }];
     let score = 0;
     for (const word of words) {
       if (title.includes(word)) score += 4;

@@ -313,16 +313,22 @@ test('a recoverable screen can retry in place and the existing calendar recovery
   assert.equal(ui.WebScreenError({ error: new Error() }).props.onBack, undefined);
 });
 
-test('a standalone route chunk failure can return to the previous page without reloading', () => {
-  const { ui, events } = loadRecovery(true, { pathname: '/account/current', segments: ['account', '[id]'] });
-  const wrap = ui.WebScreenError({ error: { name: 'ChunkLoadError' }, retry: () => events.push('retry') });
-  const screen = wrap.type(wrap.props);
-  const html = renderToStaticMarkup(screen);
-  assert.match(html, /This page couldn’t load.*Go back.*Reload Mintea/);
-  assert.doesNotMatch(html, /Open Profile/);
-  const actions = screen.props.children.props.children.at(-1).props.children;
-  actions.find((action) => action?.props.children === 'Go back').props.onClick();
-  assert.deepEqual(events, ['removed', 'back']);
+test('a protected web route failure with history offers both Go back and a safe Profile link', () => {
+  for (const name of ['ChunkLoadError', 'TypeError']) {
+    const { ui, events, window } = loadRecovery(true, { pathname: '/account/private-record', segments: ['account', '[id]'] });
+    window.location.search = '?account=private-account';
+    window.location.hash = '#private-fragment';
+    const wrap = ui.WebScreenError({ error: { name, message: 'private-error' }, retry: () => events.push('retry') });
+    const screen = wrap.type(wrap.props);
+    const html = renderToStaticMarkup(screen);
+    assert.match(html, /Go back.*<a href="\/settings\?section=profile&amp;task=identity" referrerPolicy="no-referrer">Open Profile<\/a>.*Reload Mintea/);
+    assert.match(html, /Leaving this page or reloading can discard unsaved changes/);
+    assert.doesNotMatch(html, /private-/);
+    assert.equal(html.includes('Try again'), name === 'TypeError');
+    const actions = screen.props.children.props.children.at(-1).props.children;
+    actions.find((action) => action?.props.children === 'Go back').props.onClick();
+    assert.deepEqual(events, ['removed', 'back']);
+  }
 });
 
 test('a protected screen failure without history offers a clean Profile destination', () => {
@@ -361,6 +367,20 @@ test('a root failure, failed Settings route, and interrupted account handoffs of
     assert.match(html, new RegExp(`<a href="${href}" referrerPolicy="no-referrer">${label}</a>`, 'i'));
     assert.doesNotMatch(html, /private-|Open Profile|Go back/);
     assert.deepEqual(events, ['removed']);
+  }
+});
+
+test('web recovery with history keeps Profile off failed Settings, public routes, and unconfigured workspaces', () => {
+  for (const { pathname, segments, configured } of [
+    { pathname: '/settings', segments: ['(tabs)', 'settings'], configured: true },
+    { pathname: '/reset-password', segments: ['(auth)', 'reset-password'], configured: true },
+    { pathname: '/account/current', segments: ['account', '[id]'], configured: false },
+  ]) {
+    const { ui } = loadRecovery(true, { pathname, segments, configured });
+    const wrap = ui.WebScreenError({ error: { name: 'ChunkLoadError' } });
+    const html = renderToStaticMarkup(wrap.type(wrap.props));
+    assert.match(html, /Go back.*Reload Mintea/);
+    assert.doesNotMatch(html, /Open Profile|Open Mintea Help|Go to Mintea home/);
   }
 });
 

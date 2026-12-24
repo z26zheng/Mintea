@@ -429,7 +429,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
           <Card className="gap-3 p-4 sm:max-w-[480px]">
             <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold text-ink-900 dark:text-ink-50">{accountLabel}</Text>
-            {!balanceSaved ? accountError : null}
+            {!balanceSaved && !confirmationBusy ? accountError : null}
             {accounts.isError ? <ErrorNotice message="The latest balance couldn’t load." onRetry={() => void accounts.refetch()} />
               : accounts.isPaused ? <ErrorNotice message="Reconnect to review this balance." /> : null}
             <ConfirmManualBalance key={account.id} account={account} client={client} viewerId={session.user.id} reader={sessionScope}
