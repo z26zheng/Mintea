@@ -9,11 +9,13 @@ import { Button, Field } from './ui';
 
 const PAGE_SIZE = 12;
 
-export function CsvSourceAccountPicker({ groups, selected, onSelect, onClose }: {
+export function CsvSourceAccountPicker({ groups, selected, onSelect, onClose, onDismiss, visible }: {
   groups: CsvSourceAccount[];
   selected: string | undefined;
   onSelect: (group: CsvSourceAccount) => void;
   onClose: () => void;
+  onDismiss?: () => void;
+  visible?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
@@ -24,7 +26,7 @@ export function CsvSourceAccountPicker({ groups, selected, onSelect, onClose }: 
   }, [options, query]);
   const start = page * PAGE_SIZE;
   return (
-    <LedgerActionDialog title="Choose a source account" onClose={onClose}>
+    <LedgerActionDialog title="Choose a source account" onClose={onClose} onDismiss={onDismiss} visible={visible}>
       <DialogFocusReturn />
       <View className="gap-2" {...(Platform.OS === 'web' ? { onKeyDownCapture: enterPickerResults } : {})}>
         {groups.length > PAGE_SIZE ? <Field label="Find a source account" value={query}

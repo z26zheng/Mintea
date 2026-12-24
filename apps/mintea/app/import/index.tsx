@@ -34,6 +34,7 @@ import { useRouteModal } from '../../lib/routeModal';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useDismiss } from '../../lib/useDismiss';
 import { useInlineFocus } from '../../lib/useInlineFocus';
+import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { canPickCsvFiles, pickCsvFile } from '../../lib/pickCsvFile';
@@ -76,6 +77,7 @@ type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; veri
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number };
 type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; attempt: string; controller: AbortController };
 type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
+type SourceChange = { group: CsvSourceAccount; attempt: string; phase: 'closing-picker' | 'request' | 'confirming' };
 
 function Import() {
   const { client, session, sessionScope } = useAuth();
@@ -124,6 +126,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [accountId, setAccountId] = useState<string | null>(null);
   const [pickingAccount, setPickingAccount] = useState(false);
   const [pickingSource, setPickingSource] = useState(false);
+  const [sourceChange, setSourceChange] = useState<SourceChange | null>(null);
+  const pendingSourceChange = useRef<SourceChange | null>(null);
   const [sourceValue, setSourceValue] = useState<string | undefined>(resumed?.sourceValue);
   const [confirmedSingleAccount, setConfirmedSingleAccount] = useState(resumed?.confirmedSingleAccount ?? false);
   const [choosingFile, setChoosingFile] = useState(false);
@@ -406,8 +410,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const columnsEdited = columnRoles.some((role) => columns[role] !== detected[role]);
   const mappingEdited = columnsEdited || confirmedSingleAccount ||
     ((!multiSource || !currentMapping) && (!!accountId || formats.has(resolvedSourceValue)));
-  const reviewEditable = !!plan && (plan.toImport.length > 0 || plan.possibleMatches.length > 0 ||
-    overrides.length > 0 || choices.size > 0);
+  const hasReviewChoices = !done && Boolean(descriptionChoice || (plan && (overrides.length || choices.size)));
+  const reviewEditable = !!plan && (plan.toImport.length > 0 || plan.possibleMatches.length > 0);
   // A receipt only completes the current source. Ignore untouched sources and
   // previews whose remaining rows were already matched or deferred by the bank.
   const otherDraftCount = sourceAccounts && multiSource ? sourceAccounts.groups.filter(({ value, ambiguous }) => {
@@ -416,7 +420,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     return progress ? csvMappingUnfinished(progress) : formats.has(value);
   }).length : 0;
   const currentMappingUnfinished = multiSource && currentMapping && csvMappingUnfinished(currentMapping);
-  const ownDraft = !done && (plan ? reviewEditable : mappingEdited || currentMappingUnfinished);
+  const ownDraft = !done && (hasReviewChoices || (plan ? reviewEditable : mappingEdited || currentMappingUnfinished));
   const otherDraftNotice = otherDraftCount === 1
     ? 'Another source in this file has unfinished mapping work.'
     : `${otherDraftCount.toLocaleString()} other sources in this file have unfinished mapping work.`;
@@ -427,11 +431,39 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     dirty: !!source && (ownDraft || otherDraftCount > 0),
     busy: exitBusy,
     dismiss,
-    message: otherDraftCount
-      ? `${otherDraftNotice} Discarding clears your unfinished CSV mapping and review choices. Imported transactions stay in Activity.`
-      : 'Your CSV mapping and review choices for this import will be lost.',
+    message: sourceChange ? 'Switching sources clears your row, category, and description choices for this review.'
+      : otherDraftCount ? `${otherDraftNotice} Discarding clears your unfinished CSV mapping and review choices. Imported transactions stay in Activity.`
+        : 'Your CSV mapping and review choices for this import will be lost.',
   });
   const accountEditorBlocked = exitBusy || profileUnavailable || Boolean(exit.confirmation);
+
+  function stageSourceChange(change: SourceChange | null) {
+    pendingSourceChange.current = change;
+    setSourceChange(change);
+  }
+
+  function closeSourcePicker() {
+    setPickingSource(false);
+    if (pendingSourceChange.current?.phase === 'closing-picker') stageSourceChange(null);
+  }
+
+  useIosDismissalRecovery(sourceChange?.phase === 'closing-picker' ? sourceChange : null, (change) => {
+    if (pendingSourceChange.current === change) closeSourcePicker();
+  });
+
+  useLayoutEffect(() => {
+    if (sourceChange !== pendingSourceChange.current || !sourceChange) return;
+    if (sourceChange.phase === 'confirming' && !exit.confirmation) stageSourceChange(null);
+    if (sourceChange.phase !== 'request') return;
+    if (!focused || activeRequest.current || currentReview.current !== sourceChange.attempt) {
+      stageSourceChange(null);
+      return;
+    }
+    exit.confirmReset(() => {
+      if (!activeRequest.current && currentReview.current === sourceChange.attempt) applySource(sourceChange.group);
+    });
+    stageSourceChange({ ...sourceChange, phase: 'confirming' });
+  }, [exit.confirmation, exit.confirmReset, focused, sourceChange]);
 
   function addManualAccount() {
     if (activeRequest.current || accountEditorBlocked) return;
@@ -473,14 +505,29 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     setReviewRevision((revision) => revision + 1);
   }
 
-  function selectSource(group: CsvSourceAccount) {
-    setPickingSource(false);
-    if (activeRequest.current || group.ambiguous || group.value === resolvedSourceValue) return;
+  function applySource(group: CsvSourceAccount) {
     if (multiSource || resolvedSourceValue !== undefined) setAccountId(null);
     setSourceValue(group.value);
     resetPreview();
     // Changing source removes the picker opener from the receipt or preview.
     if (multiSource) focus.request('destination');
+  }
+
+  function selectSource(group: CsvSourceAccount, fromPicker = false) {
+    if (activeRequest.current || pendingSourceChange.current || exit.confirmation || currentReview.current !== reviewAttempt) return;
+    if (group.ambiguous || group.value === resolvedSourceValue) {
+      if (fromPicker) closeSourcePicker();
+      return;
+    }
+    if (hasReviewChoices) {
+      // UIKit must release the picker before the discard dialog opens.
+      const closingPicker = fromPicker && Platform.OS === 'ios';
+      if (fromPicker && !closingPicker) closeSourcePicker();
+      stageSourceChange({ group, attempt: reviewAttempt, phase: closingPicker ? 'closing-picker' : 'request' });
+      return;
+    }
+    if (fromPicker) closeSourcePicker();
+    applySource(group);
   }
 
   function changeColumns(mapping: ColumnMapping) {
@@ -549,7 +596,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }
 
   async function chooseFile() {
-    if (activeRequest.current) return;
+    if (activeRequest.current || pendingSourceChange.current) return;
     activeRequest.current = true;
     const opener = focus.captureOrigin();
     setChoosingFile(true);
@@ -595,7 +642,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }
 
   function submit(commit: boolean) {
-    if (activeRequest.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
+    if (activeRequest.current || pendingSourceChange.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
         (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
     if (Platform.OS !== 'web') Keyboard.dismiss();
     activeRequest.current = true;
@@ -989,7 +1036,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         onSelect={selectDestination}
       /> : null}
       {pickingSource && sourceAccounts ? <CsvSourceAccountPicker groups={sourceAccounts.groups} selected={resolvedSourceValue}
-        onSelect={selectSource} onClose={() => setPickingSource(false)} /> : null}
+        visible={sourceChange?.phase !== 'closing-picker'} onSelect={(group) => selectSource(group, true)} onClose={closeSourcePicker}
+        onDismiss={() => {
+          if (sourceChange?.phase !== 'closing-picker' || pendingSourceChange.current !== sourceChange) return;
+          setPickingSource(false);
+          stageSourceChange({ ...sourceChange, phase: 'request' });
+        }} /> : null}
       {exit.confirmation}
     </Screen>
   );

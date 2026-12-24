@@ -56,6 +56,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   let workflowKey;
   let pending = false;
   let failed = false;
+  let recoverSourcePicker;
   const backend = {
     profile: async () => profile.data,
     accounts: async () => accounts,
@@ -198,6 +199,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       request: (key, origin) => { if (origin !== undefined) assert.equal(origin, opener); focus.push(key); },
       target: (key) => key, cancel() {},
     }) },
+    '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery: (attempt, recover) => {
+      recoverSourcePicker = attempt === null ? null : () => recover(attempt);
+    } },
     '../../lib/useReportingDate': { useReportingDate: (zone) => zone === 'UTC' ? '2027-01-01' : '2026-12-31' },
     '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => nextFile },
   }, browser, '\nexport { Import };');
@@ -242,6 +246,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     escape() {
       return browser.dispatchEvent(Object.assign(new Event('keyup', { cancelable: true }), { key: 'Escape' }));
     },
+    expireSourcePicker() { recoverSourcePicker(); },
     back() { return [...hardware].reverse().some((listener) => listener()); },
     browserBack() {
       return browser.navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
@@ -1202,6 +1207,134 @@ const twoSources = ['Date,Merchant,Category,Account,Original Statement,Notes,Amo
   '2026-12-13,Bakery,Restaurants,Checking,BAKE,,-18.56,',
   '2026-12-14,Store,Groceries,Card,STORE,,-42.80,'].join('\n');
 const card = { ...account, id: 'second-ledger', name: 'Travel card', type: 'credit' };
+
+test('switching sources asks before discarding possible-match or category choices', async () => {
+  for (const choice of ['possible match', 'category']) {
+    const view = workflow([account, card], twoSources);
+    view.tree.data = [{ id: 'food', household_id: 'home', name: 'Dining', type: 'expense', categories: [
+      { id: 'restaurants', name: 'Restaurants', group_id: 'food', household_id: 'home', system_key: null, updated_at: '2026-12-11' },
+    ] }];
+    await view.show().button('Choose CSV file').onPress();
+    const { groups } = view.show().checklist;
+    const checking = groups.find(({ value }) => value === 'Checking');
+    const other = groups.find(({ value }) => value === 'Card');
+    view.show().checklist.onSelect(checking);
+    view.show().accountPicker.onSelect(account);
+    view.show().button('Preview import').onPress();
+    const rows = view.requests[0].input.rows;
+    const possible = choice === 'possible match';
+    const plan = { rows, toImport: possible ? [] : rows, possibleMatches: possible ? rows : [], duplicates: [], pendingMatches: [] };
+    await view.complete({ plan, imported: 0, changed: false });
+    const current = view.show();
+    if (possible) current.preview.onOverride(rows[0].line);
+    else current.categories.onToggle(current.categories.suggestions[0]);
+
+    const reviewed = view.show();
+    reviewed.checklist.onSelect(checking);
+    assert.equal(view.show().confirmation, undefined);
+    reviewed.checklist.onSelect(other);
+    view.show();
+    const asking = view.show();
+    assert.equal(asking.confirmation.title, 'Discard changes?');
+    assert.match(asking.text, /Switching sources clears your row, category, and description choices/);
+    assert.equal(asking.checklist.selected, checking.value);
+    reviewed.button('Import 1 transaction').onPress();
+    assert.equal(view.requests.length, 1);
+    asking.button('Keep editing').onPress();
+    view.show();
+    const kept = view.show();
+    assert.equal(kept.confirmation, undefined);
+    if (possible) assert.deepEqual(kept.preview.overrides, [rows[0].line]);
+    else assert.equal(kept.categories.selectedCount, 1);
+
+    kept.checklist.onSelect(other);
+    view.show();
+    view.show().button('Discard changes').onPress();
+    view.show();
+    const switched = view.show();
+    assert.equal(switched.checklist.selected, other.value);
+    assert.equal(switched.checklist.mappings.get(checking.value).destination.id, account.id);
+    assert.equal(switched.button('Import 1 transaction'), undefined);
+    assert.equal(view.focus.at(-1), 'destination');
+    assert.deepEqual(view.departures, []);
+  }
+});
+
+const sourceWithNumbers = [
+  'Date,Description,Account,Amount',
+  '2026-12-16,Market card 123456789012,Checking,-19.27',
+  '2026-12-17,Fuel,Card,-18.00',
+].join('\n');
+
+async function reviewSourceDescription(os) {
+  const view = workflow([account, card], sourceWithNumbers, undefined, os);
+  await view.show().button('Choose CSV file').onPress();
+  const { groups } = view.show().checklist;
+  const checking = groups.find(({ value }) => value === 'Checking');
+  const other = groups.find(({ value }) => value === 'Card');
+  view.show().checklist.onSelect(checking);
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().control('full-text').onChange('full-text');
+  return { view, checking, other };
+}
+
+test('Escape from a source-switch confirmation keeps the description decision before preview', async () => {
+  const { view, checking, other } = await reviewSourceDescription('web');
+  view.show().checklist.onSelect(other);
+  view.show();
+  const asking = view.show();
+  assert.equal(asking.confirmation.title, 'Discard changes?');
+  assert.equal(view.escape(), true, 'only the open modal handles Escape');
+  asking.confirmation.onClose();
+  view.show();
+  const kept = view.show();
+  assert.equal(kept.confirmation, undefined);
+  assert.equal(kept.checklist.selected, checking.value);
+  assert.equal(kept.control('full-text').value, 'full-text');
+  assert.equal(kept.button('Preview import').disabled, false);
+  assert.equal(view.requests.length, 0);
+  assert.deepEqual(view.departures, []);
+});
+
+test('iOS waits for each source-switch modal to dismiss and preserves the review if the handoff expires', async () => {
+  const { view, checking, other } = await reviewSourceDescription('ios');
+  view.show().button('Preview import').onPress();
+  const rows = view.requests[0].input.rows;
+  await view.complete({ plan: { rows, toImport: [], duplicates: rows, possibleMatches: [], pendingMatches: [] }, imported: 0, changed: false });
+
+  function chooseOtherSource() {
+    view.show().button('Choose another source').onPress();
+    const picking = view.show();
+    assert.equal(picking.sourcePicker.visible, true);
+    picking.sourcePicker.onSelect(other);
+    const closing = view.show();
+    assert.equal(closing.sourcePicker.visible, false);
+    assert.equal(closing.checklist.selected, checking.value);
+    assert.equal(closing.confirmation, undefined);
+    return closing.sourcePicker.onDismiss;
+  }
+
+  const expired = chooseOtherSource();
+  view.expireSourcePicker();
+  expired();
+  assert.equal(view.show().sourcePicker, undefined);
+  assert.equal(view.show().confirmation, undefined);
+  assert.equal(view.show().control('full-text').value, 'full-text');
+
+  chooseOtherSource()();
+  view.show();
+  view.show().button('Discard changes').onPress();
+  const closing = view.show();
+  assert.equal(closing.confirmation.visible, false);
+  assert.equal(closing.checklist.selected, checking.value);
+  closing.confirmation.onDismiss();
+  view.show();
+  const switched = view.show();
+  assert.equal(switched.checklist.selected, other.value);
+  assert.equal(switched.control('full-text'), undefined);
+  assert.deepEqual(view.departures, []);
+});
 
 async function postOtherSource(os, prepareDraft = (view) => view.show().accountPicker.onSelect(account)) {
   const view = workflow([account, card], twoSources, undefined, os);
