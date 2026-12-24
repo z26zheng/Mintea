@@ -280,6 +280,34 @@ test('an interrupted capture can only be confirmed in its original authorized se
   assert.deepEqual(await check(), []);
 }));
 
+test('a fresh login can find a committed purchase in Activity when its old receipt cannot be checked', () => scenario(async (db) => {
+  const original = id(30);
+  const replacement = id(31);
+  const requestId = 'lost-purchase-reply-001';
+  const check = () => db.query('select * from check_manual_recording($1,$2)', [home, requestId]);
+  const signIn = async (sessionId) => {
+    await useIdentity(db, owner);
+    await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ session_id: sessionId, aal: 'aal1' })]);
+  };
+  await db.exec('reset role');
+  await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$3,'aal1'),($2,$3,'aal1')", [original, replacement, owner]);
+  await signIn(original);
+  // The server commits the original purchase even if the form never receives this response.
+  const saved = await capture(db, { requestId, accountId: checking });
+  assert.deepEqual((await check()).rows, [{ transaction_id: saved.transaction_id }]);
+
+  await db.exec('reset role');
+  await db.query('delete from auth.sessions where id = $1', [original]);
+  await signIn(replacement);
+  assert.deepEqual((await check()).rows, []);
+  const activity = () => db.query('select id, description, amount_cents from transactions where account_id = $1', [checking]);
+  assert.deepEqual((await activity()).rows, [{ id: saved.transaction_id, description: 'Espresso', amount_cents: -105 }]);
+
+  const second = await capture(db, { requestId: 'fresh-purchase-form-001', accountId: checking });
+  assert.notEqual(second.transaction_id, saved.transaction_id);
+  assert.deepEqual((await activity()).rows.map(({ amount_cents }) => amount_cents), [-105, -105]);
+}));
+
 test('one transfer creates two matched legs and leaves account balances and snapshots unchanged', () => scenario(async (db) => {
   const result = await capture(db, transfer);
   assert.ok(result.counterpart_id && result.counterpart_id !== result.transaction_id);

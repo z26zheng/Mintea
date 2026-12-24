@@ -130,6 +130,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     useRoute: () => ({ key: 'new-transaction' }),
     useRouter: () => ({ canGoBack: () => backAvailable,
       replace: (target) => { assert.equal(removeGuard, null); commands.push(['replace', target]); },
+      dismissTo: (target) => { assert.equal(removeGuard, null); commands.push(['dismissTo', target]); },
       push: (target) => commands.push(['push', target]) }),
     useFocusEffect: (effect) => useEffect(() => focused ? effect() : undefined, [effect, focused]),
   };
@@ -2204,6 +2205,47 @@ test('a replacement sign-in starts a fresh editor even for the same user', () =>
   screen.changeSession();
   assert.equal(screen.renderRoute(), null);
   assert.equal(screen.renderRoute().props.children.key, 1);
+});
+
+test('a fresh editor lets the reader check unfiltered Activity without saving or carrying a prior draft', () => {
+  const earlier = draftScreen('web', { link: 'checking' });
+  fillRecording(earlier)('Header').onSave();
+  earlier.failed(new Error('Reply lost'));
+  assert.ok(earlier.render()('Button', 'Retry recording'));
+  const fresh = draftScreen('web', { link: 'checking' });
+  const form = fresh.render();
+  assert.equal(form('Field', 'Description').value, '');
+  assert.equal(form('Button', 'Retry recording'), undefined);
+  form('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Review recent Activity').onPress();
+  assert.deepEqual(fresh.commands, [['dismissTo', { pathname: '/(tabs)/transactions', params: { resetFilters: '1' } }]]);
+  assert.deepEqual(fresh.requests, []);
+  assert.deepEqual(fresh.persisted, []);
+});
+
+test('the Activity shortcut keeps a new draft until the reader chooses to discard it', () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const screen = draftScreen(platform, { link: 'checking' });
+    const openActivity = (form) => form('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Review recent Activity').onPress();
+    openActivity(fillRecording(screen));
+    assert.equal(screen.render()('LedgerActionDialog').title, 'Discard changes?');
+    screen.render()('Button', 'Keep editing').onPress();
+    const draft = screen.render();
+    assert.equal(draft('Field', 'Description').value, 'Coffee');
+    assert.ok(!screen.commands.some(([kind]) => kind === 'dismissTo'));
+    openActivity(draft);
+    screen.render()('Button', 'Discard changes').onPress();
+    const closing = screen.render();
+    if (platform === 'ios') {
+      assert.equal(closing('LedgerActionDialog').visible, false);
+      assert.ok(!screen.commands.some(([kind]) => kind === 'dismissTo'));
+      closing('LedgerActionDialog').onDismiss();
+      screen.render();
+    }
+    assert.deepEqual(screen.commands.filter(([kind]) => kind !== 'keyboard'), [
+      ['dismissTo', { pathname: '/(tabs)/transactions', params: { resetFilters: '1' } }],
+    ]);
+    assert.deepEqual(screen.requests, []);
+  }
 });
 
 test('an unconfirmed recording locks the draft and retries the original request including its receipt handoff', async () => {
