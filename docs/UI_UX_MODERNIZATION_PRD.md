@@ -28,6 +28,13 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   exit. If sign-out fails, make **Try signing out again** the primary
   action and keep **Continue sign-in** separate. Reloading the tab should
   keep this decision visible when the browser allows tab storage.
+- Preserve **Switch account** through a retry. When the user opens a
+  Family invitation during that interruption, carry it into the next
+  sign-in in memory and ask the invited person to review it.
+- On a synced goal, distinguish a pending entry from another receipt
+  for the same amount. If the balance changed, lead with **Check
+  contribution status**. Show the updated balance and preserve the
+  amount for review before enabling a new save.
 - Keep the account picker open through a reading pause. Returning from
   first-day setup should land on Overview when its original action disappears.
 - Keep Week recap and the three Overview controls together at standard

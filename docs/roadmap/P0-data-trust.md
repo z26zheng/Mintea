@@ -79,7 +79,7 @@ amount, currency and limit. It also leaves activity intact.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261224020000`. Existing bank purchases must stay unchanged until sync
+`20261224030000`. Existing bank purchases must stay unchanged until sync
 supplies new evidence. Compare a saved date and amount separately. Reject
 a stale review without touching either edit. [Bank import](P1-smart-transactions.md#reviewing-bank-values)
 
@@ -273,7 +273,9 @@ the router captures its initial address.
 The new form clears the previous email, password, notices and link errors.
 Only the tab that chose **Switch account** asks for a different account.
 A failed Google return from an account switch restores the switch prompt
-with a blank email field.
+with a blank email field. On Android, a late Google return from a canceled
+attempt can reach the next chooser. Keep the active attempt open through
+the normal return window and accept only its matching callback.
 Finishing an old account chooser after signing in and out elsewhere must
 leave both tabs signed out. Verify this with the [shared-device checks](../PRODUCT_REVIEW.md#shared-device-checks-december-23).
 

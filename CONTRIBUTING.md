@@ -245,8 +245,9 @@ synthetic session claims and exercises the database and client queries.
 
 The same run drops replies after recording and acknowledging private savings
 contributions. It reopens the receipt with another client for the owner, checks
-that a Family member cannot see or acknowledge it, and races two new requests
-from the same goal revision. Only one should change the balance. A delayed
+that a Family member cannot see or acknowledge it, and races two equal
+amounts from the same goal revision. Only one request should change the
+balance. Only its request and amount should match the receipt. A delayed
 acknowledgement for the first receipt must leave the next one unread.
 
 ### E2E testing

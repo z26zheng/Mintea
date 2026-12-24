@@ -15,6 +15,12 @@ sign-in and two-factor verification. On the web, Google or an email link may
 require pasting it again. **Check invitation** previews a change. Joining
 requires a separate confirmation.
 
+If you open an invitation while an account switch is interrupted, choose
+**Try signing out again** on that screen. Mintea keeps the invitation in
+memory through the switch and opens a blank form. Sign in with the invited
+email to review the invitation. If you leave that screen or reload the
+form, reopen the original invitation if needed.
+
 If the connection fails before joining, reconnect and check the invitation
 again. If the reply is lost after confirmation, choose **Check join
 status**. This reads the invitation without sending another join request.

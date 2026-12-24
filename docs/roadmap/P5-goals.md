@@ -62,7 +62,13 @@ pending. [Automated savings](../AUTOMATED_SAVINGS.md)
   appears with a receipt even after a reload. Check the amount, then choose
   **Done** to acknowledge it before adding another. Acknowledgement leaves
   the money recorded. Older clients and scheduled contributions do not
-  create these receipts. [Database change](../../supabase/migrations/20261224020000_reviewed_savings_contributions.sql)
+  create these receipts. [Receipts](../../supabase/migrations/20261224020000_reviewed_savings_contributions.sql)
+- **Implemented** — two contributions to the same goal can have the
+  same amount. The [private lookup](../../supabase/migrations/20261224030000_check_savings_contribution.sql)
+  verifies the original request even after another client reviewed the
+  receipt. If a different entry changed the goal, check the pending
+  contribution. Mintea shows the latest balance and keeps the amount
+  for review. Choose **Cancel** to leave the balance alone.
 - Open **Goal activity** or **Recorded contributions** on a synced
   goal to see its dated additions. The list omits the starting balance and direct
   corrections to the saved amount, so its sum may differ from current progress.
