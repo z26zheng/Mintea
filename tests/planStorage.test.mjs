@@ -25,7 +25,8 @@ const workspaceModules = {
     export const deleteItemAsync = (key) => device.storage.remove(key);`,
   'react-native': 'export const Platform = { get OS() { return device.platform; } };',
   '@mintea/core': `export { isPlanningAmount, readCashFlowScenarios } from ${JSON.stringify(planning)};
-    export const acknowledgeSavingsContribution = null, deleteSyncedSavingsGoal = null, fetchProfile = null, fetchSyncedSavingsGoals = null,
+    export const acknowledgeSavingsContribution = null, checkSavingsContribution = null, deleteSyncedSavingsGoal = null,
+    fetchProfile = null, fetchSyncedSavingsGoals = null,
     isSavingsSyncUnavailable = null, listUnreadSavingsContributions = null, recordReviewedSavingsContribution = null, saveSyncedSavingsGoal = null,
     isValidIsoDate = () => true, queryKeys = { profile: ['profile'] }, syncedSavingsGoalsKey = () => ['synced'];`,
   './auth': 'export const useAuth = () => ({ session: { user: { id: device.profile.id } } });',

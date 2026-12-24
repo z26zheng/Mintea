@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import {
   acknowledgeSavingsContribution,
+  checkSavingsContribution,
   deleteSyncedSavingsGoal,
   fetchProfile,
   fetchSyncedSavingsGoals,
@@ -290,6 +291,15 @@ export function usePlanningWorkspace({ reviewContributions = false } = {}) {
       receipts: receipts.data,
       receiptsReady: receipts.isSuccess && !receipts.isPaused && !receipts.isFetching,
       receiptsError: receipts.error,
+      findContribution: async (id: string, cents: number, request: string) => {
+        requireCalendar();
+        if (!syncScope || !householdId || !onlineManager.isOnline()) throw new Error('Connect to check your contribution.');
+        const receiptId = await withRequestDeadline((signal) =>
+          checkSavingsContribution(client, { householdId, id }, cents, request, signal),
+        'Couldn’t verify your contribution. Try again.');
+        requireCalendar();
+        return receiptId;
+      },
       reloadReceipts: receipts.refetch,
       mutate: syncChange.mutateAsync,
       saving: syncChange.isPending,

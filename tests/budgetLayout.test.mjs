@@ -129,6 +129,8 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     './weeklyBudgetReview': { budgetWeekLabel: (start, end) => `${start} – ${end}` },
     ...overrides,
   };
+  // Receipt updates arrive outside the edit event, as a query refresh.
+  if (name === 'SavingsGoals') modules.react.useEffect = modules.react.useLayoutEffect;
   const local = new Map();
   function resolve(module) {
     if (Object.hasOwn(modules, module)) return modules[module];
@@ -258,7 +260,7 @@ const privateGoal = {
 
 const privateSavingsProps = {
   goals: [privateGoal], today: '2026-12-21', active: true, saving: false, synced: true, contributionScope: 'owner:household',
-  contributionReview: { state: 'ready', receipts: [], onCheck: async () => undefined, onAcknowledge: async () => {} },
+  contributionReview: { state: 'ready', receipts: [], onFind: async () => null, onCheck: async () => undefined, onAcknowledge: async () => {} },
 };
 
 test('new goal Cancel and modal close keep edited fields until explicit discard', () => {
@@ -454,6 +456,111 @@ test('a reopened private goal retries the original contribution once even when s
   assert.equal(journal.size, 1);
   assert.equal(savedCents, MAX_PLAN_CENTS);
   assert.equal(reopened.buttons.has('Review pending contribution for Emergency savings'), false);
+});
+
+test('an equal amount in another tab cannot confirm or dismiss a pending contribution', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const client = new QueryClient();
+  const view = privateSavingsView(client);
+  const writes = [];
+  const checks = [];
+  const acknowledgments = [];
+  const props = { ...privateSavingsProps,
+    async onContribution(id, cents, request, revision) {
+      writes.push({ id, cents, request, revision });
+      throw new Error('Lost connection');
+    },
+    contributionReview: { ...privateSavingsProps.contributionReview,
+      async onFind(id, cents, request) { checks.push({ id, cents, request }); return null; },
+      async onAcknowledge(id, receipt) { acknowledgments.push([id, receipt]); },
+    },
+  };
+  view.render(props);
+  view.buttons.get('Add contribution for Emergency savings').onPress();
+  view.render(props);
+  view.fields.get('Amount added to savings').onChange('5.00');
+  view.render(props);
+  view.buttons.get('Save contribution').onPress();
+  await setImmediate();
+  const other = { ...props, contributionReview: { ...props.contributionReview,
+    receipts: [{ id: 'other-entry', goal_id: privateGoal.id, amount_cents: 500 }] } };
+  view.render(other);
+  const result = view.render(other);
+  assert.doesNotMatch(result, /Recorded \$5\.00/);
+  assert.match(result, /pending \$5\.00 contribution/);
+  assert.equal(view.buttons.has('Retry same contribution'), false);
+  view.buttons.get('Done for Emergency savings').onPress();
+  await setImmediate();
+  assert.deepEqual(acknowledgments, [[privateGoal.id, 'other-entry']]);
+  view.render(props);
+  if (view.buttons.has('Review pending contribution for Emergency savings')) {
+    view.buttons.get('Review pending contribution for Emergency savings').onPress();
+    view.render(props);
+  }
+  assert.equal(view.fields.get('Amount added to savings').value, '5.00');
+  assert.equal(view.fields.get('Amount added to savings').editable, false);
+  view.buttons.get('Check contribution status').onPress();
+  await setImmediate();
+  view.render(props);
+  assert.deepEqual(checks.at(-1), { id: privateGoal.id, cents: 500, request: writes[0].request });
+  assert.equal(writes.length, 1);
+  view.buttons.get('Retry same contribution').onPress();
+  await setImmediate();
+  assert.deepEqual(writes, [writes[0], writes[0]]);
+});
+
+test('an unrelated receipt does not discard an unsubmitted contribution draft', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const view = privateSavingsView(new QueryClient());
+  view.render(privateSavingsProps);
+  view.buttons.get('Add contribution for Emergency savings').onPress();
+  view.render(privateSavingsProps);
+  view.fields.get('Amount added to savings').onChange('3.35');
+  const other = { ...privateSavingsProps, contributionReview: { ...privateSavingsProps.contributionReview,
+    receipts: [{ id: 'another-tab', goal_id: privateGoal.id, amount_cents: 335 }] } };
+  view.render(other);
+  assert.equal(view.fields.has('Amount added to savings'), false);
+  view.buttons.get('Done for Emergency savings').onPress();
+  await setImmediate();
+  view.render(privateSavingsProps);
+  assert.equal(view.fields.get('Amount added to savings').value, '3.35');
+  assert.equal(view.fields.get('Amount added to savings').editable, true);
+});
+
+test('checking a contribution already reviewed elsewhere resolves the exact request without another write', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const client = new QueryClient();
+  const view = privateSavingsView(client);
+  const writes = [];
+  let found = false;
+  const props = { ...privateSavingsProps,
+    async onContribution(id, cents, request) {
+      writes.push({ id, cents, request });
+      throw new Error('Response lost');
+    },
+    contributionReview: { ...privateSavingsProps.contributionReview,
+      async onFind(id, cents, request) {
+        assert.deepEqual({ id, cents, request }, writes[0]);
+        if (!found) throw new Error('Offline');
+        return 'exact-entry';
+      },
+    },
+  };
+  view.render(props);
+  view.buttons.get('Add contribution for Emergency savings').onPress();
+  view.render(props);
+  view.fields.get('Amount added to savings').onChange('2.35');
+  view.render(props);
+  view.buttons.get('Save contribution').onPress();
+  await setImmediate();
+  assert.match(view.render(props), /Couldn’t confirm/);
+  found = true;
+  view.buttons.get('Check contribution status').onPress();
+  await setImmediate();
+  assert.match(view.render(props), /\$2\.35 contribution recorded/);
+  assert.ok(view.buttons.has('Add contribution for Emergency savings'));
+  assert.equal(view.buttons.has('Retry same contribution'), false);
+  assert.equal(writes.length, 1);
 });
 
 test('a definitive private contribution rejection leaves the submitted amount editable', async () => {

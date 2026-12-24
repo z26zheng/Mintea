@@ -61,6 +61,7 @@ type PendingContribution = { request: string; revision: number; cents: number };
 type SavingsContributionReview = {
   state: 'checking' | 'ready' | 'unavailable' | 'error';
   receipts?: readonly SavingsContributionRow[];
+  onFind: (id: string, cents: number, request: string) => Promise<string | null>;
   onCheck: (id: string) => Promise<SavingsContributionRow | undefined>;
   onAcknowledge: (id: string, contributionId: string) => Promise<unknown>;
 };
@@ -106,11 +107,10 @@ function GoalCard({
   const pendingContribution = contributionScope ? pendingQuery.data : undefined;
   const receipt = contributionReview?.receipts?.find(({ goal_id }) => goal_id === goal.id);
   const receiptReady = contributionReview?.state === 'ready';
-  const verifiedReceipt = receiptReady ? receipt : undefined;
   const [contributionDraft, setContributionDraft] = useState<ContributionDraft | null>(null);
   const [amount, setAmount] = useState('');
   const [error, setError] = useState<string | undefined>();
-  const [contributionNotice, setContributionNotice] = useState<string>();
+  const [contributionNotice, setContributionNotice] = useState<{ cents: number; id?: string }>();
   const [receiptError, setReceiptError] = useState<string>();
   const [unconfirmedAcknowledgment, setUnconfirmedAcknowledgment] = useState<string>();
   const [checkingReceipt, setCheckingReceipt] = useState(false);
@@ -187,15 +187,12 @@ function GoalCard({
   }, [active]);
 
   useEffect(() => {
-    if (!verifiedReceipt || !contributionScope) return;
-    queryClient.setQueryData<PendingContribution | null>(['pending-private-contribution', contributionScope, goal.id], (current) =>
-      current?.cents === verifiedReceipt.amount_cents ? null : current);
-    setContributionDraft(null);
-    setAmount('');
-    setError(undefined);
-    setContributionNotice(undefined);
+    if (!receiptReady || !receipt) return;
+    // A different tab can submit the same amount. Only retire the notice
+    // when the displayed receipt belongs to this exact request.
+    setContributionNotice((notice) => notice?.id === receipt.id ? undefined : notice);
     setReceiptError(undefined);
-  }, [contributionScope, goal.id, queryClient, verifiedReceipt]);
+  }, [receiptReady, receipt, contributionNotice?.id]);
 
   function closeContribution() {
     actionFocus.request('record');
@@ -205,6 +202,21 @@ function GoalCard({
   function closeDeadline() {
     if (Platform.OS !== 'web') actionFocus.request('pace');
     setDeadlineOpen(false);
+  }
+
+  async function resolvePending(request: string, cents: number) {
+    if (!contributionReview || !contributionScope) return false;
+    const ownsRequest = () => queryClient.getQueryData<PendingContribution | null>(pendingKey)?.request === request;
+    if (!ownsRequest()) return true;
+    const id = await contributionReview.onFind(goal.id, cents, request);
+    if (!ownsRequest()) return true;
+    if (!id) return false;
+    queryClient.setQueryData(pendingKey, null);
+    setContributionNotice({ id, cents });
+    setAmount('');
+    setError(undefined);
+    closeContribution();
+    return true;
   }
 
   async function addContribution() {
@@ -234,12 +246,23 @@ function GoalCard({
       dismissPending();
       setAmount('');
       setError(undefined);
-      if (!contributionScope) setContributionNotice(`${formatMoney(cents)} contribution recorded.`);
+      if (!contributionScope) setContributionNotice({ cents });
       closeContribution();
     } catch (cause) {
       const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
       const definite = !contributionScope || ['22023', '23505', '40001', '55000'].some((value) => code === value);
       if (definite) dismissPending();
+      else {
+        setCheckingReceipt(true);
+        try {
+          if (await resolvePending(request, cents)) return;
+        } catch {
+          // The original write may still have reached the server. Keep the
+          // same amount, goal revision and request available for a retry.
+        } finally {
+          setCheckingReceipt(false);
+        }
+      }
       if (contributionScope && (code === '40001' || code === '55000')) {
         closeContribution();
         setReceiptError(code === '40001' ? 'This goal changed. Review its latest balance before trying again.'
@@ -261,6 +284,7 @@ function GoalCard({
     setError(undefined);
     try {
       const current = await contributionReview.onCheck(goal.id);
+      if (pendingContribution && await resolvePending(pendingContribution.request, pendingContribution.cents)) return;
       if (!current && pendingContribution) setError('No unread receipt found. You can retry the same request.');
     } catch {
       setReceiptError('Couldn’t check contribution status. Try again.');
@@ -270,7 +294,7 @@ function GoalCard({
   }
 
   async function acknowledgeContribution() {
-    if (!receipt || !contributionReview || !active || !visible || disabled || contributing.current) return;
+    if (!receipt || !contributionReview || !active || !visible || disabled || checkingReceipt || contributing.current) return;
     contributing.current = true;
     setReceiptError(undefined);
     setUnconfirmedAcknowledgment(undefined);
@@ -303,7 +327,7 @@ function GoalCard({
             disabled={checkingReceipt || Boolean(contributionScope && !receiptReady)} />
           {pendingContribution ? <Button label="Check contribution status" variant="secondary" loading={checkingReceipt}
             disabled={disabled} onPress={() => { void checkContribution(); }} /> : null}
-          <Button label={pendingContribution ? 'Close' : 'Cancel'} variant="ghost" disabled={disabled} onPress={closeContribution} />
+          <Button label={pendingContribution ? 'Close' : 'Cancel'} variant="ghost" disabled={disabled || checkingReceipt} onPress={closeContribution} />
         </View>
       </View>
     ) : (
@@ -425,9 +449,15 @@ function GoalCard({
       <View className="min-w-0 gap-2">
         {receipt ? (
           <View className="min-w-0 flex-row flex-wrap items-center justify-between gap-x-3 rounded-xl bg-mint-50 px-3 py-2 dark:bg-mint-950/60">
-            <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm font-semibold text-mint-900 dark:text-mint-100">
-              {`Recorded ${formatMoney(receipt.amount_cents)}`}
-            </Text>
+            <View className="min-w-0 shrink gap-1">
+              <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm font-semibold text-mint-900 dark:text-mint-100">
+                {`${pendingContribution ? 'Receipt for' : 'Recorded'} ${formatMoney(receipt.amount_cents)}`}
+              </Text>
+              {pendingContribution ? <Text className={GOAL_DETAIL} accessibilityLiveRegion="polite">
+                {checkingReceipt || disabled ? 'Checking your contribution…'
+                  : `This receipt may be for a different entry. Choose Done to review your pending ${formatMoney(pendingContribution.cents)} contribution.`}
+              </Text> : null}
+            </View>
             <View className="flex-row flex-wrap items-center gap-1">
               <SavingsGoalAction goalName={goal.name} label={historyOpen ? 'Hide contribution history' : 'View contribution history'}
                 expanded={historyOpen} onPress={() => setHistoryOpen(!historyOpen)} />
@@ -442,8 +472,8 @@ function GoalCard({
         {receiptProblem ? <ErrorNotice message={receiptProblem} onRetry={() => { void checkContribution(); }} /> : null}
         {goal.revision != null ? <SavingsContributionPlan goal={goal} revision={goal.revision} today={today}
           active={active} visible={visible} disabled={disabled} renderActions={renderActions} /> : renderActions(false)}
-        {contributionNotice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-800 dark:text-mint-200">
-          {contributionNotice}
+        {contributionNotice && (!receipt || receipt.id !== contributionNotice.id) ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-800 dark:text-mint-200">
+          {`${formatMoney(contributionNotice.cents)} contribution recorded.`}
         </Text> : null}
       </View>
       {goal.revision != null ? <AutomatedSavings goal={goal} revision={goal.revision}

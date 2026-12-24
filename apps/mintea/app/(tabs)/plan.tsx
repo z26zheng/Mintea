@@ -345,6 +345,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
                       contributionScope={workspace.sync.scope ?? undefined}
                       contributionReview={{
                         receipts: workspace.sync.receipts,
+                        onFind: workspace.sync.findContribution,
                         state: workspace.sync.receiptsError
                           ? isSavingsSyncUnavailable(workspace.sync.receiptsError) ? 'unavailable' : 'error'
                           : workspace.sync.receiptsReady ? 'ready' : 'checking',
