@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { countUnreadNotifications, notificationsQuery } from '@mintea/core';
 
-import { daily, destinationHref, inbox, more, phone, planning, profileIdentityHref, secondary, tools, type Destination } from '../lib/appDestinations';
+import { daily, destinationHref, help, inbox, more, phone, planning, profileIdentityHref, secondary, tools, type Destination } from '../lib/appDestinations';
 import { useRememberRouteModal } from '../lib/routeModal';
 import { useAuth } from '../lib/auth';
 import { useBreakpoint } from '../lib/breakpoints';
@@ -162,6 +162,7 @@ export function AppNavigation({ current }: { current?: string }) {
     : `flex-row gap-3 px-3.5 ${compactHeight ? 'min-h-11 py-2' : 'min-h-12 py-3'}`;
   function item(dest: Destination) {
     const href = destinationHref(dest);
+    const footerHelp = fixedSidebar && dest === help;
     const isCurrentPage = current === dest.route;
     const active = isCurrentPage || (dest === more && secondary.some((s) => s.route === current));
     const badge = count > 0 && (dest === inbox || dest === more);
@@ -193,12 +194,12 @@ export function AppNavigation({ current }: { current?: string }) {
           aria-current={isCurrentPage ? 'page' : undefined}
           className={`items-center rounded-2xl ${focus} ${isCompact
             ? 'min-h-[54px] min-w-0 flex-1 justify-center gap-0.5 px-0.5 py-1 active:bg-ink-100 dark:active:bg-ink-800'
-            : `${surface} ${sideItem}`}`}
+            : `${surface} ${footerHelp ? 'min-h-11 min-w-11 flex-row justify-center gap-1 px-1' : sideItem}`}`}
         >
           {icon}
           <Text numberOfLines={2} maxFontSizeMultiplier={2}
-            style={{ color, fontSize: isCompact ? (width < 360 ? 10 : 11) : rail ? 11 : 15 }}
-            className={`min-w-0 web:[overflow-wrap:anywhere] ${active ? 'font-semibold' : 'font-medium'} ${rail ? 'max-w-full text-center' : 'flex-1'}`}>
+            style={{ color, fontSize: isCompact ? (width < 360 ? 10 : 11) : rail ? 11 : footerHelp ? 13 : 15 }}
+            className={`min-w-0 web:[overflow-wrap:anywhere] ${active ? 'font-semibold' : 'font-medium'} ${rail ? 'max-w-full text-center' : footerHelp ? 'shrink' : 'flex-1'}`}>
             {label}
           </Text>
           {badge && !rail ? (
@@ -230,7 +231,7 @@ export function AppNavigation({ current }: { current?: string }) {
   const search = <WorkspaceSearchButton placement={rail ? 'rail' : 'sidebar'} short={short} />;
   const header = short && !rail ? <View className="mb-1 flex-row items-center gap-2">{brand}{search}</View> : <>{brand}{search}</>;
   const appearance = !rail ? (
-    <View className={fixedSidebar ? 'px-6 pb-1' : short ? 'mt-1 px-2' : 'mt-4 px-2'}><AppearancePicker /></View>
+    <View className={fixedSidebar ? 'min-w-[140px] flex-1' : short ? 'mt-1 px-2' : 'mt-4 px-2'}><AppearancePicker /></View>
   ) : null;
   const profile = <ProfileShortcut placement={rail ? 'rail' : 'sidebar'} current={current} compact={fixedSidebar && short} />;
 
@@ -248,10 +249,15 @@ export function AppNavigation({ current }: { current?: string }) {
         <View className={rowGap}>{planning.map(item)}</View>
         <View className={short ? 'min-h-1 flex-1' : 'min-h-4 flex-1'} />
         <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'mb-1' : 'mb-2'}`} />
-        <View className={rowGap}>{tools.map(item)}</View>
+        <View className={rowGap}>{(fixedSidebar ? tools.filter((dest) => dest !== help) : tools).map(item)}</View>
         {!fixedSidebar ? appearance : null}
       </ScrollView>
-      {fixedSidebar ? <View className="shrink-0">{appearance}{profile}</View> : profile}
+      {fixedSidebar ? (
+        <View className="shrink-0">
+          <View className="flex-row flex-wrap items-center gap-1 px-3 pb-1">{appearance}{item(help)}</View>
+          {profile}
+        </View>
+      ) : profile}
     </View>
   );
 }

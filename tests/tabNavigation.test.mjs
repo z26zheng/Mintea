@@ -30,6 +30,8 @@ function load(file, modules, document, globals = {}) {
 
 function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, height = 850, fontScale = 1, session } = {}) {
   const events = new EventEmitter();
+  const remembered = [];
+  const searchLauncher = { id: 'workspace-search-launcher' };
   let keyboardVisible = false;
   let editing = false;
   let commit;
@@ -61,15 +63,16 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
     '@mintea/core': { countUnreadNotifications: () => 0, notificationsQuery: () => ({}) },
     '../lib/appDestinations': appDestinations,
     '../lib/choiceKeyboard': {},
-    '../lib/routeModal': { useRememberRouteModal: () => () => {} },
+    '../lib/routeModal': { useRememberRouteModal: () => (...args) => remembered.push(args) },
     '../lib/auth': { useAuth: () => ({ session }) },
     '../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: compact }) },
     '../lib/theme': { useTheme: () => ({ colors: {}, preference: 'dark' }) },
     './BrandMark': { MinteaLockup: 'Brand', MinteaMark: 'Brand' },
     './navigation/usePageIntent': { usePageIntent: () => () => ({}) },
     './navigation/WorkspaceSearch': { WorkspaceSearchButton: 'Search' },
-  });
+  }, { getElementById: (id) => id === searchLauncher.id ? searchLauncher : null });
   return {
+    remembered, searchLauncher,
     appearance() { return AppearancePicker({}); },
     profile(placement = 'more', compact = false) { return ProfileShortcut({ placement, compact }); },
     render(route = 'dashboard') {
@@ -108,57 +111,75 @@ test('signed-in sidebars place Profile outside the destinations at ordinary lapt
   }
 });
 
-test('compact tablet and desktop navigation keeps Help and Profile reachable', () => {
-  for (const [width, height] of [[900, 720], [900, 890], [1280, 720]]) {
+test('tablet and desktop navigation keeps Help and Profile reachable', () => {
+  for (const [width, height] of [[900, 720], [900, 890], [1280, 720], [1440, 1000]]) {
+    const rail = width === 900;
+    const short = height < (rail ? 936 : 852);
     const side = keyboardNavigation('web', false, { width, height, session: { user: { id: 'reader' } } });
-    const children = side.render().props.children.filter(Boolean);
-    assert.equal(children.length, width === 900 ? 2 : 3);
+    const tree = side.render();
+    const children = tree.props.children.filter(Boolean);
+    assert.equal(children.length, rail ? 2 : 3);
     const scroll = children.find(({ type }) => type === 'ScrollView');
     const footer = children.at(-1);
-    const [top] = width === 900 ? scroll.props.children.filter(Boolean) : [children[0].props.children];
+    const top = rail ? scroll.props.children[0] : children[0].props.children;
     const [brand, search] = top.props.children;
     assert.match(brand.props.children.props.className, /min-h-11/);
     assert.equal(search.type, 'Search');
-    assert.equal(search.props.short, true);
-    if (width === 1280) {
+    assert.equal(search.props.short, short);
+    let pinnedHelp;
+    if (!rail) {
       assert.notEqual(children[0], scroll);
       assert.match(children[0].props.className, /shrink-0/);
-      assert.match(top.props.className, /flex-row/);
-      assert.doesNotMatch(top.props.className, /flex-wrap/);
-      assert.match(brand.props.children.props.className, /w-11/);
-      assert.equal(brand.props.children.props.children.props.size, 34);
-      assert.equal(brand.props.children.props.accessibilityLabel, 'Mintea overview');
-      const [appearance, profile] = footer.props.children;
+      if (short) {
+        assert.match(top.props.className, /flex-row/);
+        assert.doesNotMatch(top.props.className, /flex-wrap/);
+        assert.match(brand.props.children.props.className, /w-11/);
+        assert.equal(brand.props.children.props.children.props.size, 34);
+        assert.equal(brand.props.children.props.accessibilityLabel, 'Mintea overview');
+        const compactProfile = side.profile('sidebar', true).props.children.props.children.props;
+        assert.match(compactProfile.className, /min-h-12/);
+        assert.match(JSON.stringify(compactProfile.children), /Switch or sign out/);
+      }
+      assert.match(footer.props.className, /shrink-0/);
+      const [footerRow, profile] = footer.props.children;
+      const [appearance, help] = footerRow.props.children;
+      pinnedHelp = help;
       assert.equal(appearance.props.children.type.name, 'AppearancePicker');
       assert.equal(profile.props.placement, 'sidebar');
-      assert.equal(profile.props.compact, true);
-      const compactProfile = side.profile('sidebar', true).props.children.props.children.props;
-      assert.match(compactProfile.className, /min-h-12/);
-      assert.match(JSON.stringify(compactProfile.children), /Switch or sign out/);
+      assert.equal(profile.props.compact, short);
       const options = side.appearance().props.children[0];
       assert.equal(options.props.accessibilityLabel, 'Appearance');
       assert.deepEqual(options.props.children.map(({ props }) => props.tabIndex), [-1, -1, 0]);
       assert.ok(options.props.children.every(({ props }) => props.className.includes('min-h-11')));
     }
-    const items = [];
-    function visit(node) {
-      if (Array.isArray(node)) return node.forEach(visit);
-      if (!node?.props) return;
-      if (node.type === 'Link' && node !== brand) items.push(node);
-      visit(node.props.children);
+    function links(node) {
+      if (Array.isArray(node)) return node.flatMap(links);
+      if (!node?.props) return [];
+      if (node.type === 'Link') return node === brand ? [] : [node];
+      return links(node.props.children);
     }
-    visit(scroll);
-    assert.equal(items.length, 13);
+    const items = links(scroll);
+    assert.equal(items.length, rail ? 13 : 12);
     const credit = items.find(({ props }) => props.href === '/credit');
-    assert.equal(credit?.props.children.props.accessibilityLabel, width === 900 ? 'Credit' : 'Credit center');
-    assert.deepEqual(items.at(-2).props.href, { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } });
-    const help = items.at(-1).props;
-    assert.equal(help.href, '/help');
-    assert.equal(help.asChild, true);
-    assert.equal(help.children.props.accessibilityRole, 'link');
-    assert.equal(help.children.props.accessibilityLabel, 'Help');
-    assert.match(help.children.props.className, /focus-visible:ring-2/);
-    assert.ok(items.every(({ props }) => props.children.props.className.includes('min-h-11')));
+    assert.equal(credit?.props.children.props.accessibilityLabel, rail ? 'Credit' : 'Credit center');
+    assert.deepEqual(items.at(rail ? -2 : -1).props.href, { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } });
+    assert.ok(items.every(({ props }) => props.children.props.className.includes(short ? 'min-h-11' : 'min-h-12')));
+    const help = rail ? items.at(-1) : pinnedHelp;
+    assert.deepEqual(links(tree).filter(({ props }) => props.href === '/help'), [help]);
+    assert.equal(help.props.asChild, true);
+    const button = help.props.children.props;
+    assert.equal(button.accessibilityRole, 'link');
+    assert.equal(button.accessibilityLabel, 'Help');
+    assert.equal(button.children[1].props.children, 'Help');
+    assert.match(button.className, /focus-visible:ring-2/);
+    if (!rail) assert.match(button.className, /min-h-11 min-w-11/);
+    const opener = {};
+    button.onPress({ currentTarget: opener });
+    assert.equal(side.remembered.length, 1);
+    const [[href, target, getFallback]] = side.remembered;
+    assert.equal(href, '/help');
+    assert.equal(target, opener);
+    assert.equal(getFallback(), side.searchLauncher);
   }
 });
 
