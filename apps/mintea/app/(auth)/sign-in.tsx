@@ -151,7 +151,7 @@ export default function SignIn() {
         } });
         // The auth listener flips `session`, and the redirect above takes over.
       } else {
-        const result = await signUp(email, password);
+        const result = await signUp(email, password, () => current.current === submitted);
         if (current.current !== submitted) return;
 
         if (result.status === 'confirmation-required') {

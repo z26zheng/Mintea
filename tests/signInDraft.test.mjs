@@ -10,7 +10,7 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 });
 
-function form({ platform = 'web', mode, signIn } = {}) {
+function form({ platform = 'web', mode, signIn, signUp } = {}) {
   let index;
   let focusEffect;
   let layoutEffects;
@@ -20,7 +20,7 @@ function form({ platform = 'web', mode, signIn } = {}) {
   const focused = [];
   const frames = new Map();
   let nextFrame = 0;
-  const auth = { clearLinkError() {}, signIn };
+  const auth = { clearLinkError() {}, signIn, signUp };
   const router = { push: (path) => destinations.push(path) };
   const modules = {
     react: {
@@ -113,6 +113,37 @@ for (const platform of ['ios', 'web']) {
     leave();
     assert.equal(screen.control('Password').value, '');
     assert.equal(screen.control('Email').value, 'person@example.test');
+  });
+}
+
+for (const platform of ['web', 'ios', 'android']) {
+  test(`leaving the ${platform} account creation form retires only its own request`, async () => {
+    const reply = Promise.withResolvers();
+    const checks = [];
+    const screen = form({ platform, mode: 'sign-up', signUp: (_email, _password, current) => {
+      checks.push(current);
+      return checks.length === 1 ? reply.promise : Promise.resolve({ status: 'confirmation-required' });
+    } });
+    screen.elements();
+    const leave = screen.enter();
+    screen.control('Email').onChangeText('person@example.test');
+    screen.control('Password').onChangeText('fictional password');
+    const first = screen.control('Create account').onPress();
+    assert.equal(checks[0](), true);
+    if (platform === 'web') screen.events.get('pagehide')();
+    else leave();
+    assert.equal(checks[0](), false);
+    assert.equal(screen.control('Password').value, '');
+    screen.enter();
+    screen.control('Password').onChangeText('second fictional password');
+    const second = screen.control('Create account').onPress();
+    assert.equal(checks[0](), false);
+    assert.equal(checks[1](), true);
+    await second;
+    reply.reject(new Error('late failure'));
+    await first;
+    assert.equal(screen.control('Password').error, undefined);
+    assert.ok(screen.elements().some(({ props }) => props.role === 'status' && /confirmation link/.test(props.children)));
   });
 }
 

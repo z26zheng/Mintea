@@ -66,7 +66,7 @@ type AuthState = {
   linkError: string | null;
   clearLinkError: () => void;
   signIn: (email: string, password: string, attempt: PasswordSignIn) => Promise<void>;
-  signUp: (email: string, password: string) => Promise<SignUpResult>;
+  signUp: (email: string, password: string, onForm: () => boolean) => Promise<SignUpResult>;
   signInWithGoogle: () => Promise<void>;
   signOut: (status?: SignInStatus) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
@@ -343,15 +343,19 @@ export function AuthProvider({
         if (error) throw new Error(friendlyAuthError(error.message));
       },
 
-      signUp: async (email, password) => {
-        const { data, error } = await client.auth.signUp({
+      signUp: async (email, password, onForm) => {
+        const current = () => {
+          const { scope, session } = boundary.snapshot();
+          return scope === dataScope && !session && !!committedExit.current && onForm();
+        };
+        const { data, error } = await sdkSessionStorage.withRegistration(current, () => client.auth.signUp({
           email: email.trim().toLowerCase(),
           password,
           options: {
             emailRedirectTo: authRedirectUrl('/'),
             data: { timezone: getDeviceTimeZone() },
           },
-        });
+        }));
 
         if (error) throw new Error(friendlyAuthError(error.message));
 

@@ -871,6 +871,43 @@ test('Back while a password sign-in is staged leaves no native session to restor
   assert.ok(!secure.operations.some(([operation, name]) => operation === 'activate' && name === key));
 });
 
+for (const outcome of ['leave form', 'confirm email', 'immediate sign-in']) {
+  test(`native registration across restart after ${outcome}`, { timeout: 5000 }, async (t) => {
+    const { secure, storage, open } = fixture();
+    const entered = deferred();
+    const resume = deferred();
+    const verifier = key + '-code-verifier';
+    if (outcome === 'leave form') secure.after = async (action, name) => {
+      if (action !== 'set' || name !== stagedKey) return;
+      entered.resolve();
+      await resume.promise;
+    };
+    const returned = { ...session('signup', 'fixture'), expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'fixture' };
+    const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409),
+      async () => Response.json(outcome === 'confirm email' ? returned.user : returned), true);
+    const auth = new AuthClient({ url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
+      fetch: guarded.fetch, flowType: 'pkce', autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true });
+    t.after(() => auth.dispose());
+    let current = true;
+    const signingUp = guarded.withRegistration(() => current, () => auth.signUp({ email: 'fixture@example.invalid', password: 'fixture' }));
+    if (outcome === 'leave form') {
+      await entered.promise;
+      current = false;
+      assert.equal(await open().getItem(key), null);
+      resume.resolve();
+    }
+    const { error } = await signingUp;
+    if (outcome === 'leave form') assert.match(error?.message, /session changed/i);
+    else assert.ifError(error);
+    const restored = open();
+    const saved = await restored.getItem(key);
+    if (outcome === 'immediate sign-in') assert.equal(JSON.parse(saved).user.id, returned.user.id);
+    else assert.equal(saved, null);
+    assert.equal(Boolean(await restored.getItem(verifier)), outcome === 'confirm email');
+    assert.equal(secure.operations.filter(([op, name]) => op === 'activate' && name === key).length, outcome === 'immediate sign-in' ? 1 : 0);
+  });
+}
+
 test('restart keeps the original session and verifier if a canceled removal cannot clean up', async () => {
   const { secure, storage, open } = fixture();
   const verifier = `${key}-code-verifier`;

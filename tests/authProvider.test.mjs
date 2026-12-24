@@ -17,7 +17,7 @@ const loadProvider = new Function('require', 'exports', 'process', 'globalThis',
 
 const authSessionKey = 'fixture-auth-token';
 
-function mount(send, { platform = 'ios', values = new Map(), launch = () => Promise.resolve(null), refresh } = {}) {
+function mount(send, { platform = 'ios', values = new Map(), launch = () => Promise.resolve(null), refresh, registration } = {}) {
   const hooks = [];
   const effects = [];
   let cursor = 0;
@@ -64,6 +64,7 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
   let inspectRemoval = () => Promise.resolve(!values.has(authSessionKey));
   storage.confirmedAbsent = (key) => inspectRemoval(key);
   const browser = {
+    location: { origin: 'https://fixture.invalid' },
     localStorage,
     sessionStorage: tabStorage,
     addEventListener: (event, handler) => handlers.set(event, handler),
@@ -85,6 +86,7 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
     await onAuthEvent(event, next);
   }
   const client = { auth: {
+    signUp: registration?.signUp,
     onAuthStateChange(callback) {
       onAuthEvent = callback;
       return { data: { subscription: { unsubscribe() {} } } };
@@ -114,7 +116,7 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
     },
     'react-native': { Platform: { OS: platform } },
     '@supabase/supabase-js': { AuthClient },
-    '@mintea/core': { parseAuthLink },
+    '@mintea/core': { parseAuthLink, getDeviceTimeZone: () => 'UTC' },
     './supabase': { supabase: null, sessionDataClient: (_client, readToken) => ({ readToken }) },
     './sessionStorage': {
       authSessionKey,
@@ -122,6 +124,7 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
       nativeExitWarning: platform === 'web' ? null
         : { ready: Promise.resolve(), matches: () => false, clear: async () => {}, mark: async () => {} },
       sdkSessionStorage: {
+        withRegistration: registration?.withRegistration,
         async withTokenReturn(token, _refresh, install, { recovering }) {
           recoveryReturns.set(token, recovering);
           try { return await install(); }
@@ -184,6 +187,37 @@ function session(userId, sessionId = userId, generation = 'initial') {
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('registration keeps its original form and auth scope through an intervening login and logout', async () => {
+  const reply = Promise.withResolvers();
+  let validate;
+  const app = mount(undefined, { platform: 'web', registration: {
+    withRegistration(current, signUp) {
+      validate = current;
+      assert.ok(current());
+      return signUp();
+    },
+    signUp({ email, options }) {
+      assert.equal(email, 'fixture@example.invalid');
+      assert.equal(options.emailRedirectTo, 'https://fixture.invalid/');
+      return reply.promise;
+    },
+  } });
+  await app.restore();
+  let onForm = true;
+  const request = app.state().signUp(' Fixture@example.invalid ', 'fixture', () => onForm);
+  assert.ok(validate());
+  onForm = false;
+  assert.equal(validate(), false);
+  onForm = true;
+  await app.emit('SIGNED_IN', session('other'));
+  assert.equal(validate(), false);
+  await app.emit('SIGNED_OUT', null);
+  assert.equal(validate(), false);
+  reply.resolve({ data: { session: null }, error: null });
+  assert.deepEqual(await request, { status: 'confirmation-required' });
+  assert.equal(app.state().session, null);
+});
 
 test('a delayed native SIGNED_OUT cannot retire the replacement login that survived SDK cleanup', async () => {
   const app = mount();

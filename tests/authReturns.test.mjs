@@ -38,7 +38,7 @@ function fixture(t, entries = []) {
       persistSession: true, flowType: 'pkce', ...options,
     });
     t.after(() => auth.dispose());
-    return Object.assign(auth, { withPasswordSignIn: guarded.withPasswordSignIn });
+    return Object.assign(auth, { withPasswordSignIn: guarded.withPasswordSignIn, withRegistration: guarded.withRegistration });
   }
   return { values, open, storage: storage() };
 }
@@ -157,6 +157,98 @@ test('a held password reply stays retired after another login signs out again', 
   assert.equal(env.values.size, 0);
 });
 
+for (const action of ['replacement', 'replacement then logout', 'changed scope', 'new verifier']) {
+  test(`registration paused during PKCE cannot adopt a ${action}`, { timeout: 5000 }, async (t) => {
+    const env = fixture(t);
+    let current = true;
+    let sent = 0;
+    const signup = env.open(async () => { sent++; return Response.json(pending); }, {}, true);
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const storage = signup.storage;
+    const put = storage.setItem.bind(storage);
+    storage.setItem = async (name, value) => {
+      await put(name, value);
+      if (name !== verifierKey) return;
+      started.resolve();
+      await resume.promise;
+    };
+    const first = signup.withRegistration(() => current, () => signup.signUp(credentials));
+    await started.promise;
+    assert.ok(env.values.has(claimKey));
+    await assert.rejects(signup.withRegistration(() => true, () => signup.signUp(credentials)), /Session changed/);
+    if (action === 'changed scope') current = false;
+    else if (action === 'new verifier') env.values.set(verifierKey, nextVerifier);
+    else {
+      const arriving = env.open(async () => Response.json(next));
+      assert.ifError((await arriving.signInWithPassword(credentials)).error);
+      if (action === 'replacement then logout') await forgetLocalSession(env.storage, key, next);
+    }
+    resume.resolve();
+    assert.match((await first).error?.message, /Session changed/);
+    assert.equal(sent, 0);
+    assert.equal(env.values.has(claimKey), false);
+    assert.equal(env.values.get(verifierKey), action === 'new verifier' ? nextVerifier : undefined);
+    if (action === 'replacement') assert.equal(JSON.parse(env.values.get(key)).user.id, next.user.id);
+    else assert.equal(env.values.has(key), false);
+  });
+}
+
+test('a reset started before registration writes its verifier stays intact', async (t) => {
+  const env = fixture(t, [[verifierKey, verifier]]);
+  const auth = env.open(() => assert.fail('The older registration must stop'));
+  const registering = auth.withRegistration(() => true, () => auth.signUp(credentials));
+  env.values.set(verifierKey, nextVerifier);
+  assert.match((await registering).error?.message, /Session changed/);
+  assert.deepEqual([...env.values], [[verifierKey, nextVerifier]]);
+});
+
+test('registration requires its own PKCE step and releases the claim after a setup failure', async (t) => {
+  const env = fixture(t, [[verifierKey, nextVerifier]]);
+  const auth = env.open(() => assert.fail('No PKCE verifier'), { flowType: 'implicit' });
+  assert.match((await auth.signUp(credentials)).error?.message, /Session changed/);
+  const missing = await auth.withRegistration(() => true, () => auth.signUp(credentials));
+  assert.match(missing.error?.message, /Session changed/);
+  await assert.rejects(auth.withRegistration(() => true, async () => {
+    await auth.storage.setItem(verifierKey, verifier);
+    throw new Error('Setup failed');
+  }), /Setup failed/);
+  assert.equal(env.values.size, 0);
+  const nextAuth = env.open(async () => Response.json(pending));
+  assert.ifError((await nextAuth.withRegistration(() => true, () => nextAuth.signUp(credentials))).error);
+});
+
+test('an abandoned registration response cannot activate a login or retain its verifier', async (t) => {
+  const env = fixture(t);
+  let current = true;
+  const auth = env.open(async () => {
+    current = false;
+    return Response.json(pending);
+  });
+  const result = await auth.withRegistration(() => current, () => auth.signUp(credentials));
+  assert.match(result.error?.message, /Session changed/);
+  assert.equal(env.values.size, 0);
+});
+
+test('registration refuses a nonempty slot before PKCE setup and preserves another request', async (t) => {
+  const env = fixture(t, [[key, JSON.stringify(next)], [verifierKey, nextVerifier]]);
+  const auth = env.open(() => assert.fail('No registration allowed'), {}, true);
+  await assert.rejects(auth.withRegistration(() => true, () => auth.signUp(credentials)), /Session changed/);
+  assert.equal(env.values.get(verifierKey), nextVerifier);
+  assert.equal(env.values.get(key), JSON.stringify(next));
+  assert.equal(env.values.has(claimKey), false);
+});
+
+test('immediate registration commits exactly one login and retires the matching verifier', async (t) => {
+  const env = fixture(t);
+  const auth = env.open(async () => Response.json(pending), {}, true);
+  const { data, error } = await auth.withRegistration(() => true, () => auth.signUp(credentials));
+  assert.ifError(error);
+  assert.equal(data.session.user.id, pending.user.id);
+  assert.equal(JSON.parse(env.values.get(key)).user.id, pending.user.id);
+  assert.deepEqual([...env.values.keys()], [key]);
+});
+
 test('a delayed sign-up session cannot overtake a password sign-in in another tab', { timeout: 5000 }, async (t) => {
   const env = fixture(t);
   const started = Promise.withResolvers();
@@ -166,7 +258,7 @@ test('a delayed sign-up session cannot overtake a password sign-in in another ta
     started.resolve();
     return reply.promise;
   });
-  const attempt = signup.signUp(credentials);
+  const attempt = signup.withRegistration(() => true, () => signup.signUp(credentials));
   await started.promise;
   const arrival = env.open(async () => Response.json(next));
   assert.ifError((await arrival.signInWithPassword(credentials)).error);
@@ -182,7 +274,7 @@ test('an email-confirmed sign-up leaves its verifier for the fresh callback', as
   const auth = env.open(async (url) => new URL(url).pathname.endsWith('/signup')
     ? Response.json({ id: pending.user.id })
     : Response.json(pending));
-  const { data, error } = await auth.signUp(credentials);
+  const { data, error } = await auth.withRegistration(() => true, () => auth.signUp(credentials));
   assert.ifError(error);
   assert.equal(data.session, null);
   assert.ok(env.values.has(verifierKey));
