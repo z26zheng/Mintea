@@ -15,6 +15,8 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { useTheme } from '../lib/theme';
 import { useDismiss } from '../lib/useDismiss';
 import { workspaceCommands } from '../lib/workspaceCommands';
+import { BillPrivateRequest } from './BillPrivateRequest';
+import { BillProviderDirectory, PublicBillGuideLink } from './BillProviderDirectory';
 import { PublicResourceHeader, PublicResourceLink, PublicSupportContact, publicFocus as focus, publicMuted as muted, publicAccent as accent } from './PublicResources';
 import { DecorativeIcon } from './ui';
 
@@ -31,9 +33,9 @@ export function Guide({ kind }: { kind: GuideKind }) {
 type GuideProps = { kind: GuideKind; initial: GuideTopic | undefined };
 
 function ConfiguredGuide(props: GuideProps) {
-  const { session, isRecoveringPassword, mfaStatus, isLoading } = useAuth();
+  const { session, isRecoveringPassword, mfaStatus, isLoading, retainingSession } = useAuth();
   return <GuideBody {...props} key={session?.user.id}
-    canOpenAccount={Boolean(session && !isLoading && !isRecoveringPassword && mfaStatus === 'ready')} />;
+    canOpenAccount={Boolean(session && !isLoading && !retainingSession && !isRecoveringPassword && mfaStatus === 'ready')} />;
 }
 
 function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAccount: boolean }) {
@@ -106,6 +108,8 @@ function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAcco
     const open = expanded === entry.id;
     const answerId = id + entry.id;
     const action = canOpenAccount ? workspaceCommands.find((item) => item.id === entry.command) : null;
+    const actionLabel = entry.billGuide === 'cancel' ? 'View active subscriptions'
+      : entry.billGuide === 'negotiate' ? 'View tracked bills' : action?.label;
     return (
       <View key={entry.id} className={index ? 'border-t border-ink-200 dark:border-ink-800' : ''}>
         <Pressable ref={(node) => { if (node) controls.current.set(entry.id, node); else controls.current.delete(entry.id); }}
@@ -121,18 +125,28 @@ function GuideBody({ kind, initial, canOpenAccount }: GuideProps & { canOpenAcco
             {entry.paragraphs.map((paragraph) => (
               <Text selectable key={paragraph} className={`text-base leading-6 ${muted}`}>{paragraph}</Text>
             ))}
+            {entry.billGuide ? (
+              <View className="gap-2">
+                {entry.billGuide === 'cancel' ? <View className="flex-row flex-wrap gap-1">
+                  <PublicBillGuideLink providerId="apple" kind="cancel" />
+                  <PublicBillGuideLink providerId="google-play" kind="cancel" />
+                </View> : null}
+                <BillProviderDirectory kind={entry.billGuide} fullWidth />
+                <BillPrivateRequest kind={entry.billGuide} fullWidth />
+              </View>
+            ) : null}
             {entry.id === 'sign-in' && isSupabaseConfigured && !canOpenAccount ? (
               <PublicResourceLink href="/(auth)/forgot-password" label="Reset your password" />
             ) : null}
             {action ? (
               <Link href={action.href} asChild>
-                <Pressable accessibilityRole="link" accessibilityLabel={action.label}
+                <Pressable accessibilityRole="link" accessibilityLabel={actionLabel}
                   onPress={(event) => {
                     const path = typeof action.href === 'string' ? action.href : action.href.pathname;
                     if (!path.startsWith('/(tabs)/')) remember(action.href, event.currentTarget, () => controls.current.get(entry.id));
                   }}
                   className={`min-h-11 max-w-full flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
-                  <Text className={`shrink text-base font-semibold ${accent}`}>{action.label}</Text>
+                  <Text className={`shrink text-base font-semibold ${accent}`}>{actionLabel}</Text>
                   <DecorativeIcon name="arrow-forward" color={colors.accent} size={17} />
                 </Pressable>
               </Link>

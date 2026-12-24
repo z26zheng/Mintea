@@ -115,6 +115,15 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
   };
 }
 
+test('the public cancellation guide remains in the subscription list when nothing is tracked', () => {
+  const cancellationGuide = { type: 'Button', props: { label: 'Open cancellation guide' } };
+  for (const firstVisit of [true, false]) {
+    const view = reviewer({ browseActive: true }).render({ firstVisit, savings: { cancellationGuide, savingsReady: true } });
+    assert.ok(view.find('Button', 'Open cancellation guide'));
+    if (firstVisit) assert.ok(view.find('Button', 'Manage existing bills'));
+  }
+});
+
 test('the saved estimate rolls from today and shows a future schedule start beyond the window only with current evidence', () => {
   const plan = { ...bill().plan, name: 'Music', amount_cents: 999, cadence: 'weekly', anchor_date: '2027-01-01',
     source_payment_id: null, evidence_ids: [] };

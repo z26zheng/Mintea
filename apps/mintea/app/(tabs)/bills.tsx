@@ -40,6 +40,7 @@ import { closeBillDialog, openBillDialog, type BillDialogNavigation, type BillDi
 import { focusReturnedControl, routePressOpener } from '../../lib/modalRouteFocus';
 import { billInputFromEstimate, useRecurringBills, type BillSavingsTarget } from '../../lib/recurringBills';
 import { withRequestDeadline } from '../../lib/requestDeadline';
+import { useRouteModal } from '../../lib/routeModal';
 import { canSaveFiles, saveTextFile } from '../../lib/saveFile';
 import { sessionStorage } from '../../lib/sessionStorage';
 import { useTheme } from '../../lib/theme';
@@ -141,6 +142,7 @@ function EmptyMessage({ children }: Pick<ViewProps, 'children'>) {
 
 export default function Bills() {
   const router = useRouter();
+  const openRouteModal = useRouteModal();
   const focused = useIsFocused();
   const { fromOverview, billDay, billPlanId, billNominalDate, billAlert, forecastDay, forecastBillId, fromStatement } = useLocalSearchParams<{
     fromOverview?: string | string[]; billDay?: string | string[]; forecastDay?: string | string[]; fromStatement?: string;
@@ -169,6 +171,10 @@ export default function Bills() {
   const scrollContent = useRef<View>(null);
   const addTrigger = useRef<View>(null);
   const requestsTrigger = useRef<View>(null);
+  const billsHeading = useRef<Text>(null);
+  const cancellationGuideTrigger = useRef<View>(null);
+  const negotiationGuideTrigger = useRef<View>(null);
+  const nativeGuideReturn = useRef<{ scope: string; kind: 'cancel' | 'negotiate'; departed: boolean } | null>(null);
   const nativeCancellationReturn = useRef<{ scope: string; target: BillCancellationFocus } | null>(null);
   const savedNotice = useRef<Text>(null);
   const agendaHeading = useRef<Text>(null);
@@ -358,6 +364,21 @@ export default function Bills() {
     return () => cancelAnimationFrame(frame);
   }, [focused, dialog, cancellationFocus, reviewScope]);
   useEffect(() => {
+    const pending = nativeGuideReturn.current;
+    if (!pending) return;
+    if (pending.scope !== reviewScope) { nativeGuideReturn.current = null; return; }
+    if (!focused) { pending.departed = true; return; }
+    if (!pending.departed) return;
+    nativeGuideReturn.current = null;
+    if (fromOverview === 'cancel' || fromOverview === 'compare-prices') return;
+    const frame = requestAnimationFrame(() => {
+      const trigger = pending.kind === 'cancel' ? cancellationGuideTrigger : negotiationGuideTrigger;
+      const target = trigger.current ?? billsHeading.current;
+      if (target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focused, fromOverview, reviewScope]);
+  useEffect(() => {
     if (!alertRequest) scroll.current?.scrollTo({ y: 0, animated: false });
     if (mode !== 'calendar') setCalendarPayment(null);
   }, [mode]);
@@ -530,10 +551,12 @@ export default function Bills() {
       consumedOverview.current = null;
       return;
     }
-    const intent = billOverviewIntent(fromOverview, fromOverview === 'requests' ? requestsReady : ready);
+    const billGuide = fromOverview === 'cancel' || fromOverview === 'compare-prices';
+    const intent = billOverviewIntent(fromOverview, fromOverview === 'requests' ? requestsReady
+      : billGuide ? focused && !dialog && !changing.current && !recurring.isSaving && calendarPhase !== 'saving' : ready);
     const alertVisit = intent === 'calendar' && billAlert !== undefined;
     const visit = alertVisit ? `alert:${billAlert}` : intent;
-    if (!intent || visit === consumedOverview.current || (intent !== 'requests' && (!today || !defaultCurrency))) return;
+    if (!intent || visit === consumedOverview.current || (!billGuide && intent !== 'requests' && (!today || !defaultCurrency))) return;
     const addFromShortcut = intent === 'add' || intent === 'add-subscription';
     if (addFromShortcut && (!recurring.hasScope || changing.current || calendarPhase === 'saving')) return;
     if (intent === 'past-due' && !completeHistory) return;
@@ -564,7 +587,7 @@ export default function Bills() {
         setManageSearch(null);
       }
       setMode(intent === 'cancel' ? 'subscriptions' : 'manage');
-      setFeedback(intent === 'compare-prices' ? 'Open a tracked bill to look for Compare prices.' : null);
+      setFeedback(null);
       scroll.current?.scrollTo({ y: 0, animated: false });
     } else if ((intent === 'calendar' || intent === 'past-due' || intent === 'forecast-bill') && today) {
       const alertTarget = alertVisit ? takeBillAlert(billAlert, recurring.verifiedScope) : null;
@@ -659,8 +682,8 @@ export default function Bills() {
       setMode(subscription ? 'subscriptions' : 'upcoming');
       openManualBill(today, defaultCurrency, subscription ? 'subscription' : 'bill');
     }
-  }, [billAlert, billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, forecastBillId, forecastDay, fromOverview, mode, monthChoice, paymentLink, ready,
-    recurring.hasScope, recurring.historyStatus, recurring.isRefreshing, recurring.verifiedScope, pendingManual, requestsReady, resetSave, reviewScope, router, selectedDay, today]);
+  }, [billAlert, billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, dialog, focused, forecastBillId, forecastDay, fromOverview, mode, monthChoice, paymentLink, ready,
+    recurring.hasScope, recurring.historyStatus, recurring.isRefreshing, recurring.isSaving, recurring.verifiedScope, pendingManual, requestsReady, resetSave, reviewScope, router, selectedDay, today]);
   useEffect(() => {
     if (!fromStatement || !ready || !data || recurring.isRefreshing || recurring.historyStatus === 'checking') return;
     const statement = data.events.find(({ bill }) => bill.id === fromStatement && isCardStatementPlan(bill.plan));
@@ -1070,6 +1093,19 @@ export default function Bills() {
       data.defaultCurrency, mode === 'subscriptions' ? 'subscription' : 'bill');
   }
 
+  function billGuideAction(kind: 'cancel' | 'negotiate') {
+    const cancellation = kind === 'cancel';
+    const trigger = cancellation ? cancellationGuideTrigger : negotiationGuideTrigger;
+    const href = { pathname: '/help', params: { topic: cancellation ? 'subscriptions' : 'negotiate-bills' } } as const;
+    return <Button ref={trigger} label={cancellation ? 'Open cancellation guide' : 'Open negotiation guide'} variant="secondary"
+      className="self-start" disabled={Boolean(dialog) || recurring.isSaving || manualSaving || calendarPhase === 'saving'}
+      onPress={(event) => {
+        if (!focused || dialog || changing.current || recurring.isSaving || calendarPhase === 'saving') return;
+        if (Platform.OS !== 'web') nativeGuideReturn.current = { scope: reviewScope, kind, departed: false };
+        openRouteModal(href, event.currentTarget, () => trigger.current ?? billsHeading.current);
+      }} />;
+  }
+
   async function saveMove(event: BillEvent, date: string, fromReview: boolean | undefined, restoring = false) {
     const nextMonth = `${date.slice(0, 7)}-01`;
     const isInCalendar = Boolean(today && date >= addBillMonths(today, -12) && date <= addBillMonths(today, 12));
@@ -1125,7 +1161,7 @@ export default function Bills() {
           onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
           <View className={stackHeader ? 'gap-2' : 'flex-row flex-wrap items-center justify-between gap-3'}>
             <View className={stackHeader ? 'flex-row items-center justify-between gap-3' : 'min-w-0 max-w-full shrink'}>
-              <Text accessibilityRole="header" aria-level={1} className="min-w-0 max-w-full shrink text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+              <Text ref={billsHeading} tabIndex={-1} accessibilityRole="header" aria-level={1} className="min-w-0 max-w-full shrink text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
                 {width < 1024 ? 'Bills' : 'Bills & subscriptions'}
               </Text>
               {stackHeader ? refresh : null}
@@ -1144,6 +1180,9 @@ export default function Bills() {
             </View>
           </View>
 
+          {!data || recurring.isError ? <View className="flex-row flex-wrap gap-2">
+            {billGuideAction('cancel')}{billGuideAction('negotiate')}
+          </View> : null}
           {recurring.isPending ? <Loading label="Loading bills…" /> : null}
           {recurring.isError ? (
             <ErrorNotice message={recurring.offline ? 'Connect to refresh your bill schedules.' : 'Could not load your bill schedules.'} onRetry={() => void recurring.refetch()} />
@@ -1213,6 +1252,7 @@ export default function Bills() {
                   agenda={subscriptionAgenda} today={data.today} busy={recurring.isSaving}
                   browseActive={activeSubscriptionVisit !== undefined}
                   headingRef={subscriptionsHeading}
+                  cancellationGuide={billGuideAction('cancel')}
                   accounts={data.accounts}
                   queue={queue} onRestoreDuplicates={() => setDuplicateReviews(null)}
                   onDismissDuplicate={(key) => {
@@ -1348,6 +1388,7 @@ export default function Bills() {
                             <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
                               Manage bills
                             </Text>
+                            {billGuideAction('negotiate')}
                             <Field ref={manageSearchInput} label="Search bills" role="searchbox" value={manageSearchValue}
                               autoCapitalize="none" autoCorrect={false} maxLength={120} returnKeyType="search"
                               onChangeText={(value) => setManageSearch({ scope: reviewScope, value })}

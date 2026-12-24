@@ -88,7 +88,7 @@ const CANCEL_REQUEST = [
 
 const NEGOTIATE_REQUEST = [
   'I’d like to keep my current service at a lower price. Please send a written quote before making any changes to my plan.',
-  'Please list the monthly total including tax and mandatory fees, the promotion length and ongoing price, one-time charges, the term and any early exit fee. Please include what changes in my service, what happens when the term ends and when the offer expires.',
+  'Please list the full price per charge including tax and mandatory fees, how often I’ll be billed, the promotion length and ongoing price, one-time charges, the term and any early exit fee. Please include what changes in my service, what happens when the term ends and when the offer expires.',
 ];
 
 export function assistedBillRequest(kind: AssistedBillKind) {

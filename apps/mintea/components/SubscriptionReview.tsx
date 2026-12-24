@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import {
   ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatCompactDate, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths,
@@ -42,10 +42,11 @@ const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 export function SubscriptionReview({
   agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, browseActive, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
   accounts, queue, onDismissDuplicate, onRestoreDuplicates, savingsScope, savingsReady = false, savingsFocused = false, headingRef,
-  onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, ...actions
+  onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, cancellationGuide, ...actions
 }: { agenda: Agenda; today: string; busy: boolean; completeHistory: boolean; initialExpanded?: string;
   browseActive?: boolean;
   headingRef?: RefObject<Text | null>;
+  cancellationGuide?: ReactNode;
   estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void };
   initialCharge?: { date: string; nominalDate: string };
   canRestoreAnnual: boolean; onRestoreAnnual: () => void; onReviewAnnual: (bill: VisibleBill, event: BillEvent) => void;
@@ -162,12 +163,13 @@ export function SubscriptionReview({
           {completeHistory && savingsReady ? 'No subscriptions tracked' : 'Subscriptions'}
         </Text>
         {completeHistory && savingsReady ? <Text className={subdued}>Add a subscription to review renewal dates and scheduled charges.</Text> : null}
+        {cancellationGuide}
         <Button label="Manage existing bills" variant="secondary" onPress={onExplore} />
       </Card>
     );
     return (
       <>
-        {browseActive ? empty : repeats ?? empty}
+        {browseActive || !repeats ? empty : <>{cancellationGuide}{repeats}</>}
         {browseActive ? repeats : null}
         {savingsDialog}
       </>
@@ -231,6 +233,7 @@ export function SubscriptionReview({
           {choosingCancellation ? (
             <Text className={subdued}>Open a subscription for cancellation options.</Text>
           ) : null}
+          {cancellationGuide}
         </View>
         {visibleFilter === 'review' && queue.hidden ? (
           <View className="flex-row flex-wrap items-center justify-between gap-x-2 px-4 pb-2 sm:px-5">

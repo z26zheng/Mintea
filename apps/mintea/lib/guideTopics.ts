@@ -7,6 +7,7 @@ export type GuideTopic = {
   paragraphs: readonly string[];
   aliases?: string;
   command?: string;
+  billGuide?: 'cancel' | 'negotiate';
 };
 
 const help: readonly GuideTopic[] = [
@@ -135,9 +136,17 @@ const help: readonly GuideTopic[] = [
     id: 'subscriptions', group: 'Bills and planning', title: 'Can Mintea cancel a subscription for me?',
     aliases: 'unsubscribe stop payment charge renewal recurring bill saving price',
     paragraphs: [
-      'Choose Cancel a subscription in Search. Open the subscription under Active and choose Cancellation options. Use the guide to find the right account or app store, then confirm the effective date with the provider and save their confirmation.',
-      'Where available, bill concierge requests provide a next step or quote. Complete cancellation or accept an offer yourself. Recording a result updates your Mintea schedule after you review it. A later charge can still need review.',
-    ], command: 'bill-cancellation',
+      'Use the provider or app store on your receipt to cancel. Ask when access ends, whether a final charge applies, and how to get written confirmation. You can use the guides and request template without tracking the subscription in Mintea.',
+      'For a tracked subscription, open it under Active and choose Cancellation options to record the effective date once the provider confirms it. Recording the date updates your Mintea schedule.',
+    ], command: 'bill-cancellation', billGuide: 'cancel',
+  },
+  {
+    id: 'negotiate-bills', group: 'Bills and planning', title: 'How do I ask for a lower bill?',
+    aliases: 'negotiate negotiation bills compare prices written quote offers retention lower price reduce provider billing support',
+    paragraphs: [
+      'Use your provider’s official billing or retention channel. Request a written quote for the same service, including the billing frequency, dates, taxes, fees, and the price after any promotion. Confirm any change directly with your provider.',
+      'For a tracked bill, open it in Manage and choose Compare prices to compare the first-year costs using the terms you enter.',
+    ], command: 'bill-negotiation', billGuide: 'negotiate',
   },
   {
     id: 'forecast', group: 'Bills and planning', title: 'Will a purchase leave enough cash?',
@@ -322,7 +331,7 @@ const privacy: readonly GuideTopic[] = [
     paragraphs: [
       'Scores you enter and report review dates are synced in your private Credit center. Family members cannot see them. They’re excluded from shared reports, regular CSV and portable archives. You can remove entries or download a separate credit history from Credit center.',
       'Eligible sandbox testers can authorize one fictional credit report for 15 minutes, using a simulator or Spinwheel Sandbox. Mintea does not save the report or automatically add its score to your journal. A PDF you download remains wherever you save it.',
-      'The test consent record expires 30 days after provider cleanup. If cleanup is unresolved after 30 days, Mintea keeps only what it needs to finish it.',
+      'Resolved test consent records become eligible for removal in a cleanup run 30 days after provider cleanup. For unresolved cases, a cleanup run removes details it no longer needs once the authorization is more than 30 days old.',
     ],
   },
   {

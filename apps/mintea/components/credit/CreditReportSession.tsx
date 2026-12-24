@@ -243,7 +243,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
           <>
             <CreditOptions label="Test bureau" current={source} options={sources} disabled={!!busy}
               change={value => { setSource(value); setConsent(false); }} />
-            <Text className={detail}>Authorize one test report and a VantageScore 4.0 for up to 15 minutes. No automatic requests. Mintea keeps the consent receipt for 30 days after removing the temporary connection.</Text>
+            <Text className={detail}>Authorize one test report and a VantageScore 4.0 for up to 15 minutes. No automatic requests. Once the temporary connection is removed, the consent receipt is eligible for removal after 30 days.</Text>
             {!sample ? (
               <View className="gap-1.5">
                 <Text className={detail}>Spinwheel will send a real verification text to the preapproved test phone. Carrier rates may apply.</Text>

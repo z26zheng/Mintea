@@ -44,7 +44,9 @@ test('everyday help follows current search, account and recovery controls', () =
   assert.match(help('view accounts chart', 'worth'), /View accounts below the chart/);
   const subscription = guideTopic('help', 'subscriptions');
   assert.equal(subscription.command, 'bill-cancellation');
-  assert.match(subscription.paragraphs.join(' '), /under Active.*Cancellation options.*confirm the effective date/);
+  assert.equal(subscription.billGuide, 'cancel');
+  assert.match(subscription.paragraphs.join(' '), /without tracking.*under Active.*Cancellation options.*once the provider confirms/);
+  assert.match(help('negotiate bills', 'negotiate-bills'), /written quote.*directly with your provider.*Compare prices/);
 });
 
 test('privacy search routes local sign-out and account switches to the session controls', () => {
@@ -87,7 +89,7 @@ test('access and correction guides describe the limits of a local change', () =>
 
 test('public disclosures describe private scores, device-only receipt scans, and sandbox services', () => {
   const text = (id) => guideTopic('privacy', id).paragraphs.join(' ');
-  assert.match(text('credit'), /private Credit center.*excluded from shared reports.*expires 30 days after provider cleanup/);
+  assert.match(text('credit'), /private Credit center.*excluded from shared reports.*eligible for removal in a cleanup run 30 days after provider cleanup/);
   assert.match(text('receipt-storage'), /iOS and Android.*stay on the device.*Save receipt separately.*private Supabase storage/);
   assert.match(text('device'), /temporary workspace.*secure storage.*Synced goals are stored online/);
   assert.match(text('bill-requests'), /time-limited.*confirm cancellation or accept a quote yourself/);

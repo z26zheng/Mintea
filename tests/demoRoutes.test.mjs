@@ -21,6 +21,7 @@ import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as publicResources from '../apps/mintea/lib/publicResources.ts';
 import * as guideTopics from '../apps/mintea/lib/guideTopics.ts';
+import { workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
@@ -35,6 +36,13 @@ const unexpected = () => { throw new Error('An unconfigured build accessed a pri
 const Wrapper = ({ children }) => children;
 const theme = { useTheme: () => ({ colors: {}, isDark: false }) };
 const recoveryResources = { PublicResourceLink: ({ href, label }) => createElement('a', { href }, label) };
+const billGuideComponents = {
+  './BillProviderDirectory': {
+    BillProviderDirectory: ({ kind }) => `Provider directory for ${kind}`,
+    PublicBillGuideLink: ({ providerId }) => `Official instructions for ${providerId}`,
+  },
+  './BillPrivateRequest': { BillPrivateRequest: ({ kind }) => `Request template for ${kind}` },
+};
 
 // Render the real route components under Node, substituting the native and Expo interfaces.
 function loadRoute(path, modules, globals = {}) {
@@ -725,7 +733,7 @@ test('the signed-out public guides show the configured contact on web and native
       '../lib/formKeyboard': formKeyboard, '../lib/routeModal': { useRememberRouteModal: () => empty },
       '../lib/supabase': { isSupabaseConfigured: false }, '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty },
       '../lib/workspaceCommands': { workspaceCommands: [] }, './PublicResources': resources,
-      '../components/PublicResources': resources, './ui': { DecorativeIcon: empty },
+      '../components/PublicResources': resources, './ui': { DecorativeIcon: empty }, ...billGuideComponents,
     };
     const { Guide } = loadRoute('components/Guide.tsx', modules);
     const { default: DeleteAccount } = loadRoute('app/delete-account.tsx', modules);
@@ -1005,7 +1013,7 @@ test('sign-in restoration Help renders at 320px while signed out and returns thr
     '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
     '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/theme': theme,
     '../lib/useDismiss': loadRoute('lib/useDismiss.ts', { 'expo-router': expo }),
-    '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty },
+    '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty }, ...billGuideComponents,
     './PublicResources': {
       ...recoveryResources, PublicResourceHeader: ({ onClose }) => { close = onClose; return null; }, PublicSupportContact: empty,
     },
@@ -1018,6 +1026,41 @@ test('sign-in restoration Help renders at 320px while signed out and returns thr
   hasBack = false;
   close();
   assert.deepEqual(actions, ['back', '/']);
+});
+
+test('a public bill guide exposes provider instructions and a template without an account or a service request', () => {
+  for (const [topic, kind, trackedAction, intent] of [
+    ['subscriptions', 'cancel', 'View active subscriptions', 'cancel'],
+    ['negotiate-bills', 'negotiate', 'View tracked bills', 'compare-prices'],
+  ]) {
+    for (const status of ['signed out', 'verified', 'stale']) {
+      const signedIn = status !== 'signed out';
+      const links = [];
+      const { Guide } = loadRoute('components/Guide.tsx', {
+        'expo-router': { useFocusEffect: empty, useLocalSearchParams: () => ({ topic }),
+          Link: ({ href, children }) => { links.push(href); return children; } },
+        'react-native': {
+          Platform: { OS: 'web' }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty, Text: pass,
+          Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.5 }),
+        },
+        'react-native-safe-area-context': { SafeAreaView: pass },
+        '../lib/auth': { useAuth: signedIn ? () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready', retainingSession: status === 'stale' }) : unexpected },
+        '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
+        '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: signedIn },
+        '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands },
+        './ui': { DecorativeIcon: empty },
+        './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty }, ...billGuideComponents,
+      });
+      const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+      assert.ok(html.includes(`Provider directory for ${kind}`));
+      assert.ok(html.includes(`Request template for ${kind}`));
+      assert.equal(html.includes(trackedAction), status === 'verified');
+      const billLinks = links.filter((href) => href?.pathname === '/(tabs)/bills');
+      assert.deepEqual(billLinks, status === 'verified' ? [{ pathname: '/(tabs)/bills', params: { fromOverview: intent } }] : []);
+      assert.doesNotMatch(html, /Send private request|Authorize concierge help|Check concierge availability/);
+      if (kind === 'cancel') assert.match(html, /Official instructions for apple.*Official instructions for google-play/s);
+    }
+  }
 });
 
 test('the fictional preview remains available without an account check and private destinations stay gated', () => {

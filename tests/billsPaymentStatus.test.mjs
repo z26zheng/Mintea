@@ -84,6 +84,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   function setActive(control) { document.activeElement = control; browserEvent('focusin', control); }
   const searchParams = {};
   const destinations = [];
+  const guideOpens = [];
   const router = { setParams(values) { Object.assign(searchParams, values); }, navigate(href) { destinations.push(href); } };
   const frames = new Map();
   let frameId = 0;
@@ -134,6 +135,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../lib/modalRouteFocus': { focusReturnedControl, routePressOpener },
     '../../lib/recurringBills': { useRecurringBills: () => result },
     '../../lib/requestDeadline': { withRequestDeadline: (run, message, ms) => withRequestDeadline(run, message, storageWait ?? ms) },
+    '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => guideOpens.push({ href, opener, fallback }) },
     '../../lib/saveFile': { canSaveFiles },
     '../../lib/sessionStorage': { sessionStorage: storage },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -166,6 +168,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     trackingRefreshes,
     focusEvents,
     destinations,
+    guideOpens,
     searchParams,
     flushFrames() { for (const callback of frames.values()) callback(); frames.clear(); },
     focus(value) { focused = value; },
@@ -215,7 +218,7 @@ test('Bill Search tasks open contextual views and keep the choice of bill with t
   assert.equal(screen.find('Pressable', 'Manage').accessibilityState.selected, true);
   assert.equal(screen.find('Field', 'Search bills').value, '');
   assert.deepEqual(screen.find('BillScheduleRows').bills, [bill]);
-  assert.match(screen.text, /Open a tracked bill to look for Compare prices/);
+  assert.ok(screen.find('Button', 'Open negotiation guide'));
   assert.equal(screen.find('BillSavingsDialog'), undefined);
 
   ui.searchParams.fromOverview = 'requests';
@@ -246,6 +249,7 @@ test('each cancellation shortcut opens a fresh Active subscriptions list without
   assert.equal(active.initialExpanded, undefined);
   assert.equal(firstVisit.find('BillCancellationDialog'), undefined);
   assert.equal(firstVisit.find('AssistedBillIntake'), undefined);
+  assert.equal(active.cancellationGuide.props.label, 'Open cancellation guide');
 
   active.onRecordCancellation(subscription);
   const options = ui.render().find('BillCancellationDialog');
@@ -261,6 +265,42 @@ test('each cancellation shortcut opens a fresh Active subscriptions list without
   assert.equal(secondVisit.find('SubscriptionReview').browseActive, true);
   assert.notEqual(secondVisit.key('SubscriptionReview'), firstVisit.key('SubscriptionReview'));
   assert.equal(ui.searchParams.fromOverview, undefined);
+});
+
+test('standalone bill guides open public Help with an empty or unavailable workspace and restore the opener', () => {
+  for (const [intent, label, topic] of [
+    ['cancel', 'Open cancellation guide', 'subscriptions'],
+    ['compare-prices', 'Open negotiation guide', 'negotiate-bills'],
+  ]) {
+    const ui = workspace({ platform: 'android', historyStatus: 'unavailable' });
+    ui.result.reviewScope = 'reader.';
+    ui.result.verifiedScope = undefined;
+    ui.result.hasScope = false;
+    ui.result.data = undefined;
+    ui.result.isError = true;
+    ui.result.change = () => assert.fail('Public guides must not write anything');
+    ui.searchParams.fromOverview = intent;
+    ui.render();
+    const screen = ui.render();
+    const action = screen.find('Button', label);
+    assert.equal(ui.searchParams.fromOverview, undefined);
+    assert.equal(action.disabled, false);
+    assert.equal(screen.find('AssistedBillIntake'), undefined);
+    assert.deepEqual(ui.guideOpens, []);
+    const opener = ui.control();
+    action.ref.current = opener;
+    action.onPress({ currentTarget: opener });
+    assert.deepEqual(ui.guideOpens[0].href, { pathname: '/help', params: { topic } });
+    assert.equal(ui.guideOpens[0].opener, opener);
+    assert.equal(ui.guideOpens[0].fallback(), opener);
+
+    ui.focus(false);
+    ui.render();
+    ui.focus(true);
+    ui.render();
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [[opener, 'focus']]);
+  }
 });
 
 test('a cancellation shortcut lands at the list once, even from the existing Subscriptions tab', () => {
