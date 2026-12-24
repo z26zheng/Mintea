@@ -11,6 +11,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
+import { withQueryDeadline } from '../lib/requestDeadline';
 import { ProtectOlderAndroid } from '../lib/deviceLock';
 import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type CameraRequestState, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
@@ -51,10 +52,11 @@ type ScanSession = ScanScope & { ticket: number; preview?: ReceiptPreview };
 type LocalWork = { kind: 'choose' | 'scan' };
 type DiscardIntent = 'close' | 'receipt' | 'review';
 type ReceiptPreview = { kind: 'preview'; receipt: TransactionReceiptRow; file: Blob; scope: ScanScope };
+type ReceiptRemoval = { kind: 'remove'; receipt: TransactionReceiptRow; outcome?: 'processing' | 'present' | 'unknown' };
 type LoadScanImage = () => Promise<ReceiptScanImage>;
 type DetailPanel =
   | { kind: 'description'; receipt: TransactionReceiptRow; description: string }
-  | { kind: 'remove'; receipt: TransactionReceiptRow }
+  | ReceiptRemoval
   | ReceiptPreview;
 
 function isNativePdfPreview(panel: DetailPanel | null): panel is ReceiptPreview {
@@ -146,7 +148,7 @@ function Preview({ receipt, file, onBack, backDisabled, busy, sharing, scanning,
 export function TransactionReceipt({ transactionId, initiallyAdding = false, canAttach = true, scanTarget, onClose }: {
   transactionId: string; initiallyAdding?: boolean; canAttach?: boolean; scanTarget?: ReceiptScanTarget; onClose: () => void;
 }) {
-  const { client, sessionScope } = useAuth();
+  const { client, session, sessionScope } = useAuth();
   const navigation = useNavigation();
   const focused = useIsFocused();
   const { monitor, revision: accessRevision, status: accessStatus } = useAccountAccess() ?? {};
@@ -171,6 +173,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const [scanning, setScanning] = useState(false);
   const [scanReview, setScanReview] = useState<(ScanSession & ReceiptScanResult) | null>(null);
   const [panel, setPanel] = useState<DetailPanel | null>(null);
+  const removed = useRef<{ sessionScope: object; transactionId: string; ids: Set<string> } | null>(null);
   const previousPanel = useRef(panel?.kind);
   const [fileError, setFileError] = useState<string | null>(null);
   const [cameraBlock, setCameraBlock] = useState<ScanScope | null>(null);
@@ -180,14 +183,18 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const key = ['transactions', 'receipts', transactionId] as const;
   const receipts = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => fetchTransactionReceipts(client, transactionId, signal),
+    queryFn: ({ signal }) => withQueryDeadline(signal,
+      (request) => fetchTransactionReceipts(client, transactionId, request), 'Could not check receipts.'),
     refetchOnMount: 'always',
     gcTime: 0,
   });
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
   const offline = !online || receipts.isPaused;
-  const items = receipts.data ?? [];
+  const confirmedRemovals = removed.current?.sessionScope === sessionScope && removed.current.transactionId === transactionId
+    ? removed.current.ids : undefined;
+  const items = (confirmedRemovals ? receipts.data?.filter(({ id }) => !confirmedRemovals.has(id)) : receipts.data) ?? [];
   const active = panel && items.find(({ id }) => id === panel.receipt.id);
+  const removalOutcome = panel?.kind === 'remove' && panel.outcome ? (active ? panel.outcome : 'unknown') : undefined;
   const availablePreview = panel?.kind === 'preview' && active?.state === 'available' && receipts.isSuccess && !offline &&
     (!monitor || accessStatus === 'ready') &&
     (!isNativePdfPreview(panel) || (focused && AppState.currentState === 'active')) &&
@@ -313,6 +320,17 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     };
     return { signal: request.signal, isCurrent };
   }
+  async function stillOwnsReceiptTransaction(receipt: TransactionReceiptRow, signal: AbortSignal) {
+    // The gallery returns an empty list for inaccessible transactions, too.
+    // Recheck the live transaction and its account before describing that list.
+    const entry = await client.from('transactions').select('account_id').eq('id', receipt.transaction_id)
+      .eq('household_id', receipt.household_id).is('deleted_at', null).abortSignal(signal).maybeSingle();
+    if (signal.aborted || entry.error || !entry.data) return false;
+    const account = await client.from('accounts').select('id').eq('id', entry.data.account_id)
+      .eq('owner_user_id', receipt.owner_user_id).eq('household_id', receipt.household_id)
+      .is('deleted_at', null).is('merged_into_account_id', null).abortSignal(signal).maybeSingle();
+    return !account.error && Boolean(account.data);
+  }
   const upload = useMutation({
     gcTime: 0,
     networkMode: 'always',
@@ -361,10 +379,75 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     },
   });
   const remove = useMutation({
+    gcTime: 0,
     networkMode: 'always',
-    mutationFn: (id: string) => deleteTransactionReceipt(client, id),
-    onSuccess: () => { setPanel(null); setNotice('Receipt removed.'); },
-    onSettled: refresh,
+    retry: false,
+    mutationFn: async ({ review, checkOnly }: { review: ReceiptRemoval; checkOnly: boolean }) => {
+      const { receipt } = review;
+      const { signal, isCurrent: requestIsCurrent } = startFileRequest({ requireOnline: false });
+      const isCurrent = () => requestIsCurrent() && latestScanScope.current.monitor === monitor &&
+        latestScanScope.current.accessRevision === accessRevision;
+      if (!readOnline() || !isCurrent() || receipt.transaction_id !== transactionId || receipt.owner_user_id !== session?.user.id) return;
+
+      const sameReview = (current: DetailPanel | null) => current?.kind === 'remove' && current.receipt.id === receipt.id;
+      const updateReview = (outcome: ReceiptRemoval['outcome'], latestReceipt = receipt) => {
+        setPanel((current) => sameReview(current) ? { kind: 'remove', receipt: latestReceipt, outcome } : current);
+      };
+      const closeReview = (message: string) => {
+        setPanel((current) => sameReview(current) ? null : current);
+        setNotice(message);
+      };
+      const acceptRemoval = () => {
+        const ids = confirmedRemovals ?? new Set<string>();
+        ids.add(receipt.id);
+        removed.current = { sessionScope, transactionId, ids };
+        queryClient.setQueryData<TransactionReceiptRow[]>(key, (rows) => rows?.filter(({ id }) => id !== receipt.id));
+        closeReview('Receipt removed.');
+      };
+      if (!checkOnly) {
+        updateReview('unknown');
+        try {
+          const result = await withQueryDeadline(signal,
+            (request) => deleteTransactionReceipt(client, receipt.id, request), 'Could not confirm removal.');
+          if (!isCurrent()) return;
+          if (result.removed === true) {
+            acceptRemoval();
+            refresh();
+            return;
+          }
+        } catch {
+          // A lost response can mean the worker marked or already deleted the receipt.
+        }
+      }
+      if (!isCurrent() || !readOnline()) return;
+
+      try {
+        // The write and verification have separate deadlines. Closing this gallery
+        // retires both. A late reply must never edit the new reader's cache.
+        const fresh = await withQueryDeadline(signal, async (request) => {
+          const rows = await fetchTransactionReceipts(client, transactionId, request);
+          if (request.aborted || !isCurrent()) return null;
+          if (!rows.every((row) => row.transaction_id === transactionId &&
+            row.household_id === receipt.household_id && row.owner_user_id === receipt.owner_user_id)) return null;
+          if (!rows.length && !await stillOwnsReceiptTransaction(receipt, request)) return null;
+          return rows;
+        }, 'Could not verify removal.');
+        if (!isCurrent()) return;
+        if (!fresh) {
+          updateReview('unknown');
+          return;
+        }
+        const current = fresh.find(({ id }) => id === receipt.id);
+        await queryClient.cancelQueries({ queryKey: key, exact: true });
+        if (!isCurrent()) return;
+        queryClient.setQueryData(key, fresh);
+        if (!current && fresh.length) acceptRemoval();
+        else if (!current) closeReview('The refreshed list no longer shows this receipt.');
+        else updateReview(current.state === 'deleting' ? 'processing' : 'present', current);
+      } catch {
+        if (isCurrent()) updateReview('unknown');
+      }
+    },
   });
   const rename = useMutation({
     networkMode: 'always',
@@ -376,10 +459,11 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 
   const dismissalBlocked = choosing || scanning || upload.isPending || remove.isPending || rename.isPending;
   const busy = dismissalBlocked || open.isPending || share.isPending;
-  const error = fileError ?? upload.error?.message ?? open.error?.message ?? share.error?.message ?? remove.error?.message ?? rename.error?.message;
+  const error = fileError ?? upload.error?.message ?? open.error?.message ?? share.error?.message ?? rename.error?.message;
   const progress = scanning ? 'Reading item prices on this device…' : choosing ? 'Preparing your selection…' : upload.isPending ? 'Uploading receipt…' :
     open.isPending ? 'Opening receipt…' : share.isPending ? 'Preparing receipt to share…' :
-      remove.isPending ? 'Removing receipt…' : rename.isPending ? 'Saving description…' : notice;
+      remove.isPending ? (remove.variables?.checkOnly ? 'Checking removal status…' : 'Removing receipt…')
+        : rename.isPending ? 'Saving description…' : notice;
 
   function clearActionErrors() {
     setFileError(null);
@@ -566,7 +650,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
         onPress={() => { setPanel(null); setAdding(true); }} /> : null) :
         !adding && receipts.isPending ? <Text accessibilityLiveRegion="polite" className={detail}>Checking receipts…</Text> :
         !adding && receipts.isError ? <ErrorNotice message="Could not check receipts." onRetry={() => { void receipts.refetch(); }} /> :
-        panel && !active ? (
+        panel && !active && !removalOutcome ? (
           <>
             <ErrorNotice message="This receipt is no longer available." />
             <Button label="Back to receipts" variant="ghost" onPress={() => setPanel(null)} />
@@ -611,12 +695,26 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
           </View>
         ) : panel?.kind === 'remove' ? (
           <View className="gap-3">
-            <Text className={title}>Remove {receiptLabel(panel.receipt)}?</Text>
-            <Text className={detail}>This permanently removes this receipt from the transaction.</Text>
+            {removalOutcome === 'unknown' ? (
+              !remove.isPending ? <Text className={detail}>Could not confirm whether this receipt was removed. Check its status before trying again.</Text> : null
+            ) : (
+              <>
+                <Text className={title}>{removalOutcome === 'processing' ? 'Receipt removal is pending.' : `Remove ${receiptLabel(panel.receipt)}?`}</Text>
+                <Text className={detail}>{removalOutcome === 'present' ? 'This receipt is still in the refreshed list. You can try again.'
+                  : 'This permanently removes this receipt from the transaction.'}</Text>
+              </>
+            )}
             <View className="flex-row flex-wrap gap-2">
               <ReceiptEntryControl>
-                <Button label="Remove receipt" variant="danger" loading={remove.isPending} disabled={busy}
-                  onPress={() => { clearActionErrors(); remove.mutate(panel.receipt.id); }} />
+                <Button label={remove.isPending && !remove.variables?.checkOnly ? 'Remove receipt'
+                  : removalOutcome === 'unknown' ? 'Check removal status'
+                    : removalOutcome === 'processing' ? 'Finish removal' : 'Remove receipt'}
+                  variant={removalOutcome === 'unknown' ? 'secondary' : 'danger'} loading={remove.isPending} disabled={busy}
+                  onPress={() => {
+                    if (busy || !readOnline()) return;
+                    clearActionErrors();
+                    remove.mutate({ review: panel, checkOnly: removalOutcome === 'unknown' });
+                  }} />
               </ReceiptEntryControl>
               <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => { clearActionErrors(); setPanel(null); }} />
             </View>

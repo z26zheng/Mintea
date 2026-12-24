@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
+import { withQueryDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import { ReceiptCameraPermissionError } from '../apps/mintea/lib/receiptCameraAccess.ts';
 import * as receiptCalculations from '../packages/core/src/domain/splits.ts';
 
@@ -46,14 +47,15 @@ function entryControl(elements) {
   })?.props.children.props.label;
 }
 
-function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, remove,
-  platform = 'ios', items = [], openSettings = async () => {}, protection } = {}) {
+function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, remove, list,
+  ownsReceipt = true, platform = 'ios', items = [], openSettings = async () => {}, protection } = {}) {
   const state = [];
   const mutations = [];
   const calls = [];
   const pending = new Map();
   const requests = [];
   const refreshes = [];
+  const removalReads = [];
   const bytes = new Uint8Array([1, 2, 3]).buffer;
   const chosen = { file: bytes, name: 'fixture.jpg', contentType: 'image/jpeg' };
   const query = { isPending: true, isPaused: true };
@@ -76,6 +78,19 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     return { remove: () => listeners.delete(listener) };
   } };
   const navigation = { isFocused: () => focused };
+  const client = { from(table) {
+    const filters = [];
+    return {
+      select() { return this; },
+      eq(name, value) { filters.push([name, value]); return this; },
+      is(name, value) { filters.push([name, value]); return this; },
+      abortSignal() { return this; },
+      async maybeSingle() {
+        removalReads.push([table, filters]);
+        return { error: null, data: table === 'transactions' ? { account_id: 'account' } : ownsReceipt ? { id: 'account' } : null };
+      },
+    };
+  } };
   const modules = {
     react: {
       Activity: 'Activity',
@@ -115,7 +130,11 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online, subscribe: () => () => {} },
       useQuery: () => query,
-      useQueryClient: () => ({ invalidateQueries: async () => { refreshes.push('refresh'); } }),
+      useQueryClient: () => ({
+        invalidateQueries: async () => { refreshes.push('refresh'); },
+        cancelQueries: async () => {},
+        setQueryData: (_key, update) => { query.data = typeof update === 'function' ? update(query.data) : update; },
+      }),
       useMutation: (options) => {
         const slot = mutations.length;
         mutations.push(options);
@@ -139,9 +158,14 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
         return download ? download(id) : Promise.resolve(new Blob([bytes]));
       },
       receiptFileName: ({ id }) => `${id}.jpg`,
-      deleteTransactionReceipt: (_client, id) => remove?.(id),
+      deleteTransactionReceipt: (_client, id, signal) => remove?.(id, signal),
+      fetchTransactionReceipts: (_client, id, signal) => {
+        removalReads.push(['list', id]);
+        return list?.(id, signal) ?? Promise.resolve(query.data);
+      },
     },
-    '../lib/auth': { useAuth: () => ({ client: {}, sessionScope }) },
+    '../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'reader' } }, sessionScope }) },
+    '../lib/requestDeadline': { withQueryDeadline },
     '../lib/deviceLock': { ProtectOlderAndroid: 'ProtectOlderAndroid' },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...access, monitor }) },
     '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: chooseFile ?? (async () => chosen), prepareReceiptView: prepare,
@@ -159,7 +183,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
   const TransactionReceipt = (props) => renderReceipt({ ...props, transactionId });
 
   return {
-    mutations, calls, requests, refreshes, chosen, access,
+    mutations, calls, requests, refreshes, removalReads, chosen, access,
     get closed() { return closed; },
     replaceSession() { sessionScope = {}; },
     replaceTransaction() { transactionId = 'other-transaction'; },
@@ -365,7 +389,8 @@ test('preview failures leave an authenticated save action for the receipt the us
   }
 });
 
-const savedReceipt = { id: 'saved-image', description: 'Parking', content_type: 'image/jpeg', state: 'available', size_bytes: 5, created_at: '2026-12-21' };
+const savedReceipt = { id: 'saved-image', transaction_id: 'fixture', household_id: 'home', owner_user_id: 'reader',
+  description: 'Parking', content_type: 'image/jpeg', state: 'available', size_bytes: 5, created_at: '2026-12-21' };
 const purchase = { key: 'purchase-v1', currency: 'USD', postedCents: -800 };
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -440,10 +465,170 @@ test('Close still waits for a receipt write to settle', async () => {
   assert.equal(pending('Button', 'Remove receipt').loading, true);
   pending('LedgerActionDialog').onClose();
   assert.equal(view.closed, 0);
-  removal.resolve();
+  removal.resolve({ removed: true });
   await flush();
   view.render()('LedgerActionDialog').onClose();
   assert.equal(view.closed, 1);
+});
+
+function requestRemoval(view) {
+  view.connect();
+  view.render()('Button', 'Remove').onPress();
+  view.render()('Button', 'Remove receipt').onPress();
+}
+
+test('a stalled delete and its status check release the dialog without retrying or accepting late results', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const write = Promise.withResolvers();
+  const read = Promise.withResolvers();
+  const writes = [], reads = [];
+  const view = gallery({
+    items: [savedReceipt],
+    remove: (_id, signal) => { writes.push(signal); return write.promise; },
+    list: (_id, signal) => { reads.push(signal); return read.promise; },
+  });
+  requestRemoval(view);
+  t.mock.timers.tick(15_000);
+  await flush();
+  assert.equal(writes[0].aborted, true);
+  assert.equal(reads[0].aborted, false);
+  t.mock.timers.tick(15_000);
+  await flush();
+  assert.equal(reads[0].aborted, true);
+  assert.equal(view.render()('Button', 'Check removal status').disabled, false);
+  write.resolve({ removed: true });
+  read.resolve([]);
+  await flush();
+  assert.equal(writes.length, 1);
+  assert.deepEqual(view.removalReads, [['list', 'fixture']]);
+  const screen = view.render();
+  assert.ok(screen('Button', 'Check removal status'));
+  screen('LedgerActionDialog').onClose();
+  assert.equal(view.closed, 1);
+});
+
+test('a lost removal reply checks the fresh list by ID and keeps another receipt with the same description', async () => {
+  const reply = Promise.withResolvers();
+  const writeIds = [];
+  const other = { ...savedReceipt, id: 'another' };
+  const view = gallery({ items: [savedReceipt, other], remove: async (id) => {
+    writeIds.push(id);
+    throw new Error('Reply lost');
+  }, list: () => reply.promise });
+  requestRemoval(view);
+  await flush();
+  view.changeReceipts([other]);
+  assert.equal(view.render()('ErrorNotice'), undefined);
+  assert.ok(view.render()('Button', 'Remove receipt').loading);
+  reply.resolve([other]);
+  await flush();
+  let result = view.render();
+  assert.ok(result('Button', 'Open'));
+  assert.equal(result('Button', 'Open', 1), undefined);
+  assert.equal(result('Text', undefined, 3).children, 'Receipt removed.');
+  assert.equal(result('ErrorNotice'), undefined);
+  assert.deepEqual(writeIds, [savedReceipt.id]);
+  assert.deepEqual(view.removalReads, [['list', 'fixture']]);
+
+  // A read that was already in flight cannot bring a confirmed removal back.
+  view.changeReceipts([savedReceipt, other]);
+  result = view.render();
+  assert.equal(result('Button', 'Open', 1), undefined);
+  assert.equal(result('ErrorNotice'), undefined);
+});
+
+test('a lost reply for the last receipt verifies the owned transaction before describing an empty list', async () => {
+  for (const ownsReceipt of [true, false]) {
+    const writeIds = [];
+    const view = gallery({ items: [savedReceipt], ownsReceipt, remove: async (id) => {
+      writeIds.push(id);
+      throw new Error('Reply lost');
+    }, list: async () => [] });
+    requestRemoval(view);
+    await flush();
+    const result = view.render();
+    assert.equal(result('ErrorNotice'), undefined);
+    assert.deepEqual(writeIds, [savedReceipt.id]);
+    assert.deepEqual(view.removalReads, [
+      ['list', 'fixture'],
+      ['transactions', [['id', 'fixture'], ['household_id', 'home'], ['deleted_at', null]]],
+      ['accounts', [['id', 'account'], ['owner_user_id', 'reader'], ['household_id', 'home'],
+        ['deleted_at', null], ['merged_into_account_id', null]]],
+    ]);
+    if (ownsReceipt) {
+      assert.equal(result('Text', undefined, 2).children, 'The refreshed list no longer shows this receipt.');
+      assert.equal(result('Button', 'Check removal status'), undefined);
+    } else {
+      assert.match(result('Text').children, /Could not confirm whether this receipt was removed/);
+      result('Button', 'Check removal status').onPress();
+      await flush();
+      assert.deepEqual(writeIds, [savedReceipt.id]);
+      assert.ok(view.render()('Button', 'Check removal status'));
+    }
+  }
+});
+
+test('a pending removal is distinct from a denied status check and can be finished by explicit request', async () => {
+  const writes = [];
+  let canCheck = false;
+  const view = gallery({ items: [savedReceipt], remove: async (id) => {
+    writes.push(id);
+    if (writes.length === 1) throw new Error('Reply lost');
+    return { removed: true };
+  }, list: async () => {
+    if (!canCheck) throw new Error('Permission is unavailable');
+    return [{ ...savedReceipt, state: 'deleting' }];
+  } });
+  requestRemoval(view);
+  await flush();
+  const unknown = view.render();
+  assert.equal(unknown('ErrorNotice'), undefined);
+  assert.match(unknown('Text').children, /Could not confirm whether this receipt was removed/);
+  canCheck = true;
+  unknown('Button', 'Check removal status').onPress();
+  await flush();
+  assert.deepEqual(writes, [savedReceipt.id]);
+  const pending = view.render();
+  assert.equal(pending('Text').children, 'Receipt removal is pending.');
+  pending('Button', 'Finish removal').onPress();
+  await flush();
+  assert.deepEqual(writes, [savedReceipt.id, savedReceipt.id]);
+  assert.equal(view.render()('Text', undefined, 2).children, 'Receipt removed.');
+});
+
+test('a latest list that drops a previously present receipt requires another read-only status check', async () => {
+  let rows = [savedReceipt];
+  let writes = 0;
+  const view = gallery({ items: rows, remove: async () => { writes++; throw new Error('Reply lost'); }, list: async () => rows });
+  requestRemoval(view);
+  await flush();
+  assert.match(view.render()('Text', undefined, 1).children, /still in the refreshed list/);
+  rows = [];
+  view.changeReceipts(rows);
+  const unknown = view.render();
+  assert.equal(unknown('Button', 'Remove receipt'), undefined);
+  unknown('Button', 'Check removal status').onPress();
+  await flush();
+  assert.equal(writes, 1);
+  assert.equal(view.render()('Text', undefined, 2).children, 'The refreshed list no longer shows this receipt.');
+});
+
+test('a fresh removal result from a retired access revision cannot replace the current gallery', async () => {
+  const late = Promise.withResolvers();
+  let requestSignal;
+  const other = { ...savedReceipt, id: 'another' };
+  const view = gallery({ items: [savedReceipt, other], remove: async () => { throw new Error('Reply lost'); },
+    list: (_id, signal) => { requestSignal = signal; return late.promise; } });
+  requestRemoval(view);
+  await flush();
+  view.changeAccess({ revision: 1 });
+  assert.equal(requestSignal.aborted, true);
+  late.resolve([other]);
+  await flush();
+  const result = view.render();
+  assert.ok(result('Button', 'Check removal status'));
+  result('Button', 'Cancel').onPress();
+  assert.ok(view.render()('Button', 'Open', 1));
 });
 
 test('a saved image reuses its preview bytes for explicit on-device reading and split review', async () => {

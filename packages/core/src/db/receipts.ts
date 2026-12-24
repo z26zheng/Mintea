@@ -60,8 +60,9 @@ export function downloadTransactionReceipt(client: MinteaClient, id: string, sig
   return invokeFunction<Blob>(client, 'transaction-receipt', { action: 'download', receiptId: id }, undefined, signal);
 }
 
-export function deleteTransactionReceipt(client: MinteaClient, id: string) {
-  return invokeFunction<{ removed: true }>(client, 'transaction-receipt', { action: 'delete', receiptId: id, confirm: true });
+export function deleteTransactionReceipt(client: MinteaClient, id: string, signal?: RequestSignal) {
+  return invokeFunction<{ removed: true }>(client, 'transaction-receipt',
+    { action: 'delete', receiptId: id, confirm: true }, undefined, signal);
 }
 
 export function receiptFileName(receipt: TransactionReceiptRow): string {
