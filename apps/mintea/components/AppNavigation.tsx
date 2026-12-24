@@ -244,7 +244,8 @@ export function AppNavigation({ current }: { current?: string }) {
     const href = destinationHref(dest);
     const footerHelp = fixedSidebar && dest === help;
     const isCurrentPage = current === dest.route;
-    const active = isCurrentPage || (dest === more && secondary.some((s) => s.route === current));
+    const isCurrentSection = isCompact && dest === more && secondary.some((s) => s.route === current);
+    const active = isCurrentPage || isCurrentSection;
     const badge = count > 0 && (dest === inbox || dest === more);
     const label = rail ? dest.short ?? dest.label : dest.label;
     const color = active ? (isDark ? '#A3EFC7' : '#006342') : colors.textMuted;
@@ -272,7 +273,7 @@ export function AppNavigation({ current }: { current?: string }) {
           accessibilityLabel={badge ? `${label}, ${count} unread ${count === 1 ? 'notification' : 'notifications'}` : label}
           {...(Platform.OS === 'web' && !isCompact ? { dataSet: { navigationDestination: dest.route } } : {})}
           accessibilityState={{ selected: Platform.OS === 'web' ? isCurrentPage : active }}
-          aria-current={isCurrentPage ? 'page' : undefined}
+          aria-current={isCurrentPage ? 'page' : Platform.OS === 'web' && isCurrentSection ? 'location' : undefined}
           className={`items-center rounded-2xl ${focus} ${isCompact
             ? 'min-h-[54px] min-w-0 flex-1 justify-center gap-0.5 px-0.5 py-1 active:bg-ink-100 dark:active:bg-ink-800'
             : `${surface} ${footerHelp ? 'min-h-11 min-w-11 flex-row justify-center gap-1 px-1' : sideItem} ios:min-h-[44px] android:min-h-[48px]`}`}

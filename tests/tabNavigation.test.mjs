@@ -445,18 +445,40 @@ test('web and wide navigation do not subscribe to native keyboard events', () =>
   }
 });
 
-test('compact More represents its own page and keeps the visual highlight on child pages', () => {
+test('compact web navigation distinguishes the current page from the current More section', () => {
   const nav = keyboardNavigation('web');
-  const moreLink = (route) => nav.render(route).props.children
-    .find(({ props }) => props.href === '/(tabs)/more').props.children.props;
-  const more = moreLink('more');
-  assert.equal(more['aria-current'], 'page');
-  assert.equal(more.accessibilityState.selected, true);
-  const bills = moreLink('bills');
-  assert.equal(bills['aria-current'], undefined);
-  assert.equal(bills.accessibilityState.selected, false);
-  assert.equal(bills.children[0].props.className, more.children[0].props.className);
-  assert.equal(bills.children[1].props.className, more.children[1].props.className);
+  const currentLinks = (route) => nav.render(route).props.children.filter(({ props }) => props.children.props['aria-current']);
+  const verify = (route, href, current, selected) => {
+    const links = currentLinks(route);
+    assert.equal(links.length, 1, route);
+    assert.equal(links[0].props.href, href);
+    const control = links[0].props.children.props;
+    assert.equal(control['aria-current'], current);
+    assert.equal(control.accessibilityState.selected, selected);
+    const { Pressable } = require('react-native-web');
+    const markup = renderToStaticMarkup(createElement(Pressable, {
+      accessibilityRole: control.accessibilityRole, href, 'aria-current': control['aria-current'],
+    }));
+    assert.match(markup, new RegExp(`<a [^>]*aria-current="${current}"`));
+    return control;
+  };
+  verify('accounts', '/(tabs)/accounts', 'page', true);
+  const more = verify('more', '/(tabs)/more', 'page', true);
+  for (const { route } of appDestinations.secondary) {
+    const child = verify(route, '/(tabs)/more', 'location', false);
+    assert.equal(child.children[0].props.className, more.children[0].props.className);
+    assert.equal(child.children[1].props.className, more.children[1].props.className);
+  }
+});
+
+test('wide web navigation marks the secondary route as the current page', () => {
+  for (const width of [900, 1280]) {
+    const nav = keyboardNavigation('web', false, { width });
+    const [scroll] = nav.pages(nav.render('bills').props.children.filter(Boolean)).props.children;
+    const links = scroll.props.children.flatMap((child) => child?.props?.children ?? []).filter((child) => child?.type === 'Link');
+    const current = links.filter(({ props }) => props.children.props['aria-current']);
+    assert.deepEqual(current.map(({ props }) => [props.href, props.children.props['aria-current']]), [['/(tabs)/bills', 'page']]);
+  }
 });
 
 test('compact navigation reserves the same icon space and gives the selected destination a visible pill', () => {
