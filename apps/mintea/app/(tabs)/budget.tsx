@@ -138,7 +138,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const navigation = useNavigation<{ setParams(next: Partial<typeof params>): void }>();
   const { month: monthParam, fromOverview, fromBudgetAlert, targetId, categoryId, dueOn } = params;
   const hasReminderLink = fromBudgetAlert !== undefined;
-  const openingOverview = fromOverview === '1' && !hasReminderLink;
+  const openingStarter = fromOverview === 'starter' && !hasReminderLink;
+  const openingOverview = openingStarter || (fromOverview === '1' && !hasReminderLink);
   const reminderLink = useMemo(() => fromBudgetAlert === '1'
     ? parseBudgetReminderTarget({ targetId, categoryId, dueOn }) : null, [fromBudgetAlert, targetId, categoryId, dueOn]);
   const { colors } = useTheme();
@@ -220,14 +221,6 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     resetMonthView();
     if (selectedTarget?.month !== month) setSelectedTarget(undefined);
   }
-
-  useEffect(() => {
-    if (!openingOverview || !focused || !calendarReady || editing) return;
-    setPanel('categories');
-    setSelectedTarget(undefined);
-    resetMonthView();
-    navigation.setParams({ fromOverview: undefined, month: undefined });
-  }, [openingOverview, focused, calendarReady, editing, navigation, resetMonthView]);
 
   const purchaseExpanded = purchaseMonth === month && month === currentMonth;
   const viewerId = session?.user.id;
@@ -536,6 +529,15 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     partialActivity: partial,
     hasLimits: Boolean(monthCap.data || plans.data?.length || summary?.active.size),
   });
+  const checkingStarter = openingStarter && online && budgetReads.some((read) => !read.isPaused && (read.isPending || read.isFetching));
+  useEffect(() => {
+    if (!openingOverview || !focused || !calendarReady || budgetBusy || checkingStarter) return;
+    setPanel('categories');
+    setSelectedTarget(undefined);
+    resetMonthView();
+    navigation.setParams({ fromOverview: undefined, month: undefined });
+    if (openingStarter && starter) setCapEditor({ month: currentMonth, cap: null });
+  }, [openingOverview, openingStarter, focused, calendarReady, budgetBusy, checkingStarter, starter, currentMonth, navigation, resetMonthView]);
   const currencyScope = targetAccessReady && spending.isSuccess && !spending.isFetching && !spending.isPaused
     ? spending.data : undefined;
   const reportCurrencies = [...new Set([...(currencyScope?.accountCurrencies ?? []), ...(currencyScope?.otherCurrencies ?? [])])]
@@ -818,7 +820,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
 
       {menu || picker || editor || inactiveRemoval || targetEditor || copyMonth || resetMonth || capEditor || weeklyEditor || openSavings ? (
         <DialogFocusReturn fallback={inactiveRemoval ? outsideTrigger : openSavings ? savingsTrigger : weeklyEditor ? weeklyTrigger : capEditor ? capTrigger : undefined}
-          section={inactiveRemoval ? budgetHeading : undefined} />
+          section={inactiveRemoval || capEditor ? budgetHeading : undefined} />
       ) : null}
       {openSavings && viewerId && profile.data && householdId ? (
         <BudgetSavingsPreview key={`${savingsScope}:${month}`} client={client} scope={{ userId: viewerId, householdId }}

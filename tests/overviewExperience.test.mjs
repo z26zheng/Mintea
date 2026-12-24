@@ -1087,7 +1087,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   reads.accounts = successful([]);
   const first = render();
   assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Add your first account/);
-  assert.match(first, /Add your first account.*Add manual account.*Open Budget.*December budget.*Set your first limit/);
+  assert.match(first, /Add your first account.*Add manual account.*Open Budget.*December budget.*Set your first monthly cap/);
+  actions.get('Set your first monthly cap for December')();
+  assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } });
   assert.doesNotMatch(first, /Balance chart|Recent activity|December cash flow|Review removed accounts/);
   assert.equal(calls.get('chart'), false);
   assert.equal(calls.get('activity'), false);
@@ -1146,7 +1148,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   reads.cap = successful({ cap_cents: 15_000 });
   actions.get('Skip for now')();
   const skipped = render();
-  assert.doesNotMatch(skipped, /Add your first account|Add manual account|Review removed accounts|Set your first limit/);
+  assert.doesNotMatch(skipped, /Add your first account|Add manual account|Review removed accounts|Set your first monthly cap/);
   assert.equal(calls.get('recent-manual-account-removals'), false);
   assert.match(skipped, /Weekly review.*December budget.*\$150\.00.*Left under the cap.*Show account setup/);
   assert.equal(focused.at(-1), 'Show account setup');

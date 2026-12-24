@@ -12,6 +12,7 @@ import * as budget from '../packages/core/src/domain/budget.ts';
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { budgetMonthFromLink } from '../apps/mintea/lib/authFlow.ts';
+import { showBudgetStarter } from '../apps/mintea/components/budget/budgetStarter.ts';
 
 const require = createRequire(import.meta.url);
 const { QueryClient, QueryObserver } = require('@tanstack/react-query');
@@ -51,6 +52,7 @@ function screen(name, limitStore) {
   const plans = [];
   const reminders = [];
   const state = [];
+  const effects = [];
   const limitControls = new Map();
   let slot;
   const currentProfile = () => ({ error: null, refetch: noop, dataUpdatedAt: 1, ...profile });
@@ -66,6 +68,7 @@ function screen(name, limitStore) {
     '../../lib/authFlow': { budgetMonthFromLink },
     ...(limitStore ? { react: {
       ...React,
+      useEffect(effect) { effects.push(effect); },
       useState(initial) {
         const index = slot++;
         if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
@@ -158,9 +161,10 @@ function screen(name, limitStore) {
       BudgetSpendingRow: (props) => { limitControls.set(props.label, props); return null; },
     },
     '../../components/budget/BudgetDialog': { BudgetDialog: (props) => { limitControls.set('dialog', props); return props.children; } },
+    '../../components/budget/BudgetCapEditor': { BudgetCapEditor: (props) => { limitControls.set('cap editor', props); return 'Set an overall spending cap'; } },
     '../../components/Switch': { Switch: empty },
     '../../components/DialogFocusReturn': { DialogFocusReturn: empty },
-    '../../components/budget/budgetStarter': { showBudgetStarter: () => false },
+    '../../components/budget/budgetStarter': { showBudgetStarter },
     '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff: (props) => reminders.push(props) },
     '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({}) },
     '../../components/planning/usePlanAccounts': {
@@ -238,7 +242,9 @@ function screen(name, limitStore) {
       focusEffects.length = 0;
       profile = nextProfile;
       viewer = nextViewer;
-      return renderToStaticMarkup(React.createElement(exports.default));
+      const html = renderToStaticMarkup(React.createElement(exports.default));
+      for (const effect of effects.splice(0)) effect();
+      return html;
     },
   };
 }
@@ -592,6 +598,59 @@ test('Budget month controls store just the month, and an unpinned month follows 
 
   view.setParams({ month: '2026-12', fromOverview: '1' });
   assert.match(render(), /Budget month 2027-02-01/);
+});
+
+test('the Home cap shortcut waits for the current month and opens the starter editor once', () => {
+  const view = screen('budget', {});
+  const verified = { isSuccess: true, data: reader };
+  const render = () => view.render(verified);
+  view.setParams({ month: '2026-10', fromOverview: 'starter' });
+  view.render();
+  assert.deepEqual(view.paramChanges, []);
+  view.setBudgetResults({ cap: { isFetching: true } });
+  assert.match(render(), /Budget month 2026-12-01/);
+  assert.doesNotMatch(render(), /Set an overall spending cap/);
+  assert.deepEqual(view.paramChanges, []);
+  view.setBudgetResults({});
+  render();
+  assert.match(render(), /Set an overall spending cap/);
+  const editor = view.limitControls.get('cap editor');
+  assert.equal(editor.month, '2026-12-01');
+  assert.equal(editor.cap, null);
+  assert.deepEqual(view.paramChanges, [{ fromOverview: undefined, month: undefined }]);
+  editor.close();
+  assert.doesNotMatch(render(), /Set an overall spending cap/);
+  assert.equal(view.paramChanges.length, 1);
+});
+
+test('the Home cap shortcut respects a verified limit, partial activity, and a Budget reminder', () => {
+  for (const results of [{ cap: { data: { cap_cents: 15000 } } }, { spending: { data: { rows: [], truncated: true } } }, {}]) {
+    const view = screen('budget', {});
+    const reminder = Object.keys(results).length === 0;
+    view.setParams({ fromOverview: 'starter', ...(reminder ? { fromBudgetAlert: '1' } : {}) });
+    view.setBudgetResults(results);
+    const render = () => view.render({ isSuccess: true, data: reader });
+    render();
+    assert.doesNotMatch(render(), /Set an overall spending cap/);
+    assert.equal(view.paramChanges.length, reminder ? 0 : 1);
+  }
+});
+
+test('the Home cap shortcut waits for the active limit draft to dismiss', () => {
+  const { view, control, render } = sharedLimitFixture();
+  control('Monthly limit (USD)').onChangeText('51.42');
+  view.setParams({ fromOverview: 'starter' });
+  assert.match(render(), /Budget month 2026-11-01/);
+  assert.equal(control('Monthly limit (USD)').value, '51.42');
+  assert.equal(control('cap editor'), undefined);
+  assert.deepEqual(view.paramChanges, [{ month: '2026-11' }]);
+  control('dialog').close();
+  render();
+  control('Discard changes').onPress();
+  view.setBudgetResults({});
+  render();
+  assert.match(render(), /Set an overall spending cap/);
+  assert.equal(control('cap editor').month, '2026-12-01');
 });
 
 test('Budget defers history navigation until the old month’s limit editor closes', () => {

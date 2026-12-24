@@ -525,7 +525,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : monthlyBudgetAmounts?.room &&
       (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
       <BudgetSnapshot variant="overview" total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
-        irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget} />
+        irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget}
+        onStart={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } })} />
     ) : (
       <Card className="gap-3 p-5">
         <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">This month’s budget exceeds the supported range.</Text>

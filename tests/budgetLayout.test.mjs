@@ -63,8 +63,8 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   const fields = new Map();
   let dialog;
   let index;
-  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint }) => {
-    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint });
+  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint, variant }) => {
+    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint, variant });
     return children ?? label;
   };
   const modules = {
@@ -2679,9 +2679,10 @@ test('compact weekly pace starts closed and opens the original target for the se
   assert.equal(desktop.buttons.has('Previous week'), true);
 });
 
-test('the Budget starter explains cash and spending only for current, settled budgets with no limits', async () => {
+test('the Budget starter puts setup before posted spending only for the current, settled month with no limits', async () => {
   const { showBudgetStarter } = await import('../apps/mintea/components/budget/budgetStarter.ts');
   const view = budgetView('BudgetSummary');
+  view.dimensions.width = 320;
   const complete = { isSuccess: true, isPaused: false, isFetching: false };
   const situation = { verified: true, currentMonth: true, partialActivity: false, hasLimits: false };
   const actions = [];
@@ -2690,7 +2691,10 @@ test('the Budget starter explains cash and spending only for current, settled bu
     onCap: () => actions.push('cap'), onAdd: () => actions.push('category') };
 
   const starter = view.render({ ...props, starter: showBudgetStarter([complete, complete], situation) });
-  assert.match(starter, /Start with one limit.*If you have balances or expenses recorded, use Accounts and Reports as a guide.*Net credit.*\$6\.50/);
+  assert.match(starter, /Start with one limit.*Set monthly cap.*Add a category limit.*Net credit.*\$6\.50/);
+  assert.doesNotMatch(starter, /Flexible spending room|None set|Not set/);
+  assert.equal(view.buttons.get('Set monthly cap').variant ?? 'primary', 'primary');
+  assert.equal(view.buttons.get('Add a category limit').variant, 'ghost');
   assert.deepEqual(actions, []);
   view.buttons.get('Set monthly cap').onPress();
   view.buttons.get('Add a category limit').onPress();
@@ -2700,7 +2704,7 @@ test('the Budget starter explains cash and spending only for current, settled bu
   }
   for (const changed of [{ verified: false }, { currentMonth: false }, { partialActivity: true }, { hasLimits: true }]) {
     const starter = showBudgetStarter([complete], { ...situation, ...changed });
-    assert.doesNotMatch(view.render({ ...props, starter }), /Start with one limit/);
+    assert.match(view.render({ ...props, starter }), /Flexible spending room.*Net credit.*Set cap.*Add limit/);
   }
 });
 
