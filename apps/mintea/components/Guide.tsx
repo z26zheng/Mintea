@@ -23,16 +23,16 @@ import { PublicResourceHeader, PublicResourceLink, PublicSupportContact, publicF
 import { DecorativeIcon } from './ui';
 
 export function Guide({ kind }: { kind: GuideKind }) {
-  const { topic } = useLocalSearchParams<{ topic?: string | string[] }>();
+  const { topic, from } = useLocalSearchParams<{ topic?: string | string[]; from?: string | string[] }>();
   const initial = guideTopic(kind, topic);
-  const props = { kind, initial };
+  const props = { kind, initial, fromVerification: kind === 'help' && from === 'verification' };
   // These routes also work in a demo-only build and during account recovery.
   return isSupabaseConfigured
     ? <ConfiguredGuide key={initial?.id} {...props} />
     : <GuideBody key={initial?.id} {...props} canOpenAccount={false} />;
 }
 
-type GuideProps = { kind: GuideKind; initial: GuideTopic | undefined };
+type GuideProps = { kind: GuideKind; initial: GuideTopic | undefined; fromVerification: boolean };
 
 function ConfiguredGuide(props: GuideProps) {
   const { session, isRecoveringPassword, mfaStatus, isLoading, retainingSession } = useAuth();
@@ -44,10 +44,12 @@ function ConfiguredGuide(props: GuideProps) {
     canOpenAccount={Boolean(session && !isLoading && !retainingSession && !isRecoveringPassword && mfaStatus === 'ready')} />;
 }
 
-function GuideBody({ kind, initial, canOpenAccount, signInAction }: GuideProps & {
+function GuideBody({ kind, initial, fromVerification, canOpenAccount, signInAction }: GuideProps & {
   canOpenAccount: boolean; signInAction?: 'reset' | 'verify' | 'finish-reset' | undefined;
 }) {
   const dismiss = useDismiss('/');
+  // Return to the original screen so it can resume its invitation or recovery.
+  const continueVerification = useDismiss('/(auth)/verify-mfa');
   const remember = useRememberRouteModal();
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -148,7 +150,13 @@ function GuideBody({ kind, initial, canOpenAccount, signInAction }: GuideProps &
               <PublicResourceLink href="/(auth)/forgot-password" label="Reset your password" />
             ) : null}
             {(entry.id === 'sign-in' || entry.id === 'authenticator') && signInAction === 'verify' ? (
-              <PublicResourceLink href="/(auth)/verify-mfa" label="Continue sign-in verification" />
+              fromVerification ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Continue sign-in verification" onPress={continueVerification}
+                  className={`min-h-11 max-w-full flex-row items-center gap-2 self-start rounded-lg px-3 py-2.5 hover:bg-ink-100 dark:hover:bg-ink-800 ${focus}`}>
+                  <Text className={`shrink text-base font-semibold ${accent}`}>Continue sign-in verification</Text>
+                  <DecorativeIcon name="arrow-forward" color={colors.accent} size={17} />
+                </Pressable>
+              ) : <PublicResourceLink href="/(auth)/verify-mfa" label="Continue sign-in verification" />
             ) : null}
             {entry.id === 'sign-in' && signInAction === 'finish-reset' ? (
               <PublicResourceLink href="/(auth)/reset-password" label="Continue password reset" />

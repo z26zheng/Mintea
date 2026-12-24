@@ -278,7 +278,10 @@ export function AuthResourceLinks({ disabled = false }: { disabled?: boolean }) 
   );
 }
 
-type AuthResourceHref = '/help' | '/privacy' | { pathname: '/help'; params: { topic: 'authenticator' | 'restore-sign-in' } };
+type AuthResourceHref = '/help' | '/privacy' | {
+  pathname: '/help';
+  params: { topic: 'authenticator' | 'restore-sign-in' | 'sign-in'; from?: 'verification' };
+};
 
 export function AuthResourceLink({ href, label, disabled = false }: { href: AuthResourceHref; label: string; disabled?: boolean }) {
   const control = (

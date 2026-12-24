@@ -74,7 +74,7 @@ function AuthenticatorHelp({ disabled }: { disabled?: boolean }) {
         You can use a backup authenticator you’ve already added. From an already verified session, you can add one in Settings → Access → Two-factor sign-in.
       </Text>
       <View className="items-start">
-        <AuthResourceLink href={{ pathname: '/help', params: { topic: 'authenticator' } }}
+        <AuthResourceLink href={{ pathname: '/help', params: { topic: 'authenticator', from: 'verification' } }}
           label="Help with a lost authenticator" disabled={disabled} />
       </View>
     </View>

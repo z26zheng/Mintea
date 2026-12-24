@@ -125,7 +125,7 @@ function help(nodes) {
   const link = nodes.find(({ type, props }) => type === 'Link' && props.children.props.accessibilityLabel === 'Help with a lost authenticator');
   assert.ok(link);
   assert.equal(link.props.push, true);
-  assert.deepEqual(link.props.href, { pathname: '/help', params: { topic: 'authenticator' } });
+  assert.deepEqual(link.props.href, { pathname: '/help', params: { topic: 'authenticator', from: 'verification' } });
   return link;
 }
 
@@ -182,6 +182,9 @@ test('a slow first security check offers a scoped exit without navigating away o
     const prompt = view.render().find(({ type }) => type === 'AuthFrame').props;
     assert.match(prompt.description, platform === 'web' ? /all tabs/ : /on this device/);
     assert.doesNotMatch(prompt.description, new RegExp(invite));
+    const helpLink = view.render().find(({ type, props }) => type === 'Link' && props.children.props.accessibilityLabel === 'Sign-in help');
+    assert.equal(helpLink.props.push, true);
+    assert.deepEqual(helpLink.props.href, { pathname: '/help', params: { topic: 'sign-in', from: 'verification' } });
     view.auth.sessionScope = {};
     assert.equal(cancel(), undefined);
     stale.onPress();
@@ -309,6 +312,10 @@ test('cancelling verification during an account switch preserves the private Fam
       assert.equal(isActive(), true);
       view.auth.session = null;
     };
+    help(view.render()).props.children.props.onPress();
+    view.setFocused(false);
+    view.render();
+    view.setFocused(true);
     const cancel = view.render().find(({ props }) => props.label === 'Cancel and sign out');
     cancel.props.onPress();
     cancel.props.onPress();

@@ -1106,18 +1106,33 @@ test('public sign-in Help offers only the action available for the current auth 
   const session = { user: { id: 'fictional-reader' } };
   let auth;
   let topic = 'sign-in';
+  let from;
+  let canGoBack = true;
+  let resume;
+  let close;
+  const navigation = [];
+  const router = {
+    canGoBack: () => canGoBack, back: () => navigation.push('back'), replace: (href) => navigation.push(href),
+  };
+  const expo = { useRouter: () => router, useFocusEffect: empty, useLocalSearchParams: () => ({ topic, from }), Link: pass };
   const { Guide } = loadRoute('components/Guide.tsx', {
-    'expo-router': { useFocusEffect: empty, useLocalSearchParams: () => ({ topic }), Link: pass },
+    'expo-router': expo,
     'react-native': {
       Platform: { OS: 'web' }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty, Text: pass,
-      Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 2 }),
+      Pressable: ({ accessibilityLabel, onPress, children }) => {
+        if (accessibilityLabel === 'Continue sign-in verification') resume = onPress;
+        return children;
+      },
+      useWindowDimensions: () => ({ width: 320, fontScale: 2 }),
     }, 'react-native-safe-area-context': { SafeAreaView: pass },
     '../lib/auth': { useAuth: () => auth },
     '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
     '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/theme': theme,
-    '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty },
+    '../lib/useDismiss': loadRoute('lib/useDismiss.ts', { 'expo-router': expo }),
+    '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty },
     ...billGuideComponents, './PublicResources': {
-      ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty,
+      ...recoveryResources, PublicSupportContact: empty,
+      PublicResourceHeader: ({ onClose }) => { close = onClose; return null; },
       PublicResourceLink: ({ href, label }) => createElement('a', { href: typeof href === 'string' ? href : href.pathname }, label),
     },
   });
@@ -1137,7 +1152,23 @@ test('public sign-in Help offers only the action available for the current auth 
   auth = { session, isLoading: false, mfaStatus: 'required' };
   topic = 'authenticator';
   assert.match(render(), /Continue sign-in verification/);
+  from = 'verification';
+  assert.match(render(), /Continue sign-in verification/);
+  resume();
+  auth = { session, isLoading: false, mfaStatus: 'checking' };
   topic = 'sign-in';
+  assert.match(render(), /Continue sign-in verification/);
+  resume();
+  auth = { session, isLoading: false, mfaStatus: 'ready' };
+  assert.doesNotMatch(render(), /Continue sign-in verification/);
+  close();
+  canGoBack = false;
+  auth = { session, isLoading: false, mfaStatus: 'required' };
+  assert.match(render(), /Continue sign-in verification/);
+  resume();
+  close();
+  assert.deepEqual(navigation, ['back', 'back', 'back', '/(auth)/verify-mfa', '/']);
+  from = undefined;
   auth = { session, isLoading: false, mfaStatus: 'ready', isRecoveringPassword: true };
   assert.match(render(), /href="\/\(auth\)\/reset-password">Continue password reset/);
 });

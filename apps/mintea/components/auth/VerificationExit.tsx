@@ -55,7 +55,8 @@ function SlowVerification({ invite, reviewFamily }: { invite: string | null; rev
       description={description} announceDescription={failed} compact={failed} webFocus={failed && !cancelling ? retry : undefined}>
       <CancelVerification invite={invite} reviewFamily={reviewFamily} action={action} retry={retry}
         cancelling={cancelling} onCancelChange={setCancelling} />
-      <AuthResourceLink href="/help" label="Sign-in help" disabled={cancelling || verificationExit === 'pending'} />
+      <AuthResourceLink href={{ pathname: '/help', params: { topic: 'sign-in', from: 'verification' } }}
+        label="Sign-in help" disabled={cancelling || verificationExit === 'pending'} />
     </AuthFrame>
   );
 }
