@@ -6,7 +6,7 @@ import {
 import { checkExportActive } from './exportCancellation';
 
 import {
-  ARCHIVE_FIELDS, ARCHIVE_LIMIT, archiveIds, archiveInteger, assembleArchive, assertArchiveAccess, canArchiveBill,
+  ARCHIVE_FIELDS, ARCHIVE_LIMIT, archiveBillPaymentScope, archiveIds, archiveInteger, assembleArchive, assertArchiveAccess, canArchiveBill,
   canArchiveInvestmentCashFlows, canArchiveOpenLots, isArchiveInteger, projectArchiveAttributions, projectArchiveRows,
   projectArchiveSharingHistory, readArchivePages,
   type ArchiveAccess, type ArchiveLocalPlan, type ArchiveRow, type ArchiveRows, type ArchiveSection,
@@ -457,10 +457,76 @@ async function verifyArchiveLedger(client: MinteaClient, access: ArchiveAccess, 
   await verifyArchiveCatalog(client, access, ledger.catalog, signal);
 }
 
+const billPaymentsChanged = 'Could not verify your bill payment matches. Prepare the archive again.';
+const billPaymentFields = [
+  'bill_id', 'nominal_date', 'payment_id', 'payment_date', 'amount_cents', 'plan_revision', 'occurrence_revision', 'payment_revision',
+] as const;
+type ArchiveBillPaymentScope = { bills: ArchiveRow[]; transactions: ArchiveRow[] };
+type ReviewedArchiveBillPayments = ArchiveBillPaymentScope & { matches: ArchiveRow[] };
+
+async function readArchiveBillPaymentMatches(client: MinteaClient, access: ArchiveAccess, scope: ArchiveBillPaymentScope,
+  signal: AbortSignal,
+) {
+  if (!scope.bills.length) return [];
+  const eligible = archiveBillPaymentScope(access, scope.bills, scope.transactions);
+  let loaded = 0;
+  const matches = await readArchivePages({ keys: ['bill_id', 'nominal_date'], signal, onPage: (count) => {
+    loaded += count;
+    if (loaded > ARCHIVE_LIMIT) throw new Error(billPaymentsChanged);
+  }, load: async (cursor) => {
+    // Billing history carries evidence and review credentials. This handoff
+    // reads only its references and verification fields from the owner view.
+    let request = client.rpc('read_reviewed_bill_payment_matches', { p_household_id: access.householdId })
+      .select(select(billPaymentFields)).order('bill_id').order('nominal_date').limit(PAGE_SIZE).abortSignal(signal) as unknown as Query;
+    if (cursor) request = after(request, ['bill_id', 'nominal_date'], cursor);
+    const { data, error } = await request;
+    checkExportActive(signal);
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+    if (!cursor && (code === 'PGRST202' || (code === '42883' && error && typeof error === 'object' && 'message' in error &&
+        /^function (?:public\.)?read_reviewed_bill_payment_matches\(/.test(String(error.message))))) return [];
+    if (error || !data) throw new Error(billPaymentsChanged);
+    return data;
+  } });
+  const seenPayments = new Set<string>();
+  return matches.flatMap((row) => {
+    if (!eligible(row.bill_id, row.payment_id)) return [];
+    if (typeof row.payment_id !== 'string' || seenPayments.has(row.payment_id) || typeof row.nominal_date !== 'string' ||
+        typeof row.payment_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.nominal_date) || !/^\d{4}-\d{2}-\d{2}$/.test(row.payment_date) ||
+        typeof row.amount_cents !== 'string' || !/^[1-9]\d*$/.test(row.amount_cents) ||
+        typeof row.plan_revision !== 'string' || !timestamp.test(row.plan_revision) ||
+        typeof row.payment_revision !== 'string' || !timestamp.test(row.payment_revision) ||
+        (row.occurrence_revision !== null && (typeof row.occurrence_revision !== 'string' || !timestamp.test(row.occurrence_revision)))) {
+      throw new Error(billPaymentsChanged);
+    }
+    seenPayments.add(row.payment_id);
+    return [Object.fromEntries(billPaymentFields.map((field) => [field, row[field]]))];
+  });
+}
+
+function assertArchiveBillPaymentBasis(matches: ArchiveRow[], bills: ArchiveRow[], occurrences: ArchiveRow[], transactions: ArchiveRow[]) {
+  const billById = new Map(bills.map((bill) => [bill.id, bill]));
+  const occurrenceRevisions = new Map(occurrences.map(({ bill_id, nominal_date, updated_at }) => [`${bill_id}/${nominal_date}`, updated_at]));
+  const ledger = new Map(transactions.map((row) => [row.id, row]));
+  for (const match of matches) {
+    const bill = billById.get(match.bill_id);
+    const payment = ledger.get(match.payment_id);
+    if (bill?.updated_at !== match.plan_revision ||
+        (occurrenceRevisions.get(`${match.bill_id}/${match.nominal_date}`) ?? null) !== match.occurrence_revision ||
+        !payment || payment.updated_at !== match.payment_revision || payment.date !== match.payment_date ||
+        typeof payment.currency !== 'string' || payment.currency.trim().toUpperCase() !== bill?.currency ||
+        archiveInteger(payment.amount_cents) !== `-${match.amount_cents}`) throw new Error(billPaymentsChanged);
+  }
+}
+
+function assertArchiveBillPayments(reviewed: ArchiveRow[], current: ArchiveRow[]) {
+  if (JSON.stringify(reviewed) !== JSON.stringify(current)) throw new Error(billPaymentsChanged);
+}
+
 export async function verifyArchiveBeforeSave(
   client: MinteaClient, access: ArchiveAccess, sharingHistory: PortableSharingHistory,
   savingsTransfers: ArchiveSavingsTransferReview, openLots: OpenLotsReview, activitySearches: SavedActivitySearch[], signal: AbortSignal,
-  options: { investmentDisposals?: ArchiveRow[]; irregularFunding?: ArchiveRow[]; ledger?: ReviewedArchiveLedger } = {},
+  options: { investmentDisposals?: ArchiveRow[]; irregularFunding?: ArchiveRow[]; ledger?: ReviewedArchiveLedger;
+    billPayments?: ReviewedArchiveBillPayments } = {},
 ) {
   const before = await readArchiveAccess(client, access.readerId, signal);
   assertArchiveAccess(access, before);
@@ -492,6 +558,8 @@ export async function verifyArchiveBeforeSave(
   if (options.irregularFunding && JSON.stringify(options.irregularFunding) !== JSON.stringify(currentIrregularFunding)) {
     throw new Error('Your private funding history changed. Prepare the archive again.');
   }
+  if (options.billPayments) assertArchiveBillPayments(options.billPayments.matches,
+    await readArchiveBillPaymentMatches(client, after, options.billPayments, signal));
   checkExportActive(signal);
 }
 
@@ -522,7 +590,8 @@ export async function prepareArchive(client: MinteaClient, options: {
     restrict: (query: Query) => Query = (query) => query, keys?: string[]) => {
     const values = [...ids];
     const results: ArchiveRow[] = [];
-    const fields = section === 'transactions' ? [...ARCHIVE_FIELDS.transactions, 'updated_at'] : ARCHIVE_FIELDS[section];
+    const fields = section === 'transactions' || section === 'bill_occurrences'
+      ? [...ARCHIVE_FIELDS[section], 'updated_at'] : ARCHIVE_FIELDS[section];
     for (let start = 0; start < values.length; start += ID_BATCH) {
       const batch = values.slice(start, start + ID_BATCH);
       const loaded = await paged(() => restrict(table(client, name, fields, signal).in(column, batch)), signal, addPage, keys);
@@ -545,7 +614,8 @@ export async function prepareArchive(client: MinteaClient, options: {
     paged(() => table(client, 'savings_goals', [...ARCHIVE_FIELDS.savings_goals, 'revision'], signal)
       .eq('household_id', access.householdId).eq('owner_user_id', readerId), signal, addPage),
     personal('saved_reports', 'saved_reports'),
-    personal('bill_plans', 'recurring_bill_plans', 'user_id'),
+    paged(() => table(client, 'recurring_bill_plans', [...ARCHIVE_FIELDS.bill_plans, 'updated_at'], signal)
+      .eq('household_id', access.householdId).eq('user_id', readerId), signal, addPage),
     household('budget_category_plans', 'budget_category_plans'),
     household('budget_month_caps', 'budget_month_caps', ['month']),
     personal('budget_tag_plans', 'budget_tag_plans'),
@@ -564,11 +634,12 @@ export async function prepareArchive(client: MinteaClient, options: {
   const transactionIds = archiveIds(transactions);
   const activeAccountIds = archiveIds(access.accounts.filter((row) => row.is_hidden !== true));
   const visibleBills = bill_plans.filter((bill) => canArchiveBill(bill, accountIds, activeAccountIds));
+  const billPaymentScope = { bills: visibleBills, transactions };
   const savingsGoalIds = archiveIds(savings_goals);
   const goalsForTransferReview = savingsGoalVersions(savings_goals);
   const [transaction_tags, bill_occurrences, savings_funding, savings_contributions, savings_transfer_receipts, investment_holding_prices, openLots,
     receipts, bank_activity_reviews, notification_preferences, savings_contribution_plans, savings_contribution_plan_entries,
-    investment_disposals, irregularFunding] = await Promise.all([
+    investment_disposals, irregularFunding, billPaymentMatches] = await Promise.all([
     // The join table has no independent id. Sort by its complete primary key.
     paged(() => householdScope(table(client, 'transaction_tags', ARCHIVE_FIELDS.transaction_tags, signal)), signal, addPage, ['transaction_id', 'tag_id']),
     related('bill_occurrences', 'recurring_bill_occurrences', 'bill_id', archiveIds(visibleBills), undefined, ['bill_id', 'nominal_date']),
@@ -609,7 +680,10 @@ export async function prepareArchive(client: MinteaClient, options: {
     related('savings_contribution_plan_entries', 'savings_contribution_plan_entries', 'goal_id', savingsGoalIds, undefined, ['goal_id', 'due_on']),
     readArchiveInvestmentDisposals(client, access, signal, addPage),
     readArchiveIrregularFunding(client, readerId, signal, addPage),
+    readArchiveBillPaymentMatches(client, access, billPaymentScope, signal),
   ]);
+  addPage(billPaymentMatches.length);
+  assertArchiveBillPaymentBasis(billPaymentMatches, visibleBills, bill_occurrences, transactions);
   assertSavingsGoalVersions(goalsForTransferReview, await readArchiveSavingsGoalVersions(client, access, signal));
   assertInvestmentDisposals(investment_disposals, await readArchiveInvestmentDisposals(client, access, signal));
   const current = await readArchiveAccess(client, readerId, signal);
@@ -617,6 +691,7 @@ export async function prepareArchive(client: MinteaClient, options: {
   assertSharingAccountVersions(access, current, sharingHistory);
   assertOpenLotAccountVersions(openLots, current);
   assertArchiveAccountDetails(access, current);
+  assertArchiveBillPayments(billPaymentMatches, await readArchiveBillPaymentMatches(client, current, billPaymentScope, signal));
   const rows: ArchiveRows = {
     accounts: [], balance_history, transactions, family_attributions,
     family_savings_goals: [], family_savings_contributions,
@@ -626,7 +701,9 @@ export async function prepareArchive(client: MinteaClient, options: {
     investment_open_lots: openLots.rows, investment_disposals,
     saved_reports: reports.map((row) => ({ ...row, settings: readSavedReportView(row.settings) })),
     activity_saved_searches: activitySearches.map(({ id, name, queryText, settings }) => ({ id, name, query_text: queryText, settings })),
-    bill_plans: visibleBills, bill_occurrences, budget_category_plans, budget_month_caps, budget_tag_plans, budget_irregular_targets, account_rules,
+    bill_plans: visibleBills, bill_occurrences,
+    bill_payment_matches: billPaymentMatches.map(({ bill_id, nominal_date, payment_id }) => ({ bill_id, nominal_date, transaction_id: payment_id })),
+    budget_category_plans, budget_month_caps, budget_tag_plans, budget_irregular_targets, account_rules,
     budget_irregular_funding_checks: irregularFunding,
     receipts, bank_activity_reviews, notification_preferences,
   };
@@ -652,6 +729,7 @@ export async function prepareArchive(client: MinteaClient, options: {
     savingsTransfers: { goals: goalsForTransferReview, receipts: savings_transfer_receipts },
     openLots,
     investmentDisposals: investment_disposals,
+    billPaymentMatches,
     activitySearches,
     irregularFunding,
   };

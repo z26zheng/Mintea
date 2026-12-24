@@ -176,6 +176,7 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
   transferReceipts = () => [], savingsRevision = () => 2, contributionPlans = () => [], contributionPlanEntries = () => [],
   openLotJournals = () => [], openLotHoldings = () => [], investmentDisposals = () => [], irregularFundingChecks = () => [],
   ownedAccountType = 'depository', accountState = (row) => row, activitySearches = () => [], archivedBalances,
+  archivedBills = () => [], archivedBillOccurrences = () => [], billPaymentRows = () => [], billPaymentsError = () => null,
   ledgerState = (rows) => rows, attributionState = (rows) => rows, catalogState = (_name, rows) => rows,
   deniedCatalogs = new Set() } = {}) {
   let profileReads = 0;
@@ -219,6 +220,9 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
       { id: 'other-goal', household_id: 'family', owner_user_id: 'partner', saved_cents: 999n, revision: 9 }],
     savings_contribution_plans: contributionPlans,
     savings_contribution_plan_entries: contributionPlanEntries,
+    recurring_bill_plans: archivedBills,
+    recurring_bill_occurrences: archivedBillOccurrences,
+    read_reviewed_bill_payment_matches: billPaymentRows,
     merchants: () => catalogState('merchants', []),
     tags: () => catalogState('tags', [{ id: 'vacation', household_id: 'family', name: 'Vacation' }, ...tagAssignments.map(({ tag_id }) => ({
       id: tag_id, household_id: 'family', name: 'Archived tag',
@@ -295,6 +299,10 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
         signal?.throwIfAborted?.();
         requests.push({ name, args, fields, inclusions });
         if (deniedCatalogs.has(name)) return Promise.resolve({ data: null, error: { code: '42501' } }).then(resolve);
+        if (name === 'read_reviewed_bill_payment_matches') {
+          const error = billPaymentsError();
+          if (error) return Promise.resolve({ data: null, error }).then(resolve);
+        }
         if (name === 'list_activity_saved_searches_v2') return Promise.resolve({ data: activitySearches(), error: null }).then(resolve);
         let rows = tables[name]?.() ?? [];
         if (args?.p_before_id) rows = rows.slice(rows.findIndex((entry) => entry.id === args.p_before_id) + 1);
@@ -319,13 +327,73 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
 
 const options = () => ({ readerId: 'reader', localGoals: [], scenarios: [], signal: new AbortController().signal, onProgress: () => {} });
 
-function verifyReviewedLedger(fixture, { access, archive, savingsTransfers, openLots, activitySearches, ledgerRevisions }) {
+function verifyReviewedLedger(fixture, { access, archive, savingsTransfers, openLots, activitySearches, ledgerRevisions, billPaymentMatches }) {
   return verifyArchiveBeforeSave(fixture, access, archive.data.account_sharing_history,
     savingsTransfers, openLots, activitySearches, options().signal, {
       ledger: { revisions: ledgerRevisions, transactions: archive.data.transactions,
         attributions: archive.data.family_attributions, catalog: archive.data },
+      billPayments: { matches: billPaymentMatches, bills: archive.data.bill_plans, transactions: archive.data.transactions },
     });
 }
+
+const billMatchDate = '2026-12-21';
+const portableBill = { id: 'utility', household_id: 'family', user_id: 'reader', account_id: 'mine', state: 'tracked',
+  classification: 'bill', name: 'Utility', currency: 'EUR', updated_at: date };
+const portableMatch = { bill_id: portableBill.id, nominal_date: billMatchDate, payment_id: 'owned-entry', payment_date: billMatchDate,
+  amount_cents: 25n, plan_revision: date, occurrence_revision: null, payment_revision: date,
+  payment_description: 'PRIVATE MATCH DESCRIPTION', review_token: 'PRIVATE REVIEW TOKEN', id: 'PRIVATE MATCH JOURNAL' };
+const billPaymentLedger = (rows) => rows.map((row) => ({ ...row, is_pending: false, date: billMatchDate, currency: 'EUR' }));
+
+test('the private archive preserves only scoped bill and transaction references and rechecks them at save', async () => {
+  let matches = [portableMatch, { ...portableMatch, bill_id: 'hidden-bill' }, { ...portableMatch, bill_id: 'other-member-bill' },
+    { ...portableMatch, nominal_date: '2026-12-22', payment_id: 'omitted-txn' },
+    { ...portableMatch, nominal_date: '2026-12-23', payment_id: 'hidden-payment' },
+    { ...portableMatch, bill_id: 'hidden-account-bill', payment_id: 'hidden-account-payment' }];
+  const fixture = createStub({ portableMetadata: true,
+    archivedBills: () => [portableBill, { ...portableBill, id: 'hidden-bill', state: 'hidden' },
+      { ...portableBill, id: 'other-member-bill', user_id: 'partner' },
+      { ...portableBill, id: 'hidden-account-bill', account_id: 'shared' }],
+    billPaymentRows: () => matches,
+    accountState: (row) => row.id === 'shared' ? { ...row, is_hidden: true } : row,
+    ledgerState: (rows) => billPaymentLedger([...rows,
+      { id: 'hidden-payment', account_id: 'mine', household_id: 'family', is_hidden: true, amount_cents: -25n, updated_at: date, deleted_at: null },
+      { id: 'hidden-account-payment', account_id: 'shared', household_id: 'family', is_hidden: false, amount_cents: -25n, updated_at: date, deleted_at: null },
+    ]),
+  });
+  const prepared = await prepareArchive(fixture, options());
+  assert.deepEqual(prepared.archive.data.bill_payment_matches, [
+    { bill_id: 'utility', nominal_date: billMatchDate, transaction_id: 'owned-entry' },
+  ]);
+  assert.doesNotMatch(JSON.stringify([prepared.archive, prepared.billPaymentMatches]), /PRIVATE MATCH|PRIVATE REVIEW|omitted-txn|other-member-bill/);
+  const reads = fixture.requests.filter(({ name }) => name === 'read_reviewed_bill_payment_matches');
+  assert.ok(reads.length > 4, 'check again after paging through the initial match snapshot');
+  assert.ok(reads.every(({ fields }) => !fields.includes('*') && !fields.includes('payment_description') && !fields.includes('review_token')));
+  await verifyReviewedLedger(fixture, prepared);
+  matches = matches.slice(1);
+  await assert.rejects(verifyReviewedLedger(fixture, prepared), /verify your bill payment matches/);
+});
+
+test('archive preparation rejects match drift and older services omit the optional links', async () => {
+  let installed = false;
+  const fallback = createStub({ archivedBills: () => [portableBill], portableMetadata: true, ledgerState: billPaymentLedger,
+    billPaymentsError: () => installed ? null : { code: 'PGRST202' }, billPaymentRows: () => [portableMatch] });
+  const prepared = await prepareArchive(fallback, options());
+  assert.deepEqual(prepared.archive.data.bill_payment_matches, []);
+  await verifyReviewedLedger(fallback, prepared);
+  installed = true;
+  await assert.rejects(verifyReviewedLedger(fallback, prepared), /verify your bill payment matches/);
+
+  const denied = createStub({ archivedBills: () => [portableBill], portableMetadata: true,
+    ledgerState: billPaymentLedger, billPaymentsError: () => ({ code: '42501' }) });
+  await assert.rejects(prepareArchive(denied, options()), /verify your bill payment matches/);
+
+  let fresh;
+  fresh = createStub({ archivedBills: () => [portableBill], portableMetadata: true, ledgerState: billPaymentLedger,
+    billPaymentRows: () => fresh.requests.filter(({ name }) => name === 'read_reviewed_bill_payment_matches').length <= 2
+      ? [portableMatch] : [{ ...portableMatch, payment_revision: '2026-12-21T13:00:00.000Z' }],
+  });
+  await assert.rejects(prepareArchive(fresh, options()), /verify your bill payment matches/);
+});
 
 test('the archive loader pages through scoped data using explicit casts and reader-owned contribution cursors', async () => {
   const fixture = createStub();
