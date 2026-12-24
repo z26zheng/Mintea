@@ -212,12 +212,11 @@ up to the next foreground check to appear.
 ## Sign-in and recovery
 
 On a phone, open **Profile** beside Search on Overview or from **More**.
-The label stays visible at 320 pixels with standard text. When large text
-leaves less room, the person icon keeps its accessible name. On desktop,
-open **Profile** in the sidebar. It stays in view on short windows while
-the other links scroll. The identity card shows **Switch account** and
-**Sign out**. Both are also
-available from **Settings → Access**. Searching for “log out” or “switch
+The label stays visible at 320 pixels. With large text, the shortcuts can
+wrap below the title. On desktop, open **Profile** in the sidebar. It
+stays in view on short windows while the other links scroll. The identity
+card shows **Switch account** and **Sign out**. Both are also available
+from **Settings → Access**. Searching for “log out” or “switch
 user” opens the controls for review. Check the email and the warning about
 unsaved work. **Cancel** keeps the workspace. Switching ends this sign-in
 and opens an empty sign-in form. Browser tabs sharing this login sign out

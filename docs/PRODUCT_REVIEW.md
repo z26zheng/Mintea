@@ -35,11 +35,15 @@ fresh form.
 | Task | Finding and check |
 |---|---|
 | Find Profile | Short windows could push the account link out of view. In WebKit, the link stayed on screen at five desktop and tablet sizes, down to 980 × 344. Each target was at least 44 pixels in both directions. Escape canceled the exit. |
+| Reach Help | At four desktop sizes, from 1,060 × 480 to 1,440 × 1,000, the fixed sidebar showed one Help link beside Appearance. Closing Help returned keyboard focus to the link. Profile showed both exits in dark mode. |
+| Read Overview | A populated household exposed large gaps below short cards. WebKit checked 11 widths from 320 to 1,440 pixels. The two columns kept 20-pixel gaps at the larger sizes, including both sides of the sidebar change at 1,060 pixels. Bill amounts retained the cents in USD and CAD. |
+| Open a delivered reset email | A simulated gateway failure after the request used to make the link appear expired. WebKit showed the inbox reminder, opened the simulated link once and allowed a switch without changing the password. Separate local GoTrue and mail tests covered reset, two-factor verification, email changes and confirmation resend. |
 | Choose the right form | “Record income” used to open Expense. Search opened Income, Refund and Transfer for the corresponding phrases. All three forms closed without a discard warning or a ledger write when untouched. |
-| Keep unsaved work | Escape in an edited savings goal offered **Keep editing** and preserved the name. An explicit discard cleared it. A clean goal closed directly. A failed transaction refresh previously offered only a destructive reload. Editor tests now retry the read while preserving the draft and block a stale save. |
+| Keep unsaved work | Escape in an edited savings goal offered **Keep editing** and preserved the name. An explicit discard cleared it. A clean goal closed directly. After a failed transaction refresh, retry restored the draft without a write. Save changed the original entry once. Switching users in another tab during a retry kept the draft and transaction private. |
+| Check the right balance | Two manual accounts had the same name. **Review balance** on the transaction receipt opened the selected account. Opening the editor left both balances unchanged. |
 | Review a contribution | A local server committed $12.75 and the browser lost the reply. Reloading showed the receipt and one history entry. After the browser lost the acknowledgement reply, a second reload still showed a single contribution. |
 | Find free help | Search opened the U.S. report guide and the official link also appeared while signed out. Both bill guides exposed a private request template with no tracked bills. Neither guide submitted a request. |
-| Keep sign-ins separate | Tests paused registration while preparing a confirmation and while waiting for a reply. Switching accounts retired both attempts. Component checks covered returning from verification Help with a pending invitation. |
+| Keep sign-ins separate | Tests paused registration while preparing a confirmation and while waiting for a reply. Switching accounts retired both attempts. In WebKit, verification Help omitted the pending Family invitation from its address. Returning kept the invitation, cleared the six-digit code and allowed cancellation to a blank sign-in form. |
 
 The local rehearsal upgraded the original 19 migrations to 209 and kept
 six accounts, 299 transactions and 2,706 observations. After more

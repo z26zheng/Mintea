@@ -22,9 +22,10 @@ action and never requests a bank login.
   its reply and relaunch. Verify the receipt against the goal history
   before choosing **Done**.
 - From Overview, open **Profile** beside Search. Expect the full label
-  at 320 pixels with standard text and the person icon when larger type
-  needs extra space. Choose **Sign out**. Check the email, cancel and
-  confirm focus returns to the button. Choose **Switch account**, sign into
+  at 320 pixels. Enlarge the text and check that the shortcuts can move
+  below the title while **Profile** stays labeled. Choose **Sign out**.
+  Check the email, cancel and confirm focus returns to the button.
+  Choose **Switch account**, sign in to
   a second fictional household and relaunch. Check the former user's drafts,
   session and cached data are absent. Start with a short display and the
   keyboard open. Repeat through **More → Profile**. In Search try
@@ -58,6 +59,9 @@ action and never requests a bank login.
 - Compare a manual card statement with a purchase, refund and payment. Check
   an unchanged balance, a credit, both entries of a transfer, and cancellation
   of the removal review. Verify the recorded balance stays the same.
+- Request a reset link. Interrupt the response after the test mail server
+  receives the email. Check that Mintea suggests looking in the inbox and
+  spam folder. Open the delivered link on the original device.
 - Request two reset emails. Try the older link and then the newer one.
   Reopen the newer link while the exchange is pending. Check that the
   original request completes once. If a link is still loading when the

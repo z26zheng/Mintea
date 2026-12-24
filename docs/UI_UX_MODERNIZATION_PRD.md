@@ -3,7 +3,7 @@
 December 2026 update for the development branch. The July release
 notes and original brief are retained for context.
 Owner: Product and frontend
-Design review updated December 23, 2026
+Design review updated December 24, 2026
 Target: Web, iOS, and Android
 Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 [implementation plan](IMPLEMENTATION_PLAN.md) and
@@ -13,9 +13,14 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 
 ### Account access and daily use
 
-- Keep Profile labeled beside Search on a 320-pixel phone. At larger type,
-  keep its accessible name and the labeled path through More. Keep sidebar
-  Help reachable above Profile at tablet widths.
+- Keep Profile labeled beside Search on a 320-pixel phone. With larger
+  text, allow the shortcuts to move below the title. Keep Help beside
+  Appearance in the fixed desktop footer and return focus to Help on close.
+- On a populated Overview, show recent activity beside net worth when
+  both cards have at least 352 pixels. Keep the same reading order as
+  the sidebar expands. Show cash flow and spending without an empty
+  band beneath a short goal or a long list of bills. Preserve custom
+  layouts, setup and the privacy view.
 - Place **Switch account** and **Sign out** with the current email. Keep
   the review readable before confirmation and return keyboard focus on
   Cancel or failure. Omit identifying information on a locked screen.
@@ -29,7 +34,7 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   phone sizes. When text grows, move the group as a unit. Reserve prominent
   recovery actions for verified removals. A new user should see setup first.
 
-See the [WebKit and session checks](PRODUCT_REVIEW.md#exits-and-recovery-december-23).
+See the [WebKit and session checks](PRODUCT_REVIEW.md#everyday-checks-december-24).
 
 ### Findings from the second pass
 
