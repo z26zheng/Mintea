@@ -3,6 +3,7 @@ import {
   useRef,
   type ComponentProps,
   type ReactNode,
+  type Ref,
 } from 'react';
 import {
   AccessibilityInfo,
@@ -483,7 +484,7 @@ export function Field({
   error,
   className = '',
   ...props
-}: TextInputProps & { label?: string; error?: string; className?: string }) {
+}: TextInputProps & { label?: string; error?: string; className?: string; ref?: Ref<TextInput> }) {
   return (
     <View className={className}>
       {label ? (

@@ -844,6 +844,33 @@ test('canceling after a staged removal cannot overwrite a newer session', async 
   }
 });
 
+test('Back while a password sign-in is staged leaves no native session to restore', async (t) => {
+  const { secure, storage, open } = fixture();
+  const entered = deferred();
+  const resume = deferred();
+  secure.after = async (action, name) => {
+    if (action !== 'set' || name !== stagedKey) return;
+    entered.resolve();
+    await resume.promise;
+  };
+  const returned = { ...session('late', 'password'), expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'fixture' };
+  const guarded = guardSessionWrites(storage, key, () => new AuthRetryableFetchError('Session changed.', 409),
+    async () => Response.json(returned), true);
+  const auth = new AuthClient({ url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
+    fetch: guarded.fetch, autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true });
+  t.after(() => auth.dispose());
+  const attempt = new AbortController();
+  const signingIn = guarded.withPasswordSignIn({ signal: attempt.signal, accepted: () => assert.fail('Abandoned sign-in activated') },
+    () => auth.signInWithPassword({ email: 'fixture@example.invalid', password: 'fixture' }));
+  await entered.promise;
+  attempt.abort();
+  assert.equal(await open().getItem(key), null);
+  resume.resolve();
+  assert.match((await signingIn).error?.message, /session changed/i);
+  assert.equal(await open().getItem(key), null);
+  assert.ok(!secure.operations.some(([operation, name]) => operation === 'activate' && name === key));
+});
+
 test('restart keeps the original session and verifier if a canceled removal cannot clean up', async () => {
   const { secure, storage, open } = fixture();
   const verifier = `${key}-code-verifier`;

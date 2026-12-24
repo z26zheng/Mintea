@@ -78,17 +78,25 @@ export function observeBrowserSession(
   current: () => Session | null,
   restore: () => Promise<Session | null>,
   receive: (event: AuthChangeEvent, session: Session | null) => void,
+  matchesLogin: (raw: string | null, active: Session) => boolean,
 ) {
   let revision = 0;
-  const snapshot = () => storedIdentity(() => browser.localStorage.getItem(key));
+  const read = () => {
+    try { return browser.localStorage.getItem(key); }
+    catch { return null; }
+  };
 
   function reconcile() {
     const check = ++revision;
-    const saved = snapshot();
+    const raw = read();
+    const saved = storedIdentity(() => raw);
     const active = current();
-    if (active && active.user.id !== saved?.user.id) receive('SIGNED_OUT', null);
+    // A second login for the same person is a separate workspace too. Cover
+    // the old ledger now, before the SDK has finished reading the new login.
+    const retained = active && saved && matchesLogin(raw, active);
+    if (active && !retained) receive('SIGNED_OUT', null);
     if (!saved) return;
-    if (active && saved.access_token === active.access_token) {
+    if (retained && saved.access_token === active.access_token) {
       // Recovery can complete without rotating the credential.
       receive('TOKEN_REFRESHED', active);
       return;
@@ -97,7 +105,9 @@ export function observeBrowserSession(
     // An SDK broadcast may never arrive. Ask the SDK for the replacement
     // outside its auth event callback and discard superseded reads.
     void restore().then((next) => {
-      if (revision !== check || !next || next.access_token !== snapshot()?.access_token ||
+      if (revision !== check || !next) return;
+      const latest = storedIdentity(read);
+      if (!latest || next.access_token !== latest.access_token || next.user.id !== latest.user.id ||
           current()?.access_token === next.access_token) return;
       receive(next.user.id === current()?.user.id ? 'TOKEN_REFRESHED' : 'SIGNED_IN', next);
     }).catch(() => {

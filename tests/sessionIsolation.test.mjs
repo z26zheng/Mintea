@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AuthClient } from '@supabase/supabase-js';
 import { revokeCurrentDeviceSession } from '../apps/mintea/lib/authFlow.ts';
-import { forgetLocalSession } from '../apps/mintea/lib/authSession.ts';
+import { forgetLocalSession, matchesStoredSession } from '../apps/mintea/lib/authSession.ts';
 import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 
 import {
@@ -187,10 +187,15 @@ test('unreadable storage never counts as a valid signed-in account', () => {
   assert.equal(storedIdentity(() => { throw Error('Site storage denied'); }), null);
 });
 
+function credential(login, version = 'first') {
+  const claims = Buffer.from(JSON.stringify({ sub: firstSession.user.id, session_id: login })).toString('base64url');
+  return { ...firstSession, access_token: `fixture.${claims}.${version}` };
+}
+
 function tabFixture() {
   const handlers = new Map();
   const key = 'test-auth-key';
-  const first = { ...firstSession, access_token: 'first' };
+  const first = credential('original');
   const second = { ...secondSession, access_token: 'second' };
   let current = first;
   let saved = first;
@@ -208,7 +213,7 @@ function tabFixture() {
     (event, session) => {
       current = session;
       events.push([event, session?.user.id ?? null]);
-    });
+    }, matchesStoredSession);
   return {
     first, second, reads, events, handlers, stop,
     current: () => current,
@@ -263,9 +268,25 @@ test('a delayed replacement cannot overtake a logout or an unmounted observer', 
   }
 });
 
+test('a second login for the same reader clears the old screen before waiting for the new session', async () => {
+  for (const event of ['storage', 'pageshow']) {
+    const tab = tabFixture();
+    const replacement = credential('another');
+    tab.save(replacement);
+    if (event === 'pageshow') tab.handlers.get(event)({ persisted: true });
+    else tab.changed();
+    assert.equal(tab.current(), null);
+    assert.deepEqual(tab.events, [['SIGNED_OUT', null]]);
+    tab.reads[0](replacement);
+    await Promise.resolve();
+    assert.equal(tab.current(), replacement);
+    assert.deepEqual(tab.events, [['SIGNED_OUT', null], ['SIGNED_IN', 'first-user']]);
+  }
+});
+
 test('a token rotation in a sibling tab preserves the active screen and drafts', async () => {
   const tab = tabFixture();
-  const next = { ...tab.first, access_token: 'renewed' };
+  const next = credential('original', 'renewed');
   tab.save(next);
   tab.changed();
   assert.equal(tab.current(), tab.first);

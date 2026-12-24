@@ -29,8 +29,8 @@ function fixture(t, entries = []) {
     setItem: (name, value) => { values.set(name, value); },
     removeItem: (name) => { values.delete(name); },
   }), async (write) => write());
-  function open(fetch, options = {}) {
-    const guarded = guardSessionWrites(storage(), key, () => new AuthRetryableFetchError('Session changed.', 409), fetch);
+  function open(fetch, options = {}, requirePasswordAttempt = false) {
+    const guarded = guardSessionWrites(storage(), key, () => new AuthRetryableFetchError('Session changed.', 409), fetch, requirePasswordAttempt);
     const auth = new AuthClient({
       url: 'https://fixture.invalid/auth/v1',
       storage: guarded, storageKey: key, fetch: guarded.fetch,
@@ -38,7 +38,7 @@ function fixture(t, entries = []) {
       persistSession: true, flowType: 'pkce', ...options,
     });
     t.after(() => auth.dispose());
-    return auth;
+    return Object.assign(auth, { withPasswordSignIn: guarded.withPasswordSignIn });
   }
   return { values, open, storage: storage() };
 }
@@ -64,6 +64,45 @@ test('a stalled PKCE callback aborts before a late reply can install a recovery 
   reply.resolve(Response.json(pending));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(JSON.parse(env.values.get(key)).user.id, next.user.id);
+});
+
+test('canceling a stalled password grant releases the same SDK client and discards its late response', async (t) => {
+  const env = fixture(t, [[verifierKey, verifier]]);
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  let requests = 0;
+  const auth = env.open(async (_url, options) => {
+    if (++requests !== 1) return Response.json(next);
+    started.resolve(options.signal);
+    return reply.promise;
+  }, {}, true);
+  const accept = [];
+  const abandoned = new AbortController();
+  const first = auth.withPasswordSignIn({ signal: abandoned.signal, accepted: () => accept.push('first') },
+    () => auth.signInWithPassword(credentials));
+  const transport = await started.promise;
+  abandoned.abort();
+  assert.equal(transport.aborted, true);
+  const second = new AbortController();
+  assert.ifError((await auth.withPasswordSignIn({ signal: second.signal, accepted: () => accept.push('second') },
+    () => auth.signInWithPassword(credentials))).error);
+  assert.match((await first).error?.message, /canceled/i);
+  reply.resolve(Response.json(pending));
+  await new Promise(setImmediate);
+  assert.deepEqual(accept, ['second']);
+  assert.equal(JSON.parse(env.values.get(key)).user.id, next.user.id);
+  assert.equal(env.values.get(verifierKey), verifier);
+  assert.equal(env.values.has(claimKey), false);
+});
+
+test('password sign-in requires the reviewed attempt and an empty slot before sending', async (t) => {
+  const env = fixture(t, [[key, JSON.stringify(original)]]);
+  const auth = env.open(() => assert.fail('A stale sign-in should never reach the server'), {}, true);
+  assert.match((await auth.signInWithPassword(credentials)).error?.message, /session changed/i);
+  const attempt = new AbortController();
+  assert.match((await auth.withPasswordSignIn({ signal: attempt.signal, accepted: () => assert.fail('Unexpected commit') },
+    () => auth.signInWithPassword(credentials))).error?.message, /session changed/i);
+  assert.equal(JSON.parse(env.values.get(key)).user.id, original.user.id);
 });
 
 for (const kind of ['pkce', 'password']) {

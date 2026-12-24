@@ -36,4 +36,4 @@ export const sessionStorage: AuthStore = Platform.OS === 'web' ? createWebAuthSt
 
 export const sdkSessionStorage = guardSessionWrites<AuthStore>(sessionStorage, authSessionKey,
   // A retryable SDK error discards the refresh without removing a replacement.
-  () => new AuthRetryableFetchError('Your session changed. Try again.', 409));
+  () => new AuthRetryableFetchError('Your session changed. Try again.', 409), undefined, true);

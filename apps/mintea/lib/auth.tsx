@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import { Platform } from 'react-native';
-import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
+import { AuthClient, type AuthChangeEvent, type Session } from '@supabase/supabase-js';
 import {
   getDeviceTimeZone,
   parseAuthLink,
@@ -27,8 +27,11 @@ import {
   localSessionId,
   matchesStoredSession,
   storedPasswordRecovery,
+  withPasswordRecovery,
+  type PasswordSignIn,
 } from './authSession';
 import { revokeCurrentDeviceSession, type SignInStatus } from './authFlow';
+import { commitSessionExit } from './commitSessionExit';
 import { applySessionEvent, initialSessionState, interruptedExit, observeBrowserSession, rememberExit, storedIdentity } from './sessionState';
 
 export type SignUpResult =
@@ -62,7 +65,7 @@ type AuthState = {
    */
   linkError: string | null;
   clearLinkError: () => void;
-  signIn: (email: string, password: string) => Promise<void>;
+  signIn: (email: string, password: string, attempt: PasswordSignIn) => Promise<void>;
   signUp: (email: string, password: string) => Promise<SignUpResult>;
   signInWithGoogle: () => Promise<void>;
   signOut: (status?: SignInStatus) => Promise<void>;
@@ -114,6 +117,7 @@ export function AuthProvider({
   const [passwordWriteScope, setPasswordWriteScope] = useState<object | null>(null);
   const exitInProgress = useRef<object | null>(null);
   const committedExit = useRef<((status?: SignInStatus) => void) | null>(null);
+  const committedRecoveryRefresh = useRef<((next: Session, raw: string) => void) | null>(null);
   const dataClient = useMemo(() => sessionDataClient(client, () => boundary.accessToken(dataScope, async () => {
     const { data, error } = await client.auth.getSession();
     if (error) throw error;
@@ -242,7 +246,7 @@ export function AuthProvider({
         if (!latest.hasReceivedEvent) setIsLoading(false);
         return;
       }
-      if (browser && !next && saved && latest.session?.access_token === saved.access_token) return;
+      if (browser && !next && latest.session && matchesStoredSession(raw, latest.session)) return;
       const prior = boundary.snapshot();
       const priorId = prior.session && localSessionId(prior.session);
       const sameLogin = prior.session && next && prior.session.user.id === next.user.id &&
@@ -257,7 +261,10 @@ export function AuthProvider({
       }
       latest = applySessionEvent(latest, event, next, status, scope !== prior.scope);
       if (prior.scope !== scope || event === 'INITIAL_SESSION') {
-        const paused = browser ? interruptedExit(authSessionKey, next && localSessionId(next))
+        // The observer can briefly publish no session while a newer one is
+        // already durable. Leave that login's interrupted exit intact.
+        if (browser && !next && status) rememberExit(authSessionKey, null);
+        const paused = browser ? next && interruptedExit(authSessionKey, localSessionId(next))
           : next && nativeExitWarning?.matches(localSessionId(next));
         if (next && !paused) void nativeExitWarning?.clear();
         setExit(paused ? { status: 'signed-out', pending: false } : null);
@@ -284,14 +291,17 @@ export function AuthProvider({
         .then(([, raw]) => { if (active) receive(event, next, undefined, raw); });
     });
     committedExit.current = (status) => receive('SIGNED_OUT', null, status);
+    committedRecoveryRefresh.current = (next, raw) => receive('TOKEN_REFRESHED', next, undefined, raw);
     const stop = browser && observeBrowserSession(browser, authSessionKey,
       () => latest.session,
       async () => (await client.auth.getSession()).data.session,
-      receive,
+      (event, next) => commitSessionExit(() => receive(event, next)),
+      matchesStoredSession,
     );
     return () => {
       active = false;
       committedExit.current = null;
+      committedRecoveryRefresh.current = null;
       stop?.();
       data.subscription.unsubscribe();
     };
@@ -325,11 +335,11 @@ export function AuthProvider({
       linkError,
       clearLinkError: () => setLinkError(null),
 
-      signIn: async (email, password) => {
-        const { error } = await client.auth.signInWithPassword({
+      signIn: async (email, password, attempt) => {
+        const { error } = await sdkSessionStorage.withPasswordSignIn(attempt, () => client.auth.signInWithPassword({
           email: email.trim().toLowerCase(),
           password,
-        });
+        }));
         if (error) throw new Error(friendlyAuthError(error.message));
       },
 
@@ -413,33 +423,47 @@ export function AuthProvider({
       updatePassword: async (password) => {
         const expected = sessionState.session;
         if (!expected || !isRecoveringPassword) throw new Error('Request a new password reset link.');
-        const { user: { id: expectedUser }, access_token: expectedToken } = expected;
         const login = localSessionId(expected);
         const changed = () => new Error('Your session changed. Sign in again.');
-        function currentRecovery() {
-          const current = boundary.snapshot();
-          const recovery = current.session;
-          if (!committedExit.current || current.scope !== dataScope || !current.recovering ||
-              !recovery || recovery.user.id !== expectedUser ||
-              (recovery.access_token !== expectedToken && (!login || localSessionId(recovery) !== login))) {
-            throw changed();
-          }
-          return recovery;
+        const sameLogin = (session: Session) => session.user.id === expected.user.id &&
+          (session.access_token === expected.access_token || (login !== null && localSessionId(session) === login));
+        function current() {
+          const { scope, recovering, session } = boundary.snapshot();
+          return !!committedRecoveryRefresh.current && scope === dataScope && recovering && !!session && sameLogin(session) &&
+            !exit && exitInProgress.current !== dataScope && !(Platform.OS === 'web'
+              ? interruptedExit(authSessionKey, login) : nativeExitWarning?.matches(login));
         }
-        currentRecovery();
+        function readRecovery(raw: string | null): Session {
+          if (!current() || !raw || !storedPasswordRecovery(raw) || !matchesStoredSession(raw, expected)) throw changed();
+          return JSON.parse(raw);
+        }
+        if (!current()) throw changed();
         if (passwordWrite.current === dataScope) throw new Error('Wait until your password finishes saving.');
-        if (exitInProgress.current === dataScope) throw changed();
         passwordWrite.current = dataScope;
         setPasswordWriteScope(dataScope);
         try {
-          const raw = await sessionStorage.getItem(authSessionKey);
-          const recovery = currentRecovery();
-          const saved = storedIdentity(() => raw);
-          if (!storedPasswordRecovery(raw) || saved?.user.id !== recovery.user.id ||
-              saved.access_token !== recovery.access_token) throw changed();
-
+          let raw = await sessionStorage.getItem(authSessionKey);
+          let recovery = readRecovery(raw);
+          if (recovery.expires_at !== undefined && recovery.expires_at * 1000 - Date.now() < 30_000) {
+            const refreshed = await refreshRecoveryCredential(recovery.refresh_token);
+            if (!current() || (refreshed && !sameLogin(refreshed))) throw changed();
+            if (refreshed) {
+              const reviewed = raw;
+              const candidate = withPasswordRecovery(JSON.stringify(refreshed), true);
+              await sessionStorage.setIfCurrent(authSessionKey, candidate, (saved) => current() && saved === reviewed);
+            }
+            // A concurrent renewal of the same login may already have won.
+            raw = await sessionStorage.getItem(authSessionKey);
+            recovery = readRecovery(raw);
+            if (recovery.expires_at !== undefined && recovery.expires_at * 1000 <= Date.now()) {
+              throw new Error('Could not renew your password reset session. Check your connection or request a new reset link.');
+            }
+          }
+          if (raw && boundary.snapshot().session?.access_token !== recovery.access_token) {
+            committedRecoveryRefresh.current?.(recovery, raw);
+          }
+          if (!current() || boundary.snapshot().session?.access_token !== recovery.access_token) throw changed();
           await updateRecoveryPassword(recovery, password);
-          const current = () => !!committedExit.current && boundary.snapshot().scope === dataScope;
           const completed = await completeStoredPasswordRecovery(sessionStorage, authSessionKey, recovery, current)
             .catch(() => {
               if (!current()) throw changed();
@@ -460,6 +484,34 @@ export function AuthProvider({
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+async function refreshRecoveryCredential(refreshToken: string): Promise<Session | null> {
+  const origin = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  const apikey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  if (!origin || !apikey || !refreshToken) return null;
+
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Even an explicit refresh on the shared client reads the current stored
+  // login first. Give this SDK call only the reviewed login's refresh token.
+  const auth = new AuthClient({
+    url: origin.replace(/\/$/, '') + '/auth/v1',
+    headers: { apikey, Authorization: `Bearer ${apikey}` },
+    autoRefreshToken: false, persistSession: false, detectSessionInUrl: false, skipAutoInitialize: true,
+    fetch: (input, init) => globalThis.fetch(input, {
+      ...init, redirect: 'error', cache: 'no-store', credentials: 'omit', signal: controller.signal,
+    }),
+  });
+  try {
+    const timedOut = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 20_000); });
+    const refresh = auth.refreshSession({ refresh_token: refreshToken }).then(({ data, error }) => error ? null : data.session, () => null);
+    return await Promise.race([refresh, timedOut]);
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    await auth.dispose();
+  }
 }
 
 // The SDK's updateUser reads credentials from shared storage and saves its

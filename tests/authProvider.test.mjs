@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { AuthClient } from '@supabase/supabase-js';
 import ts from 'typescript';
 import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
@@ -16,7 +17,7 @@ const loadProvider = new Function('require', 'exports', 'process', 'globalThis',
 
 const authSessionKey = 'fixture-auth-token';
 
-function mount(send, { platform = 'ios', values = new Map(), launch = () => Promise.resolve(null) } = {}) {
+function mount(send, { platform = 'ios', values = new Map(), launch = () => Promise.resolve(null), refresh } = {}) {
   const hooks = [];
   const effects = [];
   let cursor = 0;
@@ -53,17 +54,25 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
     setItem: (key, value) => values.set(key, value),
     removeItem: (key) => values.delete(key),
   };
+  const tabValues = new Map();
+  const tabStorage = {
+    getItem: (key) => tabValues.get(key) ?? null,
+    setItem: (key, value) => tabValues.set(key, value),
+    removeItem: (key) => tabValues.delete(key),
+  };
   const storage = createWebAuthStorage(() => localStorage, async (write) => write());
   let inspectRemoval = () => Promise.resolve(!values.has(authSessionKey));
   storage.confirmedAbsent = (key) => inspectRemoval(key);
   const browser = {
     localStorage,
+    sessionStorage: tabStorage,
     addEventListener: (event, handler) => handlers.set(event, handler),
     removeEventListener: (event) => handlers.delete(event),
   };
   const recoveryReturns = new Map();
   const replies = new Map();
   const requests = [];
+  const renewals = [];
   const saved = () => JSON.parse(localStorage.getItem(authSessionKey));
   function save(next, recovering = false) {
     if (next) localStorage.setItem(authSessionKey, JSON.stringify({
@@ -104,6 +113,7 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
       addEventListener(_event, callback) { onLink = callback; return { remove() {} }; },
     },
     'react-native': { Platform: { OS: platform } },
+    '@supabase/supabase-js': { AuthClient },
     '@mintea/core': { parseAuthLink },
     './supabase': { supabase: null, sessionDataClient: (_client, readToken) => ({ readToken }) },
     './sessionStorage': {
@@ -121,7 +131,8 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
     },
     './authFlow': authFlow,
     './authSession': authSession,
-    './sessionState': sessionState,
+    './commitSessionExit': { commitSessionExit: (commit) => commit() },
+    './sessionState': { ...sessionState, interruptedExit: (key, login) => !!login && tabStorage.getItem(key + '-interrupted-exit') === login },
   };
   const exports = {};
   loadProvider((name) => {
@@ -129,6 +140,10 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
     return modules[name];
   }, exports, { env: { EXPO_PUBLIC_SUPABASE_URL: 'https://fixture.invalid', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'anonymous-fixture' } }, {
     fetch: async (url, options) => {
+      if (new URL(url).searchParams.get('grant_type') === 'refresh_token') {
+        renewals.push({ url, options });
+        return refresh ? refresh(options) : assert.fail('Unexpected recovery refresh');
+      }
       requests.push({ url, options });
       return send ? send() : Response.json({ id: saved().user.id });
     },
@@ -143,6 +158,9 @@ function mount(send, { platform = 'ios', values = new Map(), launch = () => Prom
     state,
     emit,
     requests,
+    renewals,
+    saved,
+    interruptExit: (login) => tabStorage.setItem(authSessionKey + '-interrupted-exit', login),
     save,
     blockCompletion: () => { storage.setIfCurrent = async () => { throw new Error('Locked'); }; },
     inspectRemoval: (inspect) => { inspectRemoval = inspect; },
@@ -340,6 +358,86 @@ test('a password update refuses a replacement already saved on this device', asy
   assert.equal(app.state().isRecoveringPassword, true);
 });
 
+function datedSession(value, expiryOffset) {
+  const expires_at = Math.floor(Date.now() / 1000) + expiryOffset;
+  return { ...value, user: { email: 'reader@example.test', ...value.user }, expires_at, expires_in: 3600, token_type: 'bearer' };
+}
+
+test('the SDK refreshes an expired reset login and the password request uses its renewed bearer', async () => {
+  const recovery = datedSession(session('reader'), -60);
+  const renewed = datedSession(session('reader', 'reader', 'renewed'), 3600);
+  const app = mount(() => {
+    assert.equal(app.persistedRecovery(), true);
+    return Response.json({ id: 'reader' });
+  }, { refresh: () => Response.json(renewed) });
+  await app.emit('PASSWORD_RECOVERY', recovery);
+  await app.state().updatePassword('fixture password');
+
+  assert.equal(app.renewals.length, 1);
+  assert.deepEqual(JSON.parse(app.renewals[0].options.body), { refresh_token: recovery.refresh_token });
+  assert.equal(new Headers(app.requests[0].options.headers).get('Authorization'), `Bearer ${renewed.access_token}`);
+  assert.equal(app.state().session.access_token, renewed.access_token);
+  assert.equal(app.persistedRecovery(), false);
+  assert.equal(await app.state().client.readToken(), renewed.access_token);
+});
+
+test('a replacement login with the same email survives a delayed SDK recovery refresh', async () => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const app = mount(undefined, { platform: 'web', refresh: () => { started.resolve(); return response.promise; } });
+  const recovery = datedSession(session('reader'), -60);
+  const replacement = datedSession(session('reader', 'replacement', 'new'), 3600);
+  await app.emit('PASSWORD_RECOVERY', recovery);
+  const saving = app.state().updatePassword('fixture password');
+  await started.promise;
+  // Shared storage can change before this tab sees its notification.
+  app.save(replacement, true);
+  response.resolve(Response.json(datedSession(session('reader', 'reader', 'renewed'), 3600)));
+  await assert.rejects(saving, /session changed/i);
+  assert.equal(app.requests.length, 0);
+  assert.equal(app.saved().access_token, replacement.access_token);
+  assert.equal(app.persistedRecovery(), true);
+});
+
+test('a recovery refresh rejects a returned credential for a different login of the same user', async () => {
+  const recovery = datedSession(session('reader'), -60);
+  const other = datedSession(session('reader', 'other-login', 'renewed'), 3600);
+  const app = mount(undefined, { refresh: () => Response.json(other) });
+  await app.emit('PASSWORD_RECOVERY', recovery);
+  await assert.rejects(app.state().updatePassword('fixture password'), /session changed/i);
+  assert.equal(app.requests.length, 0);
+  assert.equal(app.saved().access_token, recovery.access_token);
+  assert.equal(app.persistedRecovery(), true);
+});
+
+test('an interrupted exit blocks recovery refresh and password update before its storage event', async () => {
+  const app = mount(undefined, { platform: 'web' });
+  const recovery = datedSession(session('reader'), -60);
+  await app.emit('PASSWORD_RECOVERY', recovery);
+  app.interruptExit('reader');
+  await assert.rejects(app.state().updatePassword('fixture password'), /session changed/i);
+  assert.equal(app.renewals.length, 0);
+  assert.equal(app.requests.length, 0);
+  assert.equal(app.saved().access_token, recovery.access_token);
+});
+
+test('a newer rotation of the reviewed login wins over an in-flight recovery refresh', async () => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const app = mount(undefined, { refresh: () => { started.resolve(); return response.promise; } });
+  const recovery = datedSession(session('reader'), -60);
+  const newer = datedSession(session('reader', 'reader', 'newer'), 3600);
+  await app.emit('PASSWORD_RECOVERY', recovery);
+  const saving = app.state().updatePassword('fixture password');
+  await started.promise;
+  app.save(newer, true);
+  response.resolve(Response.json(datedSession(session('reader', 'reader', 'late'), 3600)));
+  await saving;
+  assert.equal(new Headers(app.requests[0].options.headers).get('Authorization'), `Bearer ${newer.access_token}`);
+  assert.equal(app.saved().access_token, newer.access_token);
+  assert.equal(app.persistedRecovery(), false);
+});
+
 test('a password write uses the reviewed credential and leaves a newer recovery active', { timeout: 5000 }, async (t) => {
   const started = Promise.withResolvers();
   const response = Promise.withResolvers();
@@ -414,6 +512,36 @@ test('restarting a native recovery keeps requests blocked until saved password c
   await later.restore();
   assert.equal(later.state().isRecoveringPassword, false);
   assert.equal(await later.state().client.readToken(), recovery.access_token);
+});
+
+test('a delayed sign-out cannot retire a renewed login with a newer stored token', async () => {
+  const app = mount(undefined, { platform: 'web' });
+  const initial = session('reader');
+  await app.emit('INITIAL_SESSION', initial);
+  const before = app.state().sessionVersion;
+  const next = session('reader', 'reader', 'renewed');
+  app.save(next);
+  await app.notify('SIGNED_OUT', null);
+  assert.equal(app.state().session, initial);
+  app.storageChanged();
+  await settle();
+  assert.equal(app.state().session.access_token, next.access_token);
+  assert.equal(app.state().sessionVersion, before);
+});
+
+test('switching logins immediately hides prior drafts and preserves an interrupted exit for the new login', async () => {
+  const app = mount(undefined, { platform: 'web' });
+  await app.emit('INITIAL_SESSION', session('reader'));
+  const previous = app.state().client;
+  const next = session('reader', 'another');
+  app.save(next);
+  app.interruptExit('another');
+  app.storageChanged();
+  assert.equal(app.state().session, null);
+  await settle();
+  assert.equal(app.state().session.access_token, next.access_token);
+  assert.deepEqual(app.state().exit, { status: 'signed-out', pending: false });
+  await assert.rejects(previous.readToken(), /session changed/i);
 });
 
 test('browser tabs gate recovery and reconcile completion without a token change or SDK broadcast', async () => {

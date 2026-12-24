@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import {
   Redirect,
+  useFocusEffect,
   useLocalSearchParams,
   useRouter,
   type Href,
@@ -20,6 +22,7 @@ import { MinteaLockup } from '../../components/BrandMark';
 import { Button, Field, Screen, Title } from '../../components/ui';
 
 type Mode = 'sign-in' | 'sign-up';
+type Submission = { kind: 'sign-in'; controller: AbortController; accepted: boolean } | { kind: 'sign-up' | 'google' };
 
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -49,7 +52,41 @@ export default function SignIn() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(statusCopy?.notice ?? null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<Submission['kind'] | 'finishing' | null>(null);
+  const current = useRef<Submission | null>(null);
+  const passwordInput = useRef<TextInput>(null);
+  const refocus = useRef(false);
+
+  const clearPassword = useCallback(() => {
+    setPassword('');
+    const submitted = current.current;
+    if (!submitted || (submitted.kind === 'sign-in' && submitted.accepted)) return;
+    current.current = null;
+    if (submitted.kind === 'sign-in') submitted.controller.abort();
+    setBusy(null);
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    const leave = () => { refocus.current = false; clearPassword(); };
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) leave(); };
+    if (Platform.OS === 'web') {
+      window.addEventListener('pagehide', leave);
+      window.addEventListener('pageshow', restore);
+    }
+    return () => {
+      leave();
+      if (Platform.OS === 'web') {
+        window.removeEventListener('pagehide', leave);
+        window.removeEventListener('pageshow', restore);
+      }
+    };
+  }, [clearPassword]));
+
+  useLayoutEffect(() => {
+    if (busy || !refocus.current) return;
+    refocus.current = false;
+    passwordInput.current?.focus();
+  }, [busy]);
 
   if (session) {
     return inviteToken ? (
@@ -69,7 +106,7 @@ export default function SignIn() {
   const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
   const submit = async () => {
-    if (busy) return;
+    if (current.current) return;
     setError(null);
     setNotice(null);
     clearLinkError();
@@ -89,14 +126,22 @@ export default function SignIn() {
       return;
     }
 
-    setBusy(true);
+    const submitted: Submission = mode === 'sign-in'
+      ? { kind: mode, controller: new AbortController(), accepted: false }
+      : { kind: mode };
+    current.current = submitted;
+    setBusy(submitted.kind);
 
     try {
-      if (mode === 'sign-in') {
-        await signIn(email, password);
+      if (submitted.kind === 'sign-in') {
+        await signIn(email, password, { signal: submitted.controller.signal, accepted: () => {
+          submitted.accepted = true;
+          if (current.current === submitted) setBusy('finishing');
+        } });
         // The auth listener flips `session`, and the redirect above takes over.
       } else {
         const result = await signUp(email, password);
+        if (current.current !== submitted) return;
 
         if (result.status === 'confirmation-required') {
           setNotice(
@@ -107,13 +152,25 @@ export default function SignIn() {
         }
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Something went wrong.');
+      if (current.current === submitted) setError(caught instanceof Error ? caught.message : 'Something went wrong.');
     } finally {
-      setBusy(false);
+      if (current.current === submitted) {
+        current.current = null;
+        setBusy(null);
+      }
     }
   };
 
+  const cancelSignIn = () => {
+    if (current.current?.kind !== 'sign-in' || current.current.accepted) return;
+    refocus.current = true;
+    clearPassword();
+    setNotice('Sign-in canceled. Enter your password to try again.');
+  };
+
   const switchMode = () => {
+    if (current.current && (current.current.kind !== 'sign-in' || current.current.accepted)) return;
+    clearPassword();
     setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in');
     setError(null);
     setNotice(null);
@@ -158,9 +215,12 @@ export default function SignIn() {
               textContentType="emailAddress"
               placeholder="you@example.com"
               className="mb-4"
+              editable={!busy}
             />
 
             <Field
+              key={mode}
+              ref={passwordInput}
               label="Password"
               value={password}
               onChangeText={setPassword}
@@ -174,6 +234,7 @@ export default function SignIn() {
               onSubmitEditing={submit}
               returnKeyType="go"
               error={error ?? undefined}
+              editable={!busy}
             />
 
             {mode === 'sign-up' ? (
@@ -193,18 +254,20 @@ export default function SignIn() {
 
             {notice ? (
               <View className="mt-4 p-3 rounded-xl bg-mint-50 dark:bg-mint-950 border border-mint-200 dark:border-mint-800">
-                <Text className="text-sm text-mint-800 dark:text-mint-200">
+                <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-mint-800 dark:text-mint-200">
                   {notice}
                 </Text>
               </View>
             ) : null}
 
             <Button
-              label={mode === 'sign-in' ? 'Sign in' : 'Create account'}
+              label={busy === 'finishing' ? 'Finishing sign-in…' : mode === 'sign-in' ? 'Sign in' : 'Create account'}
               onPress={submit}
-              loading={busy}
+              loading={busy === mode || busy === 'finishing'}
+              disabled={busy === 'google'}
               className="mt-6"
             />
+            {busy === 'sign-in' ? <Button label="Cancel sign-in" variant="secondary" onPress={cancelSignIn} className="mt-2" /> : null}
 
             {/* Native needs an in-app browser session and a deep link back,
                 which is a dependency and a rebuild away; hidden rather than
@@ -220,22 +283,29 @@ export default function SignIn() {
                 <Button
                   label={statusCopy?.googleLabel ?? 'Continue with Google'}
                   variant="secondary"
-                  loading={busy}
+                  loading={busy === 'google'}
+                  disabled={Boolean(busy && busy !== 'google')}
                   onPress={async () => {
+                    if (current.current) return;
+                    const submitted: Submission = { kind: 'google' };
+                    current.current = submitted;
                     setError(null);
                     setNotice(null);
-                    setBusy(true);
+                    setPassword('');
+                    setBusy('google');
                     try {
                       // Resolves by navigating away, so `busy` is only ever
                       // cleared on failure.
                       await signInWithGoogle();
                     } catch (caught) {
+                      if (current.current !== submitted) return;
                       setError(
                         caught instanceof Error
                           ? caught.message
                           : 'Could not reach Google',
                       );
-                      setBusy(false);
+                      current.current = null;
+                      setBusy(null);
                     }
                   }}
                 />
@@ -244,7 +314,11 @@ export default function SignIn() {
 
             {mode === 'sign-in' ? (
               <Pressable
-                onPress={() => router.push('/(auth)/forgot-password')}
+                onPress={() => {
+                  clearPassword();
+                  router.push('/(auth)/forgot-password');
+                }}
+                disabled={busy === 'google' || busy === 'finishing'}
                 accessibilityRole="link"
                 className="mt-4 self-center py-1"
               >
@@ -256,6 +330,7 @@ export default function SignIn() {
 
             <Pressable
               onPress={switchMode}
+              disabled={Boolean(busy && busy !== 'sign-in')}
               className="mt-5 self-center py-1"
               accessibilityRole="button"
             >
