@@ -53,6 +53,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   const dimensions = { width: 1280, fontScale: 1 };
   const state = [];
   const layouts = new Map();
+  const memos = new Map();
   const scheduled = [];
   const frames = new Map();
   let frameId = 0;
@@ -71,7 +72,15 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
       Fragment,
       useId: () => `id-${index++}`,
       useCallback: (callback) => callback,
-      useMemo: (calculate) => calculate(),
+      useMemo(calculate, deps) {
+        const slot = index++;
+        const previous = memos.get(slot);
+        if (deps && previous?.deps?.length === deps.length &&
+            deps.every((value, index) => Object.is(value, previous.deps[index]))) return previous.value;
+        const value = calculate();
+        memos.set(slot, { deps, value });
+        return value;
+      },
       useEffect() {},
       useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
       useLayoutEffect(effect, deps) {
@@ -3187,18 +3196,18 @@ test('Categories points six uncategorized transactions at the same $77.06 used i
   const view = categoryPlanView();
   const uncategorized = categoryActivity('uncategorized', 'Uncategorized', [1500, 1600, 1700, 1800, 900, 206]);
   const excluded = categoryActivity('excluded', 'Excluded', [730, -730]);
-  const spending = view.queries.spending.data;
-  spending.rows = [uncategorized];
+  const { spending } = view.queries;
+  spending.data = { ...spending.data, rows: [uncategorized] };
   assert.match(view.render(), /Net posted \$77\.06.*No limits or posted activity in categories included in Budget this month.*Find uncategorized transactions under Outside category limits below/);
   assert.equal(view.buttons.get('Outside category limits').accessibilityState.expanded, false);
   view.buttons.get('Outside category limits').onPress();
   assert.match(view.render(), /Uncategorized 6 transactions Counts toward the cap/);
   assert.equal(view.buttons.get('Outside category limits').accessibilityState.expanded, true);
 
-  spending.rows = [uncategorized, excluded];
+  spending.data = { ...spending.data, rows: [uncategorized, excluded] };
   assert.match(view.render(), /uncategorized transactions and activity in excluded categories/);
 
-  spending.rows = [excluded];
+  spending.data = { ...spending.data, rows: [excluded] };
   view.queries.categories.data = [{ ...view.group, categories: [view.excluded] }];
   const excludedOnly = view.render();
   assert.match(excludedOnly, /Net posted \$0\.00.*No categories included in Budget.*activity in excluded categories.*Excluded 2 transactions Excluded from budget totals/);
@@ -3210,24 +3219,24 @@ test('Categories points six uncategorized transactions at the same $77.06 used i
 test('Categories distinguishes filters and incomplete reads from a verified empty list', () => {
   const view = categoryPlanView();
   const { spending, plans } = view.queries;
-  spending.data.rows = [categoryActivity('groceries', 'Groceries', [800, -800])];
+  spending.data = { ...spending.data, rows: [categoryActivity('groceries', 'Groceries', [800, -800])] };
   assert.match(view.render(), /Everyday.*\$0\.00net posted.*Groceries 2 transactions/);
   view.toolbar().onFilter();
   view.render();
   view.buttons.get('Fixed').onPress();
   assert.match(view.render(), /No categories match this type this month.*Show all types/);
-  spending.data.rows = [];
+  spending.data = { ...spending.data, rows: [] };
   view.render();
   assert.equal(typeof view.toolbar().onFilter, 'function', 'a retained filter can be cleared after activity changes');
   view.buttons.get('Show all types').onPress();
   assert.match(view.render(), /No limits or posted activity in categories included in Budget this month/);
 
-  spending.data.truncated = true;
+  spending.data = { ...spending.data, truncated: true };
   assert.match(view.render(), /Posted activity is partial.*No limits or posted activity are loaded/);
   plans.data = [{ category_id: 'groceries', month: '2026-12-01', planned_cents: 1000, bucket_type: 'fixed' }];
   assert.match(view.render(), /Everyday.*No loaded activity/);
   plans.data = [];
-  spending.data.truncated = false;
+  spending.data = { ...spending.data, truncated: false };
   view.setOffline();
   assert.match(view.render(), /No limits or posted activity are loaded/);
 
@@ -4068,20 +4077,45 @@ test('reminder handoff rejects malformed parameters, updated targets and unverif
   assert.deepEqual(pending.actions, []);
 });
 
+const alertQueryKeys = { notifications: ['notifications'], profile: ['profile'] };
+const alertReadAt = '2026-12-24T15:00:00Z';
+
+function alertQueryFixture(reader, alerts) {
+  const { QueryClient } = require('@tanstack/react-query');
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(alertQueryKeys.profile, reader);
+  queryClient.setQueryData(alertQueryKeys.notifications, alerts);
+  return {
+    queryClient,
+    modules: {
+      useQuery: (queryKey) => {
+        const query = queryClient.getQueryState(queryKey);
+        return { data: query.data, isSuccess: query.status === 'success' };
+      },
+      useQueryClient: () => queryClient,
+      useMutation: ({ mutationFn }) => ({ mutateAsync: mutationFn }),
+    },
+  };
+}
+
 test('Alerts opens only the newest verified action, remembers its return focus and uses structured Budget params', async () => {
   const first = { key: 'first', class: 'condition', severity: 'info', kind: 'budget-funding-due',
     href: '/account/wrong', isUnread: true, budgetTarget: link };
   const second = { ...first, key: 'second', kind: 'budget-expense-due',
     budgetTarget: { ...link, dueOn: '2027-01-15' } };
   const malformed = { ...first, key: 'broken', severity: 'warning', budgetTarget: { ...link, dueOn: ['2027-01-15'] } };
-  const alerts = [first, second, malformed];
+  const leaving = { ...first, key: 'leaving', severity: 'critical' };
+  const alerts = [first, second, malformed, leaving];
   const requests = new Map(alerts.map(({ key }) => [key, Promise.withResolvers()]));
   const actions = new Map();
   const pushed = [];
   const remembered = [];
   const reads = [];
-  const navigation = { isFocused: () => true };
+  let focused = true;
+  const navigation = { isFocused: () => focused };
   const reader = { id: 'reader', household_id: 'home' };
+  const sessionScope = {};
+  const queries = alertQueryFixture(reader, alerts);
   let focusEffect;
   const view = budgetView('notifications', {
     'react-native': { Text: pass, View: pass, AppState: { addEventListener: () => ({ remove() {} }) } },
@@ -4089,17 +4123,17 @@ test('Alerts opens only the newest verified action, remembers its return focus a
       useFocusEffect: (effect) => { focusEffect = effect; },
       useNavigation: () => navigation, useRouter: () => ({ push: (destination) => pushed.push(destination) }),
     },
-    '@tanstack/react-query': {
-      useQuery: (key) => key === 'profile' ? { isSuccess: true, data: reader } : { isSuccess: true, data: alerts },
-      useQueryClient: () => ({ invalidateQueries: async () => {}, getQueryData: () => alerts }),
-      useMutation: ({ mutationFn }) => ({ mutateAsync: mutationFn }),
-    },
+    '@tanstack/react-query': queries.modules,
     '@mintea/core': {
       ...notificationInbox, countUnreadNotifications, isBudgetReminderKind, parseBudgetReminderTarget: budget.parseBudgetReminderTarget,
-      notificationsQuery: () => 'notifications', profileQuery: () => 'profile', queryKeys: { notifications: ['notifications'] },
-      markNotificationRead: (_, key) => { reads.push(key); return requests.get(key).promise; },
+      notificationsQuery: () => alertQueryKeys.notifications, profileQuery: () => alertQueryKeys.profile, queryKeys: alertQueryKeys,
+      markNotificationRead: (_, key, _now, scope) => {
+        assert.deepEqual(scope, { userId: 'reader', householdId: 'home' });
+        reads.push(key);
+        return requests.get(key).promise;
+      },
     },
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: reader } }) },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: reader }, sessionScope, isCurrentSession: () => true }) },
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({
       idFor: (key) => key, remember: (key) => remembered.push(key), restoreAfterUpdate() {},
     }) },
@@ -4122,28 +4156,30 @@ test('Alerts opens only the newest verified action, remembers its return focus a
 
   actions.get('first')();
   actions.get('second')();
-  requests.get('first').resolve();
+  requests.get('first').resolve({ read_at: alertReadAt });
   await settle();
   assert.deepEqual(pushed, []);
-  requests.get('second').resolve();
+  requests.get('second').resolve({ read_at: alertReadAt });
   await settle();
   assert.deepEqual(reads, ['first', 'second']);
   assert.deepEqual(remembered, ['second']);
   assert.deepEqual(pushed, [{ pathname: '/(tabs)/budget', params: { fromBudgetAlert: '1', ...second.budgetTarget } }]);
-  const afterBlur = Promise.withResolvers();
-  requests.set('first', afterBlur);
-  actions.get('first')();
+  actions.get('leaving')();
+  assert.deepEqual(reads, ['first', 'second', 'leaving']);
+  focused = false;
   blur();
-  afterBlur.resolve();
+  requests.get('leaving').resolve({ read_at: alertReadAt });
   await settle();
   assert.equal(pushed.length, 1);
   assert.deepEqual(remembered, ['second']);
+  const saved = queries.queryClient.getQueryData(alertQueryKeys.notifications);
+  assert.equal(saved.find(({ key }) => key === 'leaving').readAt, alertReadAt);
 });
 
 test('Alerts expands recurring reminders and keeps critical notices, per-bill actions, and updated counts visible', async () => {
   const notificationCore = { ...notificationInbox, countUnreadNotifications, isBudgetReminderKind,
     formatFullDate, formatMoney, toIsoDateInTimeZone,
-    notificationsQuery: () => 'notifications', profileQuery: () => 'profile', queryKeys: { notifications: ['notifications'] },
+    notificationsQuery: () => alertQueryKeys.notifications, profileQuery: () => alertQueryKeys.profile, queryKeys: alertQueryKeys,
   };
   const actions = new Map();
   const { NotificationGroupCard } = loadView('Notifications.tsx', '../apps/mintea/components/', (module) => {
@@ -4161,11 +4197,13 @@ test('Alerts expands recurring reminders and keeps critical notices, per-bill ac
     details: { label: key, date, amountCents: 123, currency: 'USD' },
   });
   const billTarget = { planId: 'private-schedule', nominalDate: '2026-12-18', date: '2026-12-24' };
-  let alerts = [
+  const alerts = [
     { ...bill('Later', billTarget.date, true), billTarget }, bill('Sooner', '2026-12-22', true), bill('Earlier', '2026-12-23', false),
     { key: 'Reconnect', title: 'Reconnect', class: 'condition', kind: 'connection-health', severity: 'critical', isUnread: false },
   ];
   const reader = { id: 'reader', household_id: 'home' };
+  const sessionScope = {};
+  const queries = alertQueryFixture(reader, alerts);
   const pushes = [];
   const focus = [];
   let focusEffect;
@@ -4175,20 +4213,13 @@ test('Alerts expands recurring reminders and keeps critical notices, per-bill ac
       useFocusEffect: (effect) => { focusEffect = effect; },
       useNavigation: () => ({ isFocused: () => true }), useRouter: () => ({ push: (destination) => pushes.push(destination) }),
     },
-    '@tanstack/react-query': {
-      useQuery: (key) => key === 'profile' ? { isSuccess: true, data: reader } : { isSuccess: true, data: alerts },
-      useQueryClient: () => ({ invalidateQueries: async () => {}, getQueryData: () => alerts }),
-      useMutation: ({ mutationFn, onMutate, onSuccess }) => ({ async mutateAsync(input) {
-        onMutate?.();
-        await mutationFn(input);
-        await onSuccess?.();
-      } }),
-    },
+    '@tanstack/react-query': queries.modules,
     '@mintea/core': { ...notificationCore, markNotificationRead: async (_, key, _now, scope) => {
       assert.deepEqual(scope, { userId: 'reader', householdId: 'home' });
-      alerts = alerts.map((alert) => alert.key === key ? { ...alert, isUnread: false } : alert);
+      assert.ok(alerts.some((alert) => alert.key === key));
+      return { read_at: alertReadAt };
     } },
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: reader } }) },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: reader }, sessionScope, isCurrentSession: () => true }) },
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({
       idFor: (key) => key, remember: (key, fallback) => focus.push([key, fallback]),
     }) },
