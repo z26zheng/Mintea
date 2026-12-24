@@ -276,6 +276,73 @@ test('foreground checks coalesce, abort on pause, and ignore a late permission r
   assert.equal(monitor.getSnapshot().revision, 1);
 });
 
+test('a confirmed membership change replaces an active stale read and covers the old household until verified', async () => {
+  const stale = deferred();
+  const fresh = deferred();
+  const results = ['Family', stale.promise, fresh.promise];
+  const signals = [];
+  const monitor = createAccountAccessMonitor({
+    initialCache: {}, replaceCache: () => ({}),
+    read: async (signal) => { signals.push(signal); return results.shift(); },
+  });
+  await monitor.activate();
+  const earlier = monitor.verify();
+  await Promise.resolve();
+  assert.equal(monitor.verifiedScope(), 'Family');
+
+  const rechecking = monitor.verifyAfterMembershipChange();
+  assert.equal(signals[1].aborted, true);
+  assert.equal(monitor.getSnapshot().status, 'checking');
+  assert.equal(monitor.verifiedScope(), undefined);
+  stale.resolve('Family');
+  await earlier;
+  assert.equal(monitor.getSnapshot().status, 'checking');
+  assert.equal(signals.length, 3);
+  assert.equal(signals[2].aborted, false);
+
+  fresh.resolve('personal');
+  await rechecking;
+  assert.equal(monitor.verifiedScope(), 'personal');
+  assert.equal(monitor.getSnapshot().revision, 1);
+});
+
+test('a membership change leaves a paused monitor and its pending sign-out decision untouched', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fresh = deferred();
+  let reads = 0;
+  const monitor = createAccountAccessMonitor({
+    initialCache: {}, replaceCache: () => ({}),
+    read: async () => ++reads === 1 ? 'Family' : fresh.promise,
+  });
+  await monitor.activate();
+  monitor.pause();
+  const hidden = monitor.getSnapshot();
+  await monitor.verifyAfterMembershipChange();
+  assert.equal(monitor.getSnapshot(), hidden);
+  assert.equal(reads, 1);
+
+  const stopWaiting = monitor.waitForSessionVerification();
+  t.mock.timers.tick(1_500);
+  const review = monitor.reviewRecoveryExit({}, 'signed-out');
+  const decision = monitor.beginRecoveryExit(review);
+  const renewing = monitor.getSnapshot();
+  await monitor.verifyAfterMembershipChange();
+  assert.equal(monitor.getSnapshot(), renewing);
+  assert.equal(monitor.getSnapshot().recoveryExit, decision);
+  assert.equal(reads, 1);
+  stopWaiting();
+
+  const resumed = monitor.activate();
+  await Promise.resolve();
+  assert.equal(reads, 2);
+  assert.equal(monitor.verifiedScope(), undefined);
+  fresh.resolve('personal');
+  await resumed;
+  assert.equal(monitor.verifiedScope(), 'personal');
+  assert.equal(monitor.getSnapshot().revision, 1);
+  assert.equal(monitor.getSnapshot().recoveryExit, decision);
+});
+
 test('failed and timed-out checks cover current data and retry without discarding an unchanged draft cache', async () => {
   let mode = 'ready';
   const original = {};

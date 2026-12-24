@@ -307,6 +307,12 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
     return result;
   }
 
+  function retirePendingCheck() {
+    const previous = pending;
+    pending = undefined;
+    previous?.controller.abort();
+  }
+
   return {
     getSnapshot: () => state,
     waitForSessionVerification() {
@@ -354,6 +360,13 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       if (pending) await pending.result;
       if (repeatAfterRotation || state.revision === priorRevision) await verify();
     },
+    verifyAfterMembershipChange() {
+      // A confirmed change makes any in-flight membership snapshot stale.
+      // Foreground or credential readiness still owns reactivation.
+      if (!active) return Promise.resolve();
+      retirePendingCheck();
+      return verify({ block: true });
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -369,9 +382,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       const retireReview = isAccessRecovery(state.status) || recoveryExit !== state.recoveryExit;
       const recoveryGeneration = active && retireReview ? state.recoveryGeneration + 1 : state.recoveryGeneration;
       active = false;
-      const previous = pending;
-      pending = undefined;
-      previous?.controller.abort();
+      retirePendingCheck();
       // An interrupted recovery can still offer exits at the next activation.
       // Retire its confirmation even when pause and resume render together.
       publish({ ...state, status: recovering ? 'unavailable' : 'checking', recoveryExit, recoveryGeneration });

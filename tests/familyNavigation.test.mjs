@@ -8,11 +8,15 @@ const { outputText } = ts.transpileModule(readFileSync(file, 'utf8') + '\nexport
   fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
 
-function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'web', task } = {}) {
+function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'web', task,
+  preparePlans = async () => {}, fetchProfile = async () => assert.fail('a successful exit needs no receipt check') } = {}) {
   const state = [];
   const focused = [];
   const rechecks = [];
   const pushed = [];
+  const replaced = [];
+  const departures = [];
+  const membership = [];
   const params = [];
   const effects = [];
   const frames = new Map();
@@ -21,6 +25,10 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
   let nextFrame = 0;
   let routeFocused = true;
   const reader = { user_id: 'reader', role: solo ? 'owner' : 'member' };
+  let userId = reader.user_id;
+  let sessionScope = {};
+  let epoch = 0;
+  const authTask = { isUser: (user) => userId === user, getEpoch: () => epoch };
   const members = solo ? [reader] : [reader, { user_id: 'owner', role: 'owner' }];
   const access = {
     data: { workspace: { household: { id: 'household', name: 'Home', timezone: 'UTC' }, members }, reader, shared, owned: [] },
@@ -56,11 +64,16 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
       return () => blurListeners.delete(listener);
     },
   };
-  const router = { push: (...args) => pushed.push(args), setParams: (next) => { params.push(next); task = next.task; } };
+  const router = { push: (...args) => pushed.push(args), replace: (target) => replaced.push(target),
+    setParams: (next) => { params.push(next); task = next.task; } };
+  const monitor = {
+    async verifyAfterMembershipChange() { membership.push('verify'); },
+  };
   const node = (type, props) => ({ type, props });
   const component = new Proxy({}, { get: (_, name) => name });
   const modules = {
-    react: { Activity: 'Activity', useEffect, useEffectEvent: (callback) => callback, useCallback, useState, useRef: (current) => useState({ current })[0] },
+    react: { Activity: 'Activity', useEffect, useLayoutEffect: useEffect, useEffectEvent: (callback) => callback,
+      useCallback, useState, useRef: (current) => useState({ current })[0] },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': {
       Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View',
@@ -69,14 +82,22 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
     },
     'expo-router': { useIsFocused: () => routeFocused, useLocalSearchParams: () => ({ task }),
       useNavigation: () => navigation, useRouter: () => router },
-    '@tanstack/react-query': { useMutation: () => ({ mutateAsync: () => assert.fail('navigation must never leave the Family') }), useQueryClient: () => ({}) },
-    '@mintea/core': {},
-    '../../lib/auth': { useClient: () => ({}) },
+    '@tanstack/react-query': {
+      useMutation: () => ({ mutateAsync(input) {
+        const request = Promise.withResolvers();
+        departures.push({ ...request, ...input });
+        return request.promise;
+      } }),
+      useQueryClient: () => ({}),
+    },
+    '@mintea/core': { fetchProfile },
+    '../../lib/auth': { useClient: () => ({}), useAuth: () => ({ authTask, sessionScope }) },
     '../../lib/routeModal': { useRouteModal: () => (...args) => pushed.push(args) },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/useFamilyMoney': { useFamilyAccess: () => access },
-    '../../lib/accountAccessBoundary': { useAccountAccess: () => undefined },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor }) },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({ request: (target) => focused.push(target), cancel() {}, target() {} }) },
+    '../../lib/usePlanningWorkspace': { preparePlanningForFamilyJoin: preparePlans },
     '../../components/WorkspacePage': { useWorkspaceSidebar: () => false },
   };
   const exports = {};
@@ -86,7 +107,8 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
     (frame) => frames.delete(frame),
   );
   return {
-    access, focused, rechecks, pushed, nativeEvents, params,
+    access, focused, rechecks, pushed, replaced, departures, membership, nativeEvents, params,
+    replaceLogin(nextUser = userId) { userId = nextUser; sessionScope = {}; epoch++; },
     openTask(next) { task = next; },
     blur() {
       routeFocused = false;
@@ -293,4 +315,73 @@ test('Join a family opens the existing invitation review without including an in
   assert.equal(route, '/family/accept');
   assert.equal(target, opener);
   assert.equal(resolveFallback(), fallback);
+});
+
+function confirmDeparture(screen) {
+  screen.render()('SegmentedControl').onChange('people');
+  const review = screen.render()('FamilyPeople').afterMembers.props;
+  review.onExpandedChange(true);
+  return screen.render()('FamilyPeople').afterMembers.props.onLeave('reviewed');
+}
+
+test('a delayed Family exit refreshes its original membership and redirects only the uninterrupted review', async () => {
+  for (const interruption of ['none', 'blur', 'reopen', 'panel change', 'other account', 'new sign-in for the same account']) {
+    const screen = familyScreen();
+    const departure = confirmDeparture(screen);
+    await Promise.resolve();
+    assert.equal(screen.departures.length, 1);
+    const [request] = screen.departures;
+    assert.equal(request.householdId, 'household');
+    assert.equal(request.revision, 'reviewed');
+
+    if (interruption === 'blur' || interruption === 'reopen') screen.blur();
+    if (interruption === 'reopen') screen.refocus();
+    if (interruption === 'panel change') screen.render()('SegmentedControl').onChange('money');
+    if (interruption === 'other account') screen.replaceLogin('another-reader');
+    if (interruption === 'new sign-in for the same account') screen.replaceLogin();
+    request.resolve();
+    await departure;
+
+    assert.deepEqual(screen.membership, interruption.includes('account') ? [] : ['verify'], interruption);
+    assert.deepEqual(screen.replaced, interruption === 'none' ? ['/(tabs)/dashboard'] : [], interruption);
+  }
+});
+
+test('returning to the Family route retires a confirmation that is still preparing device plans', async () => {
+  const plans = Promise.withResolvers();
+  const screen = familyScreen({ preparePlans: () => plans.promise });
+  const departure = confirmDeparture(screen);
+  screen.blur();
+  screen.refocus();
+  plans.resolve();
+  await assert.rejects(departure, /Open the separation review again/);
+  assert.deepEqual(screen.departures, []);
+  assert.deepEqual(screen.membership, []);
+  assert.deepEqual(screen.replaced, []);
+});
+
+test('a lost Family exit reply checks the receipt only for the original sign-in', async () => {
+  for (const changedLogin of [false, true]) {
+    const profile = Promise.withResolvers();
+    const screen = familyScreen({ fetchProfile: () => profile.promise });
+    const departure = confirmDeparture(screen);
+    await Promise.resolve();
+    screen.departures[0].reject(new Error('Response lost'));
+    await Promise.resolve();
+    screen.blur();
+    screen.refocus();
+    if (changedLogin) screen.replaceLogin('another-reader');
+    profile.resolve({ id: 'reader', household_id: 'personal' });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(screen.departures.length, changedLogin ? 1 : 2);
+    if (!changedLogin) {
+      const [, receipt] = screen.departures;
+      assert.equal(receipt.householdId, 'household');
+      assert.equal(receipt.revision, 'reviewed');
+      receipt.resolve();
+    }
+    await departure;
+    assert.deepEqual(screen.membership, changedLogin ? [] : ['verify']);
+    assert.deepEqual(screen.replaced, []);
+  }
 });

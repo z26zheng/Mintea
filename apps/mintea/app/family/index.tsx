@@ -1,4 +1,4 @@
-import { Activity, useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from 'react';
+import { Activity, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -36,6 +36,8 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
   const client = useClient();
+  const { authTask, sessionScope } = useAuth();
+  const latestSession = useRef(sessionScope);
   const queryClient = useQueryClient();
   const scopeMonitor = useAccountAccess()?.monitor;
   const leave = useMutation({
@@ -56,16 +58,20 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   const scrollContent = useRef<View>(null);
   const separationTrigger = useRef<View>(null);
   const separationJump = useRef<{ householdId: string } | null>(null);
+  const exitVisit = useRef(0);
+  const retireExitVisit = useCallback(() => {
+    exitVisit.current++;
+    separationJump.current = null;
+  }, []);
   const isWeb = Platform.OS === 'web';
   useEffect(() => {
     if (panel !== 'people' || !separationJump.current) scroll.current?.scrollTo({ y: 0, animated: false });
   }, [panel]);
-  useEffect(() => {
-    if (isWeb) return;
-    const cancel = () => { separationJump.current = null; };
-    const unsubscribe = navigation.addListener('blur', cancel);
-    return () => { cancel(); unsubscribe(); };
-  }, [isWeb, navigation]);
+  useLayoutEffect(() => { latestSession.current = sessionScope; }, [sessionScope]);
+  useLayoutEffect(() => {
+    const unsubscribe = navigation.addListener('blur', retireExitVisit);
+    return () => { retireExitVisit(); unsubscribe(); };
+  }, [navigation, retireExitVisit]);
   const focus = useInlineFocus<FamilyPanel | 'separation'>();
   const openSharingTask = useEffectEvent(() => {
     openAccountSharing();
@@ -122,6 +128,7 @@ function FamilyScreen({ readerId }: { readerId: string }) {
     if (target && (target !== 'separation' || isWeb)) focus.request(target);
     else focus.cancel();
     if (next === panel) return;
+    if (panel === 'people') exitVisit.current++;
     if (next !== 'money') setVisitedAccess(true);
     setPanel(next);
     void accountAccess.refetch({ cancelRefetch: false });
@@ -132,24 +139,33 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   }
 
   async function finishFamilyExit(householdId: string, revision: string) {
-    const restorePlanning = await preparePlanningForFamilyJoin(queryClient, readerId, householdId);
+    const visit = exitVisit.current;
+    const epoch = authTask.getEpoch();
+    const sameSession = () => latestSession.current === sessionScope && authTask.isUser(readerId) && authTask.getEpoch() === epoch;
+    const sameReview = () => sameSession() && exitVisit.current === visit && navigation.isFocused();
+    const changedReview = () => new Error('Open the separation review again before leaving Family.');
+    if (!sameReview()) throw changedReview();
+    await preparePlanningForFamilyJoin(queryClient, readerId, householdId);
+    if (!sameReview()) throw changedReview();
     try {
       await leave.mutateAsync({ householdId, revision });
     } catch (error) {
       // The response can be lost after commit. A retry with the reviewed
       // revision reads the durable receipt instead of opening another home.
+      if (!sameSession()) return;
       const current = await fetchProfile(client).catch(() => null);
+      if (!sameSession()) return;
       if (!current || current.id !== readerId || current.household_id === householdId) throw error;
       await leave.mutateAsync({ householdId, revision });
     }
 
-    scopeMonitor?.pause();
-    await queryClient.cancelQueries();
-    queryClient.clear();
-    restorePlanning();
-    void client.auth.refreshSession().catch(() => null);
-    await scopeMonitor?.activate();
-    router.replace('/(tabs)/dashboard');
+    if (!sameSession()) return;
+    const showDashboard = sameReview();
+    // Cover the old scope and discard any check that could have read the old
+    // membership. Cache rotation keeps the latest personal plans intact.
+    const rechecking = scopeMonitor?.verifyAfterMembershipChange();
+    if (showDashboard && sameSession() && navigation.isFocused()) router.replace('/(tabs)/dashboard');
+    await rechecking;
   }
 
   function openSeparationReview() {
@@ -161,7 +177,7 @@ function FamilyScreen({ readerId }: { readerId: string }) {
 
   return (
     <Screen maxWidth={sidebar ? 'workspace' : '5xl'}>
-      {!sidebar ? <ModalHeader title="Family" headingLevel={1} onClose={() => { separationJump.current = null; dismiss(); }} /> : null}
+      {!sidebar ? <ModalHeader title="Family" headingLevel={1} onClose={() => { retireExitVisit(); dismiss(); }} /> : null}
       {accountAccess.isPaused ? <ErrorNotice message="Connect to verify your family access." />
         : accountAccess.isError ? <ErrorNotice message="Could not verify your family access." onRetry={() => { void accountAccess.refetch(); }} />
           : !verified ? <Loading label="Checking family access…" /> : null}
@@ -232,7 +248,7 @@ function FamilyScreen({ readerId }: { readerId: string }) {
                       <FamilySeparationReview client={client} readerId={readerId} householdId={access.workspace.household.id}
                         checking={checking || panel !== 'people'} expanded={expandedReviewFor === householdId}
                         onExpandedChange={(expanded) => {
-                          if (!expanded) separationJump.current = null;
+                          if (!expanded) retireExitVisit();
                           setExpandedReviewFor(expanded ? access.workspace.household.id : null);
                         }}
                         triggerRef={checking || panel !== 'people' ? undefined : isWeb ? focus.target<View>('separation') : separationTrigger}
