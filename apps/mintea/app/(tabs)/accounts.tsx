@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { Fragment, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
@@ -56,8 +56,8 @@ function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitut
   const assets = grouped.flatMap((group) => group.totalCents === null ? [] : [{ ...group, totalCents: group.totalCents }]);
   const positive = assets.reduce((total, group) => total + group.totalCents, 0);
   return (
-    <Card className="gap-3 p-4 sm:gap-4 sm:p-6">
-      <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <Card className="gap-3 px-4 py-3 sm:gap-4 sm:p-6">
+      <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1 sm:gap-y-2">
         <View className="min-w-0 max-w-full gap-0.5">
           <Text className="text-sm font-medium text-ink-600 dark:text-ink-400">Net worth · {currency}</Text>
           <Money cents={summary.netCents} currency={currency} size="xl" className="tracking-[-1.3px]" />
@@ -318,15 +318,25 @@ export default function Accounts() {
       <IconButton onPress={refresh} name="refresh" label="Refresh accounts" disabled={refreshing} />
     </View>
   );
+  const creditTools = (
+    <Fragment key="credit-tools">
+      {!desktop ? <CreditCenterLink link={creditLink} onPress={openCredit} /> : null}
+      {cardScope && cards.length ? (
+        <CardUsageSummary key={JSON.stringify([cardScope.readerId, cardScope.householdId])}
+          client={client} cards={cards} scope={cardScope} qualifiers={accountQualifiers}
+          ready={cardUsageReady} onRetry={() => { void accounts.refetch(); }}
+          onOpenCard={(id, event, returnTarget) => openAccount(id, event.currentTarget, returnTarget)} />
+      ) : null}
+    </Fragment>
+  );
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center sm:px-3 lg:px-5">
-          <PageHeader title="Accounts" titleRef={heading}
-            className={isCompact ? 'pb-2 pt-4' : ''}
+          <PageHeader title="Accounts" titleRef={heading} compact={isCompact}
             action={profileLink ?? accountActions} />
-          {isCompact ? <View className="mx-4 mb-3">{accountActions}</View> : null}
+          {isCompact ? <View className="mx-4 mb-2">{accountActions}</View> : null}
           {adding && !desktop ? <View className="mx-4 mb-4"><AddAccounts /></View> : null}
           <View className="mx-4">
             <PendingMergeDisconnects />
@@ -339,7 +349,7 @@ export default function Accounts() {
             <ErrorNotice message="Some details couldn’t refresh. Account balances may be out of date." onRetry={retry} />
           ) : null}
           <View className={`gap-5 px-4 ${desktop ? 'flex-row' : ''}`}>
-            <View className={`min-w-0 gap-4 sm:gap-5 ${desktop ? 'flex-[1.9]' : ''}`}>
+            <View className={`min-w-0 ${isCompact ? 'gap-3' : 'gap-5'} ${desktop ? 'flex-[1.9]' : ''}`}>
               {incomplete ? (
                 <ErrorNotice message="Some accounts have an invalid currency. They’re omitted from the list until the currency can be verified." onRetry={retry} />
               ) : null}
@@ -371,13 +381,7 @@ export default function Accounts() {
                     ? <ErrorNotice message="Your household settings couldn’t be verified." onRetry={retry} />
                     : <CombinedNetWorth key={profile.data.id} accounts={active} profile={profile.data} />
               ) : selected.length ? <AccountsSummary accounts={selected} currency={currency} /> : null}
-              {!desktop ? <CreditCenterLink link={creditLink} onPress={openCredit} /> : null}
-              {cardScope && cards.length ? (
-                <CardUsageSummary key={JSON.stringify([cardScope.readerId, cardScope.householdId])}
-                  client={client} cards={cards} scope={cardScope} qualifiers={accountQualifiers}
-                  ready={cardUsageReady} onRetry={() => { void accounts.refetch(); }}
-                  onOpenCard={(id, event, returnTarget) => openAccount(id, event.currentTarget, returnTarget)} />
-              ) : null}
+              {!isCompact ? creditTools : null}
               <View className="gap-2">
                 <View className="flex-row flex-wrap items-center gap-2">
                   <View className="h-11 min-w-[144px] flex-1 flex-row items-center gap-2 rounded-xl border border-ink-200 bg-white pl-3 pr-1 focus-within:border-mint-500 dark:border-ink-700 dark:bg-ink-900">
@@ -451,6 +455,7 @@ export default function Accounts() {
                   {rows(group.accounts)}
                 </View>
               ))}
+              {isCompact ? creditTools : null}
             </View>
             <View className={`min-w-0 gap-5 ${desktop ? 'flex-1' : ''}`}>
               {desktop ? <AddAccounts /> : null}
