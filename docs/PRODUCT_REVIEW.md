@@ -1,6 +1,6 @@
 # Product, bug and design review
 
-December 23, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
+December 24, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
 
 ## Scope and method
 
@@ -17,12 +17,50 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | A fresh local PostgreSQL 17.12 database applied all 221 migrations through contract `20261223033000` and passed all 61 API scenarios. A populated 209-to-221 upgrade preserved records and each reader’s access. [Local results](#local-database-checks-december-23) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 222 migrations and contract `20261224020000`. All 61 local API scenarios passed. [Local results](#everyday-checks-december-24) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Sign-in and first use | On Overview, Profile opens both exit controls next to the signed-in identity. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Everyday checks, December 24
+
+The public build puts **Switch account** and **Sign out** under **Settings
+→ Session**. In the development build, open **Profile** on Overview, check
+the email and choose an action. Search also recognizes “log out” and
+“switch user”. Confirming a switch ends the current sign-in and opens a
+fresh form.
+
+| Task | Finding and check |
+|---|---|
+| Find Profile | Short windows could push the account link out of view. In WebKit, the link stayed on screen at five desktop and tablet sizes, down to 980 × 344. Each target was at least 44 pixels in both directions. Escape canceled the exit. |
+| Choose the right form | “Record income” used to open Expense. Search opened Income, Refund and Transfer for the corresponding phrases. All three forms closed without a discard warning or a ledger write when untouched. |
+| Keep unsaved work | Escape in an edited savings goal offered **Keep editing** and preserved the name. An explicit discard cleared it. A clean goal closed directly. A failed transaction refresh previously offered only a destructive reload. Editor tests now retry the read while preserving the draft and block a stale save. |
+| Review a contribution | A local server committed $12.75 and the browser lost the reply. Reloading showed the receipt and one history entry. After the browser lost the acknowledgement reply, a second reload still showed a single contribution. |
+| Find free help | Search opened the U.S. report guide and the official link also appeared while signed out. Both bill guides exposed a private request template with no tracked bills. Neither guide submitted a request. |
+| Keep sign-ins separate | Tests paused registration while preparing a confirmation and while waiting for a reply. Switching accounts retired both attempts. Component checks covered returning from verification Help with a pending invitation. |
+
+The local rehearsal upgraded the original 19 migrations to 209 and kept
+six accounts, 299 transactions and 2,706 observations. After more
+fictional records were added, the upgrade from 209 to 222 kept seven
+accounts, 302 transactions, 2,708 observations and the exact sum of
+balances. All 61 API scenarios passed after updating the test clients
+to send reviewed account visibility and contribution revisions.
+
+Local Edge checks used simulated providers. The credit flow verified one
+fictional report, denied a repeat request and cleared access on withdrawal.
+A staff shift change ended access from the earlier session. Withdrawing
+the cancellation or negotiation request left the bill unchanged. A lost
+savings submission reply produced an operator exit code of 2. Running the
+operator again checked the existing request. Settlement recorded exactly
+one simulated $25 debit and credit and left the household ledger unchanged.
+
+Read-only production checks found that the public pages still served the
+prior build. The version endpoint returned 404 and the worker preflights
+did not confirm the required revision. The checks made no household or
+bank requests. Live provider service, publisher verification, signed store
+distribution and physical device testing remain open.
 
 ### Exits and recovery, December 23
 

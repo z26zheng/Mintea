@@ -197,8 +197,12 @@ integration can start a production build before GitHub Actions finishes.
    Change a description on one affected entry and check that Undo leaves
    the entire batch unchanged. Confirm transfer edits update both labels
    together and that a changed Family audience invalidates the review.
-   Verify contract `20261223033000` and a cleared deployment revision before
-   deploying workers.
+   Next apply [reviewed savings contributions](../supabase/migrations/20261224020000_reviewed_savings_contributions.sql).
+   It requires `20261223033000` as the preceding contract. Verify
+   `20261224020000` and a cleared deployment revision before deploying
+   workers. Confirm that a stale goal revision stops a new contribution.
+   Drop a successful reply, reload and acknowledge the original receipt.
+   Confirm one history entry and one increase in the saved amount.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
    the cleanup migration and service-only access to the completion function.
@@ -214,7 +218,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261223033000@<full commit SHA>` for the exact build.
+   result must equal `20261224020000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -224,7 +228,14 @@ integration can start a production build before GitHub Actions finishes.
 
 ## Rehearsal and verification
 
-All 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST
+On December 24, a local PostgreSQL 17 rehearsal upgraded a populated
+database from 19 to 209 migrations. After adding test records, the upgrade
+from 209 to 222 preserved seven accounts, 302 transactions, 2,708 balance
+observations and the sum of account balances. All 61 local API scenarios
+passed through PostgREST at contract `20261224020000`.
+[Current results](PRODUCT_REVIEW.md#everyday-checks-december-24)
+
+In the previous rehearsal, all 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST
 installation with 221 migrations through contract `20261223033000`.
 A separate populated upgrade from 209 to 221 preserved rows, revisions,
 capture receipts, and each reader’s access. It confirmed that older clients

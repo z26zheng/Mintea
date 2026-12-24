@@ -79,7 +79,7 @@ amount, currency and limit. It also leaves activity intact.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261223033000`. Existing bank purchases must stay unchanged until sync
+`20261224020000`. Existing bank purchases must stay unchanged until sync
 supplies new evidence. Compare a saved date and amount separately. Reject
 a stale review without touching either edit. [Bank import](P1-smart-transactions.md#reviewing-bank-values)
 
@@ -214,8 +214,9 @@ up to the next foreground check to appear.
 On a phone, open **Profile** beside Search on Overview or from **More**.
 The label stays visible at 320 pixels with standard text. When large text
 leaves less room, the person icon keeps its accessible name. On desktop,
-open **Profile** in the sidebar. The
-identity card shows **Switch account** and **Sign out**. Both are also
+open **Profile** in the sidebar. It stays in view on short windows while
+the other links scroll. The identity card shows **Switch account** and
+**Sign out**. Both are also
 available from **Settings → Access**. Searching for “log out” or “switch
 user” opens the controls for review. Check the email and the warning about
 unsaved work. **Cancel** keeps the workspace. Switching ends this sign-in
@@ -225,8 +226,16 @@ together. Other devices and linked banks stay connected.
 Settings search and the main Search both understand “log out of this
 phone”. A bank refresh leaves these controls available. During a confirmed
 bank correction or disconnection you can open the controls and see why
-confirmation is paused. You can leave as soon as the request finishes,
-even while account details refresh.
+confirmation is paused. Keyboard focus goes to the signed-in identity while
+the buttons are disabled. You can leave as soon as the request finishes or
+times out, even while account details refresh. A timeout leaves the bank
+change unconfirmed. Check the connection before trying again.
+
+On the account creation screen, **Stop waiting** clears the password.
+An email may still arrive if the request was already sent. A late
+registration reply cannot replace the next sign-in. During authenticator
+verification, **Continue sign-in verification** returns from Help to the
+original flow. A pending invitation stays out of the Help address.
 
 If another tab is holding the browser storage lock, Mintea waits up to
 five seconds to acquire it. A timed-out request cannot sign anyone out

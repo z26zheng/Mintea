@@ -1,6 +1,6 @@
 # Mintea product roadmap
 
-Updated December 23, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
+Updated December 24, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
 
 ## What a household should be able to do
 
@@ -10,21 +10,27 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 
 ## Everyday tasks come first
 
-Before expanding a service, verify this sequence on a phone and a laptop.
-Use two unrelated fictional households and start one of them empty.
-The [first-session checks](PRODUCT_REVIEW.md#profile-and-first-balance-december-23)
-cover Profile, the first balance and an Activity search. The
-[shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23)
-cover three browser tabs, delayed links, a private receipt and a short screen.
-Repeat both sets after changes to sign-in, navigation or saved drafts.
-The [exit and recovery review](PRODUCT_REVIEW.md#exits-and-recovery-december-23)
-adds delayed responses, blocked storage and a return to an empty account list.
-These are development paths. The earlier public build keeps both exits under
-**Settings → Session**.
+**Where do I sign out?** In the earlier public build, open **Settings →
+Session**. On this branch, open **Overview → Profile**. Check your email,
+then choose **Switch account** or **Sign out**. Wait for sign-in to appear
+before handing over the device.
+
+Before expanding a service, verify the following tasks on a phone and a
+laptop. Use two unrelated fictional households and start one of them empty.
+Repeat the [first-session checks](PRODUCT_REVIEW.md#profile-and-first-balance-december-23),
+[shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23),
+[exit and recovery checks](PRODUCT_REVIEW.md#exits-and-recovery-december-23)
+and [December 24 checks](PRODUCT_REVIEW.md#everyday-checks-december-24)
+after changes to sign-in, navigation or saved drafts.
 
 | Task | Development build | Release check |
 |---|---|---|
 | Leave or switch accounts | Open **Profile** beside Search on Overview, in the desktop sidebar or from **More**. Check the email, choose **Switch account** or **Sign out** and confirm. **Settings → Access** also offers both exits. | Cancel with a draft open. Try an offline bank action, then sign out. After switching, try Back, a second tab, a cold start and an outdated page. No earlier household data should appear. |
+| Return from sign-in help | During verification, open Help and choose **Continue sign-in verification**. **Stop waiting** leaves a slow registration. | Keep a Family invitation in the original flow. Inspect the Help address for private data. Let a delayed registration return after another login. |
+| Record the right entry | Search for “record income”, “record a refund” or “record a transfer”. Check the selected type before entering the amount. | Close each untouched form. Verify no discard prompt or ledger change. Change an amount and try again. |
+| Keep a draft | **Keep editing** returns to a changed goal. If a transaction check fails, retry the read to recover the editor. | Try Cancel, Escape and Android Back. Change the saved transaction elsewhere. Check the draft stays available and Save waits for a new review. |
+| Check a contribution | After a lost reply, open the synced goal and check the receipt. Choose **Done** after confirming the amount. | Lose the recording and acknowledgement replies. Reopen the goal twice. Verify one contribution and the same total in history. |
+| Get help before setup | Help explains where to get a free U.S. credit report. Bills offers cancellation and negotiation guides without a saved bill. | Check the official link, provider directory and request templates while signed out. Reading a guide must never request a report or contact a biller. |
 | Stop a slow sign-in | Choose **Cancel sign-in** during a password request, **Cancel and sign out** during a slow security check, or **Switch account** while waiting for account access or session renewal. | Hold each response in turn. Cancel and sign in to a different household before releasing it. Block browser storage and verify the retry. Continuing sign-in should require a fresh security check. |
 | Leave a locked phone | On the native lock screen, choose **Switch account** or **Sign out** without revealing the account. | Start a biometric prompt, cancel the exit, then switch. A delayed unlock must leave the previous workspace covered. |
 | Record and correct balances | In Overview, choose **Update today’s balance** and pick an eligible manual account. Record the existing amount or change it. After setup, use **Update balance**. | Record two accounts separately. Check the total after each step. Correct one amount, reload and verify one observation per account and date. |
@@ -84,11 +90,10 @@ implementation. The [review and verification log](PRODUCT_REVIEW.md) separates
 observed results from planned tests. The local rehearsal upgraded a populated
 PostgreSQL 17 database from 19 migrations to 179, including stops on both sides of
 the compatibility cutover and a failed worker rollout with a simulated deployment.
-The latest [local database checks](PRODUCT_REVIEW.md#local-database-checks-december-23)
-cover a populated upgrade from 209 to 221 migrations through contract
-`20261223033000`. The upgrade kept existing records and each reader’s
-access. A separate fresh installation with 221 migrations passed all 61
-local API scenarios. Earlier iOS simulator and Android emulator runs each
+The [December 24 rehearsal](PRODUCT_REVIEW.md#everyday-checks-december-24)
+covered a populated upgrade from 209 to 222 migrations through contract
+`20261224020000`. The original data counts and balance sum matched, and
+all 61 local API scenarios passed. Earlier iOS simulator and Android emulator runs each
 switched between two fictional households. Hosted rollout, independent review,
 physical device checks and signed store builds remain open.
 
@@ -154,7 +159,7 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
-| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261223033000`, reviewed descriptions and bulk category recovery, the [currency search permissions](RELEASE.md#rehearsal-and-verification), the transfer review permissions and payment guard, the reviewed deletion permissions, the existing-limit carry permissions, the private observation table and restore permissions, the manual balance confirmation permissions, the bill evidence guard and the matching worker revision before publishing. |
+| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261224020000`, [contribution receipts](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
 | Service records and deletion | Check that unresolved credit cleanup or a pending test transfer blocks deletion before bank and receipt cleanup. Retry after resolution. Change a household member or replace an account without changing the count. Require another review before unlinking a bank. Verify that another reader’s manual subscription survives with matching paused. [Credit center](CREDIT_CENTER.md) · [Assisted bills](ASSISTED_BILLS.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Matched bank transfers | With [transfer removal review](../supabase/migrations/20261221057000_review_removed_bank_transfers.sql), remove one side of a matched $12 transfer. Confirm that only the owner can approve, withdraw and retry. An unchanged repost should restore the match and zero both totals. A $13 repost should remain separate for review. |
 | Split payments | Divide a posted $140 payment into $85 and $55. Check that Weekly review, the calendar and Before payday still count it as paid. Reject and restore the match, then remove the split. |

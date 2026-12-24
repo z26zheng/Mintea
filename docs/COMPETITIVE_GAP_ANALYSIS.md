@@ -1,6 +1,6 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
-Updated December 23, 2026. The Mintea column includes the current local branch
+Updated December 24, 2026. The Mintea column includes the current local branch
 and the [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation.
 
 ## Method and findings
@@ -15,8 +15,10 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
 - **Everyday tasks come first.** In the development build a reader can
   switch from Profile, recover a failed email confirmation, start a budget
   before connecting a bank, correct a refund, review uncategorized money in,
-  confirm a paused savings balance and check an interrupted save. The
-  [everyday checks](PRODUCT_REVIEW.md#exits-and-recovery-december-23)
+  confirm a paused savings balance and check an interrupted save. Search
+  opens the specific Income, Refund or Transfer form on an explicit request.
+  A synced goal retains a receipt for a new, unacknowledged contribution.
+  The [everyday checks](PRODUCT_REVIEW.md#everyday-checks-december-24)
   cover where to find the controls and what should survive a switch.
 - **The ledger is broad.** Manual and linked accounts, real estate, transfer
   pairing, duplicate review, tags, category groups and report breakdowns
@@ -26,8 +28,10 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   calendar and payment evidence. Weekly review compares posted spending with the prior week, checks unusually large purchases against private history and shows upcoming bills. Monthly spending limits, savings goals and debt payoff scenarios are also free. Daily forecasts show
   when projected cash could dip below zero. Keep the schedule inspectable
   and make omissions clear when the history is incomplete.
-- **Self-service is in the candidate.** Users can follow official bill guides,
-  compare documented offers, track private credit scores and record savings.
+- **Self-service is in the candidate.** Signed-out users can read the free
+  U.S. credit report guidance and prepare a cancellation or negotiation
+  request. Account holders can compare documented offers, track private
+  credit scores and record savings.
   Concierge intake starts disabled. Provider credit reports and automated
   transfers are restricted to enrolled test households. Live services require
   separate authorization and verification. [Release roadmap](PRODUCT_ROADMAP.md)

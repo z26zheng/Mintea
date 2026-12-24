@@ -1,6 +1,6 @@
 # Mintea on iOS and Android
 
-Updated December 23, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
+Updated December 24, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
 ## Current state
 
@@ -12,6 +12,15 @@ action and never requests a bank login.
 
 ### Daily tasks to verify on both platforms
 
+- Start account creation and choose **Stop waiting**. Check that the
+  password clears and a delayed reply cannot replace a different login.
+  Open Help from a verification challenge, then choose **Continue sign-in
+  verification**. Check that a pending Family invitation stays with the
+  original flow and its token stays out of the Help URL.
+- Start editing a savings goal and use Close or Android Back. Choose
+  **Keep editing** and check the values. Record a contribution, interrupt
+  its reply and relaunch. Verify the receipt against the goal history
+  before choosing **Done**.
 - From Overview, open **Profile** beside Search. Expect the full label
   at 320 pixels with standard text and the person icon when larger type
   needs extra space. Choose **Sign out**. Check the email, cancel and
@@ -572,7 +581,7 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261223033000` and
+1. **Staging.** Rehearse a populated upgrade through `20261224020000` and
    verify row access, authentication assurance, private storage and the
    deployed Edge revision. Verify email delivery and suppression in staging
    before enabling hosted delivery. [Release procedure](RELEASE.md)

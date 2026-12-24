@@ -52,10 +52,18 @@ pending. [Automated savings](../AUTOMATED_SAVINGS.md)
   goals. Goals sync privately in the current household. Local goals remain usable
   when goal sync is unavailable. Accepting a
   family invite carries private goals from the signup household to the new one.
-- **Implemented** — synced edits and deletes check the latest revision. After
-  an unconfirmed save, reopen the goal in the same verified workspace and choose
-  **Review pending contribution** to retry the original amount. The request
-  counts once. Open **Goal activity** or **Recorded contributions** on a synced
+- **Implemented** — Close, Cancel, Escape and Android Back ask before
+  discarding a changed goal. Choose **Keep editing** to return to the
+  draft. Synced edits, deletes and new contributions check the latest
+  revision.
+- **Implemented** — after a lost response, choose **Check contribution
+  status**. If the same session still offers **Review pending contribution**,
+  the retry uses the original amount and request. A saved contribution
+  appears with a receipt even after a reload. Check the amount, then choose
+  **Done** to acknowledge it before adding another. Acknowledgement leaves
+  the money recorded. Older clients and scheduled contributions do not
+  create these receipts. [Database change](../../supabase/migrations/20261224020000_reviewed_savings_contributions.sql)
+- Open **Goal activity** or **Recorded contributions** on a synced
   goal to see its dated additions. The list omits the starting balance and direct
   corrections to the saved amount, so its sum may differ from current progress.
   Only the current owner can read these additions.

@@ -87,12 +87,23 @@ to any affected row. Replacing a stored manual description requires a fresh
 review of the accounts, entries and Family audience on both sides.
 [Recovery checks](PRODUCT_REVIEW.md#category-recovery-and-description-replacement-december-23)
 
-The release gate requires schema contract `20261223033000` and the matching
-published Edge revision. All 61 local API scenarios passed on a fresh database
-with 221 migrations. A populated upgrade from 209 to 221 preserved the ledger
-and each reader’s access. Hosted verification, provider connections, and signed
-store review remain pending.
-[Database verification](PRODUCT_REVIEW.md#local-database-checks-december-23) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
+Keep account changes separate from pending work. Check the login before
+starting registration, after generating an email verifier and before
+publishing the response. A transaction editor that loses access must
+discard its private state. A failed read with the same access must leave
+unsaved edits available after Retry.
+
+For synced savings, record the revision the reader reviewed and retain
+the original request ID for retries. The server records the contribution
+and its receipt in the same transaction. Acknowledging the receipt leaves
+the contribution in history.
+
+The release gate requires schema contract `20261224020000` and the matching
+published Edge revision. All 61 local API scenarios passed. A populated
+upgrade from 209 to 222 migrations preserved the account, transaction and
+observation counts and the sum of balances. Hosted verification, provider
+connections and signed store review remain pending.
+[Database verification](PRODUCT_REVIEW.md#everyday-checks-december-24) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 
 ## 1. Architecture
 
