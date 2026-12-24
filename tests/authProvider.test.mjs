@@ -1220,6 +1220,39 @@ test('remote sign-out requires a verified login and protects a replacement while
   assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-verifier');
 });
 
+test('a lost other-device reply leaves this login active and an explicit retry available', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const started = Promise.withResolvers();
+  const stalled = Promise.withResolvers();
+  const current = knownSession('reader');
+  let requests = 0;
+  const view = authProvider('/settings', current, null, {
+    revokeSession: async () => {
+      if (++requests > 1) return { error: null };
+      started.resolve();
+      return stalled.promise;
+    },
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const auth = view.render();
+  const request = auth.signOutOtherSessions();
+  const uncertain = assert.rejects(request, /couldn’t confirm/i);
+  await started.promise;
+  t.mock.timers.tick(20_000);
+  await uncertain;
+  assert.equal(requests, 1);
+  assert.equal(view.render().sessionScope, auth.sessionScope);
+  await auth.signOutOtherSessions();
+  stalled.resolve({ error: null });
+  await tick();
+  assert.equal(view.render().queryViewer, 'reader');
+  assert.equal(auth.authTask.signInStatus(), null);
+  assert.equal(requests, 2);
+});
+
 test('remote sign-out surfaces a safe failure when the logout endpoint rejects its bearer', async () => {
   const view = authProvider('/settings', knownSession('reader'), null, {
     revokeSession: async () => ({ error: { status: 401, message: 'Private provider response' } }),

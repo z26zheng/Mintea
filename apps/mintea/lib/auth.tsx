@@ -1810,9 +1810,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // Use the reviewed bearer directly. The SDK's regular sign-out may read
       // a different login from shared storage and swallow authorization errors.
       const failed = () => new AuthActionError('Couldn’t confirm that other devices signed out. Try again.');
-      const { error } = await client.auth.admin.signOut(session.access_token, 'others').catch(() => { throw failed(); });
-      if (error) {
-        if (error.code === 'insufficient_aal' && isCurrent()) recheckMfa();
+      // A lost reply is inconclusive. Stop waiting without ending this login
+      // or reporting success, even if the original request later completes.
+      const response = await waitForPrivateAuth(() => client.auth.admin.signOut(session.access_token, 'others'))
+        .catch(() => { throw failed(); });
+      if (!response || response.error) {
+        if (response?.error?.code === 'insufficient_aal' && isCurrent()) recheckMfa();
         throw failed();
       }
       const latest = await sessionStorage.getItem(authSessionKey);
