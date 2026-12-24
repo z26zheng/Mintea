@@ -2411,6 +2411,17 @@ export type Database = {
         Args: { p_transaction_id: string };
         Returns: { transaction: TransactionRow; context: Database['public']['Functions']['transaction_editor_context']['Returns'][number] }[];
       };
+      read_reviewed_transaction_edit_snapshot: {
+        Args: { p_transaction_id: string };
+        Returns: {
+          transaction: TransactionRow;
+          context: Database['public']['Functions']['transaction_editor_context']['Returns'][number] & { audience_stamp: string };
+        }[];
+      };
+      transaction_edit_audience_stamp: {
+        Args: { p_transaction_id: string };
+        Returns: string | null;
+      };
       preview_manual_description_replacement: {
         Args: { p_id: string; p_revision: string };
         Returns: {
@@ -2491,6 +2502,19 @@ export type Database = {
           p_allow_unlink?: boolean;
         };
         Returns: { transaction: TransactionRow; context: Database['public']['Functions']['transaction_editor_context']['Returns'][number] }[];
+      };
+      save_reviewed_transaction_edit: {
+        Args: {
+          p_transaction_id: string;
+          p_expected_updated_at: string;
+          p_expected_audience_stamp: string;
+          p_expected_tag_ids: string[];
+          p_patch: Json;
+          p_expected_counterpart_updated_at?: string;
+          p_allow_unlink?: boolean;
+          p_is_undo?: boolean;
+        };
+        Returns: Database['public']['Functions']['read_reviewed_transaction_edit_snapshot']['Returns'];
       };
       save_transaction_split_edit: {
         Args: { p_transaction_id: string; p_expected_updated_at: string; p_expected_children: Json; p_parts: Json };

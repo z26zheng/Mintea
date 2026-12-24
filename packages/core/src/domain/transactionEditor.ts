@@ -7,6 +7,7 @@ export type TransactionEditorContext = {
   rule_enabled: boolean;
   counterpart_updated_at: string | null;
   manually_recorded_pair: boolean;
+  audience_stamp?: string;
 };
 
 export type TransactionEditorSnapshot = { transaction: TransactionRow; context: TransactionEditorContext };
@@ -48,7 +49,8 @@ export function sameTransactionEditorSnapshot(
   return first.transaction.id === second.transaction.id && first.transaction.updated_at === second.transaction.updated_at
     && sameTransactionTags(a.tag_ids, b.tag_ids) && a.rule_id === b.rule_id
     && a.rule_updated_at === b.rule_updated_at && a.rule_enabled === b.rule_enabled
-    && a.counterpart_updated_at === b.counterpart_updated_at && a.manually_recorded_pair === b.manually_recorded_pair;
+    && a.counterpart_updated_at === b.counterpart_updated_at && a.manually_recorded_pair === b.manually_recorded_pair
+    && a.audience_stamp === b.audience_stamp;
 }
 
 /** A coordinated date edit can only be reversed exactly if both prior dates matched. */

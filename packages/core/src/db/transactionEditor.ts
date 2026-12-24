@@ -53,7 +53,7 @@ export async function moveManualTransaction(client: MinteaClient, move: Reviewed
 }
 
 export async function fetchTransactionEditorSnapshot(client: MinteaClient, transactionId: string, signal: RequestSignal) {
-  return unwrap(await client.rpc('read_transaction_edit_snapshot', { p_transaction_id: transactionId }).abortSignal(signal).single());
+  return unwrap(await client.rpc('read_reviewed_transaction_edit_snapshot', { p_transaction_id: transactionId }).abortSignal(signal).single());
 }
 
 export async function fetchTransactionCategorySuggestion(
@@ -72,13 +72,22 @@ export async function saveTransactionEdit(
   context: TransactionEditorContext,
   patch: TransactionEditPatch,
   allowUnlink = false,
+  undo = false,
+  signal?: RequestSignal,
 ) {
-  return unwrap(await client.rpc('save_transaction_edit', {
+  if (!context.audience_stamp || !/^[0-9a-f]{64}$/.test(context.audience_stamp)) {
+    throw Object.assign(new Error('Review the transaction before saving.'), { code: '22023' });
+  }
+  const request = client.rpc('save_reviewed_transaction_edit', {
     p_transaction_id: previous.id,
     p_expected_updated_at: previous.updated_at,
+    p_expected_audience_stamp: context.audience_stamp,
+    p_expected_tag_ids: context.tag_ids,
     p_patch: patch,
-    p_expected_tag_ids: patch.tag_ids === undefined ? undefined : context.tag_ids,
     p_expected_counterpart_updated_at: context.counterpart_updated_at ?? undefined,
     p_allow_unlink: allowUnlink,
-  }).single());
+    p_is_undo: undo,
+  });
+  if (signal) request.abortSignal(signal);
+  return unwrap(await request.single());
 }
