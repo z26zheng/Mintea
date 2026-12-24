@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -51,7 +51,7 @@ function allocatePercentages(total: number, values: (number | null)[]) {
 }
 
 export function TransactionSplitEditor({ parent, categoryById, receiptVisibility, receiptScanScope, receiptSeed,
-  onReceiptSeedConsumed, disabled = false, onChanged, onActiveChange }: {
+  onReceiptSeedConsumed, disabled = false, onChanged, onActiveChange, headingRef, onHeadingLayout }: {
   parent: TransactionRow;
   categoryById: ReadonlyMap<string, CategoryRow>;
   receiptVisibility?: AccountVisibility;
@@ -61,6 +61,8 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
   disabled?: boolean;
   onChanged?: () => void;
   onActiveChange?: (active: boolean) => void;
+  headingRef?: RefObject<Text | null>;
+  onHeadingLayout?: () => void;
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -265,7 +267,8 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
       <View className="flex-row items-center gap-3">
         <IconBadge name="git-branch-outline" size={38} />
         <View className="min-w-0 flex-1">
-          <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
+          <Text ref={headingRef} onLayout={onHeadingLayout} tabIndex={headingRef ? -1 : undefined}
+            accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
             {draft ? 'Split transaction' : existing.length ? `Split into ${existing.length} parts` : 'Split transaction'}
           </Text>
           <Text className="mt-0.5 text-sm text-ink-600 dark:text-ink-300">

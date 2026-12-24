@@ -1059,6 +1059,95 @@ test('an allocation owner can explicitly open the original receipt gallery witho
   assert.equal(receipt.canAttach, true);
 });
 
+test('an allocation opens its original split as a separate screen and keeps the unsaved allocation on return', () => {
+  const allocation = transactionScreen({
+    record: { id: 'allocation', parent_id: 'purchase', household_id: 'home' },
+    accountOwner: 'partner', visibility: 'family', bank: { account: { household_id: 'home' } },
+  });
+  allocation.render();
+  allocation.render()('Field', 'Description').onChangeText('Corrected allocation');
+  const button = allocation.render()('Button', 'Open split editor');
+  const opener = {};
+  assert.equal(button.disabled, false);
+  button.ref.current = opener;
+  button.onPress({ currentTarget: opener });
+  const [[route, pressed, returnFocus]] = allocation.opened;
+  assert.deepEqual(route, { pathname: '/transaction/[id]', params: { id: 'purchase', focus: 'split' } });
+  assert.equal(pressed, opener);
+  assert.equal(returnFocus(), opener);
+  assert.deepEqual(allocation.removals, []);
+
+  allocation.setFocused(false);
+  allocation.render();
+  allocation.receiveRevision({ amount_cents: -900, updated_at: 'split-edited' });
+  allocation.setFocused(true);
+  const returned = allocation.render();
+  assert.equal(returned('Field', 'Description').value, 'Corrected allocation');
+  assert.equal(returned('TransactionFormHeader').disabled, true);
+  assert.match(returned('ErrorNotice').message, /related records changed/);
+  allocation.back({ type: 'POP', target: 'root-stack' });
+  const draft = allocation.render();
+  assert.equal(draft('LedgerActionDialog').title, 'Discard changes?');
+  assert.equal(draft('Field', 'Description').value, 'Corrected allocation');
+});
+
+test('the original editor reveals and focuses the split, and a stale or private original stays unavailable', () => {
+  const restricted = transactionScreen({
+    record: { id: 'allocation', parent_id: 'purchase', household_id: 'home' },
+    accountOwner: 'partner', visibility: 'private', bank: { account: { household_id: 'home' } },
+  });
+  restricted.render();
+  assert.equal(restricted.render()('Button', 'Open split editor'), undefined);
+
+  const revoked = transactionScreen({ record: { id: 'allocation', parent_id: 'purchase', household_id: 'home' },
+    bank: { account: { household_id: 'home' } } });
+  revoked.render();
+  const previousButton = revoked.render()('Button', 'Open split editor');
+  revoked.setEditAccess({ revision: 4 });
+  previousButton.onPress({ currentTarget: {} });
+  assert.deepEqual(revoked.opened, []);
+
+  const denied = transactionScreen({ record: { id: 'purchase' }, focus: 'split', unavailable: true });
+  const blocked = denied.render();
+  assert.equal(blocked('TransactionSplitEditor'), undefined);
+  assert.equal(blocked('ErrorNotice').message, 'Could not open the original transaction to edit its split.');
+
+  const original = transactionScreen({ record: { id: 'purchase', has_splits: true }, focus: 'split' });
+  original.render();
+  const get = original.render();
+  const editor = get('TransactionSplitEditor');
+  assert.equal(editor.parent.id, 'purchase');
+  const heading = {};
+  editor.headingRef.current = heading;
+  const scrolls = [];
+  const content = {};
+  get('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+  get('ScrollView').innerViewRef.current = content;
+  const wrapper = get('View', (props) => props.children?.type === 'TransactionSplitEditor');
+  wrapper.ref.current = { measureLayout: (relativeTo, callback) => {
+    assert.equal(relativeTo, content);
+    callback(0, 412);
+  } };
+  editor.onHeadingLayout();
+  wrapper.onLayout();
+  assert.deepEqual(scrolls, [{ y: 412, animated: false }]);
+  assert.deepEqual(original.focusedControls, [heading]);
+  get('TransactionFormHeader').onClose();
+  assert.deepEqual(original.dismissed, [true]);
+});
+
+test('removal from an allocation still reviews the original and every split part', () => {
+  const allocation = transactionScreen({ record: { id: 'allocation', parent_id: 'purchase' }, preview: { splitParts: 2 } });
+  allocation.render();
+  allocation.render()('SegmentedControl', ({ value }) => value === 'details').onChange('actions');
+  allocation.render()('Button', 'Remove original transaction').onPress();
+  const dialog = allocation.render()('LedgerActionDialog');
+  assert.equal(dialog.title, 'Remove the original transaction?');
+  assert.match(dialog.children.find((entry) => entry?.type === 'Text').props.children.join(''),
+    /removes the original transaction and its 2 split parts/);
+  assert.deepEqual(allocation.removals, []);
+});
+
 test('receipt requests never open an allocation gallery or expose receipts to a family reader', () => {
   const allocation = { id: 'allocation', parent_id: 'purchase' };
   const owner = transactionScreen({ record: allocation, focus: 'add-receipt' });

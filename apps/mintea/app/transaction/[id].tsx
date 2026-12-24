@@ -223,7 +223,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   useLayoutEffect(() => { latestMotionAllowed.current = motionAllowed; }, [motionAllowed]);
   const scrollContent = useRef<View>(null);
   const splitEditor = useRef<View>(null);
-  const scrollToScannedItems = useRef(false);
+  const splitHeading = useRef<Text>(null);
+  const splitReveal = useRef<'split' | 'receipt' | null>(focus === 'split' ? 'split' : null);
+  const splitParentTrigger = useRef<View>(null);
   const categoryTrigger = useRef<View>(null);
   const refundTrigger = useRef<View>(null);
   const receiptsTrigger = useRef<View>(null);
@@ -279,7 +281,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const [form, setForm] = useState<EditorForm | null>(null);
   const [newTags, setNewTags] = useState<TagRow[]>([]);
   const [picker, setPicker] = useState<'category' | 'refund' | 'tags' | 'merchant' | null>(null);
-  const [section, setSection] = useState<EditorSection>('details');
+  const [section, setSection] = useState<EditorSection>(focus === 'split' ? 'actions' : 'details');
   const reviewingRefund = picker === 'refund' || Boolean(form?.draft.refund);
   const categoryTree = useQuery({ ...categoryTreeQuery(client), enabled: receiptTextReader.available || reviewingRefund ||
     (section === 'details' && (picker === 'category' || Boolean(form?.draft.categoryId))),
@@ -363,6 +365,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const receiptEligible = Boolean(canManageReceipts && candidate && !candidate.is_pending);
   const receiptScopeReady = transaction.isSuccess && accounts.isSuccess && !transaction.isPaused && !accounts.isPaused;
   const receiptRequested = focus === 'receipt' || focus === 'add-receipt';
+  const splitRequested = focus === 'split';
 
   useEffect(() => {
     if (!focus) openedReceipt.current = false;
@@ -379,6 +382,16 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     }
     navigation.setParams({ focus: undefined });
   }, [canManageReceipts, dialog, focus, focused, form, navigation, picker, receiptEligible, receiptParentId, receiptRequested, receiptScopeReady, splitOpen]);
+
+  useEffect(() => {
+    if (!focused || !splitRequested || !form || !transaction.isSuccess || transaction.isPaused || transaction.isFetching) return;
+    if (form.baseline.transaction.parent_id || !form.baseline.transaction.has_splits) {
+      splitReveal.current = null;
+      setSection('details');
+      setStatus('This transaction no longer has a split to edit.');
+    }
+    navigation.setParams({ focus: undefined });
+  }, [focused, form, navigation, splitRequested, transaction.isFetching, transaction.isPaused, transaction.isSuccess]);
 
   function change(patch: Partial<Draft>) {
     if (uncheckedSave.current || pendingOperation.current || reloadingRef.current || splitOpen) return;
@@ -852,7 +865,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     : undefined;
   useEffect(() => {
     if (receiptSeed && receiptSeed.scope !== receiptScanScope) {
-      scrollToScannedItems.current = false;
+      if (splitReveal.current === 'receipt') splitReveal.current = null;
       clearReceiptSeed();
     }
   }, [clearReceiptSeed, receiptScanScope, receiptSeed]);
@@ -1039,7 +1052,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       <ModalHeader title="Transaction" onClose={() => {
         if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss();
       }} />
-      <ErrorNotice message={receiptRequested ? 'Could not open the transaction to check its receipts.' : 'This transaction could not be opened.'}
+      <ErrorNotice message={receiptRequested ? 'Could not open the transaction to check its receipts.'
+        : splitRequested ? 'Could not open the original transaction to edit its split.' : 'This transaction could not be opened.'}
         onRetry={busy ? undefined : requestReload} />
       {reloadError && !confirmationOpen ? <ErrorNotice message="Could not reload the latest transaction." /> : null}
     </>
@@ -1181,6 +1195,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
   const account = accounts.data?.find((entry) => entry.id === record.account_id);
   const accountName = account ? accountChoiceLabel(account, accountQualifiers) : undefined;
+  // The allocation read already requires a visible parent in the same account.
+  // The original editor independently checks its own snapshot and split revisions.
+  const splitParentId = session && account && account.household_id === record.household_id && !account.deleted_at &&
+    !account.merged_into_account_id && (account.owner_user_id === session.user.id || account.visibility === 'family')
+    ? record.parent_id : null;
+  const canOpenSplitParent = !blocksExit && !staleSnapshot && online && transaction.isSuccess && !transaction.isPaused &&
+    !transaction.isFetching && !transaction.isPlaceholderData && accounts.isSuccess && !accounts.isFetching &&
+    !accounts.isPaused && !accounts.isPlaceholderData;
   function openDescriptionReview() {
     if (!descriptionReady || !descriptionAccount || !form || dialog || !canCommit(form.baseline)) return;
     const request = { baseline: form.baseline, accountRevision: descriptionAccount.updated_at, accessRevision: access?.revision ?? 0,
@@ -1318,6 +1340,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     ? removal.data : undefined;
   const correctionSummary = dialog === 'move' || dialog === 'remove' ? (
     <View className="gap-1 rounded-xl bg-ink-50 px-3 py-3 dark:bg-ink-800">
+      {dialog === 'remove' && current.parent_id ? <Text className="text-xs text-ink-600 dark:text-ink-300">Selected allocation</Text> : null}
       <Text className="text-base font-semibold text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]">{current.description}</Text>
       <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <TransactionAmount cents={current.amount_cents} currency={current.currency} size="lg" />
@@ -1329,16 +1352,22 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     </View>
   ) : null;
 
-  function revealScannedItems() {
-    if (!scrollToScannedItems.current || !receiptScanScope) return;
+  function revealSplitEditor() {
+    const reveal = splitReveal.current;
+    const heading = reveal === 'split' ? splitHeading.current : null;
+    if (!reveal || (reveal === 'receipt' && !receiptScanScope) || (reveal === 'split' && !heading)) return;
     // React Native Web exposes the content through this getter.
     const content = Platform.OS === 'web' ? scroll.current?.getInnerViewNode() as View | undefined : scrollContent.current;
     const target = splitEditor.current;
     if (!content || !target) return;
-    scrollToScannedItems.current = false;
+    splitReveal.current = null;
     target.measureLayout(content, (_x, y) => {
       if (splitEditor.current === target && navigation.isFocused()) {
         scroll.current?.scrollTo({ y, animated: latestMotionAllowed.current });
+        if (heading && splitHeading.current === heading) {
+          if (Platform.OS === 'web') heading.focus();
+          else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
+        }
       }
     });
   }
@@ -1377,8 +1406,19 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
             readerId={session.user.id} disabled={busy || dirty || staleSnapshot} onChanged={refreshReviewBaseline} />
         ) : null}
         <View className="flex-row flex-wrap items-center justify-between gap-2">
-          <SegmentedControl options={SECTIONS} value={section} onChange={setSection} disabled={splitOpen} className="min-w-44" />
+          <SegmentedControl options={SECTIONS} value={section} onChange={(next) => {
+            if (next === 'details') splitReveal.current = null;
+            setSection(next);
+          }} disabled={splitOpen} className="min-w-44" />
           <View className="flex-row flex-wrap gap-2">
+            {splitParentId ? <Button ref={splitParentTrigger} label="Open split editor" variant="secondary" disabled={!canOpenSplitParent}
+              onPress={(event) => {
+                if (!canOpenSplitParent || !readOnline() || pendingOperation.current || reloadingRef.current ||
+                    !editorAccessIsCurrent({ reader: sessionScope, accessRevision: access?.revision ?? 0 }) ||
+                    !sameTransactionEditorSnapshot(form.baseline, queryClient.getQueryData(editorKey))) return;
+                openModal({ pathname: '/transaction/[id]', params: { id: splitParentId, focus: 'split' } },
+                  event.currentTarget, () => splitParentTrigger.current);
+              }} /> : null}
             {canManageReceipts ? <Button ref={receiptsTrigger} label="Receipts" variant="secondary"
               disabled={busy} onPress={() => { setAddReceiptOnOpen(false); setDialog('receipt'); }} /> : receiptParentId ? (
                 <Button ref={originalReceiptsTrigger} label="View receipts on original transaction" variant="secondary"
@@ -1583,7 +1623,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                     void accounts.refetch();
                     setDialog('move');
                   }} /> : null}
-                <Button label={offerTransferRemoval ? 'Remove transfer' : 'Remove transaction'} variant="danger"
+                <Button label={offerTransferRemoval ? 'Remove transfer' : record.parent_id ? 'Remove original transaction' : 'Remove transaction'} variant="danger"
                   disabled={busy || dirty || staleSnapshot || (original.manually_recorded_pair && !transferAccounts)} onPress={() => {
                   action.reset();
                   setUpdateBlocked(null);
@@ -1642,8 +1682,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                   setDialog('unlink-match');
                 }} />
 
-              {record.parent_id === null ? <View ref={splitEditor} collapsable={false} onLayout={revealScannedItems}>
+              {record.parent_id === null ? <View ref={splitEditor} collapsable={false} onLayout={revealSplitEditor}>
                 <TransactionSplitEditor parent={candidate ?? record} categoryById={categoryById}
+                  headingRef={splitHeading} onHeadingLayout={revealSplitEditor}
                   receiptVisibility={account?.visibility} disabled={pending || dirty || staleSnapshot}
                   receiptScanScope={receiptScanScope} receiptSeed={receiptSeed} onReceiptSeedConsumed={clearReceiptSeed}
                   onChanged={() => void reload()} onActiveChange={setSplitOpen} />
@@ -1662,7 +1703,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
               key: receiptScanScope, currency: record.currency, postedCents: record.amount_cents,
               onApply: (items) => {
                 if (pendingOperation.current || reloadingRef.current || !navigation.isFocused()) return;
-                scrollToScannedItems.current = true;
+                splitReveal.current = 'receipt';
                 setReceiptSeed({ scope: receiptScanScope, items });
                 setSection('actions');
                 setAddReceiptOnOpen(false);
@@ -1883,14 +1924,15 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         </LedgerActionDialog>
       ) : null}
       {dialog === 'remove' ? (
-        <LedgerActionDialog title="Remove this transaction?" onClose={() => { if (!pendingOperation.current) setDialog(null); }}>
+        <LedgerActionDialog title={record.parent_id ? 'Remove the original transaction?' : 'Remove this transaction?'} onClose={() => { if (!pendingOperation.current) setDialog(null); }}>
           <DialogFocusReturn />
           {correctionSummary}
           {staleSnapshot ? <ErrorNotice message="This transaction changed. Review it again before removing it." onRetry={requestReload} /> : null}
           <Text className="text-sm text-ink-600 dark:text-ink-400">
             {reviewedRemoval?.splitParts
               ? `This removes the original transaction and its ${reviewedRemoval.splitParts} split parts from lists and reports.`
-              : 'This transaction will disappear from lists and reports.'}
+              : record.parent_id ? 'This removes the original transaction and all of its split parts from lists and reports.'
+                : 'This transaction will disappear from lists and reports.'}
             {account?.visibility === 'family' ? ' This affects everyone who can see this account.' : ''}
             {reviewedRemoval?.linked ? ' Its matching transaction will stay in the ledger and become unlinked.' : ''}
           </Text>
@@ -1904,7 +1946,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           {removal.isPaused ? <ErrorNotice message="Reconnect to review the transaction before removing it." /> : null}
           {updateBlocked ? <ErrorNotice message={updateBlocked} /> : null}
           {action.error ? <ErrorNotice message={action.error.message} onRetry={staleAction ? requestReload : undefined} /> : null}
-          <Button label="Remove transaction" variant="danger" loading={action.isPending}
+          <Button label={record.parent_id ? 'Remove original transaction' : 'Remove transaction'} variant="danger" loading={action.isPending}
             disabled={busy || dirty || !reviewedRemoval} onPress={() => {
               if (busy || dirty || !reviewedRemoval) return;
               const { rows, undoAccountRevision } = reviewedRemoval;
