@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { AppState, Keyboard, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Link } from 'expo-router';
@@ -131,6 +131,49 @@ export function ProfileShortcut({ placement, current, compact = false }: {
   );
 }
 
+// Compare the content with the full space above Profile. Measuring only
+// the scroll view would keep the button around after the links fit again.
+function SidebarPages({ rail, padding, children }: { rail: boolean; padding: string; children: ReactNode }) {
+  const { colors } = useTheme();
+  const scroll = useRef<ScrollView>(null);
+  const sizes = useRef({ available: 0, visible: 0, content: 0, y: 0 });
+  const [edge, setEdge] = useState<'start' | 'middle' | 'end' | null>(null);
+  function measure(update: Partial<typeof sizes.current>) {
+    const { available, visible, content, y } = Object.assign(sizes.current, update);
+    // In exceptionally short windows, leave room to use the scroll view itself.
+    if (available < 112 || content <= available + 1) setEdge(null);
+    else setEdge(y <= 1 ? 'start' : y + visible >= content - 1 ? 'end' : 'middle');
+  }
+  const atEnd = edge === 'end';
+  function page() {
+    const { visible, content, y } = sizes.current;
+    // Leave a row in common so a partially visible destination is never skipped.
+    const next = atEnd ? 0 : Math.min(content - visible, Math.max(0, y) + Math.max(1, visible - 56));
+    scroll.current?.scrollTo({ y: Math.max(0, next), animated: false });
+  }
+  return (
+    <View className="min-h-0 flex-1" onLayout={e => measure({ available: e.nativeEvent.layout.height })}>
+      <ScrollView ref={scroll} className="min-h-0 flex-1" contentContainerStyle={{ flexGrow: 1 }}
+        contentContainerClassName={padding} scrollEventThrottle={32}
+        {...(Platform.OS === 'web' && edge ? { dataSet: { navigationEdge: edge } } : {})}
+        onLayout={e => measure({ visible: e.nativeEvent.layout.height })}
+        onContentSizeChange={(_, height) => measure({ content: height })}
+        onScroll={e => measure({ y: e.nativeEvent.contentOffset.y })}>
+        {children}
+      </ScrollView>
+      {edge ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={atEnd ? 'Back to top of navigation' : 'Show more navigation links'}
+          onPress={page} className={`min-h-11 shrink-0 flex-row items-center justify-center gap-1 rounded-xl hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${rail ? 'mx-1.5' : 'mx-4'} ${focus}`}>
+          <Ionicons name={atEnd ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} aria-hidden />
+          <Text maxFontSizeMultiplier={1.6} className="min-w-0 shrink text-center text-xs font-semibold text-mint-800 dark:text-mint-200">
+            {atEnd ? (rail ? 'Top' : 'Back to top') : (rail ? 'More' : 'More links')}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 export function AppNavigation({ current }: { current?: string }) {
   const { colors, isDark } = useTheme();
   const { width, isCompact } = useBreakpoint();
@@ -240,8 +283,7 @@ export function AppNavigation({ current }: { current?: string }) {
       className="border-r border-ink-200/70 bg-white dark:border-ink-800/70 dark:bg-ink-900"
       style={{ width: (rail ? 100 : 236) + insets.left, paddingLeft: insets.left, paddingTop: insets.top, paddingBottom: insets.bottom }}>
       {fixedSidebar ? <View className={`shrink-0 px-4 ${short ? 'pt-1' : ''}`}>{header}</View> : null}
-      <ScrollView className="min-h-0 flex-1" contentContainerStyle={{ flexGrow: 1 }}
-        contentContainerClassName={rail ? (short ? 'px-1.5 py-2' : 'px-1.5 py-4')
+      <SidebarPages rail={rail} padding={rail ? (short ? 'px-1.5 py-2' : 'px-1.5 py-4')
           : short ? `px-4 pb-2 ${fixedSidebar ? '' : 'pt-1'}` : 'px-4 pb-5'}>
         {fixedSidebar ? null : header}
         <View className={rowGap}>{daily.map(item)}</View>
@@ -251,7 +293,7 @@ export function AppNavigation({ current }: { current?: string }) {
         <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'mb-1' : 'mb-2'}`} />
         <View className={rowGap}>{(fixedSidebar ? tools.filter((dest) => dest !== help) : tools).map(item)}</View>
         {!fixedSidebar ? appearance : null}
-      </ScrollView>
+      </SidebarPages>
       {fixedSidebar ? (
         <View className="shrink-0">
           <View className="flex-row flex-wrap items-center gap-1 px-3 pb-1">{appearance}{item(help)}</View>

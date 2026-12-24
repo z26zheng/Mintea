@@ -34,6 +34,9 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
   const searchLauncher = { id: 'workspace-search-launcher' };
   let keyboardVisible = false;
   let editing = false;
+  let edge = null;
+  const refs = [];
+  let refIndex = 0;
   let commit;
   let disconnect;
   let changes = 0;
@@ -45,7 +48,9 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
   const node = (type, props) => ({ type, props });
   const { AppNavigation, AppearancePicker, ProfileShortcut } = load('AppNavigation.tsx', {
     react: {
-      useState: () => [editing, (value) => { editing = value; }],
+      useRef: (initial) => refs[refIndex++] ??= { current: initial },
+      useState: (initial) => initial === null ? [edge, (value) => { edge = value; }]
+        : [editing, (value) => { editing = value; }],
       useEffect: (effect) => { commit = effect; },
       useSyncExternalStore: (listen, read) => {
         commit = () => listen(() => { changes++; });
@@ -74,6 +79,11 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
   return {
     remembered, searchLauncher,
     appearance() { return AppearancePicker({}); },
+    pages(children) {
+      refIndex = 0;
+      const region = children.find(({ type }) => type.name === 'SidebarPages');
+      return region.type(region.props);
+    },
     profile(placement = 'more', compact = false) { return ProfileShortcut({ placement, compact }); },
     render(route = 'dashboard') {
       const tree = AppNavigation({ current: route });
@@ -98,7 +108,7 @@ test('signed-in sidebars place Profile outside the destinations at ordinary lapt
     const navigation = keyboardNavigation('web', false, { width, height: 480, session });
     const children = navigation.render().props.children.filter(Boolean);
     assert.equal(children.length, width === 900 ? 2 : 3);
-    const scroll = children.find(({ type }) => type === 'ScrollView');
+    const [scroll] = navigation.pages(children).props.children;
     const footer = children.at(-1);
     assert.equal(scroll.type, 'ScrollView');
     assert.match(scroll.props.className, /min-h-0 flex-1/);
@@ -119,7 +129,7 @@ test('tablet and desktop navigation keeps Help and Profile reachable', () => {
     const tree = side.render();
     const children = tree.props.children.filter(Boolean);
     assert.equal(children.length, rail ? 2 : 3);
-    const scroll = children.find(({ type }) => type === 'ScrollView');
+    const [scroll] = side.pages(children).props.children;
     const footer = children.at(-1);
     const top = rail ? scroll.props.children[0] : children[0].props.children;
     const [brand, search] = top.props.children;
@@ -189,13 +199,55 @@ test('very short windows and large text keep Profile visible while the other sid
     const nav = keyboardNavigation('web', false, { session, ...viewport });
     const children = nav.render().props.children.filter(Boolean);
     assert.equal(children.length, 2);
-    const [scroll, profile] = children;
+    const [, profile] = children;
+    const [scroll] = nav.pages(children).props.children;
     assert.equal(scroll.type, 'ScrollView');
     const content = scroll.props.children.filter(Boolean);
     assert.equal(content[0].props.children[1].type, 'Search');
     if (viewport.width === 1280) assert.equal(content.at(-1).props.children.type.name, 'AppearancePicker');
     assert.ok(content.every(({ props }) => props.placement === undefined));
     assert.equal(profile.props.placement, viewport.width === 1280 ? 'sidebar' : 'rail');
+  }
+});
+
+test('short sidebar pages reveal lower links and scroll back up without displacing Profile', () => {
+  for (const [os, width] of [['web', 1180], ['web', 850], ['ios', 850], ['android', 1180]]) {
+    const nav = keyboardNavigation(os, false, { width, height: 410, session: { user: { id: 'reader' } } });
+    const children = nav.render().props.children.filter(Boolean);
+    const region = () => nav.pages(children).props;
+    const list = () => region().children[0].props;
+    const action = () => region().children[1]?.props;
+    const layout = (height) => ({ nativeEvent: { layout: { height } } });
+    const move = (y) => list().onScroll({ nativeEvent: { contentOffset: { y } } });
+    const positions = [];
+    list().ref.current = { scrollTo: (position) => positions.push(position) };
+    region().onLayout(layout(320));
+    list().onLayout(layout(320));
+    list().onContentSizeChange(width, 320);
+    assert.equal(action(), undefined);
+    list().onContentSizeChange(width, 740);
+    list().onLayout(layout(276));
+    assert.equal(action().accessibilityLabel, 'Show more navigation links');
+    assert.match(action().className, /min-h-11/);
+    assert.equal(list().dataSet?.navigationEdge, os === 'web' ? 'start' : undefined);
+    action().onPress();
+    move(220);
+    assert.equal(list().dataSet?.navigationEdge, os === 'web' ? 'middle' : undefined);
+    action().onPress();
+    move(440);
+    action().onPress();
+    move(464);
+    assert.equal(action().accessibilityLabel, 'Back to top of navigation');
+    action().onPress();
+    assert.deepEqual(positions, [220, 440, 464, 0].map(y => ({ y, animated: false })));
+    move(0);
+    assert.equal(action().accessibilityLabel, 'Show more navigation links');
+    // 740 fits without the paging control even if the shrunken list is still 700.
+    list().onLayout(layout(700));
+    region().onLayout(layout(744));
+    assert.equal(action(), undefined);
+    assert.equal(list().dataSet, undefined);
+    assert.equal(children.at(-1).props.placement, width === 850 ? 'rail' : 'sidebar');
   }
 });
 

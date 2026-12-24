@@ -57,6 +57,23 @@
   }
 }
 
+/* Indicate that the list continues without masking the keyboard focus ring. */
+[data-navigation-edge] {
+  scroll-padding-block: 16px;
+}
+
+[data-navigation-edge="start"]:not(:focus-within) {
+  mask-image: linear-gradient(#000 calc(100% - 20px), transparent);
+}
+
+[data-navigation-edge="middle"]:not(:focus-within) {
+  mask-image: linear-gradient(transparent, #000 16px, #000 calc(100% - 20px), transparent);
+}
+
+[data-navigation-edge="end"]:not(:focus-within) {
+  mask-image: linear-gradient(transparent, #000 16px);
+}
+
 /* Stagger the default desktop cards while keeping the same DOM and focus
    order as the single column. Long bills can share height with spending
    instead of forcing a blank band below the cash flow card. */
