@@ -83,7 +83,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
                       accessibilityLabel="Home"
                       disabled={homeDisabled}
                       accessibilityState={{ disabled: homeDisabled }}
-                      className={`min-h-11 flex-row items-center gap-1.5 rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${homeDisabled ? 'opacity-60' : ''}`}
+                      className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-1.5 rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${homeDisabled ? 'opacity-60' : ''}`}
                     >
                       <DecorativeIcon name="arrow-back" size={15} color="#138661" />
                       <Text className="text-sm font-semibold text-ink-600 dark:text-ink-300">
@@ -258,7 +258,7 @@ export function AuthTextButton({ label, onPress, disabled = false }: {
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      className="min-h-11 justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300"
+      className="min-h-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300"
     >
       <Text className={`text-center text-sm font-semibold ${
         disabled ? 'text-ink-600 dark:text-ink-300' : 'text-mint-800 dark:text-mint-300'
@@ -287,7 +287,7 @@ export function AuthResourceLink({ href, label, disabled = false }: { href: Auth
   const control = (
     <Pressable accessibilityRole="link" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled}
       onPress={dismissNativeAuthKeyboard}
-      className="min-h-11 min-w-11 max-w-full justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300">
+      className="min-h-11 min-w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] max-w-full justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300">
       <Text className={`text-center text-sm font-semibold ${disabled ? 'text-ink-600 dark:text-ink-300' : 'text-mint-800 dark:text-mint-300'}`}>
         {label}
       </Text>

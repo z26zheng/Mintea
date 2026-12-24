@@ -313,6 +313,13 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   for (const platform of ['web', 'ios', 'android']) {
     modules['react-native'].Platform.OS = platform;
     render();
+    if (platform !== 'web') {
+      const minimum = platform === 'ios' ? 44 : 48;
+      const search = fields.get('Search settings');
+      for (const target of [search, ...['Profile', 'Banks', 'Tools', 'Access'].map((section) => buttons.get(section))]) {
+        assert.ok(target.className.split(' ').includes(`${platform}:min-h-[${minimum}px]`));
+      }
+    }
     fields.get('Search settings').onChangeText('hide balances');
     render();
     results.get('Overview privacy').onPress();

@@ -1130,6 +1130,22 @@ test('signed-out credit report Help opens only the public report site on an expl
   }
 });
 
+test('public Help keeps its close and recovery links large enough to tap on native', () => {
+  for (const [os, size] of [['ios', 44], ['android', 48]]) {
+    const targets = [];
+    const { PublicResourceHeader, PublicResourceLink } = loadRoute('components/PublicResources.tsx', {
+      'expo-router': { Link: pass }, '../lib/publicResources': publicResources, '../lib/theme': theme,
+      './BrandMark': { MinteaLockup: empty }, './ui': { DecorativeIcon: empty },
+      'react-native': { Platform: { OS: os }, Text: pass, View: pass,
+        Pressable: (props) => { targets.push(props); return props.children; } },
+    });
+    renderToStaticMarkup(createElement(PublicResourceHeader, { label: 'Close help', onClose: empty }));
+    renderToStaticMarkup(createElement(PublicResourceLink, { href: '/(auth)/forgot-password', label: 'Reset your password' }));
+    assert.equal(targets.length, 2);
+    for (const { className } of targets) assert.ok(className.split(' ').includes(`${os}:min-h-[${size}px]`));
+  }
+});
+
 test('public sign-in Help offers only the action available for the current auth state', () => {
   const session = { user: { id: 'fictional-reader' } };
   let auth;
@@ -1137,6 +1153,7 @@ test('public sign-in Help offers only the action available for the current auth 
   let from;
   let canGoBack = true;
   let resume;
+  let verificationTarget;
   let close;
   const navigation = [];
   const router = {
@@ -1147,8 +1164,11 @@ test('public sign-in Help offers only the action available for the current auth 
     'expo-router': expo,
     'react-native': {
       Platform: { OS: 'web' }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty, Text: pass,
-      Pressable: ({ accessibilityLabel, onPress, children }) => {
-        if (accessibilityLabel === 'Continue sign-in verification') resume = onPress;
+      Pressable: ({ accessibilityLabel, onPress, children, className }) => {
+        if (accessibilityLabel === 'Continue sign-in verification') {
+          resume = onPress;
+          verificationTarget = className.split(' ');
+        }
         return children;
       },
       useWindowDimensions: () => ({ width: 320, fontScale: 2 }),
@@ -1182,6 +1202,7 @@ test('public sign-in Help offers only the action available for the current auth 
   assert.match(render(), /Continue sign-in verification/);
   from = 'verification';
   assert.match(render(), /Continue sign-in verification/);
+  assert.ok(verificationTarget.includes('ios:min-h-[44px]') && verificationTarget.includes('android:min-h-[48px]'));
   resume();
   auth = { session, isLoading: false, mfaStatus: 'checking' };
   topic = 'sign-in';

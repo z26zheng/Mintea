@@ -184,7 +184,7 @@ function AuthenticatorChallenge({ invite, reviewFamily, ...cancellation }: Cance
                   aria-pressed={chosen.id === factor.id}
                   disabled={disabled}
                   onPress={() => { if (action.current) return; setSelection(factor.id); setCode(''); setError(null); }}
-                  className={`min-h-12 justify-center rounded-xl border px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${chosen.id === factor.id ? 'border-mint-600 bg-mint-50 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
+                  className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] justify-center rounded-xl border px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${chosen.id === factor.id ? 'border-mint-600 bg-mint-50 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
                   <Text className="text-base text-ink-900 dark:text-ink-100">
                     {factor.friendly_name || `Authenticator ${index + 1}`}
                   </Text>

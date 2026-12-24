@@ -139,7 +139,7 @@ function Task({ label, description, icon, onPress, expanded, value, stackValue }
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={[label, description, value].filter(Boolean).join(', ')}
       accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress}
-      className={`min-h-12 flex-row items-center gap-2.5 rounded-xl px-2 py-2.5 active:bg-ink-100 dark:active:bg-ink-800 ${ring}`}>
+      className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-2.5 rounded-xl px-2 py-2.5 active:bg-ink-100 dark:active:bg-ink-800 ${ring}`}>
       <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-50 dark:bg-mint-950">
         <Ionicons name={icon} color={colors.accent} size={17} accessible={false} />
       </View>
@@ -366,7 +366,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
           <View className={`w-full self-center gap-3.5 px-4 pt-1 ${split && page === 'overview' ? 'max-w-[1080px] sm:px-7' : 'max-w-[690px]'}`}>
             <View className="flex-row flex-wrap items-center justify-between gap-2">
               <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={backLabel}
-                className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-xl px-1 ${ring}`}>
+                className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-2 rounded-xl px-1 ${ring}`}>
                 <Ionicons name="arrow-back" color={colors.accent} size={19} accessible={false} />
                 <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-300">{backLabel}</Text>
               </Pressable>
@@ -577,7 +577,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                   {[20_000, 40_000, 80_000].map((cents) => <Pressable key={cents} accessibilityRole="radio"
                     accessibilityState={{ checked: monthlyCents === cents }} aria-checked={monthlyCents === cents}
                     onPress={() => setEdits((current) => ({ ...current, monthlyCents: cents }))}
-                    className={`min-h-12 min-w-0 justify-center rounded-xl border px-2.5 py-2 ${tight ? '' : 'flex-1'} ${ring} ${monthlyCents === cents
+                    className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] min-w-0 justify-center rounded-xl border px-2.5 py-2 ${tight ? '' : 'flex-1'} ${ring} ${monthlyCents === cents
                       ? 'border-mint-600 bg-mint-100 dark:border-mint-500 dark:bg-mint-900' : 'border-ink-200 bg-ink-50 dark:border-ink-700 dark:bg-ink-800'}`}>
                     <Text className={`${title} text-center tabular-nums`}>{formatMoney(cents, { hideCents: true })}</Text>
                   </Pressable>)}

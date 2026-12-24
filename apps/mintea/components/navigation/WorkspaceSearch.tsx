@@ -264,7 +264,7 @@ export function WorkspaceSearchButton({ placement, short = false }: { placement:
   const label = card ? 'Find pages or transactions' : 'Search';
   const web = Platform.OS === 'web';
   const shortcut = web && typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
-  const target = overview ? 'min-h-[44px] min-w-[44px]' : 'min-h-11';
+  const target = overview ? 'min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px]' : 'min-h-11 ios:min-h-[44px] android:min-h-[48px]';
   const layout = overview ? 'max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-full px-2 py-2'
     : compact ? 'items-center justify-center gap-0.5 rounded-xl py-1'
     : shortSidebar ? 'min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-2'

@@ -29,6 +29,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty,
   deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox() } = {}) {
   const actions = new Map();
+  const tapTargets = [];
   const fields = new Map();
   const calls = [];
   const links = [];
@@ -149,7 +150,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       Dimensions: { get: () => viewport, addEventListener: listen },
       BackHandler: { addEventListener: listen },
       AppState: { addEventListener: () => ({ remove: empty }) },
-      Pressable: button, KeyboardAvoidingView: pass, ScrollView: ({ children, ref }) => {
+      Pressable: (props) => { tapTargets.push(props); return button(props); },
+      KeyboardAvoidingView: pass, ScrollView: ({ children, ref }) => {
         if (ref) ref.current = { scrollTo: (position) => scrolls.push(position) };
         return children;
       },
@@ -243,9 +245,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   if (path.startsWith('app/(auth)/')) {
     module['../../lib/useUnobscuredWindowHeight'] = load('lib/useUnobscuredWindowHeight.ts');
-    const { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx');
+    const { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx');
     Object.assign(module['../../components/auth/AuthFrame'], {
-      AuthDivider, AuthFrame: isolated('auth frame', AuthFrame), AuthNotice, AuthResourceLinks, dismissNativeAuthKeyboard,
+      AuthDivider, AuthFrame: isolated('auth frame', AuthFrame), AuthNotice, AuthResourceLinks, AuthTextButton, dismissNativeAuthKeyboard,
     });
   }
   if (path === 'app/(auth)/sign-in.tsx') {
@@ -284,6 +286,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const sampleRoute = path === 'app/preview.native.tsx';
   const sampleComponent = 'components/sample/NativeSampleHousehold.tsx';
   if (path === 'components/landing/LandingPage.tsx' || path === sampleComponent || sampleRoute) {
+    module['../../lib/useUnobscuredWindowHeight'] = load('lib/useUnobscuredWindowHeight.ts');
+    const { AuthTextButton } = load('components/auth/AuthFrame.tsx');
+    module['../auth/AuthFrame'] = { AuthTextButton };
     const card = load('components/sample/SampleBalanceCard.tsx', { ...module, '../landing/sampleGraph': graph });
     module['../sample/SampleBalanceCard'] = card;
     module['./SampleBalanceCard'] = card;
@@ -306,7 +311,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   const exports = load(path);
   return {
-    actions, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices,
+    actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices,
     listeners, browserListeners, frames,
     resize(next) {
       Object.assign(viewport, next);
@@ -330,6 +335,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       cursor = 0;
       onRouteFocus.length = 0;
       actions.clear();
+      tapTargets.length = 0;
       fields.clear();
       links.length = 0;
       classes.length = 0;
@@ -352,6 +358,34 @@ function assertAuthResources(screen, enabled = true) {
     assert.equal(screen.links.some((link) => link.href === href && link.asChild), enabled);
   }
 }
+
+test('native sample, welcome and sign-in controls have device-sized tap targets on a narrow phone', () => {
+  for (const [platform, minimum] of [['ios', 44], ['android', 48]]) {
+    const options = { platform, width: 320, height: 568, fontScale: 1.7 };
+    const assertTarget = (screen, label) => {
+      const target = screen.tapTargets.find(({ accessibilityLabel, children }) => {
+        const name = accessibilityLabel ?? children?.props?.children;
+        return typeof name === 'string' && (name === label || name.startsWith(`${label},`));
+      });
+      assert.ok(target?.className?.split(' ').includes(`${platform}:min-h-[${minimum}px]`), label);
+      return target;
+    };
+    const welcome = view('components/landing/LandingPage.tsx', options);
+    welcome.render();
+    for (const label of ['Sign in', 'Help', 'Privacy and data']) assertTarget(welcome, label);
+
+    const preview = view('components/sample/NativeSampleHousehold.tsx', options);
+    preview.render();
+    for (const label of ['Exit sample', 'Start free', 'Sign in', 'Categorize a purchase']) assertTarget(preview, label);
+    assertTarget(preview, 'Mark a bill paid').onPress();
+    preview.render();
+    for (const label of ['Back to Sample household', 'Previous month', 'Next month']) assertTarget(preview, label);
+
+    const signIn = view('app/(auth)/sign-in.tsx', options);
+    signIn.render();
+    for (const label of ['Home', 'Show password', 'Forgot your password?', 'Help', 'Privacy and data']) assertTarget(signIn, label);
+  }
+});
 
 test('Expo Router selects the native sample route on iOS and Android and the current route on web', () => {
   const { getRoutes } = require('expo-router/build/getRoutesCore');

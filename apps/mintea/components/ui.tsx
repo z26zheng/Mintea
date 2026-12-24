@@ -248,7 +248,7 @@ export function IconButton({
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      className={`h-11 w-11 shrink-0 items-center justify-center rounded-xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-ink-950 ${surface} ${
+      className={`h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] shrink-0 items-center justify-center rounded-xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-ink-950 ${surface} ${
         disabled ? 'opacity-40' : ''
       } ${className}`}
     >
@@ -426,7 +426,7 @@ export function Button({
       aria-busy={loading}
       disabled={isInactive}
       onPress={onPress}
-      className={`min-h-12 min-w-11 max-w-full rounded-2xl items-center justify-center flex-row px-5 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-ink-950 ${surface} ${
+      className={`min-h-12 min-w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] max-w-full rounded-2xl items-center justify-center flex-row px-5 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-ink-950 ${surface} ${
         disabled && !loading ? 'opacity-50' : ''
       } ${className}`}
     >
@@ -470,7 +470,7 @@ export function Field({
       placeholderTextColor={colors.textMuted}
       {...(Platform.OS === 'web' && message ? { 'aria-describedby': messageId } : {})}
       {...(Platform.OS === 'web' && error ? { 'aria-invalid': true } : {})}
-      className={`min-h-12 px-4 py-2.5 rounded-xl bg-white dark:bg-ink-900 border text-base text-ink-900 dark:text-ink-50 focus:border-mint-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500/30 ${
+      className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] px-4 py-2.5 rounded-xl bg-white dark:bg-ink-900 border text-base text-ink-900 dark:text-ink-50 focus:border-mint-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500/30 ${
         error ? 'border-negative' : 'border-ink-300 dark:border-ink-700'
       }`}
       {...props}
@@ -561,7 +561,7 @@ export function ErrorNotice({
     <View className="m-4 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900">
       <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{message}</Text>
       {onRetry ? (
-        <Pressable accessibilityRole="button" onPress={onRetry} className="mt-1 min-h-11 justify-center self-start rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 dark:focus-visible:ring-red-300">
+        <Pressable accessibilityRole="button" onPress={onRetry} className="mt-1 min-h-11 ios:min-h-[44px] android:min-h-[48px] justify-center self-start rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 dark:focus-visible:ring-red-300">
           <Text className="text-sm font-semibold text-red-700 dark:text-red-300">
             Try again
           </Text>
@@ -640,7 +640,7 @@ export function ModalHeader({
         accessibilityState={{ disabled: closeDisabled }}
         accessibilityRole="button"
         accessibilityLabel={`Close ${title}`}
-        className={`h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${closeDisabled ? "opacity-50" : ""}`}
+        className={`h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${closeDisabled ? "opacity-50" : ""}`}
       >
         <DecorativeIcon name="close" size={21} color={colors.textMuted} />
       </Pressable>
@@ -671,7 +671,7 @@ export function ModalHeader({
           accessibilityRole="button"
           accessibilityLabel={action.label}
           accessibilityState={{ disabled: action.disabled }}
-          className={`min-h-11 min-w-11 max-w-[40%] shrink-0 items-center justify-center rounded-xl px-2.5 py-2 sm:px-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+          className={`min-h-11 min-w-11 ios:min-h-[44px] android:min-h-[48px] max-w-[40%] shrink-0 items-center justify-center rounded-xl px-2.5 py-2 sm:px-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
             action.disabled
               ? 'bg-ink-100 dark:bg-ink-800'
               : 'bg-mint-600 shadow-sm shadow-mint-950/15 hover:bg-mint-700 active:bg-mint-800'

@@ -24,7 +24,7 @@ function searchOptions(text: string, native: boolean) {
 }
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
-const iconButton = `h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-100 ${focus}`;
+const iconButton = `h-[44px] w-[44px] android:min-h-[48px] android:min-w-[48px] shrink-0 items-center justify-center rounded-lg hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-100 ${focus}`;
 
 export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   visible: boolean;
@@ -114,8 +114,8 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
           style={desktop ? { paddingTop: shortWindow ? 8 : Math.min(92, visibleHeight * 0.12), paddingBottom: shortWindow ? 8 : 16 } : undefined}>
           <View accessibilityViewIsModal onLayout={(event) => setPanelHeight(event.nativeEvent.layout.height)}
             className={`min-h-0 w-full max-w-[580px] flex-1 overflow-hidden rounded-[24px] border border-ink-200 bg-white shadow-xl dark:border-ink-700 dark:bg-ink-900 ${desktop ? 'max-h-[496px]' : 'self-center'}`}>
-            <View className={`shrink-0 border-b border-ink-100 pt-2 dark:border-ink-800 ${compact ? 'pb-2 pl-2 pr-14' : 'gap-2 px-4 pb-3'}`}>
-              <View className={compact ? 'absolute h-px w-px overflow-hidden opacity-0' : 'min-h-11 justify-center pr-12'}>
+            <View className={`shrink-0 border-b border-ink-100 pt-2 dark:border-ink-800 ${compact ? 'pb-2 pl-2 pr-14 ios:pr-[52px] android:pr-[56px]' : 'gap-2 px-4 pb-3'}`}>
+              <View className={compact ? 'absolute h-px w-px overflow-hidden opacity-0' : 'min-h-11 justify-center pr-12 ios:pr-[44px] android:pr-[48px]'}>
                 <Text nativeID={`${id}-title`} accessibilityRole="header" aria-level={2}
                   className="min-w-0 text-lg font-semibold tracking-tight text-ink-950 dark:text-ink-50">Search Mintea</Text>
               </View>
@@ -141,7 +141,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                     setActive(next);
                     revealResult(command.id);
                   }}
-                  className="min-h-12 min-w-0 flex-1 rounded-lg px-1 py-2 text-base text-ink-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:text-ink-50 dark:focus-visible:ring-mint-300"
+                  className="min-h-12 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 rounded-lg px-1 py-2 text-base text-ink-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:text-ink-50 dark:focus-visible:ring-mint-300"
                 />
                 {query.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search"
                   onPress={() => { updateQuery(''); field.current?.focus(); }} className={iconButton}>

@@ -105,6 +105,20 @@ test('shared actions allow a specific spoken name while retaining the short visi
   assert.equal(open.props.disabled, false);
 });
 
+test('shared buttons, fields, modal close and retries keep native minimum targets', () => {
+  for (const [os, size] of [['ios', 44], ['android', 48]]) {
+    const fields = [];
+    const loaded = loadComponent('ui.tsx', { 'react-native': {
+      ...reactNative, Platform: { OS: os }, TextInput: (props) => { fields.push(props); return null; },
+    } });
+    renderToStaticMarkup(createElement(loaded.Field, { placeholder: 'Balance' }));
+    const targets = [loaded.Button({ label: 'Save', onPress() {} }).props, fields[0],
+      loaded.ModalHeader({ title: 'Edit balance', onClose() {} }).props.children[0].props,
+      loaded.ErrorNotice({ message: 'Could not save', onRetry() {} }).props.children[1].props];
+    for (const target of targets) assert.ok(target.className.split(' ').includes(`${os}:min-h-[${size}px]`));
+  }
+});
+
 test('the final action links its visible warning on web and passes the hint on native', () => {
   for (const os of ['web', 'android', 'ios']) {
     const { Button } = loadComponent('ui.tsx', { 'react-native': { ...reactNative, Platform: { OS: os } } });

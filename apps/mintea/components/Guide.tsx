@@ -152,7 +152,7 @@ function GuideBody({ kind, initial, fromVerification, canOpenAccount, signInActi
             {(entry.id === 'sign-in' || entry.id === 'authenticator') && signInAction === 'verify' ? (
               fromVerification ? (
                 <Pressable accessibilityRole="button" accessibilityLabel="Continue sign-in verification" onPress={continueVerification}
-                  className={`min-h-11 max-w-full flex-row items-center gap-2 self-start rounded-lg px-3 py-2.5 hover:bg-ink-100 dark:hover:bg-ink-800 ${focus}`}>
+                  className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-2 self-start rounded-lg px-3 py-2.5 hover:bg-ink-100 dark:hover:bg-ink-800 ${focus}`}>
                   <Text className={`shrink text-base font-semibold ${accent}`}>Continue sign-in verification</Text>
                   <DecorativeIcon name="arrow-forward" color={colors.accent} size={17} />
                 </Pressable>
@@ -168,7 +168,7 @@ function GuideBody({ kind, initial, fromVerification, canOpenAccount, signInActi
                     const path = typeof action.href === 'string' ? action.href : action.href.pathname;
                     if (!path.startsWith('/(tabs)/')) remember(action.href, event.currentTarget, () => controls.current.get(entry.id));
                   }}
-                  className={`min-h-11 max-w-full flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
+                  className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
                   <Text className={`shrink text-base font-semibold ${accent}`}>{actionLabel}</Text>
                   <DecorativeIcon name="arrow-forward" color={colors.accent} size={17} />
                 </Pressable>
@@ -213,10 +213,10 @@ function GuideBody({ kind, initial, fromVerification, canOpenAccount, signInActi
                     setExpanded(first.id);
                     setRequested(first.id);
                   }}
-                  className={`min-h-12 min-w-0 flex-1 rounded-lg px-1 text-base text-ink-950 dark:text-ink-50 ${focus}`} />
+                  className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 rounded-lg px-1 text-base text-ink-950 dark:text-ink-50 ${focus}`} />
                 {query ? (
                   <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => { update(''); search.current?.focus(); }}
-                    className={`h-11 w-11 items-center justify-center rounded-full ${focus}`}>
+                    className={`h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] items-center justify-center rounded-full ${focus}`}>
                     <DecorativeIcon name="close-circle" size={19} color={colors.textMuted} />
                   </Pressable>
                 ) : null}
@@ -232,7 +232,7 @@ function GuideBody({ kind, initial, fromVerification, canOpenAccount, signInActi
                   <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold text-ink-900 dark:text-ink-50">No matching answers</Text>
                   <Text className={`text-base leading-6 ${muted}`}>Try a shorter term or clear the search to browse every question.</Text>
                   <Pressable accessibilityRole="button" onPress={() => { update(''); search.current?.focus(); }}
-                    className={`min-h-11 justify-center self-start rounded-lg px-1 ${focus}`}>
+                    className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] justify-center self-start rounded-lg px-1 ${focus}`}>
                     <Text className={`font-semibold ${accent}`}>Browse all questions</Text>
                   </Pressable>
                 </View>

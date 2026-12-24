@@ -229,6 +229,12 @@ test('short sidebar pages reveal lower links and scroll back up without displaci
     list().onLayout(layout(276));
     assert.equal(action().accessibilityLabel, 'Show more navigation links');
     assert.match(action().className, /min-h-11/);
+    if (os !== 'web') {
+      const size = os === 'ios' ? 44 : 48;
+      assert.ok(action().className.split(' ').includes(`${os}:min-h-[${size}px]`));
+      const firstDestination = list().children.filter(Boolean)[1].props.children[0].props.children.props;
+      assert.ok(firstDestination.className.split(' ').includes(`${os}:min-h-[${size}px]`));
+    }
     assert.equal(list().dataSet?.navigationEdge, os === 'web' ? 'start' : undefined);
     action().onPress();
     move(220);
@@ -284,6 +290,7 @@ test('phone Overview links directly to Profile without disclosing the signed-in 
       assert.equal(button.accessibilityRole, 'link');
       assert.equal(button.accessibilityLabel, 'Profile. Switch account or sign out.');
       assert.match(button.className, /min-h-\[44px\].*min-w-\[44px\]/);
+      if (os === 'android') assert.ok(button.className.split(' ').includes('android:min-h-[48px]'));
       assert.doesNotMatch(JSON.stringify(button), /reader|taylor/);
       assert.ok(JSON.stringify(button.children).includes('"children":"Profile"'));
     }
@@ -728,6 +735,7 @@ test('a small phone keeps Search accessible when it gives the visible label to P
     assert.doesNotMatch(search.setBlocked(false), /Search$/);
     assert.equal(search.launcher().accessibilityLabel, 'Search Mintea');
     assert.match(search.launcher().className, /min-h-\[44px\] min-w-\[44px\]/);
+    if (platform === 'android') assert.ok(search.launcher().className.split(' ').includes('android:min-h-[48px]'));
     search.open();
     search.render();
     assert.equal(search.panel().visible, true);

@@ -53,7 +53,7 @@ export default function More() {
       <PageHeader title="More" titleRef={heading} action={
         <Link href={destinationHref(inbox)} asChild>
           <Pressable accessibilityRole="link" accessibilityLabel={count ? `Alerts, ${count} unread` : 'Alerts'}
-            className={`min-h-11 flex-row items-center gap-2 rounded-full bg-white px-3.5 dark:bg-ink-900 ${hover} ${focus}`}>
+            className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-2 rounded-full bg-white px-3.5 dark:bg-ink-900 ${hover} ${focus}`}>
             <DecorativeIcon name={count ? 'notifications' : 'notifications-outline'} size={18} color={colors.accent} />
             <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">Alerts</Text>
             {count ? <Text className="text-xs font-semibold text-mint-800 dark:text-mint-300">{count > 99 ? '99+' : count}</Text> : null}
@@ -89,7 +89,7 @@ export default function More() {
             {files.map(({ href, label, icon }) => (
               <Link key={href} href={href} asChild>
                 <Pressable onPress={track(href)} accessibilityRole="link" accessibilityLabel={label}
-                  className={`min-h-12 min-w-[130px] flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-ink-200/70 bg-white px-2 py-2 dark:border-ink-800 dark:bg-ink-900 ${hover} ${focus}`}>
+                  className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] min-w-[130px] flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-ink-200/70 bg-white px-2 py-2 dark:border-ink-800 dark:bg-ink-900 ${hover} ${focus}`}>
                   <DecorativeIcon name={icon} size={18} color={colors.accent} />
                   <Text className="shrink text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
                 </Pressable>

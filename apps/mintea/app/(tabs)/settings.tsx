@@ -246,11 +246,11 @@ function SettingsWorkspace() {
           setActive(next);
           document.getElementById(`${resultsId}-${results[next]!.id}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }}
-        className={`min-h-11 min-w-0 flex-1 rounded-lg pr-1 text-base text-ink-900 dark:text-ink-50 ${focus}`} />
+        className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 rounded-lg pr-1 text-base text-ink-900 dark:text-ink-50 ${focus}`} />
       {query.length ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Clear settings search" disabled={exitBusy}
           onPress={() => { updateQuery(''); input.current?.focus(); }}
-          className={`h-11 w-11 items-center justify-center rounded-xl hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${focus} ${colorMotion}`}>
+          className={`h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] items-center justify-center rounded-xl hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${focus} ${colorMotion}`}>
           <Ionicons name="close" size={18} color={colors.textMuted} accessible={false} />
         </Pressable>
       ) : null}
@@ -267,7 +267,7 @@ function SettingsWorkspace() {
           <Pressable key={key} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={description}
             accessibilityState={{ selected, disabled }} aria-pressed={selected} disabled={disabled}
             testID={`settings-section-${key}`} onPress={() => navigate(key)}
-            className={`min-h-11 items-center rounded-xl ${focus} ${colorMotion} ${wide
+            className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] items-center rounded-xl ${focus} ${colorMotion} ${wide
               ? 'flex-row gap-2.5 px-2 py-2.5'
               : `min-w-0 justify-center px-1 py-2 ${wrapSections ? 'grow basis-[46%]' : 'flex-1'}`} ${selected
               ? 'bg-mint-50 active:bg-mint-100 dark:bg-mint-950 dark:active:bg-mint-900'
@@ -296,7 +296,7 @@ function SettingsWorkspace() {
         <Pressable accessibilityRole="button" accessibilityLabel={`Review ${draftLabel}`}
           accessibilityHint={draftLinks.length === 1 ? draftLinks[0]!.detail : 'Choose an unsaved setting to review.'}
           disabled={busy} onPress={resumeDraft}
-          className={`min-h-11 flex-row items-center gap-1.5 rounded-xl px-2 hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${focus} ${colorMotion}`}>
+          className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-1.5 rounded-xl px-2 hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${focus} ${colorMotion}`}>
           <Ionicons name="create-outline" color={colors.accent} size={17} accessible={false} />
           <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{draftLabel}</Text>
         </Pressable>

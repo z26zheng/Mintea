@@ -59,7 +59,7 @@ export function AppearancePicker({ showLabels = false }: { showLabels?: boolean 
                 catch { setError(true); }
                 finally { setBusy(false); }
               }}
-              className={`min-h-11 min-w-0 flex-1 items-center justify-center rounded-full ${showLabels ? 'gap-1 px-1 py-2' : ''} ${focus} ${selected
+              className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 items-center justify-center rounded-full ${showLabels ? 'gap-1 px-1 py-2' : ''} ${focus} ${selected
                 ? 'bg-white shadow-sm dark:bg-ink-700'
                 : 'hover:bg-white/60 dark:hover:bg-ink-700/60'}`}>
               <Ionicons name={icon} size={17} color={selected ? colors.text : colors.textMuted} accessible={false} aria-hidden />
@@ -96,7 +96,7 @@ export function ProfileShortcut({ placement, current, compact = false }: {
     return (
       <Link href={profileIdentityHref} asChild>
         <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
-          className={`min-h-[44px] min-w-[44px] max-w-full flex-row items-center justify-center gap-1.5 rounded-full bg-mint-100 px-2.5 py-2 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800 ${focus}`}>
+          className={`min-h-[44px] min-w-[44px] android:min-h-[48px] max-w-full flex-row items-center justify-center gap-1.5 rounded-full bg-mint-100 px-2.5 py-2 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800 ${focus}`}>
           <Ionicons name="person-outline" size={18} color={colors.accent} accessible={false} aria-hidden />
           <Text className="min-w-0 shrink text-sm font-semibold text-mint-900 dark:text-mint-100 web:[overflow-wrap:anywhere]">Profile</Text>
         </Pressable>
@@ -111,7 +111,7 @@ export function ProfileShortcut({ placement, current, compact = false }: {
     <View className={more ? 'mx-4 mb-3' : `shrink-0 border-t border-ink-200/70 dark:border-ink-800/70 ${compactSidebar ? 'px-4 py-1' : rail ? 'px-1.5 py-2' : 'px-4 py-2'}`}>
       <Link href={profileIdentityHref} asChild>
         <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
-          className={`min-h-12 rounded-2xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus} ${rail
+          className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] rounded-2xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus} ${rail
             ? 'items-center gap-1 px-1.5 py-2' : compactSidebar ? 'flex-row items-center gap-2 px-2.5 py-1' : 'flex-row items-center gap-2.5 px-3 py-2.5'}`}>
           <View className={`shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900 ${rail || compactSidebar ? 'h-7 w-7' : 'h-9 w-9'}`}>
             <Ionicons name="person-outline" size={rail || compactSidebar ? 15 : 18} color={colors.accent} accessible={false} aria-hidden />
@@ -163,7 +163,7 @@ function SidebarPages({ rail, padding, children }: { rail: boolean; padding: str
       </ScrollView>
       {edge ? (
         <Pressable accessibilityRole="button" accessibilityLabel={atEnd ? 'Back to top of navigation' : 'Show more navigation links'}
-          onPress={page} className={`min-h-11 shrink-0 flex-row items-center justify-center gap-1 rounded-xl hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${rail ? 'mx-1.5' : 'mx-4'} ${focus}`}>
+          onPress={page} className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] shrink-0 flex-row items-center justify-center gap-1 rounded-xl hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${rail ? 'mx-1.5' : 'mx-4'} ${focus}`}>
           <Ionicons name={atEnd ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} aria-hidden />
           <Text maxFontSizeMultiplier={1.6} className="min-w-0 shrink text-center text-xs font-semibold text-mint-800 dark:text-mint-200">
             {atEnd ? (rail ? 'Top' : 'Back to top') : (rail ? 'More' : 'More links')}
@@ -237,7 +237,7 @@ export function AppNavigation({ current }: { current?: string }) {
           aria-current={isCurrentPage ? 'page' : undefined}
           className={`items-center rounded-2xl ${focus} ${isCompact
             ? 'min-h-[54px] min-w-0 flex-1 justify-center gap-0.5 px-0.5 py-1 active:bg-ink-100 dark:active:bg-ink-800'
-            : `${surface} ${footerHelp ? 'min-h-11 min-w-11 flex-row justify-center gap-1 px-1' : sideItem}`}`}
+            : `${surface} ${footerHelp ? 'min-h-11 min-w-11 flex-row justify-center gap-1 px-1' : sideItem} ios:min-h-[44px] android:min-h-[48px]`}`}
         >
           {icon}
           <Text numberOfLines={2} maxFontSizeMultiplier={2}
@@ -264,7 +264,7 @@ export function AppNavigation({ current }: { current?: string }) {
   const brand = (
     <Link href="/(tabs)/dashboard" asChild>
       <Pressable accessibilityRole="link" accessibilityLabel="Mintea overview"
-        className={`min-h-11 justify-center rounded-xl ${focus} ${rail
+        className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] justify-center rounded-xl ${focus} ${rail
           ? short ? 'mb-1 items-center' : 'mb-3 items-center py-1'
           : short ? 'w-11 shrink-0 items-center' : compactHeight ? 'my-3 pl-3' : 'mb-6 mt-7 pl-3'}`}>
         {rail || short ? <MinteaMark size={34} /> : <MinteaLockup compact />}

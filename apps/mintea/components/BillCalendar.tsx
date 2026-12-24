@@ -118,7 +118,7 @@ export function BillCalendar({
     onMonth(next);
   }
 
-  const navButton = `h-11 w-11 items-center justify-center rounded-xl border border-ink-200 bg-white hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS}`;
+  const navButton = `h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] items-center justify-center rounded-xl border border-ink-200 bg-white hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS}`;
   return (
     <View role="group" accessibilityLabel="Bill calendar" className="gap-3 px-2.5 pb-4 pt-4 sm:px-4">
       <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
@@ -129,7 +129,7 @@ export function BillCalendar({
         </Text>
         <View className="max-w-full flex-row flex-wrap items-center gap-1">
           <Pressable accessibilityRole="button" accessibilityLabel={`Go to ${todayLabel.toLowerCase()}`} onPress={() => { setKeyboardDay(null); onToday(); }}
-            className={`min-h-11 shrink justify-center rounded-xl px-2.5 hover:bg-mint-50 dark:hover:bg-mint-950 ${FOCUS}`}>
+            className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] shrink justify-center rounded-xl px-2.5 hover:bg-mint-50 dark:hover:bg-mint-950 ${FOCUS}`}>
             <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">{todayLabel}</Text>
           </Pressable>
           <View className="flex-row gap-1">
