@@ -182,6 +182,7 @@ const isTerminal = (item: AssistedBillCase) => item.status === 'closed' || item.
 const billHistoryKey = (viewer: string | null) => ['assisted-bill-history', viewer] as const;
 const followUpKey = (viewer: string | null) => [...billHistoryKey(viewer), 'follow-up'] as const;
 const nextHistoryCursor = (page: AssistedBillCase[]) => page.length === 20 ? page.at(-1)?.id : undefined;
+const olderRequestsUnavailable = 'Could not check older private bill requests.';
 const recordedMessage = (action: AssistedBillResolution) => action === 'withdrawn' ? 'Permission withdrawn.'
   : action === 'closed_without_change' ? 'Request closed without recording a provider outcome.' : 'Request outcome recorded.';
 
@@ -247,11 +248,12 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
   canReviewSchedule: (item: AssistedBillCase) => boolean;
   reviewSchedule: (item: AssistedBillCase) => void;
 }) {
-  const { client, session, queryViewer } = useAuth();
+  const { client, session, queryViewer, mfaStatus, isCurrentSession } = useAuth();
   const { colors } = useTheme();
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState(initialId);
   const [onlyFollowUp, setOnlyFollowUp] = useState(initialFollowUp);
+  const [findOlderFollowUps, setFindOlderFollowUps] = useState(initialFollowUp);
   const [returnId, setReturnId] = useState<string | undefined>();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [date, setDate] = useState('');
@@ -267,35 +269,86 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
     return () => { active.current = false; };
   }, []);
 
+  const owner = mfaStatus === 'ready' && queryViewer === session?.user.id && isCurrentSession() ? queryViewer : null;
   const history = useInfiniteQuery({
-    queryKey: billHistoryKey(queryViewer),
+    queryKey: billHistoryKey(owner),
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) => assistedBillHistory(client, pageParam ?? undefined, signal),
     getNextPageParam: nextHistoryCursor,
-    enabled: visible && Boolean(session && queryViewer),
+    enabled: visible && Boolean(owner),
     gcTime: 0,
     retry: false,
     refetchInterval: visible ? 30_000 : false,
     refetchOnWindowFocus: 'always',
   });
   const summaryTime = new Date();
-  const rows = requestHistoryRows(history.data?.pages.flat() ?? [], titleFor, summaryTime);
+  const rows = requestHistoryRows(owner ? history.data?.pages.flat() ?? [] : [], titleFor, summaryTime);
   // Filter after loading the server pages so pagination and row identity stay stable.
-  const followUps = history.isSuccess && history.isFetchedAfterMount && !history.isPaused && !history.isPlaceholderData
-    ? rows.filter(({ entry }) => needsFollowUp(entry, summaryTime.getTime())) : [];
+  const verifiedHistory = visible && Boolean(owner) && history.isSuccess && history.isFetchedAfterMount &&
+    !history.isPaused && !history.isPlaceholderData;
+  const followUps = verifiedHistory ? rows.filter(({ entry }) => needsFollowUp(entry, summaryTime.getTime())) : [];
+  const olderCursor = findOlderFollowUps && onlyFollowUp && !selectedId && verifiedHistory && !followUps.length && history.hasNextPage
+    ? nextHistoryCursor(history.data?.pages.at(-1) ?? []) : undefined;
+  const olderHistory = useQuery({
+    // Stop observing the lookup when the filtered list is no longer visible.
+    queryKey: [...billHistoryKey(olderCursor ? owner : null), 'older-follow-up', olderCursor],
+    enabled: Boolean(olderCursor),
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      if (!olderCursor || !isCurrentSession()) throw new Error(olderRequestsUnavailable);
+      return withQueryDeadline(signal, async (requestSignal) => {
+        const pages: AssistedBillCase[][] = [];
+        const pageParams: string[] = [];
+        const seen = new Set(history.data?.pageParams);
+        let cursor: string | undefined = olderCursor;
+        if (seen.has(cursor)) throw new Error(olderRequestsUnavailable);
+        do {
+          if (requestSignal.aborted || !isCurrentSession()) throw new Error(olderRequestsUnavailable);
+          seen.add(cursor);
+          const page = await assistedBillHistory(client, cursor, requestSignal);
+          if (requestSignal.aborted || !isCurrentSession()) throw new Error(olderRequestsUnavailable);
+          pages.push(page);
+          pageParams.push(cursor);
+          cursor = nextHistoryCursor(page);
+          if (cursor && seen.has(cursor)) throw new Error(olderRequestsUnavailable);
+          const now = Date.now();
+          if (page.some((item) => needsFollowUp(item, now))) break;
+        } while (cursor);
+        return { pages, pageParams };
+      }, olderRequestsUnavailable);
+    },
+  });
+  useEffect(() => {
+    const older = olderHistory.data;
+    const key = billHistoryKey(owner);
+    if (!older || !olderHistory.isSuccess || olderHistory.isPlaceholderData || !olderCursor || history.isFetching ||
+        !isCurrentSession() || queryClient.isFetching({ queryKey: key, exact: true })) return;
+    // Keep the full pages so Show all and manual pagination use the same history.
+    queryClient.setQueryData<InfiniteData<AssistedBillCase[]>>(key, (current) => {
+      if (!current || nextHistoryCursor(current.pages.at(-1) ?? []) !== olderCursor) return current;
+      return { pages: [...current.pages, ...older.pages], pageParams: [...current.pageParams, ...older.pageParams] };
+    });
+    setFindOlderFollowUps(false);
+  }, [olderHistory.data, olderHistory.isSuccess, olderHistory.isPlaceholderData, olderCursor, history.isFetching, isCurrentSession, owner, queryClient]);
+  const olderLookupError = Boolean(olderCursor && (olderHistory.isError || olderHistory.isPaused));
+  const findingOlder = Boolean(olderCursor && !olderLookupError);
   const visibleRows = onlyFollowUp ? followUps : rows;
   const listed = rows.find(({ entry }) => entry.id === selectedId);
   const unlisted = visible && Boolean(selectedId && !listed);
   const detailQuery = useQuery({
-    queryKey: ['assisted-bill-detail', queryViewer, selectedId],
+    queryKey: ['assisted-bill-detail', owner, selectedId],
     queryFn: ({ signal }) => selectedId ? assistedBillRequestDetail(client, selectedId, signal) : null,
-    enabled: unlisted && Boolean(session && queryViewer),
+    enabled: unlisted && Boolean(owner),
     gcTime: 0,
     retry: false,
     refetchInterval: unlisted ? 30_000 : false,
     refetchOnWindowFocus: 'always',
   });
-  const checkedDetail = detailQuery.data?.id === selectedId ? detailQuery.data : null;
+  const checkedDetail = owner && detailQuery.data?.id === selectedId ? detailQuery.data : null;
   const item = checkedDetail && (!listed || checkedDetail.revision > listed.entry.revision) ? checkedDetail : listed?.entry;
   const selectedSummary = item && (item === listed?.entry ? listed.summary : caseSummary(item, item.bill_id ? titleFor(item.bill_id) : undefined, summaryTime));
   const detailError = unlisted && detailQuery.isError;
@@ -456,7 +509,7 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <Text accessibilityRole="header" aria-level={3} className={strong}>Concierge requests</Text>
             {onlyFollowUp || followUps.length > 0 ? <Button label={onlyFollowUp ? 'Show all requests' : 'Show requests needing review'}
-              variant="ghost" onPress={() => { setReturnId(undefined); setOnlyFollowUp(!onlyFollowUp); }} /> : null}
+              variant="ghost" onPress={() => { setReturnId(undefined); setFindOlderFollowUps(false); setOnlyFollowUp(!onlyFollowUp); }} /> : null}
           </View>
           {visibleRows.map(({ entry, summary }) => (
             <Pressable key={entry.id} ref={entry.id === returnId ? requestRow : undefined}
@@ -467,8 +520,9 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
               <DecorativeIcon name="chevron-forward" size={17} color={colors.textMuted} />
             </Pressable>
           ))}
-          {onlyFollowUp && history.isSuccess && history.isFetchedAfterMount && !history.isPaused && !history.isFetching &&
-            !history.isPlaceholderData && !visibleRows.length ? (
+          {findingOlder ? <Loading label="Checking older private bill requests…" /> : null}
+          {olderLookupError ? <ErrorNotice message={olderRequestsUnavailable} onRetry={() => void olderHistory.refetch()} /> : null}
+          {onlyFollowUp && verifiedHistory && !history.isFetching && !findingOlder && !visibleRows.length ? (
             <Text className={detail}>{history.hasNextPage ? 'Load older requests to keep checking for follow-ups.' : 'No requests currently need review.'}</Text>
           ) : null}
           {!onlyFollowUp && history.isSuccess && !history.isPaused && !rows.length ? (
@@ -477,7 +531,10 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
               {browseBills ? <Button label="Browse tracked bills" variant="secondary" onPress={browseBills} /> : null}
             </View>
           ) : null}
-          {history.hasNextPage ? <Button label="Load older requests" variant="secondary" loading={history.isFetchingNextPage} onPress={() => void history.fetchNextPage()} /> : null}
+          {history.hasNextPage ? <Button label="Load older requests" variant="secondary" loading={history.isFetchingNextPage} onPress={() => {
+            setFindOlderFollowUps(false);
+            void history.fetchNextPage();
+          }} /> : null}
         </>
       ) : null}
       {item && currentConfirmation ? (
