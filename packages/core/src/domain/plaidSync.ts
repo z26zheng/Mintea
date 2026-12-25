@@ -6,6 +6,7 @@ export type PlaidSyncProgress = {
   balanceRefreshesFailed?: number;
   balanceRefreshesWithoutData?: number;
   balanceRefreshesPartial?: number;
+  pendingSetup?: number;
   pendingHistory?: number;
   supersededSyncs?: number;
   reconnectRequired?: number;
@@ -17,7 +18,7 @@ export type PlaidSyncProgress = {
 };
 
 export type PlaidSyncNotice = {
-  kind: 'connections' | 'transactions' | 'balances' | 'history' | 'superseded' | 'unsupported';
+  kind: 'connections' | 'transactions' | 'balances' | 'setup' | 'history' | 'superseded' | 'unsupported';
   severity: 'info' | 'warning';
   message: string;
   action: 'refresh' | 'connections' | null;
@@ -134,6 +135,15 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
       kind: 'transactions',
       severity: 'warning',
       message: 'Some bank connections could not finish refreshing. Try again from Accounts.',
+      action: 'refresh',
+    };
+  }
+
+  if (result.pendingSetup) {
+    return {
+      kind: 'setup',
+      severity: 'info',
+      message: 'Some accounts are still being prepared. In Settings, open Banks and choose Refresh banks to finish importing accounts.',
       action: 'refresh',
     };
   }

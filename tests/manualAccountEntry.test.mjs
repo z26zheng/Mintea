@@ -9,7 +9,8 @@ import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountC
 import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
 import { needsReconnect } from '../packages/core/src/domain/accounts.ts';
 import {
-  BALANCE_REFRESH_UNAVAILABLE_DETAIL, BALANCE_REFRESH_UNAVAILABLE_LABEL, isBalanceRefreshUnsupported, isUnsupportedBankConnection,
+  BALANCE_REFRESH_UNAVAILABLE_DETAIL, BALANCE_REFRESH_UNAVAILABLE_LABEL, isBalanceRefreshUnsupported,
+  isPlaidSetupPending, isUnsupportedBankConnection, PLAID_SETUP_PENDING_DETAIL, PLAID_SETUP_PENDING_LABEL,
 } from '../packages/core/src/domain/connectionHealth.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
@@ -1287,6 +1288,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       canConfirmManualAccountBalance,
       formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, manualActivityAccounts, needsReconnect, reviewAccountEdits, reviewManualCardLimit,
       BALANCE_REFRESH_UNAVAILABLE_DETAIL, BALANCE_REFRESH_UNAVAILABLE_LABEL,
+      PLAID_SETUP_PENDING_DETAIL, PLAID_SETUP_PENDING_LABEL,
       removeReviewedManualAccount: removeManual,
       saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
       saveManualAccount: (_, basis, patch) => {
@@ -1429,7 +1431,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
 
 test('account details send an unsupported connection to import and keep sign-in recovery for other errors', () => {
   const { attachInstitutions } = load('../../packages/core/src/db/accounts.ts', {
-    '../domain/connectionHealth': { isBalanceRefreshUnsupported, isUnsupportedBankConnection },
+    '../domain/connectionHealth': { isBalanceRefreshUnsupported, isPlaidSetupPending, isUnsupportedBankConnection },
   });
   const account = { is_manual: false, plaid_item_id: 'private-bank' };
   const connection = { id: account.plaid_item_id, status: 'error', error_code: 'ITEM_NOT_SUPPORTED' };
@@ -1481,10 +1483,19 @@ test('account details send an unsupported connection to import and keep sign-in 
   assert.deepEqual(limitedEditor.opened, [bankConnectionsHref]);
   assert.equal(limitedEditor.bankConnectionIntent.read('viewer'), undefined);
 
+  const [pending] = attachInstitutions([account], [{ ...connection, error_code: 'INITIAL_SETUP_PENDING' }]);
+  assert.equal(pending.institution.setupPending, true);
+  const pendingView = manualCardEditor('viewer', pending).render();
+  assert.ok(pendingView(PLAID_SETUP_PENDING_LABEL));
+  assert.ok(pendingView(PLAID_SETUP_PENDING_DETAIL));
+  assert.ok(pendingView('Review bank connection'));
+  assert.equal(pendingView('Reconnect'), undefined);
+
   const [redacted] = attachInstitutions([account], [{ ...connection, error_code: null }]);
   const familyView = manualCardEditor('other-owner', redacted).render();
   assert.ok(familyView('Only the connection owner can manage it.'));
   assert.equal(familyView(BALANCE_REFRESH_UNAVAILABLE_DETAIL), undefined);
+  assert.equal(familyView(PLAID_SETUP_PENDING_DETAIL), undefined);
   assert.equal(familyView('Import statements'), undefined);
   assert.equal(familyView('Reconnect'), undefined);
   assert.equal(familyView('Review bank connection'), undefined);

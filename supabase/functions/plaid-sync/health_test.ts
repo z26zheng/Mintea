@@ -64,19 +64,21 @@ Deno.test('a revoked or superseded queued Item is skipped before any new transac
   }
 });
 
-Deno.test('mandatory setup saves a coverage rejection against the exact pending owner revision', async () => {
+Deno.test('mandatory setup preserves real provider health against the exact pending owner revision', async () => {
   const originalFetch = globalThis.fetch;
   const originalEnvGet = Deno.env.get;
   const revision = '2026-12-25T11:59:59.987626Z';
   const ownerId = 'owner-in-fixture';
   const patches: { filters: Record<string, string>; body: unknown }[] = [];
+  let currentStatus = 'error';
+  let currentCode = 'INITIAL_SETUP_PENDING';
   const admin = createClient('https://db.example.test', 'synthetic-key', {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch(input, init) {
       const url = new URL(String(input));
       assert.equal(url.pathname, '/rest/v1/plaid_items');
       if (init?.method === 'GET') return Promise.resolve(Response.json([{
-        setup_pending: true, institution_name: null, status: 'error', error_code: 'INITIAL_SETUP_PENDING', updated_at: revision,
+        setup_pending: true, institution_name: null, status: currentStatus, error_code: currentCode, updated_at: revision,
       }]));
       assert.equal(init?.method, 'PATCH');
       patches.push({ filters: Object.fromEntries(url.searchParams), body: JSON.parse(String(init?.body)) });
@@ -85,7 +87,15 @@ Deno.test('mandatory setup saves a coverage rejection against the exact pending 
   });
   try {
     Deno.env.get = () => 'synthetic';
-    for (const code of ['ITEM_NOT_SUPPORTED', 'INSTITUTION_DOWN']) {
+    for (const [code, status, errorCode] of [
+      ['ITEM_NOT_SUPPORTED', 'error', 'INITIAL_SETUP_PENDING'],
+      ['ITEM_LOGIN_REQUIRED', 'error', 'INITIAL_SETUP_PENDING'],
+      ['USER_PERMISSION_REVOKED', 'error', 'INITIAL_SETUP_PENDING'],
+      ['INSTITUTION_DOWN', 'error', 'INITIAL_SETUP_PENDING'],
+      ['ITEM_LOGIN_REQUIRED', 'pending_expiration', 'PENDING_EXPIRATION'],
+    ]) {
+      currentStatus = status;
+      currentCode = errorCode;
       globalThis.fetch = (url) => {
         assert.equal(String(url), 'https://sandbox.plaid.com/accounts/get');
         return Promise.resolve(Response.json({ error_code: code, error_message: 'Never store this' }, { status: 400 }));
@@ -98,11 +108,15 @@ Deno.test('mandatory setup saves a coverage rejection against the exact pending 
     globalThis.fetch = originalFetch;
     Deno.env.get = originalEnvGet;
   }
-  assert.deepEqual(patches, [{
+  assert.deepEqual(patches, [
+    { status: 'error', error_code: 'SETUP_ACCOUNTS_UNSUPPORTED', error_message: null },
+    { status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED', error_message: null },
+    { status: 'revoked', error_code: 'USER_PERMISSION_REVOKED', error_message: null },
+  ].map((body) => ({
     filters: { id: 'eq.' + item.id, household_id: 'eq.' + item.householdId, disconnect_requested_at: 'is.null',
       status: 'neq.revoked', updated_at: 'eq.' + revision, owner_user_id: 'eq.' + ownerId, setup_pending: 'eq.true', select: 'id' },
-    body: { status: 'error', error_code: 'SETUP_ACCOUNTS_UNSUPPORTED', error_message: null },
-  }]);
+    body,
+  })));
 });
 
 Deno.test('account discovery cannot turn a cached balance denial into a transaction outage', async () => {
@@ -111,7 +125,9 @@ Deno.test('account discovery cannot turn a cached balance denial into a transact
   const cursor = 'opening-cursor';
   try {
     Deno.env.get = () => 'synthetic';
-    for (const superseded of [false, true]) {
+    for (const prior of ['none', 'paid', 'cached', 'superseded']) {
+      const superseded = prior === 'superseded';
+      const older = '2026-12-25T11:58:00.105243Z';
       const patches: unknown[] = [];
       const admin = createClient('https://db.example.test', 'synthetic-key', {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -119,7 +135,9 @@ Deno.test('account discovery cannot turn a cached balance denial into a transact
           const url = new URL(String(input));
           assert.ok(['/rest/v1/plaid_items', '/rest/v1/accounts', '/rest/v1/categories'].includes(url.pathname));
           if (init?.method === 'GET') return Promise.resolve(Response.json(url.pathname.endsWith('plaid_items')
-            ? [{ updated_at: startedAt, transactions_cursor: cursor }] : []));
+            ? [{ updated_at: startedAt, transactions_cursor: cursor,
+              balance_health_started_at: prior === 'none' ? null : older,
+              balance_refresh_claimed_at: prior === 'paid' ? older : null }] : []));
           assert.equal(init?.method, 'PATCH');
           assert.equal(url.pathname, '/rest/v1/plaid_items');
           patches.push({ filters: Object.fromEntries(url.searchParams), body: JSON.parse(String(init?.body)) });
@@ -147,8 +165,10 @@ Deno.test('account discovery cannot turn a cached balance denial into a transact
       assert.deepEqual(requests, ['/transactions/sync', '/accounts/get']);
       assert.deepEqual(patches, [{
         filters: { id: 'eq.' + item.id, household_id: 'eq.' + item.householdId, disconnect_requested_at: 'is.null',
-          status: 'neq.revoked', updated_at: 'eq.' + startedAt, transactions_cursor: 'eq.' + cursor, select: 'id' },
-        body: { cached_balance_error_code: 'ITEM_NOT_SUPPORTED' },
+          status: 'neq.revoked', updated_at: 'eq.' + startedAt, transactions_cursor: 'eq.' + cursor, select: 'id',
+          ...(prior === 'cached' || superseded ? { balance_health_started_at: 'eq.' + older } : {}) },
+        body: { cached_balance_error_code: 'ITEM_NOT_SUPPORTED',
+          ...(prior === 'cached' || superseded ? { balance_health_started_at: null } : {}) },
       }]);
     }
   } finally {

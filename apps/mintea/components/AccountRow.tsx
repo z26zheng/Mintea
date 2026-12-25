@@ -6,6 +6,7 @@ import {
   accountSubtitle,
   BALANCE_REFRESH_UNAVAILABLE_LABEL,
   needsReconnect,
+  PLAID_SETUP_PENDING_LABEL,
   type AccountWithInstitution,
 } from '@mintea/core';
 
@@ -40,7 +41,8 @@ export function AccountRow({
   const { isDark } = useTheme();
   const { cents, isOwed } = accountDisplayBalance(account);
   const connectionNotice = account.institution?.balanceRefreshUnsupported ? BALANCE_REFRESH_UNAVAILABLE_LABEL
-    : account.institution?.unsupported ? 'Unsupported' : needsReconnect(account) ? 'Needs attention' : null;
+    : account.institution?.setupPending ? PLAID_SETUP_PENDING_LABEL
+      : account.institution?.unsupported ? 'Unsupported' : needsReconnect(account) ? 'Needs attention' : null;
   const mark = marks[account.type] ?? marks.other;
   const subtitle = [
     subtitleOverride ?? accountSubtitle(account),

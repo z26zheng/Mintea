@@ -31,7 +31,7 @@ Deno.serve(
 
     const loadItems = async (cursor: string | null, size: number) => {
       let query = caller.admin.from('plaid_items').select(
-        'id, plaid_item_id, status, updated_at, transactions_cursor, last_balance_refreshed_at, plaid_environment, setup_pending, plaid_item_secrets(access_token)',
+        'id, plaid_item_id, status, error_code, updated_at, transactions_cursor, last_balance_refreshed_at, plaid_environment, setup_pending, plaid_item_secrets(access_token)',
       ).eq('household_id', caller.householdId).eq('owner_user_id', caller.userId)
         .is('disconnect_requested_at', null).order('id').limit(size);
       if (itemId) query = query.eq('id', itemId);
@@ -64,6 +64,7 @@ Deno.serve(
       activityReviewsRequired: 0,
     };
     let reconnectVerified = false;
+    let pendingSetup = 0;
     let unsupportedConnections = 0;
     let unsupportedBalanceConnections = 0;
 
@@ -87,6 +88,7 @@ Deno.serve(
         lastBalanceRefreshedAt: string | null;
       };
       const recoveringSetup = item.setup_pending === true;
+      let finishingSetup = false;
       try {
         context = {
           id: item.id as string,
@@ -118,8 +120,11 @@ Deno.serve(
             totals.transactionsFailed += 1;
             continue;
           }
+          // Consent can be repaired before the account snapshot is usable.
+          const setupError = item.error_code === 'SETUP_ACCOUNTS_UNSUPPORTED' ? item.error_code : 'INITIAL_SETUP_PENDING';
           const { data: repaired, error: recoveryError } = await caller.admin.from('plaid_items')
-            .update({ status: 'good', error_code: null, error_message: null, balance_health_started_at: null, ...consent })
+            .update({ status: recoveringSetup ? 'error' : 'good', error_code: recoveringSetup ? setupError : null,
+              error_message: null, balance_health_started_at: null, ...consent })
             .eq('id', context.id).eq('household_id', caller.householdId).eq('owner_user_id', caller.userId)
             .eq('updated_at', item.updated_at).is('disconnect_requested_at', null).select('id').maybeSingle();
           if (recoveryError || !repaired) throw new HttpError(503, 'Could not verify the reconnected bank. Try again.');
@@ -128,10 +133,12 @@ Deno.serve(
           // disconnect, even if it happened after Plaid verified the Item.
         }
         if (recoveringSetup) {
+          finishingSetup = true;
           const setup = await finishPlaidSetup(caller.admin, { ...context, ownerId: caller.userId });
+          finishingSetup = false;
           totals.accountsImported += setup.accounts_imported;
           if (setup.setup_pending) {
-            totals.pendingHistory += 1;
+            pendingSetup += 1;
             continue;
           }
         }
@@ -150,8 +157,10 @@ Deno.serve(
         if (!transactions.applied && transactions.historyPending) continue;
       } catch (failure) {
         const issue = syncFailureInfo(failure);
-        if (issue.code === 'PRODUCT_NOT_READY') totals.pendingHistory += 1;
-        else {
+        if (issue.code === 'PRODUCT_NOT_READY') {
+          if (finishingSetup) pendingSetup += 1;
+          else totals.pendingHistory += 1;
+        } else {
           totals.transactionsFailed += 1;
           totals.reconnectRequired += Number(issue.reconnect);
           if (isPermanentPlaidCoverageError(issue.code)) {
@@ -195,6 +204,7 @@ Deno.serve(
     return json({
       ...totals,
       ...(afterReconnect === true ? { reconnectVerified } : {}),
+      ...(pendingSetup ? { pendingSetup } : {}),
       ...(unsupportedConnections ? { unsupportedConnections } : {}),
       ...(unsupportedBalanceConnections ? { unsupportedBalanceConnections } : {}),
       ...(errors.length ? { errors } : {}),

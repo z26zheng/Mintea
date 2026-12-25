@@ -1,5 +1,4 @@
 import { isAssetAccount, mapAccountType, plaid, PlaidApiError, toCents, type InstitutionResponse, type PlaidAccount } from './plaid.ts';
-import { isPermanentPlaidCoverageError } from './plaidConsent.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 import { HttpError } from './http.ts';
 import type { SupabaseClient } from './supabase.ts';
@@ -41,7 +40,7 @@ export async function finishPlaidSetup(
         '/accounts/get', { access_token: item.accessToken }, item.plaidEnvironment,
       ));
     } catch (failure) {
-      if (failure instanceof PlaidApiError && isPermanentPlaidCoverageError(failure.code)) {
+      if (failure instanceof PlaidApiError) {
         const eligible = (current.status === 'good' && current.error_code === null) ||
           (current.status === 'error' && ['INITIAL_SETUP_PENDING', 'SETUP_ACCOUNTS_UNSUPPORTED'].includes(current.error_code));
         const saved = eligible && await recordItemError(admin, item, failure, {

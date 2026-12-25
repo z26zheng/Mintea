@@ -342,6 +342,13 @@ test('the owner of an unsupported bank can open import without sending a destina
   assert.match(detail.detail, /Transactions may still update\. Check your bank for current balances/);
   assert.equal(bank.find(balanceOnly, 'Button', 'Import statements'), undefined);
   assert.equal(bank.find(balanceOnly, 'LinkAccountButton', 'Reconnect'), undefined);
+
+  const setup = { ...props, item: { ...unsupported, error_code: 'INITIAL_SETUP_PENDING' } };
+  assert.equal(bank.find(setup, 'ConnectionDetail').health.label, 'Account setup pending');
+  assert.match(bank.find(setup, 'ConnectionDetail').health.detail, /Refresh banks/);
+  assert.equal(bank.find(setup, 'LinkAccountButton', 'Reconnect'), undefined);
+  assert.equal(bank.find({ ...setup, item: { ...setup.item, owner_user_id: 'another-member', error_code: null } },
+    'ConnectionDetail').health.label, 'Needs attention');
   bank.queryClient.clear();
 });
 

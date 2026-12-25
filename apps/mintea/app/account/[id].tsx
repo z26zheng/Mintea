@@ -19,6 +19,8 @@ import {
   manualAccountAmountInput,
   manualActivityAccounts,
   needsReconnect,
+  PLAID_SETUP_PENDING_DETAIL,
+  PLAID_SETUP_PENDING_LABEL,
   profileQuery,
   reviewAccountEdits,
   reviewManualCardLimit,
@@ -453,7 +455,10 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
 
   const unsupported = account.institution?.unsupported;
   const balanceRefreshUnsupported = account.institution?.balanceRefreshUnsupported;
-  const balanceConnectionId = balanceRefreshUnsupported && ownsAccount && profile.isSuccess &&
+  const setupPending = ownsAccount && account.institution?.setupPending;
+  const reviewNotice = setupPending ? { label: PLAID_SETUP_PENDING_LABEL, detail: PLAID_SETUP_PENDING_DETAIL }
+    : balanceRefreshUnsupported ? { label: BALANCE_REFRESH_UNAVAILABLE_LABEL, detail: BALANCE_REFRESH_UNAVAILABLE_DETAIL } : null;
+  const reviewConnectionId = reviewNotice && ownsAccount && profile.isSuccess &&
     !profile.isPaused && !profile.isPlaceholderData && profile.data.id === session?.user.id &&
     profile.data.household_id === account.household_id ? account.plaid_item_id : null;
   const broken = needsReconnect(account);
@@ -557,16 +562,15 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
           ) : null}
         </AccountSummary>
 
-        {unsupported || balanceRefreshUnsupported || broken ? (
+        {unsupported || reviewNotice || broken ? (
           <Card className="p-4 mb-4 border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40">
             <Text className="text-sm font-semibold text-amber-800 dark:text-amber-200">
-              {balanceRefreshUnsupported ? BALANCE_REFRESH_UNAVAILABLE_LABEL : 'This connection needs attention'}
+              {reviewNotice?.label ?? 'This connection needs attention'}
             </Text>
             <Text className="text-sm text-amber-700 dark:text-amber-300 mt-1 mb-3">
-              {balanceRefreshUnsupported ? BALANCE_REFRESH_UNAVAILABLE_DETAIL
-                : unsupported ? 'Your bank no longer supports syncing through this connection.'
-                  : account.institution?.errorMessage ?? (ownsAccount
-                    ? 'Your bank needs you to sign in again before we can sync.' : 'Some updates from this bank may be unavailable.')}
+              {reviewNotice?.detail ?? (unsupported ? 'Your bank no longer supports syncing through this connection.'
+                : account.institution?.errorMessage ?? (ownsAccount
+                  ? 'Your bank needs you to sign in again before we can sync.' : 'Some updates from this bank may be unavailable.'))}
             </Text>
             {canImportStatement ? (
               <View className="gap-2">
@@ -598,10 +602,10 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
                 onLinked={() => queryClient.invalidateQueries()}
               />
             ) : null}
-            {balanceConnectionId ? (
+            {reviewConnectionId ? (
               <Button label="Review bank connection" variant="secondary" disabled={shortcutsLocked} onPress={() => {
                 if (!focused || shortcutsLocked || !session || !isCurrentSession()) return;
-                bankConnectionIntent.remember({ userId: session.user.id, householdId: account.household_id }, balanceConnectionId);
+                bankConnectionIntent.remember({ userId: session.user.id, householdId: account.household_id }, reviewConnectionId);
                 router.navigate(bankConnectionsHref);
               }} />
             ) : null}

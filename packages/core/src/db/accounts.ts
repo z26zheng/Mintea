@@ -16,7 +16,7 @@ import type { AccountWithInstitution } from '../domain/accounts';
 import { readAccountPages } from '../domain/accountPages';
 import { ensurePageReadActive, readExportPages } from '../domain/exportPages';
 import { isAssetType } from '../domain/accounts';
-import { isBalanceRefreshUnsupported, isUnsupportedBankConnection } from '../domain/connectionHealth';
+import { isBalanceRefreshUnsupported, isPlaidSetupPending, isUnsupportedBankConnection } from '../domain/connectionHealth';
 import { manualAccountContribution } from '../domain/manualAccounts';
 import { isValidIsoDate, toIsoDateInTimeZone, type IsoDate } from '../domain/dates';
 
@@ -95,6 +95,7 @@ export function attachInstitutions(
             status: item.status,
             unsupported: isUnsupportedBankConnection(item),
             balanceRefreshUnsupported: isBalanceRefreshUnsupported(item),
+            setupPending: isPlaidSetupPending(item),
             errorMessage: item.error_message,
             lastSyncedAt: item.last_synced_at,
           }
