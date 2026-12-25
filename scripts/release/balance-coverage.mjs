@@ -1,11 +1,18 @@
 const receiptMigration = '20261225084000_record_plaid_balance_refresh_coverage.sql';
 const coverageMigration = '20261225134000_retain_plaid_balance_coverage_loss.sql';
-const itemArgs = [['p_item_id', 'uuid'], ['p_household_id', 'uuid'], ['p_started_at', 'timestamptz']];
+const itemScope = [['p_item_id', 'uuid'], ['p_household_id', 'uuid']];
+const itemArgs = [...itemScope, ['p_started_at', 'timestamptz']];
+const realtimeArg = ['p_realtime', 'boolean'];
 const accountsArg = ['p_accounts', 'jsonb'];
 const savedResult = [['applied', 'boolean'], ['accounts_updated', 'integer']];
 const functions = [
-  ['apply_plaid_balance_observation', coverageMigration, [...itemArgs, ['p_realtime', 'boolean'], accountsArg], savedResult],
+  ['begin_plaid_balance_observation', coverageMigration, [...itemScope, realtimeArg], 'timestamptz'],
+  ['apply_plaid_balance_observation', coverageMigration, [...itemArgs, realtimeArg, accountsArg], savedResult],
   ['apply_plaid_realtime_balance_observation', receiptMigration, [...itemArgs, accountsArg], [...savedResult, ['accounts_expected', 'integer']]],
+  ['finish_plaid_setup', coverageMigration, [...itemScope, ['p_owner_id', 'uuid'], accountsArg,
+    ['p_institution_id', 'text'], ['p_institution_name', 'text'], ['p_institution_logo', 'text']], [
+    ['accounts_linked', 'integer'], ['accounts_imported', 'integer'], ['setup_pending', 'boolean'], ['institution_name', 'text'],
+  ]],
   ['get_visible_bank_connections', coverageMigration, [], [
     ['id', 'uuid'], ['household_id', 'uuid'], ['owner_user_id', 'uuid'],
     ['plaid_institution_id', 'text'], ['institution_name', 'text'], ['institution_logo', 'text'],
@@ -16,15 +23,18 @@ const functions = [
 
 const array = (values) => `array[${values.map((value) => `'${value}'`).join(', ')}]`;
 
-/** Check the observation receipts and connection reader without invoking them. */
+/** Check the balance claims, observation receipts, setup and connection reader without invoking them. */
 export function balanceCoverageGuard(migrationDigest) {
-  const expectedFunctions = functions.map(([name, migration, inputs, outputs, reader = false]) => {
-    const parameters = [...inputs, ...outputs];
+  const expectedFunctions = functions.map(([name, migration, inputs, result, reader = false]) => {
+    const returnsTable = Array.isArray(result);
+    const parameters = returnsTable ? [...inputs, ...result] : inputs;
     const signature = `public.${name}(${inputs.map(([, type]) => type).join(',')})`;
     const names = array(parameters.map(([name]) => name));
-    const types = array(parameters.map(([, type]) => type));
-    const modes = array([...inputs.map(() => 'i'), ...outputs.map(() => 't')]);
-    return `('${signature}', ${names}, ${types}::regtype[], ${modes}::pg_catalog."char"[], '${migrationDigest(migration, name)}', ${reader})`;
+    const types = returnsTable ? array(parameters.map(([, type]) => type)) : 'null';
+    const modes = returnsTable ? array([...inputs.map(() => 'i'), ...result.map(() => 't')]) : 'null';
+    const returnType = returnsTable ? 'record' : result;
+    return `('${signature}', ${names}, ${types}::regtype[], ${modes}::pg_catalog."char"[],
+        '${returnType}'::regtype, ${returnsTable}, '${migrationDigest(migration, name)}', ${reader})`;
   }).join(',\n      ');
 
   return `
@@ -33,17 +43,17 @@ export function balanceCoverageGuard(migrationDigest) {
   and not exists (
     select 1 from (values
       ${expectedFunctions}
-    ) as expected(signature, names, types, modes, digest, reader)
+    ) as expected(signature, names, types, modes, return_type, returns_table, digest, reader)
     where not exists (
       select 1 from pg_catalog.pg_proc rpc
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
       where rpc.oid = to_regprocedure(expected.signature)
         and lang.lanname = case when expected.reader then 'sql' else 'plpgsql' end and rpc.prokind = 'f'
-        and rpc.prosecdef and rpc.proretset and rpc.prorettype = 'record'::regtype
+        and rpc.prosecdef and rpc.proretset = expected.returns_table and rpc.prorettype = expected.return_type
         and rpc.provolatile = (case when expected.reader then 's' else 'v' end)::pg_catalog."char"
         and rpc.proparallel = 'u' and not rpc.proisstrict and not rpc.proleakproof
-        and rpc.proargnames = expected.names and rpc.proallargtypes::regtype[] = expected.types
-        and rpc.proargmodes = expected.modes and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+        and rpc.proargnames = expected.names and rpc.proallargtypes::regtype[] is not distinct from expected.types
+        and rpc.proargmodes is not distinct from expected.modes and rpc.pronargdefaults = 0 and rpc.provariadic = 0
         and rpc.proconfig = array['search_path=""']
         and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
         and (expected.reader or has_function_privilege('service_role', rpc.oid, 'EXECUTE'))
@@ -74,6 +84,15 @@ export function balanceCoverageGuard(migrationDigest) {
         where invariant.conrelid = item.oid and invariant.contype = 'c' and invariant.convalidated
           and regexp_replace(pg_get_expr(invariant.conbin, invariant.conrelid), '[()[:space:]]', '', 'g')
             = 'last_balance_observation_expected_count>=last_balance_observation_count'
+      )
+      and exists (
+        select 1 from pg_catalog.pg_attribute claim
+        where claim.attrelid = item.oid and claim.attname = 'balance_health_started_at'
+          and claim.atttypid = 'timestamptz'::regtype and claim.atttypmod = -1
+          and claim.attnum > 0 and not claim.attisdropped and not claim.attnotnull and not claim.atthasdef
+          and claim.attidentity = '' and claim.attgenerated = ''
+          and not has_column_privilege('anon', item.oid, claim.attnum, 'INSERT, UPDATE')
+          and not has_column_privilege('authenticated', item.oid, claim.attnum, 'INSERT, UPDATE')
       )
       and not exists (
         select 1 from (values ('cached_balance_error_code'), ('realtime_balance_error_code')) as expected(name)

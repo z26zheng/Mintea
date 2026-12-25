@@ -76,7 +76,7 @@ Deno.test('mandatory setup saves a coverage rejection against the exact pending 
       const url = new URL(String(input));
       assert.equal(url.pathname, '/rest/v1/plaid_items');
       if (init?.method === 'GET') return Promise.resolve(Response.json([{
-        setup_pending: true, institution_name: null, updated_at: revision,
+        setup_pending: true, institution_name: null, status: 'error', error_code: 'INITIAL_SETUP_PENDING', updated_at: revision,
       }]));
       assert.equal(init?.method, 'PATCH');
       patches.push({ filters: Object.fromEntries(url.searchParams), body: JSON.parse(String(init?.body)) });
@@ -101,8 +101,60 @@ Deno.test('mandatory setup saves a coverage rejection against the exact pending 
   assert.deepEqual(patches, [{
     filters: { id: 'eq.' + item.id, household_id: 'eq.' + item.householdId, disconnect_requested_at: 'is.null',
       status: 'neq.revoked', updated_at: 'eq.' + revision, owner_user_id: 'eq.' + ownerId, setup_pending: 'eq.true', select: 'id' },
-    body: { status: 'error', error_code: 'ITEM_NOT_SUPPORTED', error_message: null },
+    body: { status: 'error', error_code: 'SETUP_ACCOUNTS_UNSUPPORTED', error_message: null },
   }]);
+});
+
+Deno.test('account discovery cannot turn a cached balance denial into a transaction outage', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnvGet = Deno.env.get;
+  const cursor = 'opening-cursor';
+  try {
+    Deno.env.get = () => 'synthetic';
+    for (const superseded of [false, true]) {
+      const patches: unknown[] = [];
+      const admin = createClient('https://db.example.test', 'synthetic-key', {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+        global: { fetch(input, init) {
+          const url = new URL(String(input));
+          assert.ok(['/rest/v1/plaid_items', '/rest/v1/accounts', '/rest/v1/categories'].includes(url.pathname));
+          if (init?.method === 'GET') return Promise.resolve(Response.json(url.pathname.endsWith('plaid_items')
+            ? [{ updated_at: startedAt, transactions_cursor: cursor }] : []));
+          assert.equal(init?.method, 'PATCH');
+          assert.equal(url.pathname, '/rest/v1/plaid_items');
+          patches.push({ filters: Object.fromEntries(url.searchParams), body: JSON.parse(String(init?.body)) });
+          return Promise.resolve(Response.json(superseded ? null : { id: item.id }));
+        } },
+      });
+      const requests: string[] = [];
+      globalThis.fetch = (input) => {
+        const path = new URL(String(input)).pathname;
+        requests.push(path);
+        if (path === '/transactions/sync') return Promise.resolve(Response.json({
+          added: [{ account_id: 'new-account', transaction_id: 'one' }], removed: [], modified: [],
+          next_cursor: 'next', has_more: false,
+        }));
+        assert.equal(path, '/accounts/get');
+        return Promise.resolve(Response.json({ error_code: 'ITEM_NOT_SUPPORTED' }, { status: 400 }));
+      };
+      await assert.rejects(syncTransactions(admin, { ...item, cursor, accessToken: 'fixture', plaidEnvironment: 'sandbox' }),
+        (failure: unknown) => {
+          assert.deepEqual(syncFailureInfo(failure), {
+            stage: 'account-discovery', code: superseded ? undefined : 'ITEM_NOT_SUPPORTED', reconnect: false,
+          });
+          return true;
+        });
+      assert.deepEqual(requests, ['/transactions/sync', '/accounts/get']);
+      assert.deepEqual(patches, [{
+        filters: { id: 'eq.' + item.id, household_id: 'eq.' + item.householdId, disconnect_requested_at: 'is.null',
+          status: 'neq.revoked', updated_at: 'eq.' + startedAt, transactions_cursor: 'eq.' + cursor, select: 'id' },
+        body: { cached_balance_error_code: 'ITEM_NOT_SUPPORTED' },
+      }]);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    Deno.env.get = originalEnvGet;
+  }
 });
 
 for (const [scenario, realtime, status, code, health] of [
@@ -121,7 +173,7 @@ for (const [scenario, realtime, status, code, health] of [
         const url = new URL(String(input));
         requests.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) });
         return Promise.resolve(url.pathname.endsWith('/begin_plaid_balance_observation')
-          ? Response.json(startedAt) : new Response(null, { status: 204 }));
+          ? Response.json(startedAt) : init?.method === 'PATCH' ? Response.json({ id: item.id }) : new Response(null, { status: 204 }));
       } },
     });
     const originalFetch = globalThis.fetch;
@@ -144,7 +196,7 @@ for (const [scenario, realtime, status, code, health] of [
 
     const releasing = realtime && status === 400;
     assert.deepEqual(providerRequests, ['https://sandbox.plaid.com/accounts/' + (realtime ? 'balance/get' : 'get')]);
-    // Releasing a claim advances updated_at and would reject a subsequent health write.
+    // Consume the observation token before releasing its paid claim.
     assert.deepEqual(requests.map(({ url, method }) => [method, url.pathname]), [
       ['POST', '/rest/v1/rpc/begin_plaid_balance_observation'],
       ...(health ? [['PATCH', '/rest/v1/plaid_items']] : []),
@@ -154,11 +206,11 @@ for (const [scenario, realtime, status, code, health] of [
     assert.deepEqual(requests[0].body, { ...scope, p_realtime: realtime });
     if (health) {
       assert.deepEqual(requests[1].body, health === 'error'
-        ? { [realtime ? 'realtime_balance_error_code' : 'cached_balance_error_code']: code }
-        : { status: health, error_code: code, error_message: null });
+        ? { [realtime ? 'realtime_balance_error_code' : 'cached_balance_error_code']: code, balance_health_started_at: null }
+        : { status: health, error_code: code, error_message: null, balance_health_started_at: null });
       assert.deepEqual(Object.fromEntries(requests[1].url.searchParams), {
         id: 'eq.' + item.id, household_id: 'eq.' + item.householdId, disconnect_requested_at: 'is.null',
-        updated_at: 'lte.' + startedAt, balance_observation_started_at: 'eq.' + startedAt,
+        balance_health_started_at: 'eq.' + startedAt, balance_observation_started_at: 'eq.' + startedAt, setup_pending: 'eq.false',
         status: 'neq.revoked', select: 'id',
         ...(realtime ? { balance_refresh_claimed_at: 'eq.' + startedAt } : {}),
       });

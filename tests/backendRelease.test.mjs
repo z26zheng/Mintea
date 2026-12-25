@@ -24,8 +24,10 @@ const balanceCoverageRelease = '20261225084000';
 const maintenanceVersion = 'updating-' + exchangeRelease;
 const balanceCoverageMigration = 'supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql';
 const balanceCoverageLossMigration = 'supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql';
+const beginBalanceObservationRpc = 'public.begin_plaid_balance_observation(uuid,uuid,boolean)';
 const balanceObservationRpc = 'public.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb)';
 const realtimeBalanceObservationRpc = 'public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb)';
+const finishPlaidSetupRpc = 'public.finish_plaid_setup(uuid,uuid,uuid,jsonb,text,text,text)';
 const visibleBankConnectionsRpc = 'public.get_visible_bank_connections()';
 const camtMigration = 'supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql';
 const balanceHistoryExportMigration = 'supabase/migrations/20261225081500_verify_balance_history_export.sql';
@@ -217,7 +219,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
       assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
       for (const signature of [...correctionRpcs, ...billPaymentRpcs, ...activityPageRpcs, bridgeRpc, reviewDateRpc, statementRpc, savingsPlanRpc, savingsPlanLock, balanceHistoryExportRpc]) assert.ok(args.at(-1).includes(signature));
       for (const signature of scopedSavingsGoalRpcs) assert.ok(args.at(-1).includes(signature));
-      for (const signature of [balanceObservationRpc, realtimeBalanceObservationRpc, visibleBankConnectionsRpc]) {
+      for (const signature of [beginBalanceObservationRpc, balanceObservationRpc, realtimeBalanceObservationRpc,
+        finishPlaidSetupRpc, visibleBankConnectionsRpc]) {
         assert.ok(args.at(-1).includes(signature));
       }
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225134000'"));
@@ -1423,6 +1426,15 @@ $$;
       }
     }
     for (const drift of [
+      `grant execute on function ${beginBalanceObservationRpc} to anon`,
+      `revoke execute on function ${beginBalanceObservationRpc} from service_role`,
+      `alter function ${beginBalanceObservationRpc} strict`,
+      `create function public.begin_plaid_balance_observation(uuid,uuid)
+        returns timestamptz language sql as $$ select now() $$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${beginBalanceObservationRpc}'::regprocedure),
+          'balance_health_started_at = began,', 'balance_health_started_at = null,');
+      end; $drift$`,
       `grant execute on function ${realtimeBalanceObservationRpc} to authenticated`,
       `grant execute on function ${balanceObservationRpc} to public`,
       `revoke execute on function ${realtimeBalanceObservationRpc} from service_role`,
@@ -1449,6 +1461,14 @@ $$;
         execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
           'then null else target.cached_balance_error_code end', 'then null else null end');
       end; $drift$`,
+      `grant execute on function ${finishPlaidSetupRpc} to authenticated`,
+      `revoke execute on function ${finishPlaidSetupRpc} from service_role`,
+      `alter function ${finishPlaidSetupRpc} security invoker`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${finishPlaidSetupRpc}'::regprocedure),
+          'error_message = case when setup_coverage_restored then null else i.error_message end',
+          'error_message = null');
+      end; $drift$`,
       `grant execute on function ${visibleBankConnectionsRpc} to public`,
       `revoke execute on function ${visibleBankConnectionsRpc} from authenticated`,
       `grant execute on function ${visibleBankConnectionsRpc} to authenticated with grant option`,
@@ -1469,6 +1489,10 @@ $$;
         execute format('alter table public.plaid_items drop constraint %I', check_name);
       end; $drift$`,
       'alter table public.plaid_items disable row level security',
+      'alter table public.plaid_items alter column balance_health_started_at set default now()',
+      'alter table public.plaid_items alter column balance_health_started_at type text',
+      'grant insert (balance_health_started_at) on public.plaid_items to anon',
+      'grant update (balance_health_started_at) on public.plaid_items to authenticated',
       `delete from supabase_migrations.schema_migrations where version = '${balanceCoverageRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${release}'`,
       ...['cached_balance_error_code', 'realtime_balance_error_code'].flatMap((column) => [

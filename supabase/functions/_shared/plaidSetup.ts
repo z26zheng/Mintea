@@ -3,7 +3,7 @@ import { isPermanentPlaidCoverageError } from './plaidConsent.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 import { HttpError } from './http.ts';
 import type { SupabaseClient } from './supabase.ts';
-import { recordItemError } from './sync.ts';
+import { currentConnectionFailure, recordItemError } from './sync.ts';
 
 export type LinkedAccounts = {
   accounts_linked: number;
@@ -22,7 +22,7 @@ export async function finishPlaidSetup(
   admin: SupabaseClient,
   item: { id: string; householdId: string; ownerId: string; accessToken: string; plaidEnvironment: PlaidEnvironment },
 ): Promise<LinkedAccounts> {
-  const { data: current, error } = await admin.from('plaid_items').select('setup_pending,institution_name,updated_at')
+  const { data: current, error } = await admin.from('plaid_items').select('setup_pending,institution_name,updated_at,status,error_code')
     .eq('id', item.id).eq('household_id', item.householdId).eq('owner_user_id', item.ownerId)
     .is('disconnect_requested_at', null).neq('status', 'revoked').maybeSingle();
   if (error || !current) throw new HttpError(409, 'This bank connection is no longer available for setup.');
@@ -42,9 +42,12 @@ export async function finishPlaidSetup(
       ));
     } catch (failure) {
       if (failure instanceof PlaidApiError && isPermanentPlaidCoverageError(failure.code)) {
-        await recordItemError(admin, item, failure, {
+        const eligible = (current.status === 'good' && current.error_code === null) ||
+          (current.status === 'error' && ['INITIAL_SETUP_PENDING', 'SETUP_ACCOUNTS_UNSUPPORTED'].includes(current.error_code));
+        const saved = eligible && await recordItemError(admin, item, failure, {
           startedAt, ownerId: item.ownerId, revision: current.updated_at, setupPending: true,
         });
+        throw currentConnectionFailure(failure, saved);
       }
       throw failure;
     }

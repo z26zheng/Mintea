@@ -12,6 +12,7 @@ import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { readDatabasePages } from '../_shared/readDatabasePages.ts';
 import {
   balanceRefreshCooldownSeconds,
+  currentConnectionFailure,
   recordItemError,
   refreshRealtimeBalancesIfDue,
   syncFailureInfo,
@@ -105,9 +106,10 @@ Deno.serve(
             if (itemError) throw new PlaidApiError(200, { error_code: itemError });
           } catch (failure) {
             if (failure instanceof PlaidApiError && isPermanentPlaidCoverageError(failure.code)) {
-              await recordItemError(caller.admin, context, failure, {
+              const saved = await recordItemError(caller.admin, context, failure, {
                 startedAt, ownerId: caller.userId, revision: item.updated_at,
               });
+              throw currentConnectionFailure(failure, saved);
             }
             throw failure;
           }
@@ -117,7 +119,7 @@ Deno.serve(
             continue;
           }
           const { data: repaired, error: recoveryError } = await caller.admin.from('plaid_items')
-            .update({ status: 'good', error_code: null, error_message: null, ...consent })
+            .update({ status: 'good', error_code: null, error_message: null, balance_health_started_at: null, ...consent })
             .eq('id', context.id).eq('household_id', caller.householdId).eq('owner_user_id', caller.userId)
             .eq('updated_at', item.updated_at).is('disconnect_requested_at', null).select('id').maybeSingle();
           if (recoveryError || !repaired) throw new HttpError(503, 'Could not verify the reconnected bank. Try again.');
@@ -152,7 +154,10 @@ Deno.serve(
         else {
           totals.transactionsFailed += 1;
           totals.reconnectRequired += Number(issue.reconnect);
-          unsupportedConnections += Number(isPermanentPlaidCoverageError(issue.code));
+          if (isPermanentPlaidCoverageError(issue.code)) {
+            unsupportedConnections += 1;
+            if (issue.stage === 'account-discovery') unsupportedBalanceConnections += 1;
+          }
           console.warn('Bank transaction refresh was deferred', issue);
         }
         // An unsuccessful transaction sync has no usable fresh provider data.

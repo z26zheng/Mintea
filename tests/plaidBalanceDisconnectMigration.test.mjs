@@ -166,6 +166,40 @@ test('transaction success and consent repair cannot clear a permanent balance de
   await assert.rejects(db.query("update plaid_items set cached_balance_error_code = 'PROVIDER_TEXT' where id=$1", [item]), /check constraint/);
 }));
 
+test('an in-flight balance result survives transaction activity but loses authority on access changes', () => scenario(async (db) => {
+  const state = async () => (await rows(db, `select balance_health_started_at::text as pending,
+    balance_refresh_claimed_at::text as paid, cached_balance_error_code as warning
+    from plaid_items where id = $1`, [item]))[0];
+  const deny = async (when) => rows(db, `update plaid_items set cached_balance_error_code='ITEM_NOT_SUPPORTED',
+    balance_health_started_at=null where id=$1 and household_id=$2 and balance_observation_started_at=$3
+    and balance_health_started_at=$3 and not setup_pending and disconnect_requested_at is null
+    and status <> 'revoked' returning id`, [item, household, when]);
+  const batch = [quote('checking', 111), quote('card', 222, 'CAD')];
+  const stale = await observe(db, false);
+  const current = await observe(db, false);
+  assert.deepEqual(await deny(stale), []);
+  assert.deepEqual(await rows(db, `select applied from apply_plaid_transaction_sync(
+    $1, $2, null, 'newer-cursor', clock_timestamp(), '[]', '[]', '{}')`, [item, household]), [{ applied: true }]);
+  assert.equal((await state()).pending, current);
+  assert.deepEqual(await deny(current), [{ id: item }]);
+  assert.deepEqual(await deny(current), []);
+  assert.deepEqual(await write(db, current, false, batch), { applied: false, accounts_updated: 0 });
+  assert.equal((await state()).warning, 'ITEM_NOT_SUPPORTED');
+
+  const complete = await observe(db, false);
+  assert.deepEqual(await write(db, complete, false, batch), { applied: true, accounts_updated: 2 });
+  assert.deepEqual(await deny(complete), []);
+  assert.equal((await state()).warning, null);
+  const before = await amounts(db);
+  const paid = await observe(db, true);
+  assert.equal((await state()).pending, paid);
+  await db.query("update plaid_items set balance_health_started_at = null, status='good' where id=$1", [item]);
+  assert.equal((await state()).paid, paid);
+  assert.equal(await observe(db, true), null);
+  assert.deepEqual(await write(db, paid, true, [quote('checking', 999)]), { applied: false, accounts_updated: 0 });
+  assert.deepEqual(await amounts(db), before);
+}));
+
 test('only a complete current observation clears the warning for its own endpoint', () => scenario(async (db) => {
   const warnings = async () => (await rows(db, `select cached_balance_error_code as cached, realtime_balance_error_code as paid
     from plaid_items where id=$1`, [item]))[0];
@@ -451,6 +485,62 @@ test('initial Link receipt rejects unrelated household access and resumes one pa
   assert.equal((await rows(db, 'select visibility from accounts where id = $1', [known.id]))[0].visibility, 'family');
   assert.equal((await rows(db, 'select count(*)::int as n from account_balances where account_id = $1', [known.id]))[0].n, 1);
   assert.equal((await finish([first])).accounts_imported, 0);
+}));
+
+test('complete setup clears only a current setup-specific coverage rejection', () => scenario(async (db) => {
+  const setupCode = 'SETUP_ACCOUNTS_UNSUPPORTED';
+  const account = { plaid_account_id: 'recovered-checking', name: 'Recovered checking', type: 'depository', currency: 'USD',
+    current_balance_cents: 12005, is_asset: true, display_order: 0 };
+  const message = 'Fixture connection detail';
+  const pendingItem = async (index, status, errorCode, disconnecting = false) => {
+    const itemId = id(index);
+    await db.query(`insert into plaid_items (id, household_id, owner_user_id, plaid_item_id, plaid_environment,
+      setup_pending, status, error_code, error_message, disconnect_requested_at)
+      values ($1,$2,$3,$4,'sandbox',true,$5,$6,$7,case when $8 then clock_timestamp() end)`,
+    [itemId, household, owner, `fixture-setup-recovery-${index}`, status, errorCode, message, disconnecting]);
+    return itemId;
+  };
+  const health = async (itemId) => (await rows(db,
+    'select setup_pending, status, error_code, error_message from plaid_items where id = $1', [itemId]))[0];
+  const finish = async (itemId, accounts, reader = owner) => (await rows(db,
+    'select * from finish_plaid_setup($1,$2,$3,$4::jsonb,null,null,null)',
+    [itemId, household, reader, JSON.stringify(accounts)]))[0];
+
+  const recovering = await pendingItem(101, 'error', setupCode);
+  const unavailable = { ...account, plaid_account_id: 'recovered-card', current_balance_cents: null };
+  await assert.rejects(finish(recovering, [account], member), /Connection unavailable for setup/);
+  assert.equal((await finish(recovering, [account, unavailable])).setup_pending, true);
+  assert.deepEqual(await health(recovering), {
+    setup_pending: true, status: 'error', error_code: setupCode, error_message: message,
+  });
+  const complete = [account, { ...unavailable, current_balance_cents: 2500 }];
+  assert.equal((await finish(recovering, complete)).setup_pending, false);
+  assert.deepEqual(await health(recovering), { setup_pending: false, status: 'good', error_code: null, error_message: null });
+  assert.equal((await finish(recovering, complete)).accounts_imported, 0);
+
+  for (const [index, status, code] of [
+    [102, 'error', 'INSTITUTION_NO_LONGER_SUPPORTED'],
+    [103, 'login_required', 'ITEM_LOGIN_REQUIRED'],
+    [104, 'pending_expiration', setupCode],
+  ]) {
+    const unrelated = await pendingItem(index, status, code);
+    assert.equal((await finish(unrelated, [account])).setup_pending, false);
+    assert.deepEqual(await health(unrelated), {
+      setup_pending: false, status, error_code: code, error_message: message,
+    });
+  }
+
+  for (const [index, status, code, disconnecting] of [
+    [105, 'revoked', 'USER_PERMISSION_REVOKED', false],
+    [106, 'error', setupCode, true],
+  ]) {
+    const blocked = await pendingItem(index, status, code, disconnecting);
+    await assert.rejects(finish(blocked, [account]), /Connection unavailable for setup/);
+    assert.deepEqual(await health(blocked), {
+      setup_pending: true, status, error_code: code, error_message: message,
+    });
+    assert.deepEqual(await rows(db, 'select id from accounts where plaid_item_id = $1', [blocked]), []);
+  }
 }));
 
 test('single account removal rechecks ownership and the last active account under the connection lock', () => scenario(async (db) => {
