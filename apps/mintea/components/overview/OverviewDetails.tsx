@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRouter } from 'expo-router';
 import { accountDisplayBalance, reportCurrencyCode, formatMoney, type AccountRow, type BreakdownRow } from '@mintea/core';
 
+import { useRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 import { Card, Money } from '../ui';
 import { SpendingTransactions } from '../SpendingTransactions';
@@ -77,16 +77,17 @@ export function AccountBalances({ accounts, labels, currency, openAccounts, stal
   accounts: AccountRow[]; currency: string; openAccounts: () => void; stale?: boolean;
 }) {
   const { colors } = useTheme();
-  const router = useRouter();
+  const openModal = useRouteModal();
+  const heading = useRef<Text>(null);
   const visible = accounts.filter((account) => reportCurrencyCode(account.currency) === currency && !account.is_hidden && !account.deleted_at && !account.merged_into_account_id);
   return (
     <Card className="overflow-hidden pb-3">
-      <SectionTop title="Account balances" action="See all" onPress={openAccounts} />
+      <SectionTop title="Account balances" action="See all" onPress={openAccounts} heading={heading} />
       {stale ? <Text className="px-5 pb-2 text-sm text-ink-600 dark:text-ink-300 sm:px-6">Refresh to verify individual balances.</Text>
         : visible.slice(0, 5).map((account) => (
-        <Pressable key={account.id} onPress={() => router.push({ pathname: '/account/[id]', params: { id: account.id } })}
-          accessibilityRole="button"
-          className="min-h-16 flex-row items-center gap-3 px-5 py-2 hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 sm:px-6">
+        <Pressable key={account.id} accessibilityRole="button"
+          onPress={(event) => openModal({ pathname: '/account/[id]', params: { id: account.id } }, event.currentTarget, () => heading.current)}
+          className="min-h-16 flex-row items-center gap-3 px-5 py-2 hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:hover:bg-ink-800 dark:focus-visible:ring-mint-300 sm:px-6">
           <View className="h-9 w-9 items-center justify-center rounded-xl bg-ink-100 dark:bg-ink-800">
             <Ionicons name={account.is_asset ? 'wallet-outline' : 'card-outline'} color={colors.textMuted} size={18} accessible={false} aria-hidden />
           </View>
