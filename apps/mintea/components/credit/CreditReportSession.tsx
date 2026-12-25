@@ -243,6 +243,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
   }
 
   const perform = async (action: Action) => {
+    if (!isCurrentSession()) return;
     if (action === 'connect' && (!source || !consent)) return;
     if (action === 'pdf' && (!status || !report)) return;
     const request = operations.start(action === 'revoke' ? 'withdraw' : 'action');
@@ -298,6 +299,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       confirmRemoval(next);
     } catch {
       if (!current()) return;
+      if (action === 'status' && !status) { lostAccess(); return; }
       const next = await read(signal).catch(() => null);
       if (!current()) return;
       if (!next) { lostAccess(); return; }
@@ -316,7 +318,16 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     }
   };
 
-  if (!status?.mode && !notice) return null;
+  if (!status?.mode && !notice) {
+    if (status || (!error && busy !== 'status')) return null;
+    return (
+      <View className="items-start gap-2">
+        {error ? <Text accessibilityRole="alert" className={detail}>Couldn’t check all Credit center options.</Text> : null}
+        <Button variant="ghost" label="Retry Credit center check" loading={busy === 'status'}
+          disabled={!!busy} onPress={() => void perform('status')} />
+      </View>
+    );
+  }
   const sample = status?.mode === 'simulator';
   const active = status?.id && !expired;
   const waiting = !!status?.nextPull && Date.parse(status.nextPull) > now;

@@ -367,15 +367,58 @@ const reportMode = { phase: 'off', mode: 'simulator' };
 const lostReply = { error: new Error('Fictional request interrupted') };
 const reportStatus = status => ({ data: { status } });
 
-test('the test-report card stays hidden until the reader has verified test access', async () => {
+test('the test-report card stays hidden when there is no verified test access', async () => {
+  const screen = await testReportWorkspace([reportStatus({ phase: 'off', mode: null })]);
+  assert.equal(screen.render(), null);
+  assert.deepEqual(screen.requests, [{ viewer: 'test-reader', action: 'status' }]);
+});
+
+test('an unavailable initial status offers a neutral retry without exposing test controls', async () => {
   for (const initialStatus of [
-    lostReply, reportStatus({ phase: 'off', mode: null }), reportStatus({ phase: 'off', mode: 'unexpected' }),
+    lostReply, reportStatus({ phase: 'off', mode: 'unexpected' }),
     reportStatus({ mode: 'simulator' }), reportStatus({ phase: 'close', mode: 'simulator' }),
   ]) {
     const screen = await testReportWorkspace([initialStatus]);
-    assert.equal(screen.render(), null);
+    assert.ok(screen.query('Text', 'Couldn’t check all Credit center options.'));
+    assert.ok(screen.query('Button', 'Retry Credit center check'));
+    assert.equal(screen.query('Section', 'Credit report testing'), undefined);
+    assert.equal(screen.query('Section', 'Local report simulation'), undefined);
+    assert.equal(screen.query('Button', 'Review test access'), undefined);
+    assert.equal(screen.query('Button', 'Refresh session status'), undefined);
     assert.deepEqual(screen.requests, [{ viewer: 'test-reader', action: 'status' }]);
   }
+});
+
+test('a failed initial status can recover an existing test session using only status requests', async () => {
+  const pending = Promise.withResolvers();
+  const running = { phase: 'available', mode: 'simulator', id: 'fictional-session',
+    bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+  const screen = await testReportWorkspace([lostReply, pending.promise, reportStatus(running)]);
+
+  await screen.press('Button', 'Retry Credit center check');
+  const retry = screen.query('Button', 'Retry Credit center check');
+  assert.equal(retry.disabled, true);
+  assert.equal(retry.loading, true);
+  retry.onPress();
+  assert.equal(screen.requests.length, 2);
+  pending.resolve(lostReply);
+  await new Promise(setImmediate);
+  assert.ok(screen.query('Text', 'Couldn’t check all Credit center options.'));
+
+  await screen.press('Button', 'Retry Credit center check');
+  assert.equal(screen.query('Button', 'Retry Credit center check'), undefined);
+  assert.ok(screen.query('Button', 'Read existing test report'));
+  assert.ok(screen.query('Button', 'Revoke and close test access'));
+  assert.deepEqual(screen.requests, Array.from({ length: 3 }, () => ({ viewer: 'test-reader', action: 'status' })));
+});
+
+test('the neutral retry disappears when status confirms there is no test access', async () => {
+  const screen = await testReportWorkspace([lostReply, reportStatus({ phase: 'off', mode: null })]);
+  await screen.press('Button', 'Retry Credit center check');
+  assert.equal(screen.render(), null);
+  assert.deepEqual(screen.requests, [
+    { viewer: 'test-reader', action: 'status' }, { viewer: 'test-reader', action: 'status' },
+  ]);
 });
 
 test('Sandbox explains that the score is optional and availability is a request limit', async () => {
