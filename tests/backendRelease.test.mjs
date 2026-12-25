@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { FunctionRegion } from '@supabase/supabase-js';
-import { checkRegions, confirmRevision, deployBackend, edgeRegions, readUpgradeState, releasedSchemaSql } from '../scripts/deploy-backend.mjs';
+import { bankCutoverFunctions, checkRegions, confirmRevision, deployBackend, edgeRegions, readUpgradeState, releasedSchemaSql } from '../scripts/deploy-backend.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, origin, ready, release, releaseRevision, waitForRelease } from '../scripts/verify-production-readiness.mjs';
 import { scenario, asUser, owner, rows } from './support/household.mjs';
 
@@ -15,6 +15,7 @@ const bridgeRelease = '20261224100000';
 const creditRelease = '20261224110000';
 const statementRelease = '20261224120000';
 const searchRelease = '20261225060000';
+const camtRelease = '20261225080000';
 const camtMigration = 'supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql';
 const activitySearch = 'public.ledger_matches_literal(public.transactions,text)';
 const statementRpc = 'public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)';
@@ -165,7 +166,7 @@ test('maintenance handles CORS without acknowledging an unprocessed webhook', as
   }
 });
 
-function harness({ populated = true, upgraded = false, fail, compatible = true, hook = true, agentEnvelope = false } = {}) {
+function harness({ populated = true, upgraded = false, fenced = upgraded, fail, compatible = true, hook = true, agentEnvelope = false } = {}) {
   const order = [];
   const temps = [];
   const stdout = (rows) => JSON.stringify(agentEnvelope ? { rows } : rows);
@@ -202,9 +203,14 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
         activity_search_guard: fail === 'missing-search-result' ? undefined : fail !== 'missing-search-guard',
         private_bridge_guard: fail === 'missing-bridge-result' ? undefined : fail !== 'missing-bridge-guard',
         credit_review_guard: fail === 'missing-review-result' ? undefined : fail !== 'missing-review-guard',
+        plaid_exchange_guard: fail === 'missing-exchange-result' ? undefined : fail !== 'missing-exchange-guard',
         statement_import_guard: fail === 'missing-statement-result' ? undefined : fail !== 'missing-statement-guard' }]);
     }
-    if (capture) return stdout([{ populated, upgraded, compatible, protected: upgraded && hook }]);
+    if (capture) {
+      assert.match(args.at(-1), /mintea_plaid_escrow\.removed_items/);
+      assert.match(args.at(-1), /close_plaid_exchange\(uuid,text,uuid,boolean\)/);
+      return stdout([{ populated, upgraded, compatible, protected: upgraded && hook, exchange_fenced: fenced }]);
+    }
     let command = args.slice(0, 2).join(' ');
     if (args[0] === 'link') command = 'link';
     if (args.includes('--dry-run')) command = 'dry-run';
@@ -214,11 +220,12 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       const base = join(temp, 'supabase');
       assert.deepEqual(readFileSync(join(base, 'config.toml')), readFileSync('supabase/config.toml'));
       assert.equal(existsSync(join(base, '.env.local')), false);
-      if (args.includes('plaid-sync')) {
-        command = 'pause';
-        assert.deepEqual(readdirSync(join(base, 'functions')).sort(), [...legacyFunctions].sort());
-        assert.deepEqual(args.slice(-legacyFunctions.length), legacyFunctions);
-        for (const worker of legacyFunctions) {
+      if (args.includes('plaid-exchange')) {
+        command = upgraded ? 'pause-banks' : 'pause';
+        const names = upgraded ? bankCutoverFunctions : legacyFunctions;
+        assert.deepEqual(readdirSync(join(base, 'functions')).sort(), [...names].sort());
+        assert.deepEqual(args.slice(-names.length), names);
+        for (const worker of names) {
           const content = readFileSync(join(base, 'functions', worker, 'index.ts'), 'utf8');
           assert.ok(content.includes('updating-' + release));
           assert.match(content, /status: 503/);
@@ -239,12 +246,15 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
     }
     order.push(command);
     if (command === fail) throw new Error('synthetic failure');
-    if (command === 'db push') upgraded = true;
+    if (command === 'db push') {
+      upgraded = true;
+      fenced = fail !== 'missing-fence';
+    }
   };
   const check = async (names, expected) => {
     const paused = expected === 'updating-' + release;
     if (!paused) assert.equal(expected, version);
-    assert.deepEqual(names, paused ? legacyFunctions : clientFunctions);
+    assert.deepEqual(names, !paused ? clientFunctions : upgraded ? bankCutoverFunctions : legacyFunctions);
     order.push(paused ? 'verify-pause' : 'verify-release');
     return !(fail === 'drain' && order.includes(420000)) && (paused || fail !== 'verify-release');
   };
@@ -266,6 +276,34 @@ test('initial populated rollout verifies maintenance before and after the drain,
     await routine.run();
     assert.deepEqual(routine.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
   }
+});
+
+test('a populated upgrade from the old exchange protocol drains bank writers once and resumes safely', async () => {
+  assert.deepEqual(bankCutoverFunctions, ['plaid-link-token', 'plaid-exchange', 'plaid-remove', 'delete-account']);
+  const cutover = ['link', 'dry-run', 'invalidate-revision', 'pause-banks', 'verify-pause', 420000, 'verify-pause'];
+  const publish = ['db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision'];
+  for (const agentEnvelope of [false, true]) {
+    const first = harness({ upgraded: true, fenced: false, agentEnvelope });
+    await first.run();
+    assert.deepEqual(first.order, [...cutover, ...publish]);
+    assert.equal(first.clean(), true);
+  }
+  for (const fail of ['invalidate-revision', 'pause-banks', 'drain', 'db push', 'missing-fence']) {
+    const attempt = harness({ upgraded: true, fenced: false, fail });
+    await assert.rejects(attempt.run());
+    assert.equal(attempt.order.includes('functions deploy'), false);
+    assert.equal(attempt.order.includes('verify-schema'), false);
+    if (fail === 'drain') assert.deepEqual(attempt.order, cutover);
+    assert.equal(attempt.clean(), true);
+  }
+  for (const fail of ['missing-exchange-result', 'missing-exchange-guard']) {
+    const interrupted = harness({ upgraded: true, fenced: false, fail });
+    await assert.rejects(interrupted.run(), /bank authorization migration/);
+    assert.deepEqual(interrupted.order, [...cutover, 'db push', 'verify-schema']);
+  }
+  const retry = harness({ upgraded: true, fenced: true });
+  await retry.run();
+  assert.deepEqual(retry.order, ['link', 'dry-run', 'invalidate-revision', ...publish]);
 });
 
 test('failures and unclear remote state stop before the next deployment step', async () => {
@@ -448,7 +486,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= searchRelease ? searchRelease
+        const expected = step >= camtRelease ? camtRelease
+          : step >= searchRelease ? searchRelease
           : step >= statementRelease ? statementRelease
           : step >= creditRelease ? creditRelease
           : step >= bridgeRelease ? bridgeRelease
@@ -488,7 +527,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
-            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
+            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           const marker = readFileSync('supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql', 'utf8');
           await db.exec('begin');
@@ -506,7 +545,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
-            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
+            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -523,7 +562,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
-            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
+            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -533,6 +572,21 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             await db.exec('rollback');
           }
           assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === camtRelease) {
+          const marker = readFileSync('supabase/migrations/20261225081000_fence_plaid_exchange_cleanup.sql', 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.plaid_exchange_guard, false);
+          assert.equal(previous.statement_import_guard, true);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [searchRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step + '@' + revision }]);
         }
         if (step === searchRelease) {
           const marker = readFileSync(camtMigration, 'utf8');
@@ -607,7 +661,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
-            private_bill_payment_guard: true, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
+            private_bill_payment_guard: true, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -691,7 +745,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     const expectedSchema = {
       contract: release, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
       savings_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
-      private_bill_payment_guard: true, chronological_activity_guard: true, activity_search_guard: true, private_bridge_guard: true, credit_review_guard: true, statement_import_guard: true,
+      private_bill_payment_guard: true, chronological_activity_guard: true, activity_search_guard: true, private_bridge_guard: true, credit_review_guard: true, statement_import_guard: true, plaid_exchange_guard: true,
     };
     assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
     await asUser(db, owner, async () => {
@@ -1007,6 +1061,64 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       try {
         await db.exec(drift);
         assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, activity_search_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '20261225081000'`,
+      `grant execute on function public.stage_plaid_exchange(uuid,text,uuid,text,text) to authenticated`,
+      `revoke execute on function public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text) from service_role`,
+      `grant execute on function public.guard_account_deletion_during_plaid_exchange() to anon`,
+      `grant execute on function public.plaid_exchange_scope_is_current(uuid,uuid,text,uuid,text) to service_role`,
+      `grant execute on function mintea_plaid_escrow.review_exchange(uuid) to service_role`,
+      `grant execute on function mintea_plaid_escrow.claim_reviewed_cleanup(uuid,text,text,text) to authenticated`,
+      `grant execute on function mintea_plaid_escrow.finish_reviewed_cleanup(uuid,text,text,text) to anon`,
+      `grant usage on schema mintea_plaid_escrow to service_role`,
+      `grant select on mintea_plaid_escrow.removed_items to authenticated`,
+      `alter table mintea_plaid_escrow.removed_items disable row level security`,
+      `alter table public.plaid_exchange_requests disable row level security`,
+      `grant select (provider_access_token) on public.plaid_exchange_requests to service_role`,
+      `grant select (review_id) on public.plaid_exchange_requests to authenticated`,
+      `grant select (lease_expires_at) on public.plaid_exchange_requests to service_role`,
+      `grant execute on function public.read_plaid_exchange_status(uuid,uuid,text,uuid,text) to authenticated`,
+      `revoke execute on function public.read_plaid_exchange_status(uuid,uuid,text,uuid,text) from service_role`,
+      `alter function public.read_plaid_exchange_status(uuid,uuid,text,uuid,text) volatile`,
+      `grant execute on function public.review_saved_plaid_exchange(uuid,uuid,text,uuid,text) to authenticated`,
+      `grant execute on function public.finish_saved_plaid_exchange(uuid,uuid,text,uuid,text,text,text) to anon`,
+      `revoke execute on function public.finish_saved_plaid_exchange(uuid,uuid,text,uuid,text,text,text) from service_role`,
+      `grant execute on function mintea_plaid_escrow.lock_saved_exchange_candidate(uuid,uuid,text,uuid) to service_role`,
+      `alter function mintea_plaid_escrow.saved_exchange_selector(uuid,timestamptz) called on null input`,
+      `grant select (selector_digest) on mintea_plaid_escrow.saved_exchange_confirmations to authenticated`,
+      `alter table mintea_plaid_escrow.saved_exchange_confirmations disable row level security`,
+      `drop table mintea_plaid_escrow.saved_exchange_confirmations`,
+      `alter table public.plaid_exchange_requests alter column membership_token set default gen_random_uuid()`,
+      `alter table public.plaid_exchange_requests alter column staged_at set default now()`,
+      `alter table public.plaid_exchange_requests drop constraint plaid_exchange_receipt_origin`,
+      `grant update (closed_at) on public.plaid_exchange_requests to service_role`,
+      `alter table public.plaid_exchange_requests drop constraint plaid_exchange_cleanup_reservation`,
+      `alter table public.plaid_exchange_requests alter column review_id drop not null`,
+      `alter table public.plaid_items disable trigger plaid_item_wait_for_escrow_cleanup`,
+      `alter table public.plaid_items disable trigger plaid_item_keep_retirement_fence`,
+      `alter table public.account_deletion_requests disable trigger account_deletion_wait_for_plaid_exchange`,
+      `alter table auth.users disable trigger auth_user_wait_for_plaid_exchange`,
+      `alter table public.households disable trigger household_wait_for_plaid_exchange`,
+      `alter table public.plaid_exchange_requests disable trigger plaid_exchange_review_changed`,
+      `drop index public.plaid_exchange_staged_item`,
+      `drop index public.plaid_exchange_staged_item; create unique index plaid_exchange_staged_item on public.plaid_exchange_requests (environment, provider_item_id) where provider_access_token is null`,
+      `create function public.close_plaid_exchange(uuid,text,uuid,boolean) returns boolean language sql as $$ select true $$`,
+      `create function public.attach_plaid_exchange(uuid) returns boolean language sql as $$ select true $$`,
+      `alter function public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text) security invoker`,
+      `alter function public.record_plaid_disconnect_provider(uuid,uuid,uuid,uuid) strict`,
+      `alter function public.record_account_deletion_disconnect(uuid,uuid) reset search_path`,
+      `revoke execute on function public.preview_family_exit(uuid) from authenticated`,
+      `grant execute on function public.preview_account_deletion(uuid) to authenticated`,
+      `create or replace function mintea_plaid_escrow.has_open_exchange(p_owner_id uuid, p_household_id uuid, p_whole_household boolean) returns boolean language sql set search_path = '' as $$ select false $$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, plaid_exchange_guard: false }], drift);
       } finally {
         await db.exec('rollback');
       }
