@@ -2522,7 +2522,7 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
   }
 });
 
-function renderBalanceChart(platform, options = {}) {
+function renderBalanceChart(platform, options = {}, fontScale = 1) {
   const states = [];
   const refs = [];
   const frames = [];
@@ -2540,7 +2540,7 @@ function renderBalanceChart(platform, options = {}) {
       return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
     }, useRef(initial) { return refs[refSlot++] ??= { current: initial }; } },
     'react-native': {
-      Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale: 1 }),
+      Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }),
       Animated: { View: pass, Value: class {} },
       AccessibilityInfo: { sendAccessibilityEvent: focus },
       View: (props) => { views.push(props); return props.children; },
@@ -2570,7 +2570,8 @@ function renderBalanceChart(platform, options = {}) {
       chartType: 'line', granularity: 'daily', featured: true, ...options,
     }));
     frames.splice(0).forEach((callback) => callback());
-    return { html, buttons, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown) };
+    return { html, buttons, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
+      title: views[0].children[0].props.children[0] };
   };
 }
 
@@ -2617,15 +2618,33 @@ test('tapping the compact plot opens it while dragging, cancelling, and multitou
   }
 });
 
+test('partial balance coverage reserves the title height before a point is inspected', () => {
+  for (const [platform, fontScale] of [['web', 1], ['android', 1], ['ios', 2]]) {
+    const render = renderBalanceChart(platform, {}, fontScale);
+    render().layout({ nativeEvent: { layout: { width: 320 } } });
+    const closing = render().title.props;
+    if (platform === 'web') assert.match(closing.className, /web:min-h-10/);
+    else assert.ok(closing.style.minHeight >= 40 * fontScale);
+    for (const [key, actionName] of [['Home', 'decrement'], ['ArrowRight', 'decrement'], ['End', 'increment']]) {
+      if (platform === 'web') render().chart.onKeyDown({ key, preventDefault() {} });
+      else render().chart.onAccessibilityAction({ nativeEvent: { actionName } });
+      const point = render().title.props;
+      assert.equal(point.className, closing.className);
+      assert.deepEqual(point.style, closing.style);
+      assert.doesNotMatch(point.children, /balances updated|Recorded|Carried/);
+    }
+  }
+});
+
 test('selected balance dates show their provenance and evidence keeps row focus on selection', () => {
   const render = renderBalanceChart('web');
   render().layout({ nativeEvent: { layout: { width: 320 } } });
   const key = (key) => render().chart.onKeyDown({ key, preventDefault() {} });
   key('Home');
-  assert.match(render().html, /December 1, 2026 · Recorded\$100\.10/);
+  assert.match(render().html, /December 1, 2026\$100\.10Recorded/);
   key('ArrowRight');
   const carried = render();
-  assert.match(carried.html, /December 2, 2026 · Carried forward\$100\.10Last recorded December 1, 2026/);
+  assert.match(carried.html, /December 2, 2026\$100\.10Carried forward.*Last recorded December 1, 2026/);
   assert.match(carried.chart.accessibilityValue.text, /December 2, 2026 · Carried from December 1, 2026, \$100\.10/);
   carried.buttons.get('View values').onPress();
   const evidence = render();
@@ -2636,7 +2655,7 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   const inspected = render();
   assert.equal(inspected.focusMoves, 1);
   assert.equal(inspected.buttons.get(mixed).accessibilityState.selected, true);
-  assert.match(inspected.html, /December 3, 2026 · 2 of 3 accounts · 1 of 2 balances updated\$150\.10/);
+  assert.match(inspected.html, /December 3, 2026 · 2 of 3 accounts\$150\.10Partly updated.*1 of 2 balances updated/);
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {
