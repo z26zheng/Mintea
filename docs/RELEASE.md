@@ -319,7 +319,7 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
-The populated PostgreSQL 17 rehearsal for `6e26c457` reached 234 migrations
+The populated PostgreSQL 17 rehearsal for `76e12f62` reached 234 migrations
 through `20261225080000`. It retained seven accounts, 303 transactions,
 2,708 balance observations and the sum of balances. All 61 local API
 scenarios passed, along with simulated credit, bills, savings, SimpleFIN
@@ -570,16 +570,9 @@ scheduled operations and enabled services separately.
    together for the company section. [Web settings](../apps/mintea/.env.example) · [Prebuilt deploy](../.github/workflows/ci.yml)
 2. In hosted Supabase, open **Authentication → URL Configuration** and set
    **Site URL** to the new origin after confirming the new redirects work.
-   Keep `/` for clients that return directly to Home. Allow `/auth/callback` for signup and
-   Google, `/reset-password` for recovery and `/auth/email-change` when enabling
-   verified email changes. Verify callbacks with `flow` and `attempt` query
-   parameters. A rule such as `https://<approved-host>/**` covers these routes
-   and query parameters on that host. Keep the existing
-   `https://mintea-seven.vercel.app` callbacks and supported `mintea://` returns
-   available. Google continues to authorize the Supabase HTTPS
-   `/auth/v1/callback`. For a separate authorized deployment, set
-   `EXPO_PUBLIC_MINTEA_WEB_ORIGIN` to its exact origin and allow its required
-   redirects. [Web auth returns](../apps/mintea/lib/authFlow.ts) · [Native sign-in](STORE_BUILDS.md#native-provider-sign-in)
+   Use the [Auth return allowlist](#auth-return-allowlist) for the current
+   builds. Keep the required callbacks on the previous approved origin
+   while its sign-in and recovery links are still in use.
 3. Set the Edge `MINTEA_APP_URL` to the same approved origin for welcome,
    alerts and weekly review email links. Supabase Auth links use its own URL
    configuration. Keep the original Vercel host serving the app during the
@@ -600,6 +593,79 @@ scheduled operations and enabled services separately.
    email changes and earlier and newly issued Family invitations. Confirm
    welcome and alert link destinations with controlled messages before
    enabling delivery. [Vercel routes](../vercel.json) · [Public URLs](STORE_SUBMISSION.md#public-urls)
+
+### Auth return allowlist
+
+In Supabase **Authentication → URL Configuration**, allow the exact approved
+return URLs the client submits. Supabase Auth matches additional redirect
+globs against the submitted URL including its query and omitting its fragment.
+Its matcher treats `.` and `/` as separators. Enter `\?` as written to match
+the literal query delimiter. The unescaped `?` characters match one character
+each in the generated UUID. Supabase Auth accepts the primary **Site URL**
+by scheme, host and port before it checks additional rules. Its public
+implementation also accepts loopback IPs and relaxes the port check for a
+loopback Site URL. Use the app's exact loopback origin even there.
+[Supabase redirect documentation](https://supabase.com/docs/guides/auth/redirect-urls) · [Auth URL matching](https://github.com/supabase/auth/blob/513f51435e080d9c41b2844ff1ed007a2b198192/internal/utilities/request.go#L94-L138) · [Auth glob compilation](https://github.com/supabase/auth/blob/513f51435e080d9c41b2844ff1ed007a2b198192/internal/conf/configuration.go#L1285-L1294)
+
+For each approved web origin, replace `https://mintea.example.com` with the exact
+origin. The first three lines cover signup, confirmation resend and both
+password reset flows. Use the last two lines only for enabled features.
+For an authorized preview or loopback build, set `EXPO_PUBLIC_MINTEA_WEB_ORIGIN`
+to that exact origin and use it in the same rules.
+
+```text
+https://mintea.example.com/auth/callback\?flow=signup&attempt=mail.????????-????-4???-[89ab]???-????????????
+https://mintea.example.com/reset-password\?flow=recovery&attempt=mail.????????-????-4???-[89ab]???-????????????
+https://mintea.example.com/reset-password\?flow=recovery&attempt=signed-in.????????-????-4???-[89ab]???-????????????
+https://mintea.example.com/auth/callback\?flow=oauth&attempt=????????-????-4???-[89ab]???-????????????
+https://mintea.example.com/auth/email-change
+```
+
+For signed Android and iOS builds, Expo Linking generates three slashes for
+signup and recovery. The native provider callback and verified email change
+use two slashes. Use the last two lines only for enabled features.
+
+```text
+mintea:///auth/callback\?flow=signup&attempt=mail.????????-????-4???-[89ab]???-????????????
+mintea:///reset-password\?flow=recovery&attempt=mail.????????-????-4???-[89ab]???-????????????
+mintea:///reset-password\?flow=recovery&attempt=signed-in.????????-????-4???-[89ab]???-????????????
+mintea://auth/native-callback\?flow=oauth&attempt=????????-????-4???-[89ab]???-????????????
+mintea://auth/email-change
+```
+
+Keep the applicable web rules on the former published origin while it serves
+supported clients or unexpired links. Earlier clients also used these forms.
+Add an entry only if the installed build or an unexpired link needs it.
+
+| Earlier flow | Rule relative to the exact web origin | Signed native rule |
+|---|---|---|
+| Signup or provider sign-in through Home | `/` | `mintea:///` |
+| Signup with a flow and no attempt | `/auth/callback\?flow=signup` | `mintea:///auth/callback\?flow=signup` |
+| Recovery with no query | `/reset-password` | `mintea:///reset-password` |
+
+Some clients from before the `mail.` prefix used an unprefixed attempt for
+signup or recovery with a continuation. For a build observed sending an
+unprefixed UUID, copy the corresponding `mail.` rule and remove that prefix.
+If the installed build sends a different attempt shape, retain its scoped
+compatibility rule until that build and its issued links retire.
+
+Use a disposable account to check both the existing installed build and the
+candidate before changing the hosted **Site URL** or removing a compatibility
+rule. Verify the submitted URL first, then the return with Supabase’s code or
+error attached. Keep host-wide globs, wildcard hosts and Expo Go redirects
+out of production.
+
+At Google or Apple, use the Supabase project's exact HTTPS
+`/auth/v1/callback` as the provider return. Mintea app returns belong in the
+Supabase allowlist. Family invitations and Plaid use their own routes. For an
+email-only web deployment, set `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false`
+and rebuild. Google remains available on web when the setting is unset.
+Android and iOS use their independent provider switches.
+
+Check that the deployed sign-in and email return pages serve
+`Cache-Control: no-store` and `Referrer-Policy: no-referrer`, including a
+legacy Home return with a code or error description when supported.
+[Web auth returns](../apps/mintea/lib/authFlow.ts) · [Native sign-in](STORE_BUILDS.md#native-provider-sign-in) · [Vercel headers](../vercel.json)
 
 ## Bank connection returns
 

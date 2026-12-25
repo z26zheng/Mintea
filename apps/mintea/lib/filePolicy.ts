@@ -104,6 +104,7 @@ export function readCamtText(bytes: Uint8Array) {
 const formats = {
   'text/csv': { extension: 'csv', UTI: 'public.comma-separated-values-text' },
   'text/calendar': { extension: 'ics', UTI: 'com.apple.ical.ics' },
+  'text/plain': { extension: 'txt', UTI: 'public.plain-text' },
   'application/json': { extension: 'json', UTI: 'public.json' },
   'application/pdf': { extension: 'pdf', UTI: 'com.adobe.pdf' },
   'image/jpeg': { extension: 'jpg', UTI: 'public.jpeg' },

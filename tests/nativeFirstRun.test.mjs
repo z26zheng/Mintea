@@ -2418,10 +2418,46 @@ test('Google-enabled builds retain direct provider sign-in and web setup does no
     const form = view('app/(auth)/sign-in.tsx', options);
     form.render();
     assert.equal(form.actions.has('Used Google on the web?'), false);
+    assert.equal(form.actions.has('Previously used Google?'), false);
     assert.ok(form.actions.has('Continue with Google'));
     if (platform === 'web') {
       const signup = view('app/(auth)/sign-in.tsx', { ...options, params: { mode: 'sign-up' } });
       assert.match(signup.render(), /set a Mintea password for the same account/);
     }
   }
+});
+
+test('email-only Web sign-in offers password setup for existing Google users', async () => {
+  const addresses = [];
+  const previousAttempts = [];
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', auth: {
+    providers: [], setPasswordResetDraft: (address) => addresses.push(address),
+    cancelWebSignIn: () => previousAttempts.push('cancel'), resumeInvite() {},
+  } });
+  screen.render();
+  assert.equal(screen.actions.has('Continue with Google'), false);
+  assert.ok(screen.actions.has('Sign in'));
+  screen.fields.get('Email address').onChangeText('existing@example.test');
+  screen.render();
+  screen.actions.get('Previously used Google?').onPress();
+  assert.deepEqual(previousAttempts, ['cancel']);
+  assert.deepEqual(addresses, ['existing@example.test']);
+  assert.deepEqual(screen.calls, [['push', { pathname: '/(auth)/forgot-password', params: { setup: 'google' } }]]);
+  const resets = [];
+  const help = view('app/(auth)/forgot-password.tsx', {
+    platform: 'web', params: screen.calls[0][1].params, auth: {
+      providers: [], passwordResetDraft: addresses[0], setPasswordResetDraft() {},
+      requestPasswordReset: async address => resets.push(address),
+      signUp: () => assert.fail('Password setup cannot create a new account'),
+    },
+  });
+  assert.match(help.render(), /Set a Mintea password.*in this browser.*existing Mintea account.*Google password stays the same/);
+  assert.deepEqual([...help.fields.keys()], ['Email address']);
+  assert.deepEqual(resets, []);
+  await help.actions.get('Send reset link').onPress();
+  assert.deepEqual(resets, ['existing@example.test']);
+  assert.match(help.render(), /Check your inbox.*in this browser/);
+  const ordinary = view('app/(auth)/forgot-password.tsx', { platform: 'web', params: { setup: 'google' } });
+  assert.match(ordinary.render(), /Reset your password/);
+  assert.doesNotMatch(ordinary.render(), /Google password/);
 });

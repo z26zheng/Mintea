@@ -51,8 +51,9 @@ export type SocialProvider = 'google' | 'apple';
 export function socialProviders(platform: string, flags?: {
   androidGoogle?: unknown;
   iosGoogleAndApple?: unknown;
+  webGoogle?: boolean;
 }): readonly SocialProvider[] {
-  if (platform === 'web') return ['google'];
+  if (platform === 'web') return flags?.webGoogle === false ? [] : ['google'];
   if (platform === 'android' && flags?.androidGoogle === true) return ['google'];
   if (platform === 'ios' && flags?.iosGoogleAndApple === true) return ['google', 'apple'];
   return [];

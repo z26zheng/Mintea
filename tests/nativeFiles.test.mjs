@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { checkFileSize, checkedCsv, ownsPickerCopy, receiptFormat, shareOptions } from '../apps/mintea/lib/filePolicy.ts';
+import { assistedBillRequestFile } from '../packages/core/src/domain/assistedBills.ts';
 import { MAX_RECEIPT_PASTE_CHARS, MAX_RECEIPT_PASTE_LINES, readReceiptPaste } from '../packages/core/src/domain/splits.ts';
 
 // Keep the real adapters under test. Fake the OS picker, disk and share
@@ -589,6 +590,34 @@ test('native handoff validates names, limits exposure to a single file, and clea
   await assert.rejects(saveTextFile('mintea-accounts.csv', 'private'), /sharing availability/);
   assert.equal(device.storage.size, 0);
   device.available = true;
+});
+
+test('native bill request templates reach the share sheet as plain text and remove their temporary copies', async (t) => {
+  assert.throws(() => shareOptions('cancellation-request.txt', 'text/plain'), /Invalid export filename/);
+  assert.throws(() => shareOptions('mintea-../lower-price-request.txt', 'text/plain'), /Invalid export filename/);
+  assert.throws(() => shareOptions('mintea-cancellation-request.csv', 'text/plain'), /Invalid export filename/);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    for (const platform of ['ios', 'android']) {
+      device.platform.OS = platform;
+      for (const [kind, filename] of [['cancel', 'mintea-cancellation-request.txt'], ['negotiate', 'mintea-lower-price-request.txt']]) {
+        const content = assistedBillRequestFile(kind);
+        assert.equal(await saveTextFile(filename, content, 'text/plain'), true);
+        const shared = device.shared.at(-1);
+        assert.ok(shared.uri.endsWith(`/${filename}`));
+        assert.equal(shared.content, content);
+        assert.equal(shared.options.mimeType, 'text/plain');
+        assert.equal(shared.options.UTI, 'public.plain-text');
+        if (platform === 'android') {
+          assert.equal(device.storage.get(shared.uri), content);
+          t.mock.timers.tick(60_001);
+        }
+        assert.equal(device.storage.size, 0);
+      }
+    }
+  } finally {
+    device.platform.OS = 'ios';
+  }
 });
 
 test('native export validation runs after availability and before any private file is staged', async () => {

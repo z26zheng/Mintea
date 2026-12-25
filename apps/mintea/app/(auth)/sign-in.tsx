@@ -465,7 +465,9 @@ export default function SignIn() {
       {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
       {notice ? <AuthNotice readWithHeading={Boolean(headingNotice)}>{notice}</AuthNotice> : null}
       {pastedWebInvite ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-        If you use Google or follow an email link, paste the invitation again after signing in.
+        {providers.includes('google')
+          ? 'If you use Google or follow an email link, paste the invitation again after signing in.'
+          : 'If you follow an email link, paste the invitation again after signing in.'}
       </Text> : null}
       {providersFirst && providerButtons ? <>{providerButtons}<AuthDivider label={compactSwitch ? 'or use email' : 'or'} /></> : null}
       <Field
@@ -533,9 +535,10 @@ export default function SignIn() {
           disabled={Boolean(busy)}
         />
       </View>
-      {Platform.OS !== 'web' && !providers.includes('google') ? (
+      {!providers.includes('google') ? (
         <View className="items-center">
-          <AuthTextButton label="Used Google on the web?" onPress={() => openPasswordHelp(true)} disabled={Boolean(busy)} />
+          <AuthTextButton label={Platform.OS === 'web' ? 'Previously used Google?' : 'Used Google on the web?'}
+            onPress={() => openPasswordHelp(true)} disabled={Boolean(busy)} />
         </View>
       ) : null}
       {!providersFirst && providerButtons ? <><AuthDivider />{providerButtons}</> : null}

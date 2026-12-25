@@ -9,7 +9,7 @@ import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Button, Card, DecorativeIcon, Field } from '../ui';
-import { CreditOptions, detail, emphasis, ReportIllustration, ring, ScoreLine, Section } from './CreditParts';
+import { CreditOptions, CreditRefreshNotice, detail, emphasis, ReportIllustration, ring, ScoreLine, Section, type CreditRefresh } from './CreditParts';
 
 type Dialog = { action: 'edit'; original: ScoreEntry | null } | { action: 'remove'; original: ScoreEntry } | { action: 'export' };
 type ScoreRecovery = ScoreRecheck | { kind: 'check'; change: ScoreChange; error: string };
@@ -100,7 +100,7 @@ function scoreDateLabel(asOf: string, today: string) {
   return `${date} · ${age} ${age === 1 ? 'day' : 'days'} old`;
 }
 
-function ScoreHero({ history, today, open }: { history: History | undefined; today: string; open: () => void }) {
+function ScoreHero({ history, today, open, disabled }: { history: History | undefined; today: string; open: () => void; disabled: boolean }) {
   const { width, fontScale } = useWindowDimensions();
   const latest = history?.latest;
   const delta = history?.delta;
@@ -147,8 +147,8 @@ function ScoreHero({ history, today, open }: { history: History | undefined; tod
           {width / Math.max(1, fontScale) >= 550 ? <ReportIllustration /> : null}
         </View>
       )}
-      <Pressable accessibilityRole="button" onPress={open}
-        className="mt-5 min-h-12 max-w-full flex-row items-center justify-center gap-2 self-start rounded-full bg-mint-200 px-5 py-2.5 hover:bg-mint-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled }} onPress={open} disabled={disabled}
+        className="mt-5 min-h-12 max-w-full flex-row items-center justify-center gap-2 self-start rounded-full bg-mint-200 px-5 py-2.5 hover:bg-mint-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60">
         <DecorativeIcon name="add" color="#0C2E24" size={19} />
         <Text className="min-w-0 shrink text-sm font-semibold text-mint-950">Add a score</Text>
       </Pressable>
@@ -156,8 +156,8 @@ function ScoreHero({ history, today, open }: { history: History | undefined; tod
   );
 }
 
-export function CreditScores({ journal, busy, commit, download, checkLatest, navigation, children }: {
-  navigation: { choice: string; limit: number }; children?: ReactNode;
+export function CreditScores({ journal, busy, commit, download, checkLatest, navigation, refreshNeeded }: {
+  navigation: { choice: string; limit: number }; refreshNeeded: CreditRefresh | null;
   journal: CreditJournal; busy: boolean; commit: (change: ScoreChange) => Promise<void>; download: () => Promise<void>;
   checkLatest: () => Promise<CreditJournal | null>;
 }) {
@@ -175,10 +175,11 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   const working = useRef(false);
   const finished = recovery?.kind === 'matches' || recovery?.kind === 'missing';
   const blocked = finished || recovery?.kind === 'check' || recovery?.kind === 'changed';
+  const actionsPaused = busy || !!refreshNeeded;
   const open = (value: Dialog | null) => { setDialog(value); setError(''); setRecovery(null); };
   const close = () => { if (!busy) open(null); };
   const apply = async (change: ScoreChange | null) => {
-    if (blocked || busy || working.current) return;
+    if (blocked || actionsPaused || working.current) return;
     working.current = true;
     setError('');
     try {
@@ -218,11 +219,14 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
     setRecovery({ kind: 'ready' });
   }
 
-  const recoveryNotice = recovery ? <ScoreRecoveryNotice recovery={recovery} removing={dialog?.action === 'remove'}
-    textRef={recoveryText} busy={busy} check={() => void check()} review={review} /> : null;
+  const recoveryNotice = <>
+    {recovery ? <ScoreRecoveryNotice recovery={recovery} removing={dialog?.action === 'remove'}
+      textRef={recoveryText} busy={busy} check={() => void check()} review={review} /> : null}
+    {refreshNeeded && recovery?.kind !== 'check' && !finished ? <CreditRefreshNotice {...refreshNeeded} /> : null}
+  </>;
   return (
     <View className="gap-4">
-      <ScoreHero history={history} today={journal.today} open={() => open({ action: 'edit', original: null })} />
+      <ScoreHero history={history} today={journal.today} disabled={actionsPaused} open={() => open({ action: 'edit', original: null })} />
       {histories.length > 1 && history ? (
         <Card className="gap-3 p-4 sm:p-5">
           <Text className={detail}>Each bureau and model has its own history.</Text>
@@ -234,12 +238,11 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
             change={id => { setChoice(id); setLimit(8); }} />
         </Card>
       ) : null}
-      {children}
       {history ? (
         <Card className="gap-3 p-4 sm:p-5">
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <Text accessibilityRole="header" aria-level={2} ref={heading} tabIndex={-1} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Your scores</Text>
-            <Button label="Export" variant="ghost" accessibilityLabel="Export private credit history" onPress={() => open({ action: 'export' })} />
+            <Button label="Export" variant="ghost" accessibilityLabel="Export private credit history" disabled={actionsPaused} onPress={() => open({ action: 'export' })} />
           </View>
           {history.rows.slice(0, limit).map(row => {
             const label = row.score + ' on ' + formatFullDate(row.asOf);
@@ -253,7 +256,8 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
                   {(['edit','remove'] as const).map(action => {
                     const title = action === 'edit' ? 'Edit' : 'Remove';
                     return <Pressable key={action} accessibilityRole="button" accessibilityLabel={title + ' score ' + label}
-                      onPress={() => open({ action, original: row })} className={`min-h-11 justify-center rounded-xl px-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${ring}`}>
+                      accessibilityState={{ disabled: actionsPaused }} disabled={actionsPaused} onPress={() => open({ action, original: row })}
+                      className={`min-h-11 justify-center rounded-xl px-2 hover:bg-ink-50 dark:hover:bg-ink-800 disabled:opacity-60 ${ring}`}>
                       <Text className={emphasis}>{title}</Text>
                     </Pressable>;
                   })}
@@ -268,13 +272,13 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
           <Section>Where to find a score</Section>
           <Text className={detail}>Check your bank or credit card statement. Look for the score, date, bureau and model together. Lenders may use a different score.</Text>
           <Text className={detail}>Logging a score here never requests your credit file. Your history stays private even in a shared household.</Text>
-          {Object.keys(journal.reviewed).length ? <Button label="Export review dates" variant="secondary" onPress={() => open({ action: 'export' })} /> : null}
+          {Object.keys(journal.reviewed).length ? <Button label="Export review dates" variant="secondary" disabled={actionsPaused} onPress={() => open({ action: 'export' })} /> : null}
         </Card>
       )}
       {dialog ? <DialogFocusReturn fallback={heading} /> : null}
       {dialog?.action === 'edit' ? (
         <ScoreForm journal={journal} original={dialog.original} history={history} busy={busy} close={close}
-          recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind} blocked={blocked} finished={finished}
+          recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind} blocked={blocked || !!refreshNeeded} finished={finished}
           save={input => void apply({ action: 'save', input, original: dialog.original })} />
       ) : dialog ? (
         <BudgetDialog title={dialog.action === 'remove' ? finished ? 'Score removal status' : 'Remove this score?' : 'Export a private copy?'} close={close} busy={busy}
@@ -285,7 +289,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
           {error ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{error}</Text> : null}
           {recoveryNotice}
           {!finished ? <Button label={dialog.action === 'remove' ? 'Remove score' : 'Prepare private copy'}
-            variant={dialog.action === 'remove' ? 'danger' : 'primary'} loading={busy && recovery?.kind !== 'check'} disabled={blocked || busy}
+            variant={dialog.action === 'remove' ? 'danger' : 'primary'} loading={busy && recovery?.kind !== 'check'} disabled={blocked || actionsPaused}
             onPress={() => void apply(dialog.action === 'remove' ? dialog : null)} /> : null}
           <Button variant="ghost" label={finished ? 'Done' : 'Cancel'} disabled={busy} onPress={close} />
         </BudgetDialog>
