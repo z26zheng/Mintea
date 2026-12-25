@@ -21,7 +21,7 @@ Track spending, budget for bills, and follow your savings goals.
 ```text
 Mintea helps you track spending, keep up with bills, and plan for savings.
 
-See balances and net worth in one place. Add accounts manually, import supported CSV, OFX, QFX or CAMT.053 statement files for free, or connect a supported U.S. bank to sync account activity.
+See balances and net worth in one place. Add accounts manually or connect a supported U.S. bank to sync account activity. Free imports accept supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements.
 
 Create a monthly budget, categorize transactions, and see how much you have left to spend. Review recurring payments and upcoming bills. Set savings goals and compare cash-flow scenarios before changing your plan.
 

@@ -230,10 +230,11 @@ review, `MINTEA_NATIVE_SIMPLEFIN=true` in that build, and server approval.
 Web setup follows the server policy. Free statement imports remain available
 on all three platforms.
 
-With approved test access, open **Import → Open SimpleFIN**. Mintea first checks
-the signed-in reader and verifies destination accounts. You need an eligible
-manual bank or credit card account you own in the current household before
-setting up or requesting a preview. The account must be active and visible.
+With approved test access, open **Import → Open SimpleFIN**. Import enables
+setup and previews once it verifies that you own an active, visible manual
+bank or credit card account in the current household. The SimpleFIN API
+checks the current session, household membership and rollout before setup
+or previews. Import checks the destination before you review and save rows.
 Check the listed destination currencies before using the hourly preview.
 If a currency is missing, choose **Add manual destination account**, then
 return to Import and open SimpleFIN again. This step uses the accounts in
@@ -605,9 +606,11 @@ and notifications all read.
   provider per institution, changeable without a deploy as coverage and
   reliability move
 
-Both providers can be enumerated on their free tiers — Plaid through
-`/institutions/get`, MX through its Platform API institutions endpoints — so the
-registry can be seeded from a real diff rather than from vendor coverage claims.
+Use fictional institution lists to design and test the registry. Plaid’s
+`/institutions/get` requires provider credentials. Before seeding the registry
+from Plaid or the MX Platform API, confirm current API access, pricing and
+terms for using each provider’s institution list. Check coverage for the
+markets and account types readers need.
 
 ### Cross-provider duplicate detection, before MX goes live
 

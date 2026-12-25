@@ -34,7 +34,7 @@ net worth,expenses,bills,subscriptions,savings,goals,cash flow,finance,ledger
 ```text
 See where your money went and plan for what comes next. Mintea brings your accounts, spending, bills, and savings goals into one place.
 
-• See balances and net worth across your accounts. Add records manually, import supported CSV, OFX, QFX or CAMT.053 statement files for free, or connect a supported U.S. bank to sync account activity.
+• See balances and net worth across your accounts. Add records manually or connect a supported U.S. bank to sync account activity. Free imports accept supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements.
 • Organize transactions, review spending by category, and set monthly budget limits.
 • See upcoming bills and recurring payments, and mark bills paid as you go.
 • Find a provider’s subscription cancellation guide and compare the first-year cost of a quote before switching plans.
@@ -54,7 +54,7 @@ For the signed-in experience, choose Sign in and use the dedicated review access
 
 Open Credit center from More on a phone or the sidebar on a tablet. Add fictional scores from two sources, switch histories by bureau and model beside the chart, then edit an entry. Under Free U.S. reports, open a bureau and confirm a historical review date. Edit it and confirm a clear. Signed-out Help also links to AnnualCreditReport.com, where consumers request and receive their reports directly.
 
-Bank linking uses Plaid for read-only account and activity sync. Import accepts supported CSV, OFX, QFX and CAMT.053 files. Production savings goals track progress, and Credit center records scores supplied by the user. Restricted test configurations for fictional report pulls and transfers are outside the ordinary production experience.
+Bank linking uses Plaid for read-only account and activity sync. Import accepts supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements. Production savings goals track progress, and Credit center records scores supplied by the user. Restricted test configurations for fictional report pulls and transfers are outside the ordinary production experience.
 ```
 
 The sample covers a representative walkthrough. Sign-in is required for saving

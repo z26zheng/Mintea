@@ -119,10 +119,10 @@ Google and Apple switch is for builds outside the store profile.
 [Store sign-in configuration](STORE_BUILDS.md#native-provider-sign-in)
 
 The candidate uses read-only Plaid account sync, manual credit records and
-savings goal tracking. An eligible bank or card statement can be imported
-free with a supported CSV, OFX, QFX or CAMT.053 file. Spinwheel and Dwolla run in
-restricted test configurations. Verify they remain unavailable to ordinary
-production accounts.
+savings goal tracking. Free imports accept supported CSV, OFX, QFX and
+CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card
+statements. Spinwheel and Dwolla run in restricted test configurations.
+Verify they remain unavailable to ordinary production accounts.
 [Native sign-in guard](../apps/mintea/app/(auth)/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts) · [Statement import](../apps/mintea/app/import/index.tsx)
 
 In the dedicated review account, open **More → Credit center** on a phone or
