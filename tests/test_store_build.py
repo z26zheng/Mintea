@@ -67,6 +67,7 @@ def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE,
 def ios_info(identifier=IPHONE, *, widget=False):
     info = {
         "CFBundleIdentifier": identifier, "CFBundleShortVersionString": APP["version"], "CFBundleVersion": BUILD,
+        "CFBundleDisplayName": APP["name"], "CFBundleName": APP["name"],
         "DTPlatformName": "iphoneos", "CFBundleSupportedPlatforms": ["iPhoneOS"],
         "DTXcode": "2600", "DTSDKName": "iphoneos26.0",
         "MinimumOSVersion": SDK["ios"]["deploymentTarget"], "UIDeviceFamily": [1, 2],
@@ -82,6 +83,8 @@ def ios_info(identifier=IPHONE, *, widget=False):
             if key.endswith("UsageDescription") or key == "UIApplicationSceneManifest":
                 del info[key]
         info["NSExtension"] = {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}
+        info["CFBundleDisplayName"] = "Mintea Widgets"
+        info["CFBundleName"] = "MinteaWidgets"
     return info
 
 
@@ -261,6 +264,9 @@ class TestStoreBuild(unittest.TestCase):
         for changes, message in (
             ({"DTPlatformName": "iphonesimulator"}, "device iOS"),
             ({"CFBundleVersion": "7"}, "iOS build number"),
+            ({"CFBundleDisplayName": "mintea"}, "app display name"),
+            ({"CFBundleName": "Internal Name"}, "app display name"),
+            ({"CFBundleName": "$(PRODUCT_NAME)"}, "app display name"),
             ({"NSMicrophoneUsageDescription": "Device microphone"}, "Unexpected iOS permission"),
             ({"NSCameraUsageDescription": ""}, "Missing iOS usage"),
             ({"NSAppTransportSecurity": {"NSAllowsLocalNetworking": True}}, "Transport Security"),

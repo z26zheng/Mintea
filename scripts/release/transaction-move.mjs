@@ -1,4 +1,6 @@
 const migration = '20261225143000_bound_manual_transaction_moves.sql';
+const preparation = '20261225143500_guard_manual_move_preparation.sql';
+const preview = 'preview_manual_transaction_move';
 const reviewArgs = [
   ['p_id', 'uuid'], ['p_revision', 'timestamptz'],
   ['p_source_id', 'uuid'], ['p_source_revision', 'timestamptz'],
@@ -9,23 +11,27 @@ const worker = 'process_manual_transaction_move';
 const signatureFor = (name, args) => `public.${name}(${args.map(([, type]) => type).join(',')})`;
 const workerSignature = signatureFor(worker, [...moveArgs, ['p_action', 'text']]);
 const functions = [
-  ['prepare_manual_transaction_move', reviewArgs, 'plpgsql', 'uuid', true],
+  [preview, reviewArgs.slice(0, 2), 'sql', 'record', true, preparation],
+  ['prepare_manual_transaction_move', [...reviewArgs, ['p_review_generation', 'integer']], 'plpgsql', 'uuid', true, preparation],
   ['move_manual_transaction', moveArgs, 'plpgsql', 'uuid', true],
   ['check_manual_transaction_move', moveArgs, 'sql', 'text', true],
   [worker, [...moveArgs, ['p_action', 'text']], 'plpgsql', 'text', false],
 ];
 
 export function transactionMoveGuard(migrationDigest) {
-  const rpcRows = functions.map(([name, args, language, result, callable]) => {
-    const names = args.map(([param]) => `'${param}'`).join(', ');
+  const rpcRows = functions.map(([name, args, language, result, callable, source = migration]) => {
+    const outputs = name === preview
+      ? ['source_id', 'source_revision', 'destination_id', 'destination_revision', 'review_generation'] : [];
+    const names = [...args.map(([param]) => param), ...outputs].map((param) => `'${param}'`).join(', ');
     const settings = callable ? `array['search_path=""']` : `array['search_path=""', 'TimeZone=UTC']`;
     return `('${signatureFor(name, args)}', array[${names}], '${language}', '${result}'::regtype, ${settings},
-        '${migrationDigest(migration, name)}', ${callable})`;
+        '${migrationDigest(source, name)}', ${callable}, ${name === preview})`;
   }).join(',\n      ');
 
   return `
   exists (select 1 from supabase_migrations.schema_migrations where version = '20261225141500')
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225143000')
+  and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225143500')
   and to_regclass('public.retired_manual_transaction_moves') is null
   and not exists (
     select 1 from pg_catalog.pg_proc obsolete
@@ -34,15 +40,21 @@ export function transactionMoveGuard(migrationDigest) {
   and not exists (
     select 1 from (values
       ${rpcRows}
-    ) as expected(signature, arg_names, language, return_type, settings, digest, callable)
+    ) as expected(signature, arg_names, language, return_type, settings, digest, callable, is_preview)
     where not exists (
       select 1 from pg_catalog.pg_proc rpc
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
       where rpc.oid = to_regprocedure(expected.signature)
-        and lang.lanname = expected.language and rpc.prokind = 'f' and rpc.provolatile = 'v'
-        and rpc.prosecdef and not rpc.proisstrict and not rpc.proretset and not rpc.proleakproof
+        and lang.lanname = expected.language and rpc.prokind = 'f'
+        and rpc.provolatile::text = case when expected.is_preview then 's' else 'v' end
+        and rpc.prosecdef and not rpc.proisstrict and rpc.proretset = expected.is_preview and not rpc.proleakproof
         and rpc.proparallel = 'u' and rpc.prorettype = expected.return_type
-        and rpc.proargnames = expected.arg_names and rpc.proargmodes is null
+        and rpc.proargnames = expected.arg_names
+        and case when expected.is_preview then
+          rpc.proargmodes = array['i','i','t','t','t','t','t']::"char"[]
+          and rpc.proallargtypes = array['uuid'::regtype, 'timestamptz'::regtype, 'uuid'::regtype,
+            'timestamptz'::regtype, 'uuid'::regtype, 'timestamptz'::regtype, 'integer'::regtype]::oid[]
+          else rpc.proargmodes is null and rpc.proallargtypes is null end
         and rpc.pronargdefaults = 0 and rpc.provariadic = 0 and rpc.proconfig = expected.settings
         and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
         and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.callable
@@ -65,6 +77,14 @@ export function transactionMoveGuard(migrationDigest) {
       and worker.proowner = receipt.relowner
     where receipt.oid = to_regclass('public.manual_transaction_requests')
       and receipt.relkind = 'r' and receipt.relpersistence = 'p' and receipt.relrowsecurity and not receipt.relforcerowsecurity
+      and exists (
+        select 1 from pg_catalog.pg_attribute generation
+        join pg_catalog.pg_attrdef def on def.adrelid = generation.attrelid and def.adnum = generation.attnum
+        where generation.attrelid = receipt.oid and generation.attname = 'move_review_generation'
+          and generation.atttypid = 'integer'::regtype and generation.attnotnull and not generation.attisdropped
+          and generation.attidentity = '' and generation.attgenerated = '' and generation.atthasdef
+          and pg_get_expr(def.adbin, def.adrelid) = '0'
+      )
       and not exists (
         select 1 from (values ('pending_move_review', 'jsonb'::regtype), ('pending_move_expires_at', 'timestamptz'::regtype),
           ('last_move_review', 'jsonb'::regtype), ('last_move_revision', 'timestamptz'::regtype)) expected(column_name, data_type)

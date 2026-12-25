@@ -59,7 +59,7 @@ const removalQueries = loadOverview('../../lib/recentManualAccountRemovals.ts', 
   '@tanstack/react-query': { infiniteQueryOptions: (options) => options }, '@mintea/core': {},
 });
 
-test('balance cards and chart groups keep the same duplicate labels and exact history targets', () => {
+test('balance cards and chart groups disambiguate accounts and keep the exact detail opener and history targets', () => {
   const viewerId = 'owner';
   const householdId = 'house';
   const accounts = ['a', 'b'].map((id) => account(id, { owner_user_id: viewerId, household_id: householdId,
@@ -71,12 +71,18 @@ test('balance cards and chart groups keep the same duplicate labels and exact hi
   const record = (account, changeCents) => ({ id: account.id, name: account.name, asset: true,
     start: changeCents === null ? null : { ...first, cents: 130000 },
     end: { ...last, cents: account.current_balance_cents }, changeCents });
+  const accountRows = [];
+  const balancesHeading = { textContent: 'Account balances' };
   const targets = new Map();
   const opened = [];
   const modules = {
     react: { ...createRequire(import.meta.url)('react'), useState: (initial) => [initial === false ? true : initial, empty] },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass,
-      Pressable: (props) => { targets.set(props.accessibilityLabel, props); return props.children; } },
+      Pressable: (props) => {
+        if (props.accessibilityLabel) targets.set(props.accessibilityLabel, props);
+        else accountRows.push(props);
+        return props.children;
+      } },
     '@tanstack/react-query': { useQuery: () => ({ data: {
       comparable: [record(accounts[0], 22010)], newBalances: [record(accounts[1], null)], missing: [],
       changeCents: 22010, newBalanceCents: 65000,
@@ -87,20 +93,28 @@ test('balance cards and chart groups keep the same duplicate labels and exact hi
     '@expo/vector-icons/Ionicons': { default: empty, __esModule: true },
     '../../lib/auth': { useClient: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../../lib/routeModal': { useRouteModal: () => (href) => opened.push(href) },
-    '../ui': { Card: pass, Money: empty, DecorativeIcon: empty }, '../SpendingTransactions': {}, './Activity': { SectionTop: empty },
+    '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => opened.push({ href, opener, fallback }) },
+    '../ui': { Card: pass, Money: empty, DecorativeIcon: empty }, '../SpendingTransactions': {},
+    './Activity': { SectionTop: ({ heading }) => { heading.current = balancesHeading; return null; } },
   };
   const { BalanceChanges } = loadOverview('BalanceChanges.tsx', modules);
   const { AccountBalances } = loadOverview('OverviewDetails.tsx', modules);
   const card = renderToStaticMarkup(createElement(AccountBalances, { accounts, labels, currency: 'USD' }));
   assert.match(card, /Maple Checking · Account 1.*Maple Checking · Account 2/);
+  const accountOpener = { textContent: 'Maple Checking · Account 2' };
+  assert.match(accountRows[1].className, /focus-visible:ring-2/);
+  accountRows[1].onPress({ currentTarget: accountOpener });
+  const accountDetail = opened.pop();
+  assert.deepEqual(accountDetail.href, { pathname: '/account/[id]', params: { id: accounts[1].id } });
+  assert.equal(accountDetail.opener, accountOpener);
+  assert.equal(accountDetail.fallback(), balancesHeading);
   const evidence = renderToStaticMarkup(createElement(BalanceChanges, { accounts, labels, scope, chartVersion: 1, refresh: empty }));
   assert.match(evidence, /Same accounts.*Maple Checking · Account 1.*New to this chart.*Maple Checking · Account 2/);
   for (const [index, entry] of accounts.entries()) {
     const text = [...targets.keys()].find((key) => key?.startsWith('Maple Checking · Account ' + (index + 1)));
     assert.match(text, index ? /No opening balance/ : /Change \+\$220\.10/);
     targets.get(text).onPress({ currentTarget: {} });
-    assert.deepEqual(opened.pop(), { pathname: '/account/history', params: { id: entry.id, from: first.date, to: last.date } });
+    assert.deepEqual(opened.pop().href, { pathname: '/account/history', params: { id: entry.id, from: first.date, to: last.date } });
   }
   assert.doesNotMatch(renderToStaticMarkup(createElement(AccountBalances, { accounts, labels, stale: true, currency: 'USD' })), /Maple/);
 });
@@ -2585,11 +2599,12 @@ test('recent activity uses measured space for aligned, readable amounts and stac
     measureWidth({ nativeEvent: { layout: { width } } });
     const regular = render();
     assert.match(regular, /Groceries, Food, Willow Checking · Account 2, -\$12\.75 USD/);
-    assert.match(regular, />Groceries<.*>Food<\/span> · Willow Checking · Account 2/);
+    assert.match(regular, />Groceries<.*-\$12\.75.*>Food<\/span> · Willow Checking · Account 2/);
+    assert.equal(regular.match(/justify-between gap-x-2 gap-y-0\.5/g)?.length, rows.length);
     assert.equal(regular.match(/ml-auto items-end/g)?.length, rows.length);
     assert.equal(regular.match(/text-lg font-semibold leading-6 tracking-tight tabular-nums/g)?.length, rows.length);
     assert.match(regular, /Market refund.*\+CA\$1\.32.* CAD.*Pending.*Today/);
-    assert.match(regular, /Transfer out.*90,071,992,547,409\.91/);
+    assert.match(regular, /90,071,992,547,409\.91.*>Transfer out</);
     assert.match(regular, /Amount out of range/);
     assert.match(regular, /rounded-xl px-2 hover:bg-ink-50 active:bg-mint-50 dark:hover:bg-ink-800\/70 dark:active:bg-mint-950/);
     assert.match(regular, /web:motion-safe:transition-colors.*focus-visible:ring-inset/);

@@ -45,6 +45,23 @@ local comparison. The embedded Expo app name remains **Mintea** on both
 platforms. Legal authority and the organization record are verified through
 the store’s enrollment process.
 
+The signed upload check also compares the publisher, approved support
+address and site with the independent checksum in
+[the submission checker](../scripts/check-store-submission.py). A typo
+copied to both publisher settings still blocks the upload check. The
+checksum covers the exact legal name, the public role address and the
+HTTPS origin without a trailing slash, in that order. Join the values
+with one line feed each, leave off the final newline, and calculate the
+SHA-256 of the UTF-8 bytes. Update the checksum in a reviewed change
+only after verifying a change to those details against the organization
+record, support inbox and domain. Never include a street address, phone number,
+registration number or verification document in the checksum inputs.
+
+Verify the iOS and Android Home Screen labels in the release build. On
+Android, check the Play-signed internal test install in both the launcher
+and **Settings → Apps**, including each shipped locale. Both should display
+**Mintea**.
+
 ```sh
 python3 scripts/check-store-submission.py ios "$IOS_IPA" \
   --build-number "$IOS_BUILD_NUMBER" --backend-revision "$APPROVED_BACKEND_REVISION"
@@ -210,8 +227,8 @@ before using it in either console.
 
 | Field | Candidate URL | Acceptance check |
 | --- | --- | --- |
-| Apple Support URL and optional Play website | `https://mintea-ai.app/help` | Public Mintea support page with a working publisher contact method and any legally required postal or phone contact. A search-only help page or link to public issues alone is insufficient for private account support. |
-| Apple marketing URL and optional Play website | `https://mintea-ai.app/` | Functional Mintea home page that accurately describes the release. |
+| Apple Support URL | `https://mintea-ai.app/help` | Public Mintea support page with a working publisher contact method and any legally required postal or phone contact. A search-only help page or link to public issues alone is insufficient for private account support. |
+| Apple marketing URL and Play website | `https://mintea-ai.app/` | Functional Mintea home page that accurately describes the release. |
 | Apple and Play privacy policy | `https://mintea-ai.app/privacy` | Public, accessible Mintea privacy policy with publisher and privacy contact, data flows and provider roles, sharing, security, retention, and deletion. Verify in-app access. Google requires an active public non-PDF URL. |
 | Play account deletion URL | `https://mintea-ai.app/delete-account` | Public Mintea page with a prominent, working web route to request deletion without reinstalling the app. Verify identity as needed. A link back to a download or a help article alone is insufficient. |
 

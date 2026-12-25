@@ -2109,10 +2109,10 @@ export type Database = {
       };
       preview_manual_transaction_move: {
         Args: { p_id: string; p_revision: string };
-        Returns: { source_id: string; source_revision: string; destination_id: string; destination_revision: string }[];
+        Returns: { source_id: string; source_revision: string; destination_id: string; destination_revision: string; review_generation: number }[];
       };
       prepare_manual_transaction_move: {
-        Args: Omit<Database['public']['Functions']['move_manual_transaction']['Args'], 'p_request_id'>;
+        Args: Omit<Database['public']['Functions']['move_manual_transaction']['Args'], 'p_request_id'> & { p_review_generation: number };
         Returns: string | null;
       };
       check_manual_transaction_move: {
