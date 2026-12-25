@@ -156,6 +156,7 @@ class EditUndoError extends Error {
 const MAX_SELECTION = 100;
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 const CONTROL_FEEDBACK = 'web:motion-safe:transition-colors web:motion-safe:duration-150 active:bg-ink-100 dark:active:bg-ink-800';
+const phoneMinimumTarget = 'ios:min-h-[44px] ios:min-w-[44px] android:min-h-[48px] android:min-w-[48px]';
 const SCOPES = [
   { value: 'activity', label: 'Activity' },
   { value: 'review', label: 'Needs review' },
@@ -333,7 +334,6 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const showToolbarLabels = layout.showControlLabels || layout.showCompactControlLabels;
   const showFilterLabel = phoneToolbar ? layout.labelPhoneFilters : showToolbarLabels || !stackSearchControls;
   const toolbarControlWidth = stackSearchControls ? 'flex-1 px-1.5' : phoneToolbar ? 'shrink-0 px-1.5' : 'px-2.5';
-  const phoneMinimumTarget = 'ios:min-h-[44px] ios:min-w-[44px] android:min-h-[48px] android:min-w-[48px]';
   const queryClient = useQueryClient();
   const desktopFilters = Platform.OS === 'web' && isWide;
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
@@ -2126,8 +2126,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
         {/* Keep the ledger scrollable even with a long confirmation or enlarged text. */}
         {header}
         <View testID="transaction-ledger" accessibilityState={{ busy: updatingLedger }} aria-busy={updatingLedger}
-          className={filteredEmpty ? 'min-h-0 flex-1' : `min-h-0 flex-1 overflow-hidden border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${isWide
-            ? 'mx-4 mb-3 rounded-2xl border' : 'border-t'}`}>
+          className={`min-h-0 flex-1 overflow-hidden ${isWide && !filteredEmpty
+            ? 'mx-4 mb-3 rounded-2xl border border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900' : ''}`}>
           {ledgerColumns && (transactions.length > 0 || loadingLedger) ? (
             <View className="flex-row items-center gap-2.5 border-b border-ink-200 bg-white px-4 py-2.5 dark:border-ink-800 dark:bg-ink-900">
               <Text className="min-w-0 flex-1 pl-[46px] text-xs font-semibold text-ink-600 dark:text-ink-300">Transaction</Text>
@@ -2138,7 +2138,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
           ) : null}
 
           {loadingLedger ? (
-            <View accessibilityLabel="Loading transactions" className="gap-4 px-4 py-4">
+            <View accessibilityLabel="Loading transactions" className={`gap-4 px-4 py-4 ${isCompact
+              ? 'mx-4 mt-3 rounded-2xl border border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900' : ''}`}>
               {[0, 1, 2, 3, 4].map((index) => (
                 <View key={index} className="flex-row items-center gap-3 px-2">
                   <Skeleton className="h-9 w-9" rounded="full" />
@@ -2163,33 +2164,37 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
               ) : undefined}
               stickySectionHeadersEnabled
               className="min-h-0 flex-1"
-              contentContainerClassName="pb-8"
+              contentContainerClassName={isCompact ? 'px-4 pb-8' : 'pb-8'}
               onEndReached={() => {
                 if (!page.isFetchNextPageError) loadMoreTransactions();
               }}
               onEndReachedThreshold={0.4}
               renderSectionHeader={({ section }) => (
-                <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-ink-200/80 bg-ink-100 px-4 py-2 dark:border-ink-800 dark:bg-ink-950">
-                  <Text accessibilityRole="header" aria-level={2} className="text-xs font-semibold text-ink-800 dark:text-ink-200">
+                <View className={`flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-1 ${isCompact
+                  ? 'border-x border-transparent bg-ink-50 px-3 pb-2 pt-3 dark:bg-ink-950 sm:px-4'
+                  : 'border-b border-ink-200/80 bg-ink-100 px-4 py-2 dark:border-ink-800 dark:bg-ink-950'}`}>
+                  <Text accessibilityRole="header" aria-level={2} className={`min-w-0 max-w-full font-semibold text-ink-800 dark:text-ink-200 ${isCompact ? 'text-sm' : 'text-xs'}`}>
                     {section.title}
                   </Text>
                   {section.totals.length ? (
-                    <View className="min-w-0 max-w-full flex-row flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                    <View className="ml-auto min-w-0 max-w-full flex-row flex-wrap items-baseline justify-end gap-x-3 gap-y-1">
                       {section.totals.map(({ currency, pending, cents }) => (
-                        <View key={`${currency}:${pending}`} className="flex-row flex-wrap items-center gap-1">
+                        <View key={`${currency}:${pending}`} className="min-w-0 max-w-full flex-row flex-wrap items-baseline justify-end gap-1">
                           {pending || section.totals.some((total) => total.pending) ? (
                             <Text className="text-xs font-medium text-ink-600 dark:text-ink-300">{pending ? 'Pending' : 'Posted'}</Text>
                           ) : null}
-                          {cents === null ? <Text className="text-xs text-ink-600 dark:text-ink-300">{currency || 'Currency'} unavailable</Text>
-                            : <TransactionAmount cents={cents} currency={currency} size="sm" accent={false} />}
+                          {cents === null ? <Text className="text-right text-xs text-ink-600 dark:text-ink-300">{currency || 'Currency'} unavailable</Text>
+                            : <TransactionAmount cents={cents} currency={currency} size="sm" accent={false} alignRight />}
                         </View>
                       ))}
                     </View>
                   ) : null}
                 </View>
               )}
-              renderItem={({ item }) => (
-                <View className="border-b border-ink-100 bg-white dark:border-ink-800/70 dark:bg-ink-900">
+              renderItem={({ item, index, section }) => (
+                <View className={isCompact
+                  ? `overflow-hidden border-x border-t border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${index === 0 ? 'rounded-t-2xl' : ''} ${section?.data.at(-1)?.id === item.id ? 'rounded-b-2xl border-b' : ''}`
+                  : 'border-b border-ink-100 bg-white dark:border-ink-800/70 dark:bg-ink-900'}>
                   <TransactionRow
                     transaction={item}
                     accountLabel={item.household_id === householdId ? activityAccounts?.labels.get(item.account_id) : undefined}
@@ -2473,7 +2478,7 @@ function BulkButton({ ref, label, accessibilityLabel, disabled, onPress, onMouse
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
-      className={`min-h-11 max-w-full justify-center rounded-lg px-2.5 disabled:opacity-50 ${FOCUS} ${primary
+      className={`min-h-11 max-w-full justify-center rounded-lg px-2.5 disabled:opacity-50 ${phoneMinimumTarget} ${FOCUS} ${primary
         ? 'bg-mint-700 hover:bg-mint-800'
         : outlined ? 'border border-mint-700 bg-white hover:bg-mint-100 dark:border-mint-400 dark:bg-ink-900 dark:hover:bg-mint-900'
         : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}

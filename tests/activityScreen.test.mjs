@@ -439,6 +439,42 @@ test('Activity names identical charges by their own date when focusing the rows'
   ]);
 });
 
+test('phone Activity keeps the canvas below the ledger and groups rows under sticky dates', () => {
+  const { TransactionRow } = transactionComponents();
+  const screen = activityScreen({ platform: 'android', width: 390, wide: false });
+  const purchase = { ...transaction, household_id: 'household', account_id: accountId,
+    description: 'Willow ceramics', is_hidden: false };
+  screen.page.data.pages[0].transactions = [purchase, { ...purchase, id: 'second' },
+    { ...purchase, id: 'yesterday', date: '2026-12-20' }];
+  screen.render();
+  const ledger = () => screen.find(({ props }) => props.testID === 'transaction-ledger');
+  const list = screen.list().props;
+
+  assert.doesNotMatch(ledger().props.className, /bg-white|dark:bg-ink-900/);
+  assert.equal(list.stickySectionHeadersEnabled, true);
+  assert.match(list.contentContainerClassName, /\bpx-4\b/);
+  assert.equal(list.sections.length, 2);
+  for (const section of list.sections) {
+    const dateHeader = list.renderSectionHeader({ section });
+    assert.match(dateHeader.props.className, /border-x .*bg-ink-50 px-3 .*dark:bg-ink-950 sm:px-4/);
+    assert.equal(dateHeader.props.children[0].props.accessibilityRole, 'header');
+    assert.ok([...elements(dateHeader)].some(({ type, props }) => type === 'TransactionAmount' && props.alignRight));
+    section.data.forEach((item, index) => {
+      const row = list.renderItem({ item, index, section });
+      assert.match(row.props.className, /border-x .*bg-white .*dark:bg-ink-900/);
+      assert.equal(row.props.className.includes('rounded-t-2xl'), index === 0);
+      assert.equal(row.props.className.includes('rounded-b-2xl'), index === section.data.length - 1);
+      const button = TransactionRow(row.props.children.props).props.children[0];
+      assert.match(button.props.className, /px-3 .*sm:px-4 .*min-h-\[68px\] flex-wrap items-start/);
+    });
+  }
+
+  screen.page.data.pages[0].transactions = [];
+  screen.render();
+  assert.doesNotMatch(ledger().props.className, /bg-white|dark:bg-ink-900/);
+  assert.match(renderedText(screen.list().props.ListEmptyComponent), /No transactions yet/);
+});
+
 test('Activity account filters and merchant search use the same qualified labels and keep filters keyed by ID', () => {
   const twinId = 'ca0c0f55-0347-44d8-a652-70060c0d8392';
   const screen = activityScreen({ platform: 'ios', wide: false, params: { accountId } });
