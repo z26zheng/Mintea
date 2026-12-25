@@ -27,12 +27,14 @@ const config = getDefaultConfig(__dirname);
 
 // Expo inlines the public client values during transformation. Switching
 // between a local fixture, the demo and a hosted project can otherwise reuse
-// the previous project's Supabase client in a production export.
+// the previous project's Supabase client in a production export. NativeWind
+// also resolves the CSS input by its absolute path. A cached transform from
+// another checkout can leave the raw @tailwind directives in the browser.
 const environment = Object.keys(process.env)
   .filter((key) => key.startsWith('EXPO_PUBLIC_') || key === 'EXPO_NO_CLIENT_ENV_VARS')
   .sort()
   .map((key) => [key, process.env[key]]);
-const fingerprint = createHash('sha256').update(JSON.stringify(environment)).digest('hex');
+const fingerprint = createHash('sha256').update(JSON.stringify([__dirname, environment])).digest('hex');
 config.cacheVersion = `${config.cacheVersion}:mintea:${fingerprint}`;
 
 module.exports = withNativeWind(config, { input: './global.css' });

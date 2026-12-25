@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkClientExport, checkProductionClientTarget } from '../scripts/check-client-export.mjs';
+import { checkClientExport, checkProductionClientTarget, checkWebStyles } from '../scripts/check-client-export.mjs';
+import { styleLink, utilities, writeWebStyles } from './webStylesFixture.mjs';
 
 const local = { EXPO_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture-key-one' };
 const hosted = { EXPO_PUBLIC_SUPABASE_URL: 'https://example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture-key-two' };
@@ -23,7 +24,7 @@ const storeSite = { EXPO_PUBLIC_MINTEA_SITE_URL: 'https://budget.example.com' };
 const storePublicConfig = { ...storeContact, ...storeSite };
 const require = createRequire(import.meta.url);
 
-function cacheVersion(env) {
+function cacheVersion(env, root = '.') {
   const source = readFileSync(new URL('../apps/mintea/metro.config.js', import.meta.url), 'utf8');
   const config = {};
   const load = (lib) => {
@@ -32,7 +33,7 @@ function cacheVersion(env) {
     if (lib === 'nativewind/metro') return { withNativeWind: (cfg) => cfg };
     return require(lib);
   };
-  new Function('process', 'module', 'require', '__dirname', source)({ env }, config, load, '.');
+  new Function('process', 'module', 'require', '__dirname', source)({ env }, config, load, root);
   return config.exports.cacheVersion;
 }
 
@@ -48,6 +49,16 @@ test('a cached Expo transform cannot silently reuse different public build setti
     { ...local, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Fixture Company' },
     { ...local, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help@example.test' },
   ]) assert.notEqual(cacheVersion(different), version);
+});
+
+test('NativeWind transforms are reusable only within the same checkout and public environment', () => {
+  const first = '/work/checkout-one/apps/mintea';
+  const second = '/work/checkout-two/apps/mintea';
+  const initial = cacheVersion(local, first);
+  assert.equal(initial, cacheVersion({ ...local }, first));
+  assert.notEqual(initial, cacheVersion(local, second));
+  assert.notEqual(initial, cacheVersion(hosted, first));
+  assert.doesNotMatch(initial, /checkout-|fixture-key|127\.0\.0\.1/);
 });
 
 test('Sandbox bank returns are opt-in for a configured HTTPS site outside production releases', () => {
@@ -283,6 +294,33 @@ test('iOS store prebuild checks provider policy even without an EAS platform mar
   assert.throws(() => module.exports({}), /Apple token revocation/);
 });
 
+test('web export requires linked, compiled layout utilities even when a stale stylesheet exists', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'mintea-style-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeWebStyles(folder);
+  const target = join(folder, '_expo/static/css/global.css');
+  const brokenLink = styleLink.replace('web-fixture', 'global');
+  const check = (markup) => {
+    writeFileSync(join(folder, 'index.html'), '<head>' + markup + '</head>');
+    return checkWebStyles(folder);
+  };
+  assert.doesNotThrow(() => check(styleLink));
+  assert.throws(() => check(styleLink + brokenLink), /missing a linked stylesheet/);
+  for (const css of ['@tailwind base; @tailwind components; @tailwind utilities;',
+    '/*' + utilities + '*/.flex-row{flex-direction:row}', utilities.replace('align-items:center', 'align-items:start')]) {
+    writeFileSync(target, css);
+    assert.throws(() => check(brokenLink), /missing compiled Mintea styles/);
+  }
+  writeFileSync(target, '@tailwind utilities;');
+  assert.throws(() => check(styleLink + brokenLink), /missing compiled Mintea styles/);
+  for (const markup of ['', '<!--' + styleLink + '-->', '<script>' + styleLink + '</script>',
+    '<noscript>' + styleLink + '</noscript>', '<template>' + styleLink + '</template>',
+    styleLink.replace('stylesheet', 'preload'), styleLink.replace('<link ', '<link disabled '),
+    styleLink.replace('href=', 'data-href='), styleLink.replace('/css/', '/css/../css/')]) {
+    assert.throws(() => check(markup), /missing compiled Mintea styles/);
+  }
+});
+
 test('the export check inspects referenced web and Hermes entries, ignoring stale neighbor files', () => {
   const folder = mkdtempSync(join(tmpdir(), 'mintea-bundles-'));
   const contents = (env) => Buffer.from(Object.values(env).join('\0'));
@@ -295,7 +333,7 @@ test('the export check inspects referenced web and Hermes entries, ignoring stal
       writeFileSync(join(folder, entry), contents(hosted));
       writeFileSync(join(folder, dir, `old.${ext}`), contents(local));
       if (platform === 'web') {
-        writeFileSync(join(folder, 'index.html'), `<script src="/${entry}" defer></script>`);
+        writeFileSync(join(folder, 'index.html'), writeWebStyles(folder) + `<script src="/${entry}" defer></script>`);
       } else {
         writeFileSync(join(folder, 'metadata.json'), JSON.stringify({ fileMetadata: { [platform]: { bundle: entry } } }));
       }
@@ -342,7 +380,7 @@ test('the production command rejects a demo, stale or wrong-target Vercel artifa
     const writeEntry = (name, env) => writeFileSync(join(artifact, name),
       `const url = ${JSON.stringify(env.EXPO_PUBLIC_SUPABASE_URL)}, key = ${JSON.stringify(env.EXPO_PUBLIC_SUPABASE_ANON_KEY)};`);
     mkdirSync(join(artifact, folder), { recursive: true });
-    writeFileSync(join(artifact, 'index.html'), `<script src="/${entry}" defer></script>`);
+    writeFileSync(join(artifact, 'index.html'), writeWebStyles(artifact) + `<script src="/${entry}" defer></script>`);
     writeEntry(`${folder}/old.js`, production);
     writeEntry(entry, {});
     assert.equal(check().status, 1);
@@ -400,7 +438,9 @@ test('Vercel checks production and builds previews offline even with production 
       appendFileSync('trace', 'build\\n');
       const root = 'apps/mintea/dist', js = '_expo/static/js/web/entry.js';
       mkdirSync(root + '/_expo/static/js/web', { recursive: true });
-      const script = '<script src="/' + js + '"></script>';
+      mkdirSync(root + '/_expo/static/css', { recursive: true });
+      writeFileSync(root + '/_expo/static/css/web-fixture.css', ${JSON.stringify(utilities)});
+      const script = ${JSON.stringify(styleLink)} + '<script src="/' + js + '"></script>';
       writeFileSync(root + '/index.html', script);
       writeFileSync(root + '/' + js, process.env.FIXTURE_DEMO_EXPORT ? '' :
         JSON.stringify([process.env.EXPO_PUBLIC_SUPABASE_URL, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
