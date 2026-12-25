@@ -338,9 +338,9 @@ function verifyAccount(account: Element) {
   }
 }
 
-function identifierKey(text: string) {
-  return text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-}
+const identifierSeparators = /[^\p{L}\p{N}]+/gu;
+const foldIdentifier = (text: string) => text.normalize('NFKC').toLowerCase();
+const identifierKey = (text: string) => foldIdentifier(text).replace(identifierSeparators, '');
 
 function privateIdentifiers(element: Element, insidePrivateField = false, keys = new Set<string>()) {
   const privateField = insidePrivateField || /(?:Id|Ref)$/.test(element.name) ||
@@ -366,11 +366,15 @@ function narrationFilter(keys: Set<string>) {
     const previous = longer.at(-1);
     if (key.length >= 4 && (!previous || !key.startsWith(previous))) longer.push(key);
   }
+  const hasNumericReference = (text: string) => text.match(/\p{Nd}+/gu)?.some((run) => keys.has(run));
   return (text: string) => {
-    const normalized = identifierKey(text);
-    if (keys.has(normalized)) return true;
-    for (const word of text.normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
-      if (word.length < 4 && keys.has(word)) return true;
+    const words = foldIdentifier(text).split(identifierSeparators);
+    const normalized = words.join('');
+    // Digits can touch letters or be split by punctuation in a bank memo.
+    // Compare entire runs so a reference such as 07 does not match 107.
+    if (keys.has(normalized) || hasNumericReference(normalized)) return true;
+    for (const word of words) {
+      if ((word.length < 4 && keys.has(word)) || hasNumericReference(word)) return true;
     }
     for (let start = 0; start <= normalized.length - 4; start++) {
       const suffix = normalized.slice(start);

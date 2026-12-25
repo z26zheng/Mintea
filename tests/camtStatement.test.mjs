@@ -117,6 +117,40 @@ test('CAMT checks identifiers across entries in either order without confusing r
   assert.throws(() => read(statement(original + credit.replace('fixture-credit-ref', 'fixture-servicer-ref'))), /malformed/);
 });
 
+test('short numeric CAMT references cannot pass into a description attached to a word', () => {
+  for (const tag of ['AcctSvcrRef', 'NtryRef']) {
+    const entry = credit.replace('<AcctSvcrRef>fixture-credit-ref</AcctSvcrRef>', `<${tag}>007</${tag}>`);
+    for (const narration of ['Market007', '007Market', 'Market007Foods', 'Marché００７', 'Market0.0–7', 'Market00\u202f7']) {
+      assert.throws(() => read(statement(entry.replace('Neighborhood Market', narration))), /no usable transaction description/);
+    }
+  }
+  const otherScript = credit.replace('fixture-credit-ref', '٠٠٧').replace('Neighborhood Market', 'Marché٠٠٧');
+  assert.throws(() => read(statement(otherScript)), /no usable transaction description/);
+  const original = debit.replace('fixture-debit-ref', '007');
+  const exposed = credit.replace('Neighborhood Market', 'Market007');
+  assert.throws(() => read(statement(original + exposed)), /no usable transaction description/);
+  assert.throws(() => read(statement(exposed + original)), /no usable transaction description/);
+  const exact = credit.replace('fixture-credit-ref', '07');
+  assert.throws(() => read(statement(exact.replace('Neighborhood Market', 'Market07 - 1'))), /no usable transaction description/);
+  assert.deepEqual(read(statement(exact.replace('Neighborhood Market', 'Market107'))).grid[1],
+    ['2026-03-01', 'Market107', '4.50', 'EUR']);
+});
+
+test('CAMT previews a safe fallback when a short reference appears in the payee and transaction memo', () => {
+  const entry = debit.replace('fixture-debit-ref', '007')
+    .replace('Garden &amp; Tea', 'Market007').replace('Tea shop', 'Market0.07')
+    .replace('Garden &amp; Tea PRIVATE TRACE', 'Orchard House');
+  const { grid, lines, currency } = read(statement(entry));
+  assert.deepEqual(grid[1], ['2026-02-28', 'Orchard House', '-12.75', 'EUR']);
+  const review = buildImportRows(grid, detectColumns(grid[0]), {
+    lines, currency, dateOrder: 'iso', amountSign: 'positive-inflow', amountFormat: 'decimal-point',
+  });
+  assert.deepEqual(review.problems, []);
+  assert.equal(review.rows[0].description, 'Orchard House');
+  assert.equal(review.rows[0].originalDescription, undefined);
+  assert.doesNotMatch(JSON.stringify([grid, review]), /Market|007/);
+});
+
 test('ordinary merchant names survive country codes and branch numbers without revealing reference fragments', () => {
   for (const name of ['Café de Paris #2145', 'Café de Paris Store 2145', 'Café de Paris Branch #2145']) {
     const transaction = debit.replace('Garden &amp; Tea', name).replace('</PstlAdr>', '<Ctry>DE</Ctry></PstlAdr>');
