@@ -1,15 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 import * as csv from '../packages/core/src/domain/csv.ts';
 
-const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-  return nextResolve(specifier === './requestDeadline' ? specifier + '.ts' : specifier, context);
-} });
-const fileHandoff = await import('../apps/mintea/lib/fileHandoff.ts');
-hooks.deregister();
+import { browserFileHandoff } from './exportHandoffHarness.mjs';
 
 const source = new URL('../apps/mintea/app/export/index.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
@@ -27,6 +22,15 @@ function exportScreen(platform) {
   const previewReads = [];
   const accountAccessReads = [];
   const copies = [];
+  const handoffs = [];
+  const browser = browserFileHandoff();
+  const { fileHandoff } = browser;
+  const routeEvents = new EventTarget();
+  const appStateEvents = new Set();
+  const navigation = { isFocused: () => true, addListener(event, callback) {
+    routeEvents.addEventListener(event, callback);
+    return () => routeEvents.removeEventListener(event, callback);
+  } };
   let rows = [first, second];
   let session = { queryViewer: 'reader', sessionScope: {}, client: {} };
   let cursor = 0;
@@ -41,12 +45,17 @@ function exportScreen(platform) {
   }
   const accountRows = (id) => (id ? rows.filter((entry) => entry.id === id) : rows).map((entry) => ({ ...entry }));
   const modules = {
-    react: { useState, useRef: (current) => useState({ current })[0], useEffect: (run) => {
+    react: { useState, useRef: (current) => useState({ current })[0], useLayoutEffect: (run) => {
       const slot = cursor++;
       if (!(slot in slots)) slots[slot] = run();
     } },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() {} }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() {} }, Pressable: 'Pressable', Text: 'Text', View: 'View',
+      AppState: { addEventListener(_, callback) {
+        appStateEvents.add(callback);
+        return { remove: () => appStateEvents.delete(callback) };
+      } },
+    },
     '@tanstack/react-query': {
       useQuery: ({ queryKey }) => ({ isSuccess: true, data: queryKey[0] === 'export-accounts' ? rows
         : { id: session.queryViewer, household_id: 'home', timezone: 'UTC' } }),
@@ -66,7 +75,7 @@ function exportScreen(platform) {
         } };
       },
     },
-    'expo-router': { useRouter: () => ({}), useNavigation: () => ({ isFocused: () => true }) },
+    'expo-router': { useRouter: () => ({}), useNavigation: () => navigation },
     '@mintea/core': {
       ...csv, safeFileName: (name) => `${name}.csv`, profileQuery: () => ({ queryKey: ['profile'] }),
       toIsoDateInTimeZone: () => '2026-12-23',
@@ -88,9 +97,23 @@ function exportScreen(platform) {
     '../../components/ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice', IconBadge: 'IconBadge', ModalHeader: 'ModalHeader', Screen: 'Screen' },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({}) },
     '../../lib/accountDisambiguation': { accountChoiceLabel: (row) => row.name },
-    '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => true, ...session }) },
-    '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (_, contents, mime, isCurrent, verify, handoff) => {
+    '../../lib/auth': { useAuth: () => {
+      const startingSession = session;
+      return { ...session, isCurrentSession: () => startingSession === session };
+    } },
+    '../../lib/fileHandoff': fileHandoff,
+    '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, contents, mime, isCurrent, verify, handoff) => {
       assert.equal(mime, 'text/csv');
+      handoffs.push(handoff);
+      if (platform === 'web') {
+        const next = browser.files.length;
+        const started = await browser.saveTextFile(name, contents, mime, isCurrent, verify, handoff);
+        if (started) {
+          copies.push(await browser.files[next].blob.text());
+          await shareSheet;
+        }
+        return started;
+      }
       if (!isCurrent()) return false;
       await fileHandoff.prepareFileHandoff(verify, handoff);
       if (!isCurrent()) return false;
@@ -120,7 +143,9 @@ function exportScreen(platform) {
   }
   const button = (label) => render()('Button', (node) => node.props.label === label);
   async function press(label) { button(label).onPress(); await pending; }
-  return { copies, previewReads, accountAccessReads, press, button, render, transactionRead: () => transactionRead,
+  return { browser, copies, handoffs, previewReads, accountAccessReads, press, button, render, transactionRead: () => transactionRead,
+    routeBlur: () => routeEvents.dispatchEvent(new Event('blur')),
+    changeAppState: (state) => appStateEvents.forEach((callback) => callback(state)),
     error: () => render()('ErrorNotice')?.message,
     exportAccounts: () => render()('Pressable', (node) => node.key === 'accounts').onPress(),
     choose: (account) => render()('AccountPicker').onSelect(account),
@@ -236,4 +261,94 @@ test('canceling a CSV export keeps the preview and a retry must pass a fresh che
     read.resolve();
     assert.equal(view.copies.length, 1);
   }
+});
+
+
+test('browser CSV retirement aborts verification and the auth-lock wait, and retry requires a new handoff', async () => {
+  for (const event of ['blur', 'hide']) {
+    const view = exportScreen('web');
+    view.exportAccounts();
+    await view.press('Preview CSV');
+    const interrupt = () => {
+      if (event === 'blur') view.browser.blur();
+      else {
+        view.browser.visibility('hidden');
+        view.browser.visibility('visible');
+      }
+    };
+    const check = Promise.withResolvers();
+    view.waitForRead(check.promise);
+    const verifying = view.press('Download CSV');
+    assert.equal(view.handoffs[0].signal.aborted, false);
+    interrupt();
+    assert.equal(view.handoffs[0].signal.aborted, true);
+    check.resolve();
+    await verifying;
+    assert.deepEqual(view.browser.files, []);
+    assert.equal(view.button('Download CSV').disabled, false);
+
+    view.waitForRead(undefined);
+    const lock = Promise.withResolvers();
+    const waiting = Promise.withResolvers();
+    view.browser.waitForLock(() => { waiting.resolve(); return lock.promise; });
+    const queued = view.press('Download CSV');
+    await waiting.promise;
+    interrupt();
+    assert.equal(view.handoffs[1].signal.aborted, true);
+    lock.resolve();
+    await queued;
+    assert.deepEqual(view.browser.files, []);
+
+    view.browser.waitForLock(undefined);
+    view.browser.afterHandoff(() => {
+      interrupt();
+      assert.equal(view.handoffs[2].signal.aborted, false);
+    });
+    await view.press('Download CSV');
+    assert.equal(view.browser.files.length, 1);
+    assert.match(view.copies[0], /Household card/);
+  }
+});
+
+test('CSV checks the active session again inside the browser auth lock before clicking download', async () => {
+  const view = exportScreen('web');
+  await view.press('Preview CSV');
+  const lock = Promise.withResolvers();
+  const waiting = Promise.withResolvers();
+  view.browser.waitForLock(() => { waiting.resolve(); return lock.promise; });
+  const queued = view.press('Download CSV');
+  await waiting.promise;
+  view.switchReader();
+  lock.resolve();
+  await queued;
+  assert.deepEqual(view.browser.files, []);
+  assert.equal(view.button('Download CSV'), undefined);
+});
+
+test('native CSV retires before handoff on backgrounding and leaves a started chooser active', async () => {
+  const view = exportScreen('android');
+  view.exportAccounts();
+  await view.press('Preview CSV');
+  const check = Promise.withResolvers();
+  view.waitForRead(check.promise);
+  const verifying = view.press('Save or share CSV');
+  // Retire even if the app returns to the foreground before the read finishes.
+  view.changeAppState('background');
+  view.changeAppState('active');
+  assert.equal(view.handoffs[0].signal.aborted, true);
+  check.resolve();
+  await verifying;
+  assert.deepEqual(view.copies, []);
+
+  view.waitForRead(undefined);
+  const chooser = Promise.withResolvers();
+  view.waitForShare(chooser.promise);
+  const opened = view.press('Save or share CSV');
+  await new Promise((resolve) => setImmediate(resolve));
+  view.changeAppState('background');
+  view.routeBlur();
+  assert.equal(view.handoffs[1].signal.aborted, false);
+  assert.equal(view.copies.length, 1);
+  chooser.resolve();
+  await opened;
 });
