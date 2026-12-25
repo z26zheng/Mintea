@@ -26,6 +26,20 @@ attempt cannot enable import. Verify this flow together with saved
 authorization recovery after integrating the return change.
 [Scoped web return](https://github.com/z26zheng/Mintea/pull/126)
 
+If sign-in stops or its result is unclear, choose **Check bank connections**
+under **Settings → Banks → Bank connections**. Check both the latest
+attempt and the saved list. A bank can appear later. A clear check means
+Mintea found no outstanding evidence at that moment. It cannot rule out
+a late reply. **Continue to connect a different bank** permits a single
+new attempt for a different institution. A new attempt or a change of
+sign-in invalidates the earlier review.
+
+**Can’t find your bank?** also works before opening Plaid. Statement
+import is free. Reuse an account in the statement’s currency and check
+possible duplicates before approving rows. [SimpleFIN Bridge](#preview-through-simplefin-bridge)
+is available only to readers with access to that separate service and an
+enabled Mintea integration.
+
 When a bank reports `ITEM_NOT_SUPPORTED`, its owner can reach import
 from the account or the bank in Settings. Pick the existing destination,
 check the currency and review the proposed transactions. Mintea keeps
@@ -547,9 +561,10 @@ institution name. That escape hatch exists because when a bank will not connect,
 
 ### Finish linking a bank
 
-Mintea saves the bank authorization before importing account balances. The
-first balances and their dated snapshots save together. A retry resumes the
-same connection. If some accounts are still missing values, Refresh in
+Mintea saves a linked bank before importing account balances. The
+first balances and their dated snapshots save together. Refresh resumes
+setup for a saved connection. If no connection appears after an
+interrupted sign-in, review the latest attempt before trying again. If some accounts are still missing values, Refresh in
 Accounts resumes setup using cached bank balances. New accounts are private
 until their owner shares them.
 

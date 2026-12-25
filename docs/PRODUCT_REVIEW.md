@@ -34,15 +34,76 @@ The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank 
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Public web, store and account deletion | Help, Privacy and the deletion request path are implemented. The company section appears when publisher name and support email are configured. The client and outbound email support an approved site origin. | Verify the domain, redirects, mail links, public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
+### Interrupted bank sign-in and alternate imports, December 25
+
+In three local WebKit scenarios at `16302c76`, a reader found the
+statement option before starting Plaid. A lost exchange reply led to
+**Check bank connections**. A review allowed one attempt for another
+bank. The earlier connection appeared later in the saved list. An expired
+return opened Import with no account selected. A Family member could see
+that a shared account had stopped updating without seeing its owner’s
+bank actions. Searching Help for “bank connection interrupted” now leads
+to the review steps.
+
+Both workspace type checks, 234 focused Node tests and 72 Deno tests
+passed. The populated PostgreSQL 17 rehearsal at `d14bb9cc` upgraded
+through 234 migrations. It preserved seven accounts, 303 transactions
+and 2,708 observations. Fifteen authenticated bank callback checks used
+a simulated provider. Two readers tested the private connection status
+and SimpleFIN pilot boundary. Only the selected tester could connect.
+The preview left the ledger unchanged, and forgetting saved access
+succeeded. The release checks rejected 101 altered configurations.
+
+All bank tests used fictional data. Check the configured Link modes,
+provider enrollment, permissions, delayed replies and signed-device
+returns separately before enabling a provider.
+[Connection review](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
+
+### Custom domain, sign-in and recovery, December 25
+
+At `66f8a417`, two local WebKit scenarios passed at 320 × 568. The default
+web build showed **Continue with Google** alongside email sign-in. The
+email-only build showed **Previously used Google?** and opened **Set a Mintea
+password** with the entered email and cleared the sign-in password. The
+browser made the simulated recovery request only after **Send reset link**. The
+request used the initiating origin and the expected recovery parameters and
+PKCE challenge. **Back to sign in** returned to an empty password field.
+Both builds fit the viewport and signed in with a local email identity.
+
+The earlier `b3400a14` run passed 374 focused tests. The Vercel and client
+configuration recheck passed 42. The prebuilt verification fixture compared
+the configured origins, publisher and mailbox with the compiled client and
+public pages. It checked the iOS association and rejected conflicts or
+incomplete publisher details. A personal custom domain passed with both
+contact settings unset. The route tests checked the privacy headers for
+sign-in, recovery, Family and legacy Home returns. [Release procedure](RELEASE.md#custom-public-domain)
+
+The WebKit run exercised the form and a simulated recovery request. Hosted
+Google exchange, delivery and redemption of sign-in mail, redirects on both
+production origins, and deployed headers still need release verification.
+The legacy production build remains the reference until the custom-domain
+rollout and matching backend are verified. Store signing and provider
+approvals remain separate. [Auth return allowlist](RELEASE.md#auth-return-allowlist)
+
 ### Credit, bill requests and account switching, December 25
 
-At `f802319a`, both workspace type checks, 311 focused tests and eight
-WebKit scenarios passed. Public Help separated finding a credit score
+At `f802319a`, both workspace type checks, 3,768 Node tests, 66 Deno tests,
+33 Python tests and all 21 Expo Doctor checks passed. The web, iOS and
+Android exports passed their client checks. These used synthetic settings.
+
+At `154b8555`, all eight WebKit scenarios and 51 focused tests passed
+after the file handoff changes. Public Help separated finding a credit score
 from requesting a report. A lost reply after a score save or removal led
 to a read without a second write. The report date field received focus
 when opened, rejected tomorrow and supported a past date, edit, reload
 and clear. Downloading a future **Personal check-in** left the private
 journal unchanged and kept score and account details out of the file.
+
+Tests at `62209b4a` covered rapid refocus, a lock during preparation and a
+new session for the same reader. An abandoned file request stayed canceled.
+An ordinary refresh kept the draft. The Sandbox test account had to confirm
+again after changing bureaus. Both type checks, 326 focused tests and a
+repeat of all eight WebKit scenarios passed.
 
 Both reviewed bill templates downloaded as plain text. The browser
 stayed on Bills and contacted no provider. The native adapter tests used

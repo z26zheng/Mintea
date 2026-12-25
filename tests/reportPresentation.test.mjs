@@ -6,6 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { dismissalHarness } from './support/iosDismissal.mjs';
+import { formatCompactDate } from '../packages/core/src/domain/dates.ts';
 import { formatMoney, formatSignedChange } from '../packages/core/src/domain/money.ts';
 import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
 
@@ -878,7 +879,7 @@ async function chartImports() {
   svg.__esModule = true;
   return {
     '@mintea/core': {
-      formatMoney, formatMonthLabel: (date) => date, formatShortDate: (date) => date, formatFullDate: (date) => date,
+      formatMoney, formatCompactDate, formatMonthLabel: (date) => date, formatShortDate: (date) => date, formatFullDate: (date) => date,
     },
     '../lib/theme': { useTheme: () => ({ colors }) },
     '../lib/plot': await import('../apps/mintea/lib/plot.ts'),
@@ -970,7 +971,9 @@ test('a first-day Overview balance explains how to get a trend and retires a pin
     assert.match(render([carried]).text, /Balance carried forward/);
     const control = chartControl(render([first, second]));
     control.onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } });
-    assert.match(render([first, second]).text, /2026-12-21/);
+    const inspected = render([first, second]);
+    assert.match(inspected.text, /Dec 21, 2026/);
+    assert.equal(inspected.find('Text', '2026-12-21').accessibilityLabel, '2026-12-21');
     assert.match(render([first]).text, /Closing balance.*Through Dec 21.*One balance date/);
     assert.match(render([first, second]).text, /Closing balance.*Through Dec 21/);
   }
@@ -994,7 +997,12 @@ test('Overview puts partial coverage beside the displayed balance at small and l
     assert.equal(initial.text.match(/2 of 5 accounts/g)?.length, 1);
     chartControl(initial).onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } });
     const inspected = render();
-    assert.match(inspected.text, /2026-12-21 · 1 of 5 accounts.*\$2,476\.59/);
+    if (width === 272) {
+      assert.match(inspected.text, /Dec 21, 2026 · 1 of 5 accounts.*\$2,476\.59/);
+      assert.equal(inspected.find('Text', '2026-12-21').accessibilityLabel, '2026-12-21 · 1 of 5 accounts');
+    } else {
+      assert.match(inspected.text, /2026-12-21 · 1 of 5 accounts.*\$2,476\.59/);
+    }
     assert.equal(inspected.text.match(/1 of 5 accounts/g)?.length, 1);
     assert.match(render([balance(last.date, 5)]).text, /Closing balance.*\$2,476\.59/);
     assert.doesNotMatch(render([balance(last.date, 5)]).text, /5 of 5 accounts/);

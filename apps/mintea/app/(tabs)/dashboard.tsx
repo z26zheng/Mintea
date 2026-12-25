@@ -12,7 +12,7 @@ import {
   accountsQuery, ACTIVITY_SETUP_HELP, BUDGET_CURRENCY, breakdownByCategory, budgetMonthCapQuery,
   budgetIrregularTargetsQuery, budgetPlansQuery, monthlyBudget,
   buildGroupTypeByCategoryId, canConfirmManualAccountBalance, categoriesQuery, estimateSavingsGoal, fetchEarliestFinancialActivityDate,
-  fetchFinancialChartSeries, fetchReportPeriod, formatCompactDate, formatFullDate, formatMoney, formatMonthLabel,
+  fetchFinancialChartSeries, fetchReportPeriod, formatCompactDate, formatFullDate, formatMoney, formatMonthLabel, formatShortDate,
   formatMonthName, hydrateTransactions,
   isBudgetCategory, isManualAccountCurrency, manualActivityAccounts, profileQuery, queryKeys, reportCurrencyCode,
   resolveRange, savingsGoalForProjection, summarizeNetWorth, summarizeReportActivity, summarizeUncategorizedInflows,
@@ -33,7 +33,7 @@ import {
 } from '../../lib/overview';
 import { useRecurringBills } from '../../lib/recurringBills';
 import { usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
-import { Button, Card, ErrorNotice, IconButton, PageHeader, Screen, Skeleton } from '../../components/ui';
+import { Button, Card, compactPageRow, compactPageTitle, ErrorNotice, IconButton, PageHeader, Screen, Skeleton } from '../../components/ui';
 import { ProfileShortcut } from '../../components/AppNavigation';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
@@ -44,7 +44,7 @@ import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyPro
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
-import { compactPhoneOverviewWidth, OverviewActions, weeklyReviewLabel } from '../../components/overview/OverviewActions';
+import { OverviewActions, weeklyReviewLabel } from '../../components/overview/OverviewActions';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../../components/overview/overviewReadScope';
 import { BalanceChanges } from '../../components/overview/BalanceChanges';
 import { AccountBalances, TopSpending } from '../../components/overview/OverviewDetails';
@@ -78,13 +78,22 @@ function BusyPanel() {
 export default function Dashboard() {
   const { client, queryViewer } = useAuth();
   const { isCompact, width, fontScale } = useBreakpoint();
+  const { height } = useWindowDimensions();
   // Let large text take a second line of the header. Profile is the visible
   // route to switching accounts even while balances are still loading.
-  const shortcutWidth = width / Math.max(1, fontScale);
+  const [webScale, setWebScale] = useState(1);
+  const toolbarScale = Math.max(1, fontScale, webScale);
+  const shortcutWidth = width / toolbarScale;
+  const shortLandscape = isCompact && width >= 540 && shortcutWidth >= 290 && height / toolbarScale < 255;
   const shortcuts = isCompact ? (
-    <View className={`max-w-full flex-row flex-wrap items-center gap-2 ${shortcutWidth < 310 ? 'w-full' : ''}`}>
-      <WorkspaceSearchButton placement="overview" short={shortcutWidth < 375} />
-      <ProfileShortcut placement="overview" current="dashboard" />
+    <View className={`max-w-full flex-row flex-wrap items-center gap-2 ${!shortLandscape && shortcutWidth < 310 ? 'w-full' : ''}`}>
+      {/* The browser's preferred text size changes rem independently of window width. */}
+      {Platform.OS === 'web' ? (
+        <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+          onLayout={({ nativeEvent }) => setWebScale(nativeEvent.layout.width / 16)} />
+      ) : null}
+      <WorkspaceSearchButton placement="overview" short={shortLandscape || shortcutWidth < 375} />
+      <ProfileShortcut placement="overview" current="dashboard" compact={shortLandscape} />
     </View>
   ) : null;
   const addAction = useRef<View>(null);
@@ -100,7 +109,7 @@ export default function Dashboard() {
   if (changed || state === 'failed' || (unavailableRead(profile) && !profile.data)) {
     return (
       <Screen scroll>
-        <PageHeader title="Overview" action={shortcuts} />
+        <PageHeader title="Overview" compact={isCompact} action={shortcuts} />
         <ErrorNotice message={changed ? 'Your account access changed. Refresh to check it again.'
           : accounts.isPaused || profile.isPaused ? 'Reconnect to load your overview.'
             : accounts.isError ? 'Your accounts couldn’t load.' : 'Your profile couldn’t load.'} onRetry={retry} />
@@ -110,7 +119,7 @@ export default function Dashboard() {
   if (state === 'loading' || !accounts.data || !profile.data) {
     return (
       <Screen scroll maxWidth="6xl">
-        <PageHeader title="Overview" action={shortcuts} />
+        <PageHeader title="Overview" compact={isCompact} action={shortcuts} />
         <View className="mx-4 gap-5">
           <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
             Loading overview…
@@ -124,13 +133,16 @@ export default function Dashboard() {
   return <Overview key={`${profile.data.id}.${profile.data.household_id}`}
     verified={!unavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData &&
       profile.isSuccess && !profile.isFetching && !profile.isPlaceholderData}
-    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} shortcuts={shortcuts} />;
+    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction}
+    shortcuts={shortcuts} toolbarScale={toolbarScale} shortLandscape={shortLandscape} />;
 }
 
-function Overview({ accounts, profile, unavailable, retry, addAction, verified, shortcuts }: {
+function Overview({ accounts, profile, unavailable, retry, addAction, verified, shortcuts, toolbarScale, shortLandscape }: {
   accounts: AccountRow[]; profile: ProfileRow; unavailable: boolean; retry: () => void; verified: boolean;
   addAction: RefObject<View | null>;
   shortcuts: ReactNode;
+  toolbarScale: number;
+  shortLandscape: boolean;
 }) {
   const router = useRouter();
   const focused = useIsFocused();
@@ -317,7 +329,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const plans = useQuery({ ...budgetPlansQuery(client, month, household), enabled: budgetVisible && !!household });
   const monthCap = useQuery({ ...budgetMonthCapQuery(client, household, month), enabled: budgetVisible && !!household });
   const targets = useQuery({ ...budgetIrregularTargetsQuery(client, household), enabled: budgetVisible && !!household });
-  const recurring = useRecurringBills();
+  const verifyBills = focused && online && (visible.includes('bills') || (details && !hasAccounts));
+  const recurring = useRecurringBills(false, undefined, true, verifyBills);
   const workspace = usePlanningWorkspace();
   const goalLocation = initialGoalLocation({
     syncLoading: workspace.sync.loading,
@@ -442,9 +455,18 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     },
   } : undefined;
   const activityFailed = unavailable || activityChanged || unavailableRead(recent) || unavailableRead(categories);
-  const bills = recurring.data?.upcoming ?? [];
-  const billAccessChanged = recurring.data && !recurring.data.truncated &&
-    !overviewBillScopeMatches(accounts, recurring.data.accounts, bills);
+  const billScope = recurring.verifiedScope;
+  const billWorkspace = recurring.data;
+  const billAccessChanged = (billScope && (billScope.userId !== profile.id || billScope.householdId !== household)) ||
+    (verified && recurring.historyStatus === 'ready' && billWorkspace &&
+      !overviewBillScopeMatches(accounts, billWorkspace.accounts, billWorkspace.upcoming));
+  const billOffline = !online || recurring.offline;
+  const billUnavailable = unavailable || billAccessChanged || billOffline || recurring.isError || recurring.historyStatus === 'unavailable';
+  const billChecking = !verifyBills || !verified || !billScope || billWorkspace?.today !== today || refreshing || recurring.isRefreshing ||
+    recurring.historyStatus !== 'ready' || recurring.hasSavedBillSchedules === undefined;
+  const billRead = billUnavailable ? 'unavailable' : recurring.historyStatus === 'partial' ? 'partial' : billChecking ? 'checking' : 'ready';
+  const verifiedBills = billRead === 'ready' ? billWorkspace : undefined;
+  const bills = verifiedBills?.upcoming ?? [];
   const periodError = unavailable || unavailableRead(period) || Boolean(period.data?.truncated);
   const displayedCards = overviewCardsForActivity(visible, periodError);
   const phoneOverview = width < 600 && displayedCards.length > 1;
@@ -472,24 +494,29 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const monthlyBudgetAmounts = monthly?.budget;
   const showActions = details && hasAccounts;
   const inlineActions = !shortcuts && headerWidth >= 880;
-  const phoneToolbar = Boolean(shortcuts && width < 600);
-  const phoneActionWidth = Math.min(actionWidth, width - 32);
-  const phoneReadableWidth = phoneActionWidth / Math.max(1, fontScale);
+  // A landscape phone with large text still needs the compact actions.
+  // Keep the gutters and the icon-only privacy target independent of rem.
+  const phoneToolbar = Boolean(shortcuts && (shortLandscape || width / toolbarScale < 600));
+  const condensed = phoneToolbar && (shortLandscape || width / toolbarScale < 245);
+  const phoneActionWidth = Math.max(0, Math.min(actionWidth, width - 32 * (Platform.OS === 'web' && !condensed ? toolbarScale : 1)));
+  const phoneReadableWidth = phoneActionWidth / toolbarScale;
   const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
   // An account-free review can still show independently tracked bills.
-  const billOnlyReview = details && !hasAccounts && !unavailable && !billAccessChanged && !recurring.isError &&
-    recurring.data?.tracked.some(({ plan }) => plan?.state === 'tracked' && plan.household_id === household && plan.user_id === profile.id &&
+  const billOnlyReview = details && !hasAccounts &&
+    verifiedBills?.tracked.some(({ plan }) => plan?.state === 'tracked' && plan.household_id === household && plan.user_id === profile.id &&
       !plan.account_id && !plan.card_account_id && !plan.source_payment_id && reportCurrencyCode(plan.currency));
-  const weeklyInTools = phoneToolbar && (showActions ? Boolean(reviewAction) || phoneReadableWidth < compactPhoneOverviewWidth
+  // A pending count stays one tap away. With no queue, the full weekly
+  // label only fits alongside Add, privacy and Tools on wider phones.
+  const weeklyInTools = phoneToolbar && (showActions ? Boolean(reviewAction) || phoneReadableWidth < 380
     : Boolean(billOnlyReview) && phoneReadableWidth < 210);
   const returnPrivacyFocus = privacyFocus.target('privacy');
   const returnOptionsFocus = optionsFocus.target('options');
   const privacyButton = (
     <IconButton nativeID="overview-privacy-control" ref={(node) => { privacyControl.current = node; returnPrivacyFocus(node); }}
       label={details ? 'Hide overview details' : 'Show overview details'}
-      className={phoneToolbar ? details
+      className={phoneToolbar ? `web:!h-[44px] web:!w-[44px] ${details
         ? '!border-transparent !bg-transparent hover:!bg-ink-100 active:!bg-ink-200 dark:hover:!bg-ink-900 dark:active:!bg-ink-800'
-        : '!border-transparent !bg-mint-100 active:!bg-mint-200 dark:!bg-mint-900 dark:active:!bg-mint-800' : controlTarget}
+        : '!border-transparent !bg-mint-100 active:!bg-mint-200 dark:!bg-mint-900 dark:active:!bg-mint-800'}` : controlTarget}
       name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
       disabled={!privacy.ready} onPress={() => {
         if (shortcuts && hasAccounts) privacyFocus.request('privacy');
@@ -507,7 +534,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         className={`min-h-[44px] min-w-[48px] android:min-h-[48px] max-w-full flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-1 ${focus} ${optionsOpen
           ? 'bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800'
           : 'bg-ink-100/75 hover:bg-ink-100 active:bg-ink-200 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800'}`}>
-        <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] text-ink-700 dark:text-ink-100 web:[overflow-wrap:anywhere]">{overviewToolsLabel}</Text>
+        <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] web:!leading-5 text-ink-700 dark:text-ink-100 web:[overflow-wrap:anywhere]">{overviewToolsLabel}</Text>
         {phoneReadableWidth >= 320 ? <Ionicons name={optionsOpen ? 'chevron-up' : 'chevron-down'} size={14}
           color={colors.textMuted} accessible={false} aria-hidden /> : null}
       </Pressable>
@@ -533,7 +560,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     </View>
   );
   const actions = (
-    <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
+    <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={phoneToolbar ? toolbarScale : fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
       controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar} weeklyInTools={weeklyInTools}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget, () => addAction.current)}
       review={reviewAction} queue={reviewQueue}
@@ -607,16 +634,25 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         ) : null} />
     ),
     bills: (
-      <ComingUp entries={bills} today={recurring.data?.today ?? today}
+      <ComingUp entries={bills} today={today}
+        hasTrackedBills={recurring.hasSavedBillSchedules}
         onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } })}
         onDay={(billDay) => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billDay } })}
         onAdd={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'add' } })}
-        fallback={unavailable || billAccessChanged ? <ErrorNotice message="Refresh to verify the upcoming bill schedule."
-          onRetry={() => { retry(); if (!unavailable) void recurring.refetch(); }} />
-          : recurring.isError ? <ErrorNotice message={recurring.offline ? 'Reconnect to check upcoming bills.' : 'Bill estimates couldn’t load.'} onRetry={() => recurring.refetch()} />
-          : recurring.isPending ? <BusyPanel /> : recurring.data?.truncated ? (
-            <Text className="p-5 text-sm text-ink-600 dark:text-ink-400">Some history is unavailable. Check Bills for partial estimates.</Text>
-          ) : null} />
+        fallback={billRead === 'unavailable' ? (
+          <ErrorNotice message={billOffline ? 'Reconnect to check upcoming bills.' : unavailable || billAccessChanged
+            ? 'Refresh to verify the upcoming bill schedule.' : 'Bill estimates couldn’t load.'}
+            onRetry={() => { if (unavailable || billAccessChanged) retry(); if (!unavailable) void recurring.refetch(); }} />
+        ) : billRead === 'partial' ? (
+          <Text className="p-5 text-sm text-ink-600 dark:text-ink-400">Some history is unavailable. Check Bills for partial estimates.</Text>
+        ) : billRead === 'checking' ? (
+          <View>
+            <Text role="status" aria-live="polite" accessibilityLiveRegion="polite" className="px-5 pt-2 text-sm text-ink-600 dark:text-ink-300">
+              Checking upcoming bills…
+            </Text>
+            <BusyPanel />
+          </View>
+        ) : null} />
     ),
     goal: (
       <Card className="overflow-hidden">
@@ -662,18 +698,20 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
-        <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
-          <View className={`flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 ${shortcuts ? 'gap-x-2 pb-2' : 'gap-x-3 pb-3 sm:pb-5'}`}>
-            <View className="min-w-[112px] max-w-full flex-1">
+        <View ref={scrollContent} collapsable={false} className={`w-full max-w-[1272px] self-center ${condensed ? 'px-[16px]' : 'px-4 sm:px-7 lg:px-9'}`}>
+          <View className={shortLandscape ? 'flex-row flex-wrap items-center justify-between gap-[6px] py-[6px]'
+            : condensed ? 'gap-[6px] py-[8px]' : shortcuts ? `${compactPageRow} pt-4 pb-2` : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
+            <View className={condensed ? 'min-w-0 max-w-full flex-row flex-wrap items-baseline justify-between gap-x-[8px]' : shortcuts ? 'min-w-0 max-w-full grow' : 'min-w-[112px] max-w-full flex-1'}>
               <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
-                accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
-              <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
+                accessibilityRole="header" aria-level={1} className={condensed ? 'min-w-0 max-w-full text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
+                  : shortcuts ? compactPageTitle : 'font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 text-3xl sm:text-[36px] sm:leading-[44px]'}>Overview</Text>
+              {!shortLandscape ? <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${shortcuts ? '' : 'mt-1'}`}>{condensed ? formatShortDate(today) : headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text> : null}
             </View>
             {showActions && inlineActions ? actions : null}
             {shortcuts ?? controls}
           </View>
           {shortcuts ? (
-            <View className="gap-2 pb-3 sm:pb-5" {...(phoneToolbar && optionsOpen ? inlineEscape(() => {
+            <View className={condensed ? 'gap-[6px] pb-[8px]' : 'gap-2 pb-3 sm:pb-5'} {...(phoneToolbar && optionsOpen ? inlineEscape(() => {
               optionsFocus.request('options');
               setOptionsOpen(false);
             }) : {})}>
@@ -749,8 +787,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                     (monthlyBudgetAmounts.cap.status !== 'unplanned' || monthlyBudgetAmounts.total.status !== 'unplanned' ? 'unavailable'
                       : monthlyBudgetAmounts.irregularCents !== undefined ? 'irregular' : 'unplanned')}
                 cash={periodError ? 'unavailable' : period.isFetching || period.isPending ? 'checking' : monthly?.report ?? 'unavailable'}
-                bills={unavailable || billAccessChanged || recurring.isError || recurring.data?.truncated ? 'unavailable'
-                  : recurring.isPending || recurring.isRefreshing ? 'checking' : !recurring.data ? 'unavailable'
+                bills={billRead === 'unavailable' || billRead === 'partial' ? 'unavailable'
+                  : billRead === 'checking' ? 'checking'
                   : { tracked: bills.some(({ bill }) => !!bill.plan), estimated: bills.some(({ bill }) => !bill.plan) }} />
             ) : !visible.length ? (
               <Card className="gap-4 p-5">

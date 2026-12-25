@@ -43,17 +43,18 @@ Overview puts the queue count next to Add. Open **Tools** for **Weekly
 review**. With an empty queue, the weekly action stays on the toolbar
 where it fits. Profile and privacy remain directly accessible.
 
-**What happens when I return from my bank?** Open **Bank connections** and
-choose **Check bank connections** before starting another attempt. If
-offered, review and finish the saved authorization, then use **Refresh
-banks** to import accounts and activity.
-[Saved authorization](roadmap/P8-connectivity.md#finish-a-saved-authorization)
+**What happens when I return from my bank?** If the result is unclear,
+choose **Review bank connections → Check bank connections**. Check the
+saved list before another attempt. If you recognize a
+[saved authorization](roadmap/P8-connectivity.md#finish-a-saved-authorization)
+and the connection is missing, finish it and use **Refresh banks** to import
+accounts and activity. A connection can still appear later. Use **Continue
+to connect a different bank** only for a different institution.
 
-The configured web Sandbox return can offer a blank statement import after a
-scoped check finds no exchange. The return check from PR #126 needs
-verification with the saved authorization flow. The optional iOS Universal
-Link, provider handoff and signed builds also need verification.
-[Bank returns](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
+An expired [web Sandbox return](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
+can offer a blank statement import after a scoped check finds no exchange.
+The optional iOS Universal Link, provider handoff and signed builds still
+need verification.
 
 **What if I left Mintea open somewhere else?** Search for **Sign out
 other devices** from a device you trust. Review the account and confirm.

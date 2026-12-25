@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { ProfileShortcut } from '../../components/AppNavigation';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -77,7 +77,7 @@ import { useBudgetDialogHandoff } from '../../components/budget/useBudgetDialogH
 import { BudgetWeeklyTarget } from '../../components/budget/BudgetWeeklyTarget';
 import { BudgetTagPlans } from '../../components/budget/BudgetTagPlans';
 import { BudgetSavingsPreview, type BudgetSavingsRoom } from '../../components/budget/BudgetSavingsPreview';
-import { Button, Card, EmptyState, ErrorNotice, Field, Money, PageHeader, SegmentedControl, Skeleton } from '../../components/ui';
+import { Button, Card, compactPageRow, compactPageTitle, EmptyState, ErrorNotice, Field, Money, PageHeader, SegmentedControl, Skeleton } from '../../components/ui';
 
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-400';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -121,7 +121,7 @@ function BudgetCalendar() {
     refetchOnMount: focused ? 'always' : true, enabled: Boolean(reader) });
   return (
     <HouseholdCalendar reader={reader} profile={profile} fallbackHeader={isCompact ? (
-      <PageHeader title="Budget" action={<ProfileShortcut placement="header" current="budget" />} />
+      <PageHeader title="Budget" compact action={<ProfileShortcut placement="header" current="budget" />} />
     ) : null}>
       {(calendar) => <Budget calendar={calendar} />}
     </HouseholdCalendar>
@@ -146,7 +146,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const reminderLink = useMemo(() => fromBudgetAlert === '1'
     ? parseBudgetReminderTarget({ targetId, categoryId, dueOn }) : null, [fromBudgetAlert, targetId, categoryId, dueOn]);
   const { colors } = useTheme();
-  const { isLarge } = useBreakpoint();
+  const { isCompact, isLarge } = useBreakpoint();
   const householdId = profile.data.household_id;
   const today = useReportingDate(profile.data.timezone);
   const currentMonth = today.slice(0, 7) + '-01';
@@ -199,6 +199,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   }, []);
   const planOffset = useRef(0);
   const targetHeading = useRef<Text>(null);
+  const toolsSectionId = useId();
+  const toolsOffset = useRef(0);
+  const toolsHeading = useRef<Text>(null);
   const carryRequest = useRef(false);
   const activeCarryReview = useRef<PlanEditor['carryReview']>(undefined);
   const carryFocusScope = useRef<object | null>(null);
@@ -406,17 +409,19 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     if (category) setTargetEditor({ month, category, target });
   }
 
+  function focusBudgetSection(heading: Text | null, offset: number) {
+    if (!heading) return;
+    scroll.current?.scrollTo({ y: Math.max(0, offset - 12), animated: false });
+    if (Platform.OS === 'web') {
+      if (heading instanceof HTMLElement && heading.isConnected) heading.focus({ preventScroll: true });
+    } else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
+  }
+
   function openUpcomingTargets() {
     setPanel('targets');
     setTargetView('upcoming');
     setSelectedTarget(undefined);
-    requestAnimationFrame(() => {
-      scroll.current?.scrollTo({ y: Math.max(0, planOffset.current - 12), animated: false });
-      if (!targetHeading.current) return;
-      if (Platform.OS === 'web') {
-        if (targetHeading.current instanceof HTMLElement) targetHeading.current.focus({ preventScroll: true });
-      } else AccessibilityInfo.sendAccessibilityEvent(targetHeading.current, 'focus');
-    });
+    requestAnimationFrame(() => focusBudgetSection(targetHeading.current, planOffset.current));
   }
 
   const openTargetMonth = useCallback((next: string, target: BudgetIrregularTargetRow) => {
@@ -682,10 +687,10 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
         keyboardDismissMode={purchaseExpanded ? formKeyboardDismissMode(Platform.OS) : undefined}
         automaticallyAdjustKeyboardInsets={purchaseExpanded && Platform.OS === 'ios'}>
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-4 sm:gap-4 sm:px-7 sm:pt-7 lg:px-9">
-          <View className="flex-row flex-wrap items-center justify-between gap-3">
-            <View className="min-w-0">
+          <View className={isCompact ? compactPageRow : 'flex-row flex-wrap items-center justify-between gap-3'}>
+            <View className={isCompact ? 'min-w-0 max-w-full grow' : 'min-w-0'}>
               <Text ref={budgetHeading} tabIndex={-1} accessibilityRole="header" aria-level={1}
-                className="text-[30px] font-semibold leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Budget</Text>
+                className={isCompact ? compactPageTitle : 'text-[30px] font-semibold leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]'}>Budget</Text>
               <Text className={muted}>Posted spending · USD</Text>
             </View>
             <ProfileShortcut placement="header" current="budget" />
@@ -736,15 +741,17 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             capError={monthCap.isError} onCap={capAction} capTrigger={capTrigger}
             canAdd={eligibleIds.size > 0 && !changing} onAdd={addLimit} transactions={postedTransactions} starter={starter}
             future={month > currentMonth} postedThrough={month === currentMonth && !cachedActivity ? formatShortDate(today) : undefined} /> : null}
-          <BudgetTools key={`purchase:${currentMonth}`} visible={month === currentMonth} expanded={purchaseExpanded}
-            categories={purchaseCategories} budget={purchaseBudget} today={today} unavailable={purchaseUnavailable}
-            onExpanded={(open) => setPurchaseMonth(open ? currentMonth : null)}
-            onCheckCash={purchaseBudget && credentialScope ? checkPurchaseCash : undefined}
-            onTargets={categories.isSuccess ? openUpcomingTargets : undefined}
-            onSavings={categories.isSuccess && ready && canPreviewSavings ? checkSavingsRoom : undefined}
-            savingsTrigger={savingsTrigger} />
-          {categories.isSuccess ? (
-            <>
+          {(isCompact ? ['plan', 'tools'] : ['tools', 'plan']).map((section) => section === 'tools' ? (
+            <BudgetTools key={`purchase:${currentMonth}`} visible={month === currentMonth} expanded={purchaseExpanded}
+              categories={purchaseCategories} budget={purchaseBudget} today={today} unavailable={purchaseUnavailable}
+              onExpanded={(open) => setPurchaseMonth(open ? currentMonth : null)}
+              onCheckCash={purchaseBudget && credentialScope ? checkPurchaseCash : undefined}
+              onTargets={categories.isSuccess ? openUpcomingTargets : undefined}
+              onSavings={categories.isSuccess && ready && canPreviewSavings ? checkSavingsRoom : undefined}
+              savingsTrigger={savingsTrigger} section={isCompact ? { id: toolsSectionId, heading: toolsHeading,
+                onLayout: ({ nativeEvent }) => { toolsOffset.current = nativeEvent.layout.y; } } : undefined} />
+          ) : categories.isSuccess ? (
+            <Fragment key="budget-plan">
               {notice?.month === month ? (
                 <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm font-medium text-mint-800 dark:text-mint-200">{notice.message}</Text>
               ) : null}
@@ -758,6 +765,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
                     onPanel={(value) => { setPanel(value); setSelectedTarget(undefined); }}
                     filter={CATEGORY_FILTERS.find(({ value }) => filter === value)?.label ?? 'All'}
                     onFilter={groupedRows.length || filter !== 'all' ? () => setMenu('filter') : undefined}
+                    tools={isCompact ? { sectionId: toolsSectionId,
+                      onPress: () => focusBudgetSection(toolsHeading.current, toolsOffset.current) } : undefined}
                     onOptions={() => setMenu('options')} />
 
                   {panel === 'tags' && profile.data ? (
@@ -892,8 +901,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
                 </Card>
                 {weeklyPace}
               </View>
-            </>
-          ) : null}
+            </Fragment>
+          ) : null)}
         </View>
       </ScrollView>
 

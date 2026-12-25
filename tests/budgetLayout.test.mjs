@@ -64,8 +64,8 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   const fields = new Map();
   let dialog;
   let index;
-  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint, variant }) => {
-    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint, variant });
+  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint, variant, className }) => {
+    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint, variant, className });
     return children ?? label;
   };
   const modules = {
@@ -2889,10 +2889,10 @@ test('the Budget starter puts setup before posted spending only for the current,
     onCap: () => actions.push('cap'), onAdd: () => actions.push('category') };
 
   const starter = view.render({ ...props, starter: showBudgetStarter([complete, complete], situation) });
-  assert.match(starter, /Start with one limit.*Monthly cap.*Category limit.*Net credit.*USD.*\$6\.50/);
+  assert.match(starter, /Start with one limit.*Set monthly cap.*Category limit.*Net credit.*USD.*\$6\.50/);
   assert.doesNotMatch(starter, /Flexible spending room|None set|Not set/);
   assert.equal(view.buttons.get('Set monthly cap').variant ?? 'primary', 'primary');
-  assert.equal(view.buttons.get('Add a category limit').variant, 'secondary');
+  assert.match(view.buttons.get('Add a category limit').className, /min-h-12.*border-mint-100\/30/);
   assert.deepEqual(actions, []);
   view.buttons.get('Set monthly cap').onPress();
   view.buttons.get('Add a category limit').onPress();
@@ -2922,9 +2922,9 @@ test('the first-limit card pairs compact actions and keeps posted evidence avail
         assert.equal(numberOfLines, undefined);
         return accessibilityRole === 'header' ? createElement(`h${level}`, null, children) : children;
       },
-      Pressable: ({ children, accessibilityLabel, onPress, 'aria-controls': controlsId, 'aria-expanded': expanded }) => {
+      Pressable: ({ children, className, accessibilityLabel, onPress, 'aria-controls': controlsId, 'aria-expanded': expanded }) => {
         if (controlsId) controls.set(controlsId, { onPress, expanded });
-        return createElement('button', { 'aria-label': accessibilityLabel, 'aria-controls': controlsId, 'aria-expanded': expanded }, children);
+        return createElement('button', { className, 'aria-label': accessibilityLabel, 'aria-controls': controlsId, 'aria-expanded': expanded }, children);
       },
     },
     '../SpendingTransactions': {
@@ -2936,11 +2936,15 @@ test('the first-limit card pairs compact actions and keeps posted evidence avail
     starter: true, summary: null, room: null, cap: budgetProgress(null, 1125), limits: budgetProgress(null, 1125),
     unplannedCents: 1125, overCount: 0, transactions: [{ id: 'posted-fixture' }], canAdd: true, postedThrough: 'Dec 25',
   };
+  view.render(props);
+  measure({ nativeEvent: { layout: { width: 286 } } });
   const phone = view.render(props);
-  assert.match(phone, /<h2>Start with one limit<\/h2><div class="gap-2 flex-row flex-wrap">Monthly capCategory limit/);
-  assert.match(phone, /Net posted.*USD.*Through Dec 25.*\$11\.25/);
+  assert.match(phone, /justify-center gap-3 px-3 py-4.*<h2>Start with one limit<\/h2><div class="items-start gap-x-1\.5 gap-y-2 flex-row flex-wrap">Set monthly cap.*Category limit/);
+  assert.match(view.buttons.get('Set monthly cap').className, /!px-2/);
+  assert.match(phone, /<button class="min-h-12 min-w-11[^"]+!px-2[^"]+" aria-label="Add a category limit">Category limit<\/button>/);
+  assert.match(phone, /Net posted.*USD.*\$11\.25Through Dec 25.*Calculation.*View transactions \(1\)/);
   assert.doesNotMatch(phone, /posted-fixture|\$0\.00|left/);
-  const [activityId, calculationId] = controls.keys();
+  const [calculationId, activityId] = controls.keys();
   assert.notEqual(activityId, calculationId);
   assert.deepEqual([...controls.values()].map(({ expanded }) => expanded), [false, false]);
   assert.ok(phone.includes(`id="${activityId}"`));
@@ -2953,6 +2957,7 @@ test('the first-limit card pairs compact actions and keeps posted evidence avail
   measure({ nativeEvent: { layout: { width: 952 } } });
   const desktop = view.render(props);
   assert.match(desktop, /overflow-hidden flex-row items-stretch.*Start with one limit.*Set monthly cap.*Add a category limit.*\$11\.25/);
+  assert.match(view.buttons.get('Set monthly cap').className, /!px-3/);
   assert.equal(controls.get(activityId).expanded, true);
   controls.get(calculationId).onPress();
   const calculation = view.render(props);
@@ -2962,12 +2967,15 @@ test('the first-limit card pairs compact actions and keeps posted evidence avail
   assert.equal(controls.get(calculationId).expanded, true);
 
   width = 320;
-  fontScale = 2;
-  measure({ nativeEvent: { layout: { width: 288 } } });
-  const largeText = view.render(props);
-  assert.match(largeText, /<h2>Start with one limit<\/h2><div class="gap-2 ">Set monthly capAdd a category limit/);
-  assert.doesNotMatch(largeText, /overflow-hidden flex-row items-stretch/);
-  assert.equal(controls.get(calculationId).expanded, true);
+  measure({ nativeEvent: { layout: { width: 286 } } });
+  for (const enlargedScale of [1.15, 2]) {
+    fontScale = enlargedScale;
+    const largeText = view.render(props);
+    assert.match(largeText, /<h2>Start with one limit<\/h2><div class="items-start gap-2 ">Set monthly cap.*Category limit/);
+    assert.match(view.buttons.get('Set monthly cap').className, /!px-3/);
+    assert.doesNotMatch(largeText, /overflow-hidden flex-row items-stretch/);
+    assert.equal(controls.get(calculationId).expanded, true);
+  }
 });
 
 function carryReviewFixture({ applyCarry = () => 1, checkPlans } = {}) {
@@ -3330,17 +3338,20 @@ test('Budget plan controls keep their visible actions on compact screens and ada
   const props = {
     panel: 'categories', onPanel: (value) => selected.push(value), filter: 'All', changing: false,
     onOptions: () => selected.push('options'), onFilter: () => selected.push('filter'),
+    tools: { sectionId: 'budget-tools', onPress: () => selected.push('tools') },
   };
-  assert.match(view.render(props), /CategoriesTargetsTag plansAll categoriesOptions/);
+  assert.match(view.render(props), /CategoriesTargetsTag plansAll categoriesBudget toolsOptions/);
   assert.equal(group.onKeyDown, movePickerFocus);
   assert.equal(buttons.get('Categories')['aria-pressed'], true);
   assert.equal(buttons.get('Tag plans')['aria-pressed'], false);
   buttons.get('Filter categories, All categories').onPress();
+  assert.equal(buttons.get('Budget tools')['aria-controls'], 'budget-tools');
+  buttons.get('Budget tools').onPress();
   buttons.get('More plan options').onPress();
   buttons.get('Irregular targets').onPress();
-  assert.deepEqual(selected, ['filter', 'options', 'targets']);
+  assert.deepEqual(selected, ['filter', 'tools', 'options', 'targets']);
   measured({ nativeEvent: { layout: { width: 680 } } });
-  assert.match(view.render({ ...props, filter: 'Flexible' }), /CategoriesIrregular targetsTag plansFlexibleOptions/);
+  assert.match(view.render({ ...props, filter: 'Flexible', tools: undefined }), /CategoriesIrregular targetsTag plansFlexibleOptions/);
   assert.match(group.className, /flex-row/);
   fontScale = 2;
   measured({ nativeEvent: { layout: { width: 390 } } });
@@ -3350,7 +3361,7 @@ test('Budget plan controls keep their visible actions on compact screens and ada
   assert.equal(buttons.get('Tag plans')['aria-pressed'], true);
 });
 
-function categoryPlanView({ deleteBudgetPlan = () => assert.fail('unexpected budget limit removal') } = {}) {
+function categoryPlanView({ compact = false, deleteBudgetPlan = () => assert.fail('unexpected budget limit removal') } = {}) {
   const grocery = { id: 'groceries', name: 'Groceries' };
   const excluded = { id: 'excluded', name: 'Excluded', exclude_from_budget: true };
   const group = { id: 'group', household_id: 'home', type: 'expense', name: 'Everyday' };
@@ -3366,6 +3377,9 @@ function categoryPlanView({ deleteBudgetPlan = () => assert.fail('unexpected bud
     'BudgetRepeatEditor', 'BudgetCapEditor', 'BudgetCopyPreview', 'BudgetHistoryReset',
     'BudgetWeeklyTarget', 'BudgetTagPlans', 'BudgetSavingsPreview'];
   let toolbar;
+  let tools;
+  const scrolls = [];
+  const focus = [];
   const view = budgetView('budget', {
     ...Object.fromEntries(editors.map((name) => [`../../components/budget/${name}`, {}])),
     '@mintea/core': {
@@ -3380,7 +3394,20 @@ function categoryPlanView({ deleteBudgetPlan = () => assert.fail('unexpected bud
       useQueryClient: () => ({}), useMutation: ({ mutationFn }) => ({ mutate: mutationFn }),
     },
     'react-native': {
-      Text: pass, View: pass, ScrollView: pass, Platform: { OS: 'web' },
+      AccessibilityInfo: { sendAccessibilityEvent: (node, action) => focus.push([node, action]) },
+      Text: ({ ref, children }) => {
+        if (ref) ref.current = children;
+        return children;
+      },
+      View: ({ onLayout, children }) => {
+        onLayout?.({ nativeEvent: { layout: { y: 360 } } });
+        return children;
+      },
+      ScrollView: ({ ref, children }) => {
+        if (ref) ref.current = { scrollTo: (offset) => scrolls.push(offset) };
+        return children;
+      },
+      Platform: { OS: compact ? 'ios' : 'web' },
       Pressable: ({ accessibilityLabel, children, onPress, accessibilityState }) => {
         const text = Array.isArray(children) ? children[0] : children;
         view.buttons.set(accessibilityLabel ?? text?.props?.children, { onPress, accessibilityState });
@@ -3393,7 +3420,7 @@ function categoryPlanView({ deleteBudgetPlan = () => assert.fail('unexpected bud
     },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
     '../../lib/authFlow': { budgetMonthFromLink: () => undefined },
-    '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: true }) },
+    '../../lib/breakpoints': { useBreakpoint: () => ({ isCompact: compact, isLarge: !compact }) },
     '../../lib/budgetPurchaseHandoff': {},
     '../../lib/choiceKeyboard': {},
     '../../lib/requestDeadline': { withRequestDeadline },
@@ -3407,11 +3434,19 @@ function categoryPlanView({ deleteBudgetPlan = () => assert.fail('unexpected bud
     '../../components/DialogFocusReturn': { DialogFocusReturn: empty },
     '../../components/budget/BudgetDialog': { BudgetDialog: pass },
     '../../components/budget/BudgetMonthNavigation': { BudgetMonthNavigation: empty, budgetMonthLabel: (month) => month },
-    '../../components/budget/BudgetPlanToolbar': { BudgetPlanToolbar: (props) => { toolbar = props; return null; } },
+    '../../components/budget/BudgetPlanToolbar': { BudgetPlanToolbar: (props) => { toolbar = props; return 'Category plan controls'; } },
     '../../components/budget/BudgetSummary': { BudgetSummary: ({ cap }) => `Net posted ${formatMoney(cap.spentCents)}` },
     '../../components/budget/BudgetSpendingRow': { BudgetSpendingRow: ({ label, entry, planningHint }) =>
       `${label} ${entry?.transactions.length ?? 0} transactions ${planningHint ?? ''}` },
-    '../../components/budget/BudgetTools': { BudgetTools: empty },
+    '../../components/budget/BudgetTools': { BudgetTools: (props) => {
+      tools = props;
+      if (props.section) {
+        props.section.heading.current = 'Budget tools';
+        props.section.onLayout({ nativeEvent: { layout: { y: 820 } } });
+      }
+      return 'Budget tools section';
+    } },
+    '../../components/budget/BudgetTargetTimeline': { BudgetTargetTimeline: empty },
     '../../components/budget/BudgetWeeklyPace': { BudgetWeeklyPace: empty },
     '../../components/budget/budgetStarter': { showBudgetStarter: () => false },
     '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({}) },
@@ -3421,11 +3456,29 @@ function categoryPlanView({ deleteBudgetPlan = () => assert.fail('unexpected bud
       Button: ({ label, accessibilityLabel, onPress }) => { view.buttons.set(accessibilityLabel ?? label, { onPress }); return label; }, Card: pass,
       ErrorNotice: ({ message }) => message,
       EmptyState: ({ title, message, action }) => createElement(Fragment, null, title, message, action),
-      Money: ({ cents }) => formatMoney(cents), Skeleton: empty,
+      Money: ({ cents }) => formatMoney(cents), PageHeader: empty, SegmentedControl: empty, Skeleton: empty,
     },
   }, 'default', '../apps/mintea/app/(tabs)/');
-  return { ...view, group, excluded, queries, toolbar: () => toolbar, setOffline: () => { online = false; } };
+  return { ...view, group, excluded, queries, scrolls, focus, toolbar: () => toolbar, tools: () => tools, setOffline: () => { online = false; } };
 }
+
+test('the Budget tools follow categories on phones and both section shortcuts scroll and focus their headings', () => {
+  const phone = categoryPlanView({ compact: true });
+  assert.match(phone.render(), /Category plan controls.*Budget tools section/);
+  assert.equal(phone.toolbar().tools.sectionId, phone.tools().section.id);
+  phone.toolbar().tools.onPress();
+  assert.deepEqual(phone.scrolls, [{ y: 808, animated: false }]);
+  assert.deepEqual(phone.focus, [['Budget tools', 'focus']]);
+  phone.tools().onTargets();
+  assert.match(phone.render(), /Upcoming targets.*Budget tools section/);
+  phone.paint();
+  assert.deepEqual(phone.scrolls.at(-1), { y: 348, animated: false });
+  assert.deepEqual(phone.focus.at(-1), ['Upcoming targets', 'focus']);
+
+  const desktop = categoryPlanView();
+  assert.match(desktop.render(), /Budget tools section.*Category plan controls/);
+  assert.equal(desktop.toolbar().tools, undefined);
+});
 
 function categoryActivity(id, label, amounts) {
   return {

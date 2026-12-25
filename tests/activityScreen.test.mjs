@@ -57,7 +57,7 @@ function renderedText(node) {
   return node?.props ? renderedText(node.props.children) : '';
 }
 
-function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390,
+function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390, height = 768,
   effects = false, platform = 'web', motionAllowed = true, document, consumeActivitySearch,
   accountActivity,
   routeKey = 'activity', initialScope = {}, access = { status: 'ready', revision: 0 },
@@ -166,7 +166,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
       Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput', SectionList: 'SectionList',
       ScrollView: 'ScrollView', ActivityIndicator: 'ActivityIndicator', RefreshControl: 'RefreshControl', Platform: { OS: platform },
       AccessibilityInfo: { sendAccessibilityEvent: (control, event) => nativeFocus.push({ control, event }) },
-      useWindowDimensions: () => ({ width, fontScale, height: 768 }),
+      useWindowDimensions: () => ({ width, fontScale, height }),
     },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
@@ -259,6 +259,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     list() { return this.find(({ type }) => type === 'SectionList'); },
     summary() { return this.find(({ props }) => props.testID === 'activity-result-summary'); },
     measure(width) { this.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } }); },
+    resizeHeight(nextHeight) { height = nextHeight; },
     setViewer(id, household_id) { profile.data = viewer = { ...viewer, id, household_id }; },
     changeSession() { sessionScope = {}; },
     revokeSession() { sessionCurrent = false; },
@@ -437,6 +438,52 @@ test('Activity names identical charges by their own date when focusing the rows'
     'Willow monthly dues, -$29.95, December 21, 2026, Uncategorized, Checking',
     'Willow monthly dues, -$29.95, November 21, 2026, Uncategorized, Checking',
   ]);
+});
+
+test('phone Activity keeps the canvas below the ledger and groups rows under sticky dates', () => {
+  const { TransactionRow } = transactionComponents();
+  const screen = activityScreen({ platform: 'android', width: 390, wide: false });
+  const purchase = { ...transaction, household_id: 'household', account_id: accountId,
+    description: 'Willow ceramics', is_hidden: false };
+  screen.page.data.pages[0].transactions = [purchase, { ...purchase, id: 'second' },
+    { ...purchase, id: 'yesterday', date: '2026-12-20' }];
+  screen.render();
+  const ledger = () => screen.find(({ props }) => props.testID === 'transaction-ledger');
+  const list = screen.list().props;
+
+  assert.doesNotMatch(ledger().props.className, /bg-white|dark:bg-ink-900/);
+  assert.equal(list.stickySectionHeadersEnabled, true);
+  assert.deepEqual(list.contentContainerStyle, { paddingHorizontal: 16, paddingBottom: 32 });
+  assert.equal(list.sections.length, 2);
+  for (const section of list.sections) {
+    const dateHeader = list.renderSectionHeader({ section });
+    assert.match(dateHeader.props.className, /border-x .*bg-ink-50 px-3 .*dark:bg-ink-950 sm:px-4/);
+    assert.equal(dateHeader.props.children[0].props.accessibilityRole, 'header');
+    assert.ok([...elements(dateHeader)].some(({ type, props }) => type === 'TransactionAmount' && props.alignRight));
+    section.data.forEach((item, index) => {
+      const row = list.renderItem({ item, index, section });
+      assert.match(row.props.className, /border-x .*bg-white .*dark:bg-ink-900/);
+      assert.equal(row.props.className.includes('rounded-t-2xl'), index === 0);
+      assert.equal(row.props.className.includes('rounded-b-2xl'), index === section.data.length - 1);
+      const button = TransactionRow(row.props.children.props).props.children[0];
+      assert.match(button.props.className, /px-3 .*sm:px-4 .*min-h-\[68px\] flex-wrap items-start/);
+    });
+  }
+
+  screen.page.data.pages[0].transactions = [];
+  screen.render();
+  assert.doesNotMatch(ledger().props.className, /bg-white|dark:bg-ink-900/);
+  assert.match(renderedText(screen.list().props.ListEmptyComponent), /No transactions yet/);
+
+  for (const [width, wide, gutter] of [[320, false, 16], [390, false, 16], [768, true, 0], [1260, true, 0]]) {
+    const web = activityScreen({ platform: 'web', width, wide });
+    web.page.data.pages[0].transactions = [purchase];
+    web.render();
+    const list = web.list().props;
+    assert.deepEqual(list.style, { flex: 1, minHeight: 0 });
+    assert.deepEqual(list.contentContainerStyle, { paddingHorizontal: gutter, paddingBottom: 32 });
+    assert.equal(list.stickySectionHeadersEnabled, true);
+  }
 });
 
 test('Activity account filters and merchant search use the same qualified labels and keep filters keyed by ID', () => {
@@ -825,7 +872,9 @@ test('Transactions offers a named import action and keeps Add one click away on 
     assert.match(addAction.props.className, /min-h-11 min-w-11/);
     const header = screen.find(({ props }) => Array.isArray(props.children) &&
       props.children.some((node) => node?.props?.children === 'Transactions'));
-    assert.match(header.props.className, /flex-wrap/);
+    // The UI proxy returns the export name for the shared phone styles.
+    assert.match(header.props.className, width < 768 ? /compactPageRow px-4/ : /flex-wrap/);
+    if (width < 768) assert.match(header.props.children[0].props.className, /compactPageTitle/);
     const [, profile, actions] = header.props.children;
     assert.equal(profile.type, 'ProfileShortcut');
     assert.deepEqual(profile.props, { placement: 'header', current: 'transactions' });
@@ -3123,6 +3172,55 @@ test('phone Activity keeps touch targets, saved search return and selection avai
     assert.equal(screen.action('Exit transaction selection'), undefined);
     assert.equal(screen.action('Search transactions').props.role, 'searchbox');
   }
+});
+
+test('short landscape keeps the Activity search and scopes on a second row with room to reflow', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = activityScreen({ platform, width: 660, height: 340, wide: false });
+    screen.page.data.pages[0].transactions = [{ ...transaction, is_hidden: false, account_id: accountId }];
+    screen.render();
+    const find = (id) => screen.find(({ props }) => props.testID === id);
+    const entryActions = find('transaction-entry-actions');
+    assert.ok(!entryActions.props.className.split(' ').includes('w-full'));
+    assert.deepEqual(entryActions.props.children.filter(Boolean).map(({ props }) => props.accessibilityLabel),
+      ['Add transaction', 'Refresh transactions', 'Import transactions']);
+    assert.ok(screen.find(({ type }) => type === 'ProfileShortcut'));
+    assert.equal(screen.action('Search transactions').props.placeholder, 'Search');
+    const refinements = find('transaction-refinements');
+    assert.match(refinements.props.className, /flex-row flex-wrap/);
+    assert.ok([...elements(refinements)].includes(screen.action('Needs review')));
+    assert.match(find('transaction-search-toolbar').props.className, /\bmax-w-full basis-\[260px\]/);
+    for (const label of ['Add transaction', 'Refresh transactions', 'Import transactions', 'Transaction filters', 'Saved searches', 'Select transactions']) {
+      assert.match(screen.action(label).props.className, /min-h-11 min-w-11/);
+    }
+    const search = screen.action('Search transactions');
+    assert.equal(search.props.role, 'searchbox');
+    search.props.onSubmitEditing({ nativeEvent: { text: 'Willow ceramics' } });
+    screen.resizeHeight(190);
+    screen.render();
+    assert.equal(screen.action('Search transactions').props.value, 'Willow ceramics');
+    assert.equal(screen.action('Search transactions').props.ref, search.props.ref);
+    assert.match(find('transaction-refinements').props.className, /flex-row flex-wrap/);
+
+    screen.action('Needs review').props.onPress();
+    screen.render();
+    assert.equal(screen.action('Needs review').props.accessibilityState.selected, true);
+    screen.action('Transaction filters').props.onPress();
+    screen.render();
+    assert.equal(screen.action('Transaction filters').props.accessibilityState.expanded, true);
+    screen.action('Import transactions').props.onPress({ currentTarget: {} });
+    assert.equal(screen.opened.at(-1), '/import');
+    const panel = find('activity-controls');
+    assert.equal(panel.props.keyboardShouldPersistTaps, 'handled');
+    assert.equal(panel.props.nestedScrollEnabled, true);
+    assert.equal(screen.list().props.stickySectionHeadersEnabled, true);
+  }
+
+  const largeText = activityScreen({ width: 660, height: 340, wide: false, fontScale: 2 });
+  largeText.render();
+  const largeTextActions = largeText.find(({ props }) => props.testID === 'transaction-entry-actions');
+  assert.ok(largeTextActions.props.className.split(' ').includes('w-full'));
+  for (const label of ['Needs review', 'Transaction filters', 'Import transactions', 'Search transactions']) assert.ok(largeText.action(label));
 });
 
 test('the filter control stays labeled across phone, tablet and desktop layouts', () => {

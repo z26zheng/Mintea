@@ -15,6 +15,7 @@ import { useAuth } from '../lib/auth';
 import { useBreakpoint } from '../lib/breakpoints';
 import { useDeviceLock } from '../lib/deviceLock';
 import { deviceLockCoversSession } from '../lib/deviceLockState';
+import { watchBrowserFileHandoff } from '../lib/fileHandoff';
 import { withRequestDeadline } from '../lib/requestDeadline';
 import { saveTextFile } from '../lib/saveFile';
 import { useDismiss } from '../lib/useDismiss';
@@ -49,6 +50,7 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
   const ready = useRef(false);
   const pendingRead = useRef<AbortController>(null);
   const pendingWrite = useRef<AbortController>(null);
+  const handedOffExport = useRef<AbortController>(null);
   const currentSession = useRef(isCurrentSession);
   const scroll = useRef<ScrollView>(null);
   const content = useRef<View>(null);
@@ -130,7 +132,8 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
       active.current = false;
       ready.current = false;
       pendingRead.current?.abort();
-      pendingWrite.current?.abort();
+      if (pendingWrite.current !== handedOffExport.current) pendingWrite.current?.abort();
+      handedOffExport.current = null;
       pendingRead.current = null;
       pendingWrite.current = null;
     };
@@ -187,6 +190,7 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
     const stillWorking = () => isCurrent() && isCurrentSession() && pendingWrite.current === controller;
     setBusy(true);
     setNotice('');
+    let stopWatchingBrowser: (() => void) | undefined;
     try {
       if (change) {
         try {
@@ -202,13 +206,14 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
           await reload();
         }
       } else {
+        if (Platform.OS === 'web') stopWatchingBrowser = watchBrowserFileHandoff(controller);
         const contents = creditJournalExport(journal);
         const resumeGeneration = device?.getSnapshot().nativeResumeGeneration;
         // Refocusing after a failed live check must never revive a file
         // whose final verification was skipped while this screen was hidden.
         let retired = false;
         const canExport = () => {
-          if (retired) return false;
+          if (retired || controller.signal.aborted) return false;
           const lock = device?.getSnapshot();
           retired = !stillWorking() || !isCreditForeground() || !route.isFocused() || Boolean(lock &&
             (lock.appState !== 'active' || lock.nativeResumeGeneration !== resumeGeneration ||
@@ -229,9 +234,14 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
             acceptJournal(current);
             throw new Error('Your history changed. Check the updated entries and export again.');
           }
-        }, { signal: controller.signal, timeoutMs: 15_000, onHandoff() {} });
+        }, { signal: controller.signal, timeoutMs: 15_000, onHandoff() {
+          stopWatchingBrowser?.();
+          handedOffExport.current = controller;
+        } });
       }
     } finally {
+      stopWatchingBrowser?.();
+      if (handedOffExport.current === controller) handedOffExport.current = null;
       if (pendingWrite.current === controller) {
         pendingWrite.current = null;
         if (isCurrent()) setBusy(false);

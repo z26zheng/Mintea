@@ -342,29 +342,40 @@ const identifierSeparators = /[^\p{L}\p{N}]+/gu;
 const foldIdentifier = (text: string) => text.normalize('NFKC').toLowerCase();
 const identifierKey = (text: string) => foldIdentifier(text).replace(identifierSeparators, '');
 
-function privateIdentifiers(element: Element, insidePrivateField = false, keys = new Set<string>()) {
-  const privateField = insidePrivateField || /(?:Id|Ref)$/.test(element.name) ||
+function privateIdentifiers(element: Element, insidePrivateField = false, keys = new Set<string>(), references = new Set<string>()) {
+  const reference = /(?:Id|Ref)$/.test(element.name);
+  const privateField = insidePrivateField || reference ||
     ['IBAN', 'Othr', 'Refs', 'PstlAdr', 'Svcr', 'DbtrAcct', 'CdtrAcct', 'RltdAgts', 'Prxy'].includes(element.name);
   // A country code in a postal address is shared by many ordinary names
   // (for instance, a German address and a merchant containing "de").
   if (!element.children.length && privateField && element.value.length <= 512 &&
       !['Ctry', 'CtryOfRes', 'Ccy', 'Cd'].includes(element.name)) {
     const key = identifierKey(element.value);
-    if (key.length > 1) keys.add(key);
+    if (key) {
+      keys.add(key);
+      if (reference) references.add(key);
+    }
   }
-  for (const node of element.children) privateIdentifiers(node, privateField, keys);
-  return keys;
+  for (const node of element.children) privateIdentifiers(node, privateField, keys, references);
+  return { keys, references };
 }
 
 // An identifier from one entry may be copied into another entry's label.
 // Index the whole statement once. Dropping longer keys with a known prefix
 // lets us find a match using one binary search per character of a narration,
 // instead of scanning every transaction reference for every row.
-function narrationFilter(keys: Set<string>) {
-  const longer: string[] = [];
+function narrationFilter({ keys, references }: ReturnType<typeof privateIdentifiers>) {
+  const embedded: string[] = [];
   for (const key of [...keys].sort()) {
-    const previous = longer.at(-1);
-    if (key.length >= 4 && (!previous || !key.startsWith(previous))) longer.push(key);
+    // A single digit is sensitive even when adjacent to letters. Numeric
+    // references use complete digit runs below, so a short prefix cannot
+    // hide a longer mixed identifier or match an unrelated larger number.
+    if (key.length < 2 || /^\p{Nd}+$/u.test(key)) continue;
+    // Short address fragments and initials are common in ordinary names.
+    // Keep actual bank identifiers and mixed references in the index.
+    if (key.length < 4 && !references.has(key) && !/\p{Nd}/u.test(key)) continue;
+    const previous = embedded.at(-1);
+    if (!previous || !key.startsWith(previous)) embedded.push(key);
   }
   const hasNumericReference = (text: string) => text.match(/\p{Nd}+/gu)?.some((run) => keys.has(run));
   return (text: string) => {
@@ -374,18 +385,18 @@ function narrationFilter(keys: Set<string>) {
     // Compare entire runs so a reference such as 07 does not match 107.
     if (keys.has(normalized) || hasNumericReference(normalized)) return true;
     for (const word of words) {
-      if ((word.length < 4 && keys.has(word)) || hasNumericReference(word)) return true;
+      if (keys.has(word) || hasNumericReference(word)) return true;
     }
-    for (let start = 0; start <= normalized.length - 4; start++) {
+    for (let start = 0; start <= normalized.length - 2; start++) {
       const suffix = normalized.slice(start);
       let lo = 0;
-      let hi = longer.length;
+      let hi = embedded.length;
       while (lo < hi) {
         const mid = Math.floor((lo + hi) / 2);
-        if (longer[mid]! <= suffix) lo = mid + 1;
+        if (embedded[mid]! <= suffix) lo = mid + 1;
         else hi = mid;
       }
-      if (lo && suffix.startsWith(longer[lo - 1]!)) return true;
+      if (lo && suffix.startsWith(embedded[lo - 1]!)) return true;
     }
     return false;
   };
@@ -449,7 +460,7 @@ export function parseCamtStatement(text: string, rowLimit: number) {
   checkCurrencyAndStructure(root, currency);
   const accountKeys = privateIdentifiers(root);
   const accountName = identifierKey(field(account, 'Nm'));
-  if (accountName) accountKeys.add(accountName);
+  if (accountName) accountKeys.keys.add(accountName);
   const hasIdentifier = narrationFilter(accountKeys);
 
   const totals = { DBIT: { count: 0, cents: 0n }, CRDT: { count: 0, cents: 0n } };

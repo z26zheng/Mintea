@@ -247,10 +247,11 @@ export function AuthButton({ label, onPress, icon, secondary = false, loading = 
   );
 }
 
-export function AuthTextButton({ label, onPress, disabled = false }: {
+export function AuthTextButton({ label, onPress, disabled = false, className = '' }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  className?: string | undefined;
 }) {
   return (
     <Pressable
@@ -258,7 +259,7 @@ export function AuthTextButton({ label, onPress, disabled = false }: {
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      className="min-h-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300"
+      className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${className}`}
     >
       <Text className={`text-center text-sm font-semibold ${
         disabled ? 'text-ink-600 dark:text-ink-300' : 'text-mint-800 dark:text-mint-300'

@@ -20,8 +20,10 @@ import {
 import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { Card, ErrorNotice, Money } from '../ui';
+import { FittedAccountBalance } from '../accounts/FittedAccountBalance';
 import { FinancialChart, balancePointStatus } from '../FinancialChart';
 import { TrendControls, type TrendDisplay } from './TrendControls';
+import { LeafContours } from './MonthlyCards';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { overviewBalanceFooter } from '../../lib/overviewLayout';
 import type { overviewHistoryScope } from './overviewReadScope';
@@ -70,7 +72,7 @@ export function TrendPanel({
   allowPreview?: boolean;
 }) {
   const { colors } = useTheme();
-  const { fontScale: deviceScale, width: windowWidth } = useWindowDimensions();
+  const { fontScale: deviceScale, width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [webTextScale, setWebTextScale] = useState(1);
   const fontScale = Math.max(1, deviceScale, webTextScale);
   const [localDisplay, setLocalDisplay] = useState(DEFAULT_TREND_DISPLAY);
@@ -82,18 +84,21 @@ export function TrendPanel({
   const [panelWidth, setPanelWidth] = useState(0);
   const [footerWidth, setFooterWidth] = useState(0);
   const readableWidth = (panelWidth || windowWidth || 0) / Math.max(1, fontScale);
+  // With no history the Net worth heading already identifies the amount.
+  // Preserve the recorded date or coverage explanation for every dated value.
+  const shortLandscape = windowWidth > windowHeight && windowHeight / fontScale < 370;
+  const conciseStart = startingHistory && (shortLandscape || (readableWidth < 380 && fontScale >= 1.5));
   const small = readableWidth < 440;
   const narrow = readableWidth < 340;
   const plotHeight = panelWidth > 520 ? 183 : narrow ? 108 : small ? 123 : 154;
-  // The range has its own spacing budget. Keep six 44-point targets on
-  // one row whenever possible, with a balanced two-row fallback.
-  const rangeWidth = RANGE_PRESETS.length * 44;
+  // Keep a full touch target for each range before placing all six in one row.
+  const rangeWidth = RANGE_PRESETS.length * (Platform.OS === 'android' ? 48 : 44);
   const twoRows = readableWidth < rangeWidth;
   // Explicit rows keep native layout from wrapping six flexible controls
   // into uneven columns as the panel is measured.
   const ranges = twoRows ? [RANGE_PRESETS.slice(0, 3), RANGE_PRESETS.slice(3)] : [RANGE_PRESETS];
-  const rangeInset = readableWidth >= rangeWidth + 40 ? 'mx-3 p-1 sm:mx-4'
-    : readableWidth >= rangeWidth + 8 || twoRows ? 'p-1' : 'py-1';
+  const rangeInset = readableWidth >= rangeWidth + 40 || twoRows ? 'mx-3 p-1 sm:mx-4'
+    : readableWidth >= rangeWidth + 8 ? 'p-1' : 'py-1';
   const definition = FINANCIAL_METRIC_DEFINITIONS[metric];
   // Balance lines draw changes on the dates they were recorded.
   const granularity = metric !== 'cashFlow' && chart === 'line'
@@ -231,7 +236,7 @@ export function TrendPanel({
   const selector = !balancesStale && !noBalanceScope && !startingHistory ? (
     <View accessibilityRole="radiogroup" accessibilityLabel="Chart range"
       {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}
-      className={`rounded-2xl bg-ink-50 dark:bg-ink-950 ${inlineRanges ? 'w-[304px] p-1' : 'mb-3 sm:mb-4 ' + rangeInset}`}>
+      className={`rounded-2xl bg-ink-50 dark:bg-ink-950 ${inlineRanges ? 'w-[304px] p-1' : 'mb-2 sm:mb-4 ' + rangeInset}`}>
       {ranges.map((row, index) => (
         <View key={index} className="flex-row items-stretch">
           {row.map((option) => {
@@ -243,10 +248,10 @@ export function TrendPanel({
                   onPreset(option);
                 }}
                 tabIndex={Platform.OS === 'web' ? (selected ? 0 : -1) : undefined}
-                className={`min-h-[44px] min-w-0 flex-1 items-center justify-center rounded-full ${selected
-                  ? `${ring} bg-ink-900 focus-visible:ring-mint-300 dark:bg-mint-300 dark:focus-visible:ring-ink-950`
-                  : `${focus} hover:bg-ink-100 dark:hover:bg-ink-800`}`}>
-                <Text className={`text-xs font-semibold ${selected ? 'text-white dark:text-ink-950' : 'text-ink-600 dark:text-ink-300'}`}>
+                className={`min-h-[44px] android:min-h-[48px] min-w-0 flex-1 items-center justify-center rounded-xl border ${focus} ${selected
+                  ? 'border-mint-200 bg-mint-100 dark:border-mint-800 dark:bg-mint-900'
+                  : 'border-transparent hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700'}`}>
+                <Text className={`text-xs ${selected ? 'font-bold text-mint-900 dark:text-mint-100' : 'font-semibold text-ink-600 dark:text-ink-300'}`}>
                   {option === 'ALL' ? '5Y' : option}
                 </Text>
               </Pressable>
@@ -289,6 +294,10 @@ export function TrendPanel({
     Math.max(1, ...totals.map(({ amount }) => (amount ?? 'Out of range').length)),
     accountLabel.length * 8 + 24 + (footerAction ? footerAction.label.length * 8 + 24 : 0),
   );
+  // The web layout measures rem units. A fixed inline pixel size would
+  // leave the amounts behind when the reader increases the text size.
+  const amountType = fontSize === 20 ? 'text-xl leading-[1.5625rem]' : 'text-sm leading-[1.125rem]';
+  const nativeAmountStyle = Platform.OS === 'web' ? undefined : { fontSize, lineHeight: Math.ceil(fontSize * 1.25) };
   const inlineUpdate = footerAction && (!accountTotals || inlineActions);
   const inlineAccounts = accountTotals ? inlineActions : !small;
   const plot = total === null ? null : (
@@ -303,7 +312,8 @@ export function TrendPanel({
   const controlledPlot = canPreview ? <View nativeID={chartId}>{plot}</View> : plot;
 
   return (
-    <Card className="grow overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
+    <Card className={`grow overflow-hidden px-1 sm:px-2 ${conciseStart ? 'pt-[4px]' : 'pt-2 sm:pt-3'} ${startingHistory ? '!bg-[#F1FBF5] dark:!bg-[#102D25]' : ''}`}>
+      {startingHistory ? <LeafContours quiet /> : null}
       {/* Browser text zoom resizes rem units independently of the window.
           Observe one rem without affecting card layout or focus. */}
       {Platform.OS === 'web' ? (
@@ -321,7 +331,7 @@ export function TrendPanel({
         <View className={`mx-3 flex-row flex-wrap items-center justify-between gap-x-2 ${preview ? 'border-t border-ink-100 dark:border-ink-800' : ''}`}>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: !preview }} aria-expanded={!preview}
             aria-controls={chartId} onPress={preview ? openPreview : () => setExpandedScope(null)}
-            className={`min-h-11 android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+            className={`min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
             <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
               {preview ? 'Explore chart' : 'Collapse chart'}
             </Text>
@@ -329,7 +339,7 @@ export function TrendPanel({
           </Pressable>
           {preview ? (
             <Pressable accessibilityRole="button" onPress={openAccounts} accessibilityHint={`Open account balances in ${currency}.`}
-              className={`min-h-11 android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+              className={`min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
               <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">{accountLabel}</Text>
               <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
             </Pressable>
@@ -342,7 +352,7 @@ export function TrendPanel({
         <View accessibilityLiveRegion="polite" className="gap-2 px-4 py-4">
           {summary ? <>
             <Text className="text-sm text-ink-600 dark:text-ink-300">Last loaded net worth</Text>
-            <Money cents={summary.netCents} currency={currency} size="xl" />
+            <FittedAccountBalance cents={summary.netCents} currency={currency} />
           </> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Refresh Overview to check the trend and source balances.</Text>
         </View>
@@ -351,11 +361,11 @@ export function TrendPanel({
           No {currency} accounts are included in net worth.
         </Text>
       ) : currentTotal || singleBalance || partialSingleBalance ? (
-        <View className="grow justify-center gap-1.5 px-4 pb-2 pt-1 sm:pt-2">
-          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
+        <View className={`grow justify-center gap-1.5 px-4 pb-2 ${conciseStart ? '' : 'pt-1 sm:pt-2'}`}>
+          {!conciseStart ? <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
             {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
-          </Text>
-          <Money cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} size="xl" />
+          </Text> : null}
+          <FittedAccountBalance cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} />
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {partialSingleBalance ? `History covers ${partialSingleBalance.coverage.coveredAccounts} of ${partialSingleBalance.coverage.eligibleAccounts} accounts on ${formatFullDate(partialSingleBalance.date)}.`
               : singleBalance ? 'A second balance date starts the trend.'
@@ -377,7 +387,7 @@ export function TrendPanel({
         </Text>
       ) : total === null ? (
         <View className="gap-2 px-4 py-5">
-          {metric === 'netWorth' && summary && !unverifiedNotice ? <Money cents={summary.netCents} currency={currency} size="xl" /> : null}
+          {metric === 'netWorth' && summary && !unverifiedNotice ? <FittedAccountBalance cents={summary.netCents} currency={currency} /> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice ?? definition.emptyMessage}</Text>
         </View>
       ) : preview ? null : controlledPlot}
@@ -419,8 +429,8 @@ export function TrendPanel({
                     <View key={label} className={`min-w-0 gap-1 ${columns ? 'flex-1' : ''}`}>
                       <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{showCurrentTotals ? label : `Latest ${label.toLowerCase()}`}</Text>
                       {amount === null ? <Money cents={null} currency={currency} size="sm" /> : (
-                        <Text accessibilityLabel={amount} style={{ fontSize, lineHeight: Math.ceil(fontSize * 1.25) }}
-                          className="max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                        <Text accessibilityLabel={amount} style={nativeAmountStyle}
+                          className={`max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${amountType}`}>
                           {columns ? amount : groupedAmount(amount)}
                         </Text>
                       )}

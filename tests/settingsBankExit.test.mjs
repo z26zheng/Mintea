@@ -177,6 +177,36 @@ test('a connection review checks bank status before offering the generic stateme
   bank.queryClient.clear();
 });
 
+test('a saving exchange also blocks statement import from Settings and stale presses', () => {
+  const bank = bankAction('BankSettings', 'BankSettings');
+  bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+  const read = { isSuccess: true, isFetchedAfterMount: true, data: [], refetch() {} };
+  bank.reads.set('plaid-items', read);
+  const action = (topic) => bank.find({ topic, phoneDrafts: {} }, 'Button', 'Import statements');
+  const previous = action('connections');
+  assert.equal(previous.disabled, false);
+  for (const phase of ['exchanging', 'recovering']) {
+    bank.setExchangeReview({ phase });
+    previous.onPress();
+    for (const topic of ['connections', 'connect', null]) {
+      const blocked = action(topic);
+      assert.equal(blocked.disabled, true);
+      blocked.onPress();
+    }
+  }
+  assert.deepEqual(bank.routes, []);
+  bank.setExchangeReview({ phase: 'unconfirmed' });
+  bank.reads.set('plaid-items', { ...read, isFetching: true });
+  assert.equal(action('connect').disabled, true);
+  bank.reads.set('plaid-items', read);
+  const reviewed = action('connections');
+  assert.equal(reviewed.disabled, false);
+  bank.changeSession();
+  reviewed.onPress();
+  assert.deepEqual(bank.routes, []);
+  bank.queryClient.clear();
+});
+
 test('an unconfirmed exchange needs a fresh in-scope read and explicit acknowledgment', async () => {
   const bank = bankAction('BankSettings', 'BankSettings');
   const props = { topic: 'connect', phoneDrafts: {} };
@@ -251,12 +281,16 @@ test('the owner of an unsupported bank can open import without sending a destina
   const bank = bankAction('BankSettings', 'Bank');
   const unsupported = { ...item, status: 'error', error_code: 'ITEM_NOT_SUPPORTED' };
   const fallback = () => 'connections heading';
-  const props = { item: unsupported, verifiedStatus: true, fallback };
+  const props = { item: unsupported, verifiedStatus: true, onImport: (opener) => bank.routes.push(['/import', opener, fallback]) };
   const opener = {};
   const button = bank.find(props, 'Button', 'Import statements');
   assert.equal(button.disabled, false);
   button.onPress({ currentTarget: opener });
   assert.deepEqual(bank.routes, [['/import', opener, fallback]]);
+  const blocked = bank.find({ ...props, onImport: undefined }, 'Button', 'Import statements');
+  assert.equal(blocked.disabled, true);
+  blocked.onPress({ currentTarget: opener });
+  assert.equal(bank.routes.length, 1);
   assert.equal(bank.find(props, 'LinkAccountButton', 'Reconnect'), undefined);
   assert.ok(bank.find(props, 'Button', 'Disconnect'));
 

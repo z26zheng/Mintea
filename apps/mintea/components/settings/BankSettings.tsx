@@ -32,7 +32,7 @@ const offlineDisconnect = new Error('Connect to the internet before disconnectin
 const unconfirmedDisconnect = 'Could not confirm this disconnection. Check its current status before trying again.';
 
 function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef,
-  refreshing, verifiedStatus, refreshStatus, fallback }: {
+  refreshing, verifiedStatus, refreshStatus, onImport }: {
   expanded: boolean;
   onToggle: () => void;
   busy: boolean;
@@ -47,10 +47,9 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   refreshing: boolean;
   verifiedStatus: boolean;
   refreshStatus: () => Promise<void>;
-  fallback: () => unknown;
+  onImport?: (opener: unknown) => void;
 }) {
   const { client, session, sessionScope } = useAuth();
-  const openModal = useRouteModal();
   const queries = useQueryClient();
   const [action, setAction] = useState<'phone' | 'disconnect' | null>(null);
   const [checking, setChecking] = useState(false);
@@ -246,8 +245,8 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
                 <LinkAccountButton label="Reconnect" itemId={item.id} onLinked={() => queries.invalidateQueries()} />
               ) : null}
               {health.action === 'import-statement' ? (
-                <Button label="Import statements" variant="secondary" disabled={busy || refreshing || !verifiedStatus}
-                  onPress={(event) => openModal('/import', event.currentTarget, fallback)} />
+                <Button label="Import statements" variant="secondary" disabled={busy || refreshing || !verifiedStatus || !onImport}
+                  onPress={(event) => { if (!busy && !refreshing && verifiedStatus) onImport?.(event.currentTarget); }} />
               ) : null}
               <Button label="Disconnect" variant="secondary" disabled={disconnectBusy} onPress={() => setAction('disconnect')} />
             </View>
@@ -387,7 +386,12 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   }, [focused, incoming, incomingBank, settled, topic, unavailable]);
 
   const canSync = verifiedStatus && !!visibleItems?.some((item) => item.owner_user_id === userId && !pendingModes.has(item.id));
-  const canImport = !busy && (topic !== 'connections' || (settled && items.isFetchedAfterMount));
+  const canImport = !busy && !exchangeBusy &&
+    ((!exchangeReview && topic !== 'connections') || (settled && items.isFetchedAfterMount));
+  function importStatement(opener: unknown) {
+    if (!canImport || !isCurrentSession() || (exchange?.read() ?? null) !== exchangeReview) return;
+    openModal('/import', opener, () => connectionsHeading.current);
+  }
   const refresh = useAccountRefresh(canSync);
   return (
     <View className="gap-3">
@@ -436,7 +440,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                   refreshing={items.isFetching || progress.isFetching}
                   verifiedStatus={verifiedStatus}
                   refreshStatus={refreshStatus}
-                  fallback={() => connectionsHeading.current}
+                  onImport={canImport ? importStatement : undefined}
                   targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
                   phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft, expected) => onPhoneDraft(item.id, draft, expected)}
                   onToggle={() => {
@@ -484,9 +488,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         </Text>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{statementAccountGuidance}</Text>
         <Button ref={importButton} label="Import statements" variant="secondary" disabled={!canImport}
-          onPress={() => {
-            if (canImport && isCurrentSession()) openModal('/import', importButton.current, () => connectionsHeading.current);
-          }} />
+          onPress={() => importStatement(importButton.current)} />
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
           Already use SimpleFIN Bridge? You can manage it in Import.
         </Text>

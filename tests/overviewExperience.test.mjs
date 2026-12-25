@@ -11,7 +11,7 @@ import * as overviewReadScope from '../apps/mintea/components/overview/overviewR
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { addBillDays, recurringTotals } from '../packages/core/src/domain/recurring.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
-import { formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { BUDGET_CURRENCY, monthlyBudget } from '../packages/core/src/domain/budget.ts';
 import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
@@ -40,8 +40,10 @@ function loadOverview(file, modules, globals = {}) {
   const require = createRequire(import.meta.url);
   const exports = {};
   if (file === 'TrendPanel.tsx') {
+    modules['../accounts/FittedAccountBalance'] ??= { FittedAccountBalance: modules['../ui'].Money };
     modules['../../lib/useMotionAllowed'] = loadMotionHook({ react: require('react'), ...modules });
     modules['../../lib/overviewLayout'] = overviewLayout;
+    modules['./MonthlyCards'] ??= { LeafContours: ({ quiet }) => quiet ? '[quiet leaf]' : null };
   }
   new Function('require', 'exports', ...Object.keys(globals), compiled)(
     (id) => modules[id] ?? require(id), exports, ...Object.values(globals),
@@ -671,6 +673,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   let retries = 0;
   let windowWidth = 320;
   let bankRead = {};
+  let exchangeReview = null;
   const router = { navigate: (route) => routes.push(route) };
   const bankConnectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
   const ui = { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
@@ -681,8 +684,11 @@ test('first-account setup keeps manual and budget actions available while bank a
     'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'self' } } }) },
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
+    '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
+      usePlaidExchangeReview: () => ({ review: exchangeReview }) },
     '../PlaidLink': { LinkAccountButton: ({ label, beforeLink, description, statementHelp }) => createElement('div', null,
-      beforeLink, label, description, statementHelp ? 'Can’t find your bank?' : null) }, '../ui': ui,
+      beforeLink, exchangeReview ? 'Review the interrupted link' : label, description, statementHelp ? 'Can’t find your bank?' : null) }, '../ui': ui,
+    '../PlaidLinkFailure': { PlaidConnectionSaving: () => createElement('p', { 'aria-live': 'polite' }, 'Saving your bank connection…') },
   });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router, useNavigation: () => router }, 'react-native': {
@@ -695,6 +701,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   });
   const render = (read) => {
     bankRead = read;
+    actions.clear();
     return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page: 'Accounts' }, 'Credit center shortcut'));
   };
   assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
@@ -720,6 +727,36 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Can’t find your bank\?.*Open Budget/);
   assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import statements.*Credit center shortcut/);
   assert.doesNotMatch(render({ data: [], isSuccess: true }), /Skip for now/);
+
+  for (const phase of ['exchanging', 'recovering']) {
+    exchangeReview = { phase };
+    for (const [bankRead, stillAvailable] of [
+      [{ data: [], isSuccess: true, isFetching: true }, 'Open Budget'],
+      [{ isError: true }, 'Retry bank connections'],
+      [{ isPaused: true }, 'Retry bank connections'],
+      [{ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true }, 'Review bank connections'],
+      [{ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }, 'Retry bank connections'],
+    ]) {
+      const saving = render(bankRead);
+      assert.match(saving, /aria-live="polite">Saving your bank connection…/);
+      assert.doesNotMatch(saving, /Add manual account|Import statements|You can continue without linking a bank/);
+      assert.equal(actions.has('Add manual account'), false);
+      assert.equal(actions.has('Import statements'), false);
+      assert.equal(actions.has(stillAvailable), true);
+    }
+  }
+  for (const phase of ['pending', 'unconfirmed', 'saved']) {
+    exchangeReview = { phase };
+    for (const read of [{ isPaused: true }, { isError: true }, { isFetching: true },
+      { isSuccess: true, data: [] }, { isSuccess: true, data: [{ household_id: 'home', owner_user_id: 'self' }] },
+      { isSuccess: true, data: [{ household_id: 'old-home', owner_user_id: 'self' }] }]) {
+      const interrupted = render(read);
+      assert.match(interrupted, /Review the interrupted link.*Open Budget/);
+      assert.doesNotMatch(interrupted, /Add manual account|Import statements|Can’t find your bank|Connect a bank with Plaid/);
+    }
+  }
+  exchangeReview = null;
+  assert.match(render({ isError: true }), /Add manual account.*Import statements/);
 
   let skipped = 0;
   const renderSetup = (read, recoveryAction) => {
@@ -747,8 +784,8 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(renderSetup({ data: [], isSuccess: true }), /Add manual account.*Import statements.*Connect a bank with Plaid.*Add real estate.*Skip for now/);
 });
 
-test('Plaid offers a free statement route and checks uncertain exchanges before letting the reader add or import', async () => {
-  for (const platform of ['web', 'ios']) {
+test('Plaid offers a free statement route and gates setup while an exchange saves or needs review', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
     const actions = new Map();
     const modals = [];
     const setupRoutes = [];
@@ -757,6 +794,7 @@ test('Plaid offers a free statement route and checks uncertain exchanges before 
     let slot = 0;
     let phase = 'idle';
     let persisted = false;
+    let waitingExchange;
     const sessionScope = {};
     const heading = { focus() {} };
     const manualHref = { pathname: '/account/new', params: { recordActivity: '1' } };
@@ -781,6 +819,7 @@ test('Plaid offers a free statement route and checks uncertain exchanges before 
       },
       '@tanstack/react-query': { useQueryClient: empty, useQuery: () => ({ data: { id: 'reader', household_id: 'home' } }) },
       '@mintea/core': { profileQuery: empty, exchangePublicToken: async () => {
+        if (waitingExchange) return waitingExchange.promise;
         if (!persisted) throw new Error('Exchange response lost');
         return { itemId: 'existing-bank' };
       } },
@@ -847,7 +886,27 @@ test('Plaid offers a free statement route and checks uncertain exchanges before 
     }
     assert.doesNotMatch(render({ itemId: 'existing-bank' }), /Add manual account|Import statements|Review bank connections/);
 
-    assert.equal(await hook.complete('test-public-token'), null);
+    waitingExchange = Promise.withResolvers();
+    const savingExchange = hook.complete('test-public-token');
+    assert.equal(connect.usePlaidExchangeReview().review.phase, 'exchanging');
+    for (const remount of [false, true]) {
+      if (remount) slots.length = 0;
+      const saving = render({ beforeLink, statementHelp: true });
+      assert.match(saving, /Saving your bank connection…/);
+      assert.equal(actions.get('Connect an account').disabled, true);
+      if (remount) assert.equal(actions.get('Connect an account').loading, false);
+      assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank/);
+    }
+    if (platform !== 'web') {
+      phase = 'restart';
+      const restarting = render({ beforeLink });
+      assert.match(restarting, /Restart Mintea to connect a bank/);
+      assert.doesNotMatch(restarting, /Add manual account|Import statements|You can continue without a bank connection/);
+      phase = 'idle';
+    }
+    waitingExchange.reject(new Error('Exchange response lost'));
+    assert.equal(await savingExchange, null);
+    waitingExchange = undefined;
     const unconfirmed = render({ beforeLink, statementHelp: true });
     assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection/);
     assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
@@ -869,7 +928,7 @@ test('Plaid offers a free statement route and checks uncertain exchanges before 
     assert.match(saved, /The bank connection was saved.*Review bank connections/);
     assert.doesNotMatch(saved, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
 
-    if (platform === 'ios') {
+    if (platform !== 'web') {
       hook.reset();
       assert.match(render({ beforeLink }), /The bank connection was saved.*Review bank connections/);
       const savedReview = connect.usePlaidExchangeReview();
@@ -1017,6 +1076,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let editCalls = 0;
   let slot = 0;
   let width = 390;
+  let height = 844;
   let fontScale = 1;
   let measureContent;
   let reportingDate = '2026-12-21';
@@ -1110,12 +1170,12 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       }
       return props.children;
     },
-    useWindowDimensions: () => ({ width, fontScale }),
+    useWindowDimensions: () => ({ width, height, fontScale }),
   };
   const inline = loadOverview('../../lib/useInlineFocus.ts', { react, 'react-native': native },
     { document: { visibilityState: 'visible', activeElement: null, body: null } });
   const core = {
-    ...dates, ...reports, ...manualAccounts, BUDGET_CURRENCY, monthlyBudget, formatMoney,
+    ...dates, ...reports, ...manualAccounts, BUDGET_CURRENCY, monthlyBudget, formatMoney, addBillDays, recurringTotals,
     accountsQuery: query('accounts'), profileQuery: query('profile'), budgetMonthCapQuery: query('cap'),
     budgetPlansQuery: query('plans'), budgetIrregularTargetsQuery: query('targets'), categoriesQuery: query('categories'),
     transactionsQuery: (_client, options) => ({ queryKey: [options.needsReview ? 'review' : 'activity'] }),
@@ -1157,6 +1217,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let mountedBalanceTriggers = [];
   let hideDetails = false;
   let recurringBills = {};
+  let verifyBillHistory;
+  let checkingBillsForOverview;
+  let privateBillsStatus;
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read, onlineManager: { isOnline: () => online } },
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
@@ -1176,7 +1239,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       './bankConnectionLabels': {},
     }),
     '../../lib/useReportingDate': { useReportingDate: () => reportingDate },
-    '../../lib/recurringBills': { useRecurringBills: () => recurringBills },
+    '../../lib/recurringBills': { useRecurringBills: (_review, _comparison, verifyHistory, focused) => {
+      verifyBillHistory = verifyHistory;
+      checkingBillsForOverview = focused;
+      return recurringBills;
+    } },
     '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({ sync: { goals: [] }, localGoals: [] }) },
     '../../lib/choiceKeyboard': {}, '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },
     '../../components/overview/TrendControls': {}, '../../components/ui': ui,
@@ -1189,7 +1256,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       edit: () => { editCalls++; } }) },
     '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: privacyReady, hidden: hideDetails,
       setHidden: (next) => { hideDetails = next; privacyWrites.push(next); } }) },
-    '../../components/overview/PrivateOverview': { PrivateOverview: () => 'Details hidden' },
+    '../../components/overview/PrivateOverview': { PrivateOverview: ({ bills }) => {
+      privateBillsStatus = bills;
+      return 'Details hidden';
+    } },
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
     '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({
@@ -1215,7 +1285,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/MonthlyCards': monthly,
     '../../components/UncategorizedIncomeReview': incomeReview,
     '../../components/SpendingTransactions': { SpendingEvidenceAccounts: ({ accounts, children }) => { evidenceAccounts = accounts; return children; } },
-    '../../components/overview/Activity': { Activity: actualActivity.Activity, ComingUp: empty },
+    '../../components/overview/Activity': actualActivity,
     '../../components/AccountRefresh': { useAccountRefresh: () => ({ refreshing, refresh: () => { refreshCalls++; } }), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
   }, {
@@ -1243,7 +1313,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(render(), /data-placement/);
   width = 390;
   reads.accounts = successful([]);
-  recurringBills = { data: { accounts: [], tracked: [], upcoming: [] } };
+  recurringBills = { data: { accounts: [], tracked: [], upcoming: [], today: reportingDate },
+    verifiedScope: { userId: 'reader', householdId: 'home' }, historyStatus: 'ready', hasSavedBillSchedules: true };
   const first = render();
   assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Add your first account/);
   assert.match(first, /Add your first account.*Add manual account.*December budget.*Set your first monthly cap/);
@@ -1258,6 +1329,38 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   recurringBills.data.tracked = [{ plan: { ...unlinkedPlan, account_id: 'removed-account' } }];
   assert.doesNotMatch(render(), /Weekly review/);
   recurringBills.data.tracked = [{ plan: unlinkedPlan }];
+  await context.test('bill-only Weekly review waits for verified schedules and hides stale links in Tools', () => {
+    const ready = recurringBills;
+    fontScale = 2;
+    render();
+    assert.equal(verifyBillHistory, true);
+    assert.equal(checkingBillsForOverview, true);
+    actions.get('Tools')();
+    assert.match(render(), /Weekly review/);
+    for (const unresolved of [
+      { hasSavedBillSchedules: undefined }, { historyStatus: 'checking' }, { isRefreshing: true },
+      { historyStatus: 'partial' }, { historyStatus: 'unavailable' }, { offline: true },
+      { verifiedScope: { userId: 'reader', householdId: 'former-household' } },
+      { data: { ...ready.data, today: '2026-12-20' } },
+    ]) {
+      recurringBills = { ...ready, ...unresolved };
+      assert.doesNotMatch(render(), /Weekly review/);
+      assert.equal(actions.has('Weekly review'), false);
+      assert.equal(buttons.get('Tools').accessibilityHint, undefined);
+    }
+    recurringBills = ready;
+    dashboardFocused = false;
+    assert.doesNotMatch(render(), /Weekly review/);
+    assert.equal(checkingBillsForOverview, false);
+    dashboardFocused = true;
+    online = false;
+    assert.doesNotMatch(render(), /Weekly review/);
+    assert.equal(checkingBillsForOverview, false);
+    online = true;
+    assert.match(render(), /Weekly review/);
+    actions.get('Tools')();
+    fontScale = 1;
+  });
   for (const [phoneWidth, scale] of [[320, 1], [360, 1], [375, 1], [390, 1], [320, 2], [390, 2]]) {
     width = phoneWidth;
     fontScale = scale;
@@ -1355,8 +1458,27 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const opened = render();
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
   assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity/);
-  assert.equal(actions.has('Weekly review'), true);
+  assert.equal(actions.has('Weekly review'), false);
+  assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
+  actions.get('Tools')();
+  assert.match(render(), /ToolsWeekly reviewEdit overviewRefresh overview/);
+  actions.get('Tools')();
   assert.doesNotMatch(opened, /Add your first account|Review removed accounts|Show account setup/);
+  // Landscape still needs phone controls when the reader enlarges text.
+  width = 660;
+  height = 340;
+  fontScale = 2;
+  measureContent({ nativeEvent: { layout: { width: 548 } } });
+  const landscape = render();
+  assert.match(landscape, /Profile icon<\/a>.*Add.*Hide overview details.*Tools/);
+  assert.doesNotMatch(landscape, /Weekly review/);
+  assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
+  assert.equal(buttons.has('Add your first transaction'), true);
+  height = 844;
+  width = 390;
+  fontScale = 1;
+  measureContent({ nativeEvent: { layout: { width: 0 } } });
+  render();
   assert.equal(calls.get('recent-manual-account-removals'), false);
   actions.get('View accounts in selected currency')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/accounts', params: { currency: 'USD', fromOverview: '1' } });
@@ -1373,6 +1495,62 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
 
   const purchase = { id: 'first', account_id: 'cash', household_id: 'home', date: '2026-12-21',
     currency: 'USD', amount_cents: -1_275, description: 'Groceries' };
+
+  await context.test('Upcoming bills withholds cached rows, totals and empty claims until the current day and scope are verified', () => {
+    const [source] = reads.accounts.data;
+    const entry = { date: '2026-12-24', amountCents: 1972,
+      bill: { id: 'utility', name: 'Utility bill', currency: 'USD', accountId: source.id, plan: {} } };
+    const ready = { data: { accounts: [source], tracked: [], upcoming: [entry], today: reportingDate },
+      verifiedScope: { userId: 'reader', householdId: 'home' }, historyStatus: 'ready', hasSavedBillSchedules: true };
+    recurringBills = ready;
+    assert.match(render(), /Upcoming bills.*Next 30 days.*19\.72.*Utility bill/);
+    for (const [unresolved, status] of [
+      [{ isRefreshing: true }, /Checking upcoming bills/],
+      [{ hasSavedBillSchedules: undefined }, /Checking upcoming bills/],
+      [{ historyStatus: 'checking', data: { ...ready.data, truncated: true } }, /Checking upcoming bills/],
+      [{ historyStatus: 'partial', isRefreshing: true }, /Some history is unavailable/],
+      [{ historyStatus: 'unavailable', isRefreshing: true }, /Bill estimates couldn’t load/],
+      [{ offline: true, historyStatus: 'partial' }, /Reconnect to check upcoming bills/],
+      [{ verifiedScope: { userId: 'previous-reader', householdId: 'home' } }, /Refresh to verify the upcoming bill schedule/],
+      [{ data: { ...ready.data, today: '2026-12-20' } }, /Checking upcoming bills/],
+      [{ data: { ...ready.data, accounts: [] } }, /Refresh to verify the upcoming bill schedule/],
+    ]) {
+      recurringBills = { ...ready, ...unresolved };
+      const rendered = render();
+      assert.match(rendered, status);
+      assert.doesNotMatch(rendered, /Utility bill|19\.72|Next 30 days|No tracked or estimated payments|Track a bill/);
+    }
+    recurringBills = ready;
+    const currentAccounts = reads.accounts;
+    reads.accounts = { ...currentAccounts, isFetching: true };
+    assert.match(render(), /Checking upcoming bills/);
+    assert.doesNotMatch(render(), /Utility bill|19\.72/);
+    reads.accounts = currentAccounts;
+    refreshing = true;
+    assert.match(render(), /Checking upcoming bills/);
+    assert.doesNotMatch(render(), /Utility bill|19\.72/);
+    refreshing = false;
+    online = false;
+    assert.match(render(), /Reconnect to check upcoming bills/);
+    assert.doesNotMatch(render(), /Utility bill|19\.72/);
+    online = true;
+    reportingDate = '2026-12-22';
+    assert.match(render(), /Checking upcoming bills/);
+    assert.doesNotMatch(render(), /Utility bill|19\.72/);
+    recurringBills = { ...ready, data: { ...ready.data, today: reportingDate, upcoming: [] }, hasSavedBillSchedules: undefined };
+    assert.match(render(), /Checking upcoming bills/);
+    assert.doesNotMatch(render(), /No tracked or estimated payments|Track a bill/);
+    hideDetails = true;
+    render();
+    assert.equal(privateBillsStatus, 'checking');
+    hideDetails = false;
+    recurringBills = { ...recurringBills, hasSavedBillSchedules: true };
+    assert.match(render(), /No tracked or estimated payments in the next 30 days/);
+    recurringBills = { ...recurringBills, hasSavedBillSchedules: false };
+    assert.match(render(), /Track a bill to see its next payment here/);
+    recurringBills = {};
+    reportingDate = '2026-12-21';
+  });
 
   await context.test('first-day desktop keeps recent activity beside balances before, during, and after a read', () => {
     const hero = () => render().match(/<section data-overview-row="side-by-side">(.*?)<\/section>/)?.[1];
@@ -2203,7 +2381,13 @@ test('the 30-day bill card pairs totals with currency codes, counts the full win
   const withheld = render({ fallback: 'Refresh' });
   assert.match(withheld, /Refresh/);
   assert.doesNotMatch(withheld, /USD|EUR|Cash|estimated|Next (30|3 of)/);
-  assert.match(render({ entries: [] }), /No bills expected/);
+  assert.match(render({ entries: [], hasTrackedBills: true }), /No tracked or estimated payments in the next 30 days/);
+  const firstUse = render({ entries: [], hasTrackedBills: false, onAdd: () => visits.push('add') });
+  assert.match(firstUse, /Track a bill to see its next payment here.*\+ Track a bill/);
+  assert.doesNotMatch(firstUse, /No bills expected|No payments due/);
+  actions.at(-1)();
+  assert.equal(visits.pop(), 'add');
+  assert.doesNotMatch(render({ entries: [], hasTrackedBills: false, fallback: 'Unavailable' }), /Track a bill|30 days/);
   assert.match(render({ entries: [{ ...entries[0], amountCents: Number.MAX_SAFE_INTEGER + 1 }] }), /EUR<\/span><span [^>]*>Out of range/);
 
   const rich = { ...entries[0], amountCents: Number.MAX_SAFE_INTEGER,
@@ -2224,6 +2408,52 @@ test('the 30-day bill card pairs totals with currency codes, counts the full win
   fontScale = 1.6;
   assert.match(render({ entries: [rich] }), /min-w-full flex-1/);
   assert.match(render({ entries: [cad, usd] }), />CAD<\/span><span [^>]*web:\[overflow-wrap:anywhere\][^>]*>1,234,567,890\.17<\/span>/);
+});
+
+test('the Overview footer scales both web amounts with the reader’s text size and leaves native scaling to the system', () => {
+  const rendered = [];
+  const device = { OS: 'web' };
+  const window = { width: 320, fontScale: 2 };
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    'react-native': { Platform: device, View: pass, Pressable: pass, useWindowDimensions: () => window,
+      Text: ({ children, ...props }) => {
+        if (props.accessibilityLabel?.startsWith('$')) rendered.push(props);
+        return children;
+      } },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': {
+      buildFinancialChartSeries: () => [], financialMetricHeadline: () => null, balanceTrendComparison: () => ({ observations: 0 }),
+      FINANCIAL_METRIC_DEFINITIONS: { netWorth: { emptyMessage: 'No balance snapshots yet.' } }, RANGE_PRESETS: ['6M'], formatMoney,
+    },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Skeleton: empty, Money: empty },
+    '../FinancialChart': { FinancialChart: empty },
+    './TrendControls': { TrendControls: empty },
+  });
+  function amounts() {
+    rendered.length = 0;
+    renderToStaticMarkup(createElement(TrendPanel, {
+      data: [], currency: 'USD', currencies: ['USD'], preset: '6M', openAccounts: empty,
+      summary: { netCents: 354076, assetsCents: 432198, liabilitiesCents: -78122 },
+    }));
+    assert.deepEqual(rendered.map(({ accessibilityLabel }) => accessibilityLabel), ['$4,321.98', '$781.22']);
+    return rendered;
+  }
+  for (const amount of amounts()) {
+    assert.equal(amount.style?.fontSize, undefined);
+    assert.match(amount.className, /text-sm\b/);
+  }
+  window.width = 1260;
+  for (const amount of amounts()) {
+    assert.equal(amount.style?.fontSize, undefined);
+    assert.match(amount.className, /text-xl\b/);
+  }
+  window.width = 320;
+  for (const os of ['ios', 'android']) {
+    device.OS = os;
+    for (const amount of amounts()) assert.equal(amount.style.fontSize, 14);
+  }
 });
 
 test('no included balances is unavailable while zero is still a recorded amount', () => {
@@ -2262,13 +2492,14 @@ test('Overview shows one amount before and after the first balance date, with ra
   const todayTrigger = { current: null };
   const earlierTrigger = { current: null };
   const actionKeys = new Map();
+  const firstViewport = { width: 320, height: 530, fontScale: 1 };
   const jsxRuntime = createRequire(import.meta.url)('react/jsx-runtime');
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     'react/jsx-runtime': { ...jsxRuntime, jsxs(type, props, key) {
       if (props.ref === todayTrigger || props.ref === earlierTrigger) actionKeys.set(props.ref, key);
       return jsxRuntime.jsxs(type, props, key);
     } },
-    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => firstViewport,
       Pressable: ({ accessibilityLabel, children, onPress }) => {
         if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
         const label = (Array.isArray(children) ? children[0] : children)?.props?.children;
@@ -2298,6 +2529,17 @@ test('Overview shows one amount before and after the first balance date, with ra
   const firstBalance = render();
   assert.match(firstBalance, /Current total.*\$4,321\.98.*Record a balance.*Update today’s balance.*View accounts/);
   assert.equal(firstBalance.match(/\$4,321\.98/g).length, 1);
+  firstViewport.fontScale = 2;
+  const enlarged = render();
+  assert.doesNotMatch(enlarged, /Current total/);
+  assert.match(enlarged, /\$4,321\.98.*Record a balance.*Update today’s balance.*View accounts/);
+  Object.assign(firstViewport, { width: 660, height: 340, fontScale: 1 });
+  const landscape = render();
+  assert.doesNotMatch(landscape, /Current total/);
+  assert.match(landscape, /\$4,321\.98.*Record a balance.*Update today’s balance.*View accounts/);
+  firstViewport.height = 440;
+  assert.match(render(), /Current total/);
+  Object.assign(firstViewport, { width: 320, height: 530 });
   assert.doesNotMatch(firstBalance, /chart range|Latest assets|Add earlier balances/);
   const withEarlier = render({ earlierBalances: { ...props.earlierBalances, showAlongsideToday: true } });
   assert.match(withEarlier, /Update today’s balance.*Add earlier balances.*View accounts/);
@@ -2305,7 +2547,9 @@ test('Overview shows one amount before and after the first balance date, with ra
   assert.equal(opens, 1);
   assert.match(render({ todayBalance: undefined }), /Add earlier balances/);
   assert.match(render({ summary: { netCents: null } }), /Current total.*Out of range/);
-  assert.match(render({ summary: { netCents: 0 } }), /Current total.*\$0\.00/);
+  assert.match(render({ summary: { netCents: 0 } }), /\[quiet leaf\].*Current total.*\$0\.00/);
+  assert.doesNotMatch(render({ noBalanceHistory: false }), /\[quiet leaf\]/);
+  assert.doesNotMatch(render({ balancesStale: true }), /\[quiet leaf\]/);
   assert.match(render({ display: { metric: 'cashFlow', chart: 'line' } }), /1M chart range/);
   assert.match(render({ noBalanceHistory: false }), /1M chart range/);
 
@@ -2557,6 +2801,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
   let refSlot;
   let views;
   let buttons;
+  let texts;
   let focusMoves = 0;
   const focus = () => { focusMoves++; };
   const React = createRequire(import.meta.url)('react');
@@ -2572,12 +2817,14 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       AccessibilityInfo: { sendAccessibilityEvent: focus },
       View: (props) => { views.push(props); return props.children; },
       Text: (props) => {
+        texts.push(props);
         if (props.ref && props.accessibilityRole === 'header') props.ref.current = { focus };
+        if (props['aria-hidden']) return null;
         return props.children;
       },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
     },
-    '@mintea/core': { formatMoney, formatFullDate, formatMonthLabel, formatShortDate },
+    '@mintea/core': { formatMoney, formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     'react-native-svg': { __esModule: true, default: pass,
       ...Object.fromEntries(['Circle', 'ClipPath', 'Defs', 'Line', 'LinearGradient', 'Path', 'Rect', 'Stop'].map((name) => [name, empty])) },
@@ -2592,15 +2839,54 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
     stateSlot = refSlot = 0;
     views = [];
     buttons = new Map();
+    texts = [];
     const html = renderToStaticMarkup(createElement(FinancialChart, {
       series, label: 'Net worth', headlineLabel: 'Latest net worth', headlineCents: 15010,
       chartType: 'line', granularity: 'daily', featured: true, ...options,
     }));
     frames.splice(0).forEach((callback) => callback());
-    return { html, buttons, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
+    return { html, buttons, texts, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
+      comparison: views.find(({ className }) => className === 'mt-1 justify-center'),
       title: views[0].children[0].props.children[0] };
   };
 }
+
+test('an enlarged web balance keeps its exact cents and reserves the widest chart amount before interaction', () => {
+  const valueCents = Number.MAX_SAFE_INTEGER;
+  const currency = 'CAD';
+  const largest = formatMoney(valueCents, { currency });
+  const smallest = formatMoney(-valueCents, { currency });
+  const closing = formatMoney(42_257, { currency });
+  const render = renderBalanceChart('web', { webTextScale: 2, currency, headlineCents: 42_257,
+    series: [
+      { date: '2026-12-01', valueCents },
+      { date: '2026-12-02', valueCents: -valueCents },
+      { date: '2026-12-03', valueCents: 42_257 },
+    ] });
+  render().layout({ nativeEvent: { layout: { width: 244 } } });
+  const samples = ({ texts }) => texts.filter(({ className }) => className?.includes('web:invisible'));
+  const amount = ({ texts }, label) => texts.find(({ accessibilityLabel }) => accessibilityLabel?.endsWith(label));
+  const initial = render();
+  assert.deepEqual(samples(initial).map(({ children }) => children), [closing, smallest, largest]);
+  assert.ok(samples(initial).every((sample) => sample['aria-hidden'] && sample.accessible === false && sample.selectable === false));
+  assert.equal(amount(initial, closing).style.fontSize, 32);
+  assert.equal(amount(initial, closing).numberOfLines, undefined);
+  for (const [key, label] of [['Home', largest], ['ArrowRight', smallest], ['End', closing]]) {
+    render().chart.onKeyDown({ key, preventDefault() {} });
+    const selected = render();
+    assert.deepEqual(samples(selected), samples(initial));
+    assert.equal(amount(selected, label).children, label);
+    assert.equal(amount(selected, label).numberOfLines, undefined);
+    assert.deepEqual(amount(selected, label).style, amount(initial, closing).style);
+  }
+
+  const ordinary = renderBalanceChart('web', { webTextScale: 2, headlineCents: 219_425 });
+  ordinary().layout({ nativeEvent: { layout: { width: 244 } } });
+  const fitted = amount(ordinary(), '$2,194.25');
+  assert.equal(fitted.style.fontSize, plot.chartHeadlineSize(244, '$2,194.25'.length, true, 1, 68).size);
+  assert.ok(fitted.style.fontSize >= 32);
+  assert.equal(fitted.numberOfLines, undefined);
+});
 
 test('tapping the compact plot opens it while dragging, cancelling, and multitouch leave it closed', () => {
   for (const platform of ['web', 'ios', 'android']) {
@@ -2645,15 +2931,21 @@ test('tapping the compact plot opens it while dragging, cancelling, and multitou
   }
 });
 
-test('partial balance coverage reserves the title height before a point is inspected', () => {
+test('compact balance dates and status leave the plot in place at large text sizes', () => {
   const zoomed = renderBalanceChart('web', { webTextScale: 2 });
   zoomed().layout({ nativeEvent: { layout: { width: 308 } } });
-  assert.ok(zoomed().title.props.className.includes('web:min-h-[3.75rem]'));
+  const before = zoomed();
+  assert.match(before.title.props.className, /web:min-h-10/);
+  assert.equal(before.comparison.style.minHeight, 48);
   zoomed().chart.onKeyDown({ key: 'End', preventDefault() {} });
-  assert.ok(zoomed().title.props.className.includes('web:min-h-[3.75rem]'));
+  const selected = zoomed();
+  assert.equal(selected.title.props.className, before.title.props.className);
+  assert.deepEqual(selected.comparison.style, before.comparison.style);
+  assert.equal(selected.title.props.children, 'Dec 3, 2026 · 2 of 3 accounts');
+  assert.equal(selected.title.props.accessibilityLabel, 'December 3, 2026 · 2 of 3 accounts');
   for (const [platform, fontScale] of [['web', 1], ['android', 1], ['ios', 2]]) {
     const render = renderBalanceChart(platform, {}, fontScale);
-    render().layout({ nativeEvent: { layout: { width: 320 } } });
+    render().layout({ nativeEvent: { layout: { width: 278 } } });
     const closing = render().title.props;
     if (platform === 'web') assert.match(closing.className, /web:min-h-10/);
     else assert.ok(closing.style.minHeight >= 40 * fontScale);
@@ -2672,11 +2964,19 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   const render = renderBalanceChart('web');
   render().layout({ nativeEvent: { layout: { width: 320 } } });
   const key = (key) => render().chart.onKeyDown({ key, preventDefault() {} });
+  const clear = render().buttons.get('Clear point');
+  assert.equal(clear.disabled, true);
+  assert.equal(clear['aria-hidden'], true);
+  assert.match(clear.className, /min-h-\[44px\] min-w-\[44px\]/);
   key('Home');
-  assert.match(render().html, /December 1, 2026\$100\.10Recorded/);
+  const recorded = render();
+  assert.match(recorded.html, /Dec 1, 2026\$100\.10Recorded/);
+  assert.equal(recorded.buttons.get('Clear point').disabled, false);
+  assert.equal(recorded.buttons.get('Clear point')['aria-hidden'], false);
+  assert.match(recorded.buttons.get('View values').className, /min-h-\[44px\] min-w-\[44px\]/);
   key('ArrowRight');
   const carried = render();
-  assert.match(carried.html, /December 2, 2026\$100\.10Carried forward.*Last recorded December 1, 2026/);
+  assert.match(carried.html, /Dec 2, 2026\$100\.10Carried forward.*View values.*Last recorded Dec 1, 2026/);
   assert.match(carried.chart.accessibilityValue.text, /December 2, 2026 · Carried from December 1, 2026, \$100\.10/);
   carried.buttons.get('View values').onPress();
   const evidence = render();
@@ -2687,7 +2987,7 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   const inspected = render();
   assert.equal(inspected.focusMoves, 1);
   assert.equal(inspected.buttons.get(mixed).accessibilityState.selected, true);
-  assert.match(inspected.html, /December 3, 2026 · 2 of 3 accounts\$150\.10Partly updated.*1 of 2 balances updated/);
+  assert.match(inspected.html, /Dec 3, 2026 · 2 of 3 accounts\$150\.10Partly updated.*1 of 2 balances updated/);
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {

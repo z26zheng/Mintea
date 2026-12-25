@@ -73,6 +73,16 @@ const help: readonly GuideTopic[] = [
     ], command: 'bank-settings',
   },
   {
+    id: 'bank-return', group: 'Accounts and activity', title: 'What if bank sign-in was interrupted?',
+    aliases: 'plaid timed out stuck stalled failed expired authorization connection lost duplicate connections returning',
+    exactAliases: ['different bank', 'can’t find my bank', 'check bank connections', 'lost bank connection'],
+    paragraphs: [
+      'Choose Review bank connections or open Settings → Banks → Bank connections. Choose Check bank connections and look for the bank in your list. An earlier attempt can still finish after you check. If the bank appears, check its sync status before trying again.',
+      'Use Continue to connect a different bank only for a different institution. Connecting the same bank twice can create duplicate accounts.',
+      'If your bank is unavailable, choose Import statements. Match the file to the existing account and review possible duplicates. Add a manual account only if you don’t have a matching account.',
+    ], command: 'bank-settings',
+  },
+  {
     id: 'totals', group: 'Accounts and activity', title: 'Why do spending totals differ?',
     aliases: 'reports budget net income credit refund pending split categories transfer balance savings rate uncategorized inflows',
     paragraphs: [

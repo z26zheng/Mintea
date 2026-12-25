@@ -161,7 +161,7 @@ export function usePlaidExchangeReview() {
     await readActiveToken(true, undefined, signal);
     return outcome;
   }, checkConnectionCopy), [client, readActiveToken]);
-  return { ...useExchangeReview(sessionScope, userId, householdId), checkStatus };
+  return { ...useExchangeReview(sessionScope, userId, householdId), checkStatus, isCurrentSession: scope.isCurrentSession };
 }
 
 /** Recovery requires the same verified login. The selector stays in the review UI. */

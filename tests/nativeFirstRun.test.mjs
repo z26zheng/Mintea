@@ -220,7 +220,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       Keyboard: { dismiss: dismissKeyboard, isVisible: () => keyboardVisible, addListener: listen },
     },
     'react-native-safe-area-context': { SafeAreaView: pass, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0, ...insets }) },
-    'react-native-svg': { __esModule: true, default: pass, Circle: empty, Defs: pass, LinearGradient: pass, Path: empty, Stop: empty },
+    'react-native-svg': { __esModule: true, default: pass, Circle: empty, Defs: pass, Ellipse: empty, LinearGradient: pass, Path: empty, Rect: empty, Stop: empty },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...budget, ...dates, ...money, ...planning, addBillDays, addBillMonths },
     '../../lib/formKeyboard': keyboard, '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../../lib/sample': sample,
@@ -763,13 +763,50 @@ test('short switch screens compact the same visible sign-in form and keep recove
   const tall = view('app/(auth)/sign-in.tsx', { params: { status: 'switch-account' }, platform: 'web', width: 320, height: 844 });
   assert.match(tall.render(), /Use a different Google account or enter another email\./);
   assert.ok(!tall.classes.includes('mt-3 gap-2.5'));
-  const regular = view('app/(auth)/sign-in.tsx', { platform: 'web', width: 320, height: 530 });
-  assert.doesNotMatch(regular.render(), /or use email/);
-  assert.ok(!regular.classes.includes('mt-3 gap-2.5'));
   const family = view('app/(auth)/sign-in.tsx', {
     params: { resume: 'family-switch' }, platform: 'web', width: 320, height: 530,
   });
   assert.match(family.render(), /Use the email address your family invitation was sent to\..*paste the invitation again after signing in/s);
+});
+
+test('ordinary phone sign-in keeps email first and surfaces configured Google before account help', () => {
+  for (const [width, height, fontScale] of [[320, 568, 1], [390, 844, 1], [320, 568, 2]]) {
+    const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', width, height, fontScale });
+    screen.render();
+    assert.ok(screen.classes.includes('mt-3 gap-2.5'));
+    assert.deepEqual([...screen.fields.keys()], ['Email address', 'Password']);
+    const order = [...screen.actions.keys()];
+    assert.deepEqual(order.slice(0, 7), [
+      'Home', 'Show password', 'Sign in', 'Continue with Google',
+      'Forgot your password?', 'Resend confirmation', 'Create an account',
+    ]);
+    for (const label of ['Forgot your password?', 'Resend confirmation']) {
+      const target = screen.tapTargets.find(({ children }) => children?.props?.children === label);
+      assert.match(target.className, /min-h-11.*web:basis-32 web:grow web:shrink/);
+    }
+    assertAuthResources(screen);
+    screen.fields.get('Email address').onChangeText('reader@example.test');
+    screen.resize({ height: 300 });
+    screen.render();
+    assert.deepEqual([...screen.actions.keys()], order);
+    assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
+    screen.fields.get('Email address').onSubmitEditing();
+    assert.equal(screen.focus.at(-1), 'Password');
+  }
+
+  const emailOnly = view('app/(auth)/sign-in.tsx', { platform: 'web', width: 320, height: 568, auth: { providers: [] } });
+  emailOnly.render();
+  assert.equal(emailOnly.actions.has('Continue with Google'), false);
+  assert.ok(emailOnly.actions.has('Previously used Google?'));
+  assert.ok(emailOnly.actions.has('Sign in'));
+
+  for (const options of [{ platform: 'web', width: 1260 }, { platform: 'android', width: 320, height: 568 }]) {
+    const screen = view('app/(auth)/sign-in.tsx', { ...options, auth: { providers: ['google'] } });
+    screen.render();
+    const order = [...screen.actions.keys()];
+    assert.ok(order.indexOf('Create an account') < order.indexOf('Continue with Google'));
+    assert.ok(!screen.classes.includes('mt-3 gap-2.5'));
+  }
 });
 
 test('Android switch keeps its layout when the keyboard opens and reacts to rotation and split-screen', () => {
