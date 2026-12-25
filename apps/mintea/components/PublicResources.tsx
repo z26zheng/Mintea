@@ -16,10 +16,10 @@ export function PublicResourceHeader({ label, onClose }: { label: string; onClos
   const { colors } = useTheme();
   return (
     <View className="border-b border-ink-200 dark:border-ink-800">
-      <View className="w-full max-w-[1136px] flex-row flex-wrap items-center justify-between gap-2 self-center px-4 py-3 sm:px-8">
+      <View className="w-full max-w-[1136px] flex-row flex-wrap items-center justify-between gap-[8px] self-center px-[16px] py-[12px] sm:px-8">
         <MinteaLockup compact />
         <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onClose}
-          className={`min-h-11 min-w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] items-center justify-center rounded-full bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700 ${publicFocus}`}>
+          className={`min-h-[44px] min-w-[44px] ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] items-center justify-center rounded-full bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700 ${publicFocus}`}>
           <DecorativeIcon name="close" color={colors.textMuted} size={21} />
         </Pressable>
       </View>
@@ -37,7 +37,7 @@ export function PublicResourceLink({ href, label, primary = false, onPress }: {
         className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-2 self-start px-3 py-2.5 ${publicFocus} ${primary
           ? 'rounded-xl bg-mint-800 hover:bg-mint-900 dark:bg-mint-300 dark:hover:bg-mint-200'
           : 'rounded-lg hover:bg-ink-100 dark:hover:bg-ink-800'}`}>
-        <Text className={`min-w-0 shrink text-base font-semibold ${primary ? 'text-white dark:text-ink-950' : publicAccent}`}>{label}</Text>
+        <Text className={`min-w-0 shrink text-base font-semibold web:[overflow-wrap:anywhere] ${primary ? 'text-white dark:text-ink-950' : publicAccent}`}>{label}</Text>
         <DecorativeIcon name="arrow-forward" color={primary ? (isDark ? '#0D1411' : '#FFFFFF') : colors.accent} size={17} />
       </Pressable>
     </Link>

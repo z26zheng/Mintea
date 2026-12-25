@@ -111,6 +111,8 @@ test('a web search exposes the official guide link only after choosing the match
   assert.doesNotMatch(screen().text, /Google Fi Wireless/);
   screen().get('Pressable', 'Google Play').onPress();
   const link = screen().get('Pressable', 'link');
+  assert.match(link.className, /max-w-full/);
+  assert.match(screen().get('Text', billProviderGuide('google-play', 'cancel').title).className, /overflow-wrap:anywhere/);
   assert.equal(link.href, 'https://support.google.com/googleplay/answer/7018481');
   assert.deepEqual(link.hrefAttrs, { target: '_blank', rel: 'noopener noreferrer' });
   assert.deepEqual(opens, []);

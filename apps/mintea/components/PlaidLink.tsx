@@ -48,7 +48,7 @@ export function LinkAccountButton({
   fitContent?: boolean;
   statementHelp?: boolean;
 }) {
-  const { client, session } = useAuth();
+  const { client, session, isCurrentSession } = useAuth();
   const navigation = useNavigation();
   const lock = useDeviceLock();
   const access = useAccountAccess();
@@ -99,7 +99,10 @@ export function LinkAccountButton({
         if (result && !signedOut) onLinked?.();
       },
       reset,
-      fail: failToOpen,
+      fail: (message) => {
+        if (!isCurrentSession() || presentation() === 'cancel') reset();
+        else failToOpen(message);
+      },
       settled: () => { subscription.unsubscribe(); setShowRecovery(false); },
     });
     if (!started) subscription.unsubscribe();

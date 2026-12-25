@@ -175,32 +175,39 @@ Deno.serve(
     if (item.setup_pending && body.webhook_type !== 'ITEM') return json({ ignored: true });
 
     if (body.webhook_type === 'ITEM') {
-      const status =
+      const errorCode = body.error?.error_code;
+      const revoked = code === 'USER_PERMISSION_REVOKED' || (code === 'ERROR' &&
+        (errorCode === 'USER_PERMISSION_REVOKED' || errorCode === 'ACCESS_NOT_GRANTED' || errorCode === 'ITEM_NOT_FOUND'));
+      const status = revoked ? 'revoked' :
         code === 'ERROR'
-          ? body.error?.error_code === 'ITEM_LOGIN_REQUIRED'
+          ? errorCode === 'ITEM_LOGIN_REQUIRED'
             ? 'login_required'
             : 'error'
           : (code === 'PENDING_EXPIRATION' || code === 'PENDING_DISCONNECT')
             ? 'pending_expiration'
-            : code === 'USER_PERMISSION_REVOKED'
-              ? 'revoked'
-              : code === 'LOGIN_REPAIRED'
-                ? 'good'
-                : null;
+            : code === 'LOGIN_REPAIRED'
+              ? 'good'
+              : null;
 
       if (status) {
-        const errorCode = body.error?.error_code;
         const { error: updateError } = await admin
           .from('plaid_items')
           .update({
             status,
             error_code: errorCode && /^[A-Z0-9_]{1,60}$/.test(errorCode) ? errorCode : null,
             error_message: null,
+            // Access changed. Keep the paid cooldown and existing warnings,
+            // but do not let an earlier provider result overwrite this state.
+            balance_health_started_at: null,
             ...(body.consent_expiration_time || code === 'LOGIN_REPAIRED'
               ? { consent_expires_at: body.consent_expiration_time ?? null }
               : {}),
           })
           .eq('id', item.id)
+          .eq('household_id', item.household_id)
+          // Webhooks may arrive out of order. A revoked Item can only
+          // recover when a reconnect verifies the same Item with Plaid.
+          .neq('status', 'revoked')
           .is('disconnect_requested_at', null);
         if (updateError) return json({ error: 'Connection health update temporarily unavailable' }, 503);
       }

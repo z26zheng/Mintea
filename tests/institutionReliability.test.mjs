@@ -21,6 +21,8 @@ async function fixture(t) {
       consent_expires_at timestamptz,
       status public.plaid_item_status not null default 'good',
       error_code text,
+      realtime_balance_error_code text,
+      cached_balance_error_code text,
       error_message text not null default 'Private provider message',
       institution_name text not null default 'Private institution label'
     );
@@ -45,7 +47,8 @@ test('operator report bands saved production health, reconnect eligibility, fres
     )
     select 'ins_101', md5('owner-' || n)::uuid, md5('household-' || n)::uuid,
       (case when n <= 10 then 'error' when n <= 20 then 'login_required' else 'good' end)::public.plaid_item_status,
-      case when n <= 10 then 'ITEM_NOT_SUPPORTED' when n <= 20 then 'ITEM_LOGIN_REQUIRED' end,
+      case when n <= 5 then 'ITEM_NOT_SUPPORTED' when n <= 10 then 'INSTITUTION_NO_LONGER_SUPPORTED'
+        when n <= 20 then 'ITEM_LOGIN_REQUIRED' end,
       case when n between 21 and 30 then now() + interval '7 days' end,
       n between 11 and 20,
       case when n <= 10 then now() - interval '120 hours' when n <= 15 then now() + interval '1 hour'
@@ -83,7 +86,41 @@ test('operator report bands saved production health, reconnect eligibility, fres
       stale_transaction_sync: '25-49%', recent_transaction_sync: '50-74%',
     },
   }]);
-  assert.doesNotMatch(JSON.stringify(report), /reader@example\.com|Private |ITEM_NOT_SUPPORTED|ITEM_LOGIN_REQUIRED/);
+  assert.doesNotMatch(JSON.stringify(report), /reader@example\.com|Private |ITEM_NOT_SUPPORTED|INSTITUTION_NO_LONGER_SUPPORTED|ITEM_LOGIN_REQUIRED/);
+});
+
+test('a fresh transaction sync cannot hide a balance denial in the operator report', async (t) => {
+  const db = await fixture(t);
+  await db.exec(`
+    insert into public.plaid_items (plaid_institution_id, owner_user_id, household_id,
+      realtime_balance_error_code, cached_balance_error_code, last_synced_at)
+    select 'ins_312', md5('owner-' || n)::uuid, md5('home-' || n)::uuid,
+      case when n <= 6 then 'ITEM_NOT_SUPPORTED' end,
+      case when n between 7 and 12 then 'INSTITUTION_NO_LONGER_SUPPORTED' end, now()
+    from generate_series(1, 24) n;
+  `);
+  const report = await snapshot(db);
+  assert.equal(report.institutions[0].prevalence.unsupported, '50-74%');
+  assert.equal(report.institutions[0].prevalence.recorded_failure, '50-74%');
+  assert.doesNotMatch(JSON.stringify(report), /ITEM_NOT_SUPPORTED|INSTITUTION_NO_LONGER_SUPPORTED/);
+});
+
+test('expired consent keeps its renewal prompt and pending setup denials count as unsupported', async (t) => {
+  const db = await fixture(t);
+  await db.exec(`
+    insert into public.plaid_items (plaid_institution_id, owner_user_id, household_id, status, setup_pending, error_code,
+      cached_balance_error_code, consent_expires_at)
+    select 'ins_413', md5('owner-' || n)::uuid, md5('home-' || n)::uuid,
+      (case when n <= 12 then 'error' else 'good' end)::public.plaid_item_status, n <= 12,
+      case when n <= 12 then 'SETUP_ACCOUNTS_UNSUPPORTED' end,
+      case when n > 12 then 'ITEM_NOT_SUPPORTED' end,
+      case when n > 12 then now() - interval '2 hours' end
+    from generate_series(1, 24) n;
+  `);
+  const metrics = (await snapshot(db)).institutions[0].prevalence;
+  for (const field of ['unsupported', 'revoked_or_expired', 'reconnect_suggested', 'setup_pending']) {
+    assert.equal(metrics[field], '50-74%', field);
+  }
 });
 
 test('operator report suppresses small cohorts and small cells on either side of a measure', async (t) => {

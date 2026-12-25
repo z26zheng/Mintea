@@ -58,9 +58,20 @@ module.exports = ({ config }) => {
     config = { ...config, extra: { ...config.extra, eas: { ...config.extra?.eas, projectId: configuredProject } } };
   }
 
-  if (process.env.EXPO_PUBLIC_MINTEA_NATIVE_PUSH !== 'true') return config;
-
+  const pushEnabled = process.env.EXPO_PUBLIC_MINTEA_NATIVE_PUSH === 'true';
   const projectId = process.env.EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID;
+  const marker = config.extra?.nativePushProjectId;
+  if (marker !== undefined && (!pushEnabled || marker !== projectId || !easProjectId.test(projectId))) {
+    throw new Error('The embedded push project conflicts with the native notification settings.');
+  }
+  if (!pushEnabled) {
+    if (!store) return config;
+    // The notifications SDK declares this permission even without its Expo plugin.
+    const blockedPermissions = new Set(config.android?.blockedPermissions);
+    blockedPermissions.add('android.permission.POST_NOTIFICATIONS');
+    return { ...config, android: { ...config.android, blockedPermissions: [...blockedPermissions] } };
+  }
+
   if (!projectId || !easProjectId.test(projectId)) {
     if (store) throw new Error('Enabled store notifications require a valid EAS project.');
     return config;

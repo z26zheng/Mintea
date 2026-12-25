@@ -27,6 +27,7 @@ HERMES_MAGIC = bytes.fromhex("c61fbc03c103191f")
 MINIMUM_IOS_STORE_SDK = 26
 MINIMUM_XCODE_STORE_VERSION = 2600  # DTXcode encodes Xcode 26.0 as 2600.
 ASSOCIATED_DOMAINS_ENTITLEMENT = "com.apple.developer.associated-domains"
+POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
 
 REQUIRED_PERMISSIONS = {
     "android.permission.ACCESS_NETWORK_STATE", "android.permission.CAMERA",
@@ -34,7 +35,7 @@ REQUIRED_PERMISSIONS = {
 }
 OPTIONAL_PERMISSIONS = {
     "android.permission.CHANGE_NETWORK_STATE", "android.permission.DETECT_SCREEN_CAPTURE",
-    "android.permission.POST_NOTIFICATIONS", "android.permission.READ_APP_BADGE",
+    POST_NOTIFICATIONS_PERMISSION, "android.permission.READ_APP_BADGE",
     "android.permission.READ_BASIC_PHONE_STATE", "android.permission.RECEIVE_BOOT_COMPLETED",
     "android.permission.USE_FINGERPRINT", "android.permission.VIBRATE", "android.permission.WAKE_LOCK",
     "com.google.android.c2dm.permission.RECEIVE",
@@ -143,6 +144,39 @@ def check_bundle(data, url, key):
     check_store_contact_strings(strings, os.environ)
 
 
+def check_android_launcher(application, package):
+    names = {".MainActivity", "MainActivity", f"{package}.MainActivity"}
+    main_activities = [activity for activity in application.findall("activity")
+                       if activity.get(ANDROID + "name") in names]
+    require(len(main_activities) == 1, "The packaged Android launcher must declare one MainActivity.")
+    launcher = main_activities[0]
+    require(application.get(ANDROID + "enabled", "true") == "true"
+            and launcher.get(ANDROID + "enabled", "true") == "true"
+            and launcher.get(ANDROID + "exported") == "true"
+            and not application.get(ANDROID + "permission") and not launcher.get(ANDROID + "permission"),
+            "The packaged Android launcher must be enabled and exported without a permission requirement.")
+
+    def matches(intent, action, categories):
+        return (any(tag.get(ANDROID + "name") == "android.intent.action." + action for tag in intent.findall("action"))
+                and {"android.intent.category." + category for category in categories}
+                <= {tag.get(ANDROID + "name") for tag in intent.findall("category")})
+
+    filters = launcher.findall("intent-filter")
+    require(any(matches(intent, "MAIN", {"LAUNCHER"}) and not intent.findall("data") for intent in filters),
+            "The packaged Android launcher is missing its MAIN and LAUNCHER intent filter.")
+
+    # Hosts and MIME constraints on any data entry apply to the entire filter.
+    # The scheme must receive the app's browser returns across hosts and paths.
+    for intent in filters:
+        data = intent.findall("data")
+        if (matches(intent, "VIEW", {"DEFAULT", "BROWSABLE"})
+                and any(tag.get(ANDROID + "scheme") == APP["scheme"] for tag in data)
+                and all(tag.attrib.keys() <= {ANDROID + "scheme"} for tag in data)
+                and intent.find("uri-relative-filter-group") is None):
+            return
+    require(False, "The packaged Android launcher is missing its browsable Mintea callback intent filter.")
+
+
 def check_android_manifest(manifest, build_number, *, push=False):
     root = ElementTree.fromstring(manifest)
     package = APP["android"]["package"]
@@ -159,14 +193,17 @@ def check_android_manifest(manifest, build_number, *, push=False):
     require(app.get(ANDROID + "testOnly", "false") == "false"
             and app.get(ANDROID + "networkSecurityConfig") is None,
             "Android store builds require the release network policy and a production application.")
-    permissions = {tag.get(ANDROID + "name") for tag in root
-                   if tag.tag.startswith("uses-permission")}
+    check_android_launcher(app, package)
+    declarations = [tag for tag in root if tag.tag.startswith("uses-permission")]
+    permissions = {tag.get(ANDROID + "name") for tag in declarations}
     allowed = REQUIRED_PERMISSIONS | OPTIONAL_PERMISSIONS | {f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
     require(REQUIRED_PERMISSIONS <= permissions, "The AAB is missing expected Android permissions.")
     require(permissions <= allowed, "Unexpected permission in the AAB manifest.")
+    notification_permissions = [tag for tag in declarations if tag.get(ANDROID + "name") == POST_NOTIFICATIONS_PERMISSION]
     if push:
-        require("android.permission.POST_NOTIFICATIONS" in permissions,
-                "Enabled Android store notifications require the notifications permission.")
+        require(any(tag.tag in {"uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"}
+                    and ANDROID + "maxSdkVersion" not in tag.attrib for tag in notification_permissions),
+                "Enabled Android store notifications require the notifications permission (uncapped POST_NOTIFICATIONS).")
         require(any(provider.get(ANDROID + "name") == "com.google.firebase.provider.FirebaseInitProvider"
                     and provider.get(ANDROID + "authorities") == f"{package}.firebaseinitprovider"
                     and provider.get(ANDROID + "enabled", "true") == "true" for provider in app.findall("provider")),
@@ -176,6 +213,8 @@ def check_android_manifest(manifest, build_number, *, push=False):
                     and any(action.get(ANDROID + "name") == "com.google.firebase.MESSAGING_EVENT"
                             for action in service.findall("intent-filter/action")) for service in app.findall("service")),
                 "Enabled Android store notifications require the Expo Firebase message service in the AAB.")
+    else:
+        require(not notification_permissions, "Android store builds with push off must omit POST_NOTIFICATIONS.")
 
 
 def check_native_simplefin(config, env):

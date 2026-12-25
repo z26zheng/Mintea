@@ -1080,6 +1080,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let height = 844;
   let fontScale = 1;
   let measureContent;
+  let measureTextScale;
+  const descriptions = new Map();
   let reportingDate = '2026-12-21';
   let dashboardFocused = true;
   let dashboardTask;
@@ -1150,6 +1152,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     View: ({ className, onLayout, onKeyUp, children, ref, dataSet }) => {
       if (ref) ref.current = {};
       if (onKeyUp && className === 'gap-2 pb-3 sm:pb-5') dismissOptions = onKeyUp;
+      if (className === 'absolute h-px w-4 opacity-0') measureTextScale = onLayout;
       if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
       if (className?.includes('gap-y-3 pt-4')) return createElement('header', { 'data-overview-toolbar': true }, children);
       if (className === 'gap-3 sm:gap-5' && onLayout) measureContent = onLayout;
@@ -1164,7 +1167,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       return children;
     }, RefreshControl: empty,
     AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focused.push([target.name, event]) },
-    Text: ({ children, ref }) => { attach(ref, children); return children; },
+    Text: ({ children, ref, nativeID, className, 'aria-hidden': hidden }) => {
+      attach(ref, children);
+      if (nativeID && className === 'sr-only') {
+        descriptions.set(nativeID, { text: children, hidden });
+        return null;
+      }
+      return children;
+    },
     Pressable: (props) => {
       if (props.accessibilityLabel) {
         actions.set(props.accessibilityLabel, props.onPress);
@@ -1301,6 +1311,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     slot = 0;
     actions.clear();
     buttons.clear();
+    descriptions.clear();
     controlRows.length = 0;
     calls.clear();
     const html = renderToStaticMarkup(createElement(Dashboard));
@@ -1604,6 +1615,16 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.doesNotMatch(summary, /Purchase 4|Purchase 5/);
     assert.equal(actions.has('See all, Recent activity'), true);
 
+    const header = (markup) => markup.match(/<header data-overview-toolbar="true">(.*?)<\/header>/s)?.[1] ?? '';
+    assert.match(header(summary), /Add transaction.*Weekly review/);
+    measureTextScale({ nativeEvent: { layout: { width: 32 } } });
+    const browserLargeText = render();
+    assert.doesNotMatch(browserLargeText, /data-overview-grid=|data-overview-row="side-by-side"/);
+    assert.doesNotMatch(header(browserLargeText), /Add transaction|Weekly review/);
+    assert.match(browserLargeText, /Add transaction.*Weekly review.*Balance chart/);
+    measureTextScale({ nativeEvent: { layout: { width: 16 } } });
+    assert.match(render(), /data-overview-grid="summary"/);
+
     reads.chart = successful([{ ...closingDay, balanceCoverage: { netWorth: { coveredAccounts: 1, recordedAccounts: 1 } } }]);
     const recorded = render();
     assert.match(recorded, /data-overview-grid="default"/);
@@ -1673,6 +1694,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.match(buttons.get('Weekly review').className, /min-h-\[44px\].*focus-visible:ring-2/);
     assert.match(buttons.get('Tools').className, /min-h-\[44px\] min-w-\[48px\]/);
     assert.equal(buttons.get('Tools').accessibilityHint, undefined);
+    assert.equal(buttons.get('Tools')['aria-describedby'], undefined);
     actions.get('Tools')();
     const tools = render();
     assert.equal(tools.match(/Weekly review/g)?.length, 1);
@@ -1717,10 +1739,20 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   actions.get('1 transaction to review')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
   assert.equal(buttons.get('Tools').accessibilityState.expanded, false);
+  const descriptionId = buttons.get('Tools')['aria-describedby'];
+  assert.equal(descriptionId, 'overview-tools-description');
+  assert.deepEqual(descriptions.get(descriptionId), { text: 'Includes Weekly review', hidden: true });
   actions.get('Tools')();
   const expanded = render();
   assert.match(expanded, /Hide overview details.*ToolsWeekly reviewEdit overviewRefresh overview/);
   assert.equal(buttons.get('Tools').accessibilityState.expanded, true);
+  assert.equal(buttons.get('Tools')['aria-controls'], 'overview-options');
+  for (const action of ['Weekly review', 'Edit overview', 'Refresh overview']) {
+    const row = buttons.get(action);
+    assert.equal(row.accessibilityRole, 'button');
+    assert.match(row.className, /min-h-\[44px\].*android:min-h-\[48px\].*w-full/);
+    assert.match(row.className, /px-\[12px\] py-\[6px\]/);
+  }
   actions.get('Weekly review')();
   assert.deepEqual(routes.pop(), { pathname: '/review', params: { currency: 'USD' } });
   const phoneReviewFocus = routeFocus.pop();
@@ -3115,6 +3147,44 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   assert.equal(inspected.focusMoves, 1);
   assert.equal(inspected.buttons.get(mixed).accessibilityState.selected, true);
   assert.match(inspected.html, /Dec 3, 2026 · 2 of 3 accounts\$150\.10Partly updated.*1 of 2 balances updated/);
+});
+
+test('wide Overview gives a sparse balance trend a shorter stage and keeps its real dates and amounts', () => {
+  const chartProps = [];
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    'react-native': { Platform: { OS: 'web' }, Pressable: pass, Text: pass, View: pass,
+      useWindowDimensions: () => ({ width: 1440, height: 900, fontScale: 1 }) },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+    '../ui': { Card: ({ children, className }) => createElement('div', { className }, children),
+      ErrorNotice: empty, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
+    '../FinancialChart': { FinancialChart: (props) => { chartProps.push(props); return props.comparison; }, balancePointStatus: () => null },
+    './TrendControls': { TrendControls: empty },
+  });
+  const data = Array.from({ length: 12 }, (_, index) => {
+    const date = `2026-12-${String(index + 1).padStart(2, '0')}`;
+    return { date, netCents: index < 6 ? 123456 : 129876,
+      balanceCoverage: { netWorth: { coveredAccounts: 1, eligibleAccounts: 1, recordedAccounts: index % 6 === 0 ? 1 : 0,
+        lastRecordedDate: index < 6 ? '2026-12-01' : '2026-12-07' } } };
+  });
+  const render = (overrides) => renderToStaticMarkup(createElement(TrendPanel, {
+    data, wideLayout: true, preset: '1M', currency: 'USD', currencies: ['USD'], openAccounts: empty,
+    summary: { netCents: 129876, assetsCents: 150000, liabilitiesCents: -20124 }, ...overrides,
+  }));
+  assert.match(render(), /border-mint-200.*Latest assets\$1,500\.00.*Latest liabilities\$201\.24.*View accounts/);
+  const sparse = chartProps.at(-1);
+  render({ wideLayout: false });
+  const regular = chartProps.at(-1);
+  assert.ok(sparse.height < regular.height);
+  assert.equal(sparse.headlineCents, 129876);
+  assert.match(sparse.headlineLabel, /December 12, 2026/);
+  assert.deepEqual(sparse.series, regular.series);
+  const dense = data.map((point) => ({ ...point, balanceCoverage: { netWorth: { ...point.balanceCoverage.netWorth,
+    recordedAccounts: 1, lastRecordedDate: point.date } } }));
+  render({ data: dense });
+  assert.equal(chartProps.at(-1).height, regular.height);
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {

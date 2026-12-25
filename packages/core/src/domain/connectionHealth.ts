@@ -65,8 +65,44 @@ const RECONNECTABLE = new Set([
   'error',
 ]);
 
+const unsupportedBankError = (code: unknown) => code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED';
+
 export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
-  return item.status !== 'good' && item.error_code === 'ITEM_NOT_SUPPORTED';
+  return item.status !== 'good' && (unsupportedBankError(item.error_code) || item.error_code === 'SETUP_ACCOUNTS_UNSUPPORTED');
+}
+
+export function isBalanceRefreshUnsupported(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
+  return item.status === 'error' && item.error_code === 'BALANCE_REFRESH_UNSUPPORTED';
+}
+
+export const BALANCE_REFRESH_UNAVAILABLE_LABEL = 'Balance refresh unavailable';
+const BALANCE_REFRESH_LIMITATION = 'Plaid can’t refresh balances through this connection.';
+const CHECK_CURRENT_BALANCES = 'Check your bank for current balances.';
+export const BALANCE_REFRESH_UNAVAILABLE_DETAIL =
+  `${BALANCE_REFRESH_LIMITATION} Transactions may still update. ${CHECK_CURRENT_BALANCES}`;
+
+/** Only fixed messages leave the SDK callback. */
+export function plaidLinkExitMessage(code: unknown): string {
+  if (unsupportedBankError(code)) return 'Plaid can’t sync this bank. You can import a statement from your bank.';
+  switch (code) {
+    case 'PRODUCTS_NOT_SUPPORTED':
+    case 'NO_ACCOUNTS':
+      return 'Plaid couldn’t find an eligible account for this connection. You can import a statement from your bank.';
+    case 'INSTITUTION_DOWN':
+    case 'INSTITUTION_NOT_RESPONDING':
+    case 'INSTITUTION_NOT_AVAILABLE':
+      return 'Your bank is unavailable through Plaid right now. Try again later or import a statement.';
+    case 'ITEM_LOCKED':
+      return 'Your bank locked this sign-in. Unlock it directly with your bank before trying again.';
+    case 'INVALID_CREDENTIALS':
+    case 'INSUFFICIENT_CREDENTIALS':
+    case 'ITEM_LOGIN_REQUIRED':
+      return 'Your bank sign-in couldn’t be verified. Check that you can sign in directly with your bank, then try again in Plaid.';
+    case 'INVALID_MFA':
+      return 'Your bank didn’t accept the verification. Check it through your bank before trying again in Plaid.';
+    default:
+      return 'Plaid couldn’t finish connecting this bank. Try again or use a statement from your bank.';
+  }
 }
 
 export function assessConnection(
@@ -84,7 +120,7 @@ export function assessConnection(
     return {
       severity: expiring ? 'warning' : 'critical',
       label: expiring ? 'Expiring soon' : 'Needs attention',
-      detail: expiring ? 'Access to bank updates is expiring soon.' : 'This bank stopped sharing updates.',
+      detail: expiring ? 'Access to bank updates is expiring soon.' : 'Some updates from this bank may be unavailable.',
       action: null,
     };
   }
@@ -97,7 +133,8 @@ export function assessConnection(
     };
   }
 
-  if (item.status !== 'good') {
+  const balanceRefreshUnsupported = isBalanceRefreshUnsupported(item);
+  if (item.status !== 'good' && !balanceRefreshUnsupported) {
     const copy =
       (item.error_code ? ERROR_COPY[item.error_code] : undefined) ??
       item.error_message ??
@@ -118,17 +155,18 @@ export function assessConnection(
     };
   }
 
-  // Consent expiry is checked before staleness: a connection can be syncing
-  // perfectly today and still be days from going dark.
+  // Consent applies to transaction access independently of balance coverage.
   if (item.consent_expires_at) {
     const remaining = Date.parse(item.consent_expires_at) - now.getTime();
     const days = Math.ceil(remaining / DAY_MS);
+    const balanceLimitation = balanceRefreshUnsupported ? ` ${BALANCE_REFRESH_LIMITATION} ${CHECK_CURRENT_BALANCES}` : '';
 
     if (remaining <= 0) {
       return {
         severity: 'critical',
         label: 'Access expired',
-        detail: canManage ? 'Your bank has withdrawn access. Reconnect to start updating again.'
+        detail: canManage ? `Your bank has withdrawn access. ${balanceRefreshUnsupported
+          ? 'Reconnect to resume transaction updates.' : 'Reconnect to start updating again.'}${balanceLimitation}`
           : 'Access to bank updates has expired.',
         action: canManage ? 'reconnect' : null,
       };
@@ -140,10 +178,20 @@ export function assessConnection(
         label: 'Expiring soon',
         detail: canManage ? `Your bank withdraws access in ${days} day${
           days === 1 ? '' : 's'
-        }. Reconnect to avoid a gap.` : 'Access to bank updates is expiring soon.',
+        }. Reconnect to avoid a gap${balanceRefreshUnsupported ? ' in transaction updates' : ''}.${balanceLimitation}`
+          : 'Access to bank updates is expiring soon.',
         action: canManage ? 'reconnect' : null,
       };
     }
+  }
+
+  if (balanceRefreshUnsupported) {
+    return {
+      severity: 'warning',
+      label: BALANCE_REFRESH_UNAVAILABLE_LABEL,
+      detail: BALANCE_REFRESH_UNAVAILABLE_DETAIL,
+      action: null,
+    };
   }
 
   if (!item.last_synced_at) {

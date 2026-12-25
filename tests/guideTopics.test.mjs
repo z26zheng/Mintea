@@ -100,6 +100,18 @@ test('Help explains how to end both the other sessions and the current sign-in',
   assert.equal(result.command, 'other-sessions');
 });
 
+test('Help finds balance privacy and opens the existing Overview control', () => {
+  const topic = guideTopic('privacy', 'screen');
+  for (const kind of ['help', 'privacy']) {
+    for (const query of ['hide balances', 'How do I hide my balances?', 'show balance', 'mask balances', 'screen privacy']) {
+      assert.equal(guideResults(kind, query)[0], topic, query);
+    }
+  }
+  assert.deepEqual(workspaceCommands.find(({ id }) => id === topic.command)?.href,
+    { pathname: '/(tabs)/dashboard', params: { task: 'overview-privacy' } });
+  assert.match(topic.paragraphs.join(' '), /Other pages still show your records.*Device app lock/);
+});
+
 test('everyday help follows current search, account and recovery controls', () => {
   const help = (query, id) => {
     const result = guideResults('help', query)[0];

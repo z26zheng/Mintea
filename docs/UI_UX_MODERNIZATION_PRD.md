@@ -26,6 +26,10 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   Search and Filters usable at 200% text size. A short ledger should
   end with the last entry. A long one should still page to its oldest
   purchase.
+- At 200% text size, let transaction types and actions wrap between words.
+  Keep **Record** and **Save** reachable. In both the Add and Edit forms,
+  leave room for the full date beside a calendar button at least 44 pixels
+  wide and tall. Return keyboard focus to the button on Escape.
 - Keep Search and Profile within reach when a tablet's sidebar scrolls.
   Page through full rows where they fit. Keep the focused destination
   visible and return focus when an overlay closes.
@@ -47,7 +51,8 @@ See the [small-screen verification results](PRODUCT_REVIEW.md#daily-use-on-small
 
 - With few observations, size the net worth card to its contents and
   move cash flow up. Keep the full chart available when history grows.
-  Leave room for a second column of activity and bills on a wide screen.
+  On a wide Overview, let each column follow the heights of its own cards
+  while preserving the reading order.
 - When only linked accounts are available and no transactions have arrived,
   explain the sync wait before offering **Import transactions**. Link
   **Review removed accounts** directly to the recovery dialog and return
@@ -63,9 +68,11 @@ See the [small-screen verification results](PRODUCT_REVIEW.md#daily-use-on-small
 ### Account access and daily use
 
 - Show **Profile & sign out** on the compact shortcut beside Search
-  on a 320-pixel phone. Opening the shortcut leaves the session active. With larger
-  text, allow the shortcuts to move below the title. Keep Help beside
-  Appearance in the fixed desktop footer and return focus to Help on close.
+  on a 320-pixel phone. Opening the shortcut leaves the session active.
+  With larger text, let the shortcuts move below the title and let Settings
+  and Help stack in More. Help searches for hiding or showing balances
+  should lead to Overview privacy. Keep Help beside Appearance in the
+  fixed desktop footer and return focus to Help on close.
 - Give the five phone tabs a labeled **Profile** entry. Keep it on Bills,
   Plan, Alerts and Reports. Preserve access during setup, loading and errors.
   On mobile web, announce **More** as the current section when the open page
@@ -73,6 +80,8 @@ See the [small-screen verification results](PRODUCT_REVIEW.md#daily-use-on-small
 - On every return to Profile, show the email above **Switch account** and
   **Sign out**. Move focus to Switch account without scrolling the identity
   out of view. Never show account details in a locked or unverified state.
+  Preserve the Activity query when returning from Profile through its
+  visible control or browser Back.
 - When the sidebar is too short to show every page, offer a visible
   control to reach the links below and a way back to the top. Keep
   Profile in place. Hide the extra control when every link fits. In a short
@@ -122,7 +131,9 @@ See the [small-screen verification results](PRODUCT_REVIEW.md#daily-use-on-small
 - Keep the latest seven-day report action with its date range. Leave
   prior-week figures and their retry action together.
 - Label **Add transaction** and **Weekly review** on phones. Keep visibility,
-  layout and refresh controls together. Reflow the actions when text grows.
+  layout and refresh controls together. When text grows, describe the hidden
+  Weekly review action on **Tools** and keep it available by keyboard.
+  Give a transaction needing review the direct shortcut when present.
   Show setup first for a new household. Keep the balance action above the
   chart when eligible. Label accounts that still need today’s balance.
 - Use one confirmation when the reader corrects a just-recorded purchase.
@@ -138,7 +149,8 @@ See the [small-screen verification results](PRODUCT_REVIEW.md#daily-use-on-small
   Animate the transaction confirmation surface independently of keyboard
   handling and honor reduced motion.
 
-See the [WebKit and session checks](PRODUCT_REVIEW.md#everyday-checks-december-24).
+See the [current WebKit checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
+and the [earlier session checks](PRODUCT_REVIEW.md#everyday-checks-december-24).
 
 ### Findings from the second pass
 
@@ -327,10 +339,12 @@ forms. Escape restores focus to the originating control.
 See the [browser evidence](PRODUCT_REVIEW.md#verification-in-the-development-branch)
 for the dates, amounts and links used in the review.
 
-At 1280px, the budget and cash flow span the height of the trend card.
-The layout uses available space inside navigation. On tablets, the two
-summaries can sit together below the chart. On phones, the saved order
-wins. Cash flow shows the posted entry count when the savings rate is
+On a wide Overview, Cash flow follows Net worth in one column while
+Recent activity, Budget and Upcoming bills stack in the other. The columns
+respond to their own card heights while keeping the reading order. The layout
+uses available space inside navigation and honors the saved card order for
+custom layouts. See the [Overview layout checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25).
+Cash flow shows the posted entry count when the savings rate is
 unavailable. Changing theme or opening Accounts and returning preserves
 the chart style and date range. The [mobile plan](IOS_ANDROID_PLAN.md) tracks
 the native welcome, device lock, picker and share sheet checks.

@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225084000` after all 239
+The current candidate requires contract `20261225134000` after all 240
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -243,12 +243,31 @@ migrations and the exact build revision on the schema and Edge Functions.
    [scoped private goal edits](../supabase/migrations/20261225083000_scope_private_savings_goal_edits.sql).
    Verify `20261225083000`, then apply the
    [Plaid balance refresh coverage](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql).
-   Verify `20261225084000` and a cleared deployment revision before deploying
+   Verify `20261225084000`, then apply the
+   [balance coverage protection](../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql).
+   Verify `20261225134000` and a cleared deployment revision before deploying
    workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with
    the [release probe](../scripts/deploy-backend.mjs). The probe also
    checks the reviewed statement function body, security settings and
    permissions. Confirm a previous OFX receipt survives the upgrade.
+
+   Use synthetic responses to reject a cached and a real-time balance read
+   separately. Verify the owner sees a balance warning and Family sees
+   only the general warning. Apply a successful transaction delta, then an
+   incomplete balance response. Neither can clear a balance warning.
+   A full current response clears only its own endpoint. Verify a pending
+   setup and a rejected reconnect, then revoke consent before a delayed
+   provider error arrives. Keep the revoked state until verified repair.
+
+   Delay a cached or paid rejection across a transaction-only commit.
+   It should still appear for the owner. Repeat after a newer observation,
+   verified consent repair, and an already applied result. The old rejection
+   must have no effect. Confirm a consent repair leaves the paid cooldown
+   intact. Retry a denied initial setup with a complete account list and
+   pending transaction history. Only the setup warning should clear. For
+   a new account referenced by incoming activity, reject account discovery
+   and check that the cursor stays unchanged and no paid call follows.
 
    In Activity, search for two words from a single purchase’s description
    and memo in reverse order. Repeat with a saved search. Use separate
@@ -361,7 +380,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261225084000@<full commit SHA>` for the exact build.
+   `20261225134000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -933,6 +952,22 @@ continues to use the in-page flow.
 
 Rehearse the scoped import fallback and recovery together before
 publication. [Saved authorization checks](#saved-bank-authorization-checks)
+
+Use fictional provider responses to check a rejected bank sign-in, an
+unaccepted verification, a temporary outage and an exit without an error on
+web and native. Confirm reader-facing messages omit provider details and a
+late callback stays tied to the original sign-in and route. Make the saved
+bank list unavailable with a verified household and no outstanding exchange.
+**Import statements** should open with the destination unselected.
+
+Rehearse both `ITEM_NOT_SUPPORTED` and `INSTITUTION_NO_LONGER_SUPPORTED`
+on an already saved Item. Confirm a current transaction sync can record the
+error and the owner sees statement import. For a balance-only failure, check
+that the guarded health update reaches the Item and that a definite rejection
+releases the balance claim. Check stale and disconnected Items separately.
+The operator snapshot counts recorded coverage loss from saved production
+Items and cannot measure unsuccessful searches inside Link.
+[Worker fixture](../supabase/functions/plaid-sync/health_test.ts) · [Operator snapshot](INSTITUTION_RELIABILITY.md)
 
 Deploy the token and exchange workers before enabling the updated
 clients. The web client specifies `webRedirectMode` as `in-page` or

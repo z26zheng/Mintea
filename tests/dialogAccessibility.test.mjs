@@ -11,11 +11,12 @@ const app = new URL('../apps/mintea/', import.meta.url);
 const require = createRequire(import.meta.url);
 const read = (file) => readFileSync(new URL(file, app), 'utf8');
 
-function load(file, mocks) {
+function load(file, mocks, globals = {}) {
   const { outputText } = ts.transpileModule(read(file), { fileName: file,
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
   const exports = {};
-  new Function('require', 'exports', outputText)((name) => mocks[name] ?? require(name), exports);
+  new Function('require', 'exports', ...Object.keys(globals), outputText)(
+    (name) => mocks[name] ?? require(name), exports, ...Object.values(globals));
   return exports;
 }
 
@@ -80,6 +81,67 @@ test('screen sections cannot silently become additional page titles on the web',
   assert.deepEqual(headingLevels('components/settings/SettingsLinks.tsx'), ['{3}']);
   assert.deepEqual(headingLevels('components/settings/PlaidActivityReviews.tsx'), ['{4}']);
   assert.deepEqual(headingLevels('app/export/index.tsx'), ['{2}', '{2}', '{2}']);
+});
+
+test('transaction forms keep Close, title and submit in order as browser and Android text enlarge', () => {
+  const platform = { OS: 'web' };
+  const dimensions = { width: 320, fontScale: 1 };
+  const states = [];
+  let stateIndex = 0;
+  let focusEffect;
+  const events = new Map();
+  const calls = [];
+  const { TransactionFormHeader } = load('components/TransactionFormHeader.tsx', {
+    react: {
+      useCallback: (callback) => callback,
+      useRef: (current) => ({ current }),
+      useState: (initial) => {
+        const index = stateIndex++;
+        if (!(index in states)) states[index] = initial;
+        return [states[index], (value) => { states[index] = value; }];
+      },
+    },
+    'expo-router': { useFocusEffect: (effect) => { focusEffect = effect; } },
+    'react-native': { Platform: platform, Pressable: 'button', Text: 'text', View: 'view', useWindowDimensions: () => dimensions },
+    '@expo/vector-icons/Ionicons': { default: 'icon' },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './ui': { Button: 'submit' },
+  }, { window: {
+    addEventListener: (name, listener) => events.set(name, listener),
+    removeEventListener: (name) => events.delete(name),
+  } });
+  function render(title, label, extra = {}) {
+    stateIndex = 0;
+    return TransactionFormHeader({ title, subtitle: 'Posted activity', label,
+      onClose: () => calls.push('close'), onSave: () => calls.push('save'), ...extra });
+  }
+  const normal = render('Add activity', 'Record');
+  const [probe, , , inline] = normal.props.children;
+  assert.match(inline.props.className, /max-w-\[45%\]/);
+  probe.props.onLayout({ nativeEvent: { layout: { width: 32 } } });
+
+  const zoomed = render('Edit transaction', 'Save');
+  const [, close, heading, save] = zoomed.props.children;
+  assert.equal(close.props.accessibilityLabel, 'Close Edit transaction');
+  assert.equal(heading.props.children[0].props['aria-level'], 1);
+  assert.match(save.props.className, /w-full items-end/);
+  assert.equal(save.props.children.props.label, 'Save');
+  const cleanup = focusEffect();
+  events.get('keydown')({ key: 'Enter', ctrlKey: true, preventDefault() {} });
+  events.get('keyup')({ key: 'Escape' });
+  assert.deepEqual(calls, ['save', 'close']);
+  cleanup();
+  assert.equal(events.size, 0);
+
+  states.length = 0;
+  platform.OS = 'android';
+  dimensions.fontScale = 2;
+  const [nativeProbe, nativeClose, , nativeRecord] = render('Add activity', 'Recording…', { busy: true }).props.children;
+  assert.equal(nativeProbe, null);
+  assert.match(nativeClose.props.className, /android:h-\[48px\] android:w-\[48px\]/);
+  assert.match(nativeRecord.props.className, /w-full items-end/);
+  assert.equal(nativeRecord.props.children.props.loading, true);
+  assert.equal(nativeRecord.props.children.props.disabled, true);
 });
 
 test('a picker backdrop stays pointer-dismissable without taking keyboard or initial trap focus', () => {
@@ -692,5 +754,34 @@ test('the password visibility button keeps its input outline while the form is d
     assert.match(control.className, /border-field-outline/);
     assert.match(control.className, /focus-visible:ring-mint-600.*dark:focus-visible:ring-mint-300/);
     assert.match(control.className, editable ? /bg-white hover:bg-ink-100 dark:bg-ink-900/ : /bg-ink-100 dark:bg-ink-800/);
+  }
+});
+
+test('compact date fields reserve width for the full entered date and keep the calendar target', () => {
+  const Platform = { OS: 'web' };
+  const { Field } = load('components/ui.tsx', {
+    react: { useId: () => 'date-feedback' },
+    'react-native': { Animated: { View: 'animated' }, Platform, TextInput: 'input', Text: 'text', View: 'view' },
+    'react-native-safe-area-context': {}, '@expo/vector-icons/Ionicons': {}, '@mintea/core': {},
+    nativewind: { cssInterop: (component) => component }, '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useMotionAllowed': {}, '../lib/formKeyboard': { formSubmitProps: () => ({}) }, '../lib/segmentStyles': {},
+  });
+  const { DateInput } = load('components/DateInput.tsx', {
+    react: { useId: () => 'date', useRef: (current) => ({ current }), useState: (initial) => [initial, () => {}], useEffect() {} },
+    'react-native': { Platform, Text: 'text', Pressable: 'button', View: 'view' },
+    '@expo/vector-icons/Ionicons': { default: 'icon' }, '@mintea/core': {},
+    '../lib/theme': { useTheme: () => ({ colors: {} }) }, './billCalendarView': {},
+    './dateChooser': { validChooserDate: (value) => Boolean(value), initialChooserDate: (value) => value },
+    './ui': { Field },
+  });
+  for (const compact of [false, true]) {
+    const date = DateInput({ label: 'Transaction date', value: '2026-12-25', onChange() {}, compact }).props.children[0];
+    assert.equal(date.props.compact, compact);
+    const field = Field(date.props);
+    const input = find(field, ({ accessibilityLabel }) => accessibilityLabel === 'Transaction date, year month day');
+    const calendar = find(field, ({ accessibilityLabel }) => accessibilityLabel === 'Open calendar for transaction date');
+    assert.equal(input.value, '2026-12-25');
+    assert.match(input.className, compact ? /w-full min-w-0 px-\[10px\]/ : /min-h-12 px-4/);
+    assert.match(calendar.className, compact ? /h-\[44px\] w-\[44px\] android:h-\[48px\] android:w-\[48px\]/ : /h-12 w-12/);
   }
 });

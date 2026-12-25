@@ -17,6 +17,46 @@ export function fitsDefaultOverviewGrid(cards: readonly OverviewCard[], width: n
   return width >= gridWidth && cards.length === dashboardCards.length &&
     cards.every((card, index) => card === dashboardCards[index]);
 }
+/** Keep the DOM in reading order while the two web columns grow independently.
+ * Without measurement the CSS grid uses ordinary content-sized rows. */
+export function fitOverviewCards(grid: HTMLElement) {
+  if (typeof ResizeObserver === 'undefined' || !grid.querySelectorAll) return;
+  const cards = Array.from(grid.querySelectorAll<HTMLElement>(':scope > [data-overview-card]'));
+  if (!cards.length) return;
+  function reserve(card: HTMLElement, height: number) {
+    // One two-pixel track per step, including the card's trailing padding.
+    card.style.setProperty('--overview-rows', String(Math.max(1, Math.ceil(height / 2))));
+  }
+  const heights = cards.map((card) => card.getBoundingClientRect().height);
+  let frame: number | undefined;
+  const pending = new Map<HTMLElement, number>();
+  const observer = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const card = entry.target as HTMLElement;
+      pending.set(card, entry.borderBoxSize?.[0]?.blockSize ?? card.getBoundingClientRect().height);
+    }
+    // Changing a span can resize the enclosing scroll view. Wait until
+    // the browser has finished delivering every size in this batch.
+    frame ??= requestAnimationFrame(() => {
+      frame = undefined;
+      pending.forEach((height, card) => reserve(card, height));
+      pending.clear();
+    });
+  });
+  cards.forEach((card, index) => {
+    reserve(card, heights[index]);
+    observer.observe(card, { box: 'border-box' });
+  });
+  grid.dataset.overviewFit = 'true';
+  return () => {
+    observer.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    pending.clear();
+    delete grid.dataset.overviewFit;
+    for (const card of cards) card.style.removeProperty('--overview-rows');
+  };
+}
+
 const isCard = (value: unknown): value is OverviewCard =>
   typeof value === 'string' && OVERVIEW_CARDS.some((id) => id === value);
 

@@ -75,7 +75,7 @@ const DEFINITIVE_REJECTIONS = new Set(['22023', '42501', 'P0002', '23503', '2351
 const RECOVERY_STORAGE_WAIT_MS = 5_000;
 
 function PickerField({
-  label, value, icon, detail, error, disabled, onPress, buttonRef,
+  label, value, icon, detail, error, disabled, onPress, buttonRef, compact = false,
 }: {
   label: string;
   value: string;
@@ -85,6 +85,7 @@ function PickerField({
   disabled?: boolean;
   onPress: () => void;
   buttonRef?: RefObject<View | null>;
+  compact?: boolean;
 }) {
   const { colors } = useTheme();
   return (
@@ -98,20 +99,21 @@ function PickerField({
         accessibilityLabel={[label, value, typeof detail === 'string' ? detail : null].filter(Boolean).join(', ')}
         accessibilityHint={error}
         accessibilityState={{ disabled }}
-        className={`min-h-12 flex-row items-center gap-2.5 rounded-xl border px-3 py-2.5 disabled:opacity-60 ${FOCUS} ${
+        className={`flex-row items-center rounded-xl border disabled:opacity-60 ${FOCUS} ${compact
+          ? 'min-h-[44px] android:min-h-[48px] gap-[6px] px-[8px] py-[6px]' : 'min-h-12 gap-2.5 px-3 py-2.5'} ${
           error ? 'border-red-500' : 'border-ink-200 dark:border-ink-700'
         } bg-white hover:bg-ink-50 dark:bg-ink-900 dark:hover:bg-ink-800`}
       >
-        <Ionicons name={icon} size={19} color={colors.accent} />
+        <Ionicons aria-hidden accessible={false} name={icon} size={19} color={colors.accent} />
         <View className="min-w-0 flex-1">
           <Text className="text-sm font-semibold text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]">{value}</Text>
           {detail ? (
             typeof detail === 'string'
-              ? <Text className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400">{detail}</Text>
+              ? <Text className="mt-0.5 text-xs leading-4 text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]">{detail}</Text>
               : <View className="mt-1">{detail}</View>
           ) : null}
         </View>
-        <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+        <Ionicons aria-hidden accessible={false} name="chevron-forward" size={16} color={colors.textMuted} />
       </Pressable>
       {error ? <Text accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{error}</Text> : null}
     </View>
@@ -144,10 +146,12 @@ function NewTransaction() {
   }>();
   const queryClient = useQueryClient();
   const { width, fontScale } = useWindowDimensions();
+  const [webTextScale, setWebTextScale] = useState(1);
   const insets = useSafeAreaInsets();
   const native = Platform.OS !== 'web';
   const android = Platform.OS === 'android';
-  const readableWidth = (width - insets.left - insets.right) / Math.max(1, fontScale);
+  const readableWidth = (width - insets.left - insets.right) / Math.max(1, fontScale, webTextScale);
+  const compactForm = readableWidth < 260;
   const wideForm = readableWidth >= BREAKPOINTS.lg;
   const modeColumns = readableWidth < 230 ? 1 : readableWidth < 380 ? 2 : undefined;
   const { colors } = useTheme();
@@ -689,6 +693,7 @@ function NewTransaction() {
   const categoryField = (
     <View className="gap-1">
       <PickerField label={isRefund ? 'Original expense category (required)' : 'Category (optional)'}
+        compact={compactForm}
         value={category?.name ?? (isRefund ? 'Choose a category' : 'Uncategorized')}
         icon="pricetag-outline" onPress={() => openPicker('category')}
         error={isRefund && !validRefund && (attempted || (category && !categoryTree.isFetching))
@@ -715,8 +720,8 @@ function NewTransaction() {
       {validAmount && source ? (
         isTransfer ? (
           <View className="gap-2">
-            <PreviewLeg name={sourceLabel} currency={source.currency} amountCents={-magnitude} />
-            {destination ? <PreviewLeg name={destinationLabel} currency={source.currency} amountCents={magnitude} />
+            <PreviewLeg name={sourceLabel} currency={source.currency} amountCents={-magnitude} compact={compactForm} />
+            {destination ? <PreviewLeg name={destinationLabel} currency={source.currency} amountCents={magnitude} compact={compactForm} />
               : <Text className="text-sm text-mint-100">Choose a destination to complete the pair.</Text>}
           </View>
         ) : (
@@ -792,7 +797,7 @@ function NewTransaction() {
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
         contentContainerStyle={native && !android ? { paddingBottom: Math.max(56, insets.bottom + 24) } : undefined}
-        contentContainerClassName="gap-4 px-4 py-5 pb-14 sm:px-6">
+        contentContainerClassName={`pb-14 ${compactForm ? 'gap-[12px] px-[16px] pt-[12px]' : 'gap-4 px-4 py-5 sm:px-6'}`}>
         {errorNotice}
         {!busy && !pendingRequest.current ? earlierRecordingNotice : null}
         {returningFromSetup ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
@@ -845,17 +850,18 @@ function NewTransaction() {
             </Text>
           </Pressable>
         ) : null}
-        <SegmentedControl options={MODES} value={kind} columns={modeColumns} onChange={changeKind} disabled={busy} />
+        <SegmentedControl options={MODES} value={kind} columns={modeColumns} compact={compactForm} onChange={changeKind} disabled={busy} />
         {categoryNotice ? <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
           {categoryNotice}
         </Text> : null}
         {isRefund && !wideForm ? preview : null}
         <View className={wideForm ? 'flex-row items-start gap-4' : 'gap-4'}>
-          <Card className={`gap-4 p-4 ${wideForm ? 'min-w-0 flex-[1.25]' : ''}`}>
+          <Card className={compactForm ? 'gap-[12px] p-[12px]' : `gap-4 p-4 ${wideForm ? 'min-w-0 flex-[1.25]' : ''}`}>
             {isRefund ? categoryField : null}
             <View className="gap-1.5">
               <PickerField
                 label={isTransfer ? 'From account' : 'Account'}
+                compact={compactForm}
                 value={sourceLabel || (accounts.isPending || profile.isPending ? 'Loading accounts…' : 'Choose an account')}
                 icon={isTransfer ? 'arrow-up-circle-outline' : 'wallet-outline'}
                 detail={accountHint(source)}
@@ -875,6 +881,7 @@ function NewTransaction() {
             {isTransfer ? (
               <PickerField
                 label="To account"
+                compact={compactForm}
                 value={destinationLabel || 'Choose a destination'}
                 icon="arrow-down-circle-outline"
                 detail={accountHint(destination)}
@@ -906,6 +913,7 @@ function NewTransaction() {
 
             <Field
               label={source ? `Amount (${source.currency})` : 'Amount'}
+              compact={compactForm}
               accessibilityLabel={source ? `Amount in ${source.currency}` : 'Amount'}
               value={editableAmount}
               onChangeText={(value) => setAmountDraft({ value, currency: value ? source?.currency ?? amountDraft.currency : undefined })}
@@ -923,7 +931,7 @@ function NewTransaction() {
             ) : null}
 
             <View className="gap-1">
-              <BillDateInput label="Transaction date" value={date} today={today} min="1900-01-01" editable={!busy} onChange={(value) => {
+              <BillDateInput label="Transaction date" value={date} today={today} min="1900-01-01" editable={!busy} compact={compactForm} onChange={(value) => {
                 if (!saving.current) setDateOverride(value);
               }} error={attempted && !validDate ? 'Enter a calendar date in 1900 or later.' : undefined} />
               {today && date !== today ? (
@@ -941,6 +949,7 @@ function NewTransaction() {
 
             <Field
               label={isTransfer ? 'Description (optional)' : 'Description'}
+              compact={compactForm}
               accessibilityLabel="Transaction description"
               value={description}
               onChangeText={setDescription}
@@ -959,10 +968,10 @@ function NewTransaction() {
               accessibilityState={{ expanded: showDetails, disabled: busy }}
               disabled={busy}
               onPress={() => setShowDetails(!showDetails)}
-              className={`min-h-11 flex-row items-center gap-2 self-start rounded-lg px-2 ${FOCUS}`}
+              className={`min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-[8px] self-start rounded-lg px-[8px] ${FOCUS}`}
             >
               <Ionicons aria-hidden accessible={false} name={showDetails ? 'remove-circle-outline' : 'add-circle-outline'} size={19} color={colors.accent} />
-              <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">
+              <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">
                 {showDetails ? 'Hide tags and memo' : 'Add tags or memo'}
               </Text>
             </Pressable>
@@ -971,13 +980,14 @@ function NewTransaction() {
               <View className="gap-4">
                 <PickerField
                   label="Tags (optional)"
+                  compact={compactForm}
                   value={tagIds.length ? `${tagIds.length} selected` : 'Choose tags'}
                   icon="bookmark-outline"
                   detail={selectedTags.length ? <TagList tags={selectedTags} max={5} /> : undefined}
                   onPress={() => openPicker('tags')}
                   disabled={busy}
                 />
-                <Field label="Memo (optional)" accessibilityLabel="Transaction memo" value={notes} onChangeText={setNotes}
+                <Field label="Memo (optional)" accessibilityLabel="Transaction memo" value={notes} onChangeText={setNotes} compact={compactForm}
                   editable={!busy} placeholder="Add a note" multiline maxLength={2000} />
               </View>
             ) : null}
@@ -1042,16 +1052,20 @@ function NewTransaction() {
         paddingLeft: insets.left,
         ...(android ? { paddingBottom: insets.bottom } : {}),
       } : undefined}>
+        {!native ? (
+          <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+            onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+        ) : null}
         {form}
       </View>
     </Screen>
   );
 }
 
-function PreviewLeg({ name, currency, amountCents }: { name: string; currency: string; amountCents: number }) {
+function PreviewLeg({ name, currency, amountCents, compact }: { name: string; currency: string; amountCents: number; compact: boolean }) {
   return (
-    <View className="flex-row items-center justify-between gap-2 rounded-lg bg-ink-50 px-3 py-2 dark:bg-ink-950">
-      <Text numberOfLines={2} className="min-w-0 flex-1 text-sm text-ink-800 dark:text-ink-200">{name}</Text>
+    <View className={`rounded-lg bg-ink-50 dark:bg-ink-950 ${compact ? 'gap-[4px] p-[8px]' : 'flex-row items-center justify-between gap-2 px-3 py-2'}`}>
+      <Text numberOfLines={compact ? undefined : 2} className={`min-w-0 text-sm text-ink-800 dark:text-ink-200 web:[overflow-wrap:anywhere] ${compact ? '' : 'flex-1'}`}>{name}</Text>
       <TransactionAmount cents={amountCents} currency={currency} size="sm" accent={false} />
     </View>
   );

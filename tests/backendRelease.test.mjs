@@ -20,8 +20,15 @@ const exchangeRelease = '20261225081000';
 const balanceExportRelease = '20261225081500';
 const savingsPlanRelease = '20261225082000';
 const scopedGoalRelease = '20261225083000';
+const balanceCoverageRelease = '20261225084000';
 const maintenanceVersion = 'updating-' + exchangeRelease;
 const balanceCoverageMigration = 'supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql';
+const balanceCoverageLossMigration = 'supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql';
+const beginBalanceObservationRpc = 'public.begin_plaid_balance_observation(uuid,uuid,boolean)';
+const balanceObservationRpc = 'public.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb)';
+const realtimeBalanceObservationRpc = 'public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb)';
+const finishPlaidSetupRpc = 'public.finish_plaid_setup(uuid,uuid,uuid,jsonb,text,text,text)';
+const visibleBankConnectionsRpc = 'public.get_visible_bank_connections()';
 const camtMigration = 'supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql';
 const balanceHistoryExportMigration = 'supabase/migrations/20261225081500_verify_balance_history_export.sql';
 const balanceHistoryExportRpc = 'public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean)';
@@ -212,8 +219,12 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
       assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
       for (const signature of [...correctionRpcs, ...billPaymentRpcs, ...activityPageRpcs, bridgeRpc, reviewDateRpc, statementRpc, savingsPlanRpc, savingsPlanLock, balanceHistoryExportRpc]) assert.ok(args.at(-1).includes(signature));
       for (const signature of scopedSavingsGoalRpcs) assert.ok(args.at(-1).includes(signature));
-      assert.ok(args.at(-1).includes('public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb)'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? scopedGoalRelease : release,
+      for (const signature of [beginBalanceObservationRpc, balanceObservationRpc, realtimeBalanceObservationRpc,
+        finishPlaidSetupRpc, visibleBankConnectionsRpc]) {
+        assert.ok(args.at(-1).includes(signature));
+      }
+      assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225134000'"));
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? balanceCoverageRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -532,7 +543,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= scopedGoalRelease ? scopedGoalRelease
+        const expected = step >= balanceCoverageRelease ? balanceCoverageRelease
+          : step >= scopedGoalRelease ? scopedGoalRelease
           : step >= savingsPlanRelease ? savingsPlanRelease
           : step >= balanceExportRelease ? balanceExportRelease
           : step >= exchangeRelease ? exchangeRelease
@@ -623,6 +635,21 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.exec('begin');
           try {
             await db.exec("update mintea_deploy.backend set contract = '20261224050000'");
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === balanceCoverageRelease) {
+          const marker = readFileSync(balanceCoverageLossMigration, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.contract, `${step}@${revision}`);
+          assert.equal(previous.balance_coverage_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [scopedGoalRelease]);
             await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
           } finally {
             await db.exec('rollback');
@@ -1399,26 +1426,59 @@ $$;
       }
     }
     for (const drift of [
-      'grant execute on function public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb) to authenticated',
-      'grant execute on function public.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb) to public',
-      'revoke execute on function public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb) from service_role',
-      'alter function public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb) security invoker',
-      'alter function public.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb) set search_path to public',
-      'alter function public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb) strict',
+      `grant execute on function ${beginBalanceObservationRpc} to anon`,
+      `revoke execute on function ${beginBalanceObservationRpc} from service_role`,
+      `alter function ${beginBalanceObservationRpc} strict`,
+      `create function public.begin_plaid_balance_observation(uuid,uuid)
+        returns timestamptz language sql as $$ select now() $$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${beginBalanceObservationRpc}'::regprocedure),
+          'balance_health_started_at = began,', 'balance_health_started_at = null,');
+      end; $drift$`,
+      `grant execute on function ${realtimeBalanceObservationRpc} to authenticated`,
+      `grant execute on function ${balanceObservationRpc} to public`,
+      `revoke execute on function ${realtimeBalanceObservationRpc} from service_role`,
+      `alter function ${realtimeBalanceObservationRpc} security invoker`,
+      `alter function ${balanceObservationRpc} set search_path to public`,
+      `alter function ${realtimeBalanceObservationRpc} strict`,
       `create function public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb,boolean)
         returns boolean language sql as $$ select false $$`,
       `do $drift$ begin
-        execute replace(pg_get_functiondef('public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb)'::regprocedure),
+        execute replace(pg_get_functiondef('${realtimeBalanceObservationRpc}'::regprocedure),
           'p_accounts jsonb)', 'p_accounts jsonb DEFAULT ''[]''::jsonb)');
       end; $drift$`,
       `do $drift$ begin
-        execute replace(pg_get_functiondef('public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb)'::regprocedure),
+        execute replace(pg_get_functiondef('${realtimeBalanceObservationRpc}'::regprocedure),
           'return query select receipt.applied, receipt.accounts_updated, expected;',
           'return query select receipt.applied, receipt.accounts_updated, 0;');
       end; $drift$`,
       `do $drift$ begin
-        execute replace(pg_get_functiondef('public.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb)'::regprocedure),
-          'last_balance_observation_expected_count = expected,', 'last_balance_observation_expected_count = null,');
+        execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
+          'last_balance_observation_expected_count = case when p_realtime then expected end,',
+          'last_balance_observation_expected_count = null,');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
+          'then null else target.cached_balance_error_code end', 'then null else null end');
+      end; $drift$`,
+      `grant execute on function ${finishPlaidSetupRpc} to authenticated`,
+      `revoke execute on function ${finishPlaidSetupRpc} from service_role`,
+      `alter function ${finishPlaidSetupRpc} security invoker`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${finishPlaidSetupRpc}'::regprocedure),
+          'error_message = case when setup_coverage_restored then null else i.error_message end',
+          'error_message = null');
+      end; $drift$`,
+      `grant execute on function ${visibleBankConnectionsRpc} to public`,
+      `revoke execute on function ${visibleBankConnectionsRpc} from authenticated`,
+      `grant execute on function ${visibleBankConnectionsRpc} to authenticated with grant option`,
+      `alter function ${visibleBankConnectionsRpc} security invoker`,
+      `alter function ${visibleBankConnectionsRpc} volatile`,
+      `create function public.get_visible_bank_connections(uuid) returns boolean language sql as $$ select false $$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${visibleBankConnectionsRpc}'::regprocedure),
+          'coalesce(item.realtime_balance_error_code, item.cached_balance_error_code)',
+          'coalesce(item.cached_balance_error_code, item.realtime_balance_error_code)');
       end; $drift$`,
       'alter table public.plaid_items alter column last_balance_observation_expected_count set default 0',
       'alter table public.plaid_items alter column last_balance_observation_expected_count type bigint',
@@ -1429,7 +1489,25 @@ $$;
         execute format('alter table public.plaid_items drop constraint %I', check_name);
       end; $drift$`,
       'alter table public.plaid_items disable row level security',
-      "delete from supabase_migrations.schema_migrations where version = '20261225084000'",
+      'alter table public.plaid_items alter column balance_health_started_at set default now()',
+      'alter table public.plaid_items alter column balance_health_started_at type text',
+      'grant insert (balance_health_started_at) on public.plaid_items to anon',
+      'grant update (balance_health_started_at) on public.plaid_items to authenticated',
+      `delete from supabase_migrations.schema_migrations where version = '${balanceCoverageRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${release}'`,
+      ...['cached_balance_error_code', 'realtime_balance_error_code'].flatMap((column) => [
+        `alter table public.plaid_items alter column ${column} set default 'ITEM_NOT_SUPPORTED'`,
+        `alter table public.plaid_items alter column ${column} type varchar`,
+        `grant insert (${column}) on public.plaid_items to anon`,
+        `grant update (${column}) on public.plaid_items to authenticated`,
+        `alter table public.plaid_items drop constraint plaid_items_${column}_check`,
+        `alter table public.plaid_items drop constraint plaid_items_${column}_check,
+          add check (${column} in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED', 'OTHER'))`,
+        `alter table public.plaid_items drop constraint plaid_items_${column}_check,
+          add check (${column} in ('ITEM_NOT_SUPPORTED ', 'INSTITUTION_NO_LONGER_SUPPORTED'))`,
+        `alter table public.plaid_items drop constraint plaid_items_${column}_check,
+          add check (${column} in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED')) not valid`,
+      ]),
     ]) {
       await db.exec('begin');
       try {

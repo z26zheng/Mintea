@@ -20,6 +20,7 @@ import {
 } from './plaid.ts';
 import { collectPlaidTransactionDelta } from './plaidTransactionDelta.ts';
 import { plaidTransactionCurrency } from './plaidTransactionCurrency.ts';
+import { isPermanentPlaidCoverageError } from './plaidConsent.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 import type { SupabaseClient } from './supabase.ts';
 import { buildCategoryLookup, resolveCategoryId } from './categoryMap.ts';
@@ -69,7 +70,7 @@ export type BalanceRefreshResult = {
 const PAGE_SIZE = 500;
 
 class TransactionSyncError extends Error {
-  constructor(readonly stage: 'accounts' | 'categories' | 'account-discovery' | 'currency' | 'commit', readonly code?: string) {
+  constructor(readonly stage: 'dispatch' | 'accounts' | 'categories' | 'account-discovery' | 'currency' | 'commit', readonly code?: string) {
     super(stage);
   }
 }
@@ -84,6 +85,17 @@ export async function syncTransactions(
     plaidEnvironment: PlaidEnvironment;
   },
 ): Promise<TransactionSyncResult> {
+  // The Item can wait behind other banks in a refresh. Check it again
+  // immediately before dispatch and bind any negative result to this read.
+  const { data: current, error: lookupError } = await admin.from('plaid_items')
+    .select('updated_at,transactions_cursor')
+    .eq('id', item.id).eq('household_id', item.householdId)
+    .eq('setup_pending', false).is('disconnect_requested_at', null).neq('status', 'revoked').maybeSingle();
+  if (lookupError || !current) throw new TransactionSyncError('dispatch', lookupError?.code ?? 'MTS02');
+  if (current.transactions_cursor !== item.cursor) {
+    return { applied: false, added: 0, modified: 0, removed: 0, accountsImported: 0,
+      historyPending: false, superseded: true, reviewRequired: false };
+  }
   const startedAt = new Date().toISOString();
   try {
     const delta = await collectPlaidTransactionDelta(
@@ -148,7 +160,18 @@ export async function syncTransactions(
       if (missing.length > 0) {
         // This reads authorized accounts and cached balances. It never calls
         // Plaid's billable real-time Balance endpoint.
-        const available = await loadBalancesFromPlaid(item, '/accounts/get');
+        let available: PlaidAccount[];
+        try {
+          available = await loadBalancesFromPlaid(item, '/accounts/get');
+        } catch (failure) {
+          if (!(failure instanceof PlaidApiError) || !isPermanentPlaidCoverageError(failure.code)) throw failure;
+          // /transactions/sync succeeded. A rejection during discovery
+          // cannot establish that the whole transaction feed is unsupported.
+          const saved = await recordItemError(admin, item, failure, {
+            cursor: item.cursor, startedAt, revision: current.updated_at, balance: 'discovery',
+          });
+          throw new TransactionSyncError('account-discovery', saved ? failure.code : undefined);
+        }
         const missingIds = new Set(missing);
         discoveredAccounts = available.filter(({ account_id }) => missingIds.has(account_id));
         const discovered = new Set(discoveredAccounts.map(({ account_id }) => account_id));
@@ -229,8 +252,8 @@ export async function syncTransactions(
       reviewRequired: data.review_required,
     };
   } catch (error) {
-    await recordItemError(admin, item.id, error, { cursor: item.cursor, startedAt });
-    throw error;
+    const saved = await recordItemError(admin, item, error, { cursor: item.cursor, startedAt, revision: current.updated_at });
+    throw currentConnectionFailure(error, saved);
   }
 }
 
@@ -249,8 +272,13 @@ export async function syncCachedBalances(
   if (!cachedBalanceSyncDue(item.lastBalanceRefreshedAt, now)) return 0;
   const startedAt = await beginBalanceObservation(admin, item, false);
   if (!startedAt) return 0;
-  const accounts = await loadBalancesFromPlaid(item, '/accounts/get');
-  return (await persistBalances(admin, item, accounts, startedAt, false)).accounts_updated;
+  try {
+    const accounts = await loadBalancesFromPlaid(item, '/accounts/get');
+    return (await persistBalances(admin, item, accounts, startedAt, false)).accounts_updated;
+  } catch (error) {
+    const saved = await recordItemError(admin, item, error, { startedAt, balance: 'cached' });
+    throw currentConnectionFailure(error, saved);
+  }
 }
 
 type BalanceItem = {
@@ -292,6 +320,10 @@ export async function refreshRealtimeBalancesIfDue(
       missingObservation: incomplete && result.accounts_updated === 0,
       partialObservation: incomplete && result.accounts_updated > 0 };
   } catch (error) {
+    // Save against the exact paid claim before releasing it. A webhook
+    // may have advanced the transaction cursor while Plaid was responding.
+    const saved = await recordItemError(admin, item, error, { startedAt, balance: 'realtime' });
+
     // Only an explicit provider rejection confirms the request did not
     // complete. A timeout, lost response, or database failure keeps the claim.
     if (error instanceof PlaidApiError && error.status >= 400 && error.status < 500 && error.code) {
@@ -301,8 +333,7 @@ export async function refreshRealtimeBalancesIfDue(
       if (releaseError) console.warn('Could not release rejected balance claim', { code: releaseError.code });
     }
 
-    await recordItemError(admin, item.id, error, { startedAt });
-    throw error;
+    throw currentConnectionFailure(error, saved);
   }
 }
 
@@ -372,39 +403,68 @@ async function persistBalances(
 /** Provider health errors are the only failures that change connection health. */
 export async function recordItemError(
   admin: SupabaseClient,
-  itemId: string,
+  item: { id: string; householdId: string },
   error: unknown,
-  guard?: { cursor?: string | null; startedAt: string },
-): Promise<void> {
-  if (!(error instanceof PlaidApiError)) return;
+  guard: {
+    cursor?: string | null; startedAt: string; balance?: 'cached' | 'realtime' | 'discovery';
+    revision?: string; ownerId?: string; setupPending?: boolean;
+  },
+): Promise<boolean> {
+  if (!(error instanceof PlaidApiError)) return false;
   const code = error.code;
   const status = code === 'ITEM_LOGIN_REQUIRED' || code === 'INVALID_CREDENTIALS' || code === 'ITEM_LOCKED'
     ? 'login_required'
     : code === 'ITEM_NOT_FOUND' || code === 'ACCESS_NOT_GRANTED' || code === 'USER_PERMISSION_REVOKED'
       ? 'revoked'
-      : null;
-  if (!status) return;
+      : isPermanentPlaidCoverageError(code) ? 'error' : null;
+  if (!status) return false;
 
+  // A balance denial belongs to the rejecting endpoint. A transaction
+  // delta or consent repair must not be able to clear that observation.
+  const observation = guard.balance === 'cached' || guard.balance === 'realtime';
+  const update = status === 'error' && guard.balance
+    ? guard.balance === 'realtime' ? { realtime_balance_error_code: code } : { cached_balance_error_code: code }
+    : { status, error_code: status === 'error' && guard.setupPending ? 'SETUP_ACCOUNTS_UNSUPPORTED' : code, error_message: null };
   let query = admin
     .from('plaid_items')
-    .update({ status, error_code: code, error_message: null })
-    .eq('id', itemId)
-    .is('disconnect_requested_at', null);
-  if (guard) {
-    query = query.lte('updated_at', guard.startedAt);
-    if (guard.cursor !== undefined) {
-      query = guard.cursor === null
-        ? query.is('transactions_cursor', null)
-        : query.eq('transactions_cursor', guard.cursor);
-    }
+    .update(observation ? { ...update, balance_health_started_at: null } : update)
+    .eq('id', item.id)
+    .eq('household_id', item.householdId)
+    .is('disconnect_requested_at', null)
+    .neq('status', 'revoked');
+  if (!observation) {
+    query = guard.revision !== undefined
+      ? query.eq('updated_at', guard.revision)
+      : query.lte('updated_at', guard.startedAt);
+  }
+  if (guard.ownerId !== undefined) query = query.eq('owner_user_id', guard.ownerId);
+  if (guard.setupPending !== undefined) query = query.eq('setup_pending', guard.setupPending);
+  if (observation) {
+    query = query.eq('balance_observation_started_at', guard.startedAt)
+      .eq('balance_health_started_at', guard.startedAt).eq('setup_pending', false);
+    if (guard.balance === 'realtime') query = query.eq('balance_refresh_claimed_at', guard.startedAt);
+  }
+  if (guard.cursor !== undefined) {
+    query = guard.cursor === null
+      ? query.is('transactions_cursor', null)
+      : query.eq('transactions_cursor', guard.cursor);
   }
 
   try {
-    const { error: saveError } = await query;
+    const { data, error: saveError } = await query.select('id').maybeSingle();
     if (saveError) console.warn('Could not update connection health', { code: saveError.code });
+    return !saveError && data?.id === item.id;
   } catch {
     console.warn('Could not update connection health');
+    return false;
   }
+}
+
+/** Do not present a permanent outage after a newer response or a failed health write. */
+export function currentConnectionFailure(error: unknown, saved: boolean) {
+  return !saved && error instanceof PlaidApiError && isPermanentPlaidCoverageError(error.code)
+    ? new Error('The bank response could not be confirmed against the current connection.')
+    : error;
 }
 
 export function syncFailureInfo(error: unknown) {

@@ -175,7 +175,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Check your bank or credit card app, your statement, or a lender you already use. Some offer a score for free. Look for the score date, the bureau and the scoring model, such as FICO Score 8 or VantageScore 3.0.',
       'A credit report lists your credit history and may omit the score. Mintea does not pull your credit file or calculate a score. You can record a score you already have in Credit center. Compare entries from the same bureau and model.',
-      'Sign in and open Credit center → Add a score. Your scores and report review dates stay private to you, even in a Family. Choose Export to download the scores and dates you entered. If you have only saved review dates, choose Export review dates. Keep the file private.',
+      'Sign in and open Credit center → Add a score. Choose the bureau, model and date shown with that score. If any are missing, ask the source before recording it. Your scores and report review dates stay private to you, even in a Family. Choose Export to download the scores and dates you entered. If you have only saved review dates, choose Export review dates. Keep the file private.',
       'To plan your next review, choose Plan a report check-in. Pick a future date, review the event and open the downloaded file in your calendar. The title is “Personal check-in”. Other people with calendar access may see it.',
     ], command: 'credit',
   },
@@ -361,11 +361,13 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'screen', group: 'What others can see', title: 'How do I hide details on a shared screen?',
-    aliases: 'hide overview presentation password biometric lock screenshot security device',
+    aliases: 'hide show balances mask amounts figures overview presentation password biometric lock screenshot security device',
+    exactAliases: ['hide balance', 'hide balances', 'show balance', 'show balances', 'hide overview details', 'show overview details',
+      'mask balances', 'screen privacy', 'privacy mode'],
     paragraphs: [
-      'On Overview, select the eye button to hide figures, names and charts. Other pages still show your records. Sign out before leaving a shared device.',
+      'On Overview, select the eye button to hide balances, names and charts. Select it again to show those details. Other pages still show your records. Sign out before leaving a shared device.',
       'In the mobile app, Settings → Access → Device app lock can require a passcode or biometrics when you return. Two-factor sign-in is a separate setting for your Mintea account.',
-    ], command: 'access-settings',
+    ], command: 'overview-privacy',
   },
   {
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',

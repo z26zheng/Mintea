@@ -19,6 +19,7 @@ export type DateInputProps = {
   max?: string;
   optional?: boolean;
   editable?: boolean;
+  compact?: boolean;
   error?: string;
   ref?: Ref<TextInput>;
   accessibilityLabel?: string;
@@ -29,11 +30,11 @@ export type DateInputProps = {
 
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
-const calendarButton = `h-12 w-12 items-center justify-center rounded-xl border border-ink-300 bg-white hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${focus}`;
+const calendarButton = `shrink-0 items-center justify-center rounded-xl border border-ink-300 bg-white hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 ${focus}`;
 type CalendarKeyEvent = { key: string; preventDefault(): void; stopPropagation(): void };
 
 export function DateInput({
-  label, value, onChange, today, min, max, optional = false, editable = true, error, ref,
+  label, value, onChange, today, min, max, optional = false, editable = true, compact = false, error, ref,
   accessibilityLabel = `${label}, year month day`, returnKeyType, submitBehavior, onSubmitEditing,
 }: DateInputProps) {
   const id = useId();
@@ -48,6 +49,8 @@ export function DateInput({
   const activeDay = cursor && editable && openingDay ? clampDate(cursor, lower, upper) : null;
   const month = activeDay ? monthStart(activeDay) : null;
   const { firstWeekday, days } = month ? calendarMonth(month) : { firstWeekday: 0, days: 0 };
+  const compactTarget = 'h-[44px] w-[44px] android:h-[48px] android:w-[48px]';
+  const monthTarget = compact ? compactTarget : 'h-11 w-11';
 
   useEffect(() => {
     if (!editable || !openingDay) setCursor(null);
@@ -92,7 +95,7 @@ export function DateInput({
         if (captureEscape(event)) close(true);
       },
     } : {})}>
-      <Field ref={ref} label={label} accessibilityLabel={accessibilityLabel} value={value} editable={editable}
+      <Field ref={ref} label={label} accessibilityLabel={accessibilityLabel} value={value} editable={editable} compact={compact}
         onChangeText={onChange} onFocus={() => close(false)} placeholder="YYYY-MM-DD"
         autoCapitalize="none" autoCorrect={false} maxLength={10} error={error}
         keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'default'}
@@ -102,7 +105,7 @@ export function DateInput({
             accessibilityLabel={`${activeDay ? 'Hide' : 'Open'} calendar for ${label.toLowerCase()}`}
             accessibilityState={{ expanded: Boolean(activeDay), disabled: !editable }}
             aria-expanded={Boolean(activeDay)} aria-controls={activeDay ? `${id}-calendar` : undefined}
-            disabled={!editable} className={calendarButton}
+            disabled={!editable} className={`${compact ? compactTarget : 'h-12 w-12'} ${calendarButton}`}
             onPress={() => {
               if (activeDay) { close(false); return; }
               if (!web) Keyboard.dismiss();
@@ -114,15 +117,15 @@ export function DateInput({
         ) : undefined} />
       {activeDay && month ? (
         <View nativeID={`${id}-calendar`} role="group" accessibilityLabel={`${label} calendar`}
-          className="w-full max-w-[360px] gap-1 rounded-2xl border border-ink-200 bg-white p-2 dark:border-ink-700 dark:bg-ink-900">
-          <View className="flex-row items-center justify-between gap-1">
+          className={`w-full max-w-[360px] gap-1 rounded-2xl border border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900 ${compact ? 'p-[6px]' : 'p-2'}`}>
+          <View className={`flex-row items-center justify-between ${compact ? 'gap-[4px]' : 'gap-1'}`}>
             <Pressable accessibilityRole="button" accessibilityLabel="Previous month" disabled={month <= monthStart(lower)}
-              onPress={() => changeMonth(activeDay, -1)} className={`h-11 w-11 items-center justify-center rounded-xl hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800 ${focus}`}>
+              onPress={() => changeMonth(activeDay, -1)} className={`${monthTarget} items-center justify-center rounded-xl hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800 ${focus}`}>
               <Ionicons name="chevron-back" color={colors.text} size={17} accessible={false} />
             </Pressable>
             <Text accessibilityLiveRegion="polite" aria-live="polite" className="min-w-0 flex-1 text-center text-base font-semibold text-ink-900 dark:text-ink-100">{formatMonthLabel(month)}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Next month" disabled={month >= monthStart(upper)}
-              onPress={() => changeMonth(activeDay, 1)} className={`h-11 w-11 items-center justify-center rounded-xl hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800 ${focus}`}>
+              onPress={() => changeMonth(activeDay, 1)} className={`${monthTarget} items-center justify-center rounded-xl hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800 ${focus}`}>
               <Ionicons name="chevron-forward" color={colors.text} size={17} accessible={false} />
             </Pressable>
           </View>

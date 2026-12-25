@@ -22,10 +22,21 @@ against a verified provider catalog when comparing coverage.
   least one Item matching the measure. Several measures can apply to an owner.
 - `recorded_failure` covers unsupported Items, recorded sign-in or other Item
   errors, revocations, and expired consent. `consent_expiring` covers saved
-  warnings or consent due to expire within 14 days. `reconnect_suggested`
-  measures eligibility for the owner-facing reconnect prompt. Unsupported Items
-  route to statement import and have their own measure. Prompt delivery and
-  successful reconnects are outside this data.
+  warnings or consent due to expire within 14 days.
+- `unsupported` includes saved Items with `ITEM_NOT_SUPPORTED` or
+  `INSTITUTION_NO_LONGER_SUPPORTED` in their current error state. It also
+  includes an unresolved setup rejection and a cached or real-time balance
+  rejection when the rest of the connection is healthy. A successful
+  transaction refresh can coexist with either balance rejection. The owner
+  can import statements for an unsupported connection. A balance-only
+  warning directs them to their bank for the current amount. Temporary
+  provider unavailability and product-specific errors do not qualify.
+- `reconnect_suggested` estimates eligibility for the owner-facing reconnect
+  prompt from saved Item status and consent. An unsupported connection is
+  excluded. Expiring or expired consent takes priority over a balance-only
+  warning because the owner can renew transaction access.
+  An owner can still qualify through another Item. Prompt delivery and successful
+  reconnects are outside this data.
 - `setup_pending` means account setup remains incomplete. `recent_transaction_sync`
   and `stale_transaction_sync` describe the last committed transaction sync,
   split at 120 hours. A commit can contain zero new transactions. Missing
@@ -33,8 +44,8 @@ against a verified provider catalog when comparing coverage.
   `no_observed_transaction_sync`. These fields cannot establish balance
   freshness or explain what delayed an update.
 - `owners_with_an_unmapped_item` gives a portfolio-wide prevalence band for at
-  least one Item with a missing or unrecognized institution ID. Those Items
-  cannot be attributed to an institution.
+  least one Item with a missing or malformed Plaid institution ID. Resolve
+  well-formed IDs against the provider catalog separately.
 
 The report lists institutions with at least 20 distinct owners and 20 distinct
 households. Each reported band requires at least 10 distinct owners and 10
@@ -47,10 +58,16 @@ keeps identifiers for owners, households and Items, free text, raw errors, and
 individual timestamps inside the database.
 
 Review disclosed unsupported and recorded failure bands alongside the cohort
-size, reconnect eligibility, and freshness. Check whether a candidate
-connector supports the same institution and required account types. Each
-snapshot covers current saved Items. Failed Link attempts, removed Items,
-transient refresh errors, and attempts later repaired are missing or
-incompletely captured. Compare approved snapshots as separate observations
-and keep them within operator access. Filtering by individual, smaller cohorts,
-or repeated near-identical slices can undermine the suppression thresholds.
+size, reconnect eligibility, and freshness. The snapshot covers current saved
+Items. A Link search with no match, a failed attempt before an Item was saved,
+or a removed Item cannot enter the report. Temporary refresh failures and
+conditions resolved by later syncs can also be missing from the snapshot.
+Assess current availability and account-type support with a verified provider
+catalog and a suitable provider test. Compare approved snapshots as separate
+observations and keep them within operator access. Filtering by individual,
+smaller cohorts, or repeated near-identical slices can undermine suppression.
+
+The local report fixture splits ten affected owners and households evenly
+between the two permanent errors. Their combined `unsupported` band is
+disclosed and neither raw error code appears in the output.
+[Report fixture](../tests/institutionReliability.test.mjs)

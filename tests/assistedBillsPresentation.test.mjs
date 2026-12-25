@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as calendar from '../apps/mintea/lib/creditCheckInCalendar.ts';
+import { deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as concierge from '../packages/core/src/domain/assistedBills.ts';
 import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 
 const ui = Object.fromEntries(['Button', 'DecorativeIcon', 'ErrorNotice', 'Field', 'Loading'].map((name) => [name, name]));
 const directory = new URL('../apps/mintea/components/', import.meta.url);
+const calendarUid = '2996c72c-9e5a-4d18-804f-1640a97876ee';
 const provider = { id: 'home-internet', name: 'Example internet', market: 'Canada', url: 'https://support.example.test/billing', channel: 'support' };
 const time = new Date().toISOString();
 const quote = {
@@ -27,6 +30,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   const refs = [];
   const effects = [];
   const layouts = [];
+  const callbacks = [];
   const blur = new Set();
   const appChanges = new Set();
   const browserWindow = new EventTarget();
@@ -44,6 +48,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     return { remove: () => appChanges.delete(listener) };
   } };
   const viewer = { session: { user: { id: 'private-user' } }, id: 'private-user', mfaStatus: 'ready', scope: {}, current: true, focused: true };
+  const device = {
+    userId: viewer.id, appState: 'active', preference: 'on', locked: false, privacyReady: true, nativeResumeGeneration: 1,
+  };
+  const clock = { day: '2026-12-24' };
   const navigation = {
     isFocused: () => viewer.focused,
     addListener(event, listener) {
@@ -56,8 +64,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   let refIndex = 0;
   let effectIndex = 0;
   let layoutIndex = 0;
+  let callbackIndex = 0;
   let commitEffects = [];
-  const calls = { submits: [], writes: [], reads: [], copies: [], saves: [], links: [], view: [], queryOptions: [], invalidations: [] };
+  const calls = { submits: [], writes: [], reads: [], copies: [], saves: [], links: [], view: [], queryOptions: [], invalidations: [], focus: [] };
+  const inlineFocus = { request: key => calls.focus.push(key), cancel: () => {}, target: () => undefined };
   const detailCache = new Map();
   const node = (type, props) => ({ type, props });
   const refetch = async () => undefined;
@@ -71,6 +81,13 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       useRef(initial) {
         const position = refIndex++;
         return (refs[position] ??= { current: initial });
+      },
+      useCallback(callback, deps) {
+        const slot = callbackIndex++;
+        const previous = callbacks[slot];
+        if (previous?.deps.length === deps.length && deps.every((value, i) => Object.is(value, previous.deps[i]))) return previous.callback;
+        callbacks[slot] = { deps, callback };
+        return callback;
       },
       useEffect(callback, deps) {
         const slot = effectIndex++;
@@ -121,7 +138,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
         invalidateQueries: (options) => { calls.invalidations.push(options); },
       }),
     },
-    'expo-crypto': { randomUUID: () => 'fixture-request-id' },
+    'expo-crypto': { randomUUID: () => file === 'BillFollowUpCalendar' ? calendarUid : 'fixture-request-id' },
     'expo-router': { useNavigation: () => navigation },
     '@mintea/core': {
       ...concierge,
@@ -129,6 +146,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       formatExactMoney: (amount) => `$${(amount / 100).toFixed(2)}`,
       formatFullDate,
       isValidIsoDate,
+      todayIso: () => clock.day,
       submitAssistedBill: async (_client, ...args) => { calls.submits.push(args); return 'new-case'; },
       resolveAssistedBill: async (_client, ...args) => {
         assert.ok(args.at(-1) instanceof AbortSignal);
@@ -147,11 +165,15 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
         sessionScope: viewer.scope, isCurrentSession: () => viewer.current };
     } },
     '../lib/fileHandoff': fileHandoff,
+    '../lib/creditCheckInCalendar': calendar,
+    '../lib/deviceLock': { useDeviceLock: () => platform === 'web' || !configured ? null : { ...device, getSnapshot: () => device } },
+    '../lib/deviceLockState': { deviceLockCoversSession },
+    '../lib/useInlineFocus': { useInlineFocus: () => inlineFocus, inlineEscape: () => ({}) },
     '../lib/supabase': { isSupabaseConfigured: configured },
     '../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
-    '../lib/saveFile': { saveTextFile: async (name, contents, mime, current, _verify, handoff) => {
+    '../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, contents, mime, current, _verify, handoff) => {
       await prepareSave?.(handoff);
       if (current && !current()) return false;
       handoff?.onHandoff();
@@ -159,7 +181,9 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       await openShare?.();
       return true;
     } },
+    './BillFollowUpCalendar': { BillFollowUpCalendar: 'BillFollowUpCalendar' },
     './BillPrivateRequest': { BillPrivateRequest: 'BillPrivateRequest' },
+    './DateInput': { DateInput: 'DateInput' },
     './BillProviderDirectory': { BillProviderDirectory: 'BillProviderDirectory' },
     './BillDateInput': { BillDateInput: 'BillDateInput' },
     './budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
@@ -179,6 +203,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     refIndex = 0;
     effectIndex = 0;
     layoutIndex = 0;
+    callbackIndex = 0;
     commitEffects = [];
     const elements = [];
     const strings = [];
@@ -200,7 +225,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     };
   }
 
-  return { render, calls, viewer, followUp: exports.useAssistedBillFollowUp, blur: () => {
+  return { render, calls, viewer, device, clock, followUp: exports.useAssistedBillFollowUp, blur: () => {
     viewer.focused = false;
     blur.forEach(listener => listener());
   }, browserBlur() { browserWindow.dispatchEvent(new Event('blur')); }, changeVisibility(state) {
@@ -208,6 +233,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     browserDocument.dispatchEvent(new Event('visibilitychange'));
   }, appChanges, changeAppState(state) {
     appState.currentState = state;
+    device.appState = state;
     appChanges.forEach(listener => listener(state));
   }, unmount() { [...effects, ...layouts].forEach(effect => effect.clean?.()); } };
 }
@@ -720,6 +746,186 @@ test('public Help templates open and save without AuthProvider on web and native
       fixture.unmount();
     }
   }
+});
+
+test('each guide passes the current session to its calendar control and keeps public Help available', () => {
+  for (const kind of ['cancel', 'negotiate']) {
+    const fixture = harness('BillPrivateRequest');
+    const calendarProps = () => fixture.render('BillPrivateRequest', { kind }).get('BillFollowUpCalendar');
+    const signedIn = calendarProps();
+    assert.equal(signedIn.viewer, fixture.viewer.id);
+    assert.equal(signedIn.sessionScope, fixture.viewer.scope);
+    assert.equal(signedIn.isCurrentSession(), true);
+    fixture.viewer.current = false;
+    assert.equal(signedIn.isCurrentSession(), false);
+    fixture.viewer.session = null;
+    const signedOut = calendarProps();
+    assert.equal(signedOut.viewer, null);
+    assert.equal(signedOut.sessionScope, fixture.viewer.scope);
+    assert.equal(signedOut.isCurrentSession, undefined);
+    fixture.unmount();
+
+    const demo = harness('BillPrivateRequest', { configured: false });
+    assert.deepEqual(demo.render('BillPrivateRequest', { kind }).get('BillFollowUpCalendar'), {
+      viewer: null, sessionScope: undefined, isCurrentSession: undefined,
+    });
+    demo.unmount();
+  }
+});
+
+function calendarView({ platform = 'web', signedIn = true, configured = true, ...options } = {}) {
+  const fixture = harness('BillFollowUpCalendar', { platform, configured, ...options });
+  const render = () => fixture.render('BillFollowUpCalendar', {
+    viewer: signedIn ? fixture.viewer.id : null,
+    sessionScope: configured ? fixture.viewer.scope : undefined,
+    isCurrentSession: signedIn ? () => fixture.viewer.current : undefined,
+  });
+  const button = label => render().get('Button', label);
+  const press = label => {
+    const control = button(label);
+    assert.ok(control, label);
+    assert.equal(Boolean(control.disabled || control.loading), false, label);
+    control.onPress();
+  };
+  const date = () => render().get('DateInput', 'Follow-up date');
+  const open = () => press('Plan a calendar follow-up');
+  const review = (day = '2027-01-03') => {
+    open();
+    date().onChange(day);
+    press('Review check-in');
+  };
+  const action = platform === 'web' ? 'Download calendar file' : 'Save or share calendar file';
+  return { ...fixture, render, button, press, date, open, review, save: () => press(action), action };
+}
+
+test('a public calendar follow-up needs a future date, review, and explicit download', async () => {
+  const screen = calendarView({ signedIn: false, configured: false });
+  screen.open();
+  assert.equal(screen.date().min, '2026-12-25');
+  assert.equal(screen.button('Review check-in').disabled, true);
+  for (const invalid of ['2026-12-23', '2026-12-24', '2027-02-29', '2027-01-3']) {
+    screen.date().onChange(invalid);
+    assert.equal(screen.button('Review check-in').disabled, true, invalid);
+    screen.date().onSubmitEditing();
+    assert.match(screen.date().error, /Choose a future date/);
+    assert.equal(screen.button(screen.action), undefined);
+  }
+  screen.date().onChange('2027-01-03');
+  screen.date().onSubmitEditing();
+  assert.match(screen.render().text, /Review calendar event.*Personal check-in.*All day on January 3, 2027/);
+  assert.match(screen.render().text, /Anyone with access to the destination calendar/);
+  assert.deepEqual(screen.calls.saves, []);
+  screen.save();
+  await flush();
+  assert.equal(screen.calls.saves.length, 1);
+  const [filename, contents, mime] = screen.calls.saves[0];
+  assert.equal(filename, 'mintea-personal-check-in.ics');
+  assert.equal(mime, 'text/calendar');
+  const lines = contents.split('\r\n');
+  assert.match(lines[6], /^DTSTAMP:\d{8}T\d{6}Z$/);
+  assert.deepEqual(lines, [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mintea//Calendar//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
+    `UID:${calendarUid}`, lines[6], 'DTSTART;VALUE=DATE:20270103',
+    'SUMMARY:Personal check-in', 'CLASS:PRIVATE', 'TRANSP:TRANSPARENT', 'END:VEVENT', 'END:VCALENDAR', '',
+  ]);
+  assert.match(screen.render().text, /Download started\. Import the file into your calendar/);
+  screen.press('Done');
+  assert.equal(screen.date(), undefined);
+  assert.deepEqual(screen.calls.focus, ['date', 'review', 'trigger']);
+  assert.deepEqual(screen.calls.writes, []);
+  assert.deepEqual(screen.calls.submits, []);
+  screen.unmount();
+});
+
+test('a calendar draft can be changed or canceled and must still be in the future at save', async () => {
+  const screen = calendarView();
+  screen.review();
+  const staleSave = screen.button(screen.action).onPress;
+  screen.press('Change date');
+  assert.equal(screen.date().value, '2027-01-03');
+  screen.date().onChange('2027-01-04');
+  screen.press('Review check-in');
+  staleSave();
+  assert.match(screen.render().text, /January 4, 2027/);
+
+  const save = screen.button(screen.action).onPress;
+  screen.clock.day = '2027-01-04';
+  save();
+  assert.equal(screen.date().min, '2027-01-05');
+  assert.match(screen.date().error, /Choose a date after today/);
+  screen.press('Cancel follow-up');
+  screen.open();
+  assert.equal(screen.date().value, '');
+  await flush();
+  assert.deepEqual(screen.calls.saves, []);
+  screen.unmount();
+});
+
+test('a canceled, blurred, backgrounded, locked, or stale calendar preparation cannot hand off', async () => {
+  const interruptions = [
+    ['cancel', 'web', screen => screen.press('Cancel follow-up')],
+    ['browser blur', 'web', screen => screen.browserBlur()],
+    ['browser visibility', 'web', screen => { screen.changeVisibility('hidden'); screen.changeVisibility('visible'); }],
+    ['navigation blur', 'web', screen => { screen.blur(); screen.viewer.focused = true; }],
+    ['native background', 'ios', screen => { screen.changeAppState('background'); screen.changeAppState('active'); }],
+    ['live device lock', 'ios', screen => { screen.device.locked = true; }],
+    ['live native resume generation', 'ios', screen => { screen.device.nativeResumeGeneration++; }],
+    ['session replacement', 'web', screen => { screen.viewer.scope = {}; screen.render(); }],
+    ['live session invalidation', 'web', screen => { screen.viewer.current = false; }],
+    ['date rollover', 'web', screen => { screen.clock.day = '2027-01-03'; }],
+    ['unmount', 'web', screen => screen.unmount()],
+  ];
+  for (const [reason, platform, interrupt] of interruptions) {
+    const preparation = Promise.withResolvers();
+    let signal;
+    const screen = calendarView({ platform, prepareSave: options => {
+      assert.equal(options.timeoutMs, 15_000);
+      signal = options.signal;
+      return preparation.promise;
+    } });
+    screen.review();
+    screen.save();
+    assert.equal(signal.aborted, false, reason);
+    interrupt(screen);
+    preparation.resolve();
+    await flush();
+    assert.equal(signal.aborted, true, reason);
+    assert.deepEqual(screen.calls.saves, [], reason);
+    screen.unmount();
+    assert.equal(screen.appChanges.size, 0, reason);
+  }
+});
+
+test('a signed-out native retry hands off once and leaves a started calendar chooser in control', async () => {
+  const preparation = Promise.withResolvers();
+  const chooser = Promise.withResolvers();
+  const signals = [];
+  const screen = calendarView({ platform: 'ios', signedIn: false, prepareSave: ({ signal }) => {
+    signals.push(signal);
+    return signals.length === 1 ? preparation.promise : undefined;
+  }, openShare: () => chooser.promise });
+  screen.review();
+  screen.save();
+  screen.changeAppState('inactive');
+  screen.changeAppState('active');
+  assert.equal(signals[0].aborted, true);
+  screen.save();
+  await flush();
+  assert.equal(screen.calls.saves.length, 1);
+  assert.equal(screen.button('Cancel follow-up').disabled, true);
+  screen.changeAppState('background');
+  screen.device.nativeResumeGeneration++;
+  screen.render();
+  assert.equal(signals[1].aborted, false);
+  screen.changeAppState('active');
+  chooser.resolve();
+  preparation.resolve();
+  await flush();
+  assert.equal(screen.calls.saves.length, 1);
+  assert.match(screen.render().text, /If you saved a copy, import it into your calendar/);
+  screen.press('Done');
+  screen.unmount();
+  assert.equal(signals[1].aborted, false);
 });
 
 test('a browser blur or brief hide cancels a pending bill file without canceling a fresh handoff', async () => {

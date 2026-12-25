@@ -10,12 +10,14 @@ export type PlaidSyncProgress = {
   supersededSyncs?: number;
   reconnectRequired?: number;
   reconnectVerified?: boolean;
+  unsupportedConnections?: number;
+  unsupportedBalanceConnections?: number;
   activityReviewsRequired?: number;
   errors?: string[];
 };
 
 export type PlaidSyncNotice = {
-  kind: 'connections' | 'transactions' | 'balances' | 'history' | 'superseded';
+  kind: 'connections' | 'transactions' | 'balances' | 'history' | 'superseded' | 'unsupported';
   severity: 'info' | 'warning';
   message: string;
   action: 'refresh' | 'connections' | null;
@@ -29,11 +31,17 @@ type BalanceRefreshProgress = PlaidSyncProgress & {
 
 export type PlaidBalanceRefreshState = {
   balancesUnresolved: boolean;
+  unsupportedBalancesUnresolved?: boolean;
   connectionsAttempted?: number;
 };
 
 function incompleteBalances(result: PlaidSyncProgress): boolean {
-  return Boolean(result.balanceRefreshesFailed || result.balanceRefreshesPartial || result.balanceRefreshesWithoutData);
+  return Boolean(result.unsupportedBalanceConnections || result.balanceRefreshesFailed ||
+    result.balanceRefreshesPartial || result.balanceRefreshesWithoutData);
+}
+
+function hasUnsupportedBank(result: PlaidSyncProgress): boolean {
+  return (result.unsupportedConnections ?? 0) > (result.unsupportedBalanceConnections ?? 0);
 }
 
 /** Render public progress counts rather than provider or database diagnostics. */
@@ -47,12 +55,36 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
     };
   }
 
+  if (hasUnsupportedBank(result)) {
+    return {
+      kind: 'unsupported',
+      severity: 'warning',
+      message: result.unsupportedBalanceConnections
+        ? 'Some banks stopped syncing and others couldn’t refresh balances. Review Bank connections and check your bank for current balances.'
+        : 'Plaid can’t sync one or more banks. Open Bank connections for statement import options.',
+      action: 'connections',
+    };
+  }
+
   if (result.reconnectRequired) {
     return {
       kind: 'connections',
       severity: 'warning',
-      message: 'A bank connection needs attention. Open Settings and reconnect the affected bank, then refresh again.',
+      message: result.unsupportedBalanceConnections
+        ? 'Some balances couldn’t refresh through Plaid. Check your bank for current balances and review sign-in issues in Bank connections.'
+        : 'A bank connection needs attention. Open Settings and reconnect the affected bank, then refresh again.',
       action: 'connections',
+    };
+  }
+
+  if (result.unsupportedBalanceConnections) {
+    return {
+      kind: 'balances',
+      severity: 'warning',
+      message: result.transactionsFailed
+        ? 'Some transactions couldn’t update, and Plaid can’t refresh some balances. Your saved activity is unchanged for those connections. Check your bank for current balances.'
+        : 'Plaid can’t refresh some balances. Transactions may still update. Check your bank for current balances.',
+      action: null,
     };
   }
 
@@ -135,33 +167,41 @@ function refreshFeedback(
   const skipped = Boolean(result.balanceRefreshesSkipped);
   const refreshedAll = refreshed > 0 && !skipped && !result.transactionsFailed &&
     (connectionsAttempted === undefined || refreshed === connectionsAttempted);
+  const incomplete = incompleteBalances(result);
+  const sameScope = previous?.connectionsAttempted === connectionsAttempted;
+  const unsupportedBalancesUnresolved = Boolean(result.unsupportedBalanceConnections ||
+    (previous?.unsupportedBalancesUnresolved && sameScope && (!refreshedAll || incomplete)));
   // A notice about transactions or connection health can temporarily take
   // priority. An incomplete balance result still belongs to the same retry.
-  const balancesUnresolved = incompleteBalances(result) || Boolean(previous?.balancesUnresolved &&
-    previous.connectionsAttempted === connectionsAttempted && !refreshedAll);
+  const balancesUnresolved = incomplete || Boolean(previous?.balancesUnresolved && sameScope && !refreshedAll);
 
   let notice = syncIssueNotice(result);
   const refreshLater = skipped && result.balanceRefreshCooldownSeconds === 3600
     ? 'Mintea can refresh each bank’s balances once per hour.' : 'Try refreshing later.';
-  if (balancesUnresolved && (!notice || notice.kind === 'superseded')) {
+  if (unsupportedBalancesUnresolved && !result.unsupportedBalanceConnections &&
+      (!notice || notice.kind === 'balances' || notice.kind === 'superseded')) {
+    notice = { kind: 'balances', severity: 'warning', action: null,
+      message: 'Some balances may still show their last recorded amounts. Check your bank for current balances.' };
+  } else if (balancesUnresolved && (!notice || notice.kind === 'superseded')) {
     notice = { kind: 'balances', severity: 'warning', action: skipped ? null : 'refresh',
       message: `Some balances may still show their last recorded amounts. ${refreshLater}` };
   } else if (!notice && reportSkipped && skipped) {
     notice = { kind: 'balances', severity: 'info', action: null, message: `Some balance requests were skipped. ${refreshLater}` };
   }
-  return { notice, balancesUnresolved, connectionsAttempted };
+  return { notice, balancesUnresolved, connectionsAttempted,
+    ...(unsupportedBalancesUnresolved ? { unsupportedBalancesUnresolved } : {}) };
 }
 
 export function plaidAccountRefreshFeedback(result: BalanceRefreshProgress, previous?: PlaidBalanceRefreshState) {
   return refreshFeedback(result, previous, true);
 }
 
-/** A retry only verifies consent while the Link return is still unconfirmed. */
+/** Retry consent verification until Plaid verifies access or confirms lost coverage. */
 export function plaidConnectionRefreshFeedback(
   result: BalanceRefreshProgress,
   options: { afterReconnect: boolean; previous?: PlaidBalanceRefreshState },
 ) {
   const { notice, ...balanceState } = refreshFeedback(result, options.previous, false);
-  const afterReconnect = options.afterReconnect && result.reconnectVerified !== true;
+  const afterReconnect = options.afterReconnect && result.reconnectVerified !== true && !hasUnsupportedBank(result);
   return { ...balanceState, afterReconnect, notice: notice?.kind === 'superseded' ? null : notice };
 }

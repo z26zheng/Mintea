@@ -27,7 +27,7 @@ import { reviewRemovedAccountsCommand, workspaceCommands } from '../apps/mintea/
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
-import { creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
+import { creditReportSite, creditScoreGuideSite } from '../packages/core/src/domain/creditJournal.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { addBillDays, addBillMonths, recurringTotals } from '../packages/core/src/domain/recurring.ts';
@@ -40,7 +40,7 @@ const Wrapper = ({ children }) => children;
 const theme = { useTheme: () => ({ colors: {}, isDark: false }) };
 const recoveryResources = { PublicResourceLink: ({ href, label }) => createElement('a', { href }, label) };
 const billGuideComponents = {
-  '@mintea/core': { creditReportSite },
+  '@mintea/core': { creditReportSite, creditScoreGuideSite },
   'expo-constants': { __esModule: true, default: {} },
   '../lib/simplefin': { allowsSimplefinActivity },
   './BillProviderDirectory': {
@@ -1401,11 +1401,133 @@ test('score guidance is public and only offers a private journal link to a verif
       '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands },
       './ui': { DecorativeIcon: empty }, './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
       ...billGuideComponents,
+      './credit/CreditParts': { OfficialLink: ({ url, label }) => { links.push(url); return label; } },
     });
     const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+    assert.match(html, /Where to get credit scores · CFPB/);
+    assert.ok(links.includes('https://www.consumerfinance.gov/ask-cfpb/where-can-i-get-my-credit-scores-en-316/'));
     assert.match(html, /Where can I find my credit score.*bank or credit card app.*does not pull your credit file/s);
     assert.equal(links.includes('/credit'), state === 'verified', state);
     assert.ok(!links.includes(creditReportSite));
+  }
+});
+
+test('a direct Help topic brings its answer into view once without overriding a later search', () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const focused = [], scrolls = [], effects = [], frames = [];
+    const doc = { body: {}, activeElement: null, search: {} };
+    doc.activeElement = doc.body;
+    const question = {
+      focus: (opts) => { focused.push(opts); doc.activeElement = question; },
+      scrollIntoView: (opts) => scrolls.push(opts),
+      measureLayout: (container, measured) => { assert.equal(container, content); measured(0, 510); },
+    };
+    const content = { contains: (node) => node === doc.search };
+    const native = {
+      Platform: { OS: os }, ScrollView: 'ScrollView', View: 'View', KeyboardAvoidingView: pass, TextInput: 'TextInput',
+      Text: 'Text', Pressable: 'Pressable', useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+      AccessibilityInfo: { sendAccessibilityEvent: (node, event) => { assert.equal(node, question); focused.push(event); } },
+    };
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      react: { useCallback: (fn) => fn, useMemo: (fn) => fn(), useId: () => 'guide',
+        useRef: (current) => ({ current }), useState: (value) => [value, empty], useLayoutEffect: empty },
+      'expo-router': { useFocusEffect: (effect) => effects.push(effect), Link: pass, useLocalSearchParams: () => ({ topic: 'credit-score' }) },
+      'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: unexpected }, '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources,
+      '../lib/formKeyboard': formKeyboard, '../lib/routeModal': { useRememberRouteModal: () => empty },
+      '../lib/supabase': { isSupabaseConfigured: false }, '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty },
+      '../lib/workspaceCommands': { workspaceCommands }, './ui': { DecorativeIcon: empty },
+      './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
+      ...billGuideComponents, './credit/CreditParts': { OfficialLink: empty },
+    }, { document: doc, requestAnimationFrame: (fn) => frames.push(fn), cancelAnimationFrame: empty,
+      window: {
+        addEventListener(type, listener, capture) {
+          assert.equal(type, 'keydown');
+          assert.ok(!capture, 'The date picker and inline follow-up must handle Escape before Help');
+          listener({ key: 'Escape', defaultPrevented: true, preventDefault: unexpected });
+        },
+        removeEventListener: empty,
+      },
+    });
+    const mount = () => {
+      const view = Guide({ kind: 'help' });
+      const tree = view.type(view.props);
+      findElement(tree, 'Text', (props) => props['aria-level'] === 1).props.ref.current = { focus: unexpected };
+      findElement(tree, 'ScrollView').props.ref.current = { scrollTo: (opts) => scrolls.push(opts) };
+      findElement(tree, 'View', (props) => !!props.ref).props.ref.current = content;
+      findElement(tree, 'Pressable', (props) => props['aria-expanded']).props.ref(question);
+      const enter = effects[0];
+      const stopKeys = effects[1]();
+      enter();
+      frames.shift()();
+      enter();
+      assert.equal(frames.length, 0);
+      stopKeys?.();
+      effects.length = 0;
+    };
+    mount();
+    assert.deepEqual(focused, os === 'web' ? [{ preventScroll: true }] : ['focus']);
+    assert.deepEqual(scrolls, os === 'web' ? [{ block: 'start', behavior: 'instant' }] : [{ y: 510, animated: false }]);
+    if (os === 'web') {
+      doc.activeElement = doc.search;
+      mount();
+      assert.equal(scrolls.length, 1);
+      assert.equal(doc.activeElement, doc.search);
+    }
+  }
+});
+
+test('Escape inside the web guide search closes an answer, clears the query, then dismisses', () => {
+  for (const kind of ['help', 'privacy']) {
+    const events = [];
+    const state = [];
+    let index;
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      react: {
+        useCallback: (fn) => fn, useMemo: (fn) => fn(), useId: () => 'guide', useLayoutEffect: empty,
+        useRef: (current) => ({ current }), useState(initial) {
+          const slot = index++;
+          if (!(slot in state)) state[slot] = initial;
+          return [state[slot], (value) => { state[slot] = value; }];
+        },
+      },
+      'expo-router': { useFocusEffect: empty, Link: pass, useLocalSearchParams: () => ({}) },
+      'react-native': { Platform: { OS: 'web' }, ScrollView: 'ScrollView', View: 'View', TextInput: 'TextInput',
+        Text: 'Text', Pressable: 'Pressable', KeyboardAvoidingView: pass, useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
+      'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: unexpected }, '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources,
+      '../lib/formKeyboard': formKeyboard, '../lib/routeModal': { useRememberRouteModal: () => empty },
+      '../lib/supabase': { isSupabaseConfigured: false }, '../lib/theme': theme,
+      '../lib/useDismiss': { useDismiss: () => () => events.push('dismiss') },
+      '../lib/workspaceCommands': { workspaceCommands }, './ui': { DecorativeIcon: empty },
+      './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
+      ...billGuideComponents, './credit/CreditParts': { OfficialLink: empty },
+    });
+    const render = () => {
+      index = 0;
+      const view = Guide({ kind });
+      const tree = view.type(view.props);
+      const field = findElement(tree, 'TextInput').props;
+      field.ref.current = { focus: () => events.push('search') };
+      findElement(tree, 'Pressable', (props) => props['aria-expanded'])?.props.ref({ focus: () => events.push('question') });
+      return field;
+    };
+    const key = (changes = {}) => render().onKeyPress({ nativeEvent: {
+      key: 'Escape', preventDefault: () => events.push('prevent'), ...changes,
+    } });
+    const query = kind === 'help' ? 'password' : 'delete';
+    render().onChangeText(query);
+    for (const ignored of [{ key: 'Enter' }, { repeat: true }, { isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }]) key(ignored);
+    assert.deepEqual(events, []);
+    render().onSubmitEditing();
+    key();
+    assert.deepEqual(events.splice(0), ['prevent', 'question']);
+    assert.equal(render().value, query);
+    key();
+    assert.deepEqual(events.splice(0), ['prevent', 'search']);
+    assert.equal(render().value, '');
+    key();
+    assert.deepEqual(events, ['prevent', 'dismiss']);
   }
 });
 
@@ -1445,8 +1567,8 @@ test('signed-out credit report Help opens only the public report site on an expl
   }
 });
 
-test('public Help keeps its close and recovery links large enough to tap on native', () => {
-  for (const [os, size] of [['ios', 44], ['android', 48]]) {
+test('public Help keeps its close and recovery links large enough without doubling the web close button at text zoom', () => {
+  for (const [os, size] of [['ios', 44], ['android', 48], ['web', 44]]) {
     const targets = [];
     const { PublicResourceHeader, PublicResourceLink } = loadRoute('components/PublicResources.tsx', {
       'expo-router': { Link: pass }, '../lib/publicResources': publicResources, '../lib/theme': theme,
@@ -1457,7 +1579,12 @@ test('public Help keeps its close and recovery links large enough to tap on nati
     renderToStaticMarkup(createElement(PublicResourceHeader, { label: 'Close help', onClose: empty }));
     renderToStaticMarkup(createElement(PublicResourceLink, { href: '/(auth)/forgot-password', label: 'Reset your password' }));
     assert.equal(targets.length, 2);
-    for (const { className } of targets) assert.ok(className.split(' ').includes(`${os}:min-h-[${size}px]`));
+    if (os === 'web') {
+      assert.match(targets[0].className, /(^| )min-h-\[44px\] min-w-\[44px\] /);
+      assert.match(targets[1].children[0].props.className, /overflow-wrap:anywhere/);
+    } else {
+      for (const { className } of targets) assert.ok(className.split(' ').includes(`${os}:min-h-[${size}px]`));
+    }
   }
 });
 
@@ -3271,9 +3398,15 @@ test('signed-in web navigation keeps Overview reachable without clamping enlarge
   }
 });
 
-test('More keeps Expo web navigation on Link and attaches focus tracking to its child', () => {
+test('More keeps Expo link focus tracking as Settings and Help reflow at large text sizes', () => {
   const paths = [];
   const remembered = [];
+  const states = [];
+  const platform = { OS: 'web' };
+  let stateIndex = 0;
+  let measureRem;
+  let measureUtilities;
+  let inline;
   let unread = 0;
   const Link = ({ href, children, ...props }) => {
     // Expo Router sets onClick on web, but RN Web Pressable dispatches its
@@ -3286,8 +3419,9 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
       assert.equal(props.asChild, true);
       assert.equal(children.props.accessibilityRole, 'link');
       assert.equal(children.props.accessibilityLabel, 'Help');
-      assert.match(children.props.className, /min-h-14/);
+      assert.match(children.props.className, /min-h-\[56px\]/);
       assert.match(children.props.className, /focus-visible:ring-2/);
+      assert.equal(children.props.className.split(' ').includes('flex-1'), inline);
     }
     paths.push(href);
     children.props.onPress?.({ currentTarget: href });
@@ -3296,8 +3430,18 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
   let width = 320;
   let fontScale = 1;
   const { default: More } = loadRoute('app/(tabs)/more.tsx', {
+    react: { ...require('react'), useState: (initial) => {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], (value) => { states[index] = value; }];
+    } },
     'expo-router': { Link },
-    'react-native': { Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ width, fontScale }) },
+    'react-native': { Platform: platform, Pressable: pass, Text: pass, useWindowDimensions: () => ({ width, fontScale }),
+      View: ({ className, onLayout, children }) => {
+        if (className === 'absolute h-px w-4 opacity-0') measureRem = onLayout;
+        if (className === 'mx-4 mb-[12px]' && onLayout) measureUtilities = onLayout;
+        return children;
+      } },
     '../../components/AppNavigation': {
       AppearancePicker: empty, useUnreadCount: () => unread,
       ProfileShortcut: ({ placement, current }) => {
@@ -3315,7 +3459,8 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
     } },
     '../../lib/theme': theme,
   });
-  for ([width, fontScale, unread] of [[320, 1, 0], [320, 2, 105], [1024, 1, 1]]) {
+  function render() {
+    stateIndex = 0;
     paths.length = 0;
     remembered.length = 0;
     const markup = renderToStaticMarkup(createElement(More));
@@ -3328,6 +3473,26 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
       '/(tabs)/bills', '/(tabs)/plan', '/(tabs)/reports',
     ]);
   }
+  inline = true;
+  render();
+  measureRem({ nativeEvent: { layout: { width: 32 } } });
+  measureUtilities({ nativeEvent: { layout: { width: 256 } } });
+  inline = false;
+  render();
+
+  states.length = 0;
+  platform.OS = 'android';
+  fontScale = 2;
+  unread = 105;
+  render();
+
+  states.length = 0;
+  platform.OS = 'web';
+  width = 1024;
+  fontScale = 1;
+  unread = 1;
+  inline = true;
+  render();
 });
 
 test('the sample overview puts edits and the new balance within reach on every screen', () => {

@@ -26,6 +26,7 @@ const vercelPublicSettings = [
   'EAS_BUILD_PROFILE',
 ];
 const publicPageRoutes = ['home', 'help', 'privacy', 'delete-account'];
+const deletionReviewPath = '/security/delete-account';
 const maximumPublicAssets = 24;
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
@@ -225,7 +226,7 @@ function publicFallback(fallback, route, contact) {
         attributes.get('data-mintea-resource') !== (home ? undefined : route)) continue;
     let complete = false, deletionReview = false;
     for (const element of htmlElements(main, true)) {
-      if (element.tag === 'a' && element.attributes.get('href') === '/security/delete-account' && exactText(element.node).trim()) {
+      if (element.tag === 'a' && element.attributes.get('href') === deletionReviewPath && exactText(element.node).trim()) {
         deletionReview = true;
       }
       if (element.tag !== 'section' || !(home ? element.attributes.get('id') === 'about' :
@@ -398,8 +399,9 @@ async function checkPublishedAsset({ url, kind, label }, request, signal) {
 export async function checkPublishedStorePages(env, request = fetch) {
   const config = checkStorePublicConfig(env);
   const signal = AbortSignal.timeout(15_000);
-  const pages = await Promise.all(publicPageRoutes.map(async (route) => {
-    const path = publicPagePath(route);
+  const pages = await Promise.all([...publicPageRoutes, deletionReviewPath].map(async (route) => {
+    const deletionReview = route === deletionReviewPath;
+    const path = deletionReview ? deletionReviewPath : publicPagePath(route);
     const pageUrl = new URL(path, config.origin);
     let html;
     try {
@@ -413,20 +415,29 @@ export async function checkPublishedStorePages(env, request = fetch) {
       // The response, redirect destination or network error may contain private data.
       throw new Error('The published ' + path + ' page must return HTTP 200 HTML directly from the approved website.');
     }
-    const fallback = checkPublicPage(html, route, config);
-    if (route === 'delete-account' && !fallback?.deletionReview) {
-      throw new Error('The published /delete-account page is missing the link to the browser deletion review.');
+    if (!deletionReview) {
+      const fallback = checkPublicPage(html, route, config);
+      if (route === 'delete-account' && !fallback?.deletionReview) {
+        throw new Error('The published /delete-account page is missing the link to the browser deletion review.');
+      }
     }
-    return { path, ...publishedAppEntries(html, pageUrl, path) };
+    // The signed-out response only needs the SPA shell. The client guards
+    // the review and handles sign-in after loading at this exact address.
+    const hasAppRoot = !deletionReview || Array.from(htmlElements(parsePage(html), true)).some(({ tag, attributes }) =>
+      tag === 'div' && attributes.get('id') === 'root');
+    return { path, hasAppRoot, ...publishedAppEntries(html, pageUrl, path) };
   }));
 
   const [home] = pages;
   // A preload alone won't execute the entry point or apply the stylesheet.
   const signature = (entries) => entries.map(({ url, active }) => (active ? '+' : '-') + url).join('\n');
   const homeAssets = signature(home.entries);
-  for (const { path, entries, hasScript, hasStylesheet } of pages) {
+  for (const { path, hasAppRoot, entries, hasScript, hasStylesheet } of pages) {
     if (!hasScript || !hasStylesheet || signature(entries) !== homeAssets) {
       throw new Error('The published ' + path + ' page does not load the same web client as Home.');
+    }
+    if (!hasAppRoot) {
+      throw new Error('The published ' + path + ' page is missing the web app root.');
     }
   }
   const assets = new Map();

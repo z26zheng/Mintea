@@ -157,13 +157,17 @@ for the target platform. The server independently restricts access.
 
 When push is enabled, supply `EXPO_PUBLIC_MINTEA_NATIVE_PUSH=true` and
 `EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID` for both the build and the package
-check. The embedded notification and EAS project IDs must agree. For Android,
-set `MINTEA_PUSH_GOOGLE_SERVICES_FILE` to the approved Firebase client file
+check. Enrollment uses the embedded `nativePushProjectId` verified in each
+package. It must match the embedded EAS project and the runtime EAS project
+when supplied. A separate Metro environment cannot enable or disable enrollment.
+For Android, set `MINTEA_PUSH_GOOGLE_SERVICES_FILE` to the approved Firebase client file
 for that package in both environments. Use an EAS file variable for the
 build and a private local path for verification. Keep the file outside Git.
 The check validates the manifest components and compares the compiled sender,
-project, app and API key resources with the client file. Verify actual delivery
-on a signed device separately. [Notification checks](roadmap/P11-notifications.md)
+project, app and API key resources with the client file. Android store
+packages need uncapped `POST_NOTIFICATIONS` when push is enabled. The store
+build removes that permission when push is off. Verify actual delivery on
+a signed device separately. [Notification checks](roadmap/P11-notifications.md)
 
 For Android, set `MINTEA_ANDROID_UPLOAD_SHA256` to the upload certificate
 fingerprint from the app's Play App Integrity page. Use the **upload** certificate
@@ -183,6 +187,8 @@ python3 scripts/check-store-build.py ios "$IOS_ARCHIVE_OR_IPA" \
 The Android check verifies that every payload entry has the approved JAR
 signer. It validates the base manifest, build and SDK versions, permissions,
 backup and transport settings, and the native 16 KiB packaging configuration.
+It also checks that the exported launcher can receive Mintea's browser
+callbacks through the packaged `mintea` scheme.
 The iOS check validates the signed app and widget, approved team, App Store
 provisioning profiles, entitlements, versions, and app privacy settings.
 The main app must use the default `EXExpoAppSceneDelegate` application scene. It
@@ -197,6 +203,11 @@ the app. The verifier checks the package's embedded Expo sign-in settings.
 
 Run `python3 -m unittest discover -s tests -p test_store_build.py` after
 changing the artifact checks.
+
+The [submission check](STORE_SUBMISSION.md) also requests the account
+deletion review URL on the approved public host without a session. It checks
+that the URL serves the same web app as Home. Verify the sign-in continuation
+and deletion review separately with a disposable account.
 
 Keep the verified artifact with its result. Test that exact build in
 Play internal testing or TestFlight and verify production sign-in, the receipt

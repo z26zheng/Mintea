@@ -19,7 +19,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
   moveTarget = false, moveError, moveRead = {}, bank = {}, categoryGroups = [], treeStatus = {}, platform = 'ios', activityEdit,
   insets = { top: 0, right: 0, bottom: 0, left: 0 }, pair = {}, context = {}, qualifiers = new Map(), manualDescription = {},
-  saveCheck = {} } = {}) {
+  saveCheck = {}, width = 390, fontScale = 1 } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Set();
@@ -266,7 +266,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => qualifiers },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
     '../../lib/receiptScan': { receiptTextReader: { available: receiptScan } },
-    '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
+    '../../lib/breakpoints': { BREAKPOINTS: { lg: 1024 }, useBreakpoint: () => ({ width, fontScale }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useDismiss': { useDismiss: () => () => { dismissed.push(true); } },
     '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
@@ -370,6 +370,28 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     },
   };
 }
+
+test('enlarged editor text keeps both sections and date controls inside the form', () => {
+  for (const platform of ['web', 'android']) {
+    const screen = transactionScreen({ platform, width: 320, fontScale: platform === 'web' ? 1 : 2 });
+    screen.render();
+    const ordinary = screen.render();
+    if (platform === 'web') {
+      assert.equal(ordinary('SegmentedControl').compact, false);
+      ordinary('View', ({ className }) => className === 'absolute h-px w-4 opacity-0').onLayout({ nativeEvent: { layout: { width: 32 } } });
+    }
+    const enlarged = screen.render();
+    const sections = enlarged('SegmentedControl');
+    assert.equal(sections.className, 'w-full min-w-0');
+    assert.equal(sections.columns, 2);
+    assert.equal(sections.compact, true);
+    assert.deepEqual(sections.options.map(({ label }) => label), ['Details', 'Actions']);
+    assert.equal(enlarged('SegmentedControl', ({ value }) => value === 'out').columns, 1);
+    assert.equal(enlarged('BillDateInput', 'Transaction date').compact, true);
+    sections.onChange('actions');
+    assert.equal(screen.render()('SegmentedControl').value, 'actions');
+  }
+});
 
 test('Android reserves the bottom navigation inset outside the editor viewport and leaves the right inset to Screen', () => {
   const insets = { left: 20, right: 10, top: 24, bottom: 42 };

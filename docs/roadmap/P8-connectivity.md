@@ -38,17 +38,57 @@ sign-in invalidates the earlier review.
 import is free. Reuse an account in the statement’s currency and check
 possible duplicates before approving rows. [SimpleFIN Bridge](#preview-through-simplefin-bridge)
 is available only to readers with access to that separate service and an
-enabled Mintea integration.
+enabled Mintea integration. Institution and account-type availability can
+vary between services.
 
-When a bank reports `ITEM_NOT_SUPPORTED`, its owner can reach import
-from the account or the bank in Settings. From account details, the importer
-offers that account once by name. Check the name and currency before choosing it.
-A mismatch with the file hides the suggestion. An expired session or
-changed access clears it. Starting from the general bank list leaves the
-destination open for selection. Confirm the destination and review the
-proposed transactions. Mintea keeps the connection and its history. A Family member can see when updates
-stop on a shared account. Only the connection owner sees the diagnostic
+On web, iOS and Android, known Plaid exit errors distinguish a rejected bank
+sign-in or verification, a temporary outage and an unsupported connection.
+Check credentials directly with your bank, then retry inside Plaid. An exit
+without an explicit error returns to the previous screen. Use **Can’t find
+your bank?** when you could not find a match in Link.
+
+In **Settings → Banks → Bank connections**, the general **Import statements**
+shortcut can open an unselected importer if the saved list is unavailable,
+the current household is verified and Mintea has no outstanding exchange to
+review. An interrupted exchange still calls for checking the latest status
+and the saved list before importing the same account.
+
+When a saved connection is marked unsupported with `ITEM_NOT_SUPPORTED` or
+`INSTITUTION_NO_LONGER_SUPPORTED`, its owner can reach import from the account
+or the bank in Settings. From account details, the importer offers that
+account once by name. Check the name and currency before choosing it. A
+mismatch with the file hides the suggestion. An expired session or changed
+access clears it. Starting from the general bank list leaves the destination
+open for selection. Confirm the destination and review the proposed transactions.
+Mintea keeps the connection and its history. A Family member can see when
+updates stop on a shared account. Only the connection owner sees the diagnostic
 and can manage the connection.
+
+A permanent rejection during initial account setup or a reconnect can
+also lead to this option. Mintea checks the owner and saved connection
+version before recording the rejection. A reconnect response for a
+different bank cannot establish the cause. When consent is revoked, a
+delayed error or a sign-in webhook cannot restore access. Mintea must
+verify the reconnected bank. Completing setup clears only a setup-specific
+rejection. If another connection problem remains, review it separately.
+
+Transaction and balance refreshes can have different results. With
+[balance coverage protection](../../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql),
+a successful transaction download leaves any outstanding balance warning
+in place. Check the latest balance with your bank. Statement imports can
+fill gaps in activity but leave balances unchanged. A complete, current
+balance update clears only the warning for
+the endpoint that supplied the update. An older response, an empty or
+partial observation, or a replay cannot clear a newer warning.
+A rejected balance request never changes a balance or creates a snapshot.
+Open **Review bank connection** from the account for the affected bank.
+If consent is expiring or expired, use **Reconnect** for transaction
+access. Continue checking balances at your bank until a complete update.
+
+An account missing from an incoming transaction can require another
+account lookup. If that lookup fails, Mintea leaves the transaction
+cursor unchanged and shows both the missed activity and the balance
+limitation. The next refresh can retry the same activity.
 
 The iOS build can claim a separate bank return path. A fresh launch
 after the system terminated the app opens connection review. Android
@@ -194,8 +234,13 @@ With approved test access, open **Import → Open SimpleFIN**. Mintea first chec
 the signed-in reader and verifies destination accounts. You need an eligible
 manual bank or credit card account you own in the current household before
 setting up or requesting a preview. The account must be active and visible.
-Use a compatible statement file for an existing linked account. Enter the
-one-time Bridge setup token and choose **Connect SimpleFIN**. Mintea keeps
+Check the listed destination currencies before using the hourly preview.
+If a currency is missing, choose **Add manual destination account**, then
+return to Import and open SimpleFIN again. This step uses the accounts in
+Mintea. It does not contact the bank to check which currencies it supports.
+Use a compatible statement file for an existing linked account.
+
+Enter the one-time Bridge setup token and choose **Connect SimpleFIN**. Mintea keeps
 the resulting read-only access encrypted on the server for the connection owner.
 
 Choose **Preview transactions** to see balances and posted activity from
@@ -220,9 +265,10 @@ connection** after an interrupted setup or an uncertain Forget result. If
 setup is still pending, wait a minute and check again. If setup remains
 unconfirmed, revoke the prior authorization in SimpleFIN before creating a
 new token. After an interrupted preview, check the connection for the remaining
-wait. Leaving Import, hiding the browser tab, changing reader or household, or
-backgrounding the app clears the preview. If you already submitted an import
-and the preview cleared, check Activity before trying again.
+wait. Leaving Import, switching browser windows, hiding the tab, changing
+reader or household, or sending the app to the background clears the preview.
+An account access check that covers the review also clears it. If you already
+submitted an import and the preview cleared, check Activity before trying again.
 
 Choose **Forget SimpleFIN connection**, then **Forget connection**, to remove
 Mintea’s saved credential. This is available to the verified connection owner
@@ -517,8 +563,9 @@ a stricter gate, described first.
 
 Use the [institution reliability snapshot](../INSTITUTION_RELIABILITY.md)
 to identify where another provider could help. It reports bands for
-recorded failures, reconnect eligibility, pending setup and transaction
-sync freshness. The operator query uses saved production connections.
+recorded failures, including both permanent Plaid coverage errors,
+reconnect eligibility, pending setup and transaction sync freshness. The
+operator query uses saved production connections.
 Each institution needs at least 20 owners and 20 households. A disclosed
 measure needs 10 owners and 10 households on each side. A hidden value
 leaves the result unknown. Local tests use fictional connections.

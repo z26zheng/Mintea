@@ -39,7 +39,7 @@ import { ProfileShortcut } from '../../components/AppNavigation';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { focusNativeSetting } from '../../components/settings/nativeSettingsFocus';
-import { overviewCardsForActivity, overviewRowLayout, overviewRows, fitsDefaultOverviewGrid, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
+import { overviewCardsForActivity, overviewRowLayout, overviewRows, fitOverviewCards, fitsDefaultOverviewGrid, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
 import { useOverviewLayout } from '../../components/overview/OverviewLayoutEditor';
 import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyProvider';
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
@@ -61,6 +61,7 @@ import { AccountPicker } from '../../components/AccountPicker';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const overviewToolsLabel = 'Tools';
+const overviewToolsDescriptionId = 'overview-tools-description';
 const summaryGridOrder: readonly OverviewCard[] = ['trend', 'activity', 'cash', 'bills', 'budget', 'goal', 'spending'];
 type BalanceChoice = { purpose: 'today' | 'update' | 'earlier'; id: string | null };
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
@@ -77,23 +78,40 @@ function BusyPanel() {
   );
 }
 
+function OverviewToolButton({ label, onPress, disabled = false, ref }: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  ref?: RefObject<View | null>;
+}) {
+  return (
+    <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+      className={`min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] w-full flex-row items-center
+        rounded-lg px-[12px] py-[6px] hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${focus} ${disabled ? 'opacity-50' : ''}`}>
+      <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:!leading-[1.25] web:[overflow-wrap:anywhere]">
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 export default function Dashboard() {
   const { client, queryViewer } = useAuth();
   const { isCompact, width, fontScale } = useBreakpoint();
   const { height } = useWindowDimensions();
-  // Let large text take a second line of the header. Profile is the visible
-  // route to switching accounts even while balances are still loading.
+  // The browser's preferred text size changes rem independently of the window.
   const [webScale, setWebScale] = useState(1);
-  const toolbarScale = Math.max(1, fontScale, webScale);
-  const shortcutWidth = width / toolbarScale;
-  const shortLandscape = isCompact && width >= 540 && shortcutWidth >= 290 && height / toolbarScale < 255;
+  const textScale = Math.max(1, fontScale, webScale);
+  const textScaleProbe = Platform.OS === 'web' ? (
+    <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+      onLayout={({ nativeEvent }) => setWebScale(nativeEvent.layout.width / 16)} />
+  ) : null;
+  // Profile stays within reach while balances are loading. Let its row wrap at large text sizes.
+  const shortcutWidth = width / textScale;
+  const shortLandscape = isCompact && width >= 540 && shortcutWidth >= 290 && height / textScale < 255;
   const shortcuts = isCompact ? (
     <View className={`max-w-full flex-row flex-wrap items-center gap-2 ${!shortLandscape && shortcutWidth < 310 ? 'w-full' : ''}`}>
-      {/* The browser's preferred text size changes rem independently of window width. */}
-      {Platform.OS === 'web' ? (
-        <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
-          onLayout={({ nativeEvent }) => setWebScale(nativeEvent.layout.width / 16)} />
-      ) : null}
       <WorkspaceSearchButton placement="overview" short={shortLandscape || shortcutWidth < 375} />
       <ProfileShortcut placement="overview" current="dashboard" compact={shortLandscape} />
     </View>
@@ -111,6 +129,7 @@ export default function Dashboard() {
   if (changed || state === 'failed' || (unavailableRead(profile) && !profile.data)) {
     return (
       <Screen scroll>
+        {textScaleProbe}
         <PageHeader title="Overview" compact={isCompact} action={shortcuts} />
         <ErrorNotice message={changed ? 'Your account access changed. Refresh to check it again.'
           : accounts.isPaused || profile.isPaused ? 'Reconnect to load your overview.'
@@ -121,6 +140,7 @@ export default function Dashboard() {
   if (state === 'loading' || !accounts.data || !profile.data) {
     return (
       <Screen scroll maxWidth="6xl">
+        {textScaleProbe}
         <PageHeader title="Overview" compact={isCompact} action={shortcuts} />
         <View className="mx-4 gap-5">
           <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
@@ -136,14 +156,15 @@ export default function Dashboard() {
     verified={!unavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData &&
       profile.isSuccess && !profile.isFetching && !profile.isPlaceholderData}
     accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction}
-    shortcuts={shortcuts} toolbarScale={toolbarScale} shortLandscape={shortLandscape} />;
+    shortcuts={shortcuts} textScale={textScale} textScaleProbe={textScaleProbe} shortLandscape={shortLandscape} />;
 }
 
-function Overview({ accounts, profile, unavailable, retry, addAction, verified, shortcuts, toolbarScale, shortLandscape }: {
+function Overview({ accounts, profile, unavailable, retry, addAction, verified, shortcuts, textScale, textScaleProbe, shortLandscape }: {
   accounts: AccountRow[]; profile: ProfileRow; unavailable: boolean; retry: () => void; verified: boolean;
   addAction: RefObject<View | null>;
   shortcuts: ReactNode;
-  toolbarScale: number;
+  textScale: number;
+  textScaleProbe: ReactNode;
   shortLandscape: boolean;
 }) {
   const router = useRouter();
@@ -166,11 +187,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   }), []);
   const activityHeading = useRef<Text>(null);
   const { colors } = useTheme();
-  const { width, fontScale } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const [contentWidth, setContentWidth] = useState(0);
-  const layoutWidth = contentWidth / Math.max(1, fontScale);
+  const layoutWidth = contentWidth / textScale;
   const actionWidth = contentWidth || width - 32;
-  const headerWidth = actionWidth / Math.max(1, fontScale);
+  const headerWidth = actionWidth / textScale;
   const prefs = useOverviewLayout(profile.id);
   const privacy = useOverviewPrivacy(profile.id);
   const privacyFocus = useInlineFocus();
@@ -480,6 +501,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   // default card order for narrower screens and any customized layout.
   const summaryGrid = Boolean(gridReady && trendDisplay.metric === 'netWorth' && summary && noBalanceHistory && !historyError);
   const grid = summaryGrid ? 'summary' : gridReady && (rows.length > 2 || bills.length > 1) ? 'default' : null;
+  const gridContent = useRef<View>(null);
+  useLayoutEffect(() => {
+    if (grid && gridContent.current) return fitOverviewCards(gridContent.current as unknown as HTMLElement);
+  }, [grid]);
   const emptyActivity = overviewEmptyActivity({ page, accounts: entryAccounts.eligible, viewer: profile.id,
     verified: verified && !entryAccounts.scopeChanged && activityVisible && !activityFailed &&
       recent.isSuccess && !recent.isFetching && !recent.isPlaceholderData && categories.isSuccess });
@@ -505,10 +530,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const inlineActions = !shortcuts && headerWidth >= 880;
   // A landscape phone with large text still needs the compact actions.
   // Keep the gutters and the icon-only privacy target independent of rem.
-  const phoneToolbar = Boolean(shortcuts && (shortLandscape || width / toolbarScale < 600));
-  const condensed = phoneToolbar && (shortLandscape || width / toolbarScale < 245);
-  const phoneActionWidth = Math.max(0, Math.min(actionWidth, width - 32 * (Platform.OS === 'web' && !condensed ? toolbarScale : 1)));
-  const phoneReadableWidth = phoneActionWidth / toolbarScale;
+  const phoneToolbar = Boolean(shortcuts && (shortLandscape || width / textScale < 600));
+  const condensed = phoneToolbar && (shortLandscape || width / textScale < 245);
+  const phoneActionWidth = Math.max(0, Math.min(actionWidth, width - 32 * (Platform.OS === 'web' && !condensed ? textScale : 1)));
+  const phoneReadableWidth = phoneActionWidth / textScale;
   const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
   // An account-free review can still show independently tracked bills.
   const billOnlyReview = details && !hasAccounts &&
@@ -519,6 +544,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const weeklyWidth = firstTransaction || setup ? 380 : phoneWeeklyReviewMinWidth;
   const weeklyInTools = phoneToolbar && (showActions ? Boolean(reviewAction) || phoneReadableWidth < weeklyWidth
     : Boolean(billOnlyReview) && phoneReadableWidth < 210);
+  const toolsDescription = weeklyInTools ? 'Includes Weekly review' : undefined;
   const compactWeeklyRow = showActions && !weeklyInTools && phoneReadableWidth < 380;
   const returnPrivacyFocus = privacyFocus.target('privacy');
   const returnOptionsFocus = optionsFocus.target('options');
@@ -539,7 +565,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       {privacyButton}
       <Pressable ref={(node) => { optionsTrigger.current = node; returnOptionsFocus(node); }}
         accessibilityRole="button" accessibilityLabel={overviewToolsLabel}
-        accessibilityHint={weeklyInTools ? 'Includes Weekly review' : undefined}
+        accessibilityHint={toolsDescription}
+        aria-describedby={Platform.OS === 'web' && toolsDescription ? overviewToolsDescriptionId : undefined}
         accessibilityState={{ expanded: optionsOpen }} aria-expanded={optionsOpen} aria-controls={optionsOpen ? 'overview-options' : undefined}
         onPress={() => setOptionsOpen(!optionsOpen)}
         className={`min-h-[44px] min-w-[48px] android:min-h-[48px] max-w-full flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-1 ${focus} ${optionsOpen
@@ -549,6 +576,9 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         {phoneReadableWidth >= 320 && !compactWeeklyRow ? <Ionicons name={optionsOpen ? 'chevron-up' : 'chevron-down'} size={14}
           color={colors.textMuted} accessible={false} aria-hidden /> : null}
       </Pressable>
+      {Platform.OS === 'web' && toolsDescription ? (
+        <Text nativeID={overviewToolsDescriptionId} aria-hidden className="sr-only">{toolsDescription}</Text>
+      ) : null}
     </View>
   ) : (
     <View role="group" accessibilityLabel="Overview controls"
@@ -571,7 +601,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     </View>
   );
   const actions = (
-    <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={phoneToolbar ? toolbarScale : fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
+    <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={textScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
       controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar} weeklyInTools={weeklyInTools}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget,
         () => (phoneToolbar ? optionsTrigger.current : null) ?? addAction.current)}
@@ -594,7 +624,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
             scope={{ ...details, viewerId: profile.id, householdId: household }} accounts={accounts} labels={labels}
             chartVersion={chart.dataUpdatedAt} refresh={() => { retry(); void chart.refetch(); }} />
         ) : undefined}
-        display={trendDisplay} onDisplay={setTrendDisplay} historyScope={historyScope} summaryLayout={summaryGrid} />
+        display={trendDisplay} onDisplay={setTrendDisplay} historyScope={historyScope} summaryLayout={summaryGrid}
+        wideLayout={Boolean(gridReady)} />
     ),
     budget: periodFallback ?? (budgetUnavailable ? (
       <Card><ErrorNotice message={budgetQueries.some((query) => query.isPaused) ? 'Reconnect to check your budget.' : 'Your budget couldn’t load.'} onRetry={() => budgetQueries.forEach((query) => { void query.refetch(); })} /></Card>
@@ -611,6 +642,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     )),
     cash: periodFallback ?? (monthly && <CashSnapshot key={JSON.stringify([monthlyAccountKey, currency, month, today])}
       variant="overview" report={monthly.report} month={monthName} range={{ start: month, end: today }} currency={currency} onPress={reports}
+      wideLayout={Boolean(gridReady)}
       savingsInReview={details && savingsRateNeedsReview(monthly.report, monthly.inflows)}
       incomeReview={details ? (
         <UncategorizedIncomeReview evidence={monthly.inflows} currency={currency} range={{ start: month, end: today }} period={monthly.report}
@@ -716,6 +748,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       <ScrollView ref={scroll} contentContainerClassName="pb-16"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View ref={scrollContent} collapsable={false} className={`w-full max-w-[1272px] self-center ${condensed ? 'px-[16px]' : 'px-4 sm:px-7 lg:px-9'}`}>
+          {textScaleProbe}
           <View className={shortLandscape ? 'flex-row flex-wrap items-center justify-between gap-[6px] py-[6px]'
             : condensed ? 'gap-[6px] py-[8px]' : shortcuts ? `${compactPageRow} pt-4 pb-2` : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
             <View className={condensed ? 'min-w-0 max-w-full flex-row flex-wrap items-baseline justify-between gap-x-[8px]' : shortcuts ? 'min-w-0 max-w-full grow' : 'min-w-[112px] max-w-full flex-1'}>
@@ -735,14 +768,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               {showActions ? actions : controls}
               {phoneToolbar && optionsOpen ? (
                 <View nativeID="overview-options" role="group" accessibilityLabel="Overview tools"
-                  className="flex-row flex-wrap items-center justify-end gap-1 rounded-xl border border-ink-200 bg-white px-1 dark:border-ink-800 dark:bg-ink-900">
-                  {weeklyInTools ? <Button label={weeklyReviewLabel} variant="ghost" className="!px-3" onPress={() => {
+                  className="gap-[2px] rounded-xl border border-ink-200 bg-white p-[4px] dark:border-ink-800 dark:bg-ink-900">
+                  {weeklyInTools ? <OverviewToolButton label={weeklyReviewLabel} onPress={() => {
                     setOptionsOpen(false);
                     open(billOnlyReview ? '/review' : { pathname: '/review', params: { currency } },
                       optionsTrigger.current, () => optionsTrigger.current ?? overviewHeading.current);
                   }} /> : null}
-                  <Button ref={prefs.trigger} label="Edit overview" variant="ghost" className="!px-3" disabled={!prefs.ready} onPress={prefs.edit} />
-                  <Button label={refreshing ? 'Refreshing overview…' : 'Refresh overview'} variant="ghost" className="!px-3"
+                  <OverviewToolButton ref={prefs.trigger} label="Edit overview" disabled={!prefs.ready} onPress={prefs.edit} />
+                  <OverviewToolButton label={refreshing ? 'Refreshing overview…' : 'Refresh overview'}
                     disabled={refreshing} onPress={refresh} />
                 </View>
               ) : null}
@@ -776,7 +809,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               {currencies.length > 1 ? <CombinedBalanceLink onPress={openCombined} /> : null}
             </View>
           ) : null}
-          <View className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
+          <View ref={gridContent} className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
             {...(grid ? { dataSet: { overviewGrid: grid } } : {})}>
             {details && !hasAccounts && !skipSetup ? (
               <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}

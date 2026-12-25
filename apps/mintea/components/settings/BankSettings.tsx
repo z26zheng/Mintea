@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Platform, Text, View } from 'react-native';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused, useNavigation } from 'expo-router';
 import { DisconnectBank } from './DisconnectBank';
 import { PlaidActivityReviews } from './PlaidActivityReviews';
 import { bankConnectionSnapshot, SavedBankAuthorization, type CheckedSavedAuthorization } from './SavedBankAuthorization';
@@ -263,6 +263,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
 }) {
   const { client, session, isCurrentSession } = useAuth();
   const focused = useIsFocused();
+  const navigation = useNavigation();
   const { review: exchangeReview, store: exchange, checkStatus: checkExchangeStatus } = usePlaidExchangeReview();
   const [checkedExchange, setCheckedExchange] = useState<{
     store: typeof exchange; review: PlaidExchangeReview | null; status: PlaidExchangeStatus; saved: CheckedSavedAuthorization | null;
@@ -386,10 +387,14 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   }, [focused, incoming, incomingBank, settled, topic, unavailable]);
 
   const canSync = verifiedStatus && !!visibleItems?.some((item) => item.owner_user_id === userId && !pendingModes.has(item.id));
+  const listUnavailable = items.isError || items.isPaused;
+  const verifiedHousehold = householdId && !profile.isPaused && !profile.isPlaceholderData;
+  const independentImport = !exchangeReview && (topic !== 'connections' || (listUnavailable && verifiedHousehold && !checkingExchange));
   const canImport = !busy && !exchangeBusy &&
-    ((!exchangeReview && topic !== 'connections') || (settled && items.isFetchedAfterMount));
+    (independentImport || (settled && items.isFetchedAfterMount));
   function importStatement(opener: unknown) {
-    if (!canImport || !isCurrentSession() || (exchange?.read() ?? null) !== exchangeReview) return;
+    if (!canImport || !navigation.isFocused() || !isCurrentSession() || (exchange?.read() ?? null) !== exchangeReview ||
+        (listUnavailable && checkingExchangeRef.current)) return;
     openModal('/import', opener, () => connectionsHeading.current);
   }
   const refresh = useAccountRefresh(canSync, householdId);
@@ -440,7 +445,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                   refreshing={items.isFetching || progress.isFetching}
                   verifiedStatus={verifiedStatus}
                   refreshStatus={refreshStatus}
-                  onImport={canImport ? importStatement : undefined}
+                  onImport={canImport && !listUnavailable ? importStatement : undefined}
                   targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
                   phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft, expected) => onPhoneDraft(item.id, draft, expected)}
                   onToggle={() => {

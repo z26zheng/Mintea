@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createOverviewPrivacy } from '../apps/mintea/lib/overviewPrivacy.ts';
 import {
   DEFAULT_OVERVIEW, OVERVIEW_CARDS, moveOverviewCard, overviewBalanceFooter, overviewCardsForActivity, overviewRowLayout, overviewRows,
-  overviewStorageKey, parseOverviewLayout, toggleOverviewCard, fitsDefaultOverviewGrid, visibleOverviewCards,
+  overviewStorageKey, parseOverviewLayout, toggleOverviewCard, fitOverviewCards, fitsDefaultOverviewGrid, visibleOverviewCards,
 } from '../apps/mintea/lib/overviewLayout.ts';
 
 test('Overview gives account figures room before bringing the footer actions inline', () => {
@@ -166,6 +166,64 @@ test('a saved pair of monthly summaries shares space beside the chart without mo
     { first: ['cash'], second: ['budget'], weight: 'equal' },
     { first: ['trend'], second: [], weight: 'equal' },
   ]);
+});
+
+test('web card tracks follow measured height and release when leaving Overview', (t) => {
+  const observed = new Set();
+  let resize;
+  const mock = class {
+    constructor(callback) { resize = callback; }
+    observe(card, options) { assert.equal(options.box, 'border-box'); observed.add(card); }
+    disconnect() { observed.clear(); }
+  };
+  const previous = globalThis.ResizeObserver;
+  const queued = new Map();
+  const raf = globalThis.requestAnimationFrame;
+  const caf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = callback => {
+    const id = queued.size;
+    queued.set(id, callback);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = id => queued.delete(id);
+  t.after(() => {
+    if (raf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = raf;
+    if (caf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = caf;
+    if (previous === undefined) delete globalThis.ResizeObserver;
+    else globalThis.ResizeObserver = previous;
+  });
+  const cards = [318.25, 440].map((height) => ({
+    getBoundingClientRect: () => ({ height }),
+    style: {
+      setProperty(name, value) { this[name] = value; },
+      removeProperty(name) { delete this[name]; },
+    },
+  }));
+  const root = { querySelectorAll: () => cards, dataset: {} };
+  delete globalThis.ResizeObserver;
+  assert.equal(fitOverviewCards(root), undefined);
+  assert.deepEqual(root.dataset, {});
+  globalThis.ResizeObserver = mock;
+  const leave = fitOverviewCards(root);
+  assert.equal(root.dataset.overviewFit, 'true');
+  assert.deepEqual([...observed], cards);
+  assert.deepEqual(cards.map(({ style }) => style['--overview-rows']), ['160', '220']);
+  resize([{ target: cards[0], borderBoxSize: [{ blockSize: 354 }] }]);
+  resize([{ target: cards[0], borderBoxSize: [{ blockSize: 403 }] }, { target: cards[1] }]);
+  assert.equal(queued.size, 1);
+  assert.equal(cards[0].style['--overview-rows'], '160');
+  queued.get(0)();
+  queued.clear();
+  assert.deepEqual(cards.map(({ style }) => style['--overview-rows']), ['202', '220']);
+  resize([{ target: cards[0] }]);
+  assert.equal(queued.size, 1);
+  leave();
+  assert.equal(queued.size, 0);
+  assert.deepEqual(root.dataset, {});
+  assert.equal(observed.size, 0);
+  assert.ok(cards.every(({ style }) => !('--overview-rows' in style)));
 });
 
 test('the default grid still fits when a wider sidebar replaces the navigation rail', () => {

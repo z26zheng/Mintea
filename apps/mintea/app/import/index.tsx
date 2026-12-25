@@ -167,6 +167,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [resumeFocus, setResumeFocus] = useState(Boolean(resumed));
   const [source, setSource] = useState<StatementSource | null>(resumed?.source ?? null);
   const [bridge, setBridge] = useState<BridgePreview | null>(null);
+  const liveBridge = useRef<SimplefinSnapshot | null>(null);
+  const coveredBridge = useRef(false);
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [accountSuggestion, setAccountSuggestion] = useState<StatementDestinationSuggestion>();
@@ -215,6 +217,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const unconfirmed = useRef<{ key: string; lines: Set<number> } | null>(null);
   const interruptedRequest = useRef(false);
   useLayoutEffect(() => {
+    // Activity can disconnect effects while keeping a statement draft mounted.
+    // A provider preview instead starts over when the cover lifts.
+    if (coveredBridge.current) {
+      coveredBridge.current = false;
+      receipt.clearStatement();
+      retirePreview(true);
+      return;
+    }
     if (interruptedRequest.current) {
       interruptedRequest.current = false;
       // An Activity can disconnect effects without unmounting this review.
@@ -228,9 +238,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         : 'The review was interrupted. Preview it again.');
     }
     return () => {
+      if (liveBridge.current) {
+        coveredBridge.current = true;
+        liveBridge.current = null;
+        statementRequest.current = null;
+        currentReview.current = null;
+      }
       const controller = importController.current;
       if (!controller) return;
-      interruptedRequest.current = true;
+      interruptedRequest.current = !coveredBridge.current;
       currentReview.current = null;
       importController.current = null;
       activeRequest.current = false;
@@ -269,36 +285,52 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         : { state: 'ready', currencies: bridgeCurrencies };
   const latestBridgeDestinations = useRef(bridgeDestinationState);
   latestBridgeDestinations.current = bridgeDestinationState;
+  function bridgeAccessIsCurrent() {
+    const access = monitor.getSnapshot();
+    return !profileUnavailable && navigation.isFocused() && isCurrentSession() &&
+      access.status === 'ready' && access.revision === revision;
+  }
+  function bridgeIsCurrent(snapshot: SimplefinSnapshot) {
+    return liveBridge.current === snapshot && bridgeAccessIsCurrent();
+  }
+  function clearBridge(interrupted: boolean) {
+    if (!liveBridge.current) return;
+    liveBridge.current = null;
+    currentReview.current = null;
+    importController.current?.abort();
+    importController.current = null;
+    statementRequest.current = null;
+    receipt.clearStatement();
+    retirePreview(interrupted);
+  }
   // A downloaded bank preview may not survive a change of reader, a hidden
   // tab or a trip to another app. Retire the entire form so the grid, any
   // review dialogs and pending mutation callbacks go away together.
   useLayoutEffect(() => {
-    if (!bridge) return;
-    const retire = () => {
-      currentReview.current = null;
-      importController.current?.abort();
-      importController.current = null;
-      receipt.clearStatement();
-      retirePreview(true);
-    };
-    if (!focused || profileUnavailable || destinations.scopeChanged) {
+    if (!bridge || liveBridge.current !== bridge.snapshot) return;
+    const retire = () => clearBridge(true);
+    if (!focused || !bridgeAccessIsCurrent() || destinations.scopeChanged) {
       retire();
       return;
     }
+    const stopRouteBlur = navigation.addListener('blur', retire);
     if (Platform.OS === 'web') {
-      if (typeof document === 'undefined') return;
+      if (typeof document === 'undefined') return stopRouteBlur;
       const hide = () => { if (document.visibilityState !== 'visible') retire(); };
       hide();
       document.addEventListener('visibilitychange', hide);
+      window.addEventListener('blur', retire);
       window.addEventListener('pagehide', retire);
       return () => {
+        stopRouteBlur();
         document.removeEventListener('visibilitychange', hide);
+        window.removeEventListener('blur', retire);
         window.removeEventListener('pagehide', retire);
       };
     }
     if (AppState.currentState && AppState.currentState !== 'active') retire();
     const listener = AppState.addEventListener('change', (state) => { if (state !== 'active') retire(); });
-    return () => listener.remove();
+    return () => { stopRouteBlur(); listener.remove(); };
   }, [bridge, destinations.scopeChanged, focused, profileUnavailable, receipt, retirePreview]);
   const bankStatement = source?.bankStatement;
   const camtCurrency = bankStatement?.format === 'camt' ? bankStatement.currency : undefined;
@@ -492,7 +524,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (controller.signal.aborted || !isCurrentSession() || currentReview.current !== attempt ||
           reader.id !== readerId || reader.household_id !== householdId || !destination ||
           !manualActivityAccounts([destination], householdId, readerId).eligible.length ||
-          (bridge && !acceptsSimplefinStatement(destination, readerId, bridge.account.currency)) ||
+          (bridge && (!bridgeIsCurrent(bridge.snapshot) || !acceptsSimplefinStatement(destination, readerId, bridge.account.currency))) ||
           destination.name !== scope.destination.name || csvImportDestinationIdentity(destination) !== scope.destination.identity) {
         throw new Error('The destination or your household access changed. Choose the account and review the import again.');
       }
@@ -516,6 +548,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     },
     onSuccess: (result, { input, scope, approval, controller }) => {
       if (importController.current !== controller) return;
+      if (bridge && !bridgeIsCurrent(bridge.snapshot)) { clearBridge(true); return; }
       const checked = unconfirmed.current?.key === scope.key ? unconfirmed.current.lines : null;
       unconfirmed.current = null;
       setChoices(new Map());
@@ -557,6 +590,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     },
     onError: (caught, { approval, scope, controller }) => {
       if (importController.current !== controller) return;
+      if (bridge && !bridgeIsCurrent(bridge.snapshot)) { clearBridge(true); return; }
       recordMapping(scope.sourceKey, scope.destination);
       setError(!approval ? caught.message : `${caught.message} Preview again before retrying.`);
       if (approval) {
@@ -638,13 +672,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     stageSourceChange({ ...sourceChange, phase: 'confirming' });
   }, [exit.confirmation, exit.confirmReset, focused, sourceChange]);
 
-  function addManualAccount() {
+  function addManualAccount(opener: unknown = manualAccountTrigger.current) {
     if (activeRequest.current || accountEditorBlocked || bridge) return;
     receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
       source, columns, showColumns, sourceValue, confirmedSingleAccount, formats, mappings, sessionScope,
     } : null);
     if (Platform.OS !== 'web') Keyboard.dismiss();
-    openModal('/account/new', manualAccountTrigger.current, () => destinationTrigger.current);
+    openModal('/account/new', opener, () => destinationTrigger.current ?? manualAccountTrigger.current);
   }
 
   function recordMapping(sourceKey: string | undefined, destination: CsvImportDestination, outcome?: CsvImportOutcome) {
@@ -772,7 +806,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }
 
   function chooseBridgeAccount(account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) {
-    if (!focused || busy || activeRequest.current || profileUnavailable || pendingSourceChange.current || !isCurrentSession() ||
+    if (!focused || busy || activeRequest.current || pendingSourceChange.current || !bridgeAccessIsCurrent() ||
+        (bridge && liveBridge.current !== snapshot) ||
         currentReview.current !== reviewAttempt || !snapshot.accounts.includes(account) ||
         latestBridgeDestinations.current.state !== 'ready') return false;
     if (!latestBridgeDestinations.current.currencies.includes(account.currency) || !account.transactions.length ||
@@ -783,13 +818,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     const opener = focus.captureOrigin();
     exit.confirmReset(() => {
       const latestDestinations = latestBridgeDestinations.current;
-      if (activeRequest.current || !isCurrentSession() || currentReview.current !== reviewAttempt || latestDestinations.state !== 'ready' ||
+      if (activeRequest.current || !bridgeAccessIsCurrent() || currentReview.current !== reviewAttempt ||
+          (bridge && liveBridge.current !== snapshot) || latestDestinations.state !== 'ready' ||
           !latestDestinations.currencies.includes(account.currency)) return;
       const header = ['Date', 'Description', 'Amount', 'Currency'];
       const grid = [header, ...account.transactions.map(({ date, description, amountCents }) =>
         [date, description, centsToCsvAmount(amountCents), account.currency])];
       receipt.clearStatement();
       statementRequest.current = null;
+      liveBridge.current = snapshot;
       setBridge((current) => ({ account, snapshot,
         submittedSourcePositions: current?.snapshot === snapshot ? current.submittedSourcePositions : new Map(),
       }));
@@ -871,6 +908,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   function submit(commit: boolean) {
     if (activeRequest.current || pendingSourceChange.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
+        (bridge && !bridgeIsCurrent(bridge.snapshot)) ||
         (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
     let input: CsvImportInput = commit && activeReview ? activeReview.input
       : { accountId: selected.id, currency: selected.currency, rows: parsed.rows };
@@ -932,7 +970,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     <SimplefinStatementActions key={source?.revision} snapshot={bridge.snapshot} account={bridge.account}
       currencies={bridgeDestinationState.state === 'ready' ? bridgeDestinationState.currencies : []} disabled={busy || exitBusy || !!exit.confirmation}
       onChange={(next) => chooseBridgeAccount(next, bridge.snapshot)}
-      onClear={() => exit.confirmReset(() => retirePreview(false))} />
+      onClear={() => {
+        if (liveBridge.current !== bridge.snapshot) return;
+        exit.confirmReset(() => { if (liveBridge.current === bridge.snapshot) clearBridge(false); });
+      }} />
   ) : null;
 
   return (
@@ -1015,6 +1056,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
                   {!source ? <SimplefinConnection disabled={exitBusy || profileUnavailable || !!exit.confirmation}
                     destinations={bridgeDestinationState}
+                    isAccessCurrent={bridgeAccessIsCurrent}
+                    onAddDestination={accountEditorBlocked ? undefined : (opener) => {
+                      if (bridgeAccessIsCurrent()) addManualAccount(opener);
+                    }}
                     onBusyChange={setBridgeBusy} onChoose={chooseBridgeAccount} /> : null}
                 </Card>
                 <Card className="min-w-0 gap-4 p-5 lg:flex-1">
@@ -1042,7 +1087,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <>
                       <Text className={detailText}>{destinationSetupHelp}</Text>
                       <Button ref={manualAccountTrigger} label="Add manual account" variant="secondary"
-                        onPress={addManualAccount} disabled={accountEditorBlocked} />
+                        onPress={() => addManualAccount()} disabled={accountEditorBlocked} />
                     </>
                   ) : (
                     <View className="flex-row flex-wrap items-center gap-2">
@@ -1050,7 +1095,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         onPress={() => setPickingAccount(true)} disabled={busy} />
                       {importable.length > 0 && !bridge ? (
                         <Button ref={manualAccountTrigger} label="Add manual account" variant="ghost"
-                          onPress={addManualAccount} disabled={accountEditorBlocked} />
+                          onPress={() => addManualAccount()} disabled={accountEditorBlocked} />
                       ) : null}
                     </View>
                   )}
