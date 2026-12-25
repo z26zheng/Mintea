@@ -11,6 +11,10 @@ export type BankLinkAlternatives = { manualHref: Href; importCsv?: boolean };
 const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200';
 export const statementAccountGuidance = 'Choose the existing account that matches the statement and review the transactions. Add a manual account only if it’s missing.';
 
+export function PlaidConnectionSaving() {
+  return <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Saving your bank connection…</Text>;
+}
+
 export function PlaidStatementHelp() {
   const [expanded, setExpanded] = useState(false);
   const trigger = useRef<View>(null);

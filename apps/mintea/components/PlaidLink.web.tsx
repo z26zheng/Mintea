@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Text, View } from 'react-native';
 
 import { useWebPlaidFlow } from '../lib/useWebPlaidFlow';
-import { PlaidLinkFailure, PlaidStatementHelp, type BankLinkAlternatives } from './PlaidLinkFailure';
+import { PlaidConnectionSaving, PlaidLinkFailure, PlaidStatementHelp, type BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button } from './ui';
 
 /**
@@ -39,14 +39,15 @@ export function LinkAccountButton({
   const { error, localError, reviewConnections, exchangePending, differentBank, notice, isBusy, activeHere, phase, start, cancel } = useWebPlaidFlow();
   const failure = !isBusy && phase === 'idle' ? (itemId ? localError : error) : null;
   const needsConnectionReview = !itemId && Boolean(failure && reviewConnections);
-  const showSetupActions = Boolean(beforeLink) && !needsConnectionReview;
+  const savingConnection = !itemId && exchangePending;
+  const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
       {!needsConnectionReview || differentBank ? <Button
         label={!itemId && differentBank ? 'Connect a different bank' : label}
         variant={variant}
         loading={isBusy}
-        disabled={disabled || (!itemId && exchangePending)}
+        disabled={disabled || savingConnection}
         className={fitContent ? 'self-start' : undefined}
         onPress={() => { if (!disabled) start({ itemId, phoneNumber, onLinked }); }}
       /> : null}
@@ -54,9 +55,10 @@ export function LinkAccountButton({
         <Button label="Cancel bank connection attempt" variant="ghost" onPress={cancel} />
       ) : null}
       {failure && itemId ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{failure}</Text> : null}
-      {failure && !itemId ? <PlaidLinkFailure message={failure} alternatives={alternatives} reviewConnections={reviewConnections} differentBank={differentBank}
-        showAlternativeActions={!showSetupActions} /> : null}
-      {!failure && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}
+      {failure && !itemId ? <PlaidLinkFailure message={failure} alternatives={savingConnection ? undefined : alternatives}
+        reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions} /> : null}
+      {savingConnection ? <PlaidConnectionSaving /> : null}
+      {!failure && !savingConnection && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}
       {statementHelp && !itemId && !failure && !isBusy && !exchangePending && phase === 'idle' ? <PlaidStatementHelp /> : null}
       {itemId && notice ? (
         <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-700 dark:text-ink-200">{notice.message}</Text>
