@@ -57,19 +57,41 @@ function ofxEncoding(label: string | undefined) {
 
 export function readOfxText(bytes: Uint8Array) {
   const error = () => new Error('Could not read the OFX, QFX or QBO text. Download a UTF-8, Windows-1252 or CSV export.');
-  const prefix = String.fromCharCode(...bytes.subarray(0, 1024)).split(/<OFX\s*>/i)[0]!;
-  const charsetLabel = /^CHARSET:[^\S\r\n]*([^\s]+)/im.exec(prefix)?.[1]?.toLowerCase();
-  const legacyLabel = /^ENCODING:[^\S\r\n]*([^\s]+)/im.exec(prefix)?.[1]?.toLowerCase();
-  const charset = charsetLabel === 'none' ? undefined : ofxEncoding(charsetLabel);
-  const legacy = legacyLabel === 'unicode' ? 'utf-8' : ofxEncoding(legacyLabel);
-  const xml = ofxEncoding(/<\?xml\s+[^?]*\bencoding\s*=\s*["']([A-Za-z0-9._-]+)["']/i.exec(prefix)?.[1]?.toLowerCase());
-  // OFX 1.x uses USASCII as the envelope for legacy code pages. A more
-  // specific CHARSET is authoritative there, as in USASCII with CHARSET 1252.
-  if (charset === null || legacy === null || xml === null ||
-      (charset && legacy && legacy !== 'ascii' && legacy !== charset) ||
-      (xml && (charset || legacy))) throw error();
-  const encoding = xml ?? charset ?? legacy ?? 'utf-8';
   const utf8Bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  const start = utf8Bom ? 3 : 0;
+  // Match the parser's prolog and tag limits. Inspect bytes before decoding
+  // because the declarations and the root tag are ASCII in supported files.
+  const prefix = String.fromCharCode(...bytes.subarray(start, start + 4096 + 65));
+  const prolog = prefix.trimStart();
+  let encoding: ReturnType<typeof ofxEncoding>;
+  if (/^OFXHEADER\s*:\s*100\b/i.test(prolog)) {
+    const root = /<OFX\s*>/i.exec(prefix);
+    if (!root || root.index > 4096) throw error();
+    const fields = new Map<string, string>();
+    for (const line of prefix.slice(0, root.index).trim().split(/\r\n?|\n/)) {
+      if (!line.trim()) continue;
+      const field = /^([A-Z]+):\s*([A-Z0-9._-]+)\s*$/i.exec(line);
+      if (!field) throw error();
+      const name = field[1]!.toUpperCase();
+      if (fields.has(name)) throw error();
+      fields.set(name, field[2]!.toLowerCase());
+    }
+    const charsetLabel = fields.get('CHARSET');
+    const legacyLabel = fields.get('ENCODING');
+    const charset = charsetLabel === 'none' ? undefined : ofxEncoding(charsetLabel);
+    const legacy = legacyLabel === 'unicode' ? 'utf-8' : ofxEncoding(legacyLabel);
+    // OFX 1.x can use USASCII as an envelope for a specific legacy code page.
+    if (charset === null || legacy === null || (charset && legacy && legacy !== 'ascii' && legacy !== charset)) throw error();
+    encoding = charset ?? legacy;
+  } else if (/^<\?xml\b/i.test(prolog)) {
+    // An XML declaration can select the encoding only at the start of
+    // the document. Comments and the OFX processing instruction cannot.
+    const declaration = /^<\?xml\s+version\s*=\s*(['"])1\.[01]\1(?:\s+encoding\s*=\s*(['"])([A-Za-z0-9._-]+)\2)?(?:\s+standalone\s*=\s*(['"])(?:yes|no)\4)?\s*\?>/i.exec(prolog);
+    if (!declaration || prefix.length - prolog.length + declaration[0].length > 4096) throw error();
+    encoding = ofxEncoding(declaration[3]?.toLowerCase());
+    if (encoding === null) throw error();
+  }
+  encoding ??= 'utf-8';
   if (utf8Bom && encoding !== 'utf-8') throw error();
   if (encoding === 'windows-1252' || encoding === 'iso-8859-1') {
     const chunks: string[] = [];
