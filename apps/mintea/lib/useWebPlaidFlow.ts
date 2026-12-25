@@ -14,6 +14,8 @@ import { createWebPlaidLauncher } from './webPlaidLink';
 // All buttons and the bank return share one SDK session. Only the initiating
 // control may cancel it, even if a second screen mounts while Link is open.
 const plaid = createWebPlaidLauncher();
+let startRevision = 0;
+const getStartRevision = () => startRevision;
 
 type Start = {
   itemId?: string;
@@ -32,6 +34,7 @@ export function useWebPlaidFlow() {
   const connect = usePlaidConnect();
   const { begin, complete, reset, failToOpen, readActiveToken, householdId } = connect;
   const phase = useSyncExternalStore(plaid.subscribe, plaid.getSnapshot, plaid.getSnapshot);
+  const attemptRevision = useSyncExternalStore(plaid.subscribe, getStartRevision, getStartRevision);
   const navigation = useNavigation();
   const access = useAccountAccess();
   const cancelOwner = useRef<(() => void) | null>(null);
@@ -95,6 +98,7 @@ export function useWebPlaidFlow() {
     // Navigating within Mintea ends this attempt. A full-page redirect to the
     // bank must keep the return record, so never cancel on window blur or hide.
     const stopObservingRoute = navigation.addListener('blur', cancel);
+    startRevision++;
     ownsLink = plaid.start({
       receivedRedirectUri,
       async requestToken() {
@@ -171,5 +175,5 @@ export function useWebPlaidFlow() {
     return true;
   }
 
-  return { ...connect, start, phase, activeHere, cancel: () => cancelOwner.current?.() };
+  return { ...connect, start, phase, activeHere, attemptRevision, getStartRevision, cancel: () => cancelOwner.current?.() };
 }

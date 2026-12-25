@@ -48,8 +48,21 @@ function calendarView({ platform = 'web', canSaveFiles = true, nativeAvailable =
   const props = { viewer: 'fictional-viewer', today, paused: false };
   const state = {
     current: true, viewer: props.viewer, scope: {}, visible: true, focused: true, unlocked: true, reportingDay: today,
-    cachedProfileOwner: props.viewer,
+    cachedProfileOwner: props.viewer, resumeGeneration: 1,
   };
+  const appChanges = new Set();
+  const routeBlur = new Set();
+  const document = new EventTarget();
+  Object.defineProperty(document, 'visibilityState', { get: () => state.visible ? 'visible' : 'hidden' });
+  const navigation = {
+    isFocused: () => state.focused,
+    addListener(event, listener) {
+      assert.equal(event, 'blur');
+      routeBlur.add(listener);
+      return () => routeBlur.delete(listener);
+    },
+  };
+  const device = { getSnapshot: () => ({ appState: 'active', locked: !state.unlocked, nativeResumeGeneration: state.resumeGeneration }) };
   const slots = [];
   const pending = [];
   const saves = [];
@@ -79,13 +92,28 @@ function calendarView({ platform = 'web', canSaveFiles = true, nativeAvailable =
       },
       useEffect: effect,
       useLayoutEffect: effect,
+      useCallback(callback, deps) {
+        const index = cursor++;
+        const previous = slots[index];
+        if (!previous || deps.some((dependency, i) => !Object.is(previous.deps[i], dependency))) {
+          slots[index] = { deps, callback };
+        }
+        return slots[index].callback;
+      },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': {
-      Platform: { OS: platform }, AppState: { get currentState() { return state.visible ? 'active' : 'background'; } },
+      Platform: { OS: platform }, AppState: {
+        get currentState() { return state.visible ? 'active' : 'background'; },
+        addEventListener(event, listener) {
+          assert.equal(event, 'change');
+          appChanges.add(listener);
+          return { remove: () => appChanges.delete(listener) };
+        },
+      },
       View: 'View', Text: 'Text',
     },
-    'expo-router': { useNavigation: () => ({ isFocused: () => state.focused }) },
+    'expo-router': { useNavigation: () => navigation },
     'expo-crypto': { randomUUID: () => uid },
     'expo-sharing': { isAvailableAsync: async () => nativeAvailable },
     '@tanstack/react-query': { useQueryClient: () => ({ getQueryData: () => ({ id: state.cachedProfileOwner, timezone: 'America/Toronto' }) }) },
@@ -96,7 +124,7 @@ function calendarView({ platform = 'web', canSaveFiles = true, nativeAvailable =
       client: {}, isCurrentSession: () => state.current, queryViewer: state.viewer, sessionScope: state.scope,
     }) },
     '../../lib/creditCheckInCalendar': calendar,
-    '../../lib/deviceLock': { useDeviceLock: () => ({ getSnapshot: () => ({ appState: 'active', locked: !state.unlocked }) }) },
+    '../../lib/deviceLock': { useDeviceLock: () => ({ ...device, ...device.getSnapshot() }) },
     '../../lib/deviceLockState': { deviceLockCoversSession: (device) => device.locked },
     '../../lib/saveFile': {
       canSaveFiles,
@@ -117,7 +145,6 @@ function calendarView({ platform = 'web', canSaveFiles = true, nativeAvailable =
     './CreditParts': { detail: '', emphasis: '' },
   };
   const exports = {};
-  const document = { get visibilityState() { return state.visible ? 'visible' : 'hidden'; } };
   new Function('require', 'exports', 'document', source)((specifier) => {
     assert.ok(Object.hasOwn(modules, specifier), specifier);
     return modules[specifier];
@@ -156,7 +183,15 @@ function calendarView({ platform = 'web', canSaveFiles = true, nativeAvailable =
     assert.match(query('Text', 'The file includes one event with a generic title. People with access to your destination calendar can see it.').children, /destination calendar/);
   }
   render();
-  return { props, state, saves, query, press, confirmDate, render, unmount: () => slots.forEach(slot => slot?.cleanup?.()) };
+  return { props, state, saves, query, press, confirmDate, render, appChanges, routeBlur,
+    show(visible) {
+      state.visible = visible;
+      document.dispatchEvent(new Event('visibilitychange'));
+      appChanges.forEach(listener => listener(visible ? 'active' : 'background'));
+    },
+    blur() { state.focused = false; routeBlur.forEach(listener => listener()); },
+    unmount: () => slots.forEach(slot => slot?.cleanup?.()),
+  };
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -246,4 +281,95 @@ test('native file handoff preserves the reviewed date on error and does not clai
   assert.equal(screen.saves.length, 1);
   assert.ok(screen.query('Text', 'If you saved a copy, open it in your calendar to add the event.'));
   screen.unmount();
+});
+
+test('a background or route-blur event retires preparation even after the page becomes active again', async () => {
+  for (const [platform, retire] of [
+    ['ios', screen => { screen.show(false); screen.show(true); }],
+    ['web', screen => { screen.show(false); screen.show(true); }],
+    ['web', screen => { screen.blur(); screen.state.focused = true; }],
+  ]) {
+    const pending = Promise.withResolvers();
+    const signals = [];
+    const screen = calendarView({ platform, onSave: async (present, options) => {
+      signals.push(options.signal);
+      if (signals.length === 1) await pending.promise;
+      return present();
+    } });
+    await tick();
+    screen.confirmDate();
+    const action = platform === 'web' ? 'Download calendar file' : 'Save or share calendar file';
+    screen.press(action);
+    retire(screen);
+    assert.equal(signals[0].aborted, true);
+    pending.resolve();
+    await tick();
+    assert.deepEqual(screen.saves, []);
+    screen.press(action);
+    await tick();
+    assert.equal(screen.saves.length, 1);
+    assert.equal(signals[1].aborted, false);
+    screen.unmount();
+    assert.equal(screen.appChanges.size, 0);
+    assert.equal(screen.routeBlur.size, 0);
+  }
+});
+
+test('a new native resume generation or a failed live predicate permanently retires the file', async () => {
+  for (const reason of ['resume', 'focus', 'visibility', 'lock', 'date']) {
+    const pending = Promise.withResolvers();
+    const check = Promise.withResolvers();
+    const screen = calendarView({ platform: 'ios', onSave: (present, { signal }) => {
+      check.resolve({ present, signal });
+      return pending.promise;
+    } });
+    await tick();
+    screen.confirmDate();
+    screen.press('Save or share calendar file');
+    const { present, signal } = await check.promise;
+    const field = { resume: 'resumeGeneration', focus: 'focused', visibility: 'visible', lock: 'unlocked', date: 'reportingDay' }[reason];
+    const initial = screen.state[field];
+    screen.state[field] = reason === 'resume' ? 2 : reason === 'date' ? chosen : false;
+    assert.equal(present(), false, reason);
+    assert.equal(signal.aborted, true, reason);
+    if (reason !== 'resume') screen.state[field] = initial;
+    assert.equal(present(), false, reason);
+    pending.resolve(false);
+    await tick();
+    assert.deepEqual(screen.saves, []);
+    assert.notEqual(screen.query('Button', 'Save or share calendar file').disabled, true);
+    screen.unmount();
+  }
+});
+
+test('native lifecycle changes leave a started calendar share with the system chooser', async () => {
+  const chooser = Promise.withResolvers();
+  const handoff = Promise.withResolvers();
+  const screen = calendarView({ platform: 'ios', onSave: async (present, options) => {
+    assert.equal(present(), true);
+    handoff.resolve(options.signal);
+    await chooser.promise;
+    return true;
+  } });
+  await tick();
+  screen.confirmDate();
+  screen.press('Save or share calendar file');
+  const signal = await handoff.promise;
+  screen.show(false);
+  screen.blur();
+  screen.state.resumeGeneration++;
+  screen.state.unlocked = false;
+  assert.equal(screen.query('BudgetDialog').busy, true);
+  assert.equal(screen.query('Button', 'Cancel preparation'), undefined);
+  screen.query('BudgetDialog').close();
+  assert.equal(signal.aborted, false);
+  screen.show(true);
+  screen.state.focused = true;
+  screen.state.unlocked = true;
+  chooser.resolve();
+  await tick();
+  assert.equal(screen.saves.length, 1);
+  assert.ok(screen.query('Text', 'If you saved a copy, open it in your calendar to add the event.'));
+  screen.unmount();
+  assert.equal(signal.aborted, false);
 });

@@ -20,6 +20,7 @@ import {
 import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { Card, ErrorNotice, Money } from '../ui';
+import { FittedAccountBalance } from '../accounts/FittedAccountBalance';
 import { FinancialChart, balancePointStatus } from '../FinancialChart';
 import { TrendControls, type TrendDisplay } from './TrendControls';
 import { LeafContours } from './MonthlyCards';
@@ -71,7 +72,7 @@ export function TrendPanel({
   allowPreview?: boolean;
 }) {
   const { colors } = useTheme();
-  const { fontScale: deviceScale, width: windowWidth } = useWindowDimensions();
+  const { fontScale: deviceScale, width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [webTextScale, setWebTextScale] = useState(1);
   const fontScale = Math.max(1, deviceScale, webTextScale);
   const [localDisplay, setLocalDisplay] = useState(DEFAULT_TREND_DISPLAY);
@@ -83,6 +84,10 @@ export function TrendPanel({
   const [panelWidth, setPanelWidth] = useState(0);
   const [footerWidth, setFooterWidth] = useState(0);
   const readableWidth = (panelWidth || windowWidth || 0) / Math.max(1, fontScale);
+  // With no history the Net worth heading already identifies the amount.
+  // Preserve the recorded date or coverage explanation for every dated value.
+  const shortLandscape = windowWidth > windowHeight && windowHeight / fontScale < 370;
+  const conciseStart = startingHistory && (shortLandscape || (readableWidth < 380 && fontScale >= 1.5));
   const small = readableWidth < 440;
   const narrow = readableWidth < 340;
   const plotHeight = panelWidth > 520 ? 183 : narrow ? 108 : small ? 123 : 154;
@@ -289,6 +294,10 @@ export function TrendPanel({
     Math.max(1, ...totals.map(({ amount }) => (amount ?? 'Out of range').length)),
     accountLabel.length * 8 + 24 + (footerAction ? footerAction.label.length * 8 + 24 : 0),
   );
+  // The web layout measures rem units. A fixed inline pixel size would
+  // leave the amounts behind when the reader increases the text size.
+  const amountType = fontSize === 20 ? 'text-xl leading-[1.5625rem]' : 'text-sm leading-[1.125rem]';
+  const nativeAmountStyle = Platform.OS === 'web' ? undefined : { fontSize, lineHeight: Math.ceil(fontSize * 1.25) };
   const inlineUpdate = footerAction && (!accountTotals || inlineActions);
   const inlineAccounts = accountTotals ? inlineActions : !small;
   const plot = total === null ? null : (
@@ -303,7 +312,7 @@ export function TrendPanel({
   const controlledPlot = canPreview ? <View nativeID={chartId}>{plot}</View> : plot;
 
   return (
-    <Card className={`grow overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3 ${startingHistory ? '!bg-[#F1FBF5] dark:!bg-[#102D25]' : ''}`}>
+    <Card className={`grow overflow-hidden px-1 sm:px-2 ${conciseStart ? 'pt-[4px]' : 'pt-2 sm:pt-3'} ${startingHistory ? '!bg-[#F1FBF5] dark:!bg-[#102D25]' : ''}`}>
       {startingHistory ? <LeafContours quiet /> : null}
       {/* Browser text zoom resizes rem units independently of the window.
           Observe one rem without affecting card layout or focus. */}
@@ -343,7 +352,7 @@ export function TrendPanel({
         <View accessibilityLiveRegion="polite" className="gap-2 px-4 py-4">
           {summary ? <>
             <Text className="text-sm text-ink-600 dark:text-ink-300">Last loaded net worth</Text>
-            <Money cents={summary.netCents} currency={currency} size="xl" />
+            <FittedAccountBalance cents={summary.netCents} currency={currency} />
           </> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Refresh Overview to check the trend and source balances.</Text>
         </View>
@@ -352,12 +361,11 @@ export function TrendPanel({
           No {currency} accounts are included in net worth.
         </Text>
       ) : currentTotal || singleBalance || partialSingleBalance ? (
-        <View className="grow justify-center gap-1.5 px-4 pb-2 pt-1 sm:pt-2">
-          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
+        <View className={`grow justify-center gap-1.5 px-4 pb-2 ${conciseStart ? '' : 'pt-1 sm:pt-2'}`}>
+          {!conciseStart ? <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
             {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
-          </Text>
-          <Money cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} size="xl"
-            className="tracking-[-1px] sm:!text-[2.625rem] sm:!leading-[3.25rem]" />
+          </Text> : null}
+          <FittedAccountBalance cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} />
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {partialSingleBalance ? `History covers ${partialSingleBalance.coverage.coveredAccounts} of ${partialSingleBalance.coverage.eligibleAccounts} accounts on ${formatFullDate(partialSingleBalance.date)}.`
               : singleBalance ? 'A second balance date starts the trend.'
@@ -379,7 +387,7 @@ export function TrendPanel({
         </Text>
       ) : total === null ? (
         <View className="gap-2 px-4 py-5">
-          {metric === 'netWorth' && summary && !unverifiedNotice ? <Money cents={summary.netCents} currency={currency} size="xl" /> : null}
+          {metric === 'netWorth' && summary && !unverifiedNotice ? <FittedAccountBalance cents={summary.netCents} currency={currency} /> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice ?? definition.emptyMessage}</Text>
         </View>
       ) : preview ? null : controlledPlot}
@@ -421,8 +429,8 @@ export function TrendPanel({
                     <View key={label} className={`min-w-0 gap-1 ${columns ? 'flex-1' : ''}`}>
                       <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{showCurrentTotals ? label : `Latest ${label.toLowerCase()}`}</Text>
                       {amount === null ? <Money cents={null} currency={currency} size="sm" /> : (
-                        <Text accessibilityLabel={amount} style={{ fontSize, lineHeight: Math.ceil(fontSize * 1.25) }}
-                          className="max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                        <Text accessibilityLabel={amount} style={nativeAmountStyle}
+                          className={`max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${amountType}`}>
                           {columns ? amount : groupedAmount(amount)}
                         </Text>
                       )}

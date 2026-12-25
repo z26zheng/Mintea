@@ -42,30 +42,73 @@ const connectModule = compile('lib/usePlaidConnect.ts');
 const flowModule = compile('lib/useWebPlaidFlow.ts');
 const returnModule = compile('components/PlaidBankReturn.web.tsx');
 
-test('an expired browser return offers import and a possible saved exchange only offers connection review', () => {
+function returnFixture() {
   const routes = [];
   const received = [];
-  const consumed = { current: false };
-  let checked = false;
+  const checks = [];
+  const hooks = [];
+  const effects = [];
+  let hookIndex = 0;
   let clearIntent = 0;
-  let effect;
   const flow = {
-    householdId: 'private-household', loadingHousehold: true, phase: 'idle', activeHere: false,
-    start: (options) => {
-      received.push(options.receivedRedirectUri);
-      flow.phase = 'preparing';
-      flow.activeHere = true;
-    },
-    cancel: () => {
-      flow.phase = 'idle';
-      flow.activeHere = false;
-    },
+    householdId: 'private-household', loadingHousehold: true, phase: 'idle', activeHere: false, attemptRevision: 0,
+    getStartRevision: () => flow.attemptRevision,
+    start: (options) => { received.push(options.receivedRedirectUri); beginAttempt(); },
+    cancel: () => { flow.phase = 'idle'; flow.activeHere = false; },
   };
+  function beginAttempt() {
+    flow.attemptRevision++;
+    flow.phase = 'preparing';
+    flow.activeHere = true;
+  }
+  function createScope() {
+    let revision = 0;
+    let review = null;
+    const current = {
+      isCurrentSession: () => scope === current,
+      checkStatus: () => {
+        const pending = Promise.withResolvers();
+        checks.push(pending);
+        return pending.promise;
+      },
+      store: {
+        read: () => review,
+        subscribe: () => () => {},
+        getRevision: () => revision,
+        observe(expected, status) {
+          assert.equal(expected, review);
+          review = { phase: status === 'pending' ? 'pending' : 'unconfirmed' };
+          revision++;
+          flow.reviewConnections = true;
+          flow.error = 'Could not confirm whether this bank connection was saved.';
+        },
+      },
+    };
+    return current;
+  }
+  let scope = createScope();
   const node = (type, props) => ({ type, props });
   const { PlaidBankReturn } = returnModule({
     react: {
-      useEffect: (next) => { effect = next; }, useRef: () => consumed,
-      useState: () => [checked, (next) => { checked = next; }],
+      useEffect(callback, deps) {
+        const index = hookIndex++;
+        const previous = hooks[index];
+        if (previous && deps.every((dependency, i) => Object.is(dependency, previous.deps[i]))) return;
+        effects.push(() => {
+          previous?.cleanup?.();
+          hooks[index] = { deps, cleanup: callback() };
+        });
+      },
+      useRef: (current) => {
+        const index = hookIndex++;
+        return hooks[index] ??= { current };
+      },
+      useState: (initial) => {
+        const index = hookIndex++;
+        if (!(index in hooks)) hooks[index] = initial;
+        return [hooks[index], (next) => { hooks[index] = next; }];
+      },
+      useSyncExternalStore: (_subscribe, read) => { hookIndex++; return read(); },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Text: 'Text', View: 'View' },
@@ -73,10 +116,12 @@ test('an expired browser return offers import and a possible saved exchange only
     '../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: () => { clearIntent++; } } },
     '../lib/plaidWebReturn': { clearPlaidWebAttempt: () => assert.fail('Return cleanup belongs to the resumed flow') },
     '../lib/plaidWebStartup': { takeInitialPlaidWebReturn: () => receivedRedirectUri },
+    '../lib/usePlaidConnect': { usePlaidExchangeReview: () => scope },
     '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => flow },
     './ui': { Button: 'Button', Card: 'Card', Screen: 'Screen' },
   }, {}, {});
   function render() {
+    hookIndex = 0;
     const actions = new Map();
     const copy = [];
     function visit(entry) {
@@ -86,11 +131,25 @@ test('an expired browser return offers import and a possible saved exchange only
       if (entry?.props) visit(entry.props.children);
     }
     visit(PlaidBankReturn());
-    effect();
+    effects.splice(0).forEach((effect) => effect());
     return { actions, copy: copy.join(' ') };
   }
+  function expire() {
+    flow.loadingHousehold = false;
+    render();
+    flow.cancel();
+    flow.error = 'This bank connection expired or was already used.';
+    return render();
+  }
+  return { render, flow, routes, checks, received, expire, beginAttempt, clearIntent: () => clearIntent,
+    changeScope(householdId = flow.householdId) { scope = createScope(); flow.householdId = householdId; } };
+}
 
-  const importLabel = 'Import statements';
+const importLabel = 'Import statements';
+const reviewLabel = 'Review bank connections';
+
+test('an expired browser return offers generic import only after its scoped check is clear', async () => {
+  const { flow, render, received, checks, routes, clearIntent } = returnFixture();
   assert.equal(render().actions.has(importLabel), false);
   assert.deepEqual(received, []);
   flow.loadingHousehold = false;
@@ -100,37 +159,70 @@ test('an expired browser return offers import and a possible saved exchange only
   flow.phase = 'open';
   assert.equal(render().actions.has(importLabel), false);
   render().actions.get('Cancel bank connection attempt').onPress();
-  assert.equal(render().actions.has(importLabel), true);
-  flow.phase = 'finishing';
-  assert.equal(render().actions.has(importLabel), false);
-  flow.activeHere = false;
-  flow.phase = 'idle';
+  const checking = render();
+  assert.equal(checking.actions.has(importLabel), false);
+  assert.equal(checking.actions.get(reviewLabel).disabled, true);
+  assert.equal(checks.length, 1);
   flow.error = 'This bank connection expired or was already used.';
+  checks[0].resolve('none');
+  await flush();
   const { actions, copy } = render();
   assert.match(copy, /connection expired.*Check for a saved connection first.*matching existing account/);
-  assert.deepEqual([...actions.keys()], ['Review bank connections', importLabel]);
+  assert.deepEqual([...actions.keys()], [reviewLabel, importLabel]);
   actions.get(importLabel).onPress();
-  assert.deepEqual(routes, ['/import']);
-  actions.get('Review bank connections').onPress();
-  assert.deepEqual(routes[1], bankConnectionsHref);
-  assert.equal(clearIntent, 1);
+  actions.get(reviewLabel).onPress();
+  assert.deepEqual(routes, ['/import', bankConnectionsHref]);
+  assert.equal(clearIntent(), 1);
 
-  flow.reviewConnections = true;
-  flow.error = 'Could not confirm whether this bank connection was saved.';
-  const uncertain = render();
-  assert.match(uncertain.copy, /Could not confirm.*Check for a saved connection before adding or importing the same account/);
-  assert.deepEqual([...uncertain.actions.keys()], ['Review bank connections']);
-  uncertain.actions.get('Review bank connections').onPress();
-  assert.deepEqual(routes, ['/import', bankConnectionsHref, bankConnectionsHref]);
-  assert.equal(clearIntent, 2);
-
-  flow.reviewConnections = false;
-  flow.error = null;
+  flow.phase = 'finishing';
+  assert.equal(render().actions.has(importLabel), false);
+  flow.phase = 'idle';
   flow.connectionSaved = true;
   const saved = render();
   assert.match(saved.copy, /Bank connection saved\. Review its accounts and sync status/);
-  assert.deepEqual([...saved.actions.keys()], ['Review bank connections']);
+  assert.deepEqual([...saved.actions.keys()], [reviewLabel]);
   assert.deepEqual(received, [receivedRedirectUri]);
+  assert.equal(checks.length, 1);
+});
+
+test('a fresh expired return requires review for scoped pending, uncertain, legacy, or unavailable status', async () => {
+  for (const outcome of ['pending', 'uncertain', 'legacy', new Error('private fixture details')]) {
+    const { expire, checks, render, routes } = returnFixture();
+    const checking = expire();
+    assert.deepEqual([...checking.actions.keys()], [reviewLabel]);
+    assert.equal(checking.actions.get(reviewLabel).disabled, true);
+    if (outcome instanceof Error) checks[0].reject(outcome);
+    else checks[0].resolve(outcome);
+    await flush();
+    const { actions, copy } = render();
+    assert.match(copy, /Check for a saved connection before adding or importing the same account/);
+    assert.doesNotMatch(copy, /private fixture details/);
+    assert.deepEqual([...actions.keys()], [reviewLabel]);
+    assert.equal(actions.get(reviewLabel).disabled, false);
+    actions.get(reviewLabel).onPress();
+    assert.deepEqual(routes, [bankConnectionsHref]);
+    assert.equal(checks.length, 1);
+  }
+});
+
+test('a clear result from an older login, household, or Link attempt cannot unlock return import', async () => {
+  for (const change of ['login', 'household', 'attempt']) {
+    const view = returnFixture();
+    view.expire();
+    if (change === 'attempt') {
+      view.beginAttempt();
+      view.flow.cancel();
+    } else view.changeScope(change === 'household' ? 'another-household' : undefined);
+    view.checks[0].resolve('none');
+    await flush();
+    assert.equal(view.render().actions.has(importLabel), false, change);
+    assert.equal(view.checks.length, 2, change);
+    view.checks[1].resolve('pending');
+    await flush();
+    const { actions } = view.render();
+    assert.deepEqual([...actions.keys()], [reviewLabel], change);
+    assert.equal(actions.get(reviewLabel).disabled, false, change);
+  }
 });
 
 function storage() {

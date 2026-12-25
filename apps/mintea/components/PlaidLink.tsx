@@ -9,7 +9,7 @@ import { useAuth } from '../lib/auth';
 import { useDeviceLock } from '../lib/deviceLock';
 import { deviceLockCoversSession } from '../lib/deviceLockState';
 import { createNativePlaidLauncher, PLAID_RESTART_REQUIRED } from '../lib/nativePlaidLink';
-import { PlaidLinkFailure, PlaidStatementHelp, type BankLinkAlternatives } from './PlaidLinkFailure';
+import { PlaidConnectionSaving, PlaidLinkFailure, PlaidStatementHelp, type BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button } from './ui';
 
 const plaid = createNativePlaidLauncher(PlaidSdk, AppState);
@@ -108,14 +108,15 @@ export function LinkAccountButton({
   const failure = !isBusy && phase === 'idle' ? (itemId ? localError : error) : null;
   const message = phase === 'restart' ? PLAID_RESTART_REQUIRED : failure;
   const needsConnectionReview = !itemId && Boolean(message && reviewConnections);
-  const showSetupActions = Boolean(beforeLink) && !needsConnectionReview;
+  const savingConnection = !itemId && exchangePending;
+  const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
       {!needsConnectionReview || differentBank ? <Button
         label={!itemId && differentBank ? 'Connect a different bank' : label}
         variant={variant}
         loading={isBusy}
-        disabled={disabled || phase === 'restart' || (!itemId && exchangePending)}
+        disabled={disabled || phase === 'restart' || savingConnection}
         className={fitContent ? 'self-start' : undefined}
         onPress={start}
       /> : null}
@@ -123,9 +124,10 @@ export function LinkAccountButton({
         <Button label="Cancel bank connection attempt" variant="ghost" onPress={() => { setShowRecovery(false); plaid.cancel(); }} />
       ) : null}
       {message && itemId ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{message}</Text> : null}
-      {message && !itemId ? <PlaidLinkFailure message={message} alternatives={alternatives} reviewConnections={reviewConnections} differentBank={differentBank}
-        showAlternativeActions={!showSetupActions} /> : null}
-      {!message && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}
+      {message && !itemId ? <PlaidLinkFailure message={message} alternatives={savingConnection ? undefined : alternatives}
+        reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions} /> : null}
+      {savingConnection ? <PlaidConnectionSaving /> : null}
+      {!message && !savingConnection && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}
       {statementHelp && !itemId && !message && !isBusy && !exchangePending && phase === 'idle' ? <PlaidStatementHelp /> : null}
       {itemId && notice ? (
         <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-700 dark:text-ink-200">{notice.message}</Text>

@@ -122,7 +122,11 @@ export async function sharePrivateFile(filename: string, contents: string | Uint
     { encoding?: 'base64'; isCurrent?: () => boolean; verifyBeforeHandoff?: FileVerification; handoff?: FileHandoff } = {},
 ) {
   const options = shareOptions(filename, mime);
-  const canPresent = () => !handoff?.signal.aborted && AppState.currentState === 'active' && (isCurrent?.() ?? true);
+  let retired = false;
+  const canPresent = () => {
+    retired ||= Boolean(handoff?.signal.aborted) || AppState.currentState !== 'active' || isCurrent?.() === false;
+    return !retired;
+  };
   if (!canPresent()) return false;
   if (sharing) throw new Error('Close the current share sheet and try again.');
   sharing = true;

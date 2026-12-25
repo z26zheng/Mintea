@@ -3146,19 +3146,20 @@ test('web overview describes the scheduled sample bills and acknowledges when al
   assert.match(screen.render(), /Upcoming bills.*All sample bills are marked paid/);
 });
 
-test('signed-in navigation keeps Overview reachable at large text sizes', () => {
+test('signed-in web navigation keeps Overview reachable without clamping enlarged labels', () => {
   let width = 320;
   let fontScale = 1;
   const { AppNavigation } = loadRoute('components/AppNavigation.tsx', {
     'react-native': {
       Keyboard: {}, Platform: { OS: 'web' }, View: pass, ScrollView: pass,
-      Text: ({ children, numberOfLines }) => createElement('span', { 'data-lines': numberOfLines }, children),
+      Text: ({ children, numberOfLines, maxFontSizeMultiplier }) =>
+        createElement('span', { 'data-lines': numberOfLines, 'data-max': maxFontSizeMultiplier }, children),
       Pressable: pass, useWindowDimensions: () => ({ width, height: 850, fontScale }),
     },
     'expo-router': { Link: ({ href, children }) => createElement('a', { href }, children) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@tanstack/react-query': { useQuery: () => ({ data: [] }) },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0 }) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     '@mintea/core': { countUnreadNotifications: () => 0, notificationsQuery: () => ({}) },
     '../lib/appDestinations': appDestinations,
     '../lib/choiceKeyboard': choiceKeyboard,
@@ -3176,17 +3177,17 @@ test('signed-in navigation keeps Overview reachable at large text sizes', () => 
     width = layoutWidth;
     fontScale = scale;
     const markup = renderToStaticMarkup(createElement(AppNavigation, { current: 'dashboard' }));
-    assert.match(markup, /data-lines="2">Accounts<\/span>/);
-    assert.match(markup, /data-lines="2">(?:Activity|Transactions)<\/span>/);
-    assert.match(markup, /data-lines="2">Budget<\/span>/);
-    assert.match(markup, /href="\/\(tabs\)\/dashboard"><span data-lines="2">(?:Home|Overview)<\/span>/);
+    assert.match(markup, /<span>Accounts<\/span>/);
+    assert.match(markup, /<span>(?:Activity|Transactions)<\/span>/);
+    assert.match(markup, /<span>Budget<\/span>/);
+    assert.match(markup, /href="\/\(tabs\)\/dashboard"><span>(?:Home|Overview)<\/span>/);
     assert.equal(/href="\/\(tabs\)\/dashboard">Mintea<\/a>/.test(markup), showsBrand);
     assert.doesNotMatch(markup, /href="\/">Mintea/);
     if (width < 768) {
-      assert.match(markup, /data-lines="2">More<\/span>/);
+      assert.match(markup, /<span>More<\/span>/);
     } else {
-      assert.match(markup, /data-lines="2">Settings<\/span>/);
-      assert.match(markup, /<span>Profile<\/span>/);
+      assert.match(markup, /<span>Settings<\/span>/);
+      assert.match(markup, /<span[^>]*>Profile<\/span>/);
     }
   }
 });
