@@ -1,0 +1,252 @@
+import { useQuery } from '@tanstack/react-query';
+import { useIsFocused, useNavigation } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Platform, Text, View } from 'react-native';
+import { formatExactMoney, formatFullDate, profileQuery, type MinteaClient } from '@mintea/core';
+
+import { useAuth } from '../lib/auth';
+import {
+  requestSimplefin, SimplefinClientError, simplefinWarningCopy,
+  type SimplefinAction, type SimplefinPreviewAccount, type SimplefinResult, type SimplefinScope,
+} from '../lib/simplefin';
+import { PublicResourceLink } from './PublicResources';
+import { Button, ErrorNotice, Field } from './ui';
+
+type SimplefinConnectionProps = {
+  disabled: boolean;
+  onChoose: (account: SimplefinPreviewAccount) => void;
+  onBusyChange?: (busy: boolean) => void;
+};
+
+type OpenPanel = { session: object; ownerId: string; controller: AbortController; revision: number };
+
+const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const balanceHeading = 'text-base font-semibold text-ink-900 dark:text-ink-50';
+const bridge = 'https://bridge.simplefin.org/';
+
+export function SimplefinConnection({ disabled, onChoose, onBusyChange }: SimplefinConnectionProps) {
+  const { client, session, sessionScope, queryViewer, mfaStatus, isSigningOut, retainingSession, isCurrentSession } = useAuth();
+  const focused = useIsFocused();
+  const navigation = useNavigation();
+  const ownerId = session?.user.id;
+  const ready = Boolean(ownerId && ownerId === queryViewer && mfaStatus === 'ready' && !isSigningOut && !retainingSession);
+  const [panel, setPanel] = useState<OpenPanel | null>(null);
+  const opened = useRef<OpenPanel | null>(null);
+  const revision = useRef(0);
+  const bound = useRef<{ panel: OpenPanel; householdId: string } | null>(null);
+  const visible = panel && panel.session === sessionScope && panel.ownerId === ownerId && ready && focused &&
+    !panel.controller.signal.aborted;
+  const profile = useQuery({ ...profileQuery(client), enabled: Boolean(visible), retry: false });
+  const householdId = profile.isSuccess && !profile.isPlaceholderData && profile.data?.id === ownerId
+    ? profile.data?.household_id : undefined;
+  const householdChanged = bound.current?.panel === panel && bound.current.householdId !== householdId;
+  const latest = useRef({ ready, ownerId, sessionScope, householdId, isCurrentSession });
+  latest.current = { ready, ownerId, sessionScope, householdId, isCurrentSession };
+
+  const close = useCallback(() => {
+    opened.current?.controller.abort();
+    opened.current = null;
+    bound.current = null;
+    setPanel(null);
+  }, []);
+
+  useEffect(() => {
+    if (panel && (!visible || householdChanged)) close();
+    else if (panel && householdId) bound.current = { panel, householdId };
+  }, [close, householdChanged, householdId, panel, visible]);
+
+  useEffect(() => {
+    if (!panel) return;
+    const unsubscribe = navigation.addListener('blur', close);
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const hide = () => { if (document.visibilityState !== 'visible') close(); };
+      document.addEventListener('visibilitychange', hide);
+      window.addEventListener('pagehide', close);
+      hide();
+      return () => {
+        unsubscribe();
+        document.removeEventListener('visibilitychange', hide);
+        window.removeEventListener('pagehide', close);
+      };
+    }
+    const subscription = AppState.addEventListener('change', (state) => { if (state !== 'active') close(); });
+    if (AppState.currentState && AppState.currentState !== 'active') close();
+    return () => { unsubscribe(); subscription.remove(); };
+  }, [close, navigation, panel]);
+
+  useEffect(() => () => opened.current?.controller.abort(), []);
+
+  function open() {
+    if (disabled || !ready || !ownerId || !focused || !navigation.isFocused() || !isCurrentSession() || opened.current) return;
+    if (Platform.OS === 'web' && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (Platform.OS !== 'web' && AppState.currentState && AppState.currentState !== 'active') return;
+    const next = { session: sessionScope, ownerId, controller: new AbortController(), revision: ++revision.current };
+    opened.current = next;
+    setPanel(next);
+  }
+
+  function isPanelCurrent() {
+    const current = latest.current;
+    return Boolean(visible && opened.current === panel && !panel.controller.signal.aborted &&
+      current.ready && current.ownerId === ownerId && current.sessionScope === sessionScope &&
+      current.householdId === householdId && navigation.isFocused() && current.isCurrentSession() &&
+      (Platform.OS === 'web' ? typeof document === 'undefined' || document.visibilityState === 'visible'
+        : !AppState.currentState || AppState.currentState === 'active'));
+  }
+
+  return (
+    <View className="gap-2 rounded-xl border border-ink-200 bg-white/60 p-3 dark:border-ink-800 dark:bg-ink-900/70">
+      <Text accessibilityRole="header" aria-level={3} className={balanceHeading}>SimpleFIN Bridge</Text>
+      <Text className={detail}>Already use SimpleFIN? Review recent transactions through this separate paid service. OFX/QFX file import is free.</Text>
+      {!visible || householdChanged ? <Button label="Open SimpleFIN" variant="secondary" disabled={disabled || !ready || !focused} onPress={open} />
+        : <>
+          {householdId && ownerId ? <ConnectionPanel key={panel.revision}
+            client={client} scope={{ ownerId, householdId }} signal={panel.controller.signal}
+            isCurrent={isPanelCurrent} disabled={disabled} onBusyChange={onBusyChange}
+            onChoose={(account) => {
+              if (disabled || !isPanelCurrent()) return;
+              close();
+              onChoose(account);
+            }} />
+            : profile.isError || profile.isPaused
+              ? <ErrorNotice message="Could not verify your household." onRetry={disabled ? undefined : () => { void profile.refetch(); }} />
+              : <Text accessibilityLiveRegion="polite" className={detail}>Checking your household…</Text>}
+          <Button label="Close SimpleFIN" variant="ghost" onPress={close} />
+        </>}
+    </View>
+  );
+}
+
+function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyChange, onChoose }: SimplefinConnectionProps & {
+  client: MinteaClient;
+  scope: SimplefinScope;
+  signal: AbortSignal;
+  isCurrent: () => boolean;
+}) {
+  const [result, setResult] = useState<SimplefinResult | null>(null);
+  const [token, setToken] = useState('');
+  const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null);
+  const [confirmForget, setConfirmForget] = useState(false);
+  const [busy, setBusy] = useState<SimplefinAction['action'] | null>(null);
+  const [clock, setClock] = useState(Date.now);
+  const working = useRef(false);
+  const current = useRef({ isCurrent, disabled, onBusyChange });
+  current.current = { isCurrent, disabled, onBusyChange };
+
+  async function run(request: SimplefinAction) {
+    if (working.current || current.current.disabled || signal.aborted || !current.current.isCurrent()) return;
+    working.current = true;
+    setBusy(request.action);
+    current.current.onBusyChange?.(true);
+    setNotice(null);
+    if (request.action === 'claim') setToken('');
+    if (request.action !== 'status') setResult((previous) => previous && { ...previous, snapshot: null });
+    setConfirmForget(false);
+    try {
+      const answer = await requestSimplefin(client, scope, request, signal);
+      if (!signal.aborted && current.current.isCurrent()) {
+        setResult(answer);
+        setClock(Date.now());
+        if (request.action === 'forget') {
+          setNotice({ message: 'Mintea forgot the connection. Revoke Mintea’s access in SimpleFIN to stop the token there.' });
+        }
+      }
+    } catch (error) {
+      if (!signal.aborted && current.current.isCurrent()) {
+        if (error instanceof SimplefinClientError && error.checkStatus) setResult(null);
+        setNotice({ error: true, message: error instanceof SimplefinClientError ? error.message : 'Could not check your SimpleFIN connection.' });
+      }
+    } finally {
+      if (working.current) {
+        working.current = false;
+        current.current.onBusyChange?.(false);
+      }
+      if (!signal.aborted && current.current.isCurrent()) setBusy(null);
+    }
+  }
+
+  useEffect(() => {
+    // Let a development-only effect cleanup run before making the first status request.
+    let watching = true;
+    queueMicrotask(() => { if (watching) void run({ action: 'status' }); });
+    return () => {
+      watching = false;
+      if (working.current) {
+        working.current = false;
+        current.current.onBusyChange?.(false);
+      }
+    };
+  }, [signal]);
+
+  const refreshTime = result?.refreshAfter ? Date.parse(result.refreshAfter) : 0;
+  const waiting = refreshTime > clock;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setClock(Date.now()), Math.min(2_147_483_647, Math.max(1, refreshTime - Date.now())));
+    return () => clearTimeout(timer);
+  }, [refreshTime, waiting, clock]);
+
+  const stopped = disabled || busy !== null;
+  const connectionId = result?.connectionId;
+  const snapshot = result?.snapshot;
+  return (
+    <View className="gap-3">
+      {notice ? notice.error ? <ErrorNotice message={notice.message} /> :
+        <Text accessibilityLiveRegion="polite" className={detail}>{notice.message}</Text> : null}
+      {!result ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
+        disabled={stopped} loading={busy === 'status'} /> : null}
+      {result && !result.enabled ? <Text className={detail}>SimpleFIN is currently unavailable in this workspace.</Text> : null}
+      {result?.enabled && !connectionId ? <>
+        <PublicResourceLink href={bridge} label="Manage an existing SimpleFIN account" />
+        <Field label="One-time SimpleFIN setup token" value={token} onChangeText={setToken} secureTextEntry
+          autoComplete="off" textContentType="none" autoCapitalize="none" autoCorrect={false}
+          maxLength={2048} editable={!stopped} />
+        <Button label="Connect SimpleFIN" variant="secondary" disabled={stopped || !token.trim()}
+          loading={busy === 'claim'} onPress={() => void run({ action: 'claim', setupToken: token })} />
+      </> : null}
+      {connectionId ? <>
+        {result.enabled ? <View className="gap-2">
+          <Text className={detail}>Preview up to 30 days of posted transactions. Choose an account to review its transactions before importing.</Text>
+          <Button label={snapshot ? 'Refresh preview' : 'Preview transactions'} variant="secondary"
+            disabled={stopped || waiting || confirmForget} loading={busy === 'read'}
+            onPress={() => void run({ action: 'read', connectionId })} />
+          {waiting ? <Text className={detail}>Refresh available {new Date(refreshTime).toLocaleString()}.</Text> : null}
+        </View> : null}
+        {confirmForget ? <View className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
+          <Text accessibilityRole="header" aria-level={4} className={balanceHeading}>Forget this connection?</Text>
+          <Text className={detail}>Mintea will remove its saved access. Revoke the token in SimpleFIN to stop access at the provider.</Text>
+          <PublicResourceLink href={bridge} label="Manage access in SimpleFIN" />
+          <View className="flex-row flex-wrap gap-2">
+            <Button label="Keep connection" variant="secondary" disabled={stopped} onPress={() => setConfirmForget(false)} />
+            <Button label="Forget connection" variant="danger" disabled={stopped}
+              onPress={() => void run({ action: 'forget', connectionId })} />
+          </View>
+        </View> : <Button label="Forget SimpleFIN connection" variant="ghost" disabled={stopped}
+          loading={busy === 'forget'} onPress={() => {
+            setResult((previous) => previous && { ...previous, snapshot: null });
+            setConfirmForget(true);
+          }} />}
+      </> : null}
+      {snapshot ? <View className="gap-2" accessibilityLiveRegion="polite">
+        {snapshot.warnings.map((warning) => <Text key={warning} className={detail}>{simplefinWarningCopy[warning]}</Text>)}
+        {snapshot.skippedPendingCount > 0 ? <Text className={detail}>
+          Skipped {snapshot.skippedPendingCount} pending {snapshot.skippedPendingCount === 1 ? 'transaction' : 'transactions'}.
+        </Text> : null}
+        {snapshot.accounts.length === 0 ? <Text className={detail}>SimpleFIN returned no accounts for this preview.</Text> : null}
+        {snapshot.accounts.map((account, index) => <View key={index}
+          className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
+          <Text className={balanceHeading}>{account.name}</Text>
+          <Text className={detail}>{formatExactMoney(account.balanceCents, account.currency)} {account.currency} balance as of {formatFullDate(account.balanceDate)}</Text>
+          {account.availableBalanceCents !== null && account.availableBalanceCents !== account.balanceCents ? <Text className={detail}>
+            {formatExactMoney(account.availableBalanceCents, account.currency)} available on that date
+          </Text> : null}
+          <Text className={detail}>{account.transactions.length} posted {account.transactions.length === 1 ? 'transaction' : 'transactions'}</Text>
+          <Button label="Review this account" variant="secondary" disabled={stopped || !account.transactions.length}
+            onPress={() => { if (!working.current && !current.current.disabled && current.current.isCurrent()) onChoose(account); }} />
+        </View>)}
+        <Button label="Clear preview" variant="ghost" disabled={stopped}
+          onPress={() => setResult((previous) => previous && { ...previous, snapshot: null })} />
+      </View> : null}
+    </View>
+  );
+}
