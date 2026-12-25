@@ -315,14 +315,19 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
-The populated PostgreSQL 17 rehearsal for `e421222e` reached 232 migrations
-through `20261224120000`. It retained seven accounts, 303 transactions,
+The populated PostgreSQL 17 rehearsal for `b9a94b69` reached 233 migrations
+through `20261225060000`. It retained seven accounts, 303 transactions,
 2,708 balance observations and the sum of balances. All 61 local API
-scenarios passed, along with simulated credit, bills and savings workflows.
-The later mixed-currency change passed targeted tests with synthetic
-SimpleFIN responses and the client harness. Verify the exact release commit,
+scenarios passed, along with simulated credit, bills, savings, SimpleFIN
+and bank callback checks. All 99 altered configurations were rejected.
+Verify the exact release commit,
 hosted redirects, approved provider access and signed devices separately.
 [Candidate verification record](PRODUCT_REVIEW.md#current-release-candidate)
+
+Web builds check the stylesheets linked from the exported HTML. If the
+layout utilities are missing, repeat the export with a clean Metro cache.
+Treat literal `@tailwind` directives in the shipped CSS as a build failure.
+Verify a phone and desktop layout before promotion.
 
 ### Earlier rehearsals
 
