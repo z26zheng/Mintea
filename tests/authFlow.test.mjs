@@ -37,7 +37,7 @@ import {
   webAuthTask,
   webAuthCode,
 } from '../apps/mintea/lib/authFlow.ts';
-import { legacyMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
+import { configuredMinteaOrigin, legacyMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 test('pasted authenticator codes retain leading zeroes and ignore separators before applying the input limit', () => {
   assert.equal(authenticatorCodeInput(' 012 345 '), '012345');
@@ -150,13 +150,16 @@ test('Family switch routes carry only a continuation marker and accept Mintea in
   }
 });
 
-test('published origin accepts only an HTTPS DNS origin and falls back to legacy Vercel', () => {
+test('published origin normalizes a valid host, defaults when unset, and rejects explicit errors', () => {
+  assert.equal(configuredMinteaOrigin(), null);
+  assert.equal(configuredMinteaOrigin(''), null);
+  assert.equal(publishedMinteaOrigin(''), legacyMinteaOrigin);
   assert.equal(publishedMinteaOrigin('HTTPS://MINTEA.Example.com/'), returnOrigin);
-  for (const value of ['', 'mintea.example.com', 'https://mintea.local',
+  for (const value of [' ', 'mintea.example.com', 'https://mintea.local',
     'http://mintea.example.com', 'https://127.0.0.1', 'https://localhost', 'https://[::1]',
     `${returnOrigin}:443`, `${returnOrigin}/.`, `${returnOrigin}/app`, `${returnOrigin}?`, `${returnOrigin}#`,
     `${returnOrigin}\\`, `${returnOrigin}\n`, 'https://user:pass@mintea.example.com', 'https://%6dintea.example.com']) {
-    assert.equal(publishedMinteaOrigin(value), legacyMinteaOrigin, value);
+    assert.throws(() => publishedMinteaOrigin(value), /^Error: Set EXPO_PUBLIC_MINTEA_SITE_URL /);
   }
 });
 
@@ -175,6 +178,10 @@ test('browser auth callbacks stay on the initiating approved origin', () => {
   assert.equal(browserAuthReturnUrl('oauth', 'attempt', local, { ...settings, authUrl: 'http://localhost:54321' }), expected);
   assert.equal(browserAuthReturnUrl('oauth', 'attempt', local, { ...settings, previewOrigin: local }), expected);
   assert.equal(browserAuthReturnUrl('oauth', 'attempt', local, { ...settings, previewOrigin: 'http://127.0.0.1:8061' }), null);
+  const malformed = { ...settings, siteUrl: `${returnOrigin}:443` };
+  assert.equal(browserAuthReturnUrl('oauth', 'attempt', returnOrigin, malformed), null);
+  assert.equal(browserAuthReturnUrl('oauth', 'attempt', legacyMinteaOrigin, malformed),
+    `${legacyMinteaOrigin}/auth/callback?flow=oauth&attempt=attempt`);
 });
 
 test('auth returns allow a dashboard or one validated family invitation', () => {

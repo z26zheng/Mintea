@@ -1,17 +1,25 @@
 const originalSite = 'https://mintea-seven.vercel.app';
+const reservedSuffixes = new Set(['example', 'home', 'internal', 'invalid', 'lan', 'local', 'localhost', 'onion', 'test']);
 
-// The operator's MINTEA_APP_URL is the only input. Never copy a request Host
-// header, email token, query parameter or a route from configuration into mail.
+// Keep the origin format in sync with the client in apps/mintea/lib/siteUrl.js.
+// Validate the input before URL parsing could discard a port or path.
 export function emailOrigin(value?: string): string {
-  const raw = value?.trim();
-  if (!raw || !/^https:\/\//i.test(raw) || /[\s\\]/.test(raw)) return originalSite;
+  if (value === undefined || value === '') return originalSite;
+  const invalid = 'Set MINTEA_APP_URL to an HTTPS DNS origin without a port, path, query or fragment.';
+  if (value.length > 262 || /[^\x21-\x7e]/.test(value)) throw new Error(invalid);
+  const host = /^https:\/\/([a-z0-9.-]+)\/?$/i.exec(value)?.[1]?.toLowerCase();
+  if (!host || host.length > 253) throw new Error(invalid);
+  const labels = host.split('.');
+  const suffix = labels.at(-1) ?? '';
+  if (labels.length < 2 || !/^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(suffix) || reservedSuffixes.has(suffix) ||
+      labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) throw new Error(invalid);
+  const origin = `https://${host}`;
+  let normalized: string | undefined;
   try {
-    const { hostname, origin, username, password, port } = new URL(raw);
-    if (username || password || port || hostname.length > 253 ||
-        !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(hostname) ||
-        /\.(?:localhost|local|internal)$/.test(hostname)) return originalSite;
-    return origin;
+    normalized = new URL(origin).origin;
   } catch {
-    return originalSite;
+    // The parser can reject an invalid internationalized hostname.
   }
+  if (normalized !== origin) throw new Error(invalid);
+  return origin;
 }

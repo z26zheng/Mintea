@@ -15,7 +15,13 @@ function httpsSiteOrigin(value) {
   const suffix = labels.at(-1) ?? '';
   if (labels.length < 2 || !/^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(suffix) || reservedSuffixes.has(suffix) ||
       labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return null;
-  return `https://${host}`;
+  const origin = `https://${host}`;
+  // DNS label grammar alone accepts invalid internationalized host encodings.
+  try {
+    return new URL(origin).origin === origin ? origin : null;
+  } catch {
+    return null;
+  }
 }
 
 /** @param {string | undefined} value */
@@ -29,14 +35,25 @@ function loopbackSiteOrigin(value) {
   }
 }
 
+/** Validate an explicitly configured site without echoing a rejected value.
+ * @param {string} [value]
+ * @returns {string | null}
+ */
+function configuredMinteaOrigin(value) {
+  if (value === undefined || value === '') return null;
+  const origin = httpsSiteOrigin(value);
+  if (!origin) throw new Error('Set EXPO_PUBLIC_MINTEA_SITE_URL to an HTTPS DNS origin without a port, path, query or fragment.');
+  return origin;
+}
+
 function publishedMinteaOrigin(value = process.env.EXPO_PUBLIC_MINTEA_SITE_URL) {
-  return httpsSiteOrigin(value) ?? legacyMinteaOrigin;
+  return configuredMinteaOrigin(value) ?? legacyMinteaOrigin;
 }
 
 /** @param {string | undefined} value */
 function isPublishedMinteaOrigin(value, siteUrl = process.env.EXPO_PUBLIC_MINTEA_SITE_URL) {
   const origin = httpsSiteOrigin(value);
-  return origin !== null && (origin === legacyMinteaOrigin || origin === publishedMinteaOrigin(siteUrl));
+  return origin !== null && (origin === legacyMinteaOrigin || origin === httpsSiteOrigin(siteUrl));
 }
 
 /**
@@ -60,6 +77,7 @@ function trustedMinteaWebOrigin(value, {
 exports.legacyMinteaOrigin = legacyMinteaOrigin;
 exports.httpsSiteOrigin = httpsSiteOrigin;
 exports.loopbackSiteOrigin = loopbackSiteOrigin;
+exports.configuredMinteaOrigin = configuredMinteaOrigin;
 exports.publishedMinteaOrigin = publishedMinteaOrigin;
 exports.isPublishedMinteaOrigin = isPublishedMinteaOrigin;
 exports.trustedMinteaWebOrigin = trustedMinteaWebOrigin;
