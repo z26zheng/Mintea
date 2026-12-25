@@ -680,7 +680,7 @@ test('browser blur during the ordinary statement picker preserves the chosen fil
 test('OFX, QFX and XML QBO card statements require confirmation and preserve reviewed duplicate choices', async () => {
   const card = { ...account, id: 'private-card', type: 'credit' };
   const wrong = { ...card, id: 'other-currency', currency: 'EUR' };
-  const otherCard = { ...card, id: 'second-card' };
+  const otherCard = { ...card, id: 'second-card', is_manual: false, plaid_item_id: 'connected-bank' };
   const text = `<OFX><CREDITCARDMSGSRSV1><CCSTMTTRNRS><CCSTMTRS><CURDEF>USD</CURDEF>
     <CCACCTFROM><ACCTID>1111222233334444</ACCTID></CCACCTFROM><BANKTRANLIST>
     <STMTTRN><DTPOSTED>20261223083000[-8:PST]</DTPOSTED><TRNAMT>-12.75</TRNAMT><FITID>fixture-charge</FITID><NAME>Tea shop</NAME></STMTTRN>
@@ -698,15 +698,13 @@ test('OFX, QFX and XML QBO card statements require confirmation and preserve rev
     assert.equal(first.columnMapping, undefined);
     assert.equal(first.control('positive-outflow'), undefined);
     assert.doesNotMatch(first.text, /1111222233334444/);
+    assert.deepEqual(first.accountPicker.accounts, [card, otherCard]);
+    assert.equal(first.section('Destination account').detail, 'Choose a USD credit card.');
     first.accountPicker.onSelect(wrong);
-    const mismatch = view.show();
-    assert.match(mismatch.error.message, /Choose a USD credit card/);
-    assert.equal(mismatch.singleAccount.disabled, true);
-    mismatch.accountPicker.onSelect(account);
-    const wrongType = view.show();
-    assert.match(wrongType.error.message, /Choose a USD credit card/);
-    assert.equal(wrongType.singleAccount.disabled, true);
-    wrongType.accountPicker.onSelect(card);
+    first.accountPicker.onSelect(account);
+    assert.equal(view.show().accountPicker.selectedId, null);
+    assert.equal(view.show().singleAccount.disabled, true);
+    first.accountPicker.onSelect(card);
     view.show().singleAccount.onPress();
     view.show().accountPicker.onSelect(otherCard);
     assert.equal(view.show().singleAccount['aria-checked'], false);
@@ -741,8 +739,9 @@ test('legacy Web Connect bank statements use the OFX receipt and keep account re
   view.choose({ format: 'qbo', name: privateFile, text: webConnectBank() });
   await view.show().button('Choose statement file').onPress();
   assert.equal(view.show().section('Statement file').detail, 'QBO · CAD bank account');
+  assert.deepEqual(view.show().accountPicker.accounts, [cad]);
   view.show().accountPicker.onSelect(account);
-  assert.match(view.show().error.message, /Choose a CAD bank account/);
+  assert.equal(view.show().section('Destination account').detail, 'Choose a CAD bank account.');
   assert.equal(view.show().singleAccount.disabled, true);
   view.show().accountPicker.onSelect(cad);
   view.show().singleAccount.onPress();
@@ -771,6 +770,69 @@ test('legacy Web Connect bank statements use the OFX receipt and keep account re
   await view.complete({ plan: { ...plan, toImport: [], duplicates: plan.rows }, imported: 0, changed: false, statementSaved: true });
   assert.match(view.show().text, /selected row now has an exact match.*This check added no transactions/);
   assert.equal(view.show().button('Import 1 transaction'), undefined);
+});
+
+test('typed bank statements guide account setup when no destination matches', async () => {
+  const wrongType = { ...account, id: 'cad-card', currency: 'CAD', type: 'credit' };
+  const hiddenMatch = { ...account, id: 'hidden-cad', currency: 'CAD', is_hidden: true };
+  const cad = { ...account, id: 'cad-account', currency: 'CAD' };
+  for (const format of ['ofx', 'qfx', 'qbo']) {
+    const view = workflow([account, wrongType, hiddenMatch]);
+    const beforeFile = view.show();
+    beforeFile.accountPicker.onSelect(wrongType);
+    view.choose({ format, name: `statement.${format}`, text: webConnectBank() });
+    await view.show().button('Choose statement file').onPress();
+    const absent = view.show();
+    assert.deepEqual(absent.accountPicker.accounts, []);
+    assert.equal(absent.accountPicker.selectedId, null);
+    assert.equal(absent.button('Choose account'), undefined);
+    assert.equal(absent.singleAccount.disabled, true);
+    assert.equal(absent.button('Preview import'), undefined);
+    assert.match(absent.text, /Add a manual bank account in CAD, or choose another file/);
+    assert.ok(absent.button('Add manual account'));
+
+    view.accountRead.data = [account, wrongType, hiddenMatch, cad];
+    beforeFile.accountPicker.onSelect(wrongType);
+    const available = view.show();
+    assert.deepEqual(available.accountPicker.accounts, [cad]);
+    assert.equal(available.accountPicker.selectedId, null);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('a compatible preselected statement destination persists until its verified details change', async () => {
+  const cad = { ...account, id: 'cad-account', currency: 'CAD' };
+  const another = { ...cad, id: 'other-cad-account' };
+  const view = workflow([account, cad, another]);
+  view.show().accountPicker.onSelect(cad);
+  view.choose({ format: 'qbo', name: 'statement.qbo', text: webConnectBank() });
+  await view.show().button('Choose statement file').onPress();
+  const selected = view.show();
+  assert.equal(selected.accountPicker.selectedId, cad.id);
+  assert.equal(selected.singleAccount['aria-checked'], false);
+  selected.singleAccount.onPress();
+  const confirmed = view.show();
+  assert.equal(confirmed.button('Preview import').disabled, false);
+
+  const reclassified = { ...cad, type: 'credit' };
+  view.accountRead.data = [account, reclassified, another];
+  const changed = view.show();
+  assert.deepEqual(changed.accountPicker.accounts, [another]);
+  assert.equal(changed.accountPicker.selectedId, null);
+  confirmed.button('Preview import').onPress();
+  confirmed.accountPicker.onSelect(cad);
+  assert.deepEqual(view.requests, []);
+
+  view.accountRead.data = [account, cad, another];
+  const restored = view.show();
+  assert.equal(restored.accountPicker.selectedId, null);
+  restored.accountPicker.onSelect(another);
+  view.show();
+  selected.singleAccount.onPress();
+  assert.equal(view.show().singleAccount['aria-checked'], false);
+  view.show().singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  assert.equal(view.requests[0].input.accountId, another.id);
 });
 
 test('QBO rejects mislabeled, malformed, multi-account, investment and oversized transaction lists before review', async () => {
