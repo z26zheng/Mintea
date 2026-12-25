@@ -36,7 +36,7 @@ async function probe(request, url, options) {
   }
 }
 
-export async function checkWorkers(names, expected, request = fetch, region) {
+export async function checkWorkers(names, expected, request = fetch, region, plaidIosLink) {
   const states = await Promise.all(names.map(async (name) => {
     const url = new URL(origin + '/functions/v1/' + name);
     // Match the Supabase Functions client so the public gateway routes the
@@ -48,7 +48,8 @@ export async function checkWorkers(names, expected, request = fetch, region) {
     if (!result) return false;
     await result.body?.cancel().catch(() => {});
     return result.ok && result.headers.get('x-mintea-release') === expected &&
-      (!region || result.headers.get('x-sb-edge-region') === region);
+      (!region || result.headers.get('x-sb-edge-region') === region) &&
+      (plaidIosLink === undefined || name !== 'plaid-link-token' || result.headers.get('x-mintea-plaid-ios') === plaidIosLink);
   }));
   return states.every(Boolean);
 }
@@ -67,14 +68,14 @@ async function publishedRelease(request, apiKey) {
   return result.json().catch(() => null);
 }
 
-export async function ready(env, request = fetch) {
+export async function ready(env, request = fetch, { plaidIosLink } = {}) {
   checkProductionClientTarget(env);
   const expected = release + '@' + releaseRevision(env);
   const currentRelease = () => publishedRelease(request, env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
   // The database advertises the exact revision only after a successful
   // regional check. Recheck it after the local probes in case a rollout began.
   return await currentRelease() === expected &&
-    await checkWorkers(clientFunctions, expected, request) &&
+    await checkWorkers(clientFunctions, expected, request, undefined, plaidIosLink) &&
     await currentRelease() === expected;
 }
 

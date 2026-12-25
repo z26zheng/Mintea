@@ -16,6 +16,11 @@ const settings = {
   EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_syntheticFixture',
 };
 const officialSettings = { ...settings, EXPO_PUBLIC_MINTEA_SITE_URL: officialOrigin };
+const legacySettings = {
+  EXPO_PUBLIC_SUPABASE_URL: settings.EXPO_PUBLIC_SUPABASE_URL + '/',
+  EXPO_PUBLIC_SUPABASE_ANON_KEY: settings.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+  EXPO_PUBLIC_MINTEA_WEB_ORIGIN: legacyOrigin,
+};
 const deletionReviewPath = '/security/delete-account';
 const attempt = '00000000-0000-4000-8000-000000000000';
 const destinations = [
@@ -100,7 +105,7 @@ function shellMarkup(script, style) {
 
 function officialResponse({ origin: site, pathname, search }) {
   if (site === legacyOrigin) {
-    if (pathname === legacyStyle || pathname === legacyScript) return asset(pathname, {});
+    if (pathname === legacyStyle || pathname === legacyScript) return asset(pathname, legacySettings);
     return html(shellMarkup(legacyScript, legacyStyle));
   }
   if (pathname === entryScript || pathname === entryStyle) return asset(pathname, officialSettings);
@@ -212,6 +217,31 @@ test('rejects unusable legacy return pages and assets with only the expected hos
     (error) => error.message.includes('mintea-seven.vercel.app' + expectedPage) && reason.test(error.message) &&
       !/\?|sensitive-fixture|mintea-ai\.app|elsewhere\.example\.com|previous\.js/.test(error.message));
   }
+});
+
+test('requires the approved project and public key in each legacy return’s active entry scripts', async () => {
+  const wrongProject = 'https://different-project.example.com';
+  const wrongKey = 'sb_publishable_differentFixture';
+  for (const values of [
+    {},
+    { ...legacySettings, EXPO_PUBLIC_SUPABASE_URL: wrongProject },
+    { ...legacySettings, EXPO_PUBLIC_SUPABASE_ANON_KEY: wrongKey },
+  ]) {
+    await assert.rejects(checkPublishedStorePages(officialSettings, async (url) =>
+      url === legacyOrigin + legacyScript ? asset(legacyScript, values) : officialResponse(new URL(url))),
+    { message: 'The published mintea-seven.vercel.app/auth/callback page does not load the expected public Supabase configuration.' });
+  }
+
+  const returnPath = '/auth/email-change?code=mintea-static-check';
+  const demoScript = '/_expo/static/js/web/demo.js';
+  await assert.rejects(checkPublishedStorePages(officialSettings, async (url) => {
+    if (url === legacyOrigin + returnPath) {
+      // The correct entry is executed on the other return pages and preloaded here.
+      return html(shellMarkup(demoScript, legacyStyle)
+        .replace('</head>', '<link rel="preload" as="script" href="' + legacyScript + '"></head>'));
+    }
+    return url === legacyOrigin + demoScript ? asset(demoScript, {}) : officialResponse(new URL(url));
+  }), { message: 'The published mintea-seven.vercel.app/auth/email-change page does not load the expected public Supabase configuration.' });
 });
 
 test('checks the iOS bank browser return only on request, even when the team is configured', async () => {

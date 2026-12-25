@@ -206,6 +206,14 @@ test('public disclosures describe private scores, device-only receipt scans, and
   assert.match(text('test-transfers'), /synthetic accounts.*Dwolla Sandbox.*No real funds move/);
 });
 
+test('privacy search explains how Plaid phone labels and access tokens are used and removed', () => {
+  const plaid = guideTopic('privacy', 'providers');
+  assert.equal(guideResults('privacy', 'Plaid phone number')[0], plaid);
+  const text = plaid.paragraphs.join(' ');
+  assert.match(text, /choose to enter a phone number.*sends it to Plaid.*connection owner.*change or remove the label in Settings → Banks/);
+  assert.match(text, /keeps an access token on its server.*sync.*completed disconnection removes the token and the phone label.*Plaid and your bank handle their own records/);
+});
+
 test('privacy search explains optional property providers and the SimpleFIN preview lifecycle', () => {
   const property = guideTopic('privacy', 'property-services');
   for (const query of ['Photon', 'Census Geocoder', 'RentCast']) {

@@ -25,6 +25,9 @@ module.exports = ({ config }) => {
     config = { ...config, extra: { ...config.extra, nativeSignIn } };
   }
   const plaidIosLink = configuredPlaidIosLink(process.env);
+  if (config.extra?.plaidIosLink !== undefined && config.extra.plaidIosLink !== plaidIosLink?.redirectUri) {
+    throw new Error('The embedded iOS Plaid callback must match the configured Associated Domain.');
+  }
   if (plaidIosLink) {
     config = {
       ...config,

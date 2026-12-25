@@ -1021,7 +1021,9 @@ independently. Ordinary Home requests keep their existing policy.
 For `https://mintea-ai.app`, the check probes account returns on both the
 configured site and `https://mintea-seven.vercel.app`. Both hosts must serve
 the return pages directly with the privacy headers and usable app assets
-on the same origin. Other configurations check the configured site only.
+on the same origin. Each return page on the original host must load an active
+entry script with the approved production Supabase project and public key.
+Other configurations check the configured site only.
 Publisher contact, canonical metadata, and the optional iOS bank return
 are checked on the configured site. Test browser authentication and
 delivery separately with a disposable identity.

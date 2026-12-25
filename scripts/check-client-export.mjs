@@ -524,14 +524,21 @@ function blocksAppAssets(headers) {
   });
 }
 
-function verifyPublishedClient(env, scripts) {
+function hasWebOrigin(entries, origin) {
+  return hasWebValue(entries, origin) || hasWebValue(entries, origin + '/');
+}
+
+function hasPublishedSupabase(env, scripts) {
   const backend = new URL(env.EXPO_PUBLIC_SUPABASE_URL).origin;
+  return scripts.some((entry) => hasWebOrigin([entry], backend) && hasWebValue([entry], env.EXPO_PUBLIC_SUPABASE_ANON_KEY));
+}
+
+function verifyPublishedClient(env, scripts) {
   const website = configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL);
-  const hasOrigin = (entries, value) => hasWebValue(entries, value) || hasWebValue(entries, value + '/');
-  if (!scripts.some((entry) => hasOrigin([entry], backend) && hasWebValue([entry], env.EXPO_PUBLIC_SUPABASE_ANON_KEY))) {
+  if (!hasPublishedSupabase(env, scripts)) {
     throw new Error('The published web entry does not contain the expected public Supabase configuration.');
   }
-  if ((!hasWebValue(scripts, env.EXPO_PUBLIC_MINTEA_SITE_URL) && !hasOrigin(scripts, website)) ||
+  if ((!hasWebValue(scripts, env.EXPO_PUBLIC_MINTEA_SITE_URL) && !hasWebOrigin(scripts, website)) ||
       !hasWebValue(scripts, env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) ||
       !hasWebValue(scripts, env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL)) {
     throw new Error('The published web entry is missing the configured site, publisher or support email.');
@@ -615,12 +622,24 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
     pages.filter(({ origin }) => origin === legacyMinteaOrigin).flatMap(({ entries }) => entries),
     new URL(legacyMinteaOrigin).host + ' web client',
   );
-  const readAssets = (entries) => {
+  const readAssets = async (entries) => {
     const budget = { remaining: maximumEntryBytes };
-    return Promise.all(entries.map((entry) => checkPublishedAsset(entry, request, signal, budget)));
+    return new Map(await Promise.all(entries.map(async (entry) => [
+      entry.url, await checkPublishedAsset(entry, request, signal, budget),
+    ])));
   };
-  const [sources] = await Promise.all([readAssets(assets), readAssets(legacyAssets)]);
-  verifyPublishedClient(env, sources.filter((source) => source !== undefined));
+  const [sources, legacySources] = await Promise.all([readAssets(assets), readAssets(legacyAssets)]);
+  verifyPublishedClient(env, [...sources.values()].filter((source) => source !== undefined));
+  const legacyClientScripts = new Set();
+  for (const [url, source] of legacySources) {
+    if (source !== undefined && hasPublishedSupabase(env, [source])) legacyClientScripts.add(url);
+  }
+  for (const { origin, page, entries } of pages) {
+    if (origin !== legacyMinteaOrigin) continue;
+    if (!entries.some(({ kind, active, url }) => kind === 'script' && active && legacyClientScripts.has(url))) {
+      throw new Error(`The published ${page} page does not load the expected public Supabase configuration.`);
+    }
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
