@@ -19,6 +19,7 @@ import { useDismiss } from "../../lib/useDismiss";
 import { useAccountOutcome } from "../../lib/accountAccessBoundary";
 import { AccountOutcomeNotice } from "../../components/accounts/AccountOutcomeNotice";
 import { AccountMergeHistory } from "../../components/accounts/AccountMergeHistory";
+import { ManualPlaidComparison } from "../../components/accounts/ManualPlaidComparison";
 import { DuplicateReviewCard } from "../../components/DataTrust";
 import { RequireAuth } from "../../components/RequireAuth";
 import {
@@ -63,7 +64,7 @@ function DuplicateAccounts() {
   const accounts = useQuery(accountsWithInstitutionsQuery(client));
   const profile = useQuery(profileQuery(client));
   const readerId = session?.user.id;
-  const householdId = profile.isSuccess && !profile.isPaused && profile.data?.id === readerId
+  const householdId = profile.isSuccess && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === readerId
     ? profile.data?.household_id : undefined;
   const [keepByCandidate, setKeepByCandidate] = useState<
     Record<string, string>
@@ -200,6 +201,13 @@ function DuplicateAccounts() {
         ) : null}
 
         <View className="gap-4">
+          {readerId && householdId && profile.data && accounts.data ? (
+            <ManualPlaidComparison key={`${readerId}:${householdId}`} accounts={accounts.data}
+              scope={{ readerId, householdId }} timeZone={profile.data.timezone}
+              ready={!accounts.isFetching && !accounts.isPlaceholderData && !profile.isFetching}
+              refresh={() => { void accounts.refetch(); void profile.refetch(); }}
+              openActivity={(id) => router.push({ pathname: "/account/activity/[id]", params: { id } })} />
+          ) : null}
           {candidates.length > 0 ? (
             <Text accessibilityRole="header" aria-level={2} className="px-1 text-lg font-semibold text-ink-900 dark:text-ink-50">
               {candidates.length} possible {candidates.length === 1 ? "match" : "matches"}
@@ -209,7 +217,7 @@ function DuplicateAccounts() {
             <Card className="overflow-hidden">
               <EmptyState
                 icon="checkmark-circle-outline"
-                title="No likely duplicates"
+                title="No likely linked duplicates"
                 message="Your active linked accounts do not share the strong identity signals Mintea requires before suggesting a merge."
               />
             </Card>

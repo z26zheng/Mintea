@@ -403,6 +403,20 @@ bars share a scale, and the first recent purchase and next bill are visible
 without scrolling. Check that a net credit, income reversal or missing amount
 remains understandable without color.
 
+### Welcome and compact account forms
+
+The pre-release web Welcome page wraps its account links and sample net worth
+period buttons as space tightens. In ordinary sign-in and signup below 480 CSS
+pixels, the email and password fields lead and the configured provider action
+follows the primary button. The layout uses width, so a keyboard shrinking the
+available height keeps the control order. Large action labels can wrap, and the
+busy indicator can stop animating for reduced motion.
+
+Returning to the same Welcome history entry after a sample, sign-in, or signup
+visit restores focus to the initiating link when it still matches, including
+after a page remount. Check narrow and short screens, text enlargement,
+keyboard focus and assistive technology on the release build. [Pre-release checks](PRODUCT_REVIEW.md#first-use-and-account-comparison)
+
 ### Account and activity density
 
 On a 320×600 viewport, the original summary and two rows of controls used

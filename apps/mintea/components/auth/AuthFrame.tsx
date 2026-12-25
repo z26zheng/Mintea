@@ -13,6 +13,7 @@ import { MinteaLockup } from '../BrandMark';
 import { DecorativeIcon } from '../ui';
 import { useTheme } from '../../lib/theme';
 import { authKeyboardSubmission } from '../../lib/authFlow';
+import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useUnobscuredWindowHeight } from '../../lib/useUnobscuredWindowHeight';
 
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
@@ -93,12 +94,13 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
                   </Link>
                 ) : null}
               </View>
-              <View ref={form} className={`w-full max-w-[410px] grow self-center ${compact ? 'pt-3 pb-4' : isShort ? 'pt-5 pb-4' : 'justify-center py-8'}`}>
+              <View ref={form} role={isNative ? undefined : 'main'}
+                className={`w-full max-w-[410px] grow self-center ${compact ? 'pt-3 pb-4' : isShort ? 'pt-5 pb-4' : 'justify-center py-8'}`}>
                 <View className={`gap-3 ${isShort ? 'flex-row items-center' : ''}`}>
                   {glyph ? <AuthGlyph name={glyph} compact={isShort} /> : null}
                   <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1}
                     accessibilityLabel={Platform.OS === 'ios' && headingNotice ? `${title}. ${headingNotice}` : undefined}
-                    className={`min-w-0 shrink font-semibold tracking-tight text-ink-950 dark:text-ink-50 ${
+                    className={`min-w-0 shrink font-semibold tracking-tight text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] web:focus-visible:outline-none ${
                       compact ? 'text-[28px] leading-8' : isDesktop && !isShort ? 'text-5xl leading-[1.08]' : 'text-[32px] leading-[37px]'
                     }`}>
                     {title}
@@ -214,6 +216,7 @@ export function AuthButton({ label, onPress, icon, secondary = false, loading = 
   disabled?: boolean;
 }) {
   const { colors } = useTheme();
+  const motion = useMotionAllowed(loading);
   return (
     <Pressable
       ref={ref}
@@ -229,7 +232,9 @@ export function AuthButton({ label, onPress, icon, secondary = false, loading = 
           : 'border-mint-700 bg-mint-700 hover:bg-mint-800 active:bg-mint-900 dark:border-mint-300 dark:bg-mint-300 dark:hover:bg-mint-200 dark:active:bg-mint-100'
       } ${disabled || loading ? 'opacity-60' : ''}`}
     >
-      {loading ? <ActivityIndicator size="small" color={secondary ? colors.accent : colors.surface} /> : null}
+      {loading ? <ActivityIndicator size="small" color={secondary ? colors.accent : colors.surface}
+        animating={motion} hidesWhenStopped={false} aria-hidden accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants" /> : null}
       {icon && !loading ? (
         <Ionicons
           name={icon}
@@ -238,7 +243,7 @@ export function AuthButton({ label, onPress, icon, secondary = false, loading = 
           accessible={false}
         />
       ) : null}
-      <Text className={`text-center text-base font-semibold web:min-w-0 web:shrink web:[overflow-wrap:anywhere] ${
+      <Text className={`min-w-0 shrink text-center text-base font-semibold web:[overflow-wrap:anywhere] ${
         secondary ? 'text-ink-950 dark:text-ink-50' : 'text-white dark:text-mint-950'
       }`}>
         {label}
@@ -259,9 +264,9 @@ export function AuthTextButton({ label, onPress, disabled = false, className = '
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${className}`}
+      className={`min-h-11 max-w-full ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${className}`}
     >
-      <Text className={`text-center text-sm font-semibold ${
+      <Text className={`text-center text-sm font-semibold web:[overflow-wrap:anywhere] ${
         disabled ? 'text-ink-600 dark:text-ink-300' : 'text-mint-800 dark:text-mint-300'
       }`}>
         {label}

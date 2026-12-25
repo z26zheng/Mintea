@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
+import { MutationObserver, QueryClient, QueryObserver } from '@tanstack/react-query';
 import ts from 'typescript';
 
 import { localSessionId } from '../apps/mintea/lib/authSession.ts';
@@ -10,6 +11,7 @@ import { bankConnectionsHref } from '../apps/mintea/lib/bankConnectionNavigation
 import * as callback from '../apps/mintea/lib/plaidWebCallback.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { createWebPlaidLauncher } from '../apps/mintea/lib/webPlaidLink.ts';
+import { plaidConnectionRefreshFeedback } from '../packages/core/src/domain/plaidSync.ts';
 
 const require = createRequire(import.meta.url);
 const loading = registerHooks({
@@ -249,6 +251,7 @@ function page({
   const updates = [];
   const pageEvents = new Map();
   const navigationEvents = new Map();
+  const queries = new QueryClient();
   const browser = {
     location: { origin }, sessionStorage: tab, localStorage: shared,
     addEventListener: (name, handler) => pageEvents.set(name, handler),
@@ -259,6 +262,8 @@ function page({
   let current = login;
   let sessionScope = {};
   let household = home;
+  let profileHousehold = home;
+  let retryRequest;
   let focused = true;
   let valid = true;
   let accessRevision = 7;
@@ -288,6 +293,12 @@ function page({
     useSyncExternalStore: (_, read) => read(),
   };
   const env = { EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH: enabled ? 'true' : 'false', EXPO_PUBLIC_MINTEA_SITE_URL: site };
+  queries.invalidateQueries = async () => {
+    if (afterSync) accessRevision++;
+    if (afterSync === 'different family') household = 'someone-else';
+    if (afterSync === 'reader left') focused = false;
+    return afterInvalidate?.();
+  };
   const modules = {
     react, 'react-native': { Platform: { OS: 'web' } },
     'expo-router': { useNavigation: () => ({
@@ -310,12 +321,13 @@ function page({
     './plaidWebCallback': callback,
     './plaidWebReturn': createPlaidWebReturn(() => browser, lock),
     '@tanstack/react-query': {
-      useQuery: () => ({ data: { id: current?.user.id, household_id: home } }),
-      useQueryClient: () => ({ setQueryData() {}, async invalidateQueries() {
-        if (afterSync) accessRevision++;
-        if (afterSync === 'different family') household = 'someone-else';
-        if (afterSync === 'reader left') focused = false;
-        return afterInvalidate?.();
+      useQuery: (options) => options.queryKey?.[0] === 'plaid-connection-feedback'
+        ? new QueryObserver(queries, options).getCurrentResult()
+        : { data: { id: current?.user.id, household_id: profileHousehold } },
+      useQueryClient: () => queries,
+      useIsMutating: (filters) => queries.isMutating(filters),
+      useMutation: (options) => ({ mutate: (variables) => {
+        retryRequest = new MutationObserver(queries, options).mutate(variables);
       } }),
     },
     '@mintea/core': {
@@ -338,8 +350,8 @@ function page({
         calls.push(['exchange status', bearer === current?.access_token]);
         return statusReply ? statusReply(signal) : 'none';
       },
-      syncPlaidItem: async (_, itemId, opts, _token, signal) => { calls.push(['sync', itemId, opts]); return syncReply?.(signal); },
-      plaidConnectionRefreshFeedback: () => ({}),
+      syncPlaidItem: async (_, itemId, opts, _token, signal) => { calls.push(['sync', itemId, opts]); return await syncReply?.(signal) ?? {}; },
+      plaidConnectionRefreshFeedback,
     },
   };
   const launcher = createWebPlaidLauncher(async () => ({
@@ -360,6 +372,9 @@ function page({
     tab, shared, calls, start, updates, pageEvents,
     exchangeReview: () => modules['./usePlaidConnect'].usePlaidExchangeReview(),
     connect: () => modules['./usePlaidConnect'].usePlaidConnect(),
+    refreshFeedback: () => modules['./usePlaidConnect'].usePlaidConnectionFeedback(),
+    retryRequest: () => retryRequest,
+    showHousehold: (next) => { profileHousehold = next; },
     replaceReader: (next) => { current = next; sessionScope = {}; },
     phase: launcher.getSnapshot, cancel: hook.cancel, sdk: () => sdk,
     received: () => start({ receivedRedirectUri }),
@@ -435,6 +450,57 @@ test('a reconnected Item refreshes the original bank without exchanging a second
   assert.equal(next.precise('linked').length, 1);
   before.cancel();
   await flush();
+});
+
+test('reconnect feedback retains unresolved balances across retries for only the current login, household and Item', async () => {
+  const attempted = { connectionsAttempted: 1 };
+  const transactionWarning = { ...attempted, transactionsFailed: 1, reconnectVerified: true };
+  const partial = { ...transactionWarning, balanceRefreshesPartial: 1 };
+  const skipped = { ...attempted, balanceRefreshesSkipped: 1, balanceRefreshCooldownSeconds: 3600 };
+  const replies = [partial, new Error('Fixture interruption'), skipped, skipped,
+    { ...attempted, balanceRefreshes: 1 }, partial, transactionWarning, partial];
+  const fixture = page({ syncReply: () => {
+    const result = replies.shift();
+    if (result instanceof Error) throw result;
+    return result;
+  } });
+  const feedback = () => fixture.refreshFeedback().feedback;
+  const complete = (itemId) => fixture.connect().complete(null, { itemId });
+  const retry = async () => {
+    fixture.refreshFeedback().retry();
+    await fixture.retryRequest();
+  };
+  await complete('original-item');
+  assert.equal(feedback().notice.kind, 'transactions');
+  assert.equal(feedback().afterReconnect, false);
+  assert.equal(feedback().balancesUnresolved, true);
+  await retry();
+  assert.match(feedback().notice.message, /could not refresh/);
+  assert.equal(feedback().balancesUnresolved, true);
+  await retry();
+  assert.equal(feedback().notice.severity, 'warning');
+  assert.match(feedback().notice.message, /once per hour/);
+  assert.equal(feedback().itemId, 'original-item');
+  assert.deepEqual(fixture.precise('sync')[2], ['sync', 'original-item', { transactionsOnly: false }]);
+  await retry();
+  assert.equal(feedback().notice.kind, 'balances');
+  await retry();
+  assert.equal(feedback(), null);
+
+  await complete('original-item');
+  fixture.showHousehold('another-household');
+  assert.equal(feedback(), null);
+  fixture.showHousehold('family');
+  await complete('another-item');
+  assert.equal(feedback().itemId, 'another-item');
+  assert.equal(feedback().balancesUnresolved, false);
+  await complete('another-item');
+  const stale = fixture.refreshFeedback();
+  fixture.replaceReader(session('replacement'));
+  assert.equal(feedback(), null);
+  stale.retry();
+  assert.equal(replies.length, 0);
+  assert.equal(fixture.precise('sync').length, 8);
 });
 
 test('only the original login and household can present a return, even for the same reader', async () => {

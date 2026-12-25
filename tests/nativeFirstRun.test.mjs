@@ -809,6 +809,30 @@ test('ordinary phone sign-in keeps email first and surfaces configured Google be
   }
 });
 
+test('narrow web signup keeps the email, password and provider controls in order with large text and the keyboard open', () => {
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', width: 320, height: 568, fontScale: 2 });
+  screen.render();
+  screen.fields.get('Email address').onChangeText('reader@example.test');
+  screen.actions.get('Create an account').onPress();
+  screen.render();
+  assert.deepEqual(screen.headingLabels, ['Create your account']);
+  assert.ok(screen.classes.includes('mt-3 gap-2.5'));
+  assert.deepEqual([...screen.fields.keys()], ['Email address', 'Create password']);
+  const order = [...screen.actions.keys()];
+  assert.deepEqual(order.slice(0, 5), ['Home', 'Show create password', 'Create account', 'Continue with Google', 'Sign in']);
+  assertAuthResources(screen);
+  screen.resize({ height: 300 });
+  screen.render();
+  assert.deepEqual([...screen.actions.keys()], order);
+  assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
+  screen.fields.get('Email address').onSubmitEditing();
+  assert.equal(screen.focus.at(-1), 'Create password');
+  screen.actions.get('Sign in').onPress();
+  screen.render();
+  assert.deepEqual(screen.headingLabels, ['Sign in to Mintea']);
+  assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
+});
+
 test('Android switch keeps its layout when the keyboard opens and reacts to rotation and split-screen', () => {
   const dismissals = [];
   const screen = view('app/(auth)/sign-in.tsx', {

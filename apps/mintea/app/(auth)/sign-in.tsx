@@ -436,8 +436,9 @@ export default function SignIn() {
   const headingNotice = iosStatus && notice === status?.notice ? notice : null;
   const providersFirst = statusKey === 'switch-account' && !isSignUp;
   const compactSwitch = providersFirst && width < 768 && layoutHeight <= 640;
-  // Use width so opening the web keyboard does not reorder sign-in controls.
-  const compactWebSignIn = Platform.OS === 'web' && width < 480 && !isSignUp && !providersFirst;
+  // Use width so opening the web keyboard keeps the form in the same order.
+  const compactWebForm = Platform.OS === 'web' && width < 480 && !providersFirst;
+  const compactWebSignIn = compactWebForm && !isSignUp;
   const recoveryAction = compactWebSignIn ? 'min-w-0 max-w-full web:basis-32 web:grow web:shrink py-1' : undefined;
   const providerButtons = providers.length ? (
     <View className="gap-2">
@@ -461,7 +462,7 @@ export default function SignIn() {
       title={isSignUp ? 'Create your account' : shortcut ? homeShortcutSignInTitle[shortcut.action] : 'Sign in to Mintea'}
       headingNotice={headingNotice}
       nativeHome={nativeHome}
-      compact={compactSwitch || compactWebSignIn}
+      compact={compactSwitch || compactWebForm}
       layoutHeight={layoutHeight}
       description={invite || reviewFamily ? 'Use the email address your family invitation was sent to.'
         : compactSwitch ? undefined : status?.subtitle ?? (isSignUp ? undefined : signInDestinationHint(authTask.peek()))}
@@ -523,7 +524,7 @@ export default function SignIn() {
         disabled={Boolean(busy && busy !== 'password')}
       />
       {busy === 'password' ? <AuthButton label={isSignUp ? 'Stop waiting' : 'Cancel sign-in'} secondary onPress={cancelPasswordSignIn} /> : null}
-      {compactWebSignIn ? providersAfterPassword : null}
+      {compactWebForm ? providersAfterPassword : null}
       {!isSignUp ? (
         <View className={`flex-row flex-wrap justify-center ${compactWebSignIn ? 'gap-x-2 gap-y-1' : 'gap-x-1'}`}>
           <AuthTextButton label="Forgot your password?" onPress={() => openPasswordHelp()} disabled={Boolean(busy)} className={recoveryAction} />
@@ -546,7 +547,7 @@ export default function SignIn() {
             onPress={() => openPasswordHelp(true)} disabled={Boolean(busy)} />
         </View>
       ) : null}
-      {!compactWebSignIn ? providersAfterPassword : null}
+      {!compactWebForm ? providersAfterPassword : null}
       {isSignUp && Platform.OS === 'web' && providers.includes('google') ? (
         <Text className="text-center text-sm leading-5 text-ink-600 dark:text-ink-300">
           If your phone only offers email sign-in, you can set a Mintea password for the same account.
