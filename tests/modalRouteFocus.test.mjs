@@ -143,6 +143,26 @@ function documentFixture() {
   return { doc, Element };
 }
 
+test('Back from comparison activity focuses the duplicate accounts heading after the result clears', () => {
+  const focus = createModalRouteFocus();
+  const accounts = tabs('accounts');
+  const duplicates = route('duplicates', 'account/duplicates');
+  const activity = { ...route('activity', 'account/activity/[id]'), params: { id: 'linked' } };
+  const { doc, Element } = documentFixture();
+  const opener = new Element();
+  const heading = new Element();
+  const origin = stack(accounts, duplicates);
+  focus.arm(origin, duplicates.key, '/account/duplicates', { name: activity.name, id: 'linked' }, {
+    opener, fallback: () => heading,
+  });
+  focus.observe(stack(accounts, duplicates, activity));
+  opener.isConnected = false;
+  focus.observe(origin);
+  assert.equal(focus.matches(origin, '/account/duplicates'), true);
+  assert.equal(focusReturnedControl(focus.pending()?.focus, doc), 'focused');
+  assert.equal(doc.activeElement, heading);
+});
+
 test('focuses the actual opener, then falls back when it is removed, disabled or hidden', () => {
   const { doc, Element } = documentFixture();
   const opener = new Element();

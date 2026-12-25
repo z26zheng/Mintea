@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Text, View, type GestureResponderEvent } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import { onlineManager } from '@tanstack/react-query';
 import {
@@ -43,7 +43,7 @@ type AccountChoice = 'manual' | 'linked';
 
 export function ManualPlaidComparison({ accounts, scope, timeZone, ready, refresh, openActivity }: {
   accounts: AccountWithInstitution[]; scope: ManualPlaidScope; timeZone: string; ready: boolean;
-  refresh: () => void; openActivity: (id: string) => void;
+  refresh: () => void; openActivity: (id: string, opener: GestureResponderEvent['currentTarget']) => void;
 }) {
   const { client, sessionScope, isCurrentSession } = useAuth();
   const focused = useIsFocused();
@@ -148,8 +148,8 @@ export function ManualPlaidComparison({ accounts, scope, timeZone, ready, refres
   if (!manualAccounts.length) return null;
   const result = ready && outcome?.view === view ? outcome.result : undefined;
   const overlap = result?.kind === 'result' ? result.overlap : null;
-  const activity = (id: string) => {
-    if (activeView.current === view && isCurrentSession()) openActivity(id);
+  const activity = (id: string, event: GestureResponderEvent) => {
+    if (activeView.current === view && isCurrentSession()) openActivity(id, event.currentTarget);
   };
 
   return (
@@ -188,8 +188,8 @@ export function ManualPlaidComparison({ accounts, scope, timeZone, ready, refres
           ) : null}
           {(result?.kind === 'result' || result?.kind === 'incomplete') && manual && linked ? (
             <View className="flex-row flex-wrap gap-2">
-              <Button label="View manual account activity" variant="secondary" onPress={() => activity(manual.id)} />
-              <Button label="View linked account activity" variant="secondary" onPress={() => activity(linked.id)} />
+              <Button label="View manual account activity" variant="secondary" onPress={(event) => activity(manual.id, event)} />
+              <Button label="View linked account activity" variant="secondary" onPress={(event) => activity(linked.id, event)} />
             </View>
           ) : null}
         </>

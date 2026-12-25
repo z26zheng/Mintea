@@ -286,7 +286,9 @@ export async function refreshRealtimeBalancesIfDue(
     const accounts = await loadBalancesFromPlaid(item, '/accounts/balance/get');
     const result = await persistBalances(admin, item, accounts, startedAt, true);
     const incomplete = result.applied && result.accounts_expected != null && result.accounts_updated < result.accounts_expected;
-    return { accountsUpdated: result.accounts_updated, refreshed: true, skipped: false,
+    // A disconnect can reject a paid response. Only the applied receipt
+    // counts toward resolving an earlier incomplete balance observation.
+    return { accountsUpdated: result.applied ? result.accounts_updated : 0, refreshed: result.applied, skipped: false,
       missingObservation: incomplete && result.accounts_updated === 0,
       partialObservation: incomplete && result.accounts_updated > 0 };
   } catch (error) {
