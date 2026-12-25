@@ -84,6 +84,11 @@ export function visibleOverviewCards(layout: OverviewLayout, budgetAvailable = t
   return layout.order.filter((id) => !layout.hidden.includes(id) && (id !== 'budget' || budgetAvailable));
 }
 
+export function isDefaultOverviewLayout({ order, hidden }: OverviewLayout) {
+  return hidden.length === DEFAULT_OVERVIEW.hidden.length && hidden.every((card) => DEFAULT_OVERVIEW.hidden.includes(card)) &&
+    order.length === DEFAULT_OVERVIEW.order.length && order.every((card, index) => card === DEFAULT_OVERVIEW.order[index]);
+}
+
 export const usesMonthlyActivity = (card: OverviewCard) =>
   card === 'budget' || card === 'cash' || card === 'spending';
 

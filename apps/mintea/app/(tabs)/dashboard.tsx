@@ -39,7 +39,7 @@ import { ProfileShortcut } from '../../components/AppNavigation';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { focusNativeSetting } from '../../components/settings/nativeSettingsFocus';
-import { overviewCardsForActivity, overviewRowLayout, overviewRows, fitOverviewCards, fitsDefaultOverviewGrid, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
+import { overviewCardsForActivity, overviewRowLayout, overviewRows, fitOverviewCards, fitsDefaultOverviewGrid, isDefaultOverviewLayout, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
 import { useOverviewLayout } from '../../components/overview/OverviewLayoutEditor';
 import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyProvider';
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
@@ -511,6 +511,25 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const importWhileSyncing = Boolean(emptyActivity?.canImportLinked && !emptyActivity.canImportManual && refreshing);
   const firstTransaction = !!emptyActivity?.firstManualCurrency && isManualAccountCurrency(emptyActivity.firstManualCurrency);
   const firstLinkedLedger = entryAccounts.eligible.length === 1 && Boolean(emptyActivity?.hasLinkedLedger);
+  const [onlyLedger] = entryAccounts.eligible;
+  const singleLedger = accounts.length === 1 && !entryAccounts.scopeChanged && onlyLedger &&
+    (onlyLedger.plaid_item_id || (onlyLedger.is_manual && onlyLedger.owner_user_id === profile.id)) ? onlyLedger : null;
+  const emptyActivityPage = !activityFailed && recent.isSuccess && !recent.isPlaceholderData &&
+    categories.isSuccess && !categories.isPlaceholderData && page?.transactions.length === 0 && page.nextPage === null;
+  const emptyMonth = !periodError && period.isSuccess && !period.isPlaceholderData && period.data?.transactions.length === 0;
+  const emptyMonthlyScope = details && prefs.ready && isDefaultOverviewLayout(prefs.layout) && online &&
+    currency !== BUDGET_CURRENCY && singleLedger && emptyActivityPage && emptyMonth
+    ? JSON.stringify([singleLedger.id, singleLedger.owner_user_id, singleLedger.visibility, singleLedger.type,
+        singleLedger.plaid_item_id, currency, today]) : null;
+  const lastEmptyMonthlyScope = useRef<string | null>(null);
+  // Keep the compact layout through a refresh of the same empty scope.
+  // Activity and balance controls still follow their own verification rules.
+  const compactFirstOverview = emptyMonthlyScope !== null && (
+    lastEmptyMonthlyScope.current === emptyMonthlyScope || Boolean(emptyActivity && !refreshing && !period.isFetching)
+  );
+  useLayoutEffect(() => {
+    lastEmptyMonthlyScope.current = compactFirstOverview ? emptyMonthlyScope : null;
+  }, [compactFirstOverview, emptyMonthlyScope]);
   const canImportActivity = emptyActivity?.canImportManual || emptyActivity?.canImportLinked;
   const importActivity = () => {
     if (focused && canImportActivity && !importWhileSyncing) {
@@ -858,7 +877,15 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </Text>
                 <Button label="Edit overview" onPress={prefs.edit} />
               </Card>
-            ) : overviewRows(displayedCards, true).map((row) => {
+            ) : overviewRows(displayedCards, true).map((group) => {
+              // Keep Activity, Bills and Goals in the same keyed groups so
+              // restoring the summaries leaves their controls mounted.
+              const row = compactFirstOverview ? {
+                ...group,
+                first: group.first.filter((id) => id !== 'cash' && id !== 'spending'),
+                second: group.second.filter((id) => id !== 'cash' && id !== 'spending'),
+              } : group;
+              if (!row.first.length && !row.second.length) return null;
               const { horizontal, pairSummaries } = overviewRowLayout(row, layoutWidth);
               // Fill a short companion stack without stretching a balance card beside a long ledger.
               const stretch = horizontal && row.second.length === 2 && (
@@ -867,7 +894,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               );
               const columns = stretch ? 'flex-row items-stretch' : 'flex-row items-start';
               return (
-                <View key={row.first[0]} {...overviewCardGroup} className={`gap-3 sm:gap-5 ${horizontal ? columns : ''}`}>
+                <View key={group.first[0]} {...overviewCardGroup} className={`gap-3 sm:gap-5 ${horizontal ? columns : ''}`}>
                   {(['first', 'second'] as const).map((side) => {
                     const column = row[side];
                     if (!column.length) return null;
