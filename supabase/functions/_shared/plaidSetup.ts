@@ -28,6 +28,8 @@ export async function finishPlaidSetup(
 
   const args = {
     p_item_id: item.id, p_household_id: item.householdId, p_owner_id: item.ownerId,
+    // Preserve PostgreSQL's full precision, including sub-millisecond changes.
+    p_expected_updated_at: current.updated_at,
     p_accounts: [] as Array<Record<string, string | boolean | number | null>>,
     p_institution_id: null as string | null, p_institution_name: null as string | null, p_institution_logo: null as string | null,
   };
@@ -93,6 +95,7 @@ export async function finishPlaidSetup(
 
   const { data: saved, error: saveError } = await admin.rpc('finish_plaid_setup', args).single<LinkedAccounts>();
   if (saveError?.code === 'MTS02') throw new HttpError(409, 'This bank connection is no longer available for setup.');
+  if (saveError?.code === 'MTS03') throw new HttpError(409, 'Bank setup changed. Refresh Accounts to check the current connection.');
   if (saveError || !saved) throw new HttpError(503, 'The bank connection was saved. Refresh Accounts to finish loading balances.');
   return saved;
 }

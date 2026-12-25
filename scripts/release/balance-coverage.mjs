@@ -10,7 +10,7 @@ const functions = [
   ['apply_plaid_balance_observation', coverageMigration, [...itemArgs, realtimeArg, accountsArg], savedResult],
   ['apply_plaid_realtime_balance_observation', receiptMigration, [...itemArgs, accountsArg], [...savedResult, ['accounts_expected', 'integer']]],
   ['finish_plaid_setup', coverageMigration, [...itemScope, ['p_owner_id', 'uuid'], accountsArg,
-    ['p_institution_id', 'text'], ['p_institution_name', 'text'], ['p_institution_logo', 'text']], [
+    ['p_institution_id', 'text'], ['p_institution_name', 'text'], ['p_institution_logo', 'text'], ['p_expected_updated_at', 'timestamptz']], [
     ['accounts_linked', 'integer'], ['accounts_imported', 'integer'], ['setup_pending', 'boolean'], ['institution_name', 'text'],
   ]],
   ['get_visible_bank_connections', coverageMigration, [], [
@@ -85,9 +85,9 @@ export function balanceCoverageGuard(migrationDigest) {
           and regexp_replace(pg_get_expr(invariant.conbin, invariant.conrelid), '[()[:space:]]', '', 'g')
             = 'last_balance_observation_expected_count>=last_balance_observation_count'
       )
-      and exists (
-        select 1 from pg_catalog.pg_attribute claim
-        where claim.attrelid = item.oid and claim.attname = 'balance_health_started_at'
+      and 2 = (
+        select count(*) from pg_catalog.pg_attribute claim
+        where claim.attrelid = item.oid and claim.attname in ('balance_health_started_at', 'balance_observation_invalid_through')
           and claim.atttypid = 'timestamptz'::regtype and claim.atttypmod = -1
           and claim.attnum > 0 and not claim.attisdropped and not claim.attnotnull and not claim.atthasdef
           and claim.attidentity = '' and claim.attgenerated = ''
