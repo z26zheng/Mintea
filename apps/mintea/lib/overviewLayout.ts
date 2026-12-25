@@ -28,11 +28,20 @@ export function fitOverviewCards(grid: HTMLElement) {
     card.style.setProperty('--overview-rows', String(Math.max(1, Math.ceil(height / 2))));
   }
   const heights = cards.map((card) => card.getBoundingClientRect().height);
+  let frame: number | undefined;
+  const pending = new Map<HTMLElement, number>();
   const observer = new ResizeObserver((entries) => {
     for (const entry of entries) {
       const card = entry.target as HTMLElement;
-      reserve(card, entry.borderBoxSize?.[0]?.blockSize ?? card.getBoundingClientRect().height);
+      pending.set(card, entry.borderBoxSize?.[0]?.blockSize ?? card.getBoundingClientRect().height);
     }
+    // Changing a span can resize the enclosing scroll view. Wait until
+    // the browser has finished delivering every size in this batch.
+    frame ??= requestAnimationFrame(() => {
+      frame = undefined;
+      pending.forEach((height, card) => reserve(card, height));
+      pending.clear();
+    });
   });
   cards.forEach((card, index) => {
     reserve(card, heights[index]);
@@ -41,6 +50,8 @@ export function fitOverviewCards(grid: HTMLElement) {
   grid.dataset.overviewFit = 'true';
   return () => {
     observer.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    pending.clear();
     delete grid.dataset.overviewFit;
     for (const card of cards) card.style.removeProperty('--overview-rows');
   };
