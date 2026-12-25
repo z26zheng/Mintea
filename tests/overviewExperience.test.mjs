@@ -41,6 +41,7 @@ function loadOverview(file, modules, globals = {}) {
   if (file === 'TrendPanel.tsx') {
     modules['../../lib/useMotionAllowed'] = loadMotionHook({ react: require('react'), ...modules });
     modules['../../lib/overviewLayout'] = overviewLayout;
+    modules['./MonthlyCards'] ??= { LeafContours: ({ quiet }) => quiet ? '[quiet leaf]' : null };
   }
   new Function('require', 'exports', ...Object.keys(globals), compiled)(
     (id) => modules[id] ?? require(id), exports, ...Object.values(globals),
@@ -1336,7 +1337,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const opened = render();
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
   assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity/);
-  assert.equal(actions.has('Weekly review'), true);
+  assert.equal(actions.has('Weekly review'), false);
+  assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
+  actions.get('Tools')();
+  assert.match(render(), /ToolsWeekly reviewEdit overviewRefresh overview/);
+  actions.get('Tools')();
   assert.doesNotMatch(opened, /Add your first account|Review removed accounts|Show account setup/);
   assert.equal(calls.get('recent-manual-account-removals'), false);
   actions.get('View accounts in selected currency')();
@@ -2286,7 +2291,9 @@ test('Overview shows one amount before and after the first balance date, with ra
   assert.equal(opens, 1);
   assert.match(render({ todayBalance: undefined }), /Add earlier balances/);
   assert.match(render({ summary: { netCents: null } }), /Current total.*Out of range/);
-  assert.match(render({ summary: { netCents: 0 } }), /Current total.*\$0\.00/);
+  assert.match(render({ summary: { netCents: 0 } }), /\[quiet leaf\].*Current total.*\$0\.00/);
+  assert.doesNotMatch(render({ noBalanceHistory: false }), /\[quiet leaf\]/);
+  assert.doesNotMatch(render({ balancesStale: true }), /\[quiet leaf\]/);
   assert.match(render({ display: { metric: 'cashFlow', chart: 'line' } }), /1M chart range/);
   assert.match(render({ noBalanceHistory: false }), /1M chart range/);
 

@@ -44,7 +44,7 @@ import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyPro
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
-import { compactPhoneOverviewWidth, OverviewActions, weeklyReviewLabel } from '../../components/overview/OverviewActions';
+import { OverviewActions, weeklyReviewLabel } from '../../components/overview/OverviewActions';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../../components/overview/overviewReadScope';
 import { BalanceChanges } from '../../components/overview/BalanceChanges';
 import { AccountBalances, TopSpending } from '../../components/overview/OverviewDetails';
@@ -80,9 +80,16 @@ export default function Dashboard() {
   const { isCompact, width, fontScale } = useBreakpoint();
   // Let large text take a second line of the header. Profile is the visible
   // route to switching accounts even while balances are still loading.
-  const shortcutWidth = width / Math.max(1, fontScale);
+  const [webScale, setWebScale] = useState(1);
+  const toolbarScale = Math.max(1, fontScale, webScale);
+  const shortcutWidth = width / toolbarScale;
   const shortcuts = isCompact ? (
     <View className={`max-w-full flex-row flex-wrap items-center gap-2 ${shortcutWidth < 310 ? 'w-full' : ''}`}>
+      {/* The browser's preferred text size changes rem independently of window width. */}
+      {Platform.OS === 'web' ? (
+        <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+          onLayout={({ nativeEvent }) => setWebScale(nativeEvent.layout.width / 16)} />
+      ) : null}
       <WorkspaceSearchButton placement="overview" short={shortcutWidth < 375} />
       <ProfileShortcut placement="overview" current="dashboard" />
     </View>
@@ -124,13 +131,14 @@ export default function Dashboard() {
   return <Overview key={`${profile.data.id}.${profile.data.household_id}`}
     verified={!unavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData &&
       profile.isSuccess && !profile.isFetching && !profile.isPlaceholderData}
-    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} shortcuts={shortcuts} />;
+    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} shortcuts={shortcuts} toolbarScale={toolbarScale} />;
 }
 
-function Overview({ accounts, profile, unavailable, retry, addAction, verified, shortcuts }: {
+function Overview({ accounts, profile, unavailable, retry, addAction, verified, shortcuts, toolbarScale }: {
   accounts: AccountRow[]; profile: ProfileRow; unavailable: boolean; retry: () => void; verified: boolean;
   addAction: RefObject<View | null>;
   shortcuts: ReactNode;
+  toolbarScale: number;
 }) {
   const router = useRouter();
   const focused = useIsFocused();
@@ -473,14 +481,16 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const showActions = details && hasAccounts;
   const inlineActions = !shortcuts && headerWidth >= 880;
   const phoneToolbar = Boolean(shortcuts && width < 600);
-  const phoneActionWidth = Math.min(actionWidth, width - 32);
-  const phoneReadableWidth = phoneActionWidth / Math.max(1, fontScale);
+  const phoneActionWidth = Math.max(0, Math.min(actionWidth, width - 32 * (Platform.OS === 'web' ? toolbarScale : 1)));
+  const phoneReadableWidth = phoneActionWidth / toolbarScale;
   const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
   // An account-free review can still show independently tracked bills.
   const billOnlyReview = details && !hasAccounts && !unavailable && !billAccessChanged && !recurring.isError &&
     recurring.data?.tracked.some(({ plan }) => plan?.state === 'tracked' && plan.household_id === household && plan.user_id === profile.id &&
       !plan.account_id && !plan.card_account_id && !plan.source_payment_id && reportCurrencyCode(plan.currency));
-  const weeklyInTools = phoneToolbar && (showActions ? Boolean(reviewAction) || phoneReadableWidth < compactPhoneOverviewWidth
+  // A pending count stays one tap away. With no queue, the full weekly
+  // label only fits alongside Add, privacy and Tools on wider phones.
+  const weeklyInTools = phoneToolbar && (showActions ? Boolean(reviewAction) || phoneReadableWidth < 380
     : Boolean(billOnlyReview) && phoneReadableWidth < 210);
   const returnPrivacyFocus = privacyFocus.target('privacy');
   const returnOptionsFocus = optionsFocus.target('options');
@@ -533,7 +543,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     </View>
   );
   const actions = (
-    <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
+    <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={phoneToolbar ? toolbarScale : fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
       controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar} weeklyInTools={weeklyInTools}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget, () => addAction.current)}
       review={reviewAction} queue={reviewQueue}

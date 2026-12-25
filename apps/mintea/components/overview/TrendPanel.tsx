@@ -22,6 +22,7 @@ import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { Card, ErrorNotice, Money } from '../ui';
 import { FinancialChart, balancePointStatus } from '../FinancialChart';
 import { TrendControls, type TrendDisplay } from './TrendControls';
+import { LeafContours } from './MonthlyCards';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { overviewBalanceFooter } from '../../lib/overviewLayout';
 import type { overviewHistoryScope } from './overviewReadScope';
@@ -302,7 +303,8 @@ export function TrendPanel({
   const controlledPlot = canPreview ? <View nativeID={chartId}>{plot}</View> : plot;
 
   return (
-    <Card className="grow overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
+    <Card className={`grow overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3 ${startingHistory ? '!bg-[#F1FBF5] dark:!bg-[#102D25]' : ''}`}>
+      {startingHistory ? <LeafContours quiet /> : null}
       {/* Browser text zoom resizes rem units independently of the window.
           Observe one rem without affecting card layout or focus. */}
       {Platform.OS === 'web' ? (
@@ -354,7 +356,8 @@ export function TrendPanel({
           <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
             {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
           </Text>
-          <Money cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} size="xl" />
+          <Money cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} size="xl"
+            className="tracking-[-1px] sm:!text-[42px] sm:!leading-[52px]" />
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {partialSingleBalance ? `History covers ${partialSingleBalance.coverage.coveredAccounts} of ${partialSingleBalance.coverage.eligibleAccounts} accounts on ${formatFullDate(partialSingleBalance.date)}.`
               : singleBalance ? 'A second balance date starts the trend.'
