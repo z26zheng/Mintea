@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
-  creditBureaus, creditHistories, creditModels, formatFullDate, recheckScoreChange, scoreIssue, type CreditBureau, type CreditJournal,
+  creditBureaus, creditHistories, creditModels, creditScoreAgeDays, formatFullDate, recheckScoreChange, scoreIssue, type CreditBureau, type CreditJournal,
   type CreditModel, type ScoreChange, type ScoreEntry, type ScoreInput, type ScoreRecheck,
 } from '@mintea/core';
 
@@ -92,7 +92,15 @@ function ScoreRecoveryNotice({ recovery, removing, textRef, busy, check, review 
   );
 }
 
-function ScoreHero({ history, open }: { history: History | undefined; open: () => void }) {
+function scoreDateLabel(asOf: string, today: string) {
+  const date = formatFullDate(asOf);
+  const age = creditScoreAgeDays(asOf, today);
+  if (age === null) return date;
+  if (age === 0) return `${date} · today`;
+  return `${date} · ${age} ${age === 1 ? 'day' : 'days'} old`;
+}
+
+function ScoreHero({ history, today, open }: { history: History | undefined; today: string; open: () => void }) {
   const { width, fontScale } = useWindowDimensions();
   const latest = history?.latest;
   const delta = history?.delta;
@@ -118,7 +126,7 @@ function ScoreHero({ history, open }: { history: History | undefined; open: () =
               </View>
             ) : null}
           </View>
-          <Text className="text-sm text-mint-100">Entered by you · {formatFullDate(latest.asOf)}</Text>
+          <Text className="text-sm text-mint-100">{`Entered by you · Score dated ${scoreDateLabel(latest.asOf, today)}`}</Text>
           {history.prior && first ? (
             <View className="gap-1.5" accessible accessibilityRole="image"
               accessibilityLabel={`Trend across ${history.rows.length} scores, from ${first.score} on ${formatFullDate(first.asOf)} to ${latest.score} on ${formatFullDate(latest.asOf)}.`}>
@@ -214,7 +222,18 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
     textRef={recoveryText} busy={busy} check={() => void check()} review={review} /> : null;
   return (
     <View className="gap-4">
-      <ScoreHero history={history} open={() => open({ action: 'edit', original: null })} />
+      <ScoreHero history={history} today={journal.today} open={() => open({ action: 'edit', original: null })} />
+      {histories.length > 1 && history ? (
+        <Card className="gap-3 p-4 sm:p-5">
+          <Text className={detail}>Each bureau and model has its own history.</Text>
+          <CreditOptions label="Score history by bureau and model" current={history.key}
+            options={histories.map(({ key, latest }) => ({
+              id: key, name: latest.bureau + ' · ' + creditModels[latest.model],
+              description: `Latest score ${latest.score} · ${scoreDateLabel(latest.asOf, journal.today)}`,
+            }))}
+            change={id => { setChoice(id); setLimit(8); }} />
+        </Card>
+      ) : null}
       {children}
       {history ? (
         <Card className="gap-3 p-4 sm:p-5">
@@ -222,9 +241,6 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
             <Text accessibilityRole="header" aria-level={2} ref={heading} tabIndex={-1} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Your scores</Text>
             <Button label="Export" variant="ghost" accessibilityLabel="Export private credit history" onPress={() => open({ action: 'export' })} />
           </View>
-          {histories.length > 1 ? <CreditOptions label="Compare the same source" current={history.key}
-            options={histories.map(({ key, latest }) => ({ id: key, name: latest.bureau + ' · ' + creditModels[latest.model] }))}
-            change={id => { setChoice(id); setLimit(8); }} /> : null}
           {history.rows.slice(0, limit).map(row => {
             const label = row.score + ' on ' + formatFullDate(row.asOf);
             return (

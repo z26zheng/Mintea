@@ -28,7 +28,7 @@ export function OfficialLink({ url, label, primary = false, name }: {
 }
 
 export function CreditOptions<T extends string>({ label, options, current, change, disabled }: {
-  label: string; options: readonly { id: T; name: string }[]; current: T | null;
+  label: string; options: readonly { id: T; name: string; description?: string }[]; current: T | null;
   change: (key: T) => void; disabled?: boolean;
 }) {
   return (
@@ -36,16 +36,18 @@ export function CreditOptions<T extends string>({ label, options, current, chang
       <Text className={emphasis}>{label}</Text>
       <View accessibilityRole="radiogroup" accessibilityLabel={label} className="flex-row flex-wrap gap-2"
         {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
-        {options.map(({ id, name }, index) => {
+        {options.map(({ id, name, description }, index) => {
           const checked = current === id;
           return (
             <Pressable key={id} onPress={() => change(id)} accessibilityRole="radio" aria-checked={checked}
+              accessibilityLabel={description ? `${name}. ${description}` : name}
               accessibilityState={{ checked, disabled: !!disabled }} disabled={disabled}
               tabIndex={Platform.OS === 'web' ? (checked || (!current && index === 0) ? 0 : -1) : undefined}
               className={`min-h-11 max-w-full justify-center rounded-xl border px-3 py-2 ${ring} ${checked
                 ? 'border-mint-600 bg-mint-50 dark:border-mint-400 dark:bg-mint-950'
                 : 'border-ink-200 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}>
               <Text className={checked ? 'text-sm font-semibold text-mint-800 dark:text-mint-300' : detail}>{name}</Text>
+              {description ? <Text className={detail}>{description}</Text> : null}
             </Pressable>
           );
         })}

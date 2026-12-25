@@ -41,6 +41,11 @@ function calendarDay(value: unknown): value is string {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
 }
 
+export function creditScoreAgeDays(asOf: string, today: string) {
+  if (!calendarDay(asOf) || !calendarDay(today) || asOf > today) return null;
+  return (Date.parse(today) - Date.parse(asOf)) / 86_400_000;
+}
+
 export function scoreIssue(input: ScoreInput, today: string) {
   if (!creditBureaus.includes(input.bureau) || !Object.hasOwn(creditModels, input.model)) return 'Choose the exact bureau and scoring model on your statement.';
   if (!Number.isInteger(input.score) || input.score < 300 || input.score > 850) return 'Enter a whole number from 300 to 850.';

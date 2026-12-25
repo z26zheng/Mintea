@@ -58,6 +58,14 @@ Dwolla integrations run in restricted test configurations and must stay
 unavailable to ordinary production accounts.
 [Native sign-in guard](../apps/mintea/app/(auth)/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts)
 
+In the dedicated review account, open **More → Credit center** on a phone or
+choose **Credit center** from the tablet sidebar. Add two fictional scores
+from different bureaus or models, switch histories beside the chart, and
+edit an entry. Under **Free U.S. reports**, open a bureau to record or clear
+its review date. Signed-out **Help** includes **Where can I get a free U.S.
+credit report?** with a link to AnnualCreditReport.com.
+[Credit center review paths](CREDIT_CENTER.md)
+
 Reviewers can use cancellation guides, official provider links and negotiation
 preparation. Users confirm any cancellation or offer with their biller and
 record the result themselves. Verify concierge intake and staff desk work are

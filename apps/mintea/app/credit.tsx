@@ -131,17 +131,21 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
           await reload();
         }
       } else {
-        const current = await withRequestDeadline((signal) => getCreditJournal(client, viewer, signal),
-          'Couldn’t check your credit history for export. Try again.');
-        if (creditJournalExport(journal) !== creditJournalExport(current)) {
-          if (active.current) setJournal(current);
-          throw new Error('Your history changed. Check the updated entries and export again.');
-        }
-        if (!active.current) return;
-        await saveTextFile('mintea-credit-history.json', creditJournalExport(current), 'application/json',
-          () => active.current && isCurrentSession());
+        const contents = creditJournalExport(journal);
+        const controller = new AbortController();
+        pendingCheck.current = controller;
+        const isCurrent = () => active.current && isCurrentSession();
+        await saveTextFile('mintea-credit-history.json', contents, 'application/json', isCurrent, async (signal) => {
+          const current = await getCreditJournal(client, viewer, signal);
+          if (signal.aborted || !isCurrent()) return;
+          if (contents !== creditJournalExport(current)) {
+            setJournal(current);
+            throw new Error('Your history changed. Check the updated entries and export again.');
+          }
+        }, { signal: controller.signal, timeoutMs: 15_000, onHandoff() {} });
       }
     } finally {
+      pendingCheck.current = null;
       writing.current = false;
       if (active.current) setBusy(false);
     }

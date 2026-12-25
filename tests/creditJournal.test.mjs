@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  creditBureaus, creditHistories, creditJournalExport, creditReportSite, creditResources, scoreIssue,
+  creditBureaus, creditHistories, creditJournalExport, creditReportSite, creditResources, creditScoreAgeDays, scoreIssue,
   scorePlot, validCreditJournal,
 } from '../packages/core/src/domain/creditJournal.ts';
 
@@ -45,6 +45,13 @@ test('Chart points use actual elapsed time and the full 300 to 850 domain',()=>{
   assert.deepEqual(scorePlot([...rows,entry('2026-02-12',775,{bureau:'Equifax'})]),[]);
   assert.deepEqual(scorePlot([...rows,entry('2026-02-12',775,{model:'FICO_SCORE_9'})]),[]);
   assert.deepEqual(scorePlot([]),[]);
+});
+test('Age counts calendar days and omits dates beyond the journal’s current reporting day', () => {
+  assert.equal(creditScoreAgeDays('2024-02-28', '2024-03-01'), 2);
+  assert.equal(creditScoreAgeDays('2026-12-24', '2026-12-24'), 0);
+  assert.equal(creditScoreAgeDays('2026-12-24', '2026-12-23'), null);
+  assert.equal(creditScoreAgeDays('2026-02-29', '2026-12-24'), null);
+  assert.equal(creditScoreAgeDays('2026-12-24', '2026-12-25T00:00Z'), null);
 });
 test('Mismatched readers, malformed sources and duplicate entries never render',()=>{
   assert.equal(validCreditJournal(journal,'reader'),true);

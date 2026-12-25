@@ -41,7 +41,7 @@ Set up a monthly budget, track upcoming bills, and follow savings goals. Explore
 ## App access notes
 
 ```text
-Tap Explore a sample household on the welcome screen to try fictional data without sign-in. Try Categorize a purchase, Adjust a budget limit, or Mark a bill paid. The sample resets when you leave. Use the dedicated secure App access details to review saved records. In Settings > Access, Review account deletion opens the deletion flow. Production accounts can track scores and savings goals manually.
+Tap Explore a sample household to try fictional data without sign-in. The sample resets when you leave. Use the secure App access details to sign in. Open Credit center from More or the sidebar to add and edit a manual score, switch histories, and find official report links. Signed-out Help also links to free U.S. reports. Settings > Access > Review account deletion opens the deletion review.
 ```
 
 Declare that **some functionality is restricted**. Provide usable, durable

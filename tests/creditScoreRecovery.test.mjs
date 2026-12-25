@@ -18,7 +18,14 @@ function load(path, modules) {
   return exports;
 }
 
-function workspace() {
+function findProps(element, matches) {
+  if (Array.isArray(element)) return element.map(child => findProps(child, matches)).find(Boolean);
+  if (!element?.props) return;
+  if (typeof element.type === 'function') return findProps(element.type(element.props), matches);
+  return matches(element) ? element.props : findProps(element.props.children, matches);
+}
+
+function workspace(journal = initial, children) {
   const states = [];
   const refs = [];
   let stateIndex = 0;
@@ -51,7 +58,7 @@ function workspace() {
   const requests = [];
   const writes = [];
   const props = {
-    journal: initial, navigation: { choice: '', limit: 8 }, busy: false,
+    journal, children, navigation: { choice: '', limit: 8 }, busy: false,
     async commit(change) {
       writes.push(change);
       if (writes.length === 1) throw new Error('Couldn’t confirm the change.');
@@ -65,25 +72,158 @@ function workspace() {
     },
   };
 
-  function query(type, label) {
+  function render() {
     stateIndex = 0;
     refIndex = 0;
-    function find(element) {
-      if (Array.isArray(element)) return element.map(find).find(Boolean);
-      if (!element?.props) return;
-      if (typeof element.type === 'function') return find(element.type(element.props));
-      if (element.type === type && [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label)) return element.props;
-      return find(element.props.children);
-    }
-    return find(CreditScores(props));
+    return CreditScores(props);
+  }
+
+  function query(type, label) {
+    return findProps(render(), element => element.type === type &&
+      [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label));
   }
 
   async function press(type, label) {
     query(type, label).onPress();
     await new Promise(setImmediate);
   }
-  return { fresh, requests, writes, query, press };
+  return { fresh, requests, writes, query, press, render };
 }
+
+async function exportWorkspace() {
+  const state = [];
+  const refs = [];
+  const mount = [];
+  const reads = [];
+  const files = [];
+  const reader = { journal: initial, availability: Promise.resolve() };
+  let stateIndex;
+  let refIndex;
+  const node = (type, props) => ({ type, props });
+  const requestDeadline = load('../apps/mintea/lib/requestDeadline.ts', {});
+  const { prepareFileHandoff } = load('../apps/mintea/lib/fileHandoff.ts', { './requestDeadline': requestDeadline });
+  const { saveTextFile } = load('../apps/mintea/lib/saveFile.ts', {
+    './nativeFiles': {
+      async sharePrivateFile(name, contents, mime, { isCurrent, verifyBeforeHandoff, handoff }) {
+        await prepareFileHandoff(async signal => {
+          await reader.availability;
+          if (!signal.aborted && isCurrent()) await verifyBeforeHandoff(signal);
+        }, handoff);
+        if (!isCurrent() || handoff.signal.aborted) return false;
+        handoff.onHandoff();
+        files.push({ name, contents, mime });
+        return true;
+      },
+    },
+  });
+  const { default: Credit } = load('../apps/mintea/app/credit.tsx', {
+    react: {
+      useRef(value) {
+        const index = refIndex++;
+        return refs[index] ??= { current: value };
+      },
+      useState(value) {
+        const index = stateIndex++;
+        if (!(index in state)) state[index] = typeof value === 'function' ? value() : value;
+        return [state[index], next => { state[index] = next; }];
+      },
+      useCallback: callback => callback,
+      useLayoutEffect: effect => mount.push(effect),
+      useEffect() {},
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node },
+    'react-native': { AppState: { currentState: 'active' }, Platform: { OS: 'ios' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
+    '@tanstack/react-query': { useQuery: () => ({}), onlineManager: { isOnline: () => true } },
+    'expo-router': { useIsFocused: () => true },
+    '@mintea/core': {
+      ...journalDomain, profileQuery() {}, async getCreditJournal(_client, viewer) {
+        reads.push(viewer);
+        return reader.journal;
+      },
+    },
+    '../components/credit/CreditReportSession': { CreditReportSession: 'CreditReportSession' },
+    '../components/credit/CreditReports': { CreditReports: 'CreditReports' },
+    '../components/credit/CreditScores': { CreditScores: 'CreditScores' },
+    '../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../components/ui': { ErrorNotice: 'ErrorNotice', Loading: 'Loading', ModalHeader: 'ModalHeader', Screen: 'Screen' },
+    '../lib/auth': { useAuth: () => ({ client: {}, queryViewer: initial.userId, session: { user: { id: initial.userId } }, isCurrentSession: () => true }) },
+    '../lib/breakpoints': { useBreakpoint: () => ({ width: 320, fontScale: 1 }) },
+    '../lib/deviceLock': { useDeviceLock: () => null },
+    '../lib/deviceLockState': {},
+    '../lib/requestDeadline': requestDeadline,
+    '../lib/saveFile': { saveTextFile },
+    '../lib/useDismiss': { useDismiss: () => () => {} },
+  });
+
+  function scores() {
+    stateIndex = 0;
+    refIndex = 0;
+    mount.length = 0;
+    const access = Credit().props.children;
+    const body = access.type(access.props);
+    return findProps(body.type(body.props), element => element.type === 'CreditScores');
+  }
+  scores();
+  const close = mount[0]();
+  await new Promise(setImmediate);
+  return { reader, reads, files, scores, close };
+}
+
+test('a credit export checks the journal immediately before handoff and rejects a newly changed copy', async () => {
+  const screen = await exportWorkspace();
+  let makeAvailable;
+  screen.reader.availability = new Promise(resolve => { makeAvailable = resolve; });
+  const attempt = screen.scores().download();
+  assert.deepEqual(screen.reads, ['reader']);
+  screen.reader.journal = { ...initial, entries: [{ ...original, score: 731, revision: 2 }] };
+  makeAvailable();
+  await assert.rejects(attempt, /Your history changed/);
+  assert.equal(screen.scores().journal.entries[0].score, 731);
+  assert.deepEqual(screen.files, []);
+
+  await screen.scores().download();
+  assert.deepEqual(screen.reads, ['reader', 'reader', 'reader']);
+  assert.deepEqual(screen.files, [{ name: 'mintea-credit-history.json', mime: 'application/json',
+    contents: journalDomain.creditJournalExport(screen.reader.journal) }]);
+  screen.close();
+});
+
+test('leaving the credit workspace cancels export preparation before any new private read or handoff', async () => {
+  const screen = await exportWorkspace();
+  let makeAvailable;
+  screen.reader.availability = new Promise(resolve => { makeAvailable = resolve; });
+  const stopped = assert.rejects(screen.scores().download(), /The export check ended/);
+  screen.close();
+  makeAvailable();
+  await stopped;
+  assert.deepEqual(screen.reads, ['reader']);
+  assert.deepEqual(screen.files, []);
+});
+
+test('score history choices next to the chart identify each source and the age of its latest score', () => {
+  const otherBureau = { ...original, id: 'equifax', bureau: 'Equifax', score: 734, asOf: initial.today };
+  const otherModel = { ...original, id: 'vantage', model: 'VANTAGE_SCORE_4_0', score: 712, asOf: '2026-12-23' };
+  const older = { ...original, id: 'older', score: 690, asOf: '2026-11-01' };
+  const reports = { type: 'Reports', props: {} };
+  const screen = workspace({ ...initial, entries: [original, otherBureau, otherModel, older] }, reports);
+  const label = 'Score history by bureau and model';
+  const choices = screen.query('CreditOptions', label);
+  assert.equal(screen.render().props.children[2], reports);
+  assert.equal(choices.current, 'Equifax/FICO_SCORE_8');
+  assert.deepEqual(choices.options, [
+    { id: 'Equifax/FICO_SCORE_8', name: 'Equifax · FICO Score 8', description: 'Latest score 734 · 2026-12-24 · today' },
+    { id: 'Experian/VANTAGE_SCORE_4_0', name: 'Experian · VantageScore 4.0', description: 'Latest score 712 · 2026-12-23 · 1 day old' },
+    { id: 'Experian/FICO_SCORE_8', name: 'Experian · FICO Score 8', description: 'Latest score 700 · 2026-12-01 · 23 days old' },
+  ]);
+  choices.change('Experian/FICO_SCORE_8');
+  assert.ok(screen.query('Text', 'Entered by you · Score dated 2026-12-01 · 23 days old'));
+  assert.ok(screen.query('Pressable', 'Edit score 690 on 2026-11-01'));
+  assert.equal(screen.query('Pressable', 'Edit score 712 on 2026-12-23'), undefined);
+
+  const empty = workspace({ ...initial, entries: [] });
+  assert.ok(empty.query('Text', 'Track your credit'));
+  assert.equal(empty.query('CreditOptions', label), undefined);
+});
 
 test('checking an edit re-reads the journal, preserves its draft and requires review of the current score', async () => {
   const screen = workspace();
