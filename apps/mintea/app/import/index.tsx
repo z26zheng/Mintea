@@ -805,7 +805,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
             input: {
               ...(previous ?? input),
               bankStatement: {
-                format: bankStatement.format, readerId, requestId: randomUUID(),
+                // QuickBooks Web Connect uses the existing OFX receipt format.
+                format: bankStatement.format === 'qbo' ? 'ofx' : bankStatement.format, readerId, requestId: randomUUID(),
                 ...(previous ? { previousRequestId: previous.bankStatement.requestId } : {}),
                 destination: previous?.bankStatement.destination ?? {
                   name, owner_user_id, household_id, visibility, type, is_manual, plaid_item_id, plaid_account_id,
@@ -926,7 +927,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
                         detail={bridgeLabel ?? (bankStatement ? `${camtCurrency ? 'CAMT.053' : bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
                           : source ? maskCsvAccountText(source.name, sourceNumber)
-                            : 'Choose a CSV, OFX, QFX or CAMT.053 statement.')} />
+                            : 'Choose a CSV, OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053 statement.')} />
                     </View>
                   </View>
                   {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
@@ -1218,7 +1219,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           )}
         </View>
       ) : (
-        <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app can read CSV, OFX, QFX and CAMT.053 statements." /></View>
+        <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app reads CSV, OFX, QFX, QuickBooks Web Connect (.qbo) and CAMT.053 statements." /></View>
       )}
       <View className="px-4 pb-8 md:px-7">
         {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}

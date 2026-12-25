@@ -1,6 +1,7 @@
 import type {
   AmountSign, ColumnMapping, CsvAmountFormat, CsvImportApproval, DateOrder, ImportPlan, parseTransactionCsvFile,
 } from '@mintea/core';
+import type { BankStatementFileFormat } from './filePolicy';
 
 type AccountIdentity = {
   id: string;
@@ -35,7 +36,7 @@ export type CsvStatementFormat = { dateOrder?: DateOrder; amountSign?: AmountSig
 export type StatementSource = ReturnType<typeof parseTransactionCsvFile> & {
   name: string;
   revision: number;
-  bankStatement?: { format: 'ofx' | 'qfx' | 'camt'; accountType: 'bank' | 'credit-card'; currency: string } |
+  bankStatement?: { format: BankStatementFileFormat; accountType: 'bank' | 'credit-card'; currency: string } |
     { format: 'simplefin'; accountType: 'unspecified'; currency: string };
 };
 

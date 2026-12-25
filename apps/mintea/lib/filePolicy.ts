@@ -33,13 +33,15 @@ export function checkedCsv(name: string, text: string): string {
   return text.replace(/^\uFEFF/, '');
 }
 
-export function statementFileFormat(name: string) {
+export type BankStatementFileFormat = 'ofx' | 'qfx' | 'qbo' | 'camt';
+
+export function statementFileFormat(name: string): 'csv' | BankStatementFileFormat {
   const extension = name.split('.').at(-1)?.toLowerCase();
   if (name.includes('.')) {
     if (extension === 'xml' || extension === 'camt') return 'camt';
-    if (extension === 'csv' || extension === 'ofx' || extension === 'qfx') return extension;
+    if (extension === 'csv' || extension === 'ofx' || extension === 'qfx' || extension === 'qbo') return extension;
   }
-  throw new Error('Choose a CSV, OFX, QFX or CAMT.053 bank statement file.');
+  throw new Error('Choose a CSV, OFX, QFX, QBO or CAMT.053 bank statement file.');
 }
 
 const windows1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
@@ -54,7 +56,7 @@ function ofxEncoding(label: string | undefined) {
 }
 
 export function readOfxText(bytes: Uint8Array) {
-  const error = () => new Error('Could not read the OFX or QFX text. Download a UTF-8, Windows-1252 or CSV export.');
+  const error = () => new Error('Could not read the OFX, QFX or QBO text. Download a UTF-8, Windows-1252 or CSV export.');
   const prefix = String.fromCharCode(...bytes.subarray(0, 1024)).split(/<OFX\s*>/i)[0]!;
   const charsetLabel = /^CHARSET:[^\S\r\n]*([^\s]+)/im.exec(prefix)?.[1]?.toLowerCase();
   const legacyLabel = /^ENCODING:[^\S\r\n]*([^\s]+)/im.exec(prefix)?.[1]?.toLowerCase();
