@@ -401,9 +401,9 @@ export function useRecurringBills(
   const trackingReady = tracking.isSuccess && tracking.fetchStatus === 'idle' &&
     queryClient.getQueryState(query.queryKey)?.isInvalidated === false && !profile.isFetching && !update.isPending;
   const subscriptionHistory = useMemo(() => includeSubscriptionHistory && focused && hasScope && trackingReady && tracking.data && currentHistory
-    ? subscriptionSpendingHistory({ ...tracking.data, scope: { userId, householdId }, today,
+    ? subscriptionSpendingHistory({ ...tracking.data, reviewedPaymentMatches: data?.reviewedPaymentMatches, scope: { userId, householdId }, today,
       ledger: currentHistory.payments, accounts: currentHistory.accounts, truncated: currentHistory.truncated })
-    : undefined, [includeSubscriptionHistory, focused, hasScope, trackingReady, tracking.data, currentHistory, userId, householdId, today]);
+    : undefined, [includeSubscriptionHistory, focused, hasScope, trackingReady, tracking.data, data, currentHistory, userId, householdId, today]);
 
   function prepareCalendar(signal: AbortSignal) {
     if (!hasScope) throw new Error('Your household could not load. Refresh and try again.');

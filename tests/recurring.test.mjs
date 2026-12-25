@@ -242,6 +242,7 @@ test('tracking a subscription checks current scope and payments before every sav
       recurringBillsQuery: (_, scope) => ({ initial: displayedHistory, queryKey: ['history', scope.today] }),
       billPlansQuery: () => ({ initial: { plans, overrides, reviewedPaymentMatches }, queryKey: ['tracking'] }),
       isCalendarBillCadence, buildRecurringWorkspace, matchesMovedBillDate, movedBillDatesOutsideCalendar,
+      subscriptionSpendingHistory: recurring.subscriptionSpendingHistory,
       isActiveBillAccount: recurring.isActiveBillAccount,
       fetchProfile: async () => { await waitForProfile; return currentProfile; }, toIsoDateInTimeZone: () => currentDay,
       fetchRecurringHistory: async () => currentHistory,
@@ -262,7 +263,8 @@ test('tracking a subscription checks current scope and payments before every sav
       },
       saveBillOccurrence: (_client, ...input) => restored.push(input),
     },
-    './useReportingDate': { useReportingDate: (timezone) => timezone === 'UTC' ? '2027-01-02' : today },
+    './useReportingDate': { useReportingDate: (timezone) => timezone === 'UTC' ? '2027-01-02' : today,
+      reportingProfileRefresh: () => ({}) },
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
     './requestDeadline': { withRequestDeadline: (run, message, ms) => withRequestDeadline(run, message, manualDeadline ?? ms) },
     '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
@@ -308,6 +310,33 @@ test('tracking a subscription checks current scope and payments before every sav
     displayedHistory = { ...displayedHistory, paymentRevisions: new Map([[old.payment_id, '2025-11-30T12:00:00.000002Z']]) };
     const refreshed = hooks.useRecurringBills().data;
     assert.deepEqual(refreshed.reviewedPaymentMatches, []);
+    displayedHistory = initial;
+    reviewedPaymentMatches = undefined;
+    plans = [];
+  });
+  await context.test('subscription totals use the same observed and projected payment revisions as the calendar', () => {
+    const account = { ...REFERENCE.accounts[0], household_id: 'family', owner_user_id: 'reader', currency: 'USD', visibility: 'private' };
+    const match = { bill_id: 'music', nominal_date: '2026-12-14', payment_id: 'debit', payment_date: '2026-12-14',
+      amount_cents: 1299, plan_revision: 'schedule', occurrence_revision: null, payment_revision: '2026-12-14T12:00:00.000001Z' };
+    const edited = '2026-12-14T12:00:00.000002Z';
+    plans = [{ id: match.bill_id, name: 'Music', account_id: account.id, user_id: 'reader', household_id: 'family',
+      updated_at: match.plan_revision, state: 'tracked', currency: 'USD', classification: 'subscription', cadence: 'monthly',
+      anchor_date: match.nominal_date, amount_cents: match.amount_cents, source_payment_id: null, evidence_ids: [] }];
+    reviewedPaymentMatches = [match];
+    const read = () => hooks.useRecurringBills(false, undefined, false, true, true).subscriptionHistory;
+    displayedHistory = { accounts: [account], bills: [], payments: [], truncated: true, paymentRevisions: new Map() };
+    assert.equal(read().months[0].currencies[0].amountCents, 1299n);
+    // Recategorizing the payment can remove it from the debit projection.
+    displayedHistory = { ...displayedHistory, paymentRevisions: new Map([[match.payment_id, edited]]) };
+    assert.deepEqual(read().months, []);
+    // The ledger itself can independently arrive at a newer revision.
+    displayedHistory = { ...displayedHistory, paymentRevisions: new Map(), payments: [{
+      id: match.payment_id, accountId: account.id, currency: 'USD', date: match.payment_date,
+      amountCents: match.amount_cents, updatedAt: edited, payee: 'Other vendor', normalizedName: 'other vendor',
+    }] };
+    assert.deepEqual(read().months, []);
+    reviewedPaymentMatches = [{ ...match, payment_revision: edited }];
+    assert.equal(read().months[0].currencies[0].amountCents, 1299n);
     displayedHistory = initial;
     reviewedPaymentMatches = undefined;
     plans = [];
