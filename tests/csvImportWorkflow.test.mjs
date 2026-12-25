@@ -303,6 +303,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     reload() { return browser.dispatchEvent(new Event('beforeunload', { cancelable: true })); },
     pauseRefresh(promise) { queryRefresh = promise; },
     choose: (result) => { nextFile = result; },
+    takeAccountSuggestion() {
+      return setup.statementDestination.accountCreation.take('import', readerId, 'home', setup.revision, sessionScope);
+    },
     suggestDestination(account, origin = 'account-detail', preceding = origin) {
       previousRoute = preceding;
       setup.statementDestination.remember({
@@ -730,6 +733,41 @@ test('OFX, QFX and XML QBO card statements require confirmation and preserve rev
   }
 });
 
+test('the first typed statement suggests a matching manual account and still requires destination confirmation', async () => {
+  const accounts = [];
+  const view = workflow(accounts);
+  view.choose({ format: 'qfx', name: 'private-card.qfx', text:
+    `<OFX><CREDITCARDMSGSRSV1><CCSTMTTRNRS><CCSTMTRS><CURDEF>CAD</CURDEF>
+    <CCACCTFROM><ACCTID>fictional-card</ACCTID></CCACCTFROM><BANKTRANLIST>
+    <STMTTRN><DTPOSTED>20261223</DTPOSTED><TRNAMT>-12.75</TRNAMT><FITID>fixture-charge</FITID><NAME>Tea shop</NAME></STMTTRN>
+    </BANKTRANLIST></CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>` });
+  await view.show().button('Choose statement file').onPress();
+  const first = view.show();
+  assert.match(first.text, /Add a manual credit card in CAD/);
+  first.button('Add manual account').onPress();
+  assert.deepEqual(view.modalOpeners[0].href, { pathname: '/account/new', params: { fromStatement: '1' } });
+  const suggestion = view.takeAccountSuggestion();
+  assert.deepEqual(suggestion, { type: 'credit', currency: 'CAD', originatingRoute: 'import',
+    viewer: 'reader', householdId: 'home', revision: 0, sessionScope: suggestion.sessionScope });
+  assert.equal(view.takeAccountSuggestion(), undefined);
+
+  const created = { ...account, id: 'first-card', currency: 'CAD', type: 'credit', is_asset: false };
+  accounts.push(created);
+  view.rotateAccess();
+  const returned = view.show();
+  assert.equal(returned.section('Statement file').detail, 'QFX · CAD credit card');
+  assert.equal(returned.accountPicker.selectedId, null);
+  assert.equal(returned.singleAccount.disabled, true);
+  returned.button('Choose account').onPress();
+  view.show().accountPicker.onSelect(created);
+  const chosen = view.show();
+  assert.equal(chosen.singleAccount['aria-checked'], false);
+  assert.equal(chosen.button('Preview import'), undefined);
+  chosen.singleAccount.onPress();
+  assert.equal(view.show().button('Preview import').disabled, false);
+  assert.deepEqual(view.requests, []);
+});
+
 test('legacy Web Connect bank statements use the OFX receipt and keep account references local', async () => {
   const cad = { ...account, id: 'cad-checking', currency: 'CAD' };
   const view = workflow([account, cad]);
@@ -918,6 +956,10 @@ test('CAMT.053 keeps statement signs and requires the original bank account in t
   assert.equal(unavailable.accountPicker.accounts.length, 0);
   assert.equal(unavailable.button('Choose account'), undefined);
   assert.match(unavailable.text, /Add a manual bank account in USD, or choose another file/);
+  unavailable.button('Add manual account').onPress();
+  const suggestion = unmatched.takeAccountSuggestion();
+  assert.equal(suggestion.type, 'depository');
+  assert.equal(suggestion.currency, 'USD');
   assert.equal(unavailable.button('Preview import'), undefined);
 });
 
@@ -1390,6 +1432,7 @@ test('a first CSV stays open through account setup and requires an explicit dest
     assert.equal(empty.button('Preview import').disabled, true);
     empty.button('Add manual account').onPress();
     assert.equal(view.modalOpeners[0].href, '/account/new');
+    assert.equal(view.takeAccountSuggestion(), undefined);
     accounts.push(account);
     view.rotateAccess();
     const back = view.show();

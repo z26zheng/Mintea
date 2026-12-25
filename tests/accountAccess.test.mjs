@@ -3,7 +3,7 @@ import test from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
 
 import {
-  accountAccessFingerprint, createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup,
+  accountAccessFingerprint, createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransferAccountSetup,
   keepPersonalPlans, verifiedOutcomeAccount,
 } from '../apps/mintea/lib/accountAccess.ts';
 
@@ -99,6 +99,30 @@ test('a statement can return through one owned account addition only in its orig
   ]) assert.equal(read(scope), undefined);
   receipt.clearStatement();
   assert.equal(read(next), undefined);
+});
+
+test('statement account suggestions are one-shot and limited to their route and access scope', () => {
+  const { accountCreation } = createStatementDestinationSetup();
+  const sessionScope = {};
+  const suggestion = { originatingRoute: 'import', viewer, householdId: household, revision: 3, sessionScope,
+    type: 'credit', currency: 'CAD' };
+  const read = (route = 'import', user = viewer, home = household, revision = 3, session = sessionScope) =>
+    accountCreation.take(route, user, home, revision, session);
+  for (const mismatched of [
+    ['activity'], ['import', partner], ['import', viewer, 'other-home'], ['import', viewer, household, 4],
+    ['import', viewer, household, 3, {}],
+  ]) {
+    accountCreation.remember(suggestion);
+    assert.equal(read(...mismatched), undefined);
+    assert.equal(read(), undefined);
+  }
+  accountCreation.remember(suggestion);
+  accountCreation.clear('activity');
+  assert.equal(read(), suggestion);
+  assert.equal(read(), undefined);
+  accountCreation.remember(suggestion);
+  accountCreation.clear('import');
+  assert.equal(read(), undefined);
 });
 
 test('returning before a slow access refresh retains the file for the next scene, while cancel expires it', async () => {

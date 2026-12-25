@@ -9,7 +9,7 @@ import { useAuth } from './auth';
 import type { SignInStatus } from './authFlow';
 import { linkTabRefresh } from './tabRefresh';
 import {
-  createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransferAccountSetup,
+  createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup,
   isAccessRecovery, keepPersonalPlans, readAccountAccess,
   type AccountRecordingReceipt, type AccountRecoveryExit,
 } from './accountAccess';
@@ -23,6 +23,7 @@ type Monitor = ReturnType<typeof createAccountAccessMonitor<QueryClient>>;
 type AccessContext = {
   monitor: Monitor; managed: boolean; transferSetup: ReturnType<typeof createTransferAccountSetup>;
   statementDestination: ReturnType<typeof createStatementDestinationSetup>;
+  transactionMoveRecovery: ReturnType<typeof createTransactionMoveRecovery>;
 } & ReturnType<Monitor['getSnapshot']>;
 
 const AccountAccessContext = createContext<AccessContext | null>(null);
@@ -41,6 +42,8 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
   const transferSetup = useMemo(() => createTransferAccountSetup(), [monitor]);
   const statementDestination = useMemo(() => createStatementDestinationSetup(), [monitor, sessionScope]);
   const state = useSyncExternalStore(monitor.subscribe, monitor.getSnapshot, monitor.getSnapshot);
+  const householdId = monitor.lastVerifiedHousehold();
+  const transactionMoveRecovery = useMemo(() => createTransactionMoveRecovery(), [monitor, sessionScope, householdId]);
 
   useEffect(() => () => state.cache.clear(), [state.cache]);
 
@@ -121,8 +124,8 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
     if (queryViewer && Platform.OS === 'web') return linkTabRefresh(monitor);
   }, [monitor, queryViewer]);
 
-  const access = useMemo(() => ({ ...state, managed, monitor, transferSetup, statementDestination }),
-    [state, managed, monitor, transferSetup, statementDestination]);
+  const access = useMemo(() => ({ ...state, managed, monitor, transferSetup, statementDestination, transactionMoveRecovery }),
+    [state, managed, monitor, transferSetup, statementDestination, transactionMoveRecovery]);
   return (
     <AccountAccessContext.Provider value={access}>
       <QueryClientProvider client={state.cache}>

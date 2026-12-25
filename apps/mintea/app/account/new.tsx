@@ -1,7 +1,7 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { Link, useIsFocused, useLocalSearchParams, type LinkProps } from 'expo-router';
+import { Link, useIsFocused, useLocalSearchParams, useNavigation, useRoute, type LinkProps } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -19,13 +19,14 @@ import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDraftExit } from '../../components/useDraftExit';
-import { verifiedOutcomeAccount, type AccountRecordingReceipt } from '../../lib/accountAccess';
+import { verifiedOutcomeAccount, type AccountRecordingReceipt, type StatementAccountSuggestion } from '../../lib/accountAccess';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
-import { useAccountFormReceipt, useTransferAccountSetup } from '../../lib/accountAccessBoundary';
+import { useAccountFormReceipt, useStatementSetup, useTransferAccountSetup } from '../../lib/accountAccessBoundary';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useRememberCreatedAccountFocus, useReplaceRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
+import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { accountTypeColumns, normalizeOpeningBalance } from '../../lib/manualAccountEntry';
 import { confirmActivityAccountSetup } from '../../lib/recordedActivityOutcome';
 import { useTheme } from '../../lib/theme';
@@ -58,6 +59,7 @@ type AccountAttempt = {
   viewer: string;
   session: object;
   transferSetup?: string;
+  statement?: StatementAccountSuggestion;
   recordActivity?: { revision: number; sessionScope: object; activityReturn?: string };
   recovery: AccountCreationAttempt;
   withoutRecovery: boolean;
@@ -73,13 +75,18 @@ const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listen
 const readOnline = () => onlineManager.isOnline();
 
 function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<object> }) {
-  const { client, session, sessionScope, queryViewer } = useAuth();
+  const { client, session, sessionScope, queryViewer, isCurrentSession } = useAuth();
   const replaceModal = useReplaceRouteModal();
   const rememberCreatedAccountFocus = useRememberCreatedAccountFocus();
-  const { transferSetup, recordActivity, activityReturn } = useLocalSearchParams<{
-    transferSetup?: string; recordActivity?: string; activityReturn?: string;
+  const { transferSetup, recordActivity, activityReturn, fromStatement } = useLocalSearchParams<{
+    transferSetup?: string; recordActivity?: string; activityReturn?: string; fromStatement?: string | string[];
   }>();
   const { handoff, monitor, revision } = useTransferAccountSetup();
+  const { receipt: sceneReceipt, statementDestination, scope: statementAccess } = useStatementSetup();
+  const statementCreation = fromStatement === '1' || (Array.isArray(fromStatement) && fromStatement.includes('1')) ||
+    sceneReceipt.hasStatementAccountOrigin();
+  const navigation = useNavigation();
+  const { key: routeKey } = useRoute();
   const focused = useIsFocused();
   const { colors } = useTheme();
   const dismiss = useDismiss('/(tabs)/accounts');
@@ -90,7 +97,8 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   // Match the Activity label on the bottom bar and rail, and Transactions on the full sidebar.
   const activityLabel = width < 1060 ? 'Open Activity' : 'Open Transactions';
   const [typeWidth, setTypeWidth] = useState(0);
-  const columns = accountTypeColumns(typeWidth, fontScale);
+  const [webTextScale, setWebTextScale] = useState(1);
+  const columns = accountTypeColumns(typeWidth, Math.max(fontScale, webTextScale));
   const profile = useQuery(profileQuery(client));
   const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
   const creationScope = householdId && queryViewer && queryViewer === session?.user.id && profile.isSuccess && !profile.isPaused &&
@@ -121,12 +129,44 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     enabled: Boolean(householdId) && !profile.isError && !profile.isPaused,
   });
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
+  const [selectedKind, setSelectedKind] = useState<typeof cash | null>(null);
+  const [statementSuggestion, setStatementSuggestion] = useState<StatementAccountSuggestion | null>();
+  const [reviewStatement, setReviewStatement] = useState(false);
+  const statementDetailsId = useId();
+  const statementFocus = useInlineFocus<'details' | 'save'>();
+  const creationViewer = creationScope?.viewerId;
+  useLayoutEffect(() => {
+    if (!statementCreation) return;
+    // This receipt outlives the revision-keyed editor. Keep the origin,
+    // without retaining the suggestion once the editor is unmounted.
+    sceneReceipt.markStatementAccountOrigin();
+    if (statementSuggestion !== undefined || !focused || !creationViewer || !householdId ||
+        monitor.getSnapshot().revision !== revision || !monitor.verifiedScope()) return;
+    const stack = navigation.getState();
+    if (!stack || stack.routes[stack.index]?.key !== routeKey) return;
+    const suggestion = transferSetup || recordActivity === '1' ? undefined : statementDestination.accountCreation.take(
+      stack.routes[stack.index - 1]?.key, creationViewer, householdId, revision, sessionScope);
+    setStatementSuggestion((current) => current === undefined ? suggestion ?? null : current);
+  }, [statementCreation, sceneReceipt, statementSuggestion, focused, creationViewer, householdId, transferSetup, recordActivity,
+    monitor, revision, navigation, routeKey, statementDestination, sessionScope]);
+  const statement = statementSuggestion && statementSuggestion.viewer === creationViewer && statementSuggestion.householdId === householdId &&
+    statementSuggestion.revision === revision && statementSuggestion.sessionScope === sessionScope ? statementSuggestion : undefined;
   const destinationCurrency = typeof transferSetup === 'string' && session && householdId
     ? handoff.destinationCurrency(transferSetup, session.user.id, householdId, sessionScope) : undefined;
-  const initialCurrency = destinationCurrency ?? defaultCurrency.data;
+  const initialCurrency = statement?.currency ?? destinationCurrency ?? defaultCurrency.data;
   const currency = selectedCurrency ?? initialCurrency;
   const canUseCurrency = Boolean(currency && isManualAccountCurrency(currency));
-  const [kind, setKind] = useState(cash);
+  const initialKind = accountTypes.find((option) => option.type === statement?.type) ?? cash;
+  const kind = selectedKind ?? initialKind;
+  const statementMismatch = Boolean(statement && (currency !== statement.currency || kind.type !== statement.type));
+  const statementSelection = `${currency} ${kind.type === 'depository' ? 'bank account' : kind.name.toLowerCase()}`;
+  const liveStatement = useRef<{ suggestion: StatementAccountSuggestion; matches: boolean } | null>(null);
+  liveStatement.current = statementSuggestion ? { suggestion: statementSuggestion, matches: Boolean(statement && !statementMismatch) } : null;
+  function statementIsCurrent(suggestion: StatementAccountSuggestion | undefined) {
+    return Boolean(suggestion && liveStatement.current?.suggestion === suggestion && isCurrentSession() &&
+      currentSessionScope.current === suggestion.sessionScope && liveCreation.current?.key === `${suggestion.viewer}.${suggestion.householdId}` &&
+      monitor.getSnapshot().revision === suggestion.revision && Boolean(monitor.verifiedScope()));
+  }
   const [name, setName] = useState('');
   const [balanceDrafts, setBalanceDrafts] = useState<Partial<Record<string, BalanceDraft>>>({});
   const { amount: balance, touched: balanceTouched, direction } = (currency ? balanceDrafts[currency] : undefined) ?? emptyBalance;
@@ -191,7 +231,16 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
 
   function completeAccount(accountId: string, request: AccountAttempt) {
     const scope = { viewerId: request.viewer, householdId: request.input.householdId };
-    if (currentSessionScope.current !== request.session || liveCreation.current?.key !== `${scope.viewerId}.${scope.householdId}`) return;
+    if (currentSessionScope.current !== request.session) return;
+    if (liveCreation.current?.key !== `${scope.viewerId}.${scope.householdId}` ||
+        (request.statement && !statementIsCurrent(request.statement))) {
+      // The account can already be visible to the access monitor when the
+      // response arrives. Only that exact addition can finish the old scene.
+      if (!request.statement || !isCurrentSession() || !monitor.verifiedScope() || !monitor.verifiedAccountAdded({
+        accountId, viewer: request.viewer, householdId: request.input.householdId,
+        revision: request.statement.revision, sessionScope: request.session,
+      })) return;
+    }
     void waitForAccountRecoveryStorage(manualRecovery.forget(scope, request.recovery)).catch(() => {});
     if (request.transferSetup && currentSessionScope.current === sessionScope) {
       handoff.confirm(request.transferSetup, request.viewer, request.input.householdId, accountId);
@@ -216,12 +265,15 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   }
 
   const create = useMutation({
-    mutationFn: async ({ input, viewer, session, recovery, withoutRecovery }: AccountAttempt) => {
+    mutationFn: async ({ input, viewer, session, recovery, withoutRecovery, statement }: AccountAttempt) => {
       if (!withoutRecovery) {
         let reserved;
         try { reserved = await waitForAccountRecoveryStorage(manualRecovery.reserve({ viewerId: viewer, householdId: input.householdId }, recovery)); }
         catch { throw new AccountRecoveryUnavailable(); }
         if (!reserved) throw new EarlierAccountPending();
+      }
+      if (statement && !statementIsCurrent(statement)) {
+        throw Object.assign(new Error('Account access changed. Return to the statement to try again.'), { code: '42501' });
       }
       if (currentSessionScope.current !== session || liveCreation.current?.key !== `${viewer}.${input.householdId}`) {
         throw new Error('The account form changed before saving. Check the earlier save before trying again.');
@@ -265,10 +317,14 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const storageUnavailable = recovery.isError || create.error instanceof AccountRecoveryUnavailable;
   const waitsForRecovery = !earlier && recovery.isPending && !storageUnavailable;
   const needsCheck = Boolean(earlier && checkStatus !== 'missing');
-  const saveBlocked = !creationScope || waitsForRecovery || needsCheck || forgetting || inactiveConflict || (earlierAttempt && !earlier);
+  // React reconnects layout effects after revealing a hidden screen. Render
+  // from the verified scope now, and keep live refs for event and async guards.
+  const statementUnavailable = statementCreation && (!statement || !focused || !statementAccess);
+  const saveBlocked = !creationScope || statementUnavailable || statementMismatch ||
+    waitsForRecovery || needsCheck || forgetting || inactiveConflict || (earlierAttempt && !earlier);
   const inputsLocked = create.isPending || Boolean(saveIssue) || completed;
   const exit = useDraftExit({
-    dirty: !completed && Boolean(name.trim() || hasBalanceDraft || kind !== cash ||
+    dirty: !completed && Boolean(name.trim() || hasBalanceDraft || kind !== initialKind ||
       visibility !== 'private' || (selectedCurrency && selectedCurrency !== initialCurrency)),
     busy: create.isPending, dismiss, onSave: householdReady && !inputsLocked && !saveBlocked && !storageUnavailable ? save : undefined,
     onEscape: recording ? closeSaved : undefined,
@@ -373,11 +429,25 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
 
   function changeKind(option: typeof kind) {
     if (option.key === kind.key || attempt.current || completed) return;
-    setKind(option);
-    if (option.isAsset === kind.isAsset) return;
+    if (liveStatement.current && !statementIsCurrent(statement)) return;
+    setSelectedKind(option);
+    if (statement || option.isAsset === kind.isAsset) return;
     // An overdraft and a credit describe different balances when switching between assets and debts.
     setBalanceDrafts((drafts) => Object.fromEntries(Object.entries(drafts).map(([code, draft]) =>
       [code, draft && { ...draft, direction: 'usual' as const }])));
+  }
+
+  function closeStatementDetails() {
+    statementFocus.request('details');
+    setReviewStatement(false);
+  }
+
+  function restoreStatementDetails() {
+    if (inputsLocked || attempt.current || !statementIsCurrent(statement)) return;
+    statementFocus.request('save');
+    setSelectedKind(null);
+    setSelectedCurrency(null);
+    setReviewStatement(false);
   }
 
   function reviewVisibility() {
@@ -407,7 +477,9 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   function save(withoutRecovery = false) {
     if (attempt.current || saving.current || completed || !focused || !liveCreation.current || liveCreation.current.key !== creationKey ||
         currentSessionScope.current !== sessionScope || !creationScope || !householdReady ||
-        !canUseCurrency || saveBlocked || withoutRecovery !== storageUnavailable || (withoutRecovery && earlierAttempt)) return;
+        !canUseCurrency || saveBlocked || withoutRecovery !== storageUnavailable || (withoutRecovery && earlierAttempt) ||
+        ((statementCreation || sceneReceipt.hasStatementAccountOrigin()) &&
+          (!liveStatement.current?.matches || !statementIsCurrent(statement)))) return;
     updateBalance({ touched: true });
     setNameTouched(true);
     if (!name.trim()) {
@@ -434,6 +506,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
       recovery: marker,
       withoutRecovery,
       retry: Boolean(earlier),
+      ...(statement ? { statement } : {}),
       ...(typeof transferSetup === 'string' && transferSetup ? { transferSetup }
         : recordActivity === '1' ? { recordActivity: { revision, sessionScope,
           ...(typeof activityReturn === 'string' ? { activityReturn } : {}) } } : {}),
@@ -593,12 +666,68 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     </Screen>
   );
 
+  if (statementCreation && (completed || !statement)) return (
+    <Screen maxWidth="5xl">
+      <ModalHeader title="Add account from statement" closeDisabled={create.isPending || completed} onClose={exit.close} />
+      {exit.confirmation}
+      {completed || (statementSuggestion === undefined && !setupError) ? (
+        <Text role="status" accessibilityLiveRegion="polite" className="px-4 py-3 text-sm text-ink-600 dark:text-ink-300">
+          {completed ? 'Returning to Import…' : 'Checking statement setup…'}
+        </Text>
+      ) : <ErrorNotice message="Account access changed. Return to the statement to try again." />}
+    </Screen>
+  );
+
+  const formInputsLocked = inputsLocked || statementUnavailable;
+  const accountDetails = (
+    <>
+      <View>
+        <Text className="mb-2 text-sm font-medium text-ink-700 dark:text-ink-300">Account type</Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Account type"
+          onLayout={(event) => setTypeWidth(event.nativeEvent.layout.width)}
+          {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})} className="flex-row flex-wrap gap-2">
+          {accountTypes.map((option) => {
+            const selected = option.key === kind.key;
+            return (
+              <Pressable key={option.key} accessibilityRole="radio" accessibilityLabel={option.name}
+                tabIndex={Platform.OS === 'web' ? (selected && !formInputsLocked ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: formInputsLocked }}
+                disabled={formInputsLocked} onPress={() => changeKind(option)}
+                style={{ flexBasis: columns === 3 ? '30%' : columns === 2 ? '45%' : '100%' }}
+                className={`min-w-0 grow gap-2 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 ${columns === 1 ? 'min-h-12 flex-row items-center' : 'min-h-20 justify-center'} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-950'}`}>
+                <Ionicons name={option.icon} size={20} color={colors.accent} accessible={false} aria-hidden />
+                <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">{option.name}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+      {defaultCurrency.data && currency ? (
+        <View className="gap-2">
+          <ManualCurrencyPicker value={currency} household={defaultCurrency.data}
+            disabled={formInputsLocked} onSelect={(code) => {
+              if (attempt.current || code === currency || (liveStatement.current && !statementIsCurrent(statement))) return;
+              setSelectedCurrency(code);
+            }} />
+          {destinationCurrency ? <Text accessibilityLiveRegion="polite" className="text-xs text-ink-600 dark:text-ink-300">
+            {currency === destinationCurrency ? `Use ${destinationCurrency} to match the transfer source.`
+              : `An account in ${currency} can’t receive this transfer. Choose ${destinationCurrency} to match the source.`}
+          </Text> : null}
+        </View>
+      ) : null}
+    </>
+  );
+  const nameField = <Field ref={nameInput} label="Account name" value={name} onChangeText={setName} onBlur={() => setNameTouched(true)}
+    compact={Boolean(statement)} editable={!formInputsLocked}
+    placeholder={statement ? statement.type === 'credit' ? 'Travel card' : 'Checking account' : 'Emergency fund'}
+    returnKeyType="next" submitBehavior="submit"
+    onSubmitEditing={() => { setNameTouched(true); if (name.trim()) balanceInput.current?.focus(); }}
+    error={nameTouched && !name.trim() ? 'Enter an account name.' : undefined} />;
   return (
     <Screen maxWidth="5xl">
-      <ModalHeader title="Add manual account" closeDisabled={create.isPending}
+      <ModalHeader title={statement ? 'Add account from statement' : 'Add manual account'} closeDisabled={create.isPending}
         onClose={() => { if (!saving.current) exit.close(); }} />
       {exit.confirmation}
-      <ScrollView ref={saveFocus.scroll} contentContainerClassName="gap-3 p-4 pb-16" keyboardShouldPersistTaps="handled"
+      <ScrollView ref={saveFocus.scroll} contentContainerClassName={statement ? 'gap-[12px] p-[12px] pb-16 sm:p-4' : 'gap-3 p-4 pb-16'} keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}>
         {setupError || setupPaused ? (
@@ -624,72 +753,69 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
             onPress={() => void startDifferentAccount()} /> : null}
         </Card> : null}
         <View className={`gap-4 ${isLarge ? 'flex-row items-start' : ''}`}>
-          <Card className={`gap-5 p-5 ${isLarge ? 'min-w-0 flex-1' : ''}`}>
-            <Field ref={nameInput} label="Account name" value={name} onChangeText={setName} onBlur={() => setNameTouched(true)}
-              editable={!inputsLocked} placeholder="Emergency fund" returnKeyType="next" submitBehavior="submit"
-              onSubmitEditing={() => { setNameTouched(true); if (name.trim()) balanceInput.current?.focus(); }}
-              error={nameTouched && !name.trim() ? 'Enter an account name.' : undefined} />
-            <View>
-              <Text className="mb-2 text-sm font-medium text-ink-700 dark:text-ink-300">Account type</Text>
-              <View accessibilityRole="radiogroup" accessibilityLabel="Account type"
-                onLayout={(event) => setTypeWidth(event.nativeEvent.layout.width)}
-                {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})} className="flex-row flex-wrap gap-2">
-                {accountTypes.map((option) => {
-                  const selected = option.key === kind.key;
-                  return (
-                    <Pressable key={option.key} accessibilityRole="radio" accessibilityLabel={option.name}
-                      tabIndex={Platform.OS === 'web' ? (selected && !inputsLocked ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: inputsLocked }}
-                      disabled={inputsLocked} onPress={() => changeKind(option)}
-                      style={{ flexBasis: columns === 3 ? '30%' : columns === 2 ? '45%' : '100%' }}
-                      className={`min-w-0 grow gap-2 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 ${columns === 1 ? 'min-h-12 flex-row items-center' : 'min-h-20 justify-center'} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-950'}`}>
-                      <Ionicons name={option.icon} size={20} color={colors.accent} accessible={false} aria-hidden />
-                      <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">{option.name}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-            {defaultCurrency.data && currency ? (
-              <View className="gap-2">
-                <ManualCurrencyPicker value={currency} household={defaultCurrency.data}
-                  disabled={inputsLocked} onSelect={(code) => { if (!attempt.current && code !== currency) setSelectedCurrency(code); }} />
-                {destinationCurrency ? <Text accessibilityLiveRegion="polite" className="text-xs text-ink-600 dark:text-ink-300">
-                  {currency === destinationCurrency ? `Use ${destinationCurrency} to match the transfer source.`
-                    : `An account in ${currency} can’t receive this transfer. Choose ${destinationCurrency} to match the source.`}
-                </Text> : null}
+          <Card className={`${statement ? 'gap-[14px] p-[14px] sm:p-5' : 'gap-5 p-5'} ${isLarge ? 'min-w-0 flex-1' : ''}`}>
+            {statement && Platform.OS === 'web' ? (
+              <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+                onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+            ) : null}
+            {statement ? (
+              <Pressable ref={statementFocus.target('details')} accessibilityRole="button"
+                accessibilityLabel={`Review type and currency, ${statementSelection}`} accessibilityState={{ expanded: reviewStatement, disabled: formInputsLocked }}
+                aria-expanded={reviewStatement} aria-controls={reviewStatement ? statementDetailsId : undefined} disabled={formInputsLocked}
+                onPress={() => {
+                  if (attempt.current || !statementIsCurrent(statement)) return;
+                  if (reviewStatement) closeStatementDetails();
+                  else setReviewStatement(true);
+                }}
+                className="min-h-[56px] flex-row items-center gap-[10px] rounded-2xl border border-mint-200 bg-mint-50 px-[10px] py-[8px] hover:bg-mint-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:border-mint-900 dark:bg-mint-950 dark:hover:bg-mint-900">
+                <View className="h-[36px] w-[36px] shrink-0 items-center justify-center rounded-xl bg-white dark:bg-mint-900">
+                  <Ionicons name={kind.type === 'depository' ? 'business-outline' : kind.icon} size={20} color={colors.accent} accessible={false} aria-hidden />
+                </View>
+                <View className="min-w-0 flex-1 gap-[2px]">
+                  <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{statementSelection}</Text>
+                  <Text className="text-sm text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">Review type and currency</Text>
+                </View>
+                <Ionicons name={reviewStatement ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} aria-hidden />
+              </Pressable>
+            ) : nameField}
+            {!statement || reviewStatement ? (
+              <View nativeID={statement ? statementDetailsId : undefined} {...(statement ? inlineEscape(closeStatementDetails) : {})}
+                className="gap-5">
+                {accountDetails}
               </View>
             ) : null}
+            {statement ? nameField : null}
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Opening balance</Text>
               <SegmentedControl options={[{ label: usualLabel, value: 'usual' }, { label: reverseLabel, value: 'reverse' }]}
-                value={direction} disabled={inputsLocked || !canUseCurrency}
+                value={direction} compact={Boolean(statement)} disabled={formInputsLocked || !canUseCurrency}
                 onChange={(value) => { if (!saving.current && !completed && canUseCurrency && direction !== value) updateBalance({ direction: value }); }} />
               <Field ref={balanceInput} label={`${direction === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
                 value={balance} onChangeText={(amount) => updateBalance({ amount })} onBlur={() => updateBalance({ touched: true })} placeholder="0.00"
                 returnKeyType="next" submitBehavior="submit" onSubmitEditing={reviewVisibility}
-                inputMode="decimal" keyboardType="decimal-pad" editable={!inputsLocked && canUseCurrency}
+                inputMode="decimal" keyboardType="decimal-pad" compact={Boolean(statement)} editable={!formInputsLocked && canUseCurrency}
                 error={balanceTouched && !balanceValid ? 'Enter 0 or a positive amount with up to two decimal places.' : undefined}
                 description={canUseCurrency ? !balance.trim() && otherBalanceEntered
                   ? 'Amounts entered in other currencies are kept in this draft.' : 'Enter 0 if you’re starting with an empty account.' : undefined} />
-              <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
+              {!statement ? <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
                 {canUseCurrency ? 'Balance history starts today.' : !setupError && !setupPaused && !currency ? 'Loading household currency…' : null}
-              </Text>
+              </Text> : null}
             </View>
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Who can see this account?</Text>
               <SegmentedControl selectedRef={visibilityChoice} options={[{ value: 'private', label: 'Only me' }, { value: 'family', label: 'Family' }]}
-                value={visibility} disabled={inputsLocked} onChange={(value) => { if (!attempt.current && !completed) setVisibility(value); }} />
+                value={visibility} compact={Boolean(statement)} disabled={formInputsLocked} onChange={(value) => { if (!attempt.current && !completed) setVisibility(value); }} />
               {visibility === 'family' ? <NewAccountAudience audience={audience} busy={inputsLocked} records="this account and its transactions" /> : (
                 <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">Only you can see this account and its transactions.</Text>
               )}
             </View>
           </Card>
           <View className={`gap-4 ${isLarge ? 'w-[296px]' : ''}`}>
-            <Card className="gap-3 border-mint-200 bg-mint-50 p-5 dark:border-mint-900 dark:bg-mint-950">
-              <IconBadge name={kind.icon} size={42} />
+            <Card className={`border-mint-200 bg-mint-50 dark:border-mint-900 dark:bg-mint-950 ${statement ? 'p-[14px]' : 'gap-3 p-5'}`}>
+              {!statement ? <IconBadge name={kind.icon} size={42} /> : null}
               <View>
                 <Text className="text-sm font-semibold text-mint-900 dark:text-mint-100">Net worth contribution</Text>
-                <Text accessibilityLiveRegion="polite" aria-live="polite" className="mt-1 max-w-full text-3xl font-semibold tabular-nums tracking-tight web:[overflow-wrap:anywhere] text-ink-950 dark:text-ink-50">
+                <Text accessibilityLiveRegion="polite" aria-live="polite" className={`mt-1 max-w-full font-semibold tabular-nums tracking-tight web:[overflow-wrap:anywhere] text-ink-950 dark:text-ink-50 ${statement ? 'text-xl' : 'text-3xl'}`}>
                   {balanceValid && currency && canUseCurrency ? formatMoney(contribution, { currency }) : '—'}
                 </Text>
               </View>
@@ -697,22 +823,33 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
             {connectionError ? <ErrorNotice message={connectionError} /> : null}
             {create.error && !saveIssue && !storageUnavailable && !earlierAttempt ? <ErrorNotice message={create.error.message}
               onRetry={create.error.code === '22023' ? reloadSetup : undefined} /> : null}
+            {statement && statementMismatch ? (
+              <View className="items-start gap-[6px] rounded-xl border border-amber-200 bg-amber-50 p-[12px] dark:border-amber-900 dark:bg-amber-950">
+                <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-amber-950 dark:text-amber-200">
+                  {`This statement requires a ${statement.type === 'credit' ? 'credit card' : 'bank account'} in ${statement.currency}.`}
+                </Text>
+                <Button label="Use statement details" variant="secondary" disabled={formInputsLocked} onPress={restoreStatementDetails}
+                  className="!px-[12px] !py-[6px] web:!min-h-[44px]" />
+              </View>
+            ) : null}
             {creationScope && (storageUnavailable || (earlierAttempt && !earlier)) ? <View className="items-start gap-2">
               <ErrorNotice message={earlierAttempt ? 'Check the earlier account save before adding another.'
                 : 'This device couldn’t keep an account recovery key. An interrupted save may need to be checked in Accounts.'}
                 onRetry={() => void reloadRecovery()} />
-              {storageUnavailable && !earlierAttempt ? <Button label="Add without recovery" variant="secondary"
+              {storageUnavailable && !earlierAttempt ? <Button ref={statement ? statementFocus.target('save') : undefined} label="Add without recovery" variant="secondary"
                 onPress={() => save(true)} disabled={inputsLocked || saveBlocked || !householdReady || !canUseCurrency ||
                   (visibility === 'family' && !audience.expectedReaders)} /> : null}
             </View> : null}
-            {!saveIssue && !storageUnavailable ? <Button label={create.isPending ? 'Adding account…' : 'Add account'} onPress={() => save()}
+            {!saveIssue && !storageUnavailable ? <Button ref={statement ? statementFocus.target('save') : undefined}
+              label={create.isPending ? 'Adding account…' : 'Add account'} onPress={() => save()}
+              className={statement ? '!px-[12px] !py-[6px] web:!min-h-[44px]' : undefined}
               loading={create.isPending} disabled={!householdReady || !canUseCurrency || inputsLocked || saveBlocked ||
                 (visibility === 'family' && !audience.expectedReaders)} /> : null}
-            <Pressable accessibilityRole="button" accessibilityState={{ disabled: inputsLocked }}
+            {!statement ? <Pressable accessibilityRole="button" accessibilityState={{ disabled: inputsLocked }}
               onPress={() => { if (!attempt.current && !completed) replaceModal('/account/new-property'); }} disabled={inputsLocked}
               className="min-h-11 justify-center rounded-xl px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600">
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Add a property instead</Text>
-            </Pressable>
+            </Pressable> : null}
           </View>
         </View>
       </ScrollView>
