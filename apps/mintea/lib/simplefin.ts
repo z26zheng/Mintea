@@ -37,6 +37,12 @@ export type SimplefinAction = { action: 'status' } | { action: 'claim'; setupTok
   { action: 'read' | 'forget'; connectionId: string };
 export type SimplefinResult = SimplefinStatus & { snapshot: SimplefinSnapshot | null };
 
+export function allowsSimplefinActivity(platform: string, nativeFlag: unknown): boolean {
+  return platform === 'web' || ((platform === 'ios' || platform === 'android') && nativeFlag === true);
+}
+
+export const startsSimplefinActivity = (action: SimplefinAction['action']) => action === 'claim' || action === 'read';
+
 const failureCopy: Readonly<Record<string, string>> = {
   invalid_setup_token: 'Enter a valid setup token from your SimpleFIN account.',
   claim_denied: 'SimpleFIN could not claim that token. Revoke it in SimpleFIN before creating another.',
@@ -131,7 +137,11 @@ function failedReply(action: SimplefinAction['action'], payload: unknown): Simpl
 
 export async function requestSimplefin(
   client: Pick<MinteaClient, 'functions'>, scope: SimplefinScope, request: SimplefinAction, signal: AbortSignal,
+  activityAllowed: boolean,
 ): Promise<SimplefinResult> {
+  if (startsSimplefinActivity(request.action) && activityAllowed !== true) {
+    throw new SimplefinClientError('Use a statement file to import transactions on this device.');
+  }
   if (signal.aborted || !validUuid(scope.ownerId) || !validUuid(scope.householdId)) throw failedReply(request.action, null);
   const body: Record<string, string> = { action: request.action, ownerId: scope.ownerId, householdId: scope.householdId };
   if (request.action === 'claim') {

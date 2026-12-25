@@ -1075,6 +1075,56 @@ test('a detailed Rocket Money file keeps incomplete rows separate even when only
   assert.deepEqual(blocked.unassignedProblems, selected.unassignedProblems);
 });
 
+test('detailed Rocket Money account aliases split reused numbers and exclude missing details', () => {
+  for (const institution of ['Institution', 'Bank Name']) {
+    const grid = parseCsv([
+      `Date,Original Date,Account Type,Bank Account,Account Number,${institution},Name,Custom Name,Amount,Description`,
+      '12/16/2026,12/14/2026,checking,Checking,9981,Harbor Bank,Market,Groceries,19.27,POS MARKET',
+      '12/17/2026,12/15/2026,checking,Checking,9981,Maple Bank,Market,,-4.70,POS REFUND',
+      '12/18/2026,12/16/2026,checking,Checking,9981,,Market,,31.00,MISSING BANK',
+      '12/19/2026,12/17/2026,checking,,9981,Harbor Bank,Market,,31.00,MISSING NAME',
+    ].join('\n'));
+    const columns = detectColumns(grid[0]);
+    const scope = csvSourceAccounts(grid, columns);
+    assert.equal(scope.missingAccountDetails, 2);
+    assert.deepEqual(scope.groups.map(({ label, institution, count }) => [label, institution, count]), [
+      ['Checking', 'Harbor Bank', 1], ['Checking', 'Maple Bank', 1],
+    ]);
+    assert.equal(defaultCsvSourceAccount(scope), undefined);
+    const result = buildImportRows(grid, columns, { sourceAccountValue: scope.groups[0].value, amountSign: 'positive-outflow' });
+    assert.deepEqual(result.rows, [{ line: 2, date: '2026-12-16', amountCents: -1927, description: 'Groceries', originalDescription: 'POS MARKET' }]);
+    assert.deepEqual(result.unassignedProblems.map(({ line }) => line), [4, 5]);
+  }
+});
+
+test('detailed Rocket Money identity aliases cannot override a conflicting header or a protected Account ID', () => {
+  const grid = parseCsv([
+    'Date,Original Date,Account Type,Bank Account,Account Number,Bank Name,Name,Amount,Description',
+    '12/16/2026,12/14/2026,checking,Checking,9981,Harbor Bank,Market,19.27,POS MARKET',
+    '12/17/2026,12/15/2026,checking,Checking,9981,,Market,-4.70,POS REFUND',
+  ].join('\n'));
+  for (const [heading, value, field] of [
+    ['Financial Account', 'Other checking', 'account name'],
+    ['Institution Name', 'Maple Bank', 'institution'],
+    ['Bank Name', 'Maple Bank', 'institution'],
+    ['Account Mask', '1234', 'account number'],
+  ]) {
+    const conflicting = grid.map((row, index) => [...row, index ? value : heading]);
+    const columns = detectColumns(conflicting[0]);
+    assert.deepEqual(csvSourceAccounts(conflicting, columns).groups, []);
+    const result = buildImportRows(conflicting, columns, { amountSign: 'positive-outflow' });
+    assert.deepEqual(result.rows, []);
+    assert.match(result.fileProblem, new RegExp(`multiple ${field} columns`));
+  }
+
+  const identified = grid.map((row, index) => [...row, index ? 'account-1' : 'Account ID', index ? 'Secondary Bank' : 'Institution Name']);
+  const columns = { ...detectColumns(identified[0]), sourceAccount: 3 };
+  const scope = csvSourceAccounts(identified, columns);
+  assert.equal(defaultCsvSourceAccount(scope), 'account-1');
+  assert.equal(scope.missingAccountDetails, 0);
+  assert.deepEqual(buildImportRows(identified, columns, { amountSign: 'positive-outflow' }).rows.map(({ line }) => line), [2, 3]);
+});
+
 test('sign suggestions require a recognizable provider heading and an intact nominated amount mapping', () => {
   const monarch = ['Date', 'Merchant', 'Category', 'Account', 'Original Statement', 'Notes', 'Amount', 'Tags'];
   const columns = detectColumns(monarch);

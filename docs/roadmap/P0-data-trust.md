@@ -199,6 +199,8 @@ Use the card’s **Statements** shortcut to plan the payment.
 - **Implemented** — open the reviewed portable archive from the merge preview
 - **Implemented locally** — owners can review archived merges they completed
   from **Duplicate accounts → Show merge history**.
+- **Implemented for verification** — owners can compare overlapping activity
+  in a manual and linked account before making any account changes.
 - **Implemented for verification** — optional authenticator-app MFA for Mintea sign-in
 - **Planned** — user-facing merge undo
 - **Planned** — a billing-aware update to the shipped account-deletion flow.
@@ -581,6 +583,28 @@ A candidate is shown only when all of the following are true:
 
 Official name, subtype, current balance, and sync health increase confidence but
 cannot create a candidate on their own.
+
+### Compare a manual and linked account
+
+In **Duplicate accounts → Compare a manual and linked account**, choose two
+accounts you own in the current household. Both must be visible, included in
+net worth, and agree on currency, account type, asset or liability direction,
+and Private or Family access. The comparison covers depository and credit
+accounts. The Plaid account needs a successful sync and a connection marked
+good.
+
+**Check for overlapping activity** reads up to 60 reporting dates and 500
+rows per account. If either read is incomplete, use the two activity links
+to continue the review. A possible overlap requires at least three unique
+purchases matching by date, amount, and normalized original description, with
+at least three distinct values for each. Matches must span at least seven days
+and cover at least 60% of the eligible purchases on each side in the common
+window. Repeats, transfers, pending or hidden activity, splits, and edited bank
+dates or amounts cannot establish overlap. Sparse evidence is inconclusive.
+
+Use the dates, amounts, and activity links to check whether both balances
+represent the same money. The comparison is read-only. The merge flow remains
+limited to eligible linked accounts. [Pre-release checks](../PRODUCT_REVIEW.md#first-use-and-account-comparison)
 
 ### Merge experience
 

@@ -280,6 +280,8 @@ revocation separately on the configured release build.
    Supply `MINTEA_PUSH_GOOGLE_SERVICES_FILE` as the Android build file and
    set `MINTEA_PUSH_APNS_ENV=production` for a distribution build. Verify the
    generated app has the expected APNs entitlement and FCM configuration.
+   Check each signed build against the same EAS project and the Android
+   bundle against the approved Firebase file. [Package checks](../STORE_BUILDS.md)
 3. Allowlist the staging EAS project ID in `native_push_projects` with
    `enabled=true`. Set the Edge-only `MINTEA_PUSH_SCHEDULER_SECRET`. Have the
    scheduler authenticate with the Supabase service-role bearer and

@@ -12,7 +12,10 @@ import { readExportPages } from '../domain/exportPages';
 import type { PlaidActivityReview } from '../types/database';
 import type { PlaidSyncProgress } from '../domain/plaidSync';
 
-export { plaidAccountRefreshNotice, plaidConnectionRefreshFeedback, syncIssueNotice, type PlaidSyncNotice } from '../domain/plaidSync';
+export {
+  plaidAccountRefreshFeedback, plaidConnectionRefreshFeedback, syncIssueNotice,
+  type PlaidBalanceRefreshState, type PlaidSyncNotice,
+} from '../domain/plaidSync';
 
 export type PlaidWebRedirectMode = 'in-page' | 'sandbox-resume';
 export type LinkTokenResponse = { linkToken: string; expiration: string; redirectUri?: string; webRedirectMode?: PlaidWebRedirectMode };

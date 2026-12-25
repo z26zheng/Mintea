@@ -144,8 +144,13 @@ disabled in the release backend before submission.
 
 ## Optional SimpleFIN Bridge
 
-The Import flow at `6eaf438b` can connect an existing SimpleFIN Bridge account
-when the backend enables it for that reader. SimpleFIN is a separate paid
+Both stores default to management only. **Import → Manage SimpleFIN connection**
+lets a signed-in owner check or forget saved access. Verify that setup, new
+previews and provider signup links remain unavailable in this mode, including
+for a reader with web pilot access. After review for a specific platform, set
+`MINTEA_NATIVE_SIMPLEFIN=true` for that candidate and its package checks.
+The Import flow can then connect an existing SimpleFIN Bridge account when
+the backend enables it for that reader. SimpleFIN is a separate paid
 service. The reader requests a read-only preview of 30 days of posted
 activity and confirms which transactions to import into an eligible manual
 bank or card account in the same currency. SimpleFIN bills its own subscribers separately

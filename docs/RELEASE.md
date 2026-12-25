@@ -669,7 +669,15 @@ scheduled operations and enabled services separately.
 #### SimpleFIN rollout and rollback
 
 SimpleFIN bills its existing subscribers separately. Mintea file imports are
-free. Keep the SimpleFIN settings in the server-side Edge secret store.
+free. Keep provider credentials and the access policy in the Edge secret store.
+
+Native setup and preview also require `MINTEA_NATIVE_SIMPLEFIN=true` in
+the target build after platform review. Leave it unset or `false` for the
+default management-only experience. Inspect both signed packages with the
+matching build setting. This switch changes the native interface. It grants
+no server permissions and leaves web access unchanged. To stop new claims
+and previews on installed builds, pause access at the server. Verify status
+and removal for existing owners. [Package checks](STORE_BUILDS.md)
 
 | Intended access | `MINTEA_SIMPLEFIN_ENABLED` | `MINTEA_SIMPLEFIN_SCOPE` | `MINTEA_SIMPLEFIN_TESTER_ID` |
 | --- | --- | --- | --- |

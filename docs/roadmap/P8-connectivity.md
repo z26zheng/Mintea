@@ -184,6 +184,12 @@ disabled. An approved pilot allows one Mintea reader. Access for all eligible
 household owners and members requires a separate rollout setting.
 [Operator setup and rollback](../RELEASE.md#simplefin-rollout-and-rollback)
 
+The default iOS and Android builds offer **Import → Manage SimpleFIN connection**
+to check or forget saved access. Setup and new previews require platform
+review, `MINTEA_NATIVE_SIMPLEFIN=true` in that build, and server approval.
+Web setup follows the server policy. Free statement imports remain available
+on all three platforms.
+
 With approved test access, open **Import → Open SimpleFIN**. Mintea first checks
 the signed-in reader and verifies destination accounts. You need an eligible
 manual bank or credit card account you own in the current household before

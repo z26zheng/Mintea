@@ -1,5 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import Constants from 'expo-constants';
 import {
   AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView,
   Text, TextInput, useWindowDimensions, View,
@@ -12,6 +13,7 @@ import { formKeyboardDismissMode, formSubmitProps } from '../lib/formKeyboard';
 import { guideResults, guideTopic, type GuideKind, type GuideTopic } from '../lib/guideTopics';
 import { publicIssueScope, publicIssueTracker, publicResources } from '../lib/publicResources';
 import { useRememberRouteModal } from '../lib/routeModal';
+import { allowsSimplefinActivity } from '../lib/simplefin';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useTheme } from '../lib/theme';
 import { useDismiss } from '../lib/useDismiss';
@@ -24,15 +26,16 @@ import { DecorativeIcon } from './ui';
 
 export function Guide({ kind }: { kind: GuideKind }) {
   const { topic, from } = useLocalSearchParams<{ topic?: string | string[]; from?: string | string[] }>();
-  const initial = guideTopic(kind, topic);
-  const props = { kind, initial, fromVerification: kind === 'help' && from === 'verification' };
+  const simplefinActivityAllowed = allowsSimplefinActivity(Platform.OS, Constants.expoConfig?.extra?.nativeSimplefin);
+  const initial = guideTopic(kind, topic, simplefinActivityAllowed);
+  const props = { kind, initial, simplefinActivityAllowed, fromVerification: kind === 'help' && from === 'verification' };
   // These routes also work in a demo-only build and during account recovery.
   return isSupabaseConfigured
     ? <ConfiguredGuide key={initial?.id} {...props} />
     : <GuideBody key={initial?.id} {...props} canOpenAccount={false} />;
 }
 
-type GuideProps = { kind: GuideKind; initial: GuideTopic | undefined; fromVerification: boolean };
+type GuideProps = { kind: GuideKind; initial: GuideTopic | undefined; fromVerification: boolean; simplefinActivityAllowed: boolean };
 
 function ConfiguredGuide(props: GuideProps) {
   const { session, isRecoveringPassword, mfaStatus, isLoading, retainingSession } = useAuth();
@@ -44,7 +47,7 @@ function ConfiguredGuide(props: GuideProps) {
     canOpenAccount={Boolean(session && !isLoading && !retainingSession && !isRecoveringPassword && mfaStatus === 'ready')} />;
 }
 
-function GuideBody({ kind, initial, fromVerification, canOpenAccount, signInAction }: GuideProps & {
+function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, canOpenAccount, signInAction }: GuideProps & {
   canOpenAccount: boolean; signInAction?: 'reset' | 'verify' | 'finish-reset' | undefined;
 }) {
   const dismiss = useDismiss('/');
@@ -63,9 +66,9 @@ function GuideBody({ kind, initial, fromVerification, canOpenAccount, signInActi
   const controls = useRef(new Map<string, View>());
   const [requested, setRequested] = useState<string | null>(null);
   const entries = useMemo(() => {
-    const results = guideResults(kind, query);
+    const results = guideResults(kind, query, simplefinActivityAllowed);
     return initial && !query.trim() ? [initial, ...results.filter((item) => item !== initial)] : results;
-  }, [initial, kind, query]);
+  }, [initial, kind, query, simplefinActivityAllowed]);
   const groups = [...new Set(entries.map((item) => item.group))];
 
   function update(value: string) {

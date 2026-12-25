@@ -1,4 +1,6 @@
 const { withAppBuildGradle } = require('expo/config-plugins');
+const { readAndroidFirebaseConfig } = require('../../../scripts/android-firebase.cjs');
+const { isStoreBuild } = require('../../../scripts/public-client.cjs');
 
 // React Native's Gradle task cannot see the Expo environment or all the
 // shared workspace inputs. Let Metro check its own cache and client target
@@ -24,6 +26,10 @@ const signingRule = `if (System.getenv('EAS_BUILD_PROFILE') == 'production' || S
 
 module.exports = function withAndroidBundle(config) {
   return withAppBuildGradle(config, (mod) => {
+    // Android prebuild also runs locally without EAS_BUILD_PLATFORM.
+    if (isStoreBuild(process.env) && process.env.EXPO_PUBLIC_MINTEA_NATIVE_PUSH === 'true') {
+      readAndroidFirebaseConfig(mod.android?.googleServicesFile, mod.android?.package, mod.modRequest.projectRoot);
+    }
     if (mod.modResults.language !== 'groovy') {
       throw new Error('Update the Mintea bundle check for this Android build script.');
     }

@@ -24,6 +24,7 @@ export * from './domain/investmentDisposals';
 export * from './domain/investmentSaleStatement';
 export * from './domain/accountList';
 export * from './domain/dataTrust';
+export * from './domain/manualPlaidComparison';
 export * from './domain/netWorth';
 export * from './domain/financialCharts';
 export * from './domain/balanceChanges';

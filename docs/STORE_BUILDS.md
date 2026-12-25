@@ -150,8 +150,20 @@ publisher name, support email and `EXPO_PUBLIC_MINTEA_SITE_URL` used by the buil
 in the local verification environment. Match the exact spelling, including any
 trailing slash. The signed package check looks for the configured URL in Hermes.
 The signed package checker runs the same `store-target` preflight.
-The checks do not print those values. If production push was enabled, supply
-`EXPO_PUBLIC_MINTEA_NATIVE_PUSH=true` when checking iOS.
+The checks do not print those values. For either platform, use the same
+`MINTEA_NATIVE_SIMPLEFIN` setting for the build and package check. It defaults
+to `false`. Only opt in after the [SimpleFIN review](STORE_SUBMISSION.md#optional-simplefin-bridge)
+for the target platform. The server independently restricts access.
+
+When push is enabled, supply `EXPO_PUBLIC_MINTEA_NATIVE_PUSH=true` and
+`EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID` for both the build and the package
+check. The embedded notification and EAS project IDs must agree. For Android,
+set `MINTEA_PUSH_GOOGLE_SERVICES_FILE` to the approved Firebase client file
+for that package in both environments. Use an EAS file variable for the
+build and a private local path for verification. Keep the file outside Git.
+The check validates the manifest components and compares the compiled sender,
+project, app and API key resources with the client file. Verify actual delivery
+on a signed device separately. [Notification checks](roadmap/P11-notifications.md)
 
 For Android, set `MINTEA_ANDROID_UPLOAD_SHA256` to the upload certificate
 fingerprint from the app's Play App Integrity page. Use the **upload** certificate
@@ -172,7 +184,8 @@ The Android check verifies that every payload entry has the approved JAR
 signer. It validates the base manifest, build and SDK versions, permissions,
 backup and transport settings, and the native 16 KiB packaging configuration.
 The iOS check validates the signed app and widget, approved team, App Store
-provisioning profiles, entitlements, versions, and app privacy settings. It
+provisioning profiles, entitlements, versions, and app privacy settings.
+The main app must use the default `EXExpoAppSceneDelegate` application scene. It
 checks the Xcode and SDK versions in both signed bundles and reads the SDK
 from every executable architecture. Both checks inspect the actual Hermes
 entry for the intended public backend
@@ -204,9 +217,10 @@ Include the configuration and results in the submission record.
   a second Family reader sees only their own journal. Use **Check latest**
   after interrupting a save to check the currently saved date. Confirm that report verification and identity entry remain on the
   official site. [Credit center review paths](CREDIT_CENTER.md)
-- Use a supported fictional OFX, QFX or CAMT.053 file and verify the preview, destination,
+- Use a supported fictional OFX, QFX, QBO or CAMT.053 file and verify the preview, destination,
   duplicate review and confirmed import without a bank or provider connection.
-  Check the exact build and backend for SimpleFIN availability. For an enabled
+  With native SimpleFIN off, check that an existing connection still offers
+  status and removal even for an approved pilot reader. For an enabled
   build, verify the existing-account setup, read-only preview, confirmed
   import, clear on exit and removal of the saved credential. Use an approved
   synthetic setup. Complete the payments and privacy review before enabling

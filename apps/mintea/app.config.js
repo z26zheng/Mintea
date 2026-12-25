@@ -1,11 +1,22 @@
 const { checkIosStoreSignIn, isStoreBuild, nativeSignInConfig } = require('../../scripts/public-client.cjs');
 const { configuredPlaidIosLink } = require('../../scripts/plaid-ios-link.cjs');
+const { readAndroidFirebaseConfig } = require('../../scripts/android-firebase.cjs');
 
 const easProjectId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 module.exports = ({ config }) => {
   const store = isStoreBuild(process.env);
   if (store) checkIosStoreSignIn(process.env, config.extra?.nativeSignIn);
+  const simplefin = process.env.MINTEA_NATIVE_SIMPLEFIN ?? 'false';
+  if (!['true', 'false'].includes(simplefin)) {
+    throw new Error('Set MINTEA_NATIVE_SIMPLEFIN to true or false.');
+  }
+  if (config.extra?.nativeSimplefin !== undefined && config.extra.nativeSimplefin !== (simplefin === 'true')) {
+    throw new Error('The embedded SimpleFIN setting conflicts with MINTEA_NATIVE_SIMPLEFIN.');
+  }
+  if (simplefin === 'true') {
+    config = { ...config, extra: { ...config.extra, nativeSimplefin: true } };
+  }
   const nativeSignIn = nativeSignInConfig(process.env);
   if (nativeSignIn) {
     if (config.scheme !== 'mintea' || !config.plugins?.includes('expo-web-browser')) {
@@ -61,9 +72,12 @@ module.exports = ({ config }) => {
   }
 
   const servicesFile = process.env.MINTEA_PUSH_GOOGLE_SERVICES_FILE;
+  if (store && process.env.EAS_BUILD_PLATFORM === 'android') {
+    readAndroidFirebaseConfig(servicesFile, config.android?.package, __dirname);
+  }
   return {
     ...config,
-    extra: { ...config.extra, eas: { ...config.extra?.eas, projectId } },
+    extra: { ...config.extra, eas: { ...config.extra?.eas, projectId }, nativePushProjectId: projectId },
     android: { ...config.android, ...(servicesFile && { googleServicesFile: servicesFile }) },
     plugins: [...(config.plugins ?? []), ['expo-notifications', {
       mode: store || process.env.MINTEA_PUSH_APNS_ENV === 'production' ? 'production' : 'development',
