@@ -127,6 +127,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const recordActivityButton = useRef<View>(null);
   const activityButton = useRef<View>(null);
   const statementsButton = useRef<View>(null);
+  const importButton = useRef<View>(null);
   const historyButton = useRef<View>(null);
   const reconcileButton = useRef<View>(null);
   const holdingsButton = useRef<View>(null);
@@ -136,6 +137,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
     if (route === 'history') return historyButton.current ?? undefined;
     if (route === 'reconcile') return reconcileButton.current ?? undefined;
     if (route === 'statement') return statementsButton.current ?? undefined;
+    if (route === 'import') return importButton.current ?? undefined;
   }, []);
   const { remember } = useEvidenceFocus(
     `${session?.user.id ?? ''}:${profile.data?.household_id ?? ''}:${id}`,
@@ -464,7 +466,24 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const broken = needsReconnect(account);
   const shortcutsLocked = settingsBusy || editing;
   const canRecordActivity = session && manualActivityAccounts([account], account.household_id, session.user.id).eligible.length > 0;
-  const canImportStatement = unsupported && ownsAccount && canRecordActivity;
+  const canImportStatement = ownsAccount && canRecordActivity;
+  const canImportManualStatement = canImportStatement && account.is_manual &&
+    (account.type === 'depository' || account.type === 'credit');
+  const openStatementImport = (opener: unknown) => {
+    if (!focused || shortcutsLocked || saving.current || toggling.current || removing.current || !session || !isCurrentSession()) return;
+    const verified = access?.monitor.getSnapshot();
+    if (access?.managed && verified?.status === 'ready' && verified.revision === access.revision &&
+        profile.isSuccess && !profile.isPaused && !profile.isPlaceholderData && profile.data.id === session.user.id &&
+        profile.data.household_id === account.household_id) {
+      access.statementDestination.remember({
+        accountId: account.id, householdId: account.household_id, viewer: session.user.id,
+        sessionScope, revision: verified.revision, originatingRoute: routeKey,
+        destinationIdentity: csvImportDestinationIdentity(account),
+      });
+    }
+    if (canImportManualStatement && Platform.OS !== 'web') remember('import');
+    openModal('/import', opener, () => importButton.current ?? heading.current);
+  };
   const switchFailed = Boolean(switchChange && toggle.isError);
   // Disabling a focused HTML checkbox blurs it. Keep both web switches in the
   // tab order during their own write and conflict recovery. changeSwitch still
@@ -556,6 +575,10 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
               <AccountShortcut ref={statementsButton} label="Statements" title="Card statements" icon="document-text-outline" disabled={shortcutsLocked}
                 onPress={() => openAccountEvidence('statement', statementsButton.current)} />
             ) : null}
+          {canImportManualStatement ? (
+            <AccountShortcut ref={importButton} label="Import statements" title="Import statements" icon="download-outline"
+              disabled={shortcutsLocked} onPress={() => openStatementImport(importButton.current)} />
+          ) : null}
           {account.type === 'investment' && !account.is_hidden ? (
             <AccountShortcut ref={holdingsButton} label="Holdings" title="Investment holdings" icon="pie-chart-outline" disabled={shortcutsLocked}
               onPress={() => openModal({ pathname: '/holdings', params: { accountId: id, currency: account.currency } }, holdingsButton.current, () => heading.current)} />
@@ -572,26 +595,13 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
                 : account.institution?.errorMessage ?? (ownsAccount
                   ? 'Your bank needs you to sign in again before we can sync.' : 'Some updates from this bank may be unavailable.'))}
             </Text>
-            {canImportStatement ? (
+            {unsupported && canImportStatement && !canImportManualStatement ? (
               <View className="gap-2">
                 <Text className="text-sm text-amber-700 dark:text-amber-300">
                   Choose the matching existing account and review the transactions before importing.
                 </Text>
                 <Button label="Import statements" variant="secondary" disabled={shortcutsLocked}
-                  onPress={(event) => {
-                    if (!focused || shortcutsLocked || !session || !isCurrentSession()) return;
-                    const verified = access?.monitor.getSnapshot();
-                    if (access?.managed && verified?.status === 'ready' && verified.revision === access.revision &&
-                        profile.isSuccess && !profile.isPaused && !profile.isPlaceholderData && profile.data.id === session.user.id &&
-                        profile.data.household_id === account.household_id) {
-                      access.statementDestination.remember({
-                        accountId: account.id, householdId: account.household_id, viewer: session.user.id,
-                        sessionScope, revision: verified.revision, originatingRoute: routeKey,
-                        destinationIdentity: csvImportDestinationIdentity(account),
-                      });
-                    }
-                    openModal('/import', event.currentTarget, () => heading.current);
-                  }} />
+                  onPress={(event) => openStatementImport(event.currentTarget)} />
               </View>
             ) : null}
             {broken && account.plaid_item_id && ownsAccount ? (

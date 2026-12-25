@@ -1731,6 +1731,39 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   };
 }
 
+test('owned manual bank and card details open Import with a verified in-memory destination', () => {
+  for (const type of ['depository', 'credit']) {
+    const statementDestination = createStatementDestinationSetup();
+    let accessRevision = 4;
+    const editor = manualCardEditor('viewer', { type, is_asset: type === 'depository' }, 'web', [], undefined, { importAccess: {
+      managed: true, revision: 4, statementDestination, monitor: { getSnapshot: () => ({ status: 'ready', revision: accessRevision }) },
+    } });
+    const shortcut = editor.render()('Import statements');
+    assert.equal(shortcut.disabled, false);
+    shortcut.onPress();
+    assert.deepEqual(editor.opened, ['/import']);
+    const suggestion = statementDestination.take('account-detail', 'viewer', 'home', 4, editor.viewer.sessionScope);
+    assert.equal(suggestion?.accountId, 'card');
+    assert.equal(JSON.parse(suggestion.destinationIdentity)[5], type);
+
+    accessRevision++;
+    shortcut.onPress();
+    assert.deepEqual(editor.opened, ['/import', '/import']);
+    assert.equal(statementDestination.take('account-detail', 'viewer', 'home', 4, editor.viewer.sessionScope), undefined);
+    editor.retireSession();
+    shortcut.onPress();
+    assert.equal(editor.opened.length, 2);
+  }
+
+  for (const [owner, initial] of [
+    ['someone-else', {}], ['viewer', { is_hidden: true }], ['viewer', { type: 'investment' }],
+    ['viewer', { deleted_at: '2026-12-23' }], ['viewer', { merged_into_account_id: 'merged' }],
+    ['viewer', { currency: 'JPY' }], ['viewer', { is_manual: false }],
+  ]) {
+    assert.equal(manualCardEditor(owner, initial, 'web').render()('Import statements'), undefined);
+  }
+});
+
 test('account details send an unsupported connection to import and keep sign-in recovery for other errors', () => {
   const { attachInstitutions } = load('../../packages/core/src/db/accounts.ts', {
     '../domain/connectionHealth': { isBalanceRefreshUnsupported, isPlaidSetupPending, isUnsupportedBankConnection },
@@ -1858,7 +1891,8 @@ test('native account detail restores its opening shortcut or heading when a chil
       const shortcut = editor.render()(label);
       shortcut.ref.current = {};
       shortcut.onPress();
-      assert.deepEqual(editor.opened, [{ pathname: `/account/${route}`, params: { id: 'card' } }]);
+      const destination = route === 'import' ? '/import' : { pathname: `/account/${route}`, params: { id: 'card' } };
+      assert.deepEqual(editor.opened, [destination]);
       paint();
       assert.deepEqual(editor.nativeFocusEvents, []);
       editor.setFocused(false);
