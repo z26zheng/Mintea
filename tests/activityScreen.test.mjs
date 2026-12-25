@@ -256,6 +256,13 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     nativeFocus,
     find(predicate) { return [...elements(tree)].find(predicate); },
     action(label) { return this.find(({ props }) => props.accessibilityLabel === label || props.label === label); },
+    revealActivityActions() {
+      const actions = this.action('Activity actions');
+      if (actions && !actions.props['aria-expanded']) {
+        actions.props.onPress();
+        this.render();
+      }
+    },
     list() { return this.find(({ type }) => type === 'SectionList'); },
     summary() { return this.find(({ props }) => props.testID === 'activity-result-summary'); },
     measure(width) { this.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } }); },
@@ -852,16 +859,23 @@ test('adding from a single account view calls for an explicit choice when that a
   assert.equal(screen.opened.length, beforePause);
 });
 
-test('Transactions offers a named import action and keeps Add one click away on desktop and small phones', () => {
+test('Transactions offers a named import path and keeps Add one click away on desktop and small phones', () => {
   for (const [platform, width, fontScale, label] of [
-    ['web', 1040, 1, 'Import transactions'], ['web', 320, 1, 'Import'], ['web', 390, 1, 'Import'],
-    ['ios', 320, 2, 'Import'], ['android', 360, 2, 'Import'],
+    ['web', 1040, 1, 'Import transactions'], ['web', 320, 1, 'Import transactions'], ['web', 390, 1, 'Import'],
+    ['ios', 320, 2, 'Import transactions'], ['android', 360, 2, 'Import transactions'],
   ]) {
     const screen = activityScreen({ platform, width, fontScale, wide: width >= 768 });
     screen.page.data.pages[0].transactions = [];
     screen.render();
     screen.measure(width);
     screen.render();
+    const compactActions = screen.action('Activity actions');
+    if (compactActions) {
+      assert.equal(screen.action('Import transactions'), undefined);
+      assert.equal(renderedText(compactActions), 'Actions');
+      assert.equal(compactActions.props['aria-expanded'], false);
+      screen.revealActivityActions();
+    }
     const importAction = screen.action('Import transactions');
     const addAction = screen.action('Add transaction');
     const refreshAction = screen.action('Refresh transactions');
@@ -878,15 +892,16 @@ test('Transactions offers a named import action and keeps Add one click away on 
     const [, profile, actions] = header.props.children;
     assert.equal(profile.type, 'ProfileShortcut');
     assert.deepEqual(profile.props, { placement: 'header', current: 'transactions' });
-    assert.equal(renderedText(addAction), width / fontScale < 368 ? 'Add' : 'Add transaction');
+    assert.equal(renderedText(addAction), width / fontScale < 320 ? 'Add' : 'Add transaction');
     assert.equal(addAction.props.accessibilityLabel, 'Add transaction');
     assert.match(actions.props.className, /flex-wrap/);
-    assert.deepEqual(actions.props.children.filter(Boolean), width < 480
+    assert.deepEqual(actions.props.children.filter(Boolean), compactActions ? [addAction, screen.action('Activity actions')] : width < 480
       ? [addAction, refreshAction, importAction, screen.action('Select transactions')]
       : [refreshAction, importAction, addAction]);
     const heading = header.props.children[0];
     const fallback = {};
     heading.props.ref.current = fallback;
+    if (compactActions) screen.action('Activity actions').props.ref.current = { role: 'activity-actions' };
     const opener = {};
     const filters = screen.filters();
     importAction.props.onPress({ currentTarget: opener });
@@ -895,7 +910,7 @@ test('Transactions offers a named import action and keeps Add one click away on 
     assert.equal(screen.opened[0], '/import');
     assertAddRoute(screen.opened[1]);
     assert.equal(screen.openDetails[0].opener, opener);
-    assert.equal(screen.openDetails[0].fallback(), fallback);
+    assert.equal(screen.openDetails[0].fallback(), compactActions ? compactActions.props.ref.current : fallback);
     assert.deepEqual(screen.filters(), filters);
   }
 });
@@ -944,6 +959,7 @@ test('refresh offers static busy feedback and a header action when reduced motio
   for (const platform of ['web', 'ios', 'android']) {
     const screen = activityScreen({ platform, wide: false, motionAllowed: false });
     screen.render();
+    screen.revealActivityActions();
     const refresh = screen.action('Refresh transactions');
     assert.equal(screen.list().props.refreshControl, undefined);
     refresh.props.onPress();
@@ -1006,6 +1022,7 @@ test('a first statement can open on every platform before an eligible ledger exi
       screen.accountCatalog.data = rows;
       screen.profile.isFetching = false;
       screen.render();
+      screen.revealActivityActions();
       screen.action('Import transactions').props.onPress({ currentTarget: {} });
       assert.equal(screen.opened.at(-1), '/import');
       assert.ok(screen.action('Add manual account'));
@@ -1062,6 +1079,7 @@ test('Transactions import distinguishes an unavailable catalog from one with no 
 test('a warm offline Activity keeps both actions discoverable and reuses a verified filter only after a new online tap', () => {
   const screen = activityScreen({ params: { accountId }, platform: 'ios', width: 320, fontScale: 2, wide: false });
   screen.render();
+  screen.revealActivityActions();
   const addBeforeDisconnect = screen.action('Add transaction');
   const importBeforeDisconnect = screen.action('Import transactions');
   screen.setOnline(false);
@@ -2623,6 +2641,7 @@ test('bulk review in filtered Assigned to me marks only the explicitly selected,
     screen.render();
     assert.deepEqual(screen.filters(), { includeRowReferences: true, assignedReview: true, categoryIds: [accountId] });
 
+    screen.revealActivityActions();
     screen.action('Select transactions').props.onPress();
     screen.render();
     screen.list().props.renderItem({ item: allocation }).props.children.props.onToggleSelect();
@@ -3139,10 +3158,17 @@ test('phone Activity keeps touch targets, saved search return and selection avai
     screen.page.data.pages[0].transactions = [{ ...transaction, is_hidden: false, account_id: accountId }];
     screen.render();
     const header = screen.find(({ props }) => props.testID === 'transaction-entry-actions');
-    assert.deepEqual(header.props.children.map(({ props }) => props.accessibilityLabel),
-      ['Add transaction', 'Refresh transactions', 'Import transactions', 'Select transactions']);
+    assert.deepEqual(header.props.children.filter(Boolean).map(({ props }) => props.accessibilityLabel),
+      ['Add transaction', 'Activity actions']);
+    assert.equal(screen.action('Refresh transactions'), undefined);
+    assert.equal(screen.action('Import transactions'), undefined);
+    assert.equal(screen.action('Select transactions'), undefined);
+    screen.revealActivityActions();
+    const actions = screen.find(({ props }) => props.nativeID === 'activity-entry-tools');
+    assert.deepEqual(actions.props.children.filter(Boolean).map(({ props }) => props.accessibilityLabel),
+      ['Refresh transactions', 'Import transactions', 'Select transactions']);
     const savedSearches = screen.action('Saved searches');
-    const tools = [...header.props.children, screen.action('Transaction filters'), savedSearches];
+    const tools = [...header.props.children.filter(Boolean), ...actions.props.children, screen.action('Transaction filters'), savedSearches];
     for (const { props } of tools) {
       assert.match(props.className, /min-h-11 min-w-11.*ios:min-h-\[44px\] ios:min-w-\[44px\]/);
       assert.match(props.className, /android:min-h-\[48px\] android:min-w-\[48px\]/);
@@ -3161,6 +3187,8 @@ test('phone Activity keeps touch targets, saved search return and selection avai
     screen.action('Select transactions').props.onPress();
     screen.render();
     assert.equal(screen.action('Exit transaction selection').props.accessibilityState.selected, true);
+    assert.equal(screen.action('Activity actions').props['aria-expanded'], false);
+    screen.revealActivityActions();
     assert.equal(screen.action('Refresh transactions').props.disabled, true);
     screen.action('Select loaded').props.onPress();
     screen.render();
@@ -3171,6 +3199,78 @@ test('phone Activity keeps touch targets, saved search return and selection avai
     assert.equal(screen.action('Hidden').props.accessibilityState.selected, false);
     assert.equal(screen.action('Exit transaction selection'), undefined);
     assert.equal(screen.action('Search transactions').props.role, 'searchbox');
+  }
+});
+
+test('the compact Activity actions disclose with Escape and move keyboard focus through selection', () => {
+  class Control {
+    ownerDocument = document;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus() { document.activeElement = this; }
+    scrollIntoView() {}
+  }
+  const document = { visibilityState: 'visible', body: {}, querySelectorAll: () => [],
+    defaultView: { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) } };
+  const screen = activityScreen({ width: 390, wide: false, effects: true, document });
+  screen.render();
+  const search = screen.action('Search transactions').props.ref;
+  // Browser text-only zoom changes rem units while leaving RN's fontScale alone.
+  screen.find(({ props }) => props.testID === 'activity-text-scale').props.onLayout({ nativeEvent: { layout: { width: 32 } } });
+  screen.render();
+  const trigger = new Control();
+  screen.action('Activity actions').props.ref.current = trigger;
+  trigger.focus();
+  screen.revealActivityActions();
+  const panel = () => screen.find(({ props }) => props.nativeID === 'activity-entry-tools');
+  assert.equal(screen.action('Activity actions').props['aria-controls'], panel().props.nativeID);
+  const choice = new Control();
+  choice.focus();
+  panel().props.onKeyUp({ key: 'Escape' });
+  screen.render();
+  screen.paint();
+  assert.equal(document.activeElement, trigger);
+  assert.equal(panel(), undefined);
+  assert.equal(screen.action('Search transactions').props.ref, search);
+  screen.revealActivityActions();
+  choice.focus();
+  screen.action('Select transactions').props.onPress();
+  screen.render();
+  const exit = new Control();
+  screen.action('Exit transaction selection').props.ref.current = exit;
+  screen.paint();
+  assert.equal(document.activeElement, exit);
+  assert.equal(panel(), undefined);
+  screen.action('Exit transaction selection').props.onPress();
+  screen.render();
+  screen.paint();
+  assert.equal(document.activeElement, trigger);
+  assert.equal(screen.action('Exit transaction selection'), undefined);
+  assert.equal(screen.action('Search transactions').props.ref, search);
+});
+
+test('the desktop and tablet ledgers paint only loaded rows and keep virtual paging and date headers', () => {
+  for (const width of [668, 1044]) {
+    const screen = activityScreen({ wide: true, width: width + 100 });
+    screen.page.hasNextPage = true;
+    screen.page.data.pages[0].transactions = [transaction, { ...transaction, id: 'older', date: '2026-12-20' }];
+    screen.render();
+    screen.measure(width);
+    screen.render();
+    const ledger = screen.find(({ props }) => props.testID === 'transaction-ledger');
+    assert.match(ledger.props.className, /\bflex-1\b/);
+    assert.doesNotMatch(ledger.props.className, /bg-white|rounded-2xl|\bborder\b/);
+    const list = screen.list().props;
+    const [first, last] = list.sections;
+    assert.equal(list.stickySectionHeadersEnabled, true);
+    assert.equal(list.style.flex, 1);
+    assert.equal(list.renderSectionHeader({ section: first }).props.className.includes('rounded-t-2xl'), width < 820);
+    assert.doesNotMatch(list.renderItem({ item: first.data[0], section: first }).props.className, /rounded-b-2xl/);
+    assert.match(list.renderItem({ item: last.data[0], section: last }).props.className, /bg-white.*rounded-b-2xl/);
+    assert.ok([...elements(list.ListFooterComponent)].find(({ props }) => props.label === 'Load more transactions'));
+    list.onEndReached();
+    assert.deepEqual(screen.reads, ['next page']);
   }
 });
 
@@ -3220,6 +3320,8 @@ test('short landscape keeps the Activity search and scopes on a second row with 
   largeText.render();
   const largeTextActions = largeText.find(({ props }) => props.testID === 'transaction-entry-actions');
   assert.ok(largeTextActions.props.className.split(' ').includes('w-full'));
+  assert.ok(largeText.action('Activity actions'));
+  largeText.revealActivityActions();
   for (const label of ['Needs review', 'Transaction filters', 'Import transactions', 'Search transactions']) assert.ok(largeText.action(label));
 });
 
