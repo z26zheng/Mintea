@@ -1,6 +1,6 @@
 import { HttpError } from '../_shared/http.ts';
 import { SimplefinBridgeError } from '../_shared/simplefinBridge.ts';
-import { execute, inputBody, type Operation, parseInput, type Store } from './run.ts';
+import { execute, inputBody, type Operation, parseInput, rolloutKey, type Store } from './run.ts';
 import { connectionKey, open, seal } from './vault.ts';
 
 const scope = { ownerId: crypto.randomUUID(), householdId: crypto.randomUUID() };
@@ -47,6 +47,49 @@ Deno.test('Bridge key and scope bind one saved grant to one session owner, house
   await rejects(() => open(key, { ...scope, householdId: crypto.randomUUID() }, connectionId, saved), 'invalid_access');
   await rejects(async () => open(await requestKey(), scope, connectionId, saved), 'invalid_access');
   await rejects(() => open(key, scope, connectionId, saved.slice(0, -4)), 'invalid_access');
+});
+
+Deno.test('Bridge rollout requires a valid pilot or an explicit all scope without a tester', async () => {
+  const otherReader = crypto.randomUUID();
+  const validKey = btoa('\0'.repeat(32));
+  const cases = [
+    { name: 'disabled', enabled: 'false', mode: 'all' },
+    { name: 'implicit enablement', mode: 'all' },
+    { name: 'invalid enablement', enabled: 'True', mode: 'all' },
+    { name: 'legacy missing tester', enabled: 'true' },
+    { name: 'legacy empty tester', enabled: 'true', tester: '' },
+    { name: 'legacy pilot', enabled: 'true', tester: scope.ownerId, allowed: true },
+    { name: 'different pilot reader', enabled: 'true', tester: otherReader },
+    { name: 'explicit pilot', enabled: 'true', mode: 'pilot', tester: scope.ownerId.toUpperCase(), allowed: true },
+    { name: 'explicit pilot without a tester', enabled: 'true', mode: 'pilot' },
+    { name: 'malformed tester', enabled: 'true', mode: 'pilot', tester: 'bad-id' },
+    { name: 'explicit all', enabled: 'true', mode: 'all', allowed: true },
+    { name: 'explicit all with empty tester', enabled: 'true', mode: 'all', tester: '', allowed: true },
+    { name: 'conflicting all and own tester', enabled: 'true', mode: 'all', tester: scope.ownerId },
+    { name: 'conflicting all and other tester', enabled: 'true', mode: 'all', tester: otherReader },
+    { name: 'conflicting all and malformed tester', enabled: 'true', mode: 'all', tester: ' ' },
+    { name: 'invalid scope', enabled: 'true', mode: 'al', tester: scope.ownerId },
+    { name: 'empty scope', enabled: 'true', mode: '', tester: scope.ownerId },
+  ];
+  for (const { name, enabled, mode, tester, allowed = false } of cases) {
+    const env: Record<string, string | undefined> = {
+      MINTEA_SIMPLEFIN_ENABLED: enabled,
+      MINTEA_SIMPLEFIN_SCOPE: mode,
+      MINTEA_SIMPLEFIN_TESTER_ID: tester,
+    };
+    let reads = 0;
+    const key = await rolloutKey(scope.ownerId, (name) => {
+      if (name === 'MINTEA_SIMPLEFIN_ENCRYPTION_KEY') { reads++; return validKey; }
+      return env[name];
+    });
+    if (Boolean(key) !== allowed || reads !== Number(allowed)) throw new Error(`Unexpected rollout result for ${name}`);
+  }
+  for (const secret of [undefined, 'malformed']) {
+    const env: Record<string, string | undefined> = {
+      MINTEA_SIMPLEFIN_ENABLED: 'true', MINTEA_SIMPLEFIN_SCOPE: 'all', MINTEA_SIMPLEFIN_ENCRYPTION_KEY: secret,
+    };
+    check(await rolloutKey(scope.ownerId, (name) => env[name]) === null);
+  }
 });
 
 Deno.test('Bridge limits input and checks the signed-in owner before contacting a provider', async () => {
@@ -123,12 +166,20 @@ Deno.test('Bridge claims once, previews only on demand, and permits forget while
   check(account.transactions.length === 1 && account.transactions[0].amountCents === -49);
   check(account.balanceCents === 540 && result.snapshot.skippedPendingCount === 1);
   check(result.snapshot.warnings.join() === 'account_incomplete,unsupported_currency' && result.refreshAfter === refreshAfter);
-  const status = await execute(scope, { action: 'status' }, store, null, { fetch, now });
-  const forgotten = await execute(scope, { action: 'forget', connectionId }, store, null, { fetch, now });
+  const conflict: Record<string, string> = {
+    MINTEA_SIMPLEFIN_ENABLED: 'true', MINTEA_SIMPLEFIN_SCOPE: 'all', MINTEA_SIMPLEFIN_TESTER_ID: scope.ownerId,
+  };
+  const blockedKey = await rolloutKey(scope.ownerId, (name) => conflict[name]);
+  await rejects(() => execute(scope, claim, store, blockedKey, { fetch, now }), 503);
+  await rejects(() => execute(scope, read, store, blockedKey, { fetch, now }), 503);
+  const status = await execute(scope, { action: 'status' }, store, blockedKey, { fetch, now });
+  const forgotten = await execute(scope, { action: 'forget', connectionId }, store, blockedKey, { fetch, now });
   check(!status.enabled && status.connectionId === connectionId && forgotten.connectionId === null);
   check(Number(network) === 2 && calls.map(({ action }) => action).join() === 'begin,finish,read,verify,status,forget');
   check(!JSON.stringify(calls).includes('fixture-secret') && !JSON.stringify(calls).includes(token));
-  check(!/unsafe-|123456789|envelope|fixture-secret|fixture-owner|Authorization/.test(JSON.stringify([linked, status, result, forgotten])));
+  const response = JSON.stringify([linked, status, result, forgotten]);
+  check(!/unsafe-|123456789|envelope|fixture-secret|fixture-owner|Authorization|MINTEA_SIMPLEFIN/.test(response));
+  check(!response.includes(scope.ownerId));
 });
 
 Deno.test('A forgotten connection or expired session suppresses an in-flight preview', async () => {

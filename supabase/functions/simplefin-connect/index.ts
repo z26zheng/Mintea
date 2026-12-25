@@ -1,8 +1,7 @@
 import { handler, HttpError, json } from '../_shared/http.ts';
 import { SimplefinBridgeError } from '../_shared/simplefinBridge.ts';
 import { type Caller, requireCaller } from '../_shared/supabase.ts';
-import { execute, inputBody, parseInput, type Store } from './run.ts';
-import { connectionKey } from './vault.ts';
+import { execute, inputBody, parseInput, rolloutKey, type Store } from './run.ts';
 
 function store(caller: Caller, sessionId: string, assurance: string): Store {
   return async (operation) => {
@@ -37,10 +36,7 @@ const route = handler(async (request) => {
   const scope = { ownerId: caller.userId, householdId: caller.householdId };
   try {
     const input = parseInput(await inputBody(request), scope);
-    const pilot = Deno.env.get('MINTEA_SIMPLEFIN_TESTER_ID');
-    const enabled = Deno.env.get('MINTEA_SIMPLEFIN_ENABLED') === 'true' &&
-      (pilot === undefined || pilot === caller.userId);
-    const key = enabled ? await connectionKey(Deno.env.get('MINTEA_SIMPLEFIN_ENCRYPTION_KEY')) : null;
+    const key = await rolloutKey(caller.userId, (name) => Deno.env.get(name));
     return json(await execute(scope, input, store(caller, claims.session_id, claims.aal), key, { signal: request.signal }));
   } catch (error) {
     if (!(error instanceof SimplefinBridgeError)) throw error;
