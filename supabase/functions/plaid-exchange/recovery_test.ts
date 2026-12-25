@@ -61,6 +61,25 @@ Deno.test('preview discloses only the scoped selector, saved time and review exp
   }
 });
 
+Deno.test('preview normalizes PostgreSQL session offsets and rejects invalid local times', async () => {
+  const stagedAt = iso(-300_000);
+  const expiresAt = iso(300_000);
+  function localTimestamp(instant: string, minutes: number, suffix: string) {
+    return new Date(Date.parse(instant) + minutes * 60_000).toISOString().replace('Z', suffix);
+  }
+  const row = { selector, staged_at: localTimestamp(stagedAt, -480, '157-08:00'),
+    expires_at: localTimestamp(expiresAt, 345, '+05:45') };
+  const response = await fixture([row]).run(preview);
+  assert.deepEqual(await response.json(), { review: { selector, stagedAt, expiresAt } });
+  for (const malformed of [
+    '2026-02-30T00:45:00-08:00', '2026-12-31T24:00:00+14:00',
+    stagedAt.slice(0, -1), stagedAt.replace('Z', '+00:60'), stagedAt.replace('Z', '+14:01'),
+    stagedAt.replace('Z', '-15:00'), stagedAt.replace('Z', '1234-08:00'),
+  ]) {
+    await assert.rejects(fixture([{ ...row, staged_at: malformed }]).run(preview), expected(503));
+  }
+});
+
 Deno.test('preview rejects malformed, inconsistent, duplicate or unavailable reviews', async () => {
   const row = { selector, staged_at: iso(-300_000), expires_at: iso(300_000) };
   for (const reply of [null, row, [null], [row, row], [{ ...row, selector: 'x' }], [{ ...row, staged_at: '2026-02-30T12:00:00Z' }],
