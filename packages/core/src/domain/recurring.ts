@@ -1250,6 +1250,18 @@ export function buildRecurringWorkspace({
     payments: bill.payments.filter(({ id }) => !reviewedPlanByPayment.has(id)),
   }));
   const unmatchedEstimatePaymentIds = new Set(unmatchedEstimates.flatMap(({ payments }) => payments.map(({ id }) => id)));
+  // Detected evidence can predate a plan's first tracked occurrence.
+  const detectedPaymentOwners = new Map<string, string | null>();
+  for (const [planId, detected] of detectedByPlan) {
+    for (const { id } of detected.payments) {
+      const owner = detectedPaymentOwners.get(id);
+      detectedPaymentOwners.set(id, owner === undefined || owner === planId ? planId : null);
+    }
+  }
+  function belongsToAnotherDetectedSchedule(id: string, planId: string) {
+    const owner = detectedPaymentOwners.get(id);
+    return unmatchedEstimatePaymentIds.has(id) || (owner !== undefined && owner !== planId);
+  }
   const suggestions = unmatchedEstimates.filter(({ nextDate }) => nextDate >= today);
   const visibleTracked = tracked.filter(({ plan }) => plan?.state === 'tracked');
   const possibleMatches = new Map<BillEvent, LedgerBillPayment[]>();
@@ -1336,11 +1348,12 @@ export function buildRecurringWorkspace({
       );
       const matches = nearby.filter((payment) => linkedIds.has(payment.id) || matchesAmount(payment));
       const unusual = canReviewCharge && event.status === 'expected' ? nearby.filter((payment) =>
-        !payment.splitParent && payment.date <= today && !unmatchedEstimatePaymentIds.has(payment.id) &&
+        !payment.splitParent && payment.date <= today && !belongsToAnotherDetectedSchedule(payment.id, plan.id) &&
         (linkedIds.has(payment.id) || samePayee(payment)) && payment.amountCents / 2 > expectedAmount,
       ) : [];
       if (cancellationDate && (date >= cancellationDate || nominalDate >= cancellationDate) && event.status === 'expected') {
         const laterCharges = canReviewCharge ? matches.filter((payment) => payment.date >= cancellationDate && payment.date <= today &&
+          !belongsToAnotherDetectedSchedule(payment.id, plan.id) &&
           (!manualSubscription || linkedIds.has(payment.id) || plausibleSubscriptionCharge(payment.amountCents, plan.amount_cents)))
           : [];
         for (const payment of laterCharges) {
