@@ -198,7 +198,10 @@ closing cash. A same-day bill can clear before the deposit arrives.
   activity explains why an opening balance is separate or when to wait for
   bank sync. **Import statement** appears for eligible accounts. Closing the
   importer returns focus to that button or to Recent activity after the first
-  entry arrives. A manual ledger also offers **Add your first transaction**.
+  entry arrives. On iOS and Android, the app waits for recent activity to
+  refresh before returning accessibility focus. When activity is hidden,
+  focus returns to Overview. Check both VoiceOver and TalkBack on devices.
+  A manual ledger also offers **Add your first transaction**.
   A manual account starts private. To share it, review the current
   Family audience and confirm before saving. An open transaction draft keeps
   its chosen account and asks you to review again if access changes.
