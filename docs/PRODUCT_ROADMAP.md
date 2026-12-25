@@ -43,8 +43,11 @@ Overview puts the queue count next to Add. Open **Tools** for **Weekly
 review**. With an empty queue, the weekly action stays on the toolbar
 where it fits. Profile and privacy remain directly accessible.
 
-**What happens when I return from my bank?** Check the saved connection
-before starting another attempt. The development build includes a
+**What happens when I return from my bank?** If the result is unclear,
+choose **Review bank connections → Check bank connections**. Check the
+saved list before starting another attempt. The earlier bank can still
+appear later. Use **Continue to connect a different bank** only for a
+different institution. The development build includes a
 [web Sandbox return and optional iOS Universal Link](roadmap/P8-connectivity.md#returning-from-bank-sign-in).
 Provider and store verification remain open.
 
