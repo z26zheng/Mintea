@@ -46,7 +46,9 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   the authenticated review. Verify publisher contact and deployed URLs before
   store submission. [Store submission](../STORE_SUBMISSION.md)
 - **Check the week.** Weekly review compares the latest seven reporting
-  dates with the previous seven. Today uses activity posted so far. Pick an
+  dates with the previous seven. **Open latest 7 days in Reports** uses
+  the dates and currency beside the button, even if Reports previously
+  showed a different week. Today uses activity posted so far. Pick an
   available currency and open the transactions behind the largest spending
   changes and money movements. Closing a transaction returns focus to the
   evidence row after the review refreshes, with the section control or
