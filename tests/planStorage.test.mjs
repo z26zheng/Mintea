@@ -6,9 +6,10 @@ import { MAX_SECURE_CHUNK_BYTES, utf8ByteLength } from '../packages/core/src/dom
 
 const moduleUrl = new URL('../apps/mintea/lib/planningStorage.ts', import.meta.url).href;
 const workspaceUrl = new URL('../apps/mintea/lib/usePlanningWorkspace.ts', import.meta.url).href;
+const editorUrl = new URL('../apps/mintea/lib/useSyncedGoalEditor.ts', import.meta.url).href;
 const helpers = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
 const planning = new URL('../packages/core/src/domain/planning.ts', import.meta.url).href;
-const native = {};
+const native = { sessionScope: {} };
 globalThis.minteaPlanDevice = native;
 const workspaceModules = {
   '@tanstack/react-query': `export const onlineManager = { isOnline: () => device.online !== false };
@@ -19,25 +20,35 @@ const workspaceModules = {
         isSuccess: options.queryKey[0] === 'unread-savings-contributions' && device.verifiedReceipts };
     };
     export const useQueryClient = () => device.client;`,
-  react: 'export const useCallback = null, useSyncExternalStore = null;',
+  react: 'export const useCallback = null, useSyncExternalStore = (_subscribe, read) => read();',
   'expo-secure-store': `export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 1;
     export const getItemAsync = (key) => device.storage.read(key);
     export const setItemAsync = (key, value) => device.storage.write(key, value);
     export const deleteItemAsync = (key) => device.storage.remove(key);`,
   'react-native': 'export const Platform = { get OS() { return device.platform; } };',
   '@mintea/core': `export { isPlanningAmount, readCashFlowScenarios } from ${JSON.stringify(planning)};
-    export const acknowledgeSavingsContribution = null, checkSavingsContribution = null, deleteSyncedSavingsGoal = null,
+    export const acknowledgeSavingsContribution = null, checkSavingsContribution = null,
     fetchProfile = null, fetchSyncedSavingsGoals = null, fetchReviewedSavingsContributions = (...args) => device.history(...args),
-    isSavingsSyncUnavailable = null, listUnreadSavingsContributions = null, recordReviewedSavingsContribution = null, saveSyncedSavingsGoal = null,
+    isSavingsSyncUnavailable = null, listUnreadSavingsContributions = null, recordReviewedSavingsContribution = null,
+    verifySavingsGoalWorkspace = (...args) => device.verifyGoalScope(...args),
+    checkSyncedSavingsGoal = (...args) => device.checkGoal(...args),
+    saveSyncedSavingsGoal = (...args) => device.saveGoal(...args),
+    deleteSyncedSavingsGoal = (...args) => device.deleteGoal(...args),
     reverseReviewedSavingsContribution = (...args) => device.reverse(...args),
     isValidIsoDate = () => true, queryKeys = { profile: ['profile'] }, syncedSavingsGoalsKey = () => ['synced'];`,
-  './auth': 'export const useAuth = () => ({ session: { user: { id: device.profile.id } } });',
+  './auth': `export const useAuth = () => {
+    const sessionScope = device.sessionScope;
+    return { session: { user: { id: device.profile.id } }, sessionScope,
+      isCurrentSession: () => sessionScope === device.sessionScope };
+  };`,
+  './accountAccessBoundary': 'export const useAccountAccess = () => device.access ?? null;',
   './householdCalendar': 'export const useHouseholdCalendar = () => device.calendar ?? null, useRequireHouseholdCalendar = () => () => {};',
 };
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
-  if (context.parentURL === workspaceUrl) {
+  if (context.parentURL === workspaceUrl || context.parentURL === editorUrl) {
     if (specifier === './requestDeadline') return nextResolve('./requestDeadline.ts', context);
     if (specifier === './planningStorage') return nextResolve('./planningStorage.ts', context);
+    if (specifier === './useSyncedGoalEditor') return nextResolve('./useSyncedGoalEditor.ts', context);
     if (Object.hasOwn(workspaceModules, specifier)) {
       const code = 'const device = globalThis.minteaPlanDevice;\n' + workspaceModules[specifier];
       return { url: 'data:text/javascript,' + encodeURIComponent(code), shortCircuit: true };
@@ -52,6 +63,195 @@ delete globalThis.minteaPlanDevice;
 
 const key = 'mintea.plans.personal';
 const fixture = (fill) => JSON.stringify({ scenarios: [fill.repeat(1_800)], goals: ['local'] });
+
+const goalDraft = {
+  id: 'goal-original-request', name: 'Emergency fund', targetCents: 10_000, savedCents: 500,
+  monthlyCents: 1_000, targetDate: null,
+};
+
+function syncedEditor(t) {
+  const verify = [];
+  const refresh = [];
+  const client = new QueryClient();
+  Object.assign(native, {
+    client, platform: 'web', profile: { id: 'goal-owner', household_id: 'goal-household' }, sessionScope: {},
+    verifyGoalScope: async (_client, scope, signal) => {
+      assert.equal(signal.aborted, false);
+      verify.push(scope);
+    },
+  });
+  native.calendar = { ready: true, profile: { data: native.profile, isSuccess: true } };
+  client.invalidateQueries = (filter, options) => {
+    refresh.push([filter.queryKey[0], options]);
+    return Promise.resolve();
+  };
+  t.after(() => {
+    client.clear();
+    for (const key of ['client', 'calendar', 'verifyGoalScope', 'checkGoal', 'saveGoal', 'deleteGoal', 'access']) delete native[key];
+  });
+  return { use: () => usePlanningWorkspace().sync, client, verify, refresh };
+}
+
+test('a stalled goal creation requires a fresh read and retries only the original request and values', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { use, verify, refresh } = syncedEditor(t);
+  const saving = Promise.withResolvers();
+  const late = Promise.withResolvers();
+  const changes = [];
+  native.saveGoal = async (_client, draft, signal, scope) => {
+    changes.push({ draft, signal, scope });
+    if (changes.length === 1) {
+      saving.resolve();
+      await late.promise;
+    }
+  };
+  const goal = { ...goalDraft };
+  const submission = use().mutate({ kind: 'save', goal });
+  const timedOut = assert.rejects(submission, /Check goal status/);
+  await saving.promise;
+  await assert.rejects(use().mutate({ kind: 'save', goal }), /Check goal status/);
+  t.mock.timers.tick(15_000);
+  await timedOut;
+  assert.equal(changes[0].signal.aborted, true);
+  assert.equal(use().goalEditor.pending.phase, 'uncertain');
+  assert.equal(await use().goalEditor.retry(), false);
+  assert.deepEqual(refresh, []);
+
+  const reads = [];
+  native.checkGoal = async (_client, scope, identity) => {
+    reads.push({ scope, identity });
+    return null;
+  };
+  assert.equal(await use().goalEditor.check(), false);
+  assert.equal(use().goalEditor.pending.phase, 'retry');
+  goal.name = 'Different submission';
+  assert.equal(await use().goalEditor.retry(), true);
+  assert.deepEqual(changes.map(({ draft }) => draft), [goalDraft, goalDraft]);
+  const scope = { userId: 'goal-owner', householdId: 'goal-household' };
+  assert.deepEqual(reads, [{ scope, identity: { id: goalDraft.id, created: true } }]);
+  assert.deepEqual(verify, [scope, scope, scope, scope]);
+  late.resolve();
+  assert.equal(use().goalEditor.pending, undefined);
+  assert.equal(use().goalEditor.notice, 'Goal created.');
+});
+
+test('a lost edit or removal response can be confirmed without replaying its write', async (t) => {
+  const { use } = syncedEditor(t);
+  const lost = async () => { throw new Error('Response lost'); };
+  const edited = { ...goalDraft, id: 'saved-goal', revision: 3 };
+  let writes = 0;
+  native.saveGoal = native.deleteGoal = () => { writes++; return lost(); };
+  await assert.rejects(use().mutate({ kind: 'save', goal: edited }), /Check goal status/);
+  native.checkGoal = async (_client, _scope, identity) => {
+    assert.deepEqual(identity, { id: 'saved-goal', created: false });
+    return { ...edited, revision: 4 };
+  };
+  assert.equal(await use().goalEditor.check(), true);
+  assert.equal(use().goalEditor.notice, 'The goal has the values you reviewed.');
+  await assert.rejects(use().mutate({ kind: 'remove', id: edited.id, revision: 4 }), /Check goal status/);
+  native.checkGoal = async () => null;
+  assert.equal(await use().goalEditor.check(), true);
+  assert.equal(use().goalEditor.notice, 'This goal is no longer in your workspace.');
+  assert.equal(writes, 2);
+});
+
+test('an acknowledged goal change stays successful while refreshing stalls and then fails', async (t) => {
+  const { use, client } = syncedEditor(t);
+  const refresh = Promise.withResolvers();
+  client.invalidateQueries = ({ queryKey }) => queryKey[0] === 'synced' ? refresh.promise : Promise.resolve();
+  native.deleteGoal = async () => {};
+  await use().mutate({ kind: 'remove', id: 'saved-goal', revision: 4 });
+  assert.equal(use().goalEditor.pending, undefined);
+  assert.equal(use().goalEditor.notice, 'Goal removed.');
+  refresh.reject(new Error('Could not reload'));
+  await new Promise(setImmediate);
+  assert.match(use().goalEditor.notice, /Goal removed.*Couldn’t refresh/);
+});
+
+test('a stalled removal status check keeps the original review and ignores a late result', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { use } = syncedEditor(t);
+  const started = Promise.withResolvers();
+  const late = Promise.withResolvers();
+  const removed = { kind: 'remove', id: 'saved-goal', revision: 3 };
+  const deletes = [];
+  native.deleteGoal = async (_client, id, revision, signal, scope) => {
+    assert.equal(signal.aborted, false);
+    assert.deepEqual(scope, { userId: 'goal-owner', householdId: 'goal-household' });
+    deletes.push({ id, revision });
+    if (deletes.length === 1) throw new Error('Lost removal reply');
+  };
+  await assert.rejects(use().mutate(removed), /Check goal status/);
+  native.checkGoal = async (_client, _scope, _identity, signal) => {
+    started.resolve(signal);
+    return late.promise;
+  };
+  const checking = use().goalEditor.check();
+  const signal = await started.promise;
+  t.mock.timers.tick(15_000);
+  assert.equal(await checking, false);
+  assert.equal(signal.aborted, true);
+  assert.equal(use().goalEditor.pending.phase, 'uncertain');
+  late.resolve(null);
+  assert.equal(await use().goalEditor.retry(), false);
+
+  native.checkGoal = async () => ({ id: 'saved-goal', revision: 3 });
+  assert.equal(await use().goalEditor.check(), false);
+  assert.equal(use().goalEditor.pending.phase, 'retry');
+  assert.equal(await use().goalEditor.retry(), true);
+  assert.deepEqual(deletes, [{ id: 'saved-goal', revision: 3 }, { id: 'saved-goal', revision: 3 }]);
+});
+
+test('a definitive goal rejection permits correcting the draft', async (t) => {
+  const { use } = syncedEditor(t);
+  native.saveGoal = async () => { throw Object.assign(new Error('Invalid goal'), { code: '22023' }); };
+  await assert.rejects(use().mutate({ kind: 'save', goal: goalDraft }), /declined this goal change/);
+  assert.equal(use().goalEditor.pending, undefined);
+  native.saveGoal = async () => {};
+  await use().mutate({ kind: 'save', goal: { ...goalDraft, name: 'Corrected goal' } });
+  assert.equal(use().goalEditor.notice, 'Goal created.');
+});
+
+test('a new session, household or access cache cannot accept an old goal response', async (t) => {
+  const { use } = syncedEditor(t);
+  const writing = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  let revision = 1;
+  const monitor = { getSnapshot: () => ({ status: 'ready', revision, cache: native.client }) };
+  native.access = { managed: true, monitor };
+  native.saveGoal = async () => { writing.resolve(); return reply.promise; };
+  const failed = assert.rejects(use().mutate({ kind: 'save', goal: goalDraft }), /Check goal status/);
+  await writing.promise;
+  revision++;
+  reply.resolve();
+  await failed;
+  assert.equal(use().goalEditor.pending.phase, 'uncertain');
+  assert.equal(use().goalEditor.notice, undefined);
+  native.profile = { ...native.profile, household_id: 'other-household' };
+  native.calendar.profile.data = native.profile;
+  assert.equal(use().goalEditor.pending, undefined);
+  native.profile = { ...native.profile, household_id: 'goal-household' };
+  native.calendar.profile.data = native.profile;
+  assert.equal(use().goalEditor.pending.phase, 'uncertain');
+  native.sessionScope = {};
+  assert.equal(use().goalEditor.pending, undefined);
+});
+
+test('a change of login during workspace verification stops a goal write before dispatch', async (t) => {
+  const { use } = syncedEditor(t);
+  const checking = Promise.withResolvers();
+  const workspace = Promise.withResolvers();
+  let writes = 0;
+  native.verifyGoalScope = async () => { checking.resolve(); return workspace.promise; };
+  native.saveGoal = async () => { writes++; };
+  const failed = assert.rejects(use().mutate({ kind: 'save', goal: goalDraft }), /verify your savings workspace/);
+  await checking.promise;
+  native.sessionScope = {};
+  workspace.resolve();
+  await failed;
+  assert.equal(writes, 0);
+  assert.equal(use().goalEditor.pending, undefined);
+});
 
 function memory() {
   const data = new Map();
