@@ -219,6 +219,8 @@ test('a picker backdrop stays pointer-dismissable without taking keyboard or ini
   const { PickerBackdrop } = load('components/PickerModal.tsx', {
     'react-native': { Platform, View: 'view', Pressable: 'pressable' },
     'react-native-safe-area-context': {},
+    '../lib/breakpoints': { BREAKPOINTS: { md: 768 } },
+    '../lib/useWebVisualViewport': { useWebVisualViewport: () => undefined },
     '../lib/modalRouteFocus': {},
     './SceneModal': { SceneModal: 'modal' },
   });
