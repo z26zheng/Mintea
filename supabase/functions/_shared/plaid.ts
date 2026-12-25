@@ -127,10 +127,15 @@ export function preparePlaidRequest<T>(
 
 export async function removePlaidAuthorization(
   accessToken: string, environment: PlaidEnvironment, signal?: AbortSignal,
-  request = plaid<{ removed?: boolean }>,
+  request = plaid<{ removed?: boolean; request_id?: string; error_code?: string; error_type?: string }>,
 ): Promise<void> {
   const outcome = await request('/item/remove', { access_token: accessToken }, environment, signal);
-  if (outcome?.removed !== true) throw new Error('Plaid did not confirm item removal.');
+  // Plaid API 2020-09-14 removed the boolean on successful responses.
+  // The transport throws on non-2xx. Require the current receipt or an
+  // affirmative legacy response, and reject contradictory payloads.
+  const confirmed = outcome?.removed === true ||
+    (outcome?.removed === undefined && typeof outcome?.request_id === 'string' && outcome.request_id.trim() !== '');
+  if (!confirmed || outcome.error_code || outcome.error_type) throw new Error('Plaid did not confirm item removal.');
 }
 
 // ------------------------------------------------------------ response types
