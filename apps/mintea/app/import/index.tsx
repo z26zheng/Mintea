@@ -21,7 +21,7 @@ import { CsvImportChecklist } from '../../components/CsvImportChecklist';
 import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
 import { CsvSourceAccountPicker } from '../../components/CsvSourceAccountPicker';
 import { RequireAuth } from '../../components/RequireAuth';
-import { SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel } from '../../components/SimplefinConnection';
+import { SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel, type SimplefinDestinations } from '../../components/SimplefinConnection';
 import type { SimplefinPreviewAccount, SimplefinSnapshot } from '../../lib/simplefin';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useDraftExit } from '../../components/useDraftExit';
@@ -221,6 +221,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [accounts.data, householdId, readerId]);
   const bridgeDestinations = destinations.eligible.filter((account) => acceptsSimplefinStatement(account, readerId));
   const bridgeCurrencies = bridgeDestinations.map(({ currency }) => currency);
+  const bridgeDestinationState: SimplefinDestinations = accounts.isError || accounts.isPaused || destinations.scopeChanged
+    ? { state: 'unavailable', retry: () => { void accounts.refetch(); } }
+    : !accounts.isSuccess || accounts.isPlaceholderData ? { state: 'loading' }
+      : accounts.isFetching ? { state: bridgeCurrencies.length ? 'refreshing' : 'loading' }
+        : { state: 'ready', currencies: bridgeCurrencies };
+  const latestBridgeDestinations = useRef(bridgeDestinationState);
+  latestBridgeDestinations.current = bridgeDestinationState;
   // A downloaded bank preview may not survive a change of reader, a hidden
   // tab or a trip to another app. Retire the entire form so the grid, any
   // review dialogs and pending mutation callbacks go away together.
@@ -687,15 +694,18 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   function chooseBridgeAccount(account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) {
     if (!focused || busy || activeRequest.current || profileUnavailable || pendingSourceChange.current ||
-        currentReview.current !== reviewAttempt || !snapshot.accounts.includes(account)) return false;
-    if (!bridgeCurrencies.includes(account.currency) || !account.transactions.length ||
+        currentReview.current !== reviewAttempt || !snapshot.accounts.includes(account) ||
+        latestBridgeDestinations.current.state !== 'ready') return false;
+    if (!latestBridgeDestinations.current.currencies.includes(account.currency) || !account.transactions.length ||
         account.transactions.length > CSV_IMPORT_ROW_LIMIT) {
       setError('Choose an account with posted transactions and a matching manual bank or card account. For longer histories, import statement files.');
       return false;
     }
     const opener = focus.captureOrigin();
     exit.confirmReset(() => {
-      if (currentReview.current !== reviewAttempt) return;
+      const latestDestinations = latestBridgeDestinations.current;
+      if (currentReview.current !== reviewAttempt || latestDestinations.state !== 'ready' ||
+          !latestDestinations.currencies.includes(account.currency)) return;
       const header = ['Date', 'Description', 'Amount', 'Currency'];
       const grid = [header, ...account.transactions.map(({ date, description, amountCents }) =>
         [date, description, centsToCsvAmount(amountCents), account.currency])];
@@ -838,7 +848,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const reviewSourceName = bridgeLabel ?? sourceName;
   const bridgeActions = bridge ? (
     <SimplefinStatementActions key={source?.revision} snapshot={bridge.snapshot} account={bridge.account}
-      currencies={bridgeCurrencies} disabled={busy || exitBusy || !!exit.confirmation}
+      currencies={bridgeDestinationState.state === 'ready' ? bridgeDestinationState.currencies : []} disabled={busy || exitBusy || !!exit.confirmation}
       onChange={(next) => chooseBridgeAccount(next, bridge.snapshot)}
       onClear={() => exit.confirmReset(() => retirePreview(false))} />
   ) : null;
@@ -921,7 +931,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   </View>
                   {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
                   {!source ? <SimplefinConnection disabled={exitBusy || profileUnavailable || !!exit.confirmation}
-                    destinationCurrencies={accounts.isSuccess && !accounts.isPaused ? bridgeCurrencies : []}
+                    destinations={bridgeDestinationState}
                     onBusyChange={setBridgeBusy} onChoose={chooseBridgeAccount} /> : null}
                 </Card>
                 <Card className="min-w-0 gap-4 p-5 lg:flex-1">
@@ -944,7 +954,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   ) : accounts.isPending || (!destinationAccounts.length && accounts.isFetching) ? (
                     <Text className={detailText}>Loading accounts…</Text>
                   ) : bridge && !importable.length ? (
-                    <Text className={detailText}>No matching manual account is available. Clear this preview before adding an account.</Text>
+                    <Text className={detailText}>No matching manual account is available. Clear this preview to import a statement into an existing linked account.</Text>
                   ) : destinationSetupHelp ? (
                     <>
                       <Text className={detailText}>{destinationSetupHelp}</Text>

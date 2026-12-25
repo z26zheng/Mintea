@@ -5,6 +5,7 @@ import { AppState, Platform, Text, View } from 'react-native';
 import { CSV_IMPORT_ROW_LIMIT, formatExactMoney, formatFullDate, profileQuery, type MinteaClient } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
+import { withQueryDeadline } from '../lib/requestDeadline';
 import {
   requestSimplefin, SimplefinClientError, simplefinWarningCopy,
   type SimplefinAction, type SimplefinPreviewAccount, type SimplefinResult, type SimplefinScope, type SimplefinSnapshot,
@@ -16,8 +17,11 @@ type SimplefinConnectionProps = {
   disabled: boolean;
   onChoose: (account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) => boolean;
   onBusyChange?: (busy: boolean) => void;
-  destinationCurrencies?: readonly string[];
+  destinations: SimplefinDestinations;
 };
+
+export type SimplefinDestinations = { state: 'loading' | 'refreshing' } | { state: 'unavailable'; retry: () => void } |
+  { state: 'ready'; currencies: readonly string[] };
 
 type OpenPanel = { session: object; ownerId: string; controller: AbortController; revision: number };
 type ForgetReview = { connectionId: string };
@@ -25,6 +29,12 @@ type ForgetReview = { connectionId: string };
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const balanceHeading = 'text-base font-semibold text-ink-900 dark:text-ink-50';
 const bridge = 'https://bridge.simplefin.org/';
+const deadlineCopy: Record<SimplefinAction['action'], string> = {
+  status: 'Checking your SimpleFIN connection took too long. Try checking again.',
+  claim: 'Could not confirm SimpleFIN setup. Check the connection before using another token.',
+  read: 'The SimpleFIN preview took too long. Check the connection before trying again.',
+  forget: 'Could not confirm that Mintea forgot the connection. Check the connection before continuing.',
+};
 
 export function simplefinAccountLabel(account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) {
   const { name, currency, transactions } = account;
@@ -61,7 +71,7 @@ export function SimplefinStatementActions({ snapshot, account, currencies, disab
   );
 }
 
-export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinationCurrencies }: SimplefinConnectionProps) {
+export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinations }: SimplefinConnectionProps) {
   const { client, session, sessionScope, queryViewer, mfaStatus, isSigningOut, retainingSession, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const navigation = useNavigation();
@@ -140,7 +150,7 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
           {householdId && ownerId ? <ConnectionPanel key={panel.revision}
             client={client} scope={{ ownerId, householdId }} signal={panel.controller.signal}
             isCurrent={isPanelCurrent} disabled={disabled} onBusyChange={onBusyChange}
-            {...(destinationCurrencies ? { destinationCurrencies } : {})}
+            destinations={destinations}
             onChoose={(account, snapshot) => {
               if (disabled || !isPanelCurrent() || !onChoose(account, snapshot)) return false;
               close();
@@ -155,7 +165,7 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
   );
 }
 
-function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyChange, onChoose, destinationCurrencies }: SimplefinConnectionProps & {
+function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyChange, onChoose, destinations }: SimplefinConnectionProps & {
   client: MinteaClient;
   scope: SimplefinScope;
   signal: AbortSignal;
@@ -169,8 +179,19 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
   const [clock, setClock] = useState(Date.now);
   const working = useRef(false);
   const activeForget = useRef<ForgetReview | null>(null);
-  const current = useRef({ isCurrent, disabled, onBusyChange, result });
-  current.current = { isCurrent, disabled, onBusyChange, result };
+  const current = useRef({ isCurrent, disabled, onBusyChange, result, destinations });
+  current.current = { isCurrent, disabled, onBusyChange, result, destinations };
+  const destinationCurrencies = destinations.state === 'ready' ? destinations.currencies : [];
+  const hasDestination = destinationCurrencies.length > 0;
+
+  useEffect(() => {
+    if (hasDestination) return;
+    setToken('');
+    // A same-session background refresh temporarily hides the preview.
+    // Dropping it here could cost the reader another hourly Bridge request.
+    if (destinations.state === 'refreshing') return;
+    setResult((previous) => previous?.snapshot ? { ...previous, snapshot: null } : previous);
+  }, [hasDestination, destinations.state]);
 
   function canAct() {
     return !working.current && !current.current.disabled && !signal.aborted && current.current.isCurrent();
@@ -187,9 +208,14 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
 
   async function run(request: SimplefinAction) {
     if (!canAct()) return;
+    const { result: verified, destinations: latestDestinations } = current.current;
     if ((request.action === 'read' || request.action === 'forget') &&
-        request.connectionId !== current.current.result?.connectionId) return;
+        request.connectionId !== verified?.connectionId) return;
     if (request.action !== 'forget' && activeForget.current) return;
+    if ((request.action === 'claim' || request.action === 'read') &&
+        (!verified?.enabled || latestDestinations.state !== 'ready' || !latestDestinations.currencies.length)) return;
+    if (request.action === 'claim' && (verified?.connectionId || verified?.claimState === 'pending')) return;
+    if (request.action === 'read' && verified?.refreshAfter && Date.parse(verified.refreshAfter) > Date.now()) return;
     working.current = true;
     setBusy(request.action);
     current.current.onBusyChange?.(true);
@@ -198,9 +224,14 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
     if (request.action !== 'status') setResult((previous) => previous && { ...previous, snapshot: null });
     showForgetReview(null);
     try {
-      const answer = await requestSimplefin(client, scope, request, signal);
+      const answer = await withQueryDeadline(signal,
+        (requestSignal) => requestSimplefin(client, scope, request, requestSignal), deadlineCopy[request.action]);
       if (!signal.aborted && current.current.isCurrent()) {
-        setResult(answer);
+        const liveDestinations = current.current.destinations;
+        const keepPreview = liveDestinations.state === 'refreshing' ||
+          (liveDestinations.state === 'ready' && liveDestinations.currencies.length > 0);
+        setResult(answer.snapshot && !keepPreview
+          ? { ...answer, snapshot: null } : answer);
         setClock(Date.now());
         if (request.action === 'forget') {
           setNotice({ message: 'Mintea forgot the connection. Revoke Mintea’s access in SimpleFIN to stop the token there.' });
@@ -210,10 +241,12 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
       if (!signal.aborted && current.current.isCurrent()) {
         if (request.action === 'forget') {
           setResult(null);
-          setNotice({ error: true, message: 'Could not confirm that Mintea forgot the connection. Check the connection before continuing.' });
+          setNotice({ error: true, message: deadlineCopy.forget });
         } else {
-          if (error instanceof SimplefinClientError && error.checkStatus) setResult(null);
-          setNotice({ error: true, message: error instanceof SimplefinClientError ? error.message : 'Could not check your SimpleFIN connection.' });
+          const failure = error instanceof SimplefinClientError ? error :
+            new SimplefinClientError(deadlineCopy[request.action], request.action !== 'status');
+          if (failure.checkStatus) setResult(null);
+          setNotice({ error: true, message: failure.message });
         }
       }
     } finally {
@@ -248,7 +281,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
 
   const stopped = disabled || busy !== null;
   const connectionId = result?.connectionId;
-  const snapshot = result?.snapshot;
+  const snapshot = hasDestination ? result?.snapshot : null;
   return (
     <View className="gap-3">
       {notice ? notice.error ? <ErrorNotice message={notice.message} /> :
@@ -261,7 +294,15 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
       {!result || result.claimState === 'pending' ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
         disabled={stopped} loading={busy === 'status'} /> : null}
       {result && !result.enabled ? <Text className={detail}>SimpleFIN is currently unavailable in this workspace.</Text> : null}
-      {result?.enabled && !connectionId && result.claimState !== 'pending' ? <>
+      {result?.enabled && !hasDestination ? (
+        destinations.state === 'loading' || destinations.state === 'refreshing' ? <Text accessibilityLiveRegion="polite" className={detail}>Checking destination accounts…</Text>
+          : destinations.state === 'unavailable' ? <ErrorNotice message="Could not verify destination accounts."
+            onRetry={stopped ? undefined : destinations.retry} />
+            : <Text className={detail}>
+              SimpleFIN needs a matching manual bank or card account you own. For a linked account, import a statement into the existing account.
+            </Text>
+      ) : null}
+      {result?.enabled && hasDestination && !connectionId && result.claimState !== 'pending' ? <>
         {Platform.OS === 'web' ? <PublicResourceLink href={bridge} label="Manage an existing SimpleFIN account" /> : null}
         <Text className={detail}>Mintea saves encrypted read-only access until you disconnect. Only you can request a preview. No transfers or automatic imports.</Text>
         <Field label="One-time SimpleFIN setup token" value={token} onChangeText={setToken} secureTextEntry
@@ -271,13 +312,12 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
           loading={busy === 'claim'} onPress={() => void run({ action: 'claim', setupToken: token })} />
       </> : null}
       {connectionId ? <>
-        {result.enabled ? <View className="gap-2">
+        {result.enabled && hasDestination ? <View className="gap-2">
           <Text className={detail}>{snapshot
             ? 'Review all accounts from this preview before leaving Import. Balances stay unchanged.'
             : 'Preview 30 days of posted transactions. Each attempt uses the hourly refresh, even if interrupted. You can still import files.'}</Text>
-          {destinationCurrencies?.length === 0 ? <Text className={detail}>Add a manual bank or card account of your own before previewing.</Text> : null}
           {!waiting || !snapshot ? <Button label={snapshot ? 'Refresh preview' : 'Preview transactions'} variant="secondary"
-            disabled={stopped || waiting || Boolean(forgetReview) || destinationCurrencies?.length === 0} loading={busy === 'read'}
+            disabled={stopped || waiting || Boolean(forgetReview)} loading={busy === 'read'}
             onPress={() => void run({ action: 'read', connectionId })} /> : null}
           {waiting ? <Text className={detail}>Refresh available {new Date(refreshTime).toLocaleString()}.</Text> : null}
         </View> : null}
@@ -317,11 +357,15 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
               </Text> : null}
               {account.transactions.length > CSV_IMPORT_ROW_LIMIT
                 ? <Text className={detail}>This account has too many transactions for one preview. Import a statement file for a shorter date range.</Text>
-                : destinationCurrencies && !destinationCurrencies.includes(account.currency)
+                : !destinationCurrencies.includes(account.currency)
                 ? <Text className={detail}>No eligible manual bank or card account in {account.currency}.</Text>
                 : <Button label="Review this account" accessibilityLabel={`Review ${label}`} variant="secondary"
                   disabled={stopped || !!forgetReview || !account.transactions.length}
-                  onPress={() => { if (canUseSnapshot(snapshot)) onChoose(account, snapshot); }} />}
+                  onPress={() => {
+                    const liveDestinations = current.current.destinations;
+                    if (canUseSnapshot(snapshot) && liveDestinations.state === 'ready' &&
+                        liveDestinations.currencies.includes(account.currency)) onChoose(account, snapshot);
+                  }} />}
             </View>
           );
         })}
