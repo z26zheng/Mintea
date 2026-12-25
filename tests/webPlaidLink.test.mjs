@@ -6,6 +6,7 @@ import ts from 'typescript';
 
 import { createWebPlaidLauncher, loadPlaidWeb } from '../apps/mintea/lib/webPlaidLink.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
+import siteUrl from '../apps/mintea/lib/siteUrl.js';
 
 function fixture(load, timeout) {
   const calls = [];
@@ -173,7 +174,7 @@ test('only resuming a bank return sends the full received URI to the SDK', async
 const connectSource = await readFile(new URL('../apps/mintea/lib/usePlaidConnect.ts', import.meta.url), 'utf8');
 const { outputText: connectCode } = ts.transpileModule(connectSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
 
-function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready' }) {
+function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready', plaidIosLink }) {
   const updates = [];
   const headers = [];
   let current = true;
@@ -198,6 +199,7 @@ function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready'
       useSyncExternalStore: (_subscribe, read) => read(),
     },
     'react-native': { Platform: { OS: platform } },
+    'expo-constants': { __esModule: true, default: { expoConfig: { extra: { plaidIosLink } } } },
     '@tanstack/react-query': {
       useQueryClient: () => ({}),
       useQuery: () => ({ data: { id: 'reader', household_id: 'household' } }),
@@ -206,6 +208,7 @@ function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready'
     './auth': { useAuth: () => ({ client, session, sessionScope, mfaStatus, isCurrentSession: () => current }) },
     './authSession': { localSessionId: (candidate) => candidate.session_id },
     './requestDeadline': deadlines,
+    './siteUrl.js': siteUrl,
   };
   const exports = {};
   new Function('require', 'exports', connectCode)((id) => modules[id], exports);
@@ -272,10 +275,75 @@ test('an unverified redirect or token never reaches the handoff', async () => {
     ['web', { redirectUri }],
     ['web', { onPrepared: async () => {} }],
     ['web', { redirectUri, onPrepared: async () => {}, phoneNumber: '+15550100000' }],
+    ['ios', { redirectUri, onPrepared: async () => {} }],
     ['android', { redirectUri, onPrepared: async () => {} }],
   ]) {
     const { hook } = connectFixture({ platform, createLinkToken: async () => assert.fail('must not request Link') });
     assert.equal(await hook.begin(options), null);
+  }
+});
+
+const iosCallback = 'https://mintea.example.com/link/ios';
+
+test('iOS Link requests bind new connections and updates to their signed build callback', async () => {
+  for (const plaidIosLink of [undefined, iosCallback]) {
+    for (const itemId of [undefined, 'original-bank']) {
+      const iosRedirectUri = plaidIosLink ?? null;
+      const requests = [];
+      const { hook, updates } = connectFixture({ platform: 'ios', plaidIosLink, createLinkToken: async (_, request) => {
+        requests.push(request);
+        return { linkToken: 'synthetic-ios-link', iosRedirectUri };
+      } });
+      // Callers cannot introduce a callback or switch platform at runtime.
+      assert.equal(await hook.begin({ itemId, platform: 'web', iosRedirectUri: 'https://elsewhere.example.com/link/ios' }),
+        'synthetic-ios-link');
+      assert.deepEqual(requests, [{ platform: 'ios', ...(itemId ? { itemId } : {}), iosRedirectUri }]);
+      assert.equal(updates.at(-1), 'awaiting-user');
+    }
+  }
+});
+
+test('iOS Link stays closed when its callback echo is absent, unverified, or combined with a web return', async () => {
+  for (const plaidIosLink of [undefined, iosCallback]) {
+    for (const fields of [
+      {}, { iosRedirectUri: undefined }, { iosRedirectUri: false }, { iosRedirectUri: [] },
+      { iosRedirectUri: plaidIosLink ? null : iosCallback },
+      { iosRedirectUri: iosCallback + '/' }, { iosRedirectUri: iosCallback + '?extra=1' },
+      { iosRedirectUri: 'https://elsewhere.example.com/link/ios' },
+      { iosRedirectUri: plaidIosLink ?? null, redirectUri },
+      { iosRedirectUri: plaidIosLink ?? null, redirectUri: null },
+      { iosRedirectUri: plaidIosLink ?? null, webRedirectMode: 'in-page' },
+    ]) {
+      const { hook, updates } = connectFixture({ platform: 'ios', plaidIosLink,
+        createLinkToken: async () => ({ linkToken: 'synthetic-ios-link', ...fields }) });
+      assert.equal(await hook.begin({ itemId: 'original-bank' }), null, JSON.stringify(fields));
+      assert.equal(updates.includes('awaiting-user'), false);
+      assert.deepEqual(updates.at(-1), { message: 'Plaid Link could not open. Try again.' });
+    }
+  }
+});
+
+test('malformed iOS build callbacks fail before requesting Link', async () => {
+  for (const plaidIosLink of [null, false, '', 'http://mintea.example.com/link/ios', iosCallback + '#fragment',
+    'https://mintea.example.com:443/link/ios', 'https://mintea-seven.vercel.app/link/ios', redirectUri]) {
+    const requests = [];
+    const { hook } = connectFixture({ platform: 'ios', plaidIosLink, createLinkToken: (...args) => { requests.push(args); } });
+    assert.equal(await hook.begin(), null);
+    assert.deepEqual(requests, []);
+  }
+});
+
+test('Android and in-page web launches omit the iOS callback field', async () => {
+  for (const platform of ['android', 'web']) {
+    const requests = [];
+    const { hook } = connectFixture({ platform, plaidIosLink: iosCallback,
+      createLinkToken: async (_, request) => {
+        requests.push(request);
+        return { linkToken: 'synthetic-link' };
+      } });
+    assert.equal(await hook.begin({ itemId: 'original-bank', iosRedirectUri: iosCallback }), 'synthetic-link');
+    assert.deepEqual(requests, [{ platform, itemId: 'original-bank',
+      ...(platform === 'web' ? { webRedirectMode: 'in-page' } : {}) }]);
   }
 });
 

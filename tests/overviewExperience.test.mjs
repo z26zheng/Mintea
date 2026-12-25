@@ -26,6 +26,7 @@ import * as savingsRates from '../apps/mintea/components/reports/savingsRatePres
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as todayBalanceStatus from '../apps/mintea/lib/todayBalanceStatus.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
+import siteUrl from '../apps/mintea/lib/siteUrl.js';
 import { focusNativeSetting } from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
 import { reviewRemovedAccountsCommand, searchWorkspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
@@ -858,6 +859,8 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, sessionScope, isCurrentSession: () => true }) },
       './authSession': { localSessionId: empty },
       './requestDeadline': deadlines,
+      'expo-constants': {},
+      './siteUrl.js': siteUrl,
       './ui': { Button: ({ label, ...props }) => { actions.set(label, props); return createElement('button', null, label); } },
       '../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor: {} }) },
       '../lib/bankConnectionNavigation': { bankConnectionsHref: connectionsHref,

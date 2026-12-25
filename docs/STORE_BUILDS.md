@@ -56,8 +56,11 @@ The association applies only to a bank’s return path.
 4. Register the full approved HTTPS URL ending in `/link/ios` in Plaid.
    Set Edge `MINTEA_APP_URL` to its origin and `PLAID_IOS_REDIRECT_URI`
    to the full address. Keep both free of query parameters and fragments.
-   A mismatch blocks token creation on iOS. Keep this setting empty if
-   deploying the server before the website and signed client.
+   For an IPA with the iOS bank return enabled, the upload check requires
+   the deployed `plaid-link-token` preflight to report the exact callback
+   in the signed IPA and the approved backend revision. The check uses
+   `OPTIONS`, which leaves Plaid and bank accounts untouched. An IPA that
+   ships without the iOS bank return requests ordinary Plaid Link.
 5. Verify that a warm return re-enters the active LinkKit flow. If iOS
    terminated the app, review Bank connections before starting again.
    If the link opened in a browser, check that no bank response reaches

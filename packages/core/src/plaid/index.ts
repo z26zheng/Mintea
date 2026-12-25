@@ -18,7 +18,13 @@ export {
 } from '../domain/plaidSync';
 
 export type PlaidWebRedirectMode = 'in-page' | 'sandbox-resume';
-export type LinkTokenResponse = { linkToken: string; expiration: string; redirectUri?: string; webRedirectMode?: PlaidWebRedirectMode };
+export type LinkTokenResponse = {
+  linkToken: string;
+  expiration: string;
+  redirectUri?: string;
+  webRedirectMode?: PlaidWebRedirectMode;
+  iosRedirectUri?: string | null;
+};
 
 /**
  * Which Link SDK will open the token.
@@ -36,6 +42,8 @@ export type LinkTokenOptions = {
   itemId?: string;
   redirectUri?: string;
   webRedirectMode?: PlaidWebRedirectMode;
+  /** The signed iOS build's universal link, or null when it has no associated domain. */
+  iosRedirectUri?: string | null;
   platform?: PlaidLinkPlatform;
   /**
    * Optional E.164 number used only for this Link session. Supplying it asks

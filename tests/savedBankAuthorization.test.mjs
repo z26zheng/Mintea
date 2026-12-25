@@ -7,6 +7,7 @@ import { reportingTimestampFormatter } from '../packages/core/src/domain/dates.t
 import { localSessionId } from '../apps/mintea/lib/authSession.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import * as locks from '../apps/mintea/lib/deviceLockState.ts';
+import siteUrl from '../apps/mintea/lib/siteUrl.js';
 
 function compile(path) {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -106,6 +107,7 @@ function settings() {
   const query = { onlineManager: connected, useQuery: () => ({ data: { id: 'reader', household_id: data.household } }) };
   const hooks = connect({
     react, 'react-native': native, '@tanstack/react-query': query, '@mintea/core': core,
+    'expo-constants': {}, './siteUrl.js': siteUrl,
     './authSession': { localSessionId }, './requestDeadline': deadlines,
     './auth': { useAuth: () => {
       const scope = data.scope;

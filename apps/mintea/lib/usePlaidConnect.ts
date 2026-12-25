@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import {
   useIsMutating,
@@ -28,6 +29,7 @@ import type { useAccountAccess } from './accountAccessBoundary';
 import { useAuth } from './auth';
 import { localSessionId } from './authSession';
 import { withRequestDeadline } from './requestDeadline';
+import { httpsSiteOrigin, legacyMinteaOrigin } from './siteUrl.js';
 
 const LINK_PLATFORM: PlaidLinkPlatform =
   Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
@@ -35,6 +37,19 @@ const PLAID_COMPLETION_REQUEST_MS = 45_000;
 const openConnectionCopy = 'Plaid Link could not open. Try again.';
 const verifyConnectionCopy = 'Could not verify this bank connection. Try again.';
 const checkConnectionCopy = 'Could not check the latest bank connection. Try again before connecting a bank.';
+const iosCallbackPath = '/link/ios';
+
+function builtInIosRedirectUri(): string | null {
+  const value: unknown = Constants.expoConfig?.extra?.plaidIosLink;
+  if (value === undefined) return null;
+
+  const origin = typeof value === 'string' && value.endsWith(iosCallbackPath)
+    ? httpsSiteOrigin(value.slice(0, -iosCallbackPath.length)) : null;
+  if (!origin || origin === legacyMinteaOrigin || value !== origin + iosCallbackPath) {
+    throw new Error('Could not verify how Plaid will return to this iOS build.');
+  }
+  return value;
+}
 
 export type ConnectStatus =
   | 'idle'
@@ -55,7 +70,7 @@ type ConnectionFeedback = PlaidBalanceRefreshState & {
 
 type PlaidLoginScope = { userId: string; householdId: string; sessionId: string };
 type Authorize = (signal?: AbortSignal) => Promise<string>;
-type BeginOptions = Omit<LinkTokenOptions, 'webRedirectMode'> & {
+type BeginOptions = Omit<LinkTokenOptions, 'iosRedirectUri' | 'webRedirectMode'> & {
   onPrepared?: (
     link: { linkToken: string; expiration: string; redirectUri: string },
     isCurrent: () => boolean,
@@ -348,27 +363,27 @@ export function usePlaidConnect() {
     }
 
     setStatus('creating-token');
-    const { onPrepared, ...linkOptions } = options;
-    const { redirectUri } = linkOptions;
+    const { itemId, phoneNumber, redirectUri, onPrepared } = options;
     const redirectRequested = redirectUri !== undefined || onPrepared !== undefined;
     const webRedirectMode = LINK_PLATFORM === 'web' ? (redirectRequested ? 'sandbox-resume' : 'in-page') : undefined;
     const isCurrent = () => revision === setupRevision.current && isCurrentSession() &&
       (!redirectRequested || mfaStatus === 'ready') &&
-      (Boolean(linkOptions.itemId) || reviewRevision === exchange?.getRevision());
+      (Boolean(itemId) || reviewRevision === exchange?.getRevision());
     const requireCurrent = () => {
       if (!isCurrent()) throw new Error('This Plaid Link setup is no longer current.');
     };
     try {
       requireCurrent();
       if (redirectRequested &&
-          (LINK_PLATFORM !== 'web' || !redirectUri || !onPrepared || linkOptions.phoneNumber !== undefined)) {
+          (LINK_PLATFORM !== 'web' || !redirectUri || !onPrepared || phoneNumber !== undefined)) {
         throw new Error('This Plaid Link setup cannot use a web redirect.');
       }
+      const iosRedirectUri = LINK_PLATFORM === 'ios' ? builtInIosRedirectUri() : undefined;
       const authorizeRequest = authorize ?? ((signal?: AbortSignal) => readActiveToken(true, undefined, signal));
-      const accessToken = authorize || redirectRequested || !linkOptions.itemId
+      const accessToken = authorize || redirectRequested || !itemId
         ? await withRequestDeadline(authorizeRequest, verifyConnectionCopy) : undefined;
       requireCurrent();
-      if (!linkOptions.itemId && accessToken) {
+      if (!itemId && accessToken) {
         let prepared;
         try {
           const outcome = await withRequestDeadline(async (signal) => {
@@ -396,11 +411,20 @@ export function usePlaidConnect() {
         reviewRevision = exchange?.getRevision();
       }
       const link = await withRequestDeadline((signal) => createLinkToken(client, {
-        ...linkOptions,
+        ...(itemId !== undefined ? { itemId } : {}),
+        ...(phoneNumber !== undefined ? { phoneNumber } : {}),
+        ...(redirectUri !== undefined ? { redirectUri } : {}),
         platform: LINK_PLATFORM,
+        ...(iosRedirectUri !== undefined ? { iosRedirectUri } : {}),
         ...(webRedirectMode ? { webRedirectMode } : {}),
       }, accessToken, signal), openConnectionCopy);
       requireCurrent();
+      if (iosRedirectUri !== undefined && (
+        !Object.hasOwn(link, 'iosRedirectUri') || link.iosRedirectUri !== iosRedirectUri ||
+        Object.hasOwn(link, 'redirectUri') || Object.hasOwn(link, 'webRedirectMode')
+      )) {
+        throw new Error('Could not verify how Plaid will return to this iOS build.');
+      }
       // A worker deployed before this mode may omit the echo. The existing
       // Sandbox redirect proof below still applies, and an unsolicited callback
       // must never be handed to ordinary Link when the worker reports one.

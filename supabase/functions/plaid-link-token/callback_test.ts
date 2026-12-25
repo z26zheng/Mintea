@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { selectLinkCallback } from '../_shared/plaidLinkCallback.ts';
+import { handler } from '../_shared/http.ts';
+import {
+  approvedIosRedirect,
+  selectLinkCallback,
+} from '../_shared/plaidLinkCallback.ts';
 
 const origin = 'https://mintea-sandbox.example.com';
 const callback = `${origin}/link/oauth`;
@@ -282,6 +286,7 @@ const iosRequest = {
   ...sandboxWeb,
   platform: 'ios',
   requestedRedirectUri: undefined,
+  requestedIosRedirectUri: iosRedirectUri,
   origin: null,
 };
 
@@ -289,18 +294,110 @@ Deno.test('uses only the dedicated iOS universal link for both item environments
   for (const environment of ['sandbox', 'production'] as const) {
     assert.deepEqual(selectLinkCallback({ ...iosRequest, environment }), {
       plaid: { redirect_uri: iosRedirectUri },
+      acceptedIosRedirectUri: iosRedirectUri,
     });
   }
   for (const iosRedirectUri of ['', undefined]) {
     assert.deepEqual(
       selectLinkCallback({ ...iosRequest, iosRedirectUri, appUrl: undefined }),
-      { plaid: {} },
+      null,
     );
   }
   assert.equal(
     selectLinkCallback({ ...iosRequest, requestedRedirectUri: iosRedirectUri }),
     null,
   );
+});
+
+Deno.test('an unentitled or legacy iOS build never inherits the server callback', () => {
+  for (const environment of ['sandbox', 'production'] as const) {
+    for (
+      const iosRedirectUri of [
+        undefined,
+        '',
+        'invalid',
+        iosRequest.iosRedirectUri,
+      ]
+    ) {
+      const options = { ...iosRequest, environment, iosRedirectUri };
+      assert.deepEqual(
+        selectLinkCallback({ ...options, requestedIosRedirectUri: undefined }),
+        { plaid: {} },
+      );
+      assert.deepEqual(
+        selectLinkCallback({ ...options, requestedIosRedirectUri: null }),
+        {
+          plaid: {},
+          acceptedIosRedirectUri: null,
+        },
+      );
+    }
+  }
+});
+
+Deno.test('a declared iOS return must match both platform and approved origin', () => {
+  for (
+    const requestedIosRedirectUri of [
+      false,
+      [],
+      {},
+      '',
+      'null',
+      appUrl,
+      callback,
+      iosRedirectUri + '?id=1',
+      'https://other.example.com/link/ios',
+    ]
+  ) {
+    assert.equal(
+      selectLinkCallback({ ...iosRequest, requestedIosRedirectUri }),
+      null,
+    );
+  }
+  for (const platform of ['web', 'android', undefined]) {
+    for (const requestedIosRedirectUri of [null, iosRedirectUri]) {
+      assert.equal(
+        selectLinkCallback({
+          ...sandboxWeb,
+          platform,
+          requestedIosRedirectUri,
+          requestedRedirectUri: undefined,
+        }),
+        null,
+      );
+    }
+  }
+});
+
+Deno.test('the iOS return probe is public, read-only and omits invalid configuration', async () => {
+  for (
+    const value of [
+      iosRedirectUri,
+      undefined,
+      'https://private.example.com/link/ios',
+      iosRedirectUri + '?invalid=1',
+    ]
+  ) {
+    let calls = 0;
+    const endpoint = handler(() => {
+      calls++;
+      return Promise.resolve(new Response('ordinary request'));
+    }, {
+      'X-Mintea-Plaid-IOS': approvedIosRedirect(value, appUrl) ?? 'disabled',
+    });
+    const url = 'https://example.com/functions/v1/plaid-link-token';
+    const response = await endpoint(new Request(url, { method: 'OPTIONS' }));
+    assert.equal(calls, 0);
+    assert.equal(
+      response.headers.get('X-Mintea-Plaid-IOS'),
+      value === iosRedirectUri ? iosRedirectUri : 'disabled',
+    );
+    assert.ok(response.headers.has('X-Mintea-Release'));
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    const post = await endpoint(new Request(url, { method: 'POST' }));
+    assert.equal(calls, 1);
+    assert.equal(post.headers.has('X-Mintea-Plaid-IOS'), false);
+  }
 });
 
 Deno.test('requires an explicit approved iOS app origin and exact callback path', () => {
@@ -357,6 +454,9 @@ Deno.test('requires an explicit approved iOS app origin and exact callback path'
       ...iosRequest,
       appUrl: 'https://MINTEA.example.com/',
     }),
-    { plaid: { redirect_uri: iosRedirectUri } },
+    {
+      plaid: { redirect_uri: iosRedirectUri },
+      acceptedIosRedirectUri: iosRedirectUri,
+    },
   );
 });

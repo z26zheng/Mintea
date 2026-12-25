@@ -31,11 +31,17 @@ export const json = (body: unknown, status = 200): Response =>
  */
 export function handler(
   fn: (req: Request) => Promise<Response>,
+  preflightHeaders: Readonly<Record<string, string>> = {},
 ): (req: Request) => Promise<Response> {
   return async (req) => {
     if (req.method === 'OPTIONS') {
       return new Response('ok', {
-        headers: { ...corsHeaders, 'X-Mintea-Release': workerRelease, 'Cache-Control': 'no-store' },
+        headers: {
+          ...preflightHeaders,
+          ...corsHeaders,
+          'X-Mintea-Release': workerRelease,
+          'Cache-Control': 'no-store',
+        },
       });
     }
 

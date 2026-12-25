@@ -300,7 +300,7 @@ function page({
     return afterInvalidate?.();
   };
   const modules = {
-    react, 'react-native': { Platform: { OS: 'web' } },
+    react, 'react-native': { Platform: { OS: 'web' } }, 'expo-constants': {},
     'expo-router': { useNavigation: () => ({
       isFocused: () => focused,
       addListener: (name, handler) => {

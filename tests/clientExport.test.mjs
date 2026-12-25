@@ -233,6 +233,13 @@ test('the iOS Plaid opt-in generates one Associated Domain and a public callback
   assert.deepEqual(evaluateExpoConfig({ ...env, MINTEA_PLAID_IOS_TEAM_ID: '' }), expo);
   assert.deepEqual(evaluateExpoConfig({ EXPO_PUBLIC_MINTEA_SITE_URL: origin }), expo);
 
+  const embedded = { ...expo, extra: { ...expo.extra, plaidIosLink: `${origin}/link/ios` } };
+  assert.throws(() => evaluateExpoConfig({}, embedded), /embedded iOS Plaid callback.*Associated Domain/);
+  assert.deepEqual(evaluateExpoConfig(env, embedded), configured);
+  assert.throws(() => evaluateExpoConfig(env, {
+    ...embedded, extra: { ...embedded.extra, plaidIosLink: 'https://other.example.com/link/ios' },
+  }), /embedded iOS Plaid callback.*Associated Domain/);
+
   for (const value of ['ab12cd34ef', 'AB12CD34E', `${teamId}\n`, ` ${teamId}`]) {
     assert.throws(() => evaluateExpoConfig({ ...env, MINTEA_PLAID_IOS_TEAM_ID: value }),
       (error) => /MINTEA_PLAID_IOS_TEAM_ID/.test(error.message) && !error.message.includes(value));

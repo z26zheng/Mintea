@@ -10,7 +10,10 @@
  */
 import { handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { plaid, requireEnv } from '../_shared/plaid.ts';
-import { selectLinkCallback } from '../_shared/plaidLinkCallback.ts';
+import {
+  approvedIosRedirect,
+  selectLinkCallback,
+} from '../_shared/plaidLinkCallback.ts';
 import {
   householdPlaidEnvironment,
   loadItemForCaller,
@@ -20,6 +23,7 @@ import {
 type Body = {
   itemId?: string;
   redirectUri?: unknown;
+  iosRedirectUri?: unknown;
   webRedirectMode?: unknown;
   phoneNumber?: string;
   platform?: 'ios' | 'android' | 'web';
@@ -32,6 +36,9 @@ type Body = {
  */
 const ANDROID_PACKAGE_NAME = Deno.env.get('PLAID_ANDROID_PACKAGE_NAME') ??
   'com.mintea.app';
+
+const iosRedirectUri = Deno.env.get('PLAID_IOS_REDIRECT_URI');
+const appUrl = Deno.env.get('MINTEA_APP_URL');
 
 type LinkTokenCreateResponse = {
   link_token: string;
@@ -109,13 +116,14 @@ Deno.serve(
       platform: body.platform,
       environment: linkEnvironment,
       requestedRedirectUri: body.redirectUri,
+      requestedIosRedirectUri: body.iosRedirectUri,
       webRedirectMode: body.webRedirectMode,
       phoneProfile: phoneNumber !== undefined,
       origin: req.headers.get('Origin'),
       sandboxWebRedirectUri: Deno.env.get('PLAID_SANDBOX_WEB_REDIRECT_URI'),
       webRedirectUri: Deno.env.get('PLAID_REDIRECT_URI'),
-      iosRedirectUri: Deno.env.get('PLAID_IOS_REDIRECT_URI'),
-      appUrl: Deno.env.get('MINTEA_APP_URL'),
+      iosRedirectUri,
+      appUrl,
       androidPackageName: ANDROID_PACKAGE_NAME,
     });
 
@@ -145,11 +153,17 @@ Deno.serve(
       ...(callback.acceptedRedirectUri
         ? { redirectUri: callback.acceptedRedirectUri }
         : {}),
+      ...(callback.acceptedIosRedirectUri !== undefined
+        ? { iosRedirectUri: callback.acceptedIosRedirectUri }
+        : {}),
       ...(callback.acceptedWebRedirectMode
         ? { webRedirectMode: callback.acceptedWebRedirectMode }
         : {}),
     });
     reply.headers.set('Cache-Control', 'private, no-store');
     return reply;
+  }, {
+    'X-Mintea-Plaid-IOS': approvedIosRedirect(iosRedirectUri, appUrl) ??
+      'disabled',
   }),
 );

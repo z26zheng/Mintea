@@ -293,6 +293,25 @@ test('Link requests can pin the original reader and pass cancellation to token c
   assert.deepEqual(signals, [createLink.signal, exchange.signal, sync.signal]);
 });
 
+test('Link transport preserves a dedicated iOS callback and explicit null', async () => {
+  const requests = [];
+  const client = createClient('https://local.example.test', 'synthetic-key', {
+    accessToken: async () => 'current-reader',
+    global: { fetch: async (url, init) => {
+      assert.equal(new URL(url).pathname, '/functions/v1/plaid-link-token');
+      const request = JSON.parse(init.body);
+      requests.push(request);
+      return Response.json({ linkToken: 'synthetic-ios-link', iosRedirectUri: request.iosRedirectUri });
+    } },
+  });
+  const iosRedirectUri = 'https://mintea.example.com/link/ios';
+  for (const expected of [iosRedirectUri, null]) {
+    const reply = await createLinkToken(client, { platform: 'ios', iosRedirectUri: expected });
+    assert.equal(reply.iosRedirectUri, expected);
+  }
+  assert.deepEqual(requests, [{ platform: 'ios', iosRedirectUri }, { platform: 'ios', iosRedirectUri: null }]);
+});
+
 test('the read-only Plaid status uses the current reader and recognizes only the known legacy reply', async () => {
   const requests = [];
   let reply;
