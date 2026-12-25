@@ -258,6 +258,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
         find: (type, label) => find(type, label)?.props,
         key: (type) => find(type)?.key,
         parent: (type, label) => find(type, label)?.parent,
+        position: (type, label) => nodes.indexOf(find(type, label)),
       };
     },
   };
@@ -921,8 +922,19 @@ test('request history waits for a verified scope and remains reachable when sche
 });
 
 test('the narrow Bills header places refresh with the title and preserves the labeled actions', () => {
-  for (const [width, fontScale] of [[320, 1], [560, 1.8]]) {
+  for (const [width, fontScale, compact] of [[320, 1, true], [320, 2, false], [560, 2, false]]) {
     const ui = workspace({ platform: 'web', width, fontScale, historyStatus: 'ready' });
+    const upcoming = ui.render();
+    const keyboardOrder = [
+      upcoming.position('Pressable', 'Refresh bills'), upcoming.position('ProfileShortcut'),
+      upcoming.position('Button', 'Bill requests'), upcoming.position('FamilyBillSchedules'),
+      upcoming.position('Pressable', 'Add bill'), upcoming.position('Pressable', 'Upcoming'),
+      upcoming.position('Pressable', 'Calendar'), upcoming.position('Pressable', 'Subscriptions'),
+      upcoming.position('Pressable', 'Manage'), upcoming.position('BillSummary'),
+    ];
+    assert.ok(keyboardOrder.every((position, i) => position >= 0 && (i === 0 || position > keyboardOrder[i - 1])));
+    assert.ok(upcoming.find('BillSummary').needsSetup);
+
     ui.render().find('Pressable', 'Subscriptions').onPress();
     const page = ui.render();
     assert.equal(page.parent('Pressable', 'Refresh bills'), page.parent('Text', 'Bills'));
@@ -931,6 +943,15 @@ test('the narrow Bills header places refresh with the title and preserves the la
     const refresh = page.find('Pressable', 'Refresh bills');
     assert.match(refresh.className, /\bh-12\b.*\bw-12\b/);
     assert.match(page.find('Pressable', 'Add subscription').className, /\bmin-h-12\b/);
+    assert.equal(page.find('FamilyBillSchedules').compact, compact);
+    assert.equal(page.parent('FamilyBillSchedules').className.includes('items-stretch'), compact);
+    assert.equal(page.find('Button', 'Bill requests').className, compact ? 'flex-1 !px-2' : undefined);
+    for (const label of ['Upcoming', 'Calendar', 'Subscriptions', 'Manage']) {
+      const mode = page.find('Pressable', label);
+      assert.match(mode.className, /\bmin-h-11 min-w-11\b/);
+      assert.equal(mode.className.includes('w-1/2'), !compact);
+      assert.equal(mode.children[1].props.children, label);
+    }
     assert.equal(refresh.children.props.name, 'refresh');
     assert.equal(page.all('DecorativeIcon').some(({ name }) => name === 'add'), false);
     assert.equal(page.find('Pressable', 'Subscriptions')['aria-pressed'], true);
@@ -939,6 +960,37 @@ test('the narrow Bills header places refresh with the title and preserves the la
     refresh.onPress();
     assert.equal(ui.retries, 1);
   }
+});
+
+test('the compact Bills follow-up cue and ordinary history share one trigger and return target', () => {
+  const ui = workspace({ platform: 'web', width: 320, historyStatus: 'ready', hasBillFollowUp: true });
+  const before = ui.render();
+  const action = before.find('Button', 'Review bill requests');
+  const target = ui.control();
+  action.ref.current = target;
+  assert.equal(action.className, 'flex-1 !px-2');
+  assert.equal(before.find('Button', 'Bill requests'), undefined);
+  assert.equal(before.parent('Button', 'Review bill requests'), before.parent('FamilyBillSchedules'));
+  action.onPress();
+  const opened = ui.render();
+  assert.equal(opened.find('AssistedBillHistory').initialFollowUp, true);
+  assert.equal(opened.find('DialogFocusReturn').fallback.current, target);
+  assert.equal(opened.find('Button', 'Bill requests').ref, action.ref);
+  assert.ok(opened.find('FamilyBillSchedules').disabled);
+  opened.find('AssistedBillHistory').close();
+  assert.equal(ui.render().find('Button', 'Review bill requests').ref.current, target);
+});
+
+test('the wide Bills header keeps refresh and the full-sized actions together', () => {
+  const page = workspace({ platform: 'web', width: 1280, historyStatus: 'ready' }).render();
+  const actionRow = page.parent('Pressable', 'Add bill');
+  assert.equal(page.parent('Pressable', 'Refresh bills'), actionRow);
+  assert.equal(page.parent('Button', 'Bill requests'), actionRow);
+  assert.equal(page.parent('FamilyBillSchedules'), actionRow);
+  assert.equal(page.find('FamilyBillSchedules').compact, false);
+  assert.equal(page.find('Button', 'Bill requests').className, undefined);
+  assert.equal(page.find('Pressable', 'Add bill').children[0].props.name, 'add');
+  assert.ok(page.find('Text', 'Bills & subscriptions'));
 });
 
 test('Manage search finds bills across status counts and keeps hidden schedules in their own list', () => {

@@ -174,11 +174,14 @@ export default function Bills() {
   const { width } = useBreakpoint();
   const { fontScale } = useWindowDimensions();
   const [contentWidth, setContentWidth] = useState(0);
-  const stackHeader = (contentWidth || width) < 400 * fontScale;
+  const layoutWidth = contentWidth || width;
+  const stackHeader = layoutWidth < 400 * fontScale;
+  const fitCompactControls = width < 640 && fontScale <= 1.25 && layoutWidth - 32 >= 280 * fontScale;
+  const compactActions = stackHeader && fitCompactControls;
   const sideBySide = contentWidth >= 1040 && fontScale <= 1.25;
-  const stackBillGroups = (contentWidth || width) - 64 < 220 * fontScale;
-  const compactBillGroups = !stackBillGroups && (contentWidth || width) - 64 < 340 * fontScale;
-  const wrapModes = (contentWidth || width) - 32 < 310 * fontScale;
+  const stackBillGroups = layoutWidth - 64 < 220 * fontScale;
+  const compactBillGroups = !stackBillGroups && layoutWidth - 64 < 340 * fontScale;
+  const wrapModes = !fitCompactControls && layoutWidth - 32 < 310 * fontScale;
   const [days, setDays] = useState<BillWindowDays>(30);
   const [mode, setMode] = useState<BillMode>('upcoming');
   const [opened, setOpened] = useState<BillDialogStack<Dialog> | null>(null);
@@ -1332,15 +1335,16 @@ export default function Bills() {
               {stackHeader ? refresh : null}
               <ProfileShortcut placement="header" current="bills" />
             </View>
-            <View className="max-w-full flex-row flex-wrap items-center gap-2">
+            <View className={`max-w-full flex-row flex-wrap gap-2 ${compactActions ? 'items-stretch' : 'items-center'}`}>
               {recurring.hasScope ? <Button ref={requestsTrigger} label={billFollowUp.hasFollowUp ? 'Review bill requests' : 'Bill requests'}
+                className={compactActions ? 'flex-1 !px-2' : undefined}
                 variant="secondary" disabled={!requestsReady} onPress={() => {
                   if (requestsReady && isCurrentSession()) openDialog({ kind: 'assisted-history', initialFollowUp: billFollowUp.hasFollowUp });
                 }} /> : null}
-              <FamilyBillSchedules focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
+              <FamilyBillSchedules compact={compactActions} focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
               <Pressable ref={addTrigger} accessibilityRole="button" accessibilityLabel={addLabel} onPress={addBill}
                 disabled={!data || recurring.isError || recurring.isSaving || calendarPhase === 'saving'}
-                className={`min-h-12 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-600 px-3 py-2.5 hover:bg-mint-700 active:bg-mint-800 disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${stackHeader ? 'grow' : ''} ${FOCUS}`}>
+                className={`min-h-12 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-600 py-2.5 hover:bg-mint-700 active:bg-mint-800 disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${compactActions ? 'flex-1 px-2' : stackHeader ? 'grow px-3' : 'px-3'} ${FOCUS}`}>
                 {!stackHeader ? <DecorativeIcon name="add" size={19} color="#fff" /> : null}
                 <Text className="min-w-0 shrink text-center text-sm font-semibold text-white web:[overflow-wrap:anywhere]">{addLabel}</Text>
               </Pressable>
@@ -1398,8 +1402,8 @@ export default function Bills() {
                     className={`min-h-11 min-w-11 max-w-full grow flex-row items-center justify-center gap-1.5 rounded-xl px-1 sm:grow-0 sm:px-4 ${wrapModes ? 'w-1/2' : ''} ${segmentSurface(mode === value)}`}
                   >
                     {width >= 640 ? <DecorativeIcon name={icon} size={15} color={mode === value ? colors.background : colors.textMuted} /> : null}
-                    <Text className={`min-w-0 shrink text-center text-xs font-semibold sm:text-sm ${segmentLabel(mode === value)}`}>
-                      {value === 'upcoming' && width < 370 && !wrapModes ? 'Due' : label}
+                    <Text className={`min-w-0 shrink text-center text-xs font-semibold web:[overflow-wrap:anywhere] sm:text-sm ${segmentLabel(mode === value)}`}>
+                      {label}
                     </Text>
                   </Pressable>
                 ))}
