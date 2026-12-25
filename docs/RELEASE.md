@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225141500` after all 241
+The current candidate requires contract `20261225141500` after all 242
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -247,8 +247,15 @@ migrations and the exact build revision on the schema and Edge Functions.
    [balance coverage protection](../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql).
    Verify `20261225134000`, then apply the
    [interrupted move check](../supabase/migrations/20261225141500_check_manual_transaction_move.sql).
-   Verify `20261225141500` and a cleared deployment revision before deploying
-   workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
+   Verify `20261225141500` and apply the
+   [move authorization patch](../supabase/migrations/20261225143000_bound_manual_transaction_moves.sql).
+   It preserves this contract and clears the deployment revision. Verify both
+   migration records, a single pending authorization per transaction and
+   rejection of expired or superseded confirmations. A move completed before
+   the patch must still be recoverable. An unconfirmed legacy request requires
+   a new review. Confirm the release probe passes before deploying workers.
+
+   The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with
    the [release probe](../scripts/deploy-backend.mjs). The probe also
    checks the reviewed statement function body, security settings and

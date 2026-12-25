@@ -34,6 +34,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const transferRemovals = [];
   const undos = [];
   const moves = [];
+  const preparations = [];
   const moveChecks = [];
   const restores = [];
   const descriptionWrites = [];
@@ -275,7 +276,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       categoryTreeQuery: () => ({ queryKey: ['category-tree'] }), profileQuery: () => ({ queryKey: ['profile'] }),
       tagsQuery: query, transactionQuery: (_client, id) => ({ queryKey: ['transactions', 'detail', id] }), transferCandidatesQuery: query,
       fetchTransactionEditorSnapshot: async (_client, _id, signal) => {
-        const snapshot = committedMove ?? latest;
+        const snapshot = saveCheck.readFromServer?.(latest) ?? committedMove ?? latest;
         if (moveRead.editorWait) await moveRead.editorWait(signal);
         if (moveRead.editorFailure) throw new Error('Could not read the editor');
         return snapshot;
@@ -320,12 +321,19 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         unavailable = false;
         if (loseUndoResponse) throw new Error('Connection lost');
       },
+      prepareManualTransactionMove: async (_client, selection, signal) => {
+        preparations.push({ selection, signal });
+        const requestId = 'issued-' + preparations.length;
+        await moveRead.prepare?.(signal);
+        return { ...selection, requestId };
+      },
       checkManualTransactionMove: async (_client, request) => {
         moveChecks.push(request);
         return await moveRead.checkOutcome?.() ?? (committedMove ? 'moved' : 'unconfirmed');
       },
-      moveManualTransaction: async (_client, request) => {
+      moveManualTransaction: async (_client, request, signal) => {
         moves.push(request);
+        moveRead.observeSignal?.(signal);
         if (moveRead.writeWait) await moveRead.writeWait;
         const moved = { ...latest, transaction: { ...latest.transaction, account_id: request.target.destination_id,
           updated_at: 'moved-revision' } };
@@ -416,6 +424,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     transferRemovals,
     undos,
     moves,
+    preparations,
     moveChecks,
     restores,
     descriptionWrites,
@@ -1828,7 +1837,7 @@ test('an allocation owner can explicitly open the original receipt gallery witho
   assert.equal(receipt.canAttach, true);
 });
 
-test('a saved bank purchase opens its exact account and returns focus to the account action', () => {
+test('a saved bank purchase opens its exact account and returns focus to the account action', async () => {
   for (const platform of ['web', 'ios', 'android']) {
     const purchase = transactionScreen({ platform, width: 320, fontScale: 2,
       record: { household_id: 'home', plaid_transaction_id: 'bank-purchase' },
@@ -1844,8 +1853,10 @@ test('a saved bank purchase opens its exact account and returns focus to the acc
     assert.equal(shortcut.children[1].props['aria-hidden'], true);
     assert.match(shortcut.className, /min-h-\[44px\] android:min-h-\[48px\]/);
     assert.equal(shortcut.disabled, false);
+    const checking = shortcut.onPress({ currentTarget: opener });
     shortcut.onPress({ currentTarget: opener });
-    shortcut.onPress({ currentTarget: opener });
+    assert.deepEqual(purchase.opened, []);
+    await checking;
     assert.equal(purchase.opened.length, 1);
     const [[href, source, fallback]] = purchase.opened;
     assert.deepEqual(href, { pathname: '/account/[id]', params: { id: 'checking' } });
@@ -1861,19 +1872,121 @@ test('a saved bank purchase opens its exact account and returns focus to the acc
   }
 });
 
-test('a keyboard press can finish after an unchanged purchase renders again', () => {
+test('a keyboard press can finish after an unchanged purchase renders again', async () => {
   const screen = transactionScreen({ platform: 'web', record: { household_id: 'home' },
     bank: { account: { household_id: 'home' } } });
   screen.render();
   const button = screen.render()('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
   assert.equal(button.disabled, false);
   screen.render();
+  const checking = button.onPress({ currentTarget: {} });
   button.onPress({ currentTarget: {} });
-  button.onPress({ currentTarget: {} });
+  await checking;
   assert.deepEqual(screen.opened.map(([href]) => href), [{ pathname: '/account/[id]', params: { id: 'checking' } }]);
 });
 
-test('the account action cannot leave an active edit or use an obsolete account snapshot', () => {
+test('View account rechecks an idle snapshot and stays in the editor when another device moved the transaction', async () => {
+  const reply = Promise.withResolvers();
+  const moveRead = { editorWait: () => reply.promise };
+  const saveCheck = {
+    readFromServer: (snapshot) => ({ ...snapshot, transaction: { ...snapshot.transaction,
+      account_id: 'wallet', updated_at: 'moved-on-another-device', description: 'Updated purchase' } }),
+  };
+  const screen = transactionScreen({ platform: 'android', moveTarget: true, record: { household_id: 'home' },
+    bank: { account: { household_id: 'home' } }, moveRead, saveCheck });
+  screen.accountRows.at(-1).household_id = 'home';
+  const accountButton = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
+  screen.render();
+  const before = screen.render();
+  const old = accountButton(before);
+  const accountContext = {};
+  before('Text', ({ children, ref }) => ref && Array.isArray(children) && children.join('').startsWith('Checking · ')).ref.current = accountContext;
+  const check = old.onPress({ currentTarget: {} });
+  void old.onPress({ currentTarget: {} });
+  const checking = accountButton(screen.render());
+  assert.equal(checking.disabled, true);
+  assert.equal(checking.accessibilityState.busy, true);
+  assert.equal(saveCheck.reads, 1);
+  assert.deepEqual(screen.opened, []);
+  reply.resolve();
+  await check;
+  screen.render();
+  const updated = screen.render();
+  assert.equal(updated('Field', 'Description').value, 'Updated purchase');
+  assert.equal(accountButton(updated).accessibilityLabel, 'View account, Wallet');
+  assert.deepEqual(screen.opened, []);
+  assert.deepEqual(screen.focusedControls, [accountContext]);
+  await old.onPress({ currentTarget: {} });
+  assert.equal(saveCheck.reads, 1);
+  await accountButton(updated).onPress({ currentTarget: {} });
+  assert.equal(saveCheck.reads, 2);
+  assert.deepEqual(screen.opened.map(([href]) => href), [{ pathname: '/account/[id]', params: { id: 'wallet' } }]);
+});
+
+test('View account ignores late verification after an edit, blur, scope change or loss of account access', async () => {
+  for (const change of ['draft', 'blur and return', 'reader', 'scope', 'account access']) {
+    const reply = Promise.withResolvers();
+    const screen = transactionScreen({ record: { household_id: 'home' }, bank: { account: { household_id: 'home' } },
+      moveRead: { editorWait: () => reply.promise } });
+    screen.render();
+    const current = screen.render();
+    const check = current('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,')).onPress({ currentTarget: {} });
+    if (change === 'draft') current('Field', 'Description').onChangeText('Unsubmitted purchase');
+    if (change === 'blur and return') {
+      screen.setFocused(false);
+      screen.setFocused(true);
+    }
+    if (change === 'reader') screen.setSessionCurrent(false);
+    if (change === 'scope') screen.setEditAccess({ revision: 4 });
+    if (change === 'account access') screen.accountRows[0] = { ...screen.accountRows[0], owner_user_id: 'partner' };
+    reply.resolve();
+    await check;
+    assert.deepEqual(screen.opened, [], change);
+    if (change === 'draft') assert.equal(screen.render()('Field', 'Description').value, 'Unsubmitted purchase');
+    if (change === 'reader' || change === 'scope' || change === 'blur and return') assert.deepEqual(screen.focusedControls, [], change);
+  }
+});
+
+test('View account leaves failed and timed-out checks in the editor without a late navigation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const failure of ['error', 'timeout']) {
+    const late = Promise.withResolvers();
+    const saveCheck = failure === 'error' ? { readError: true } : { wait: () => late.promise };
+    const screen = transactionScreen({ record: { household_id: 'home' }, bank: { account: { household_id: 'home' } }, saveCheck });
+    const accountButton = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
+    screen.render();
+    const check = accountButton(screen.render()).onPress({ currentTarget: {} });
+    if (failure === 'timeout') t.mock.timers.tick(15_000);
+    await check;
+    assert.deepEqual(screen.opened, [], failure);
+    const failed = screen.render();
+    assert.ok(failed('Text', ({ children }) => children === 'Could not verify this account. Try again.'), failure);
+    assert.equal(accountButton(failed).accessibilityState.busy, false);
+    late.resolve();
+    await screen.finishEditorRead();
+    assert.deepEqual(screen.opened, [], failure);
+  }
+});
+
+test('View account hides saved details and focuses the recovery heading when the fresh read loses access', async () => {
+  const late = Promise.withResolvers();
+  const screen = transactionScreen({ record: { household_id: 'home' }, bank: { account: { household_id: 'home' } },
+    saveCheck: { wait: () => late.promise } });
+  screen.render();
+  const before = screen.render();
+  const check = before('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,')).onPress({ currentTarget: {} });
+  screen.failEditorRead();
+  const heading = {};
+  screen.render()('ModalHeader').titleRef.current = heading;
+  late.resolve();
+  await check;
+  const blocked = screen.render();
+  assert.equal(blocked('Field', 'Description'), undefined);
+  assert.deepEqual(screen.opened, []);
+  assert.deepEqual(screen.focusedControls, [heading]);
+});
+
+test('the account action cannot leave an active edit or use an obsolete account snapshot', async () => {
   const accountButton = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
   const setup = (options = {}) => transactionScreen({ record: { household_id: 'home' },
     bank: { account: { household_id: 'home' } }, ...options });
@@ -1915,7 +2028,7 @@ test('the account action cannot leave an active edit or use an obsolete account 
   }
   const family = setup({ accountOwner: 'partner', visibility: 'family' });
   family.render();
-  accountButton(family.render()).onPress({ currentTarget: {} });
+  await accountButton(family.render()).onPress({ currentTarget: {} });
   assert.deepEqual(family.opened[0][0], { pathname: '/account/[id]', params: { id: 'checking' } });
 });
 
@@ -1941,7 +2054,7 @@ test('account navigation checks both live reads and a signed-out session before 
   }
 });
 
-test('native Back returns accessibility focus to the account context when offline', () => {
+test('native Back returns accessibility focus to the account context when offline', async () => {
   const bank = { account: { household_id: 'home' } };
   const screen = transactionScreen({ platform: 'android', record: { household_id: 'home' }, bank });
   screen.render();
@@ -1951,7 +2064,7 @@ test('native Back returns accessibility focus to the account context when offlin
   const button = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
   button(current).ref.current = opener;
   current('Text', ({ children, ref }) => ref && Array.isArray(children) && children.join('').startsWith('Checking · ')).ref.current = context;
-  button(current).onPress({ currentTarget: opener });
+  await button(current).onPress({ currentTarget: opener });
   screen.setFocused(false);
   screen.render();
   bank.offline = true;
@@ -1960,14 +2073,14 @@ test('native Back returns accessibility focus to the account context when offlin
   assert.deepEqual(screen.focusedControls, [context]);
 });
 
-test('web return waits for a refresh before focusing the account action', () => {
+test('web return waits for a refresh before focusing the account action', async () => {
   const moveRead = { editor: {} };
   const screen = transactionScreen({ platform: 'web', record: { household_id: 'home' }, bank: { account: { household_id: 'home' } }, moveRead });
   screen.render();
   const shortcut = screen.render()('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
   const opener = {};
   shortcut.ref.current = opener;
-  shortcut.onPress({ currentTarget: opener });
+  await shortcut.onPress({ currentTarget: opener });
   const [[, , fallback]] = screen.opened;
   screen.setFocused(false);
   screen.render();
@@ -1980,7 +2093,7 @@ test('web return waits for a refresh before focusing the account action', () => 
   assert.equal(fallback(), opener);
 });
 
-test('Back waits beyond the route focus deadline without moving focus to a previous session', () => {
+test('Back waits beyond the route focus deadline without moving focus to a previous session', async () => {
   for (const query of ['editor', 'accounts']) for (const changedReader of [false, true]) {
     const moveRead = { [query]: {} };
     const screen = transactionScreen({ platform: 'web', record: { household_id: 'home' },
@@ -1988,7 +2101,7 @@ test('Back waits beyond the route focus deadline without moving focus to a previ
     const button = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
     screen.render();
     const original = button(screen.render());
-    original.onPress({ currentTarget: {} });
+    await original.onPress({ currentTarget: {} });
     screen.setFocused(false);
     screen.render();
     moveRead[query].isFetching = true;
@@ -2008,13 +2121,13 @@ test('Back waits beyond the route focus deadline without moving focus to a previ
   }
 });
 
-test('Back focuses the error heading after a failed account return read settles in the original scope', () => {
+test('Back focuses the error heading after a failed account return read settles in the original scope', async () => {
   for (const platform of ['web', 'android']) for (const changedReader of [false, true]) {
     const moveRead = { editor: {}, accounts: {} };
     const screen = transactionScreen({ platform, record: { household_id: 'home' },
       bank: { account: { household_id: 'home' } }, moveRead });
     screen.render();
-    screen.render()('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,')).onPress({ currentTarget: {} });
+    await screen.render()('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,')).onPress({ currentTarget: {} });
     screen.setFocused(false);
     screen.render();
     moveRead.editor.isError = true;
@@ -2030,7 +2143,7 @@ test('Back focuses the error heading after a failed account return read settles 
   }
 });
 
-test('saved bank transfer legs name the current account before the counterpart loads', () => {
+test('saved bank transfer legs name the current account before the counterpart loads', async () => {
   for (const [transferId, amount, label] of [
     ['bank-counterpart', -1200, 'View sending account'], ['bank-counterpart', 1200, 'View receiving account'],
     ['bank-counterpart', 0, 'View account'], [null, -1200, 'View account'],
@@ -2040,7 +2153,7 @@ test('saved bank transfer legs name the current account before the counterpart l
     screen.render();
     const button = screen.render()('Pressable', ({ accessibilityLabel }) => accessibilityLabel === `${label}, Checking`);
     assert.equal(button.children[0].props.children, label);
-    button.onPress({ currentTarget: {} });
+    await button.onPress({ currentTarget: {} });
     assert.deepEqual(screen.opened.at(-1)[0], { pathname: '/account/[id]', params: { id: 'checking' } });
   }
 });
@@ -2357,24 +2470,104 @@ test('a recorded transfer to a manual investment presents paired removal', async
   assert.deepEqual(screen.removals, []);
 });
 
-function reviewMove(screen) {
+function chooseMove(screen) {
   screen.render();
   screen.render()('SegmentedControl').onChange('actions');
   screen.render()('Button', 'Move to another account').onPress();
-  screen.render()('LedgerActionChoice', 'Wallet').onPress();
+  return screen.render()('LedgerActionChoice', 'Wallet');
+}
+
+async function reviewMove(screen) {
+  await chooseMove(screen).onPress();
   return screen.render();
 }
 
+test('move authorization is prepared once per explicit destination choice and canceled reviews cannot submit', async () => {
+  const gate = Promise.withResolvers();
+  const screen = transactionScreen({ moveTarget: true, moveRead: { prepare: () => gate.promise } });
+  const choice = chooseMove(screen);
+  assert.equal(screen.preparations.length, 0);
+  const waiting = choice.onPress();
+  await choice.onPress();
+  assert.equal(screen.preparations.length, 1);
+  const checking = screen.render();
+  assert.ok(checking('Loading', 'Checking this move…'));
+  assert.equal(checking('Button', 'Move transaction'), undefined);
+  checking('Button', 'Cancel move').onPress();
+  await waiting;
+  assert.equal(screen.preparations[0].signal.aborted, true);
+  gate.resolve();
+  assert.equal(screen.render()('LedgerActionDialog'), undefined);
+  await choice.onPress();
+  assert.equal(screen.preparations.length, 1);
+  const review = await reviewMove(screen);
+  const old = review('Button', 'Move transaction');
+  review('Button', 'Choose another account').onPress();
+  old.onPress();
+  assert.deepEqual(screen.moves, []);
+  await screen.render()('LedgerActionChoice', 'Wallet').onPress();
+  old.onPress();
+  assert.deepEqual(screen.moves, []);
+  screen.render()('Button', 'Move transaction').onPress();
+  await screen.finishAction();
+  assert.equal(screen.moves.length, 1);
+  assert.equal(screen.moves[0].requestId, 'issued-3');
+  assert.equal('requestId' in screen.preparations[0].selection, false);
+});
+
+test('an obsolete, interrupted or timed-out move review cannot expose an actionable confirmation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const change of ['reader', 'scope', 'accounts', 'transaction', 'blur', 'timeout', 'stale']) {
+    const gate = Promise.withResolvers();
+    const screen = transactionScreen({ moveTarget: true, moveRead: { prepare: () => gate.promise } });
+    const waiting = chooseMove(screen).onPress();
+    if (change === 'reader') screen.setSessionCurrent(false);
+    if (change === 'scope') screen.setEditAccess({ revision: 4 });
+    if (change === 'accounts') screen.accountRows[1].updated_at = 'different';
+    if (change === 'transaction') screen.receiveRevision({ updated_at: 'different' });
+    if (change === 'blur') { screen.setFocused(false); screen.setFocused(true); }
+    if (change === 'timeout') t.mock.timers.tick(15_000);
+    if (change === 'stale') gate.reject(Object.assign(new Error('Changed'), { code: '40001' }));
+    else gate.resolve();
+    await waiting;
+    const result = screen.render();
+    assert.equal(result('Button', 'Move transaction'), undefined, change);
+    assert.deepEqual(screen.moves, [], change);
+    if (change === 'timeout') {
+      assert.ok(screen.preparations[0].signal.aborted);
+      const retry = result('ErrorNotice', ({ message }) => message.startsWith('Could not check this move'));
+      retry.onRetry();
+      assert.equal(screen.preparations.length, 1);
+      await screen.render()('LedgerActionChoice', 'Wallet').onPress();
+      assert.equal(screen.preparations.length, 2);
+      assert.ok(screen.render()('Button', 'Move transaction'));
+    }
+    if (change === 'stale') assert.ok(result('ErrorNotice', ({ message }) => message.includes('Review the move again')));
+  }
+});
+
+test('a prepared move cannot submit after replacement access or closing the review', async () => {
+  for (const change of ['reader', 'scope', 'close']) {
+    const screen = transactionScreen({ moveTarget: true });
+    const review = await reviewMove(screen);
+    if (change === 'reader') screen.setSessionCurrent(false);
+    if (change === 'scope') screen.setEditAccess({ revision: 4 });
+    if (change === 'close') review('Button', 'Cancel move').onPress();
+    review('Button', 'Move transaction').onPress();
+    assert.deepEqual(screen.moves, [], change);
+  }
+});
+
 test('a manual move shows the reviewed source and destination and reopens the same transaction after saving', async () => {
   const screen = transactionScreen({ moveTarget: true });
-  const review = reviewMove(screen);
+  const review = await reviewMove(screen);
   assert.ok(review('Text', ({ children }) => String(children).includes('From ,Checking')));
   assert.ok(review('Text', ({ children }) => String(children).includes('To ,Wallet')));
   assert.deepEqual(screen.moves, []);
   review('Button', 'Move transaction').onPress();
   await screen.finishAction();
   assert.deepEqual(screen.moves, [{
-    id: 'transaction', revision: 'reviewed-revision', requestId: 'fixed-removal-id',
+    id: 'transaction', revision: 'reviewed-revision', requestId: 'issued-1',
     target: { source_id: 'checking', source_revision: 'source-revision',
       destination_id: 'wallet', destination_revision: 'destination-revision' },
   }]);
@@ -2386,8 +2579,10 @@ test('a manual move shows the reviewed source and destination and reopens the sa
 
 test('the editor delivers a confirmed move to its Activity origin only under the current access revision', async () => {
   for (const revoke of [false, true]) {
-    const screen = transactionScreen({ moveTarget: true, activityEdit: 'activity-origin', record: { household_id: 'home' } });
-    reviewMove(screen)('Button', 'Move transaction').onPress();
+    const screen = transactionScreen({ moveTarget: true, activityEdit: 'activity-origin', record: { household_id: 'home' },
+      bank: { account: { household_id: 'home' } } });
+    screen.accountRows.at(-1).household_id = 'home';
+    (await reviewMove(screen))('Button', 'Move transaction').onPress();
     assert.deepEqual(screen.editDeliveries, []);
     if (revoke) screen.setEditAccess({ revision: 4 });
     await screen.finishAction();
@@ -2403,12 +2598,12 @@ test('the editor delivers a confirmed move to its Activity origin only under the
   }
 });
 
-test('move and removal confirmations identify the exact entry before any change', () => {
+test('move and removal confirmations identify the exact entry before any change', async () => {
   for (const [open, amount] of [[reviewMove, -5725], [reviewRemoval, 3480]]) {
     const screen = transactionScreen({ moveTarget: true, record: {
       description: 'Market receipt', date: '2026-12-12', currency: 'CAD', amount_cents: amount,
     } });
-    const review = open(screen);
+    const review = await open(screen);
     const dialog = review('LedgerActionDialog');
     const inside = [];
     function visit(node) {
@@ -2430,7 +2625,7 @@ test('move and removal confirmations identify the exact entry before any change'
 
 test('a second editor changing the entry retires a move confirmation and any earlier success notice', async () => {
   const screen = transactionScreen({ moveTarget: true });
-  reviewMove(screen)('Button', 'Move transaction').onPress();
+  (await reviewMove(screen))('Button', 'Move transaction').onPress();
   await screen.finishAction();
   const success = ({ children }) => children === 'Transaction moved.';
   assert.ok(screen.render()('Text', success));
@@ -2463,7 +2658,7 @@ test('a stale destination reloads both account labels and server choices before 
   } };
   const screen = transactionScreen({ moveTarget: true, moveRead,
     moveError: Object.assign(new Error('Revision changed'), { code: '40001' }) });
-  reviewMove(screen)('Button', 'Move transaction').onPress();
+  (await reviewMove(screen))('Button', 'Move transaction').onPress();
   await screen.finishAction();
   renamed = true;
   screen.render()('ErrorNotice', ({ message }) => message.includes('Review the move again')).onRetry();
@@ -2471,19 +2666,19 @@ test('a stale destination reloads both account labels and server choices before 
   assert.deepEqual([...refreshed].sort(), ['accounts', 'transaction-move-preview']);
   const current = screen.render();
   if (!current('LedgerActionDialog')) current('Button', 'Move to another account').onPress();
-  screen.render()('LedgerActionChoice', 'New wallet').onPress();
+  await screen.render()('LedgerActionChoice', 'New wallet').onPress();
   screen.render()('Button', 'Move transaction').onPress();
   await screen.finishAction();
   assert.equal(screen.moves[0].target.destination_revision, 'destination-revision');
   assert.equal(screen.moves[1].target.destination_revision, 'second-revision');
 });
 
-test('a failed account or move preview read at confirmation offers a retry instead of waiting forever', () => {
+test('a failed account or move preview read at confirmation offers a retry instead of waiting forever', async () => {
   for (const resource of ['accounts', 'transaction-move-preview']) {
     const refreshed = new Set();
     const moveRead = { refresh: (key) => refreshed.add(key) };
     const screen = transactionScreen({ moveTarget: true, moveRead });
-    reviewMove(screen);
+    await reviewMove(screen);
     refreshed.clear();
     moveRead[resource] = { isSuccess: false, isError: true };
     const failed = screen.render();
@@ -2497,7 +2692,7 @@ test('a failed account or move preview read at confirmation offers a retry inste
 
 test('an unconfirmed move retries the same request and a stale move requires review', async () => {
   const interrupted = transactionScreen({ moveTarget: true, moveError: new Error('Network lost') });
-  reviewMove(interrupted)('Button', 'Move transaction').onPress();
+  (await reviewMove(interrupted))('Button', 'Move transaction').onPress();
   await interrupted.finishAction();
   interrupted.render()('Button', 'Retry move').onPress();
   await interrupted.finishAction();
@@ -2505,7 +2700,7 @@ test('an unconfirmed move retries the same request and a stale move requires rev
   assert.deepEqual(interrupted.moves[0], interrupted.moves[1]);
 
   const stale = transactionScreen({ moveTarget: true, moveError: Object.assign(new Error('Revision changed'), { code: '40001' }) });
-  reviewMove(stale)('Button', 'Move transaction').onPress();
+  (await reviewMove(stale))('Button', 'Move transaction').onPress();
   await stale.finishAction();
   const blocked = stale.render();
   assert.equal(blocked('Button', 'Move transaction').disabled, true);
@@ -2520,7 +2715,7 @@ test('closing an unconfirmed move keeps the account locked through a read of the
     const screen = transactionScreen({ moveTarget: true, moveCommitted, moveRead, moveError: new Error('Lost response'),
       record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
     screen.accountRows.find(({ id }) => id === 'wallet').household_id = 'home';
-    const confirm = reviewMove(screen)('Button', 'Move transaction');
+    const confirm = (await reviewMove(screen))('Button', 'Move transaction');
     const reviewsBeforeMove = accountRefreshes.length;
     const preMoveRead = Promise.withResolvers();
     moveRead.editorWait = () => preMoveRead.promise;
@@ -2563,7 +2758,7 @@ test('closing an unconfirmed move keeps the account locked through a read of the
     assert.equal(settled('TransactionSplitEditor').disabled, false);
     const confirmed = account(settled);
     assert.equal(confirmed.disabled, false);
-    confirmed.onPress({ currentTarget: {} });
+    await confirmed.onPress({ currentTarget: {} });
     assert.deepEqual(screen.opened.at(-1)[0], { pathname: '/account/[id]', params: { id: 'wallet' } });
     assert.equal(screen.moves.length, 1);
     assert.equal(screen.invalidations.length, 1);
@@ -2575,11 +2770,44 @@ test('closing an unconfirmed move keeps the account locked through a read of the
   }
 });
 
+test('a stalled move and its retry time out without retiring the original request or trusting a late result', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pending = Promise.withResolvers();
+  const signals = [];
+  const workspace = { store: createTransactionMoveRecovery(), reader: {} };
+  const screen = transactionScreen({ moveWorkspace: workspace, moveTarget: true,
+    moveRead: { writeWait: pending.promise, observeSignal: (signal) => signals.push(signal) },
+    record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
+  screen.accountRows.at(-1).household_id = 'home';
+  (await reviewMove(screen))('Button', 'Move transaction').onPress();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) screen.render()('Button', 'Retry move').onPress();
+    assert.equal(signals[attempt].aborted, false);
+    t.mock.timers.tick(15_000);
+    await screen.finishAction();
+    assert.equal(signals[attempt].aborted, true);
+    assert.equal(workspace.store.read('transaction').status, 'unconfirmed');
+    assert.equal(screen.render()('Button', 'Close move review').disabled, false);
+  }
+  assert.deepEqual(screen.moves, [screen.moves[0], screen.moves[0]]);
+  screen.render()('Button', 'Close move review').onPress();
+  await screen.finishEditorRead();
+  pending.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(workspace.store.read('transaction').status, 'unconfirmed');
+  assert.equal(screen.invalidations.length, 0);
+  await screen.render()('Button', 'Check saved transaction').onPress();
+  assert.deepEqual(screen.moveChecks, [screen.moves[0]]);
+  assert.equal(screen.currentRecord().account_id, 'wallet');
+  assert.equal(workspace.store.read('transaction'), null);
+  assert.equal(screen.invalidations.length, 1);
+});
+
 test('a successful retry from a closed move review uses the original request', async () => {
   const screen = transactionScreen({ moveTarget: true, moveError: new Error('Lost response'),
     record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
   screen.accountRows.find(({ id }) => id === 'wallet').household_id = 'home';
-  reviewMove(screen)('Button', 'Move transaction').onPress();
+  (await reviewMove(screen))('Button', 'Move transaction').onPress();
   await screen.finishAction();
   screen.render()('Button', 'Close move review').onPress();
   await screen.finishEditorRead();
@@ -2604,8 +2832,8 @@ test('a reopened editor keeps the original move locked and shares its retry acro
   };
   const original = makeScreen({ moveError: new Error('Lost response') });
   const existing = makeScreen();
-  const otherConfirmation = reviewMove(existing)('Button', 'Move transaction');
-  reviewMove(original)('Button', 'Move transaction').onPress();
+  const otherConfirmation = (await reviewMove(existing))('Button', 'Move transaction');
+  (await reviewMove(original))('Button', 'Move transaction').onPress();
   otherConfirmation.onPress();
   assert.deepEqual(existing.moves, []);
   await original.finishAction();
@@ -2666,7 +2894,7 @@ test('a confirmed move refreshes Activity in the new native access scope', async
     return screen;
   };
   const original = openScreen({ writeWait: write.promise });
-  reviewMove(original)('Button', 'Move transaction').onPress();
+  (await reviewMove(original))('Button', 'Move transaction').onPress();
   original.setEditAccess({ revision: 4 });
   const reopened = openScreen();
   reopened.setEditAccess({ revision: 4 });
@@ -2701,7 +2929,7 @@ test('a gateway or ambiguous retry failure keeps an original revision locked', a
     const screen = transactionScreen({ moveTarget: true, moveError: new Error('Lost response'), moveRetryError: failure,
       record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
     screen.accountRows.at(-1).household_id = 'home';
-    reviewMove(screen)('Button', 'Move transaction').onPress();
+    (await reviewMove(screen))('Button', 'Move transaction').onPress();
     await screen.finishAction();
     screen.render()('Button', 'Retry move').onPress();
     await screen.finishAction();
@@ -2729,7 +2957,7 @@ test('changed reviewed accounts keep the shortcut locked until the server retire
     const screen = transactionScreen({ moveWorkspace: workspace, moveTarget: true, moveError: new Error('Lost response'),
       moveRead: { checkOutcome: () => result.promise }, record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
     screen.accountRows.at(-1).household_id = 'home';
-    reviewMove(screen)('Button', 'Move transaction').onPress();
+    (await reviewMove(screen))('Button', 'Move transaction').onPress();
     await screen.finishAction();
     screen.render()('Button', 'Close move review').onPress();
     await screen.finishEditorRead();
@@ -2768,7 +2996,7 @@ test('an unrelated memo revision cannot unlock a move after a failed or inconclu
     const screen = transactionScreen({ moveWorkspace: workspace, moveTarget: true, moveError: new Error('Lost response'),
       moveRead, record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
     screen.accountRows.at(-1).household_id = 'home';
-    reviewMove(screen)('Button', 'Move transaction').onPress();
+    (await reviewMove(screen))('Button', 'Move transaction').onPress();
     await screen.finishAction();
     screen.render()('Button', 'Close move review').onPress();
     await screen.finishEditorRead();
@@ -2811,7 +3039,7 @@ test('retiring a move replaces a read started while its outcome was pending', as
   const screen = transactionScreen({ moveTarget: true, moveError: new Error('Lost response'), moveRead,
     record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
   screen.accountRows.at(-1).household_id = 'home';
-  reviewMove(screen)('Button', 'Move transaction').onPress();
+  (await reviewMove(screen))('Button', 'Move transaction').onPress();
   await screen.finishAction();
   screen.render()('Button', 'Close move review').onPress();
   await screen.finishEditorRead();
@@ -2845,7 +3073,7 @@ test('retiring a move replaces a read started while its outcome was pending', as
 test('an interrupted move cannot retry from a stale draft or a replaced access revision', async () => {
   for (const change of ['draft', 'access']) {
     const screen = transactionScreen({ moveTarget: true, moveError: new Error('Lost response') });
-    reviewMove(screen)('Button', 'Move transaction').onPress();
+    (await reviewMove(screen))('Button', 'Move transaction').onPress();
     await screen.finishAction();
     screen.render()('Button', 'Close move review').onPress();
     await screen.finishEditorRead();

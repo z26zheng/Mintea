@@ -417,6 +417,7 @@ export type TransactionMoveRecovery = {
 export function createTransactionMoveRecovery() {
   const pending = new Map<string, TransactionMoveRecovery>();
   const listeners = new Set<() => void>();
+  let retired = false;
   const read = (id: string) => pending.get(id) ?? null;
   return {
     read,
@@ -425,11 +426,30 @@ export function createTransactionMoveRecovery() {
       return () => { listeners.delete(listener); };
     },
     replace(id: string, expected: TransactionMoveRecovery | null, next: TransactionMoveRecovery | null) {
-      if (read(id) !== expected) return false;
+      if (retired || read(id) !== expected) return false;
       if (next) pending.set(id, next);
       else pending.delete(id);
       for (const listener of listeners) listener();
       return true;
+    },
+    retire() {
+      retired = true;
+      pending.clear();
+      for (const listener of listeners) listener();
+      listeners.clear();
+    },
+  };
+}
+
+/** Hide pending moves during access checks while allowing an in-flight result to settle. */
+export function verifiedTransactionMoveRecovery(store: ReturnType<typeof createTransactionMoveRecovery>, isVerified: () => boolean) {
+  return {
+    subscribe: store.subscribe,
+    read: (id: string) => isVerified() ? store.read(id) : null,
+    replace(id: string, expected: TransactionMoveRecovery | null, next: TransactionMoveRecovery | null) {
+      const completing = (expected?.status === 'sending' || expected?.status === 'checking') &&
+        next?.status !== 'sending' && next?.status !== 'checking';
+      return (isVerified() || completing) && store.replace(id, expected, next);
     },
   };
 }

@@ -22,6 +22,13 @@ const savingsPlanRelease = '20261225082000';
 const scopedGoalRelease = '20261225083000';
 const balanceCoverageRelease = '20261225084000';
 const balanceCoverageLossRelease = '20261225134000';
+const boundedMovePatch = '20261225143000';
+const moveReviewArgs = 'uuid,timestamptz,uuid,timestamptz,uuid,timestamptz';
+const moveArgs = `${moveReviewArgs},uuid`;
+const prepareMoveRpc = `public.prepare_manual_transaction_move(${moveReviewArgs})`;
+const checkMoveRpc = `public.check_manual_transaction_move(${moveArgs})`;
+const writeMoveRpc = `public.move_manual_transaction(${moveArgs})`;
+const processMoveRpc = `public.process_manual_transaction_move(${moveArgs},text)`;
 const maintenanceVersion = 'updating-' + exchangeRelease;
 const balanceCoverageMigration = 'supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql';
 const balanceCoverageLossMigration = 'supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql';
@@ -226,7 +233,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
       }
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225134000'"));
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225141500'"));
-      assert.match(args.at(-1), /check_manual_transaction_move/);
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${boundedMovePatch}'`));
+      for (const signature of [prepareMoveRpc, checkMoveRpc, writeMoveRpc, processMoveRpc]) {
+        assert.ok(args.at(-1).includes(signature));
+      }
+      assert.match(args.at(-1), /manual_transaction_requests_move_authorization_pair/);
       return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? balanceCoverageLossRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
@@ -242,7 +253,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
         private_bridge_guard: fail === 'missing-bridge-result' ? undefined : fail !== 'missing-bridge-guard',
         credit_review_guard: fail === 'missing-review-result' ? undefined : fail !== 'missing-review-guard',
         plaid_exchange_guard: fail === 'missing-exchange-result' ? undefined : fail !== 'missing-exchange-guard',
-        transaction_move_check_guard: fail !== 'missing-move-check-guard',
+        transaction_move_check_guard: fail === 'missing-move-check-result' ? undefined : fail !== 'missing-move-check-guard',
         balance_coverage_guard: fail === 'missing-balance-coverage-result' ? undefined : fail !== 'missing-balance-coverage-guard',
         balance_history_export_guard: fail === 'missing-balance-history-result' ? undefined : fail !== 'missing-balance-history-guard',
         statement_import_guard: fail === 'missing-statement-result' ? undefined : fail !== 'missing-statement-guard' }]);
@@ -367,9 +378,11 @@ test('failures and unclear remote state stop before the next deployment step', a
     await assert.rejects(interrupted.run(), /expected Mintea schema/);
     assert.equal(interrupted.order.at(-1), 'verify-schema');
   }
-  const missingMoveCheck = harness({ upgraded: true, fail: 'missing-move-check-guard' });
-  await assert.rejects(missingMoveCheck.run(), /Could not verify the transaction move recovery migration and RPC/);
-  assert.equal(missingMoveCheck.order.at(-1), 'verify-schema');
+  for (const fail of ['missing-move-check-guard', 'missing-move-check-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the transaction move recovery migrations and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
   for (const fail of ['missing-savings-guard', 'missing-savings-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the savings contribution migrations and RPCs/);
@@ -525,7 +538,20 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         }
         return;
       }
-      if (step < '20261221045000' || step === release) return;
+      if (step === release) {
+        await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+        const [schema] = await rows(db, releasedSchemaSql);
+        assert.equal(schema.contract, version);
+        assert.equal(schema.transaction_move_check_guard, false);
+        return;
+      }
+      if (step === boundedMovePatch) {
+        const [schema] = await rows(db, releasedSchemaSql);
+        assert.equal(schema.contract, release);
+        assert.equal(schema.transaction_move_check_guard, true);
+        return;
+      }
+      if (step < '20261221045000') return;
       if (step === '20261222142500') {
         // This lock-only patch preserves the API and invalidates prior builds.
         assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'),
@@ -1531,26 +1557,34 @@ $$;
         await db.exec('rollback');
       }
     }
-    const moveArgs = 'uuid,timestamptz,uuid,timestamptz,uuid,timestamptz,uuid';
-    const moveCheck = `public.check_manual_transaction_move(${moveArgs})`;
-    const moveWrite = `public.move_manual_transaction(${moveArgs})`;
-    const moveSettle = `public.settle_manual_transaction_move(${moveArgs},boolean)`;
+    const captureReceipts = 'public.manual_transaction_requests';
+    const moveAuthorizationPair = 'manual_transaction_requests_move_authorization_pair';
     for (const drift of [
-      `delete from supabase_migrations.schema_migrations where version = '${release}'`,
-      'alter table public.retired_manual_transaction_moves disable row level security',
-      'alter table public.retired_manual_transaction_moves force row level security',
-      'drop policy financial_mfa_gate on public.retired_manual_transaction_moves',
-      'alter policy financial_mfa_gate on public.retired_manual_transaction_moves to anon',
-      'alter policy financial_mfa_gate on public.retired_manual_transaction_moves using ((select public.financial_mfa_authorized()) or true)',
-      'alter policy financial_mfa_gate on public.retired_manual_transaction_moves with check (true)',
-      'alter table public.retired_manual_transaction_moves drop constraint retired_manual_transaction_moves_pkey',
-      'alter table public.retired_manual_transaction_moves drop constraint retired_manual_transaction_moves_transaction_id_fkey',
-      ...['anon', 'authenticated', 'service_role'].flatMap((role) => [
-        `grant select on table public.retired_manual_transaction_moves to ${role}`,
-        `grant update (request_id) on table public.retired_manual_transaction_moves to ${role}`,
-        `grant execute on function ${moveSettle} to ${role}`,
+      ...[release, boundedMovePatch].map((step) =>
+        `delete from supabase_migrations.schema_migrations where version = '${step}'`),
+      'create table public.retired_manual_transaction_moves (request_id uuid)',
+      `create function public.settle_manual_transaction_move(${moveArgs},boolean) returns text language sql as $$ select 'retired'::text $$`,
+      `alter table ${captureReceipts} disable row level security`,
+      `alter table ${captureReceipts} force row level security`,
+      `drop policy financial_mfa_gate on ${captureReceipts}`,
+      `alter policy financial_mfa_gate on ${captureReceipts} to anon`,
+      `alter policy financial_mfa_gate on ${captureReceipts} using ((select public.financial_mfa_authorized()) or true)`,
+      `alter policy financial_mfa_gate on ${captureReceipts} with check (true)`,
+      `alter table ${captureReceipts} drop constraint manual_transaction_requests_pkey`,
+      `alter table ${captureReceipts} drop constraint ${moveAuthorizationPair}`,
+      `alter table ${captureReceipts} drop constraint ${moveAuthorizationPair},
+        add constraint ${moveAuthorizationPair} check (true)`,
+      `alter table ${captureReceipts} drop constraint ${moveAuthorizationPair},
+        add constraint ${moveAuthorizationPair} check ((pending_move_review is null) = (pending_move_expires_at is null)) not valid`,
+      `alter table ${captureReceipts} drop column pending_move_review`,
+      `alter table ${captureReceipts} alter column pending_move_expires_at type timestamp`,
+      `alter table ${captureReceipts} alter column pending_move_expires_at set default now()`,
+      ...['public', 'anon', 'authenticated'].flatMap((role) => [
+        `grant select on table ${captureReceipts} to ${role}`,
+        `grant update (pending_move_review) on table ${captureReceipts} to ${role}`,
       ]),
-      ...[moveCheck, moveWrite].flatMap((rpc) => [
+      ...['public', 'anon', 'authenticated', 'service_role'].map((role) => `grant execute on function ${processMoveRpc} to ${role}`),
+      ...[prepareMoveRpc, checkMoveRpc, writeMoveRpc].flatMap((rpc) => [
         `alter function ${rpc} owner to authenticated`,
         `revoke execute on function ${rpc} from authenticated`,
         `grant execute on function ${rpc} to authenticated with grant option`,
@@ -1558,7 +1592,8 @@ $$;
         `grant execute on function ${rpc} to anon`,
         `grant execute on function ${rpc} to public`,
       ]),
-      ...[moveCheck, moveWrite, moveSettle].flatMap((rpc) => [
+      'create function public.prepare_manual_transaction_move(uuid) returns uuid language sql as $$ select null::uuid $$',
+      ...[prepareMoveRpc, checkMoveRpc, writeMoveRpc, processMoveRpc].flatMap((rpc) => [
         `alter function ${rpc} security invoker`,
         `alter function ${rpc} stable`,
         `alter function ${rpc} strict`,
@@ -1571,8 +1606,8 @@ $$;
           end;
         $drift$`,
       ]),
-      `create role mintea_move_unprivileged nologin; alter function ${moveSettle} owner to mintea_move_unprivileged`,
-      `alter function ${moveSettle} set timezone = 'America/New_York'`,
+      `create role mintea_move_unprivileged nologin; alter function ${processMoveRpc} owner to mintea_move_unprivileged`,
+      `alter function ${processMoveRpc} set timezone = 'America/New_York'`,
     ]) {
       await db.exec('begin');
       try {
