@@ -144,7 +144,7 @@ export function confirmRevision(run, env) {
 }
 
 // Check each stored body without invoking it as the deployment role. Match
-// by name so reordering the two statement functions cannot swap their hashes.
+// by name because earlier migrations can define several functions.
 function migrationDigest(filename, name) {
   const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
   const definitions = [...source.matchAll(/create (?:or replace )?function public\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
@@ -153,9 +153,8 @@ function migrationDigest(filename, name) {
   return createHash('sha256').update(definitions[0][2].replaceAll('\r\n', '\n')).digest('hex');
 }
 const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql', 'ledger_matches_literal');
-const statementMigration = '20261225080000_review_camt_bank_statement_imports.sql';
-const statementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement');
-const csvDigest = migrationDigest(statementMigration, 'import_reviewed_csv_transactions_v3');
+const statementDigest = migrationDigest('20261225152000_match_manual_statement_occurrences.sql', 'import_reviewed_bank_statement');
+const csvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3');
 const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
 const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_contributions.sql', 'save_savings_contribution_plan');
 const savingsPlanLockDigest = migrationDigest('20261221015400_private_recurring_savings_contributions.sql', 'lock_savings_contribution_plan_goal');
@@ -611,6 +610,8 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261224120000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225080000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225152000'
     ) and exists (
       select 1 from pg_catalog.pg_proc rpc
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang

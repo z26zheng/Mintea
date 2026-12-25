@@ -21,7 +21,12 @@ both offline bundle validations passed with synthetic configuration.
 The iOS Release simulator app also passed local signature verification.
 Its loopback test covered canceling sign-out, switching between fictional
 households, restarting and signing out. The signed-out state survived
-another cold start. Store signing, enrollment,
+another cold start. On Android API 36, the local ARM64 release APK passed
+signature and permission checks. The emulator kept the first session
+after Back and Cancel, opened only the second household after switching
+and restarted signed out after logout. Both apps used fictional data.
+
+Store signing, enrollment,
 hosted release validation and hardware verification remain open.
 
 ### Daily tasks to verify on both platforms
@@ -705,8 +710,8 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Backend.** The local populated rehearsal reached all 240 migrations and
-   contract `20261225134000`. Repeat the checks on the release environment.
+1. **Backend.** The local populated rehearsal reached all 241 migrations and
+   contract `20261225152000`. Repeat the checks on the release environment.
    Verify the authorization cutover, row access,
    authentication assurance, private storage and the matching Edge revision.
    Verify email delivery and suppression in staging before enabling hosted
