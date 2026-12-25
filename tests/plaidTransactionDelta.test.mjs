@@ -97,6 +97,12 @@ test('foreground feedback distinguishes partial progress without displaying prov
   assert.match(syncIssueNotice({ transactionsSynced: 1, transactionsFailed: 1 }).message, /Some bank transactions refreshed/);
   assert.match(syncIssueNotice({ balanceRefreshesFailed: 1 }).message, /balances could not update/);
   assert.match(syncIssueNotice({ balanceRefreshesWithoutData: 1 }).message, /last recorded balances were kept/);
+  assert.deepEqual(syncIssueNotice({ transactionsSynced: 1, balanceRefreshesPartial: 1 }), {
+    kind: 'balances', severity: 'warning', action: 'refresh',
+    message: 'Some bank balances refreshed. The last recorded balances were kept for the others.',
+  });
+  assert.match(syncIssueNotice({ transactionsFailed: 1, balanceRefreshesPartial: 1 }).message,
+    /Some balances also could not update/);
   assert.equal(syncIssueNotice({ reconnectRequired: 1, transactionsFailed: 1 }).action, 'connections');
   assert.equal(syncIssueNotice({ pendingHistory: 1 }).severity, 'info');
   assert.equal(syncIssueNotice({ supersededSyncs: 1 }).action, null);

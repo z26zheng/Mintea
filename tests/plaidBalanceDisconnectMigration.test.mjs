@@ -67,6 +67,9 @@ const observe = async (db, realtime, atItem = item) =>
 const write = async (db, started, realtime, payload, atItem = item) =>
   (await rows(db, 'select * from apply_plaid_balance_observation($1,$2,$3,$4,$5::jsonb)',
     [atItem, household, started, realtime, JSON.stringify(payload)]))[0];
+const writeCovered = async (db, started, payload, atItem = item) =>
+  (await rows(db, 'select * from apply_plaid_realtime_balance_observation($1,$2,$3,$4::jsonb)',
+    [atItem, household, started, JSON.stringify(payload)]))[0];
 const amounts = (db) => rows(db, 'select id,current_balance_cents from accounts order by id');
 const quote = (plaid_account_id, current_cents, currency = 'USD', available_cents = null, limit_cents = null) =>
   ({ plaid_account_id, current_cents, currency, available_cents, limit_cents });
@@ -134,6 +137,65 @@ test('balance refresh matches legacy codes without changing the account denomina
   } finally {
     await db.exec('reset role');
   }
+}));
+
+test('paid coverage includes an unsaved hidden account and retains the receipt after removal', () => scenario(async (db) => {
+  const fresh = await observe(db, true);
+  const batch = [quote('checking', 0), quote('card', 1200, 'USD'), quote('archived', 3000),
+    quote('other', 4000), quote('new-provider-account', 5000)];
+  const receipt = { applied: true, accounts_updated: 1, accounts_expected: 2 };
+  assert.deepEqual(await writeCovered(db, fresh, batch), receipt);
+  assert.deepEqual(await amounts(db), [
+    { id: cash, current_balance_cents: 0 }, { id: card, current_balance_cents: -4000 },
+    { id: archived, current_balance_cents: 2500 }, { id: untouched, current_balance_cents: 2900 },
+  ]);
+  assert.deepEqual(await rows(db, `
+    select account_id, balance_cents, balance_currency from account_balances
+    where date = ($1::timestamptz at time zone 'Etc/GMT+12')::date
+  `, [fresh]), [{ account_id: cash, balance_cents: 0, balance_currency: 'USD' }]);
+
+  await asAccountReader(db, owner, async () => {
+    await assert.rejects(writeCovered(db, fresh, batch), /permission denied/);
+    assert.deepEqual(await rows(db, 'select remove_plaid_account($1,$2) as outcome', [card, item]), [{ outcome: 'removed' }]);
+  });
+  assert.deepEqual(await writeCovered(db, fresh, [quote('checking', 90_000)]), receipt);
+  assert.deepEqual(await write(db, fresh, true, batch), { applied: true, accounts_updated: 1 });
+  assert.equal((await amounts(db))[0].current_balance_cents, 0);
+  assert.equal(await observe(db, true), null);
+}));
+
+test('a removal before the save is excluded from paid coverage', () => scenario(async (db) => {
+  const fresh = await observe(db, true);
+  await asAccountReader(db, owner, async () => {
+    assert.deepEqual(await rows(db, 'select remove_plaid_account($1,$2) as outcome', [card, item]), [{ outcome: 'removed' }]);
+  });
+  await db.exec('set role service_role');
+  try {
+    assert.deepEqual(await writeCovered(db, fresh, [quote('checking', -25), quote('card', 10_000, 'CAD')]),
+      { applied: true, accounts_updated: 1, accounts_expected: 1 });
+  } finally {
+    await db.exec('reset role');
+  }
+  assert.equal((await amounts(db))[1].current_balance_cents, -4000);
+}));
+
+test('paid coverage distinguishes zero usable balances from zero eligible accounts and retains the cooldown', () => scenario(async (db) => {
+  const first = await observe(db, true);
+  const empty = { applied: true, accounts_updated: 0, accounts_expected: 2 };
+  assert.deepEqual(await writeCovered(db, first, [quote('checking', null)]), empty);
+  assert.deepEqual(await writeCovered(db, first, []), empty);
+  assert.deepEqual(await rows(db, 'select last_balance_refreshed_at from plaid_items where id = $1', [item]),
+    [{ last_balance_refreshed_at: null }]);
+  assert.equal(await observe(db, true), null);
+  assert.equal(await observe(db, false), null);
+
+  const second = await observe(db, true, otherItem);
+  await db.query('update accounts set plaid_account_id = null where id = $1', [untouched]);
+  const noAccounts = { applied: true, accounts_updated: 0, accounts_expected: 0 };
+  assert.deepEqual(await writeCovered(db, second, [quote('other', 9900)], otherItem), noAccounts);
+  assert.deepEqual(await writeCovered(db, second, [], otherItem), noAccounts);
+  assert.equal((await amounts(db))[3].current_balance_cents, 2900);
+  assert.equal(await observe(db, true, otherItem), null);
 }));
 
 test('balance request order survives equal or slightly regressed clocks without replaying the wrong result', () => scenario(async (db) => {

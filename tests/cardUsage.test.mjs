@@ -171,29 +171,28 @@ test('usage fails closed when the verified account revision changed or disappear
   }
 });
 
-test('the credit row and aggregate share exact usage formatting for safe balances and limits', () => {
+test('account rows show the recorded credit balance without an unverified usage ratio', () => {
   const { AccountRow } = load('../apps/mintea/components/AccountRow.tsx', {
     'react-native': { Text: 'span', View: ({ children }) => children },
     '@expo/vector-icons/Ionicons': () => null,
-    '@mintea/core': { ...usage, ...load('../packages/core/src/domain/accounts.ts', {}) },
+    '@mintea/core': load('../packages/core/src/domain/accounts.ts', {}),
     '../lib/theme': { useTheme: () => ({ isDark: false }) },
-    './ui': { Badge: () => null, Money: () => null, Row: ({ children }) => children },
+    './ui': {
+      Badge: () => null, Money: ({ cents, currency }) => `${cents} ${currency}`, Row: ({ children }) => children,
+    },
   });
   const render = (patch) => renderToStaticMarkup(createElement(AccountRow, {
     account: card('Travel rewards', { current_balance_cents: -186_451, limit_cents: 1_250_000, ...patch }),
   }));
-  assert.match(render(), /14\.9% used/);
-  assert.match(render({ current_balance_cents: 500 }), /0% used/);
-  assert.match(render({ current_balance_cents: -1_250_001 }), /&gt;100% used/);
-  assert.match(render({ current_balance_cents: -1 }), /&lt;0.1% used/);
-  for (const invalid of [null, 0, -1, 100.5, Number.MAX_SAFE_INTEGER + 1]) {
-    assert.doesNotMatch(render({ limit_cents: invalid }), /% used/);
-  }
-  for (const invalid of [NaN, -1.5, -Number.MAX_SAFE_INTEGER - 1]) {
-    assert.doesNotMatch(render({ current_balance_cents: invalid }), /% used/);
-  }
-  assert.doesNotMatch(render({ type: 'loan' }), /% used/);
-  assert.doesNotMatch(render({ is_asset: true }), /% used/);
+  const owed = render();
+  assert.match(owed, /Travel rewards/);
+  assert.match(owed, /186451 USD/);
+  assert.match(owed, />Owed</);
+  assert.doesNotMatch(owed, /% used/);
+  const credit = render({ current_balance_cents: 500 });
+  assert.match(credit, /500 USD/);
+  assert.match(credit, />Credit</);
+  assert.doesNotMatch(credit, /% used/);
 });
 
 function usageDisclosure(observations, connections = [connection]) {

@@ -21,9 +21,7 @@ export function useAccountRefresh(hasConnections: boolean) {
       return {
         kind: 'balances',
         severity: 'info',
-        message: result.balanceRefreshes
-          ? 'Transactions updated. Recently refreshed balances will update after the cooldown.'
-          : 'Transactions updated. Balances were refreshed recently, so the bank wasn’t asked again.',
+        message: 'Transactions updated. Some balance requests were skipped during the refresh cooldown.',
         action: null,
       };
     },

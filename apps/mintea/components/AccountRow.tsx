@@ -4,8 +4,6 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   accountDisplayBalance,
   accountSubtitle,
-  formatCardUsage,
-  hasCardLimit,
   needsReconnect,
   type AccountWithInstitution,
 } from '@mintea/core';
@@ -40,14 +38,10 @@ export function AccountRow({
 }) {
   const { isDark } = useTheme();
   const { cents, isOwed } = accountDisplayBalance(account);
-  const usage = account.type === 'credit' && !account.is_asset && hasCardLimit(account) && Number.isSafeInteger(cents)
-    ? `${formatCardUsage(isOwed ? BigInt(cents) : 0n, BigInt(account.limit_cents))} used`
-    : null;
   const connectionNotice = account.institution?.unsupported ? 'Unsupported' : needsReconnect(account) ? 'Needs attention' : null;
   const mark = marks[account.type] ?? marks.other;
   const subtitle = [
     subtitleOverride ?? accountSubtitle(account),
-    usage,
     account.visibility === 'family' ? 'Family' : 'Private',
   ].filter(Boolean).join(' · ');
 

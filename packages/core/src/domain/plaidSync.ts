@@ -5,6 +5,7 @@ export type PlaidSyncProgress = {
   transactionsFailed?: number;
   balanceRefreshesFailed?: number;
   balanceRefreshesWithoutData?: number;
+  balanceRefreshesPartial?: number;
   pendingHistory?: number;
   supersededSyncs?: number;
   reconnectRequired?: number;
@@ -47,7 +48,7 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
     return {
       kind: 'transactions',
       severity: 'warning',
-      message: result.balanceRefreshesFailed
+      message: result.balanceRefreshesFailed || result.balanceRefreshesPartial || result.balanceRefreshesWithoutData
         ? `${transactionMessage} Some balances also could not update.`
         : transactionMessage,
       action: 'refresh',
@@ -59,6 +60,15 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
       kind: 'balances',
       severity: 'warning',
       message: 'Transactions refreshed, but some balances could not update. Try refreshing again later.',
+      action: 'refresh',
+    };
+  }
+
+  if (result.balanceRefreshesPartial) {
+    return {
+      kind: 'balances',
+      severity: 'warning',
+      message: 'Some bank balances refreshed. The last recorded balances were kept for the others.',
       action: 'refresh',
     };
   }

@@ -51,6 +51,7 @@ export type SyncResult = Pick<TransactionSyncResult, 'added' | 'modified' | 'rem
   transactionsFailed: number;
   balanceRefreshesFailed: number;
   balanceRefreshesWithoutData: number;
+  balanceRefreshesPartial: number;
   pendingHistory: number;
   supersededSyncs: number;
   reconnectRequired: number;
@@ -62,6 +63,7 @@ export type BalanceRefreshResult = {
   refreshed: boolean;
   skipped: boolean;
   missingObservation?: boolean;
+  partialObservation?: boolean;
 };
 
 const PAGE_SIZE = 500;
@@ -259,7 +261,7 @@ type BalanceItem = {
   plaidEnvironment: PlaidEnvironment;
 };
 
-type BalanceCommit = { applied: boolean; accounts_updated: number };
+type BalanceCommit = { applied: boolean; accounts_updated: number; accounts_expected?: number | null };
 
 class BalanceSyncError extends Error {
   constructor(readonly stage: 'balance-claim' | 'balance-commit', readonly code?: string) {
@@ -283,8 +285,10 @@ export async function refreshRealtimeBalancesIfDue(
   try {
     const accounts = await loadBalancesFromPlaid(item, '/accounts/balance/get');
     const result = await persistBalances(admin, item, accounts, startedAt, true);
+    const incomplete = result.applied && result.accounts_expected != null && result.accounts_updated < result.accounts_expected;
     return { accountsUpdated: result.accounts_updated, refreshed: true, skipped: false,
-      missingObservation: result.applied && result.accounts_updated === 0 };
+      missingObservation: incomplete && result.accounts_updated === 0,
+      partialObservation: incomplete && result.accounts_updated > 0 };
   } catch (error) {
     // Only an explicit provider rejection confirms the request did not
     // complete. A timeout, lost response, or database failure keeps the claim.
@@ -341,7 +345,6 @@ async function persistBalances(
     p_item_id: item.id,
     p_household_id: item.householdId,
     p_started_at: startedAt,
-    p_realtime: realtime,
     p_accounts: accounts.map((account) => {
       const limit = observedCents(account.balances.limit);
       return {
@@ -353,7 +356,9 @@ async function persistBalances(
       };
     }),
   };
-  const commit = () => admin.rpc('apply_plaid_balance_observation', args).single<BalanceCommit>();
+  const commit = () => (realtime
+    ? admin.rpc('apply_plaid_realtime_balance_observation', args)
+    : admin.rpc('apply_plaid_balance_observation', { ...args, p_realtime: false })).single<BalanceCommit>();
   let result = await commit();
   if (result.error && (result.status === 0 || result.status >= 500 || ['40001', '40P01'].includes(result.error.code))) {
     result = await commit();

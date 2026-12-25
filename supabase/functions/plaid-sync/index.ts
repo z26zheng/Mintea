@@ -55,6 +55,7 @@ Deno.serve(
       transactionsFailed: 0,
       balanceRefreshesFailed: 0,
       balanceRefreshesWithoutData: 0,
+      balanceRefreshesPartial: 0,
       pendingHistory: 0,
       supersededSyncs: 0,
       reconnectRequired: 0,
@@ -150,6 +151,7 @@ Deno.serve(
         totals.balanceRefreshes += Number(balances.refreshed);
         totals.balanceRefreshesSkipped += Number(balances.skipped);
         totals.balanceRefreshesWithoutData += Number(balances.missingObservation === true);
+        totals.balanceRefreshesPartial += Number(balances.partialObservation === true);
       } catch (failure) {
         const issue = syncFailureInfo(failure);
         totals.balanceRefreshesFailed += 1;
