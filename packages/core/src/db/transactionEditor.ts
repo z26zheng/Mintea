@@ -40,16 +40,43 @@ export async function fetchManualTransactionMoveTargets(
   }).abortSignal(signal));
 }
 
-function manualTransactionMoveArgs(move: ReviewedManualTransactionMove) {
+type MoveSelection = Omit<ReviewedManualTransactionMove, 'requestId'>;
+
+function moveSelectionArgs(move: MoveSelection) {
   return {
-    p_id: move.id, p_revision: move.revision, p_request_id: move.requestId,
+    p_id: move.id, p_revision: move.revision,
     p_source_id: move.target.source_id, p_source_revision: move.target.source_revision,
     p_destination_id: move.target.destination_id, p_destination_revision: move.target.destination_revision,
   };
 }
 
-export async function moveManualTransaction(client: MinteaClient, move: ReviewedManualTransactionMove) {
-  return unwrap(await client.rpc('move_manual_transaction', manualTransactionMoveArgs(move)));
+function manualTransactionMoveArgs(move: ReviewedManualTransactionMove) {
+  return { ...moveSelectionArgs(move), p_request_id: move.requestId };
+}
+
+function reviewedMoveResult(result: { data: string | null; error: { message: string; code?: string } | null }) {
+  // A retired authorization must commit even when the write is denied.
+  // The RPC returns SQL NULL for this case instead of rolling back with an exception.
+  if (!result.error && result.data === null) {
+    throw Object.assign(new Error('Review the move again.'), { code: '40001' });
+  }
+  return unwrap(result);
+}
+
+export async function prepareManualTransactionMove(
+  client: MinteaClient, selection: MoveSelection, signal: RequestSignal,
+): Promise<ReviewedManualTransactionMove> {
+  const requestId = reviewedMoveResult(await client.rpc('prepare_manual_transaction_move',
+    moveSelectionArgs(selection)).abortSignal(signal));
+  return { ...selection, requestId };
+}
+
+export async function moveManualTransaction(
+  client: MinteaClient, move: ReviewedManualTransactionMove, signal: RequestSignal,
+) {
+  const moved = reviewedMoveResult(await client.rpc('move_manual_transaction', manualTransactionMoveArgs(move)).abortSignal(signal));
+  if (moved !== move.id) throw new Error('Could not confirm the move.');
+  return moved;
 }
 
 export async function checkManualTransactionMove(
