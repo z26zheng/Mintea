@@ -211,10 +211,11 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       },
       useQueryClient: () => ({
         getQueryState: (key) => {
-          const account = key[0] === 'accounts';
-          const state = account ? moveRead.accounts : moveRead.editor;
-          return { status: state?.isError || (!account && unavailable) ? 'error' : 'success',
-            fetchStatus: state?.isPaused ? 'paused' : state?.isFetching ? 'fetching' : 'idle', data: account ? accountRows : latest };
+          const editor = key[1] === 'editor';
+          const state = moveRead[editor ? 'editor' : key[0]];
+          const data = key[0] === 'accounts' ? accountRows : key[0] === 'transaction-move-preview' ? targets : latest;
+          return { status: state?.isError || (editor && unavailable) ? 'error' : 'success',
+            fetchStatus: state?.isPaused ? 'paused' : state?.isFetching ? 'fetching' : 'idle', data };
         },
         getQueryData: (key) => key[0] === 'accounts' ? accountRows : latest, cancelQueries: async ({ queryKey }) => {
           saveCheck.canceled = (saveCheck.canceled ?? 0) + 1;
@@ -439,6 +440,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     webControls,
     advanceClock(milliseconds) { elapsed += milliseconds; },
     accountRows,
+    moveTargets: targets,
     finishAction: () => pendingAction,
     finishEditorRead: () => lastEditorRead,
     readEditor: () => editorResult().refetch(),
@@ -2555,6 +2557,38 @@ test('a prepared move cannot submit after replacement access or closing the revi
     if (change === 'close') review('Button', 'Cancel move').onPress();
     review('Button', 'Move transaction').onPress();
     assert.deepEqual(screen.moves, [], change);
+  }
+});
+
+test('captured move choices and confirmations use the live eligibility reads', async () => {
+  const cases = [
+    ['accounts refreshing', (read) => { read.accounts = { isFetching: true }; }],
+    ['accounts failed', (read) => { read.accounts = { isSuccess: false, isError: true }; }],
+    ['source revision changed', (_read, screen) => { screen.accountRows[0].updated_at = 'different'; }],
+    ['destination revision changed', (_read, screen) => { screen.accountRows[1].updated_at = 'different'; }],
+    ['preview refreshing', (read) => { read['transaction-move-preview'] = { isFetching: true }; }],
+    ['preview failed', (read) => { read['transaction-move-preview'] = { isSuccess: false, isError: true }; }],
+    ['destination removed from preview', (_read, screen) => { screen.moveTargets.pop(); }],
+    ['preview revision changed', (_read, screen) => {
+      screen.moveTargets[0] = { ...screen.moveTargets[0], destination_revision: 'different' };
+    }],
+  ];
+  for (const [name, change] of cases) {
+    const chooserRead = {};
+    const chooser = transactionScreen({ moveTarget: true, moveRead: chooserRead });
+    const choice = chooseMove(chooser);
+    change(chooserRead, chooser);
+    await choice.onPress();
+    assert.deepEqual(chooser.preparations, [], name);
+
+    const confirmationRead = {};
+    const confirmation = transactionScreen({ moveTarget: true, moveRead: confirmationRead });
+    const confirm = (await reviewMove(confirmation))('Button', 'Move transaction');
+    assert.equal(confirm.disabled, false, name);
+    change(confirmationRead, confirmation);
+    confirm.onPress();
+    assert.deepEqual(confirmation.moves, [], name);
+    assert.equal(confirmation.render()('Button', 'Move transaction').disabled, true, name);
   }
 });
 
