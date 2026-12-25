@@ -321,7 +321,7 @@ test('web export requires linked, compiled layout utilities even when a stale st
   for (const rel of [' stylesheet ', '\tStyleSheet\n', 'preload stylesheet']) {
     assert.doesNotThrow(() => check(styleLink.replace('stylesheet', rel)));
   }
-  for (const media of ['screen', ' ALL ', 'print, screen', '']) {
+  for (const media of ['screen', ' ALL ', 'print, screen', '', ' ', '\t\n']) {
     assert.doesNotThrow(() => check(styleLink.replace('<link ', '<link media="' + media + '" ')));
   }
   assert.throws(() => check(styleLink + brokenLink), /missing a linked stylesheet/);
