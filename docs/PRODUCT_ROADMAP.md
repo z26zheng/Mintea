@@ -25,6 +25,17 @@ back. Manual balances and file imports remain available.
 or carried one forward. Open **View values** for the dates and amounts.
 Choose **View report** on the cash flow card to check the posted entries.
 
+**Why is my bill missing from Upcoming?** Check the dates on **Due soon**.
+An annual renewal may sit outside the next 30 days. Use **Manage** for the
+full schedule. If Mintea asks you to reconnect or retry, wait for an
+updated schedule before treating the window as clear.
+
+**Where should I start with a budget?** Open **Budget** and choose **Set
+monthly cap** for an overall spending limit or **Category limit** for one
+category. On phones, the plan sits above the other tools. Test both
+choices at enlarged text sizes and check that changing orientation keeps
+your draft. [Small-screen checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
+
 **What if the bank stopped syncing?** Check **Accounts** or the bank
 in Settings. If the connection is unsupported, its owner can choose
 **Import statements** and review a file against the existing account.

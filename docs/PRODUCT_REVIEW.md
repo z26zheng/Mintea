@@ -28,6 +28,31 @@ The rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Public web, store and account deletion | Help, Privacy and the deletion request path are implemented. The company section appears when publisher name and support email are configured. The client and outbound email support an approved site origin. | Verify the domain, redirects, mail links, public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
+### Daily use on small screens, December 25
+
+Nine local WebKit scenarios at `9515e72b` used fictional households.
+The first balance previously extended three pixels under the bottom
+tabs at 660 × 340. With the extra caption removed, the last line of
+the amount ended at 236, above the navigation at 275. It also fit at
+200% text size. A negative €1,234,567.89 balance kept its sign, currency
+and cents across two lines at 320 pixels. Browser checks covered the two
+themes, the 320-pixel sign-in form, partial chart coverage, scrolling,
+cash flow and the report reached from that card.
+
+The Profile shortcut reached the signed-in identity from all five main
+pages at widths of 320, 390, 660, 768 and 1,260 pixels. A second window
+hid the first household on account switch. Cancel, Back, sign-out and
+reload preserved the expected session. Budget checks kept a draft on
+Cancel and removed a confirmed cap only from the reviewed month.
+
+An empty schedule showed **No bills tracked yet**. An annual plan due
+outside the next 30 days showed **No upcoming payments found** instead.
+Component checks also withheld earlier figures and empty states through
+a household change, a new reporting day, refresh and offline reads.
+
+The web runs do not establish native text scaling, screen reader output
+or signed-device behavior. Repeat the same paths after store signing.
+
 ### Interrupted bank sign-in and alternate imports, December 25
 
 In three local WebKit scenarios at `16302c76`, a reader found the
