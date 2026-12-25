@@ -10,7 +10,7 @@ reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
 
-The development candidate includes CSV, OFX and QFX statement pickers, private
+The development candidate includes CSV, OFX, QFX and CAMT.053 statement pickers, private
 Credit center scores and review dates, and updated phone navigation. Earlier
 iOS simulator and Android emulator observations cover the workflows recorded
 below. Verify the exact candidate through physical-device and signed-build
@@ -673,7 +673,7 @@ when changing SDK dependencies.
 | Narrow phone, tablet, large text, both themes | Primary actions, labels and monetary amounts stay reachable. No keyboard, status-bar or tab overlap. |
 | Foreground and day changes | Revalidate access first. A reporting-day change refreshes bill dates and month-to-date figures. An unchanged user retains drafts. |
 | Account switch and private data | The second reader never sees the first reader's charts, saved questions, receipts or device plans. |
-| Files | Import known CSV, OFX and QFX files, cancel the picker and verify that the selected account type and currency match. Check an interrupted confirmation. Attach a synthetic photo, retrieve it as its owner, deny another reader and reopen the saved CSV, JSON and calendar in a local viewer. |
+| Files | Import known CSV, OFX, QFX and CAMT.053 files, cancel the picker and verify that the selected account type and currency match. Check an interrupted confirmation. Attach a synthetic photo, retrieve it as its owner, deny another reader and reopen the saved CSV, JSON and calendar in a local viewer. |
 | Auth | Confirm sign-in, resend, recovery, invitation, authenticator enrollment and removal, device lock, cold return and expired-link handling. |
 | Bank | Exercise Sandbox Link exit, success, retry, update mode and OAuth return. Verify balances, posted changes, privacy and revocation with two members. |
 | Recovery | Retry interrupted import, export, connection removal and deletion on a disposable test identity. Check that incomplete requests have a clear safe next step. |
@@ -686,7 +686,7 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261225060000` and
+1. **Staging.** Rehearse a populated upgrade through `20261225080000` and
    verify row access, authentication assurance, private storage and the
    deployed Edge revision. Verify email delivery and suppression in staging
    before enabling hosted delivery. [Release procedure](RELEASE.md)

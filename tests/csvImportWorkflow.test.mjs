@@ -488,7 +488,8 @@ test('CAMT.053 keeps statement signs and requires the original bank account in t
   const anotherBank = { ...account, id: 'second-checking', name: 'Everyday checking' };
   const entry = (date, amount, direction, reference, description) => `<Ntry><NtryRef>${reference}</NtryRef>
     <Amt Ccy="USD">${amount}</Amt><CdtDbtInd>${direction}</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
-    <BookgDt><Dt>${date}</Dt></BookgDt><AddtlNtryInf>${description}</AddtlNtryInf></Ntry>`;
+    <BookgDt><Dt>${date}</Dt></BookgDt><NtryDtls><TxDtls><AddtlTxInf>${description}</AddtlTxInf></TxDtls></NtryDtls>
+    <AddtlNtryInf>Memo for a private appointment</AddtlNtryInf></Ntry>`;
   const statementFor = (version) => `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.${version}">
     <BkToCstmrStmt><Stmt><Acct><Id><Othr><Id>fictitious-account</Id></Othr></Id><Ccy>USD</Ccy></Acct>
     ${entry('2026-12-23', '12.75', 'DBIT', 'fixture-charge', 'Tea shop')}
@@ -522,7 +523,9 @@ test('CAMT.053 keeps statement signs and requires the original bank account in t
     assert.equal(input.currency, 'USD');
     assert.equal(input.bankStatement.format, 'camt');
     assert.equal(input.bankStatement.destination.type, 'depository');
-    assert.doesNotMatch(JSON.stringify(input), /fixture-charge|fixture-refund|fictitious-account|private-export/);
+    assert.doesNotMatch(JSON.stringify(input), /fixture-charge|fixture-refund|fictitious-account|private-export|private appointment/);
+    assert.deepEqual(input.rows.map(({ description }) => description), ['Tea shop', 'Return']);
+    assert.ok(input.rows.every((row) => !Object.hasOwn(row, 'originalDescription')));
     assert.deepEqual(input.rows.map(({ date, amountCents }) => [date, amountCents]), [['2026-12-23', -1275], ['2026-12-24', 450]]);
     assert.equal(view.requests.at(-1).approval, undefined);
     const [duplicate, refund] = input.rows;

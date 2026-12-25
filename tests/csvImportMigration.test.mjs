@@ -1117,6 +1117,120 @@ test('linked CAMT allocates each posting once and rechecks overlaps at commit', 
     [statementDestination])).rows[0].count, 8);
 }));
 
+test('linked CAMT defers nearby holds with matching payees and different bank memos', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query("update accounts set is_manual=false, plaid_item_id=$2, plaid_account_id='connected' where id=$1",
+    [statementDestination, item]);
+  const destination = { ...statementAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'connected' };
+  const input = { format: 'camt', destination };
+  await db.query(`
+    insert into transactions(household_id,account_id,date,amount_cents,description,original_description,currency,
+      is_pending,plaid_transaction_id,authorized_date,deleted_at,plaid_pending_removed_at)
+    select $1,$2,fixture.date::date,fixture.amount,fixture.payee,fixture.memo,'CAD',fixture.pending,
+      fixture.provider_id,fixture.authorized_date::date,now() - fixture.removed_ago,now() - fixture.removed_ago
+    from (values
+      ('2026-12-19',-1800,'Plaid Deli','CAMT deli memo',true,'deli-active',null,null),
+      ('2026-12-23',-1800,'Market Deli','Plaid deli authorization',true,'deli-removed',null,interval '1 hour'),
+      ('2026-12-28',-2400,'Library Cafe','Plaid cafe authorization',true,'cafe-active','2026-12-13',null),
+      ('2026-12-21',-2400,'Plaid Cafe','CAMT cafe memo',true,'cafe-removed',null,interval '1 hour'),
+      ('2026-12-21',-3700,'Plaid Fuel','CAMT fuel memo',true,'fuel-removed-original',null,interval '2 hours'),
+      ('2026-12-19',-3700,'Fuel Stop','Plaid fuel authorization',true,'fuel-removed-payee',null,interval '1 hour'),
+      ('2026-12-21',-5100,'Expired House','Plaid expired authorization',true,'already-expired',null,interval '169 hours'),
+      ('2026-12-20',-6200,'Kiosk Shop','CAMT kiosk memo',false,'kiosk-posted',null,null),
+      ('2026-12-21',-6200,'Kiosk Shop','Plaid kiosk authorization',true,'kiosk-active',null,null),
+      ('2026-12-19',-7500,'Coffee House','Plaid coffee authorization',true,'coffee-active',null,null)
+    ) fixture(date,amount,payee,memo,pending,provider_id,authorized_date,removed_ago)`, [household, statementDestination]);
+  const { rows: [{ deadline }] } = await db.query(`
+    select plaid_pending_removed_at + interval '168 hours' as deadline
+    from transactions where plaid_transaction_id = 'fuel-removed-payee'
+  `);
+  const data = [
+    { ...statementRow(2, -1800, 'MARKET-DELI'), original_description: 'CAMT deli memo' },
+    { ...statementRow(3, -2400, 'LIBRARY-CAFE'), original_description: 'CAMT cafe memo' },
+    { ...statementRow(4, -3700, 'FUEL-STOP'), original_description: 'CAMT fuel memo' },
+    statementRow(5, -1800, 'Other Deli'),
+    statementRow(6, -1900, 'Market Deli'),
+    statementRow(7, 1800, 'Market Deli'),
+    { ...statementRow(8, -1800, 'Market Deli'), date: '2026-12-31' },
+    statementRow(9, -5100, 'Expired House'),
+    { ...statementRow(10, -6200, 'Kiosk Shop'), original_description: 'CAMT kiosk memo' },
+    { ...statementRow(11, -6200, 'Other Kiosk'), original_description: 'CAMT kiosk memo' },
+    statementRow(12, -7500, 'COFFEE-HOUSE'),
+  ];
+  await asOwner(db);
+  const preview = await applyBankStatement(db, data, input);
+  assert.deepEqual(preview.new_lines, [5, 6, 7, 8, 9, 11]);
+  assert.deepEqual(preview.possible_match_lines, []);
+  assert.deepEqual(preview.pending_match_lines, [2, 3, 4, 10, 12]);
+  assert.deepEqual(Object.keys(preview.pending_match_deadlines), ['4']);
+  assert.equal(Date.parse(preview.pending_match_deadlines[4]), +deadline);
+  for (const format of ['ofx', 'qfx']) {
+    const legacy = await applyBankStatement(db, data, { ...input, format });
+    assert.deepEqual(legacy.pending_match_lines, [2, 3, 4]);
+    assert.deepEqual(Object.keys(legacy.pending_match_deadlines), ['3', '4']);
+    assert.deepEqual(legacy.exact_match_lines, [10]);
+    assert.deepEqual(legacy.new_lines, [5, 6, 7, 8, 9, 11, 12]);
+  }
+  const attemptedHold = await applyBankStatement(db, data, {
+    ...input, approved: [5, 6, 7, 8, 9, 10, 11], possible: [], overrides: [10], pending: preview.pending_match_lines,
+  });
+  assert.equal(attemptedHold.preview_changed, true);
+  assert.equal(attemptedHold.inserted_count, 0);
+  assert.equal(attemptedHold.statement_saved, false);
+
+  await db.exec('reset role');
+  await db.query(`update transactions set deleted_at = now() - interval '169 hours',
+    plaid_pending_removed_at = now() - interval '169 hours' where account_id = $1 and is_pending`, [statementDestination]);
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,original_description,currency,plaid_transaction_id)
+    values ($1,$2,'2026-12-21',-1800,'Market Deli','Plaid deli posting','CAD','deli-posted')`, [household, statementDestination]);
+  await asOwner(db);
+  const ready = await applyBankStatement(db, data, input);
+  assert.deepEqual(ready.pending_match_lines, []);
+  assert.deepEqual(ready.pending_match_deadlines, {});
+  assert.deepEqual(ready.possible_match_lines, [2, 10]);
+  assert.deepEqual(ready.new_lines, [3, 4, 5, 6, 7, 8, 9, 11, 12]);
+  const approval = { ...input, approved: ready.new_lines, possible: ready.possible_match_lines, overrides: [], pending: [] };
+  assert.equal((await applyBankStatement(db, data, approval)).inserted_count, 9);
+  assert.equal((await applyBankStatement(db, data, approval)).statement_saved, true);
+  const recovered = await applyBankStatement(db, data, input);
+  assert.deepEqual(recovered.exact_match_lines, ready.new_lines);
+  assert.deepEqual(recovered.new_lines, []);
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1 and plaid_transaction_id is null',
+    [statementDestination])).rows[0].count, 9);
+}));
+
+test('CAMT reserves the only authorization and adjacent payee evidence when a weaker match competes', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query("update accounts set is_manual=false, plaid_item_id=$2, plaid_account_id='connected' where id=$1",
+    [statementDestination, item]);
+  const destination = { ...statementAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'connected' };
+  await db.query(`insert into transactions (id, household_id, account_id, date, amount_cents, description, currency, plaid_transaction_id, authorized_date)
+    values ($3,$1,$2,'2026-12-22',-4900,'Garden Shop','CAD','earlier-authorization','2026-12-19'),
+      ($4,$1,$2,'2026-12-22',-4900,'Garden Shop','CAD','same-day-posting',null),
+      ($5,$1,$2,'2026-12-20',-6200,'Morning Market','CAD','adjacent-payee',null)`,
+  [household, statementDestination, id(991), id(992), id(993)]);
+  const data = [
+    { ...statementRow(2, -4900, 'Garden Shop'), date: '2026-12-19' },
+    { ...statementRow(3, -4900, 'Garden Shop'), date: '2026-12-22' },
+    statementRow(4, -6200, 'Evening Studio'),
+    { ...statementRow(5, -6200, 'Morning Market'), date: '2026-12-21' },
+  ];
+  await asOwner(db);
+  const input = { format: 'camt', destination };
+  const preview = await applyBankStatement(db, data, input);
+  assert.deepEqual(preview.new_lines, [4]);
+  assert.deepEqual(preview.possible_match_lines, [2, 3, 5]);
+  assert.deepEqual(preview.exact_match_lines, []);
+  assert.deepEqual(preview.pending_match_lines, []);
+  assert.equal((await applyBankStatement(db, data, {
+    ...input, approved: [4], possible: [2, 3, 5], overrides: [], pending: [],
+  })).inserted_count, 1);
+  const repeat = await applyBankStatement(db, data, input);
+  assert.deepEqual(repeat.exact_match_lines, [4]);
+  assert.deepEqual(repeat.possible_match_lines, [2, 3, 5]);
+  assert.deepEqual(repeat.new_lines, []);
+}));
+
 test('manual CAMT assigns nearby evidence only to remaining occurrences in either date direction', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
   await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency)

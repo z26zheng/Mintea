@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225060000` after all 233
+The current candidate requires contract `20261225080000` after all 234
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -220,10 +220,14 @@ migrations and the exact build revision on the schema and Edge Functions.
    and [reviewed bank statement imports](../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql)
    in that order. Confirm contract `20261224120000`, then apply
    [Activity word search](../supabase/migrations/20261225060000_find_activity_by_words.sql).
-   Verify `20261225060000` and a cleared deployment revision before deploying
+   Verify `20261225060000`, then apply
+   [reviewed CAMT statements](../supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql).
+   Verify `20261225080000` and a cleared deployment revision before deploying
    workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with
-   the [release probe](../scripts/deploy-backend.mjs).
+   the [release probe](../scripts/deploy-backend.mjs). The probe also
+   checks the reviewed statement function body, security settings and
+   permissions. Confirm a previous OFX receipt survives the upgrade.
 
    In Activity, search for two words from a single purchase’s description
    and memo in reverse order. Repeat with a saved search. Use separate
@@ -305,7 +309,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after 15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261225060000@<full commit SHA>` for the exact build.
+   `20261225080000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -315,11 +319,11 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
-The populated PostgreSQL 17 rehearsal for `b9a94b69` reached 233 migrations
-through `20261225060000`. It retained seven accounts, 303 transactions,
+The populated PostgreSQL 17 rehearsal for `6e26c457` reached 234 migrations
+through `20261225080000`. It retained seven accounts, 303 transactions,
 2,708 balance observations and the sum of balances. All 61 local API
 scenarios passed, along with simulated credit, bills, savings, SimpleFIN
-and bank callback checks. All 99 altered configurations were rejected.
+and bank callback checks. All 101 altered configurations were rejected.
 Verify the exact release commit,
 hosted redirects, approved provider access and signed devices separately.
 [Candidate verification record](PRODUCT_REVIEW.md#current-release-candidate)
@@ -505,12 +509,18 @@ scheduled operations and enabled services separately.
 
 ### Reviewed statements and SimpleFIN
 
-- With SimpleFIN disabled, verify free CSV, OFX and QFX imports on web and
+- With SimpleFIN disabled, verify free CSV, OFX, QFX and CAMT.053 imports on web and
   signed devices using fictional statements. For OFX and QFX, check that
   posting dates, signed amounts and currency survive the preview and that the
   selected bank or card account has the right type and currency. Reject
   investment, pending, correction and multi-account files. Review possible
   duplicates and deferred bank matches before approval. [Import checks](roadmap/P8-connectivity.md#review-a-bank-statement)
+- For CAMT.053, use one complete UTF-8 file for each supported version.
+  Verify a matching bank account, private and shared readers, and a
+  second preview of the same file. Check separate purchases at the
+  same merchant on the same day. A similar posting can be reviewed
+  while a pending hold must wait. Try a mismatched count and an
+  inconsistent opening and closing booked balance.
 - Discard a successful import reply. Check the receipt without a second write
   and verify only the remaining rows can be imported after another review.
   Change the destination currency or sharing between preview and save and

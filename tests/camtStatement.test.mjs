@@ -41,8 +41,8 @@ test('CAMT.053.001.08 maps booked entries to the ledger with local posting dates
   assert.equal(currency, 'EUR');
   assert.deepEqual(lines, [1, 5, 6]);
   assert.deepEqual(grid.slice(1), [
-    ['2026-02-28', 'Garden & Tea', '-12.75', 'EUR', 'Garden & Tea · Tea shop'],
-    ['2026-03-01', 'Neighborhood Market', '4.50', 'EUR', ''],
+    ['2026-02-28', 'Garden & Tea', '-12.75', 'EUR'],
+    ['2026-03-01', 'Neighborhood Market', '4.50', 'EUR'],
   ]);
   const review = buildImportRows(grid, detectColumns(grid[0]), {
     lines, currency, dateOrder: 'iso', amountSign: 'positive-inflow', amountFormat: 'decimal-point',
@@ -55,6 +55,21 @@ test('CAMT.053.001.08 maps booked entries to the ledger with local posting dates
   assert.doesNotMatch(JSON.stringify(review), /private|recipient-account|fixture-.*-ref|Fixture Account Owner|ZZ12345678901234567890|11001234/iu);
 });
 
+test('CAMT keeps only the displayed payee even when transaction and entry memos are readable', () => {
+  const entry = debit.replace('Garden &amp; Tea', 'SQ * GARDEN SHOP')
+    .replace('Tea shop', 'On behalf of Alex Example').replace('Garden &amp; Tea PRIVATE TRACE', 'Additional private note');
+  const { grid, lines, currency } = read(statement(entry));
+  assert.deepEqual(grid[1], ['2026-02-28', 'SQ GARDEN SHOP', '-12.75', 'EUR']);
+  const parsed = buildImportRows(grid, detectColumns(grid[0]), {
+    lines, currency, dateOrder: 'iso', amountSign: 'positive-inflow', amountFormat: 'decimal-point',
+  });
+  assert.equal(parsed.rows[0].description, 'SQ GARDEN SHOP');
+  assert.equal(parsed.rows[0].originalDescription, undefined);
+  assert.doesNotMatch(JSON.stringify([grid, parsed]), /Alex Example|Additional private note/);
+  const fallback = entry.replace('SQ * GARDEN SHOP', 'Not provided');
+  assert.deepEqual(read(statement(fallback)).grid[1], ['2026-02-28', 'On behalf of Alex Example', '-12.75', 'EUR']);
+});
+
 test('CAMT.053.001.10 accepts consistently prefixed XML and a single complete page', () => {
   const text = statement(credit.replace('Neighborhood Market', 'Caf&#233; <!-- note -->Brio'),
     account.replace('<IBAN>ZZ12345678901234567890</IBAN>', '<Othr><Id>fixture-bank-account</Id></Othr>')
@@ -64,7 +79,7 @@ test('CAMT.053.001.10 accepts consistently prefixed XML and a single complete pa
     .replace('<c:Document ', '<c:Document xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="' +
       namespace.replace('08', '10') + ' urn:inert-schema-hint" ')
     .replace('</c:GrpHdr>', '<c:MsgPgntn><c:PgNb>1</c:PgNb><c:LastPgInd>true</c:LastPgInd></c:MsgPgntn></c:GrpHdr>');
-  assert.deepEqual(read('\uFEFF' + text).grid[1], ['2026-03-01', 'Café Brio', '4.50', 'EUR', '']);
+  assert.deepEqual(read('\uFEFF' + text).grid[1], ['2026-03-01', 'Café Brio', '4.50', 'EUR']);
   assert.deepEqual(read(statement().replaceAll('\n', '')).lines, [1, 2, 3]);
 });
 
@@ -73,7 +88,7 @@ test('account and transaction identifiers stay out of rows even if repeated in n
     '<NtryDtls><TxDtls><RltdPties><Dbtr><Pty><Nm>Orchard Seeds</Nm></Pty></Dbtr></RltdPties>' +
     '<AddtlTxInf>Merchant Recipient Account</AddtlTxInf><Refs><EndToEndId>recipient-account</EndToEndId></Refs>' +
     '</TxDtls></NtryDtls><AddtlNtryInf>Fixture Account Owner</AddtlNtryInf>');
-  assert.deepEqual(read(statement(fallback)).grid[1], ['2026-03-01', 'Orchard Seeds', '4.50', 'EUR', '']);
+  assert.deepEqual(read(statement(fallback)).grid[1], ['2026-03-01', 'Orchard Seeds', '4.50', 'EUR']);
   assert.throws(() => read(statement(credit.replace('Neighborhood Market', 'Private Statement'))), /no usable transaction description/);
   assert.throws(() => read(statement(credit.replace('fixture-credit-ref', '007').replace('Neighborhood Market', 'Market 007'))),
     /no usable transaction description/);
@@ -95,7 +110,7 @@ test('CAMT checks identifiers across entries in either order without confusing r
   const more = original.replace('private-trace', 'XAB7VentPlus');
   assert.throws(() => read(statement(exposed + more)), /no usable transaction description/);
   const fallback = original.replace('Tea shop', 'Tea fixture credit ref shop');
-  assert.deepEqual(read(statement(fallback + credit)).grid[1].slice(1), ['Garden & Tea', '-12.75', 'EUR', '']);
+  assert.deepEqual(read(statement(fallback + credit)).grid[1].slice(1), ['Garden & Tea', '-12.75', 'EUR']);
   const crossed = credit.replace('fixture-credit-ref', 'fixture-debit-ref');
   assert.equal(read(statement(original + crossed)).grid.length, 3);
   assert.throws(() => read(statement(original + crossed.replaceAll('AcctSvcrRef', 'NtryRef'))), /malformed/);
@@ -107,11 +122,11 @@ test('ordinary merchant names survive country codes and branch numbers without r
     const transaction = debit.replace('Garden &amp; Tea', name).replace('</PstlAdr>', '<Ctry>DE</Ctry></PstlAdr>');
     const [, row] = read(statement(transaction)).grid;
     assert.equal(row[1], 'Café de Paris');
-    assert.equal(row[4], 'Café de Paris · Tea shop');
+    assert.equal(row.length, 4);
   }
   const fragments = debit.replace('recipient-account', 'NorthStar')
     .replace('Garden &amp; Tea', 'North').replace('Tea shop', 'Star');
-  assert.deepEqual(read(statement(fragments)).grid[1], ['2026-02-28', 'North', '-12.75', 'EUR', '']);
+  assert.deepEqual(read(statement(fragments)).grid[1], ['2026-02-28', 'North', '-12.75', 'EUR']);
   assert.throws(() => read(statement(credit.replace('Neighborhood Market', 'Shop #2145'))), /no usable transaction description/);
 });
 

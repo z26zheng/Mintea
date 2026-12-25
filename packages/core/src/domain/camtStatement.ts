@@ -408,14 +408,15 @@ function entryDescription(entry: Element, detail: Element | undefined, direction
   const named = party ?? counterparty;
   // Keep a structured merchant name usable without copying its branch code.
   // Do not apply this transformation to free-form notes or reference fields.
-  const merchant = named ? field(named, 'Nm').replace(/\s+(?:(?:store|branch|location)\s*#?\s*|#)\d{1,6}$/iu, '') : '';
-  const descriptions = [merchant, detail ? field(detail, 'AddtlTxInf') : '', field(entry, 'AddtlNtryInf')]
-    .map((text) => safeNarration(text, hasIdentifier)).filter(Boolean);
-  const [description, ...more] = [...new Set(descriptions)];
+  const merchant = named ? field(named, 'Nm')
+    .replace(/\s+(?:(?:store|branch|location)\s*#?\s*|#)\d{1,6}$/iu, '')
+    .replace(/(\p{L})\s*\*\s*(?=\p{L})/gu, '$1 ') : '';
+  // Only the label shown in the review can leave the device. An otherwise
+  // usable memo is a fallback, never a hidden second description.
+  const description = [merchant, detail ? field(detail, 'AddtlTxInf') : '', field(entry, 'AddtlNtryInf')]
+    .map((text) => safeNarration(text, hasIdentifier)).find(Boolean);
   if (!description) throw noDescription();
-  // Exact matching prefers the original description, so preserve the payee.
-  const original = more.length ? [description, ...more].join(' · ') : '';
-  return { description, original: original && !hasIdentifier(original) ? original : '' };
+  return description;
 }
 
 /** Convert one booked CAMT.053.001.08 or .10 bank statement to the ledger import grid. */
@@ -450,7 +451,7 @@ export function parseCamtStatement(text: string, rowLimit: number) {
   const totals = { DBIT: { count: 0, cents: 0n }, CRDT: { count: 0, cents: 0n } };
   const entryIds = new Set<string>();
   const servicerIds = new Set<string>();
-  const grid = [['Date', 'Description', 'Amount', 'Currency', 'Original description']];
+  const grid = [['Date', 'Description', 'Amount', 'Currency']];
   const lines = [1];
   for (const entry of entries) {
     checkChildren(entry, 'NtryRef Amt CdtDbtInd RvslInd Sts BookgDt ValDt AcctSvcrRef Avlbty BkTxCd ComssnWvrInd AddtlInfInd AmtDtls Chrgs TechInptSrc Intrst CardTx NtryDtls AddtlNtryInf', 'Avlbty NtryDtls');
@@ -500,9 +501,9 @@ export function parseCamtStatement(text: string, rowLimit: number) {
       }
     }
 
-    const { description, original } = entryDescription(entry, detail, direction, hasIdentifier);
+    const description = entryDescription(entry, detail, direction, hasIdentifier);
     const amount = `${direction === 'DBIT' ? '-' : ''}${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`;
-    grid.push([date, description, amount, currency, original]);
+    grid.push([date, description, amount, currency]);
     lines.push(Math.max(entry.line, lines.at(-1)! + 1));
   }
   checkSummary(statement, totals.DBIT, totals.CRDT);
