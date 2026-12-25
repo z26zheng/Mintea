@@ -9,6 +9,16 @@ related changes together. [Editing saved activity and Undo](#editing-saved-activ
 
 ### Find a purchase
 
+Search for `coffee seattle` to find `COFFEE SHOP #123 SEATTLE`, or a
+purchase with Coffee in the merchant name and Seattle in the memo. The
+matcher first looks for a literal fragment in the merchant, description,
+bank description or note. For two to eight plain words within 160 characters
+it also looks for all the words in any order. Digits and punctuation
+keep a search literal. Separate split rows cannot contribute words to
+each other. The same rules apply when opening a saved search, so existing
+saved phrases can return additional matches within the reader’s access.
+[Search migration](../../supabase/migrations/20261225060000_find_activity_by_words.sql)
+
 Activity lists the newest transaction date first. Within one date, a newly
 recorded purchase appears before earlier entries. A purchase dated yesterday
 stays in yesterday’s group. Mintea uses the recorded time, which can differ
@@ -198,7 +208,9 @@ USD budget stays unchanged.
 Typing an amount still searches for text until you choose **Find exact
 amount**. A leading minus selects money out and a plus selects money in.
 Without a sign, the existing direction stays in place. The amount becomes
-a filter, leaving the other filters intact.
+a filter, leaving the other filters intact. For a split purchase, a category,
+tag or merchant filter applies the amount to individual parts. Clear those
+filters to find the original amount on a statement.
 
 To find one denomination, paste an amount such as `−CA$24.83` or
 `CHF -12.34`. Check the currency on the shortcut before choosing it.

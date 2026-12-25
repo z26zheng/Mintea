@@ -20,8 +20,9 @@ and JSON exports are included in the development branch.
 
 ## What the development candidate includes
 
-The combined development candidate at `e421222e` passed a populated local
-upgrade through schema contract `20261224120000`. Hosted verification,
+The current development candidate requires schema contract `20261225060000`.
+The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
+uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
 [Verification record](docs/PRODUCT_REVIEW.md#current-release-candidate)
 
@@ -31,7 +32,9 @@ physical-device checks and signed store distribution are pending.
   disabled-by-default, on-demand preview for users with existing Bridge access.
 - **[Activity](docs/roadmap/P1-smart-transactions.md#find-a-purchase)** shows
   newer recorded purchases first within each transaction date. Splits keep
-  the original purchase’s place in the list. Account Activity has its own search.
+  the original purchase’s place in the list. Search for `coffee seattle` to
+  match both words in one purchase, including a merchant name and a note.
+  Account Activity has its own search.
 - **[Credit center](docs/CREDIT_CENTER.md)** keeps manual scores and your
   report-review dates private. Score histories show source, model and age.
   Official U.S. resources handle report requests, disputes and freezes.

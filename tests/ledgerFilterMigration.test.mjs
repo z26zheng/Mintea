@@ -56,6 +56,15 @@ async function fixture(db) {
       assert.equal(originals.length, 3);
       await db.exec(sql);
       assert.deepEqual(await legacy(), originals);
+    } else if (path === '20261225060000_find_activity_by_words.sql') {
+      const matcherContract = async () => (await db.query(`
+        select oid, proacl, prosecdef, provolatile, proconfig, proargnames
+        from pg_proc where oid = 'public.ledger_matches_literal(public.transactions,text)'::regprocedure
+      `)).rows;
+      const before = await matcherContract();
+      assert.equal(before.length, 1);
+      await db.exec(sql);
+      assert.deepEqual(await matcherContract(), before);
     } else await db.exec(sql);
   }
   await db.query("insert into auth.users(id,email) values ($1,'owner@example.test'),($2,'member@example.test')", [owner, member]);
@@ -154,6 +163,42 @@ test('split-aware ledger pages match report allocations and preserve original re
       assert.deepEqual(ids(await page({ p_search: 'Groceries root', p_category_ids: [travel] })), [travelPart]);
       assert.deepEqual(ids(await page({ p_search: '%_*' })), [standalone, root]);
       assert.deepEqual(ids(await page({ p_search: 'removed allocation' })), []);
+    });
+
+    await t.test('plain terms match across fields of one eligible row and references stay literal', async () => {
+      await db.exec('begin');
+      try {
+        await db.query(`update transactions set description='COFFEE SHOP #123', original_description='River Walk',
+          notes='SEATTLE, one / two / three' where id=$1`, [root]);
+        await db.query(`update transactions set description='Coffee Bakery' where id=$1`, [secondFood]);
+        await db.query(`update transactions set description='Seattle Transit' where id=$1`, [secondTravel]);
+        await db.query(`update transactions set description='COFFEE Downtown SEATTLE' where id=$1`, [privateRoot]);
+        await db.query(`update transactions set description='COFFEE Removed SEATTLE' where id=$1`, [removedPart]);
+        await db.query(`update transactions set description='Café-Bottega', notes='Zurich · 東京' where id=$1`, [standalone]);
+
+        const search = async (p_search, rest = {}, user = member) => ids(await page({ p_search, ...rest }, user, true));
+        assert.deepEqual(await search('coffee seattle'), [root]);
+        assert.deepEqual(await search('seattle   unusual  coffee'), [root]);
+        assert.deepEqual(await search('walk coffee river seattle'), [root]);
+        assert.deepEqual(await search('coffee seattle', { p_category_ids: [travel] }), [travelPart]);
+        assert.deepEqual(await search('coffee seattle', {}, owner), [privateRoot, root]);
+        assert.deepEqual(await search('café 東京'), [standalone]);
+        assert.deepEqual(await search('東京 café'), [standalone]);
+        assert.deepEqual(await search('transit seattle'), []);
+        assert.deepEqual(await search('transit seattle', { p_visibility: 'hidden' }), [secondTravel]);
+        assert.deepEqual(await search('bakery seattle', { p_visibility: 'all' }), []);
+        assert.deepEqual(await search('coffee grocery'), []);
+        assert.deepEqual(await search('coffee sea'), []);
+        assert.deepEqual(await search('ffee'), [secondRoot, root]);
+        assert.deepEqual(await search('shop #123'), [root]);
+        assert.deepEqual(await search('coffee 123 seattle'), []);
+        assert.deepEqual(await search('coffee - seattle'), []);
+        assert.deepEqual(await search('%_*'), [root]);
+        assert.deepEqual(await search('coffee shop unusual seattle river walk one two'), [root]);
+        assert.deepEqual(await search('coffee shop unusual seattle river walk one two three'), []);
+      } finally {
+        await db.exec('rollback');
+      }
     });
 
     await t.test('currency scopes split and hidden rows before the cursor and uses transaction denominations', async () => {

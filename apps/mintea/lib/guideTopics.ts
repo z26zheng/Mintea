@@ -84,9 +84,10 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'find-purchase', group: 'Accounts and activity', title: 'How do I find a purchase by merchant?',
-    aliases: 'global search transactions find activity description name keyboard shortcuts',
+    aliases: 'global search transactions find activity description name words memo notes keyboard shortcuts',
     paragraphs: [
       'Open Search on Overview or in the sidebar. On a phone, you can also open More → Find pages or transactions. Type a merchant, a description or an amount, then choose Search transactions.',
+      'Try coffee seattle. Mintea can find Coffee Shop #123 with Seattle in the note, even if you type the words in reverse order. For a reference with digits or punctuation, type it as it appears on the transaction.',
       'If you already have a search open, choose Start new search to replace it and clear the filters. Choose Keep current search to leave it as it was.',
     ], command: 'transactions',
   },
@@ -96,6 +97,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Type the amount in the Transactions search box. Choose Find exact amount to apply it as a filter. Until you choose it, the search still looks for text.',
       'Try -11.32 for money out or +11.32 for money in. The other filters stay in place. Include a currency code, such as CHF -12.34, to match only purchases in that currency.',
+      'For a split purchase, a category, merchant or tag filter checks the amount of each matching part. Clear those filters to look for the total on your statement.',
       'A symbol such as $ can refer to several currencies. If you choose Across currencies, it clears the previous currency filter. Mintea matches the original amount without converting it.',
     ], command: 'transactions',
   },

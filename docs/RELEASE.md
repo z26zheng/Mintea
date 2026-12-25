@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261224120000` after all 232
+The current candidate requires contract `20261225060000` after all 233
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -218,8 +218,18 @@ migrations and the exact build revision on the schema and Edge Functions.
    [private SimpleFIN connections](../supabase/migrations/20261224100000_private_simplefin_bridge.sql),
    [private credit review dates](../supabase/migrations/20261224110000_credit_review_dates.sql)
    and [reviewed bank statement imports](../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql)
-   in that order. Verify `20261224120000` and a cleared deployment revision
-   before deploying workers.
+   in that order. Confirm contract `20261224120000`, then apply
+   [Activity word search](../supabase/migrations/20261225060000_find_activity_by_words.sql).
+   Verify `20261225060000` and a cleared deployment revision before deploying
+   workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
+   collation. Check the stored matcher body and execution privileges with
+   the [release probe](../scripts/deploy-backend.mjs).
+
+   In Activity, search for two words from a single purchase’s description
+   and memo in reverse order. Repeat with a saved search. Use separate
+   allocations and another member’s private purchase as negative controls.
+   Check a reference with punctuation and a search containing accented
+   letters on the deployed database.
 
    Check ordinary, filtered and saved searches with equal dates and
    timestamps. Page a category filter and a saved search through two
@@ -295,7 +305,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after 15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261224120000@<full commit SHA>` for the exact build.
+   `20261225060000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

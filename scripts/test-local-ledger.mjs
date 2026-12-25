@@ -274,7 +274,7 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
     id: `00000000-0000-4000-8000-${String(suffix).padStart(12, '0')}`,
     date, created_at: `2026-01-04T12:00:00.${fraction}+00:00`,
     account_id: account.id, household_id: account.household_id, amount_cents: -1_234,
-    currency: 'USD', description: search, ...overrides,
+    currency: 'USD', description: search + ' · Coffee Shop #123', notes: 'Seattle, Café · 東京', ...overrides,
   });
   // The first boundary distinguishes timestamps one microsecond apart. The
   // second must seek within an exact timestamp tie using the UUID.
@@ -294,7 +294,7 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
     ...sharedRows.toReversed(), privateRow, otherRow, hiddenRow,
     transaction(13, middleDate, '123456', { deleted_at: '2026-01-05T00:00:00+00:00' }),
     cadRow,
-    transaction(15, middleDate, '123456', { description: 'Fictional different merchant', amount_cents: -9_999 }),
+    transaction(15, middleDate, '123456', { description: 'Fictional different merchant', notes: 'Unrelated', amount_cents: -9_999 }),
   ], { defaultToNull: false }).select('id,date,created_at').abortSignal(signal));
   const cursorFor = new Map(seeded.map((cursor) => [cursor.id, cursor]));
   assert.match(cursorFor.get(sharedRows[1].id).created_at, /\.123456(?:[+-]|Z)/);
@@ -330,6 +330,14 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
   await checkPages(request(owner, filtered), [...sharedRows, privateRow], 'Filtered Activity for the owner');
   await checkPages(request(member, filtered), sharedRows, 'Filtered Activity for a Family member');
   await checkPages(request(outsider, filtered), [otherRow], 'Filtered Activity for an unrelated household');
+  await checkPages(request(member, { ...filtered, search: 'coffee seattle' }), sharedRows,
+    'Multiple words across fields use the same authorized row and cursor');
+  await checkPages(request(member, { ...filtered, search: '東京 CAFÉ' }), sharedRows,
+    'Reordered words with composed and decomposed Unicode');
+  await checkPages(request(member, { ...filtered, search: 'Coffee #123' }), [],
+    'A reference with a number and punctuation stays literal');
+  await checkPages(request(member, { ...filtered, search: 'Coffee unrelated' }), [],
+    'A missing search term cannot be borrowed from a different entry');
   const offsetPage = await request(owner, { ...filtered, accountIds: [shared.id] })({ page: 1, pageSize: 2 });
   assert.deepEqual(offsetPage.transactions.map(({ id }) => id), sharedRows.slice(2, 4).map(({ id }) => id));
   const hidden = await request(member, { ...filtered, hiddenOnly: true })();
@@ -337,7 +345,7 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
 
   const name = 'Fictional chronological search';
   const settings = {
-    ...dates, query: search, scope: 'activity', direction: 'expense', period: 'all', attributedToMe: false,
+    ...dates, query: 'seattle coffee', scope: 'activity', direction: 'expense', period: 'all', attributedToMe: false,
     accountIds: [], categoryIds: [], merchantIds: [], tagIds: [], minCents: null, maxCents: null, currency: 'USD',
   };
   const revision = await saveActivitySavedSearch(owner, householdId, name, settings);
@@ -383,7 +391,7 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
   await assert.rejects(open({ pageSize: 2, after: nextCursor }), stale);
   await checkPages(request(owner, { savedActivitySearch: { ...savedFilter.savedActivitySearch, revision: revised } }),
     [hiddenRow], 'Hidden saved Activity search after a revision change');
-  console.log('Passed chronological Activity paging through table, filtered and saved-search reads, including visibility and legacy cursors.');
+  console.log('Passed chronological Activity paging, multiword and saved-search reads, including visibility, Unicode, literal references and legacy cursors.');
 
   const splitDate = '2025-12-31';
   const splitScope = { accountIds: [shared.id], startDate: splitDate, endDate: splitDate };

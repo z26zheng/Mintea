@@ -189,7 +189,8 @@ test('Activity searches are private, revalidate every page, and preserve complet
           from unnest($1::uuid[]) purchase_id
         `, [[parent, boundary, following], home, checking, teamCategory, sameDay, sameTime]);
         const revision = await save(bob, 'Tied fixture purchases', {
-          ...empty, accountIds: [checking], categoryIds: [teamCategory], startDate: sameDay, endDate: sameDay,
+          ...empty, query: 'purchases tied', accountIds: [checking], categoryIds: [teamCategory],
+          startDate: sameDay, endDate: sameDay,
         });
         const search = (await list(bob)).find((item) => item.revision === revision);
         assert.ok(search);
@@ -197,7 +198,8 @@ test('Activity searches are private, revalidate every page, and preserve complet
         const pagers = [
           {
             from: `read_ledger_transaction_page_v3(p_limit => 1, p_currency => null, ${cursorNames},
-              p_start_date => $5, p_end_date => $5, p_account_ids => array[$6::uuid], p_category_ids => array[$7::uuid])`,
+              p_start_date => $5, p_end_date => $5, p_account_ids => array[$6::uuid], p_category_ids => array[$7::uuid],
+              p_search => 'purchases tied')`,
             args: [sameDay, checking, teamCategory],
           },
           {
@@ -232,6 +234,48 @@ test('Activity searches are private, revalidate every page, and preserve complet
           }
           assert.deepEqual(await page(cursor), []);
         }
+      } finally {
+        await db.exec('rollback');
+      }
+    });
+
+    await t.test('saved word searches only match rows and searches the reader can access', async () => {
+      await db.exec('begin');
+      try {
+        const [sharedMatch, privateMatch, hiddenMatch, splitRoot, splitLeft, splitRight] = [80, 81, 82, 83, 84, 85].map(id);
+        await db.query(`
+          insert into transactions(id,household_id,account_id,date,description,original_description,notes,amount_cents,is_hidden)
+          values ($1,$5,$6,$8,'Fictional bookstore','Seattle Terminal',null,-900,false),
+            ($2,$5,$7,$8,'Seattle downtown bookstore',null,null,-900,false),
+            ($3,$5,$6,$8,'Seattle waterfront bookstore',null,null,-900,true),
+            ($4,$5,$6,$8,'Purchase split',null,null,-900,false)
+        `, [sharedMatch, privateMatch, hiddenMatch, splitRoot, home, checking, personal, date]);
+        await db.query(`
+          insert into transactions(id,household_id,account_id,date,description,amount_cents,parent_id,split_position)
+          values ($1,$3,$4,$5,'Bookstore',-500,$6,1),($2,$3,$4,$5,'Seattle',-400,$6,2)
+        `, [splitLeft, splitRight, home, checking, date, splitRoot]);
+        const query = 'bookstore seattle';
+        const revision = await save(bob, 'Find bookstore', { ...empty, query });
+        const search = (await list(bob)).find((item) => item.revision === revision);
+        assert.ok(search);
+        assert.deepEqual(await open(bob, search), { ...empty, query });
+        const read = async () => (await db.query(
+          'select id from read_saved_activity_transaction_page_v2($1,$2,$3,100)', [home, search.id, revision],
+        )).rows;
+        const saved = await authenticate(db, bob, read);
+        assert.deepEqual(saved, [{ id: sharedMatch }]);
+        await authenticate(db, alice, async () => {
+          await db.exec('savepoint wrong_search_owner');
+          try {
+            await assert.rejects(read(), { code: '40001' });
+          } finally {
+            await db.exec('rollback to savepoint wrong_search_owner');
+          }
+        });
+        const direct = await authenticate(db, bob, async () => (await db.query(
+          'select id from read_ledger_transaction_page_v3(p_limit=>100,p_currency=>null,p_search=>$1)', [query],
+        )).rows);
+        assert.deepEqual(direct, saved);
       } finally {
         await db.exec('rollback');
       }

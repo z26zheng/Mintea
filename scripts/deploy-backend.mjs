@@ -2,7 +2,8 @@
 // Run from the project root on the main branch deployment job. Never install
 // old-schema workers after starting an upgrade, including on a failed retry.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -132,6 +133,14 @@ export function confirmRevision(run, env) {
     throw new Error('The verified revision could not be recorded for this schema.');
   }
 }
+
+// The previous text matcher had the same parameters, volatility, and privileges.
+// Check the stored SQL against the reviewed migration without running an
+// unexpected implementation with the deployment role's privileges.
+const searchMigration = new URL('../supabase/migrations/20261225060000_find_activity_by_words.sql', import.meta.url);
+const searchBody = readFileSync(searchMigration, 'utf8').match(/as \$\$([\s\S]*?)\$\$;/i)?.[1];
+if (!searchBody) throw new Error('Cannot read the Activity search function from its migration.');
+const searchDigest = createHash('sha256').update(searchBody.replaceAll('\r\n', '\n')).digest('hex');
 
 // The release marker can exist even if an applied migration or RPC has drifted.
 export const releasedSchemaSql = `
@@ -388,6 +397,24 @@ export const releasedSchemaSql = `
         )
     ) as chronological_activity_guard,
     exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225060000'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc matcher
+      join pg_catalog.pg_language lang on lang.oid = matcher.prolang
+      where matcher.oid = to_regprocedure('public.ledger_matches_literal(public.transactions,text)')
+        and lang.lanname = 'sql' and matcher.prokind = 'f' and matcher.provolatile = 's'
+        and not matcher.prosecdef and not matcher.proretset and not matcher.proisstrict
+        and matcher.prorettype = 'boolean'::regtype
+        and matcher.proargnames = array['p_entry','p_search'] and matcher.proargmodes is null
+        and matcher.pronargdefaults = 0 and matcher.provariadic = 0
+        and ('search_path=""' = any(matcher.proconfig)) is true
+        and has_function_privilege('authenticated', matcher.oid, 'EXECUTE')
+        and not has_function_privilege('anon', matcher.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = matcher.pronamespace
+          and other.proname = matcher.proname and other.oid <> matcher.oid)
+        and encode(sha256(convert_to(replace(matcher.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${searchDigest}'
+    ) as activity_search_guard,
+    exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224100000'
     ) and exists (
       select 1 from pg_catalog.pg_class vault
@@ -560,6 +587,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].chronological_activity_guard !== true) {
     throw new Error('Could not verify the chronological Activity migration and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].activity_search_guard !== true) {
+    throw new Error('Could not verify the Activity search migration and matcher. Keep the current workers in place.');
   }
   if (schema[0].private_bridge_guard !== true) {
     throw new Error('Could not verify the private SimpleFIN storage and RPC. Keep the current workers in place.');

@@ -119,6 +119,8 @@ test('access and correction guides describe the limits of a local change', () =>
   const help = (id) => guideTopic('help', id).paragraphs.join(' ');
   assert.match(help('manual'), /Add manual account.*Record activity.*manual balance is a separate reading/);
   assert.match(help('find-amount'), /Find exact amount.*money out.*money in.*other filters stay in place/);
+  assert.match(help('find-purchase'), /coffee seattle.*note.*reverse order.*digits or punctuation/);
+  assert.match(help('find-amount'), /split purchase.*amount of each matching part.*total on your statement/);
   assert.match(help('wrong-charge'), /contact the issuer.*cannot reverse a charge or open a dispute/);
   assert.match(help('bank-restore'), /Review bank amount.*Review bank date.*restore one field.*future bank updates/);
   assert.match(help('sign-in-email'), /Settings → Access → Sign-in email.*both inboxes.*Family.*invitations/);
