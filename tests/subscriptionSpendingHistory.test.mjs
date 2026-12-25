@@ -197,6 +197,29 @@ test('two exact debits within seven days leave the renewal open and a confirmed 
   assert.equal(run(confirmed).months[0].currencies[0].amountCents, 2500n);
 });
 
+test('another bill’s payment is excluded before counting eligible renewal choices', () => {
+  const nominalDate = '2026-12-25';
+  const recorded = plan({ anchor_date: nominalDate, source_payment_id: 'original', evidence_ids: ['original'] });
+  const original = charge('original', '2026-11-25', 2500);
+  const early = charge('early', '2026-12-19', 2500);
+  const near = charge('near', '2026-12-21', 2500);
+  for (const [billDate, reserved, available] of [['2026-12-16', early, near], ['2026-12-23', near, early]]) {
+    const other = plan({ id: 'one-time', classification: 'bill', cadence: 'once', anchor_date: billDate });
+    for (const plans of [[recorded, other], [other, recorded]]) {
+      const workspace = buildRecurringWorkspace({ plans, accounts: [privateAccount], today, overrides: [], detected: [],
+        ledger: [original, early, near] });
+      const event = workspace.events.find((item) => item.nominalDate === nominalDate);
+      assert.deepEqual(event.reviewableDetectedPayment, {
+        id: available.id, date: available.date, amountCents: available.amountCents,
+      });
+      assert.equal(canReviewBillPaymentMatch(event, privateAccount), true);
+      assert.ok(!event.hasAmbiguousDetectedPayments);
+      assert.ok(!event.possiblePayments?.some(({ id }) => id === reserved.id));
+      assert.notEqual(event.paymentId, reserved.id);
+    }
+  }
+});
+
 test('adjacent weekly renewals keep their own exact payments', () => {
   const recorded = plan({ anchor_date: '2026-12-07', cadence: 'weekly', source_payment_id: 'original', evidence_ids: ['original'] });
   const original = charge('original', '2026-11-30', 2500);
