@@ -21,11 +21,17 @@ const ready = {
 };
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
-  resolveOutcome, readRequest, prepareSave } = {}) {
+  resolveOutcome, readRequest, prepareSave, openShare } = {}) {
   const state = [];
   const refs = [];
   const layouts = [];
   const blur = new Set();
+  const appChanges = new Set();
+  const appState = { currentState: 'active', addEventListener(event, listener) {
+    assert.equal(event, 'change');
+    appChanges.add(listener);
+    return { remove: () => appChanges.delete(listener) };
+  } };
   const viewer = { session: {}, scope: {}, current: true, focused: true };
   const navigation = {
     isFocused: () => viewer.focused,
@@ -64,7 +70,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View',
+    'react-native': { Platform: { OS: platform }, AppState: appState, Pressable: 'Pressable', Text: 'Text', View: 'View',
       Linking: { openURL: async (url) => { calls.links.push(url); } } },
     '@tanstack/react-query': {
       useQuery: ({ queryKey }) => ({ data: queryKey[0] === 'assisted-bill-detail'
@@ -102,7 +108,9 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     '../lib/saveFile': { saveTextFile: async (name, contents, mime, current, _verify, handoff) => {
       await prepareSave?.(handoff);
       if (current && !current()) return false;
+      handoff?.onHandoff();
       calls.saves.push([name, contents, mime]);
+      await openShare?.();
       return true;
     } },
     './BillPrivateRequest': { BillPrivateRequest: 'BillPrivateRequest' },
@@ -147,7 +155,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   return { render, calls, viewer, blur: () => {
     viewer.focused = false;
     blur.forEach(listener => listener());
-  } };
+  }, appChanges, changeAppState(state) {
+    appState.currentState = state;
+    appChanges.forEach(listener => listener(state));
+  }, unmount() { layouts.forEach(layout => layout.clean?.()); } };
 }
 
 const target = { billId: 'own-plan', revision: 'current', kind: 'negotiate' };
@@ -355,6 +366,40 @@ test('a signed-out reader can still save the public request template', async () 
   render().get('Button', 'Save request file').onPress();
   await flush();
   assert.deepEqual(fixture.calls.saves, [['mintea-lower-price-request.txt', concierge.assistedBillRequestFile('negotiate'), 'text/plain']]);
+});
+
+test('a signed-out native bill share retires on backgrounding and a fresh attempt survives the chooser', async () => {
+  const preparation = Promise.withResolvers();
+  const chooser = Promise.withResolvers();
+  const handoffs = [];
+  const fixture = harness('BillPrivateRequest', { platform: 'ios', prepareSave: options => {
+    handoffs.push(options);
+    if (handoffs.length === 1) return preparation.promise;
+  }, openShare: () => chooser.promise });
+  fixture.viewer.session = null;
+  fixture.viewer.current = false;
+  const render = () => fixture.render('BillPrivateRequest', { kind: 'cancel' });
+  render().get('Pressable', 'button').onPress();
+  render().get('Button', 'Save request file').onPress();
+  fixture.changeAppState('inactive');
+  fixture.changeAppState('background');
+  fixture.changeAppState('active');
+  assert.equal(fixture.viewer.focused, true);
+  assert.equal(handoffs[0].signal.aborted, true);
+  preparation.resolve();
+  await flush();
+  assert.deepEqual(fixture.calls.saves, []);
+
+  render().get('Button', 'Save request file').onPress();
+  await flush();
+  assert.equal(fixture.calls.saves.length, 1);
+  fixture.changeAppState('background');
+  fixture.blur();
+  fixture.unmount();
+  assert.equal(fixture.appChanges.size, 0);
+  assert.equal(handoffs[1].signal.aborted, false);
+  chooser.resolve();
+  await flush();
 });
 
 test('offer review includes total cost and material terms without accepting or saving a schedule', async () => {
