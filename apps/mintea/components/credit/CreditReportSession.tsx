@@ -261,6 +261,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
             {!sample ? (
               <View className="gap-1.5">
                 <Text className={detail}>Mintea requests only the selected fictional bureau file in this test. Spinwheel will send a real verification text to the preapproved test phone. Carrier rates may apply.</Text>
+                <Text accessibilityRole="header" aria-level={3} className={emphasis}>Spinwheel’s standard authorization</Text>
                 <Text className={detail}>By continuing, you agree to the Spinwheel End User Agreement. Further, you are providing “written instructions” to Spinwheel Solutions, Inc. that authorizes it to obtain your credit profile from any consumer reporting agency.</Text>
                 <OfficialLink label="Spinwheel End User Agreement" url="https://spinwheel.io/legal/end-user-agreement" />
                 <OfficialLink label="Consumer rights and support" url="https://spinwheel.io/consumer-support" />
