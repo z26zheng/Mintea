@@ -298,6 +298,8 @@ export function TrendPanel({
       takeTransition={canTransition && series.length > 1 ? takeTransition : undefined} includeZero={metric === 'cashFlow'} />
   );
 
+  const controlledPlot = canPreview ? <View nativeID={chartId}>{plot}</View> : plot;
+
   return (
     <Card className="grow overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
       <TrendControls balanceAction={updateInHeading ? balanceButton : null} display={{ metric, chart }} onWidth={setPanelWidth} ranges={inlineRanges ? selector : null}
@@ -306,15 +308,25 @@ export function TrendPanel({
           if (currency !== next) pendingTransition.current = null;
           onCurrency(next);
         }} onCombined={openCombined} />
+      {preview ? controlledPlot : null}
       {canPreview ? (
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: !preview }} aria-expanded={!preview}
-          aria-controls={chartId} onPress={preview ? openPreview : () => setExpandedScope(null)}
-          className={`mx-3 min-h-11 android:min-h-[48px] max-w-full flex-row items-center gap-1 self-start rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
-          <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
-            {preview ? 'Explore chart' : 'Collapse chart'}
-          </Text>
-          <Ionicons name={preview ? 'chevron-down' : 'chevron-up'} color={colors.accent} size={15} aria-hidden accessible={false} />
-        </Pressable>
+        <View className={`mx-3 flex-row flex-wrap items-center justify-between gap-x-2 ${preview ? 'border-t border-ink-100 dark:border-ink-800' : ''}`}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: !preview }} aria-expanded={!preview}
+            aria-controls={chartId} onPress={preview ? openPreview : () => setExpandedScope(null)}
+            className={`min-h-11 android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+            <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
+              {preview ? 'Explore chart' : 'Collapse chart'}
+            </Text>
+            <Ionicons name={preview ? 'chevron-down' : 'chevron-up'} color={colors.accent} size={15} aria-hidden accessible={false} />
+          </Pressable>
+          {preview ? (
+            <Pressable accessibilityRole="button" onPress={openAccounts} accessibilityHint={`Open account balances in ${currency}.`}
+              className={`min-h-11 android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+              <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">{accountLabel}</Text>
+              <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
       {!inlineRanges && !preview ? selector : null}
       {error && !balancesStale && !noBalanceScope ? <ErrorNotice message={data ? 'History couldn’t refresh. Showing the last loaded values.' : 'History couldn’t load.'} onRetry={retry} /> : null}
@@ -360,7 +372,7 @@ export function TrendPanel({
           {metric === 'netWorth' && summary && !unverifiedNotice ? <Money cents={summary.netCents} currency={currency} size="xl" /> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice ?? definition.emptyMessage}</Text>
         </View>
-      ) : canPreview ? <View nativeID={chartId}>{plot}</View> : plot}
+      ) : preview ? null : controlledPlot}
       {!balancesStale && total !== null && unverifiedNotice ? (
         <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice}</Text>
       ) : null}
@@ -386,15 +398,7 @@ export function TrendPanel({
       {balanceDetails && !preview && !error && !balancesStale && !outOfRange && !noBalanceScope && !singleBalance && metric !== 'cashFlow' && balanceEndpoints &&
         balanceEndpoints.first.date < balanceEndpoints.last.date
         ? balanceDetails({ metric, currency, first: balanceEndpoints.first, last: balanceEndpoints.last }) : null}
-      {preview ? (
-        <View className="mx-3 border-t border-ink-100 dark:border-ink-800">
-          <Pressable accessibilityRole="button" onPress={openAccounts} accessibilityHint={`Open account balances in ${currency}.`}
-            className={`min-h-11 android:min-h-[48px] max-w-full flex-row items-center gap-1 self-end rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
-            <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">{accountLabel}</Text>
-            <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
-          </Pressable>
-        </View>
-      ) : !balancesStale ? (
+      {!balancesStale && !preview ? (
         <View onLayout={(event) => setFooterWidth(event.nativeEvent.layout.width)}
           className={`mx-3 border-t border-ink-100 dark:border-ink-800 ${inlineUpdate ? 'flex-row flex-wrap items-center gap-x-2' : ''}`}>
           <Pressable accessibilityRole="button" onPress={openAccounts} accessibilityHint={`Open account balances in ${currency}.`}

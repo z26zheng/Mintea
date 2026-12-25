@@ -2483,7 +2483,7 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
     return renderToStaticMarkup(createElement(TrendPanel, { ...props, ...overrides }));
   };
   const preview = render();
-  assert.match(preview, /Update balance.*Explore chart.*\+\$50\.10.*Dec 1 – Dec 20.*View accounts in USD/);
+  assert.match(preview, /Update balance.*\+\$50\.10.*Dec 1 – Dec 20.*Explore chart.*View accounts in USD/);
   assert.doesNotMatch(preview, /1M6M|Latest assets|Balance details/);
   assert.equal(chart.overviewPreview, true);
   assert.equal(chart.headlineCents, 15010);
