@@ -6,6 +6,8 @@ create table public.retired_manual_transaction_moves (
   primary key (transaction_id, request_id)
 );
 alter table public.retired_manual_transaction_moves enable row level security;
+create policy financial_mfa_gate on public.retired_manual_transaction_moves as restrictive for all to authenticated
+  using ((select public.financial_mfa_authorized())) with check ((select public.financial_mfa_authorized()));
 revoke all on public.retired_manual_transaction_moves from public, anon, authenticated, service_role;
 
 create function public.settle_manual_transaction_move(

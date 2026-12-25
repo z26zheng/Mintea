@@ -1539,6 +1539,10 @@ $$;
       `delete from supabase_migrations.schema_migrations where version = '${release}'`,
       'alter table public.retired_manual_transaction_moves disable row level security',
       'alter table public.retired_manual_transaction_moves force row level security',
+      'drop policy financial_mfa_gate on public.retired_manual_transaction_moves',
+      'alter policy financial_mfa_gate on public.retired_manual_transaction_moves to anon',
+      'alter policy financial_mfa_gate on public.retired_manual_transaction_moves using ((select public.financial_mfa_authorized()) or true)',
+      'alter policy financial_mfa_gate on public.retired_manual_transaction_moves with check (true)',
       'alter table public.retired_manual_transaction_moves drop constraint retired_manual_transaction_moves_pkey',
       'alter table public.retired_manual_transaction_moves drop constraint retired_manual_transaction_moves_transaction_id_fkey',
       ...['anon', 'authenticated', 'service_role'].flatMap((role) => [

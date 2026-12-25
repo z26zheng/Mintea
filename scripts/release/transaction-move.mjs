@@ -62,6 +62,17 @@ export function transactionMoveGuard(migrationDigest) {
     where receipt.oid = to_regclass('public.retired_manual_transaction_moves')
       and receipt.relkind = 'r' and receipt.relpersistence = 'p' and receipt.relrowsecurity and not receipt.relforcerowsecurity
       and transaction_id.atttypid = 'uuid'::regtype and request_id.atttypid = 'uuid'::regtype
+      and exists (
+        select 1 from pg_catalog.pg_policy gate
+        where gate.polrelid = receipt.oid and gate.polname = 'financial_mfa_gate'
+          and gate.polcmd = '*' and not gate.polpermissive and 'authenticated'::regrole::oid = any(gate.polroles)
+          and regexp_replace(replace(pg_get_expr(gate.polqual, gate.polrelid),
+            ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
+            in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
+          and regexp_replace(replace(pg_get_expr(gate.polwithcheck, gate.polrelid),
+            ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
+            in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
+      )
       and not exists (
         select 1 from (values ('anon'), ('authenticated'), ('service_role')) as api(role_name)
         where has_table_privilege(api.role_name, receipt.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
