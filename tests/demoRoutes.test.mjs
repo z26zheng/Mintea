@@ -1710,7 +1710,9 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     '../components/PublicResources': recoveryResources, './useInlineFocus': {},
     './auth': auth, './tabRefresh': {}, './routeModal': { RouteFocusProvider: pass }, './accountAccess': {
       createAccountFormReceipt, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup, isAccessRecovery,
-      createAccountAccessMonitor: () => ({ getSnapshot: () => status, subscribe: empty }),
+      createAccountAccessMonitor: () => ({
+        getSnapshot: () => status, subscribe: empty, lastVerifiedHousehold: () => 'household',
+      }),
     },
   });
   const { RequireAuth } = loadRoute('components/RequireAuth.tsx', {
