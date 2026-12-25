@@ -341,6 +341,22 @@ export const releasedSchemaSql = `
     ) as private_bill_payment_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224080000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224090000'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc field
+      where field.oid = to_regprocedure('public.activity_recorded_at(public.transactions)')
+        and field.prokind = 'f' and not field.prosecdef and field.provolatile = 's'
+        and not field.proretset and field.prorettype = 'timestamptz'::regtype
+        and field.proargmodes is null and field.pronargdefaults = 0 and field.provariadic = 0
+        and 'search_path=""' = any(field.proconfig)
+        and has_function_privilege('authenticated', field.oid, 'EXECUTE')
+        and not has_function_privilege('anon', field.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', field.oid, 'EXECUTE')
+        and not exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = field.pronamespace and other.proname = field.proname and other.oid <> field.oid
+        )
     ) and not exists (
       select 1
       from (values

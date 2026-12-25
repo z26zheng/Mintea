@@ -9,6 +9,7 @@ import { checkWorkers, clientFunctions, legacyFunctions, origin, ready, release,
 import { scenario, asUser, owner, rows } from './support/household.mjs';
 
 const previousBillRelease = '20261224070000';
+const firstActivityRelease = '20261224080000';
 const revision = '01234567'.repeat(5);
 const version = release + '@' + revision;
 const env = { GITHUB_SHA: revision, EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture' };
@@ -39,6 +40,7 @@ const billPaymentRelations = ['public.reviewed_bill_payment_matches', 'public.re
 const ledgerActivityPage = 'public.read_ledger_transaction_page_v3(integer,text,integer,date,timestamptz,uuid,text,uuid[],uuid[],uuid[],uuid[],uuid,boolean,date,date,bigint,bigint,boolean,text,text)';
 const savedActivityPage = 'public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid)';
 const activityPageRpcs = [ledgerActivityPage, savedActivityPage];
+const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
   const observed = [];
@@ -77,6 +79,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     '20261222160000@' + revision, '20261222161000@' + revision, '20261223013000@' + revision, '20261223022000@' + revision,
     '20261223033000@' + revision, '20261224020000@' + revision, '20261224030000@' + revision, '20261224040000@' + revision,
     '20261224050000@' + revision, '20261224060000@' + revision, previousBillRelease + '@' + revision,
+    firstActivityRelease + '@' + revision,
     release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
@@ -94,7 +97,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     ? new Response(null, { headers: { 'X-Mintea-Release': '20261224060000@' + revision } })
     : request(url, init)), false);
   assert.equal(await ready(env, async (url, init) => url.endsWith('notification-evaluate')
-    ? new Response(null, { headers: { 'X-Mintea-Release': previousBillRelease + '@' + revision } })
+    ? new Response(null, { headers: { 'X-Mintea-Release': firstActivityRelease + '@' + revision } })
     : request(url, init)), false);
   assert.equal(await ready(env, async () => new Response('interrupted')), false);
   assert.equal(await ready(env, async () => { throw new TypeError('offline'); }), false);
@@ -176,7 +179,7 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223015000'/);
       assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
       for (const signature of [...correctionRpcs, ...billPaymentRpcs, ...activityPageRpcs]) assert.ok(args.at(-1).includes(signature));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? previousBillRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? firstActivityRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -409,7 +412,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= previousBillRelease ? previousBillRelease
+        const expected = step >= firstActivityRelease ? firstActivityRelease
+          : step >= previousBillRelease ? previousBillRelease
           : step >= '20261224060000' ? '20261224060000'
           : step >= '20261224050000' ? '20261224050000'
           : step >= '20261224040000' ? '20261224040000'
@@ -489,8 +493,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           }
           assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
         }
-        if (step === previousBillRelease) {
-          const marker = readFileSync('supabase/migrations/20261224080000_order_activity_by_recorded_time.sql', 'utf8');
+        if (step === previousBillRelease || step === firstActivityRelease) {
+          const marker = readFileSync(step === previousBillRelease
+            ? 'supabase/migrations/20261224080000_order_activity_by_recorded_time.sql'
+            : 'supabase/migrations/20261224090000_preserve_purchase_time_for_splits.sql', 'utf8');
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
@@ -499,7 +505,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           }]);
           await db.exec('begin');
           try {
-            await db.exec("update mintea_deploy.backend set contract = '20261224060000'");
+            await db.exec(`update mintea_deploy.backend set contract = '${step === previousBillRelease ? '20261224060000' : previousBillRelease}'`);
             await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
           } finally {
             await db.exec('rollback');
@@ -767,7 +773,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     };
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${release}'`,
-      ...activityPageRpcs.flatMap((rpc) => [
+      `delete from supabase_migrations.schema_migrations where version = '${firstActivityRelease}'`,
+      ...[...activityPageRpcs, activityTimestamp].flatMap((rpc) => [
         `drop function ${rpc}`,
         `revoke execute on function ${rpc} from authenticated`,
         `grant execute on function ${rpc} to anon`,
@@ -782,6 +789,13 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       alteredSavedActivityReader({ cursorName: 'p_before_recorded_at' }),
       alteredSavedActivityReader({ returns: 'text' }),
       alteredSavedActivityReader({ defaults: '' }),
+      ...['text', 'setof timestamptz'].map((returns) => `
+        drop function ${activityTimestamp};
+        create function ${activityTimestamp} returns ${returns}
+          language sql stable security invoker set search_path = '' as $$ select null::${returns.replace('setof ', '')} $$;
+        revoke all on function ${activityTimestamp} from public, anon, authenticated, service_role;
+        grant execute on function ${activityTimestamp} to authenticated;
+      `),
     ]) {
       await db.exec('begin');
       try {
