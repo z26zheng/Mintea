@@ -12,21 +12,28 @@ with settings as (
               then item.plaid_institution_id end as institution_id,
     item.owner_user_id, item.household_id, item.setup_pending, item.last_synced_at, settings.as_of,
     case
-      when item.status <> 'good' and item.error_code in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED', 'SETUP_ACCOUNTS_UNSUPPORTED') then 'unsupported'
+      when health.unsupported then 'unsupported'
       when item.status = 'revoked' or item.consent_expires_at <= settings.as_of then 'revoked_or_expired'
       when item.status = 'login_required' or (item.status = 'error' and item.error_code in (
         'ITEM_LOGIN_REQUIRED', 'INVALID_CREDENTIALS', 'INVALID_MFA', 'INSUFFICIENT_CREDENTIALS', 'ITEM_LOCKED'
       )) then 'sign_in_required'
-      when item.status = 'error' then 'other_item_error'
-      when item.status = 'pending_expiration' or item.consent_expires_at <= settings.as_of + interval '336 hours'
-        then 'consent_expiring'
-      when coalesce(item.realtime_balance_error_code, item.cached_balance_error_code) is not null then 'unsupported'
+      when item.status = 'error' and not health.setup_only then 'other_item_error'
+      when item.status = 'pending_expiration' or health.consent_due then 'consent_expiring'
+      when not health.setup_only and coalesce(item.realtime_balance_error_code, item.cached_balance_error_code) is not null then 'unsupported'
       else 'no_recorded_issue'
     end as current_issue,
-    case when item.status <> 'good' then coalesce(item.error_code not in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED', 'SETUP_ACCOUNTS_UNSUPPORTED'), true)
-         else coalesce(item.consent_expires_at <= settings.as_of + interval '336 hours', false)
+    case
+      when health.unsupported then false
+      -- Account discovery can remain pending after the owner has renewed consent.
+      when item.status = 'good' or health.setup_only then health.consent_due
+      else true
     end as reconnect_suggested
   from public.plaid_items item cross join settings
+  cross join lateral (values (
+    item.status = 'error' and item.error_code is not distinct from 'INITIAL_SETUP_PENDING',
+    item.status <> 'good' and item.error_code in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED', 'SETUP_ACCOUNTS_UNSUPPORTED'),
+    coalesce(item.consent_expires_at <= settings.as_of + interval '336 hours', false)
+  )) as health(setup_only, unsupported, consent_due)
   where item.plaid_environment = 'production' and item.disconnect_requested_at is null
 ), observations as (
   select item.institution_id, item.owner_user_id, item.household_id, metric.name, metric.present

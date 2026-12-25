@@ -1082,6 +1082,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let measureContent;
   let measureTextScale;
   let cardGroups;
+  let overviewHeader;
   const descriptions = new Map();
   let reportingDate = '2026-12-21';
   let dashboardFocused = true;
@@ -1155,7 +1156,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       if (onKeyUp && className === 'gap-2 pb-3 sm:pb-5') dismissOptions = onKeyUp;
       if (className === 'absolute h-px w-4 opacity-0') measureTextScale = onLayout;
       if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
-      if (className?.includes('gap-y-3 pt-4')) return createElement('header', { 'data-overview-toolbar': true }, children);
+      if (className?.includes('gap-y-3 pt-4')) {
+        overviewHeader = children;
+        return createElement('header', { 'data-overview-toolbar': true }, children);
+      }
       if (className === 'gap-3 sm:gap-5' && onLayout) {
         measureContent = onLayout;
         cardGroups = children.flat().filter((row) => row?.props?.dataSet?.overviewCardGroup).map((row) => [
@@ -1631,16 +1635,28 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.equal(actions.has('See all, Recent activity'), true);
 
     const header = (markup) => markup.match(/<header data-overview-toolbar="true">(.*?)<\/header>/s)?.[1] ?? '';
-    assert.match(header(summary), /Add transaction.*Weekly review/);
+    const toolbarPath = () => {
+      const [, toolbar] = overviewHeader;
+      assert.equal(toolbar.props.testID, 'overview-actions');
+      const [primary, controls] = toolbar.props.children;
+      return { className: toolbar.props.className, elements: [toolbar, primary, controls].map(({ type, key }) => [type, key]) };
+    };
+    const inlineToolbar = toolbarPath();
+    assert.match(inlineToolbar.className, /justify-end/);
+    assert.equal(inlineToolbar.className.split(' ').includes('w-full'), false);
+    assert.match(header(summary), /Add transaction.*Weekly review.*Hide overview details/);
     measureTextScale({ nativeEvent: { layout: { width: 32 } } });
     const browserLargeText = render();
     assert.doesNotMatch(browserLargeText, /data-overview-grid=|data-overview-row="side-by-side"/);
-    assert.doesNotMatch(header(browserLargeText), /Add transaction|Weekly review/);
-    assert.match(browserLargeText, /Add transaction.*Weekly review.*Balance chart/);
+    const wrappedToolbar = toolbarPath();
+    assert.match(wrappedToolbar.className, /\bw-full justify-between/);
+    assert.deepEqual(wrappedToolbar.elements, inlineToolbar.elements);
+    assert.match(header(browserLargeText), /Add transaction.*Weekly review.*Hide overview details/);
     assert.deepEqual(cardOrder(browserLargeText), defaultOrder);
     assert.deepEqual(cardGroups, defaultGroups);
     measureTextScale({ nativeEvent: { layout: { width: 16 } } });
     assert.match(render(), /data-overview-grid="summary"/);
+    assert.deepEqual(toolbarPath(), inlineToolbar);
     assert.deepEqual(cardGroups, defaultGroups);
 
     reads.chart = successful([{ ...closingDay, balanceCoverage: { netWorth: { coveredAccounts: 1, recordedAccounts: 1 } } }]);

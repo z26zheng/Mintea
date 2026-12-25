@@ -200,6 +200,30 @@ test('an in-flight balance result survives transaction activity but loses author
   assert.deepEqual(await amounts(db), before);
 }));
 
+test('access repair retires every outstanding cached observation even after a new request', () => scenario(async (db) => {
+  const old = await observe(db, false);
+  const recent = await observe(db, false);
+  assert.ok(old && recent && old !== recent);
+  const before = await amounts(db);
+  const history = () => rows(db, 'select date::text, balance_cents from account_balances where account_id=$1 order by date', [cash]);
+  const prior = await history();
+  const skipped = { applied: false, accounts_updated: 0 };
+  const stale = [quote('checking', 5)];
+  await db.query("update plaid_items set status='good', balance_health_started_at=null where id=$1", [item]);
+  for (const started of [old, recent]) assert.deepEqual(await write(db, started, false, stale), skipped);
+  const fresh = await observe(db, false);
+  const newer = await observe(db, false);
+  for (const started of [old, recent]) assert.deepEqual(await write(db, started, false, stale), skipped);
+  assert.deepEqual(await amounts(db), before);
+  assert.deepEqual(await history(), prior);
+  // Two observations from the new window can still finish in issue order.
+  assert.deepEqual(await write(db, fresh, false, [quote('checking', 701)]), { applied: true, accounts_updated: 1 });
+  assert.deepEqual(await write(db, newer, false, [quote('checking', 702)]), { applied: true, accounts_updated: 1 });
+  assert.equal((await amounts(db))[0].current_balance_cents, 702);
+  assert.deepEqual(await write(db, newer, false, stale), { applied: true, accounts_updated: 1 });
+  assert.equal((await amounts(db))[0].current_balance_cents, 702);
+}));
+
 test('only a complete current observation clears the warning for its own endpoint', () => scenario(async (db) => {
   const warnings = async () => (await rows(db, `select cached_balance_error_code as cached, realtime_balance_error_code as paid
     from plaid_items where id=$1`, [item]))[0];
@@ -454,7 +478,8 @@ test('initial Link receipt rejects unrelated household access and resumes one pa
     current_balance_cents: 12005, is_asset: true, display_order: 0 };
   const second = { plaid_account_id: 'initial-card', name: 'Initial card', type: 'credit', currency: 'USD',
     current_balance_cents: null, is_asset: false, display_order: 1 };
-  const finish = async (accounts) => (await rows(db, 'select * from finish_plaid_setup($1,$2,$3,$4::jsonb,null,$5,null)',
+  const finish = async (accounts) => (await rows(db, `select * from finish_plaid_setup($1,$2,$3,$4::jsonb,null,$5,null,
+    (select updated_at from plaid_items where id=$1))`,
     [attached.saved_item_id, household, owner, JSON.stringify(accounts), 'Fixture Bank']))[0];
 
   await db.exec("create function reject_initial_snapshot() returns trigger language plpgsql as $$ begin "
@@ -509,9 +534,29 @@ test('complete setup clears only a current setup-specific coverage rejection', (
   };
   const health = async (itemId) => (await rows(db,
     'select setup_pending, status, error_code, error_message from plaid_items where id = $1', [itemId]))[0];
-  const finish = async (itemId, accounts, reader = owner) => (await rows(db,
-    'select * from finish_plaid_setup($1,$2,$3,$4::jsonb,null,null,null)',
-    [itemId, household, reader, JSON.stringify(accounts)]))[0];
+  const revision = async (itemId) => (await rows(db,
+    'select updated_at::text as version from plaid_items where id=$1', [itemId]))[0].version;
+  const finish = async (itemId, accounts, reader = owner, expected) => (await rows(db,
+    'select * from finish_plaid_setup($1,$2,$3,$4::jsonb,null,null,null,$5)',
+    [itemId, household, reader, JSON.stringify(accounts), expected === undefined ? await revision(itemId) : expected]))[0];
+
+  // Even a repeated denial with the same code advances the saved Item.
+  const delayed = await pendingItem(107, 'error', setupCode);
+  const issued = await revision(delayed);
+  await db.query('update plaid_items set error_code=$2 where id=$1', [delayed, setupCode]);
+  assert.notEqual(await revision(delayed), issued);
+  for (const stale of [issued, null]) {
+    await assert.rejects(finish(delayed, [account], owner, stale), { code: 'MTS03' });
+    assert.deepEqual(await health(delayed), {
+      setup_pending: true, status: 'error', error_code: setupCode, error_message: message,
+    });
+    assert.deepEqual(await rows(db, 'select id from accounts where plaid_item_id=$1', [delayed]), []);
+  }
+  assert.equal((await finish(delayed, [account])).accounts_imported, 1);
+  assert.equal((await finish(delayed, [account], owner, issued)).accounts_imported, 0);
+  assert.deepEqual(await health(delayed), { setup_pending: false, status: 'good', error_code: null, error_message: null });
+  assert.equal((await rows(db, `select count(*)::int as n from account_balances b
+    join accounts a on a.id=b.account_id where a.plaid_item_id=$1`, [delayed]))[0].n, 1);
 
   const recovering = await pendingItem(101, 'error', setupCode);
   const unavailable = { ...account, plaid_account_id: 'recovered-card', current_balance_cents: null };
