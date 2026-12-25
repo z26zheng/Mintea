@@ -128,7 +128,7 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
             <Text className={detail}>Ask for the last charge, when access ends, and written confirmation of the effective date. Record that date here once the biller confirms.</Text>
             <View className={actionRow}>
               <Button label="I have confirmation" className={actionWidth} disabled={stale} onPress={() => setRecording(true)} />
-              {onGetHelp ? <Button label="Check concierge availability" className={actionWidth} variant="secondary" disabled={stale} onPress={onGetHelp} /> : null}
+              {onGetHelp ? <Button label="Optional concierge help" className={actionWidth} variant="ghost" disabled={stale} onPress={onGetHelp} /> : null}
             </View>
           </View>
         </>

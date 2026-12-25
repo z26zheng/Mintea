@@ -303,7 +303,7 @@ export function BillSavingsDialog({
   const title = !available ? 'Compare prices' : step === 'guide' ? 'Prepare to negotiate' : reviewing ? 'First-year comparison' : 'Compare prices';
   const summary = available ? <BillSheetSummary name={bill.plan.name} amountCents={bill.plan.amount_cents} currency={currency}
     cadence={bill.plan.cadence} nextDue={bill.nextTrackedDue} /> : null;
-  const helpAction = onConcierge ? <Button label="Check concierge availability" variant="secondary" className={actionWidth} onPress={() => {
+  const helpAction = onConcierge ? <Button label="Optional concierge help" variant="ghost" className={actionWidth} onPress={() => {
     Keyboard.dismiss();
     onConcierge();
   }} /> : null;

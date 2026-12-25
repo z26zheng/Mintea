@@ -191,6 +191,12 @@ test('report edits keep their reviewed revision and require a new confirmation a
   }]);
 });
 
+test('the official report link names its public destination and leaves journal data private', () => {
+  const screen = reportWorkspace();
+  assert.equal(screen.query('OfficialLink', 'Open AnnualCreditReport.com').url, 'https://www.annualcreditreport.com/');
+  assert.deepEqual(screen.requests, []);
+});
+
 test('an uncertain clear checks for the current saved date without clearing it twice', async () => {
   const screen = reportWorkspace();
   await screen.press('Clear Equifax review date');
@@ -1280,6 +1286,21 @@ test('score Help stays in the workspace while the private journal is reloading a
   assert.ok(screen.find('Loading'));
   assert.equal(screen.scores(), undefined);
   screen.close();
+});
+
+test('refresh saved history reloads the signed-in journal without writing', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = await creditRoute({ platform });
+    try {
+      const before = screen.reads.length;
+      assert.equal(screen.find('ModalHeader').action.label, 'Refresh saved history');
+      await screen.refresh();
+      assert.deepEqual(screen.reads.slice(before), [initial.userId]);
+      assert.deepEqual(screen.writes, []);
+    } finally {
+      screen.close();
+    }
+  }
 });
 
 test('new entries stay independent of the selected score history', async () => {

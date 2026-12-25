@@ -283,7 +283,7 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
   return (
     <Screen maxWidth="5xl">
       <ModalHeader title="Credit center" subtitle="Private to you" onClose={dismiss} closeDisabled={busy}
-        action={{ label: 'Refresh', disabled: busy || reading, onPress: refresh }} />
+        action={{ label: 'Refresh saved history', disabled: busy || reading, onPress: refresh }} />
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" scrollEventThrottle={48}
         onScroll={event => { if (!restoreY.current && active.current) navigation.y = Math.max(0, event.nativeEvent.contentOffset.y); }}
         contentContainerClassName="gap-4 p-4 pb-20 sm:p-6">

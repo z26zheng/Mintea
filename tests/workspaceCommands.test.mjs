@@ -88,12 +88,13 @@ test('credit journal and exact test-report searches open the private Credit cent
 
 test('questions about getting a score lead to Help and journal tasks open Credit center', () => {
   for (const native of [false, true]) {
-    for (const query of ['get my credit score', 'Where can I find my credit score?', 'free credit score', 'get a free credit score']) {
+    for (const query of ['get my credit score', 'Where can I find my credit score?', 'free credit score',
+      'get a free credit score', 'check my credit score', 'How do I check my current credit score?']) {
       assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic: 'credit-score' } }, query);
     }
     for (const query of ['credit score reporting', 'export credit history', 'export my credit scores',
       'download my credit history', 'export review dates', 'VantageScore', 'FICO score', 'add a score',
-      'track my credit score', 'check my credit score', 'record a credit score', 'credit report reminder',
+      'track my credit score', 'check my saved credit score', 'view saved credit history', 'record a credit score', 'credit report reminder',
       'plan a report check-in', 'credit report calendar']) {
       assert.equal(searchWorkspaceCommands(query, native)[0]?.href, '/credit', query);
     }
@@ -203,6 +204,18 @@ test('service task searches open the relevant review screen without running an a
     ['stop transfer', '/(tabs)/plan', { section: 'goals', goalLocation: 'synced', task: 'recurring-contributions' }],
     ['manage bank connections', '/(tabs)/settings', { section: 'banks', task: 'connections' }],
   ]) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, { pathname, params }, phrase);
+});
+
+test('bill searches identify provider actions and preserve access to private request history', () => {
+  for (const native of [false, true]) {
+    const [cancellation] = searchWorkspaceCommands('Cancel a subscription', native);
+    assert.equal(cancellation?.label, 'Find cancellation steps');
+    assert.match(cancellation.detail, /provider or app store.*record the confirmed date/);
+    const [negotiation] = searchWorkspaceCommands('Negotiate a bill', native);
+    assert.equal(negotiation?.label, 'Prepare to negotiate a bill');
+    assert.match(negotiation.detail, /Ask your provider for a quote/);
+    assert.equal(searchWorkspaceCommands('Bill requests', native)[0]?.href.params.fromOverview, 'requests');
+  }
 });
 
 test('automated savings search distinguishes contribution tracking from enrolled test transfers', () => {

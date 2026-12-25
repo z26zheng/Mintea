@@ -404,8 +404,9 @@ cost. You can use it before getting a regular-price quote. If upfront
 costs already exceed the current plan or no regular charge falls within
 the year, the guide explains what to confirm. For variable charges,
 multiple promotions, or a different currency, ask for fixed terms in the
-bill’s currency. Use **Check concierge availability** separately if you
-want to see whether help is offered for your biller.
+bill’s currency. **Optional concierge help** checks whether assistance is
+available. You can contact the provider directly and compare the quote's
+written terms in Mintea.
 
 In Subscriptions, select tracked plans to estimate which charges would
 be avoided if they stopped before their next payment. Totals use the
@@ -422,8 +423,9 @@ ended authorization can trigger the reminder. **Show all requests** returns
 to the full history and the private cancellation and price templates.
 Closing a request leaves the payment schedule unchanged.
 
-Intake and desk work start disabled. **Check concierge availability** checks
-coverage for an eligible tracked bill. Intake requires an enabled, verified
+Intake and desk work start disabled. **Optional concierge help** checks
+coverage for an eligible tracked bill and keeps direct provider steps
+available. Intake requires an enabled, verified
 provider and staff on duty with verified MFA. The owner authorizes each
 private request and can withdraw it from **Bill requests**. A maintainer
 verifies each provider’s authorized billing channel and handoff and tests
