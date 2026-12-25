@@ -781,6 +781,61 @@ test('a uniquely attributable charge above twice the scheduled price is a read-o
   assert.equal(subscriptionAmountEvidence(boundary.tracked[0], 3000)?.id, extreme.id);
 });
 
+test('a posted high charge linked by detection still gives read-only review for its scheduled amount', () => {
+  const source = payment({ id: 'previous-charge', date: '2026-11-23' });
+  const extreme = payment({ id: 'linked-high-charge', amountCents: 4000 });
+  const subscription = plan({ classification: 'subscription', source_payment_id: source.id, evidence_ids: [source.id] });
+  const detected = [suggested({ payments: [extreme, source], nextDate: '2027-01-23', estimatedAmountCents: 4000 })];
+  const input = { plans: [subscription], detected, ledger: [extreme, source], accounts: [privateChecking] };
+  const current = workspace(input);
+  const bill = current.tracked[0];
+  const posted = current.events.find(({ paymentId }) => paymentId === extreme.id);
+  assert.equal(posted?.status, 'posted');
+  assert.deepEqual(bill.possibleUnusualCharge, {
+    id: extreme.id, date: extreme.date, amountCents: 4000, scheduledAmountCents: 1500,
+  });
+  assert.equal(subscriptionAmountEvidence(bill, extreme.amountCents), undefined);
+  const agenda = subscriptionReviewAgenda(current.bills, current.events, TODAY, true);
+  assert.deepEqual(agenda.review.map(({ reasons }) => reasons), [['unusual-charge']]);
+  assert.equal(agenda.upcoming[0].amountCents, 1500);
+  assert.deepEqual(subscriptionReviewAgenda(current.bills, current.events, TODAY, false).review, []);
+
+  const withSavedCharge = { ...subscription, evidence_ids: [source.id, extreme.id] };
+  assert.equal(workspace({ ...input, plans: [withSavedCharge] }).tracked[0].possibleUnusualCharge?.id, extreme.id);
+  for (const variation of [
+    { plans: [subscription, plan({ id: 'competing', classification: 'subscription', amount_cents: 3500 })] },
+    { plans: [subscription, plan({ id: 'another-owner', anchor_date: '2027-02-23', evidence_ids: [extreme.id] })] },
+    { ledger: [extreme, extreme, source] },
+    { ledger: [extreme, payment({ id: 'extra-charge', amountCents: 3900 }), source] },
+    { ledger: [{ ...extreme, currency: 'CAD' }, source] },
+    { ledger: [{ ...extreme, splitParent: true }, source] },
+    { ledger: [{ ...extreme, date: '2026-12-22' }, source] },
+    { ledger: [source] },
+    { accounts: [{ ...privateChecking, is_hidden: true }] },
+    { accounts: [{ ...privateChecking, owner_user_id: 'other-member' }] },
+  ]) {
+    const review = workspace({ ...input, ...variation }).tracked.find(({ id }) => id === subscription.id);
+    assert.equal(review?.possibleUnusualCharge, undefined);
+  }
+});
+
+test('a separate detected charge stream does not warn on a cheaper manual subscription', () => {
+  const subscription = plan({ classification: 'subscription' });
+  const separateCharge = payment({ id: 'separate-charge', amountCents: 4500 });
+  const earlierCharge = payment({ id: 'earlier-charge', amountCents: 4500, date: '2026-11-21' });
+  const separate = suggested({ payments: [separateCharge, earlierCharge], nextDate: '2027-01-21', estimatedAmountCents: 4500 });
+  const input = { plans: [subscription], ledger: [separateCharge, earlierCharge] };
+  const current = workspace({ ...input, detected: [separate] });
+  assert.equal(current.suggestions[0].id, separate.id);
+  assert.equal(current.tracked[0].possibleUnusualCharge, undefined);
+  assert.equal(current.upcoming[0].amountCents, 1500);
+  assert.ok(current.events.some(({ bill, paymentId }) => bill.id === separate.id && paymentId === separateCharge.id));
+  assert.equal(workspace(input).tracked[0].possibleUnusualCharge?.id, separateCharge.id);
+  const other = payment({ id: 'unassigned-charge', amountCents: 4000 });
+  const withUnassigned = workspace({ ...input, detected: [separate], ledger: [...input.ledger, other] });
+  assert.equal(withUnassigned.tracked[0].possibleUnusualCharge?.id, other.id);
+});
+
 test('unusually high charges need current, unambiguous and unassigned posted evidence', () => {
   const subscription = plan({ classification: 'subscription' });
   const extreme = payment({ amountCents: 3001 });
