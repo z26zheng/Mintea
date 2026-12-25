@@ -590,11 +590,11 @@ In **Duplicate accounts → Compare a manual and linked account**, choose two
 accounts you own in the current household. Both must be visible, included in
 net worth, and agree on currency, account type, asset or liability direction,
 and Private or Family access. The comparison covers depository and credit
-accounts. The Plaid account needs a successful sync and a connection marked
-good.
+accounts. The linked account needs a successful sync and active consent.
+Mintea verifies its connection before and after reading both ledgers together.
 
-**Check for overlapping activity** reads up to 60 reporting dates and 500
-rows per account. If either read is incomplete, use the two activity links
+**Check for overlapping activity** compares up to 60 reporting dates and 500
+rows per account. If the joint read is incomplete, use the two activity links
 to continue the review. A possible overlap requires at least three unique
 purchases matching by date, amount, and normalized original description, with
 at least three distinct values for each. Matches must span at least seven days
