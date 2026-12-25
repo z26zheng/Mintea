@@ -15,7 +15,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context);
 } });
-const { readBalanceHistoryCsv, previewBalanceHistoryCsv, prepareBalanceHistoryChanges } = await import(new URL('balanceHistory.ts', directory));
+const { balanceHistoryCsv, readBalanceHistoryCsv, previewBalanceHistoryCsv, prepareBalanceHistoryChanges } = await import(new URL('balanceHistory.ts', directory));
 hooks.deregister();
 
 const csv = 'Date,Balance,Currency\n2026-10-11,22.48,CAD\n2026-10-12,0,CAD\n2026-10-13,-1.25,CAD\n2026-10-14,11.09,CAD';
@@ -27,6 +27,33 @@ const snapshots = [
   { date: '2026-10-14', balanceCents: -2000, currency: 'CAD' },
 ];
 const preview = { file: 'card.csv', changes: prepareBalanceHistoryChanges(readBalanceHistoryCsv(csv, account, today), snapshots) };
+
+test('balance history CSV round-trips asset and debt signs, zeros and recorded dates', () => {
+  const recorded = [
+    { date: '2024-02-29', balanceCents: -123456, currency: 'CAD' },
+    { date: '2024-02-26', balanceCents: 0, currency: 'CAD' },
+    { date: '2024-02-24', balanceCents: 201, currency: 'CAD' },
+  ];
+  for (const isAsset of [true, false]) {
+    const output = balanceHistoryCsv(recorded, isAsset);
+    assert.equal(output, '\uFEFFDate,Balance,Currency\r\n' +
+      (isAsset ? '2024-02-29,-1234.56,CAD' : '2024-02-29,1234.56,CAD') +
+      '\r\n2024-02-26,0.00,CAD\r\n' + (isAsset ? '2024-02-24,2.01,CAD' : '2024-02-24,-2.01,CAD') + '\r\n');
+    assert.deepEqual(readBalanceHistoryCsv(output, { currency: 'CAD', is_asset: isAsset }, today), recorded);
+  }
+});
+
+test('balance history CSV uses exact stored cents and keeps distinct or unverified currencies', () => {
+  assert.equal(balanceHistoryCsv([
+    { date: today, balanceCents: Number('-9007199254740993'), exactBalanceCents: '-9007199254740993', currency: 'USD' },
+    { date: '2026-10-14', balanceCents: 10, currency: 'CAD' },
+    { date: '2026-10-13', balanceCents: 11, currency: null },
+  ], true), '\uFEFFDate,Balance,Currency\r\n2026-10-15,-90071992547409.93,USD\r\n2026-10-14,0.10,CAD\r\n2026-10-13,0.11,\r\n');
+  for (const bad of [
+    { currency: '=SUM(1,2)' }, { date: '+1+2' }, { date: '2026-02-30' }, { exactBalanceCents: '2e2' },
+    { balanceCents: Number.MAX_SAFE_INTEGER + 1 },
+  ]) assert.throws(() => balanceHistoryCsv([{ ...snapshots[0], ...bad }], true), /Could not verify a recorded balance/);
+});
 
 test('international balance CSVs keep exact debt signs and ask before interpreting ambiguous amounts', () => {
   const file = 'Date;Balance;Currency\n2026-10-09;12,350;CAD';
@@ -196,8 +223,8 @@ function historyView(saved, { startAdd = false, platform = 'android' } = {}) {
     fileName: file.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   });
   const owner = { ...account, id: 'card', name: 'Card', household_id: 'home', owner_user_id: 'reader', is_manual: true };
-  const accounts = { isSuccess: true, data: [owner] };
-  const history = { isSuccess: true, data: saved, refetch: async () => history };
+  const accounts = { isSuccess: true, isFetchedAfterMount: true, data: [owner] };
+  const history = { isSuccess: true, isFetchedAfterMount: true, data: saved, refetch: async () => history };
   const profile = { isSuccess: true, isFetchedAfterMount: true, data: { id: 'reader', household_id: 'home', timezone: 'UTC' } };
   const writes = [];
   const hooks = [];
@@ -232,6 +259,7 @@ function historyView(saved, { startAdd = false, platform = 'android' } = {}) {
     '../../components/accounts/BalanceImportReview': {
       BalanceImportReview: 'BalanceImportReview', initialBalanceReviewControls: view.initialBalanceReviewControls,
     },
+    '../../components/accounts/BalanceHistoryExport': { BalanceHistoryExport: 'BalanceHistoryExport' },
     '../../lib/useReportingDate': { useReportingDate: () => today },
     '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
     '../../lib/accountDisambiguation': { accountChoiceLabel: ({ name }) => name },
@@ -271,12 +299,31 @@ function historyView(saved, { startAdd = false, platform = 'android' } = {}) {
       button: (label) => find(tree, 'Button', label),
       error: find(tree, 'ErrorNotice')?.message,
       review: review ? view.render(review) : null,
+      exportProps: find(tree, 'BalanceHistoryExport'),
       scroll: find(tree, 'ScrollView'),
       editorPanel: find(tree, 'View', (props) => Boolean(props.onLayout)),
     };
   }
   return { accounts, history, writes, render, actions: view.actions, setMotionAllowed(value) { motionAllowed = value; } };
 }
+
+test('the balance history screen passes the complete verified account timeline to export', () => {
+  const dated = Array.from({ length: 24 }, (_, i) => ({
+    date: '2026-09-' + String(24 - i).padStart(2, '0'), balanceCents: -i, currency: 'CAD',
+  }));
+  const flow = historyView(dated);
+  const initial = flow.render();
+  assert.ok(initial.button('Show older snapshots'));
+  assert.equal(initial.exportProps.verified, true);
+  assert.equal(initial.exportProps.account.id, 'card');
+  assert.equal(initial.exportProps.viewerId, 'reader');
+  assert.deepEqual(initial.exportProps.snapshots, dated);
+  flow.history.isFetching = true;
+  assert.equal(flow.render().exportProps.verified, false);
+  flow.history.isFetching = false;
+  flow.history.isError = true;
+  assert.equal(flow.render().exportProps, undefined);
+});
 
 test('opening a history editor on a phone reveals its offset within the whole scroll view', () => {
   const flow = historyView(snapshots, { startAdd: true, platform: 'web' });

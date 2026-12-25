@@ -8,6 +8,11 @@ records local results separately from hosted rollout and device checks.
 
 ## Bills & subscriptions
 
+On a phone, use the controls above the date range to open requests,
+Family bills or a new bill. If an offer needs attention, **Review bill
+requests** replaces **Bill requests** in the same place. At larger
+text sizes the controls wrap so each label remains visible.
+
 - **Find a bill.** Use **Search bills** in the management view. The counts
   filter with the search. When a different list has a match, choose
   **Show matches** to open that list with the same search. Clearing the
@@ -353,6 +358,12 @@ already marked to end. Both previews leave schedules and provider
 accounts unchanged.
 
 ## Advisory concierge
+
+**Review bill requests** opens the owner's private follow-ups, including
+requests behind newer, closed cases. A ready reply, paused service or
+ended authorization can trigger the reminder. **Show all requests** returns
+to the full history and the private cancellation and price templates.
+Closing a request leaves the payment schedule unchanged.
 
 Intake and desk work start disabled. **Check concierge availability** checks
 coverage for an eligible tracked bill. Intake requires an enabled, verified

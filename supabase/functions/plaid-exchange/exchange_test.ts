@@ -109,9 +109,13 @@ Deno.test('a bank disconnection needs explicit provider confirmation', async () 
     assert.deepEqual(body, { access_token: 'fixture-access' });
     assert.equal(environment, 'sandbox');
     assert.equal(requestSignal, signal);
-    return Promise.resolve({ removed: true });
+    return Promise.resolve({ request_id: 'current-provider-receipt' });
   });
-  for (const reply of [{}, { removed: false }]) {
+  await removePlaidAuthorization('fixture-access', 'sandbox', signal, () => Promise.resolve({ removed: true }));
+  for (const reply of [{}, { removed: false }, { request_id: '' }, { request_id: '   ' },
+    { removed: false, request_id: 'negative-legacy-response' },
+    { request_id: 'failed-request', error_code: 'INVALID_INPUT' },
+    { removed: true, error_type: 'INVALID_REQUEST' }]) {
     await assert.rejects(removePlaidAuthorization('fixture-access', 'sandbox', signal, () => Promise.resolve(reply)), /did not confirm/);
   }
   const alreadyRemoved = new PlaidApiError(400, { error_code: 'ITEM_NOT_FOUND' });

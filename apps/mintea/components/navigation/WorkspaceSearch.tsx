@@ -252,25 +252,30 @@ export function useWorkspaceActivitySearch() {
   return useContext(SearchContext)?.consumeActivitySearch;
 }
 
-export function WorkspaceSearchButton({ placement, short = false }: { placement: keyof typeof launcherIds; short?: boolean }) {
+export function WorkspaceSearchButton({ placement, short = false, horizontalRail = false }: {
+  placement: keyof typeof launcherIds; short?: boolean; horizontalRail?: boolean;
+}) {
   const search = useContext(SearchContext);
   const launcher = useRef<View>(null);
   const { colors } = useTheme();
   if (!search) return null;
   const compact = placement === 'rail';
+  const inlineRail = compact && horizontalRail;
   const card = placement === 'more';
   const overview = placement === 'overview';
   const shortSidebar = short && placement === 'sidebar';
   const label = card ? 'Find pages or transactions' : 'Search';
   const web = Platform.OS === 'web';
   const shortcut = web && typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
-  const target = overview ? 'min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px]' : 'min-h-11 ios:min-h-[44px] android:min-h-[48px]';
+  const target = overview ? 'min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px]'
+    : inlineRail ? 'min-h-[44px]' : 'min-h-11 ios:min-h-[44px] android:min-h-[48px]';
   const layout = overview ? 'max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-full px-2 py-2'
+    : inlineRail ? 'flex-row items-center gap-[6px] rounded-xl px-[7px] py-[4px]'
     : compact ? 'items-center justify-center gap-0.5 rounded-xl py-1'
     : shortSidebar ? 'min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-2'
     : 'flex-row items-center gap-2 rounded-xl px-3';
   const surface = card || overview ? 'bg-white dark:bg-ink-900' : 'bg-ink-50 dark:bg-ink-800';
-  const spacing = card ? 'mx-4 mb-3 min-h-14' : overview || shortSidebar ? '' : short ? 'mb-1' : 'mb-4';
+  const spacing = card ? 'mx-4 mb-3 min-h-14' : overview || shortSidebar || inlineRail ? '' : short ? 'mb-1' : 'mb-4';
 
   return (
     <Pressable ref={launcher} nativeID={search.focused ? launcherIds[placement] : undefined}
@@ -281,12 +286,13 @@ export function WorkspaceSearchButton({ placement, short = false }: { placement:
       onPress={() => { search.open(launcher); }}
       className={`${target} border border-ink-200 dark:border-ink-700 hover:bg-ink-100 dark:hover:bg-ink-700 ${focus} ${layout} ${surface} ${spacing}`}>
       <Ionicons name="search-outline" size={overview ? 18 : 20} color={colors.accent} accessible={false} aria-hidden />
-      {overview && short ? null : compact ? <Text className="text-[11px] font-medium text-ink-800 dark:text-ink-100">Search</Text> : (
+      {overview && short ? null : compact ? <Text className={`min-w-0 text-ink-800 dark:text-ink-100 ${
+        inlineRail ? 'shrink text-[0.6875rem] leading-[1.2] font-semibold web:[overflow-wrap:anywhere]' : 'text-[11px] font-medium'}`}>Search</Text> : (
         <Text className={`min-w-0 font-semibold text-ink-800 dark:text-ink-100 ${overview || shortSidebar ? 'shrink text-sm' : card ? 'flex-1 text-base' : 'flex-1 text-sm'}`}>
           {label}
         </Text>
       )}
-      {web && compact && !short ? <Text aria-hidden className="text-[10px] text-ink-600 dark:text-ink-300">{shortcut}</Text> : null}
+      {web && compact && !short && !inlineRail ? <Text aria-hidden className="text-[10px] text-ink-600 dark:text-ink-300">{shortcut}</Text> : null}
       {web && placement === 'sidebar' && !shortSidebar ? (
         <Text aria-hidden className="rounded-md border border-ink-200 px-1.5 py-0.5 text-xs font-medium text-ink-600 dark:border-ink-700 dark:text-ink-300">{shortcut}</Text>
       ) : null}

@@ -144,7 +144,7 @@ type BulkRequest = CategoryCheck | { kind: 'apply'; operation: LedgerBulkOperati
 type MerchantRequest = { kind: 'apply'; change: BulkMerchantChange } | { kind: 'undo'; undoId: string };
 type ScopedRequest<T> = T & { workspace: string; scope: ActivityScope };
 type BulkFocusOrigin = { scope: ActivityScope; replaceFocus: HTMLElement | null };
-type BulkFocusTarget = 'actions' | 'receipt' | 'notice' | 'heading' | 'edit';
+type BulkFocusTarget = 'actions' | 'receipt' | 'notice' | 'heading' | 'edit' | 'entry-actions' | 'selection-exit';
 type AppliedSearch = SavedActivitySearch & { workspace: string; householdId: string; settings: ActivitySearchSettings };
 type ConfirmedEntry = { id: string; accountId: string; completedAt?: number };
 type SettledResults = { householdId: string; updatedAt: number; rows: readonly { id: string }[] };
@@ -328,15 +328,24 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const { isWide, isCompact } = useBreakpoint();
   const { width, height, fontScale } = useWindowDimensions();
   const [contentWidth, setContentWidth] = useState(0);
-  const layout = activityLayout(contentWidth || (isWide ? 0 : width), fontScale);
+  const [webTextScale, setWebTextScale] = useState(1);
+  const textScale = Math.max(1, fontScale, webTextScale);
+  const activityWidth = contentWidth || (isWide ? 0 : width);
+  const layout = activityLayout(activityWidth, textScale);
   // Use horizontal room to keep the first transaction visible above the tab bar.
   const shortLandscape = !accountActivity && isCompact && width >= 600 && height <= 420 &&
-    (contentWidth || width) / Math.max(1, fontScale) >= 560;
+    activityWidth / textScale >= 560;
   const phoneToolbar = isCompact && layout.phoneToolbar && !accountActivity;
+  const compactEntryActions = isCompact && !accountActivity && activityWidth / textScale < 376;
+  const narrowText = compactEntryActions && activityWidth / textScale < 192;
+  const compactHeading = narrowText
+    ? 'min-w-0 max-w-full grow text-2xl leading-7 font-semibold tracking-[-1px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
+    : `${compactPageTitle} grow`;
+  const compactTarget = compactEntryActions ? 'web:!min-h-[44px] web:!min-w-[44px]' : '';
   const stackSearchControls = layout.stackSearchControls && !phoneToolbar;
   const showEntryLabels = layout.showControlLabels && !shortLandscape;
   const showToolbarLabels = layout.showControlLabels || layout.showCompactControlLabels;
-  const showFilterLabel = phoneToolbar ? layout.labelPhoneFilters : showToolbarLabels || !stackSearchControls;
+  const showFilterLabel = !narrowText && (compactEntryActions || showToolbarLabels || !stackSearchControls);
   const toolbarControlWidth = stackSearchControls ? 'flex-1 px-1.5' : phoneToolbar ? 'shrink-0 px-1.5' : 'px-2.5';
   const queryClient = useQueryClient();
   const desktopFilters = Platform.OS === 'web' && isWide;
@@ -373,6 +382,10 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const [appliedSearch, setAppliedSearch] = useState<AppliedSearch | null>(null);
   const savedSearchTrigger = useRef<NativeView>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [entryActionsOpen, setEntryActionsOpen] = useState(false);
+  const entryActionsTrigger = useRef<NativeView>(null);
+  const importTrigger = useRef<NativeView>(null);
+  const selectionExit = useRef<NativeView>(null);
   const [{ picker, nextPicker }, updatePicker] = useReducer(transitionBulkPicker, closedBulkPicker);
   const [merchantAccountId, setMerchantAccountId] = useState<string | null>(null);
   const pickerRevision = useRef(0);
@@ -554,6 +567,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   // transactions. Removed accounts alone are not proof of an empty household.
   const canImport = !accountActivity && (Boolean(entryAccounts?.eligible.length) ||
     Boolean(setup && (setup !== 'empty' || accounts.data?.length === 0)));
+  const importAvailable = useRef(false);
+  importAvailable.current = canImport && !entryBlocked;
   const addLabel = setup ? 'Add manual account' : 'Add transaction';
   const filteredAccount = accountActivity?.id ?? (state.accounts.length === 1 ? state.accounts[0] : undefined);
   const filteredAccountId = entryAccounts?.eligible.find(({ id }) => id === filteredAccount)?.id;
@@ -673,7 +688,9 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
         return;
       }
       const node = request.target === 'actions' ? bulkActions.current : request.target === 'receipt' ? bulkReceipt.current
-        : request.target === 'notice' ? bulkNotice.current : request.target === 'edit' ? editReceiptStatus.current : heading.current;
+        : request.target === 'notice' ? bulkNotice.current : request.target === 'edit' ? editReceiptStatus.current
+          : request.target === 'entry-actions' ? entryActionsTrigger.current ?? searchField.current
+            : request.target === 'selection-exit' ? selectionExit.current : heading.current;
       if (Platform.OS === 'web' && typeof document !== 'undefined') {
         const result = focusReturnedControl({ opener: node, fallback: () => heading.current, replaceFocus: request.replaceFocus }, document);
         if (result === 'wait' && performance.now() < deadline) {
@@ -707,7 +724,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     if (entryBlocked || !entryAccessIsCurrent() || (action === 'import' && !canImport)) return;
     const fallback = () => heading.current;
     if (action === 'import') {
-      openModal('/import', opener, fallback);
+      openModal('/import', opener, () => entryActionsTrigger.current ?? (importAvailable.current ? importTrigger.current : null) ?? heading.current);
       return;
     }
     if (!activityScope || (accountActivity && !filteredAccountId)) return;
@@ -1628,7 +1645,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
           aria-pressed={state.scope === value}
           testID={`transactions-scope-${value}`}
           onPress={() => changeScope(value)}
-          className={`min-h-11 items-center justify-center rounded-lg ${phoneMinimumTarget} ${wrapScopes
+          className={`min-h-11 items-center justify-center rounded-lg ${phoneMinimumTarget} ${compactTarget} ${wrapScopes
             ? 'basis-[48%] grow px-1'
             : 'flex-1 px-1.5 sm:min-w-[68px] sm:flex-initial sm:px-2.5'} ${segmentSurface(state.scope === value)}`}
         >
@@ -1663,20 +1680,41 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     );
   }
 
+  function closeEntryActions() {
+    setEntryActionsOpen(false);
+    returnBulkFocus('entry-actions');
+  }
+
+  const showSelectionIcon = compactEntryActions ? !selectionMode : !phoneToolbar || layout.shortPhoneActions || selectionMode;
   const selectionAction = (
     <Pressable key="select" accessibilityRole="button" accessibilityLabel={selectionMode ? 'Exit transaction selection' : 'Select transactions'}
+      ref={selectionMode ? selectionExit : undefined}
       accessibilityState={{ selected: selectionMode, disabled: selectionDisabled }}
       aria-pressed={selectionMode} disabled={selectionDisabled}
-      onPress={() => selectionMode ? setSelection(null) : selectRows(new Set())}
-      className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border disabled:opacity-50 ${toolbarControlWidth} ${phoneMinimumTarget} ${FOCUS} ${CONTROL_FEEDBACK} ${selectionMode
+      onPress={() => {
+        if (selectionDisabled) return;
+        if (selectionMode) {
+          setSelection(null);
+          if (compactEntryActions) closeEntryActions();
+        } else {
+          selectRows(new Set());
+          if (compactEntryActions) {
+            setEntryActionsOpen(false);
+            returnBulkFocus('selection-exit');
+          }
+        }
+      }}
+      className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border disabled:opacity-50 ${toolbarControlWidth} ${phoneMinimumTarget} ${compactTarget} ${FOCUS} ${CONTROL_FEEDBACK} ${selectionMode
         ? 'border-mint-300 bg-mint-100 dark:border-mint-800 dark:bg-mint-950'
         : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}>
-      {!phoneToolbar || layout.shortPhoneActions || selectionMode ? (
+      {showSelectionIcon ? (
         <Ionicons name={selectionMode ? 'close-outline' : 'checkbox-outline'} size={18}
           color={selectionMode ? colors.accent : colors.text} accessible={false} />
       ) : null}
-      {(phoneToolbar ? !layout.shortPhoneActions : showToolbarLabels) ? (
-        <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">{selectionMode ? 'Done' : 'Select'}</Text>
+      {compactEntryActions || (phoneToolbar ? !layout.shortPhoneActions : showToolbarLabels) ? (
+        <Text className="min-w-0 shrink text-center text-sm font-semibold text-ink-800 dark:text-ink-100">
+          {selectionMode ? 'Done' : compactEntryActions ? 'Select transactions' : 'Select'}
+        </Text>
       ) : null}
     </Pressable>
   );
@@ -1684,55 +1722,76 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     <Pressable key="add" onPress={(event) => openEntry('add', event.currentTarget)}
       accessibilityRole="button" accessibilityLabel={addLabel}
       disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
-      className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] hover:bg-mint-800 disabled:opacity-60 ${FOCUS} ${phoneToolbar
-        ? 'flex-1 px-2 py-1' : layout.compactRows ? 'px-2 py-2' : 'px-2.5 py-2'} ${phoneMinimumTarget}`}>
-      {!layout.compactRows || (phoneToolbar && !layout.shortPhoneActions) ? (
+      className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] hover:bg-mint-800 disabled:opacity-60 ${FOCUS} ${compactEntryActions || phoneToolbar
+        ? 'flex-1 px-2 py-1' : layout.compactRows ? 'px-2 py-2' : 'px-2.5 py-2'} ${phoneMinimumTarget} ${compactTarget}`}>
+      {!layout.compactRows || ((compactEntryActions || phoneToolbar) && !layout.shortPhoneActions) ? (
         <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden />
       ) : null}
-      <Text className="min-w-0 shrink text-center text-sm font-semibold text-white">{phoneToolbar && layout.compactRows
-        ? 'Add' : isCompact || layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
+      <Text className="min-w-0 shrink text-center text-sm font-semibold text-white">{compactEntryActions && (layout.shortPhoneActions || selectionMode)
+        ? setup ? 'Add account' : 'Add' : isCompact || layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
+    </Pressable>
+  ) : null;
+  const entryControl = `min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 py-2 hover:bg-ink-100 disabled:opacity-60 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${phoneMinimumTarget} ${compactTarget} ${compactEntryActions ? 'web:!px-[8px] web:!py-[6px]' : ''} ${FOCUS} ${CONTROL_FEEDBACK}`;
+  const refreshAction = (
+    <Pressable accessibilityRole="button" accessibilityLabel="Refresh transactions"
+      disabled={refreshDisabled} accessibilityState={{ disabled: refreshDisabled, busy: page.isRefetching }} aria-busy={page.isRefetching}
+      onPress={refreshTransactions} {...keepSearchFocus} className={entryControl}>
+      {page.isRefetching && motionAllowed ? <ActivityIndicator color={colors.accent} size={18} />
+        : <Ionicons name={page.isRefetching ? 'hourglass-outline' : 'refresh'} size={18}
+          color={page.isRefetching ? colors.accent : colors.textMuted} accessible={false} aria-hidden />}
+      {compactEntryActions || showEntryLabels ? <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">
+        {page.isRefetching ? 'Refreshing…' : 'Refresh'}
+      </Text> : null}
+    </Pressable>
+  );
+  const importAction = !accountActivity && (canImport || entryBlocked) ? (
+    <Pressable ref={importTrigger} accessibilityRole="button" accessibilityLabel="Import transactions"
+      disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
+      onPress={(event) => openEntry('import', event.currentTarget)} className={entryControl}>
+      {compactEntryActions || showEntryLabels ? <Ionicons name="cloud-upload-outline" size={18} color={colors.textMuted} accessible={false} aria-hidden /> : null}
+      <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">
+        {compactEntryActions || showEntryLabels ? 'Import transactions' : 'Import'}
+      </Text>
     </Pressable>
   ) : null;
 
   const header = (
       <ScrollView ref={controls} testID="activity-controls" keyboardShouldPersistTaps="handled" nestedScrollEnabled
         style={{ maxHeight: '78%', flexGrow: 0 }} alwaysBounceVertical={false}>
-        <View className={isCompact && !accountActivity ? `${compactPageRow} px-4 ${shortLandscape ? 'py-2' : 'pt-4 pb-3'}` : `flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
+        <View className={isCompact && !accountActivity ? `${compactPageRow} px-4 ${shortLandscape ? 'py-2' : 'pt-4 pb-2'} ${compactEntryActions ? 'web:!px-[16px] web:!gap-[6px]' : ''}` : `flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
           {!accountActivity ? (
-            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={isCompact ? `${compactPageTitle} grow` : `min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
+            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={isCompact ? compactHeading : `min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
               Transactions
             </Text>
           ) : null}
           {!accountActivity ? <ProfileShortcut placement="header" current="transactions" /> : null}
           <View testID="transaction-entry-actions"
-            className={`${isCompact && !shortLandscape ? 'w-full' : 'ml-auto justify-end'} max-w-full flex-row flex-wrap ${phoneToolbar ? 'items-stretch gap-1.5' : layout.compactRows ? 'items-center gap-1' : 'items-center gap-2'}`}>
-            {phoneToolbar || shortLandscape ? entryAddAction : null}
-            <Pressable accessibilityRole="button" accessibilityLabel="Refresh transactions"
-              disabled={refreshDisabled} accessibilityState={{ disabled: refreshDisabled, busy: page.isRefetching }}
-              onPress={refreshTransactions}
-              {...keepSearchFocus}
-              className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 py-2 hover:bg-ink-100 disabled:opacity-60 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${phoneMinimumTarget} ${FOCUS} ${CONTROL_FEEDBACK}`}>
-              {page.isRefetching && motionAllowed ? <ActivityIndicator color={colors.accent} size={18} />
-                : <Ionicons name={page.isRefetching ? 'hourglass-outline' : 'refresh'} size={18}
-                  color={page.isRefetching ? colors.accent : colors.textMuted} accessible={false} aria-hidden />}
-              {showEntryLabels ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
-                {page.isRefetching ? 'Refreshing…' : 'Refresh'}
-              </Text> : null}
-            </Pressable>
-            {!accountActivity && (canImport || entryBlocked) ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Import transactions"
-                disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
-                onPress={(event) => openEntry('import', event.currentTarget)}
-                className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white py-2 hover:bg-ink-100 disabled:opacity-60 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${layout.compactRows ? 'px-1.5' : 'px-2.5'} ${phoneMinimumTarget} ${FOCUS} ${CONTROL_FEEDBACK}`}>
-                {showEntryLabels ? <Ionicons name="cloud-upload-outline" size={18} color={colors.textMuted} accessible={false} aria-hidden /> : null}
-                <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">
-                  {showEntryLabels ? 'Import transactions' : 'Import'}
-                </Text>
+            className={`${isCompact && !shortLandscape ? 'w-full' : 'ml-auto justify-end'} max-w-full flex-row flex-wrap ${compactEntryActions || phoneToolbar ? 'items-stretch gap-1.5 web:!gap-[6px]' : layout.compactRows ? 'items-center gap-1' : 'items-center gap-2'}`}>
+            {compactEntryActions || phoneToolbar || shortLandscape ? entryAddAction : null}
+            {compactEntryActions ? (
+              <Pressable ref={entryActionsTrigger} accessibilityRole="button" accessibilityLabel="Activity actions"
+                accessibilityState={{ expanded: entryActionsOpen }} aria-expanded={entryActionsOpen}
+                aria-controls={entryActionsOpen ? 'activity-entry-tools' : undefined}
+                onPress={() => setEntryActionsOpen((open) => !open)} {...keepSearchFocus}
+                {...(entryActionsOpen ? inlineEscape(closeEntryActions) : {})} className={entryControl}>
+                <Text className="min-w-0 shrink text-center text-sm font-semibold text-ink-800 dark:text-ink-100">Actions</Text>
+                {!layout.shortPhoneActions ? <Ionicons name={entryActionsOpen ? 'chevron-up' : 'chevron-down'} size={14}
+                  color={colors.textMuted} accessible={false} aria-hidden /> : null}
               </Pressable>
-            ) : null}
-            {phoneToolbar ? selectionAction : shortLandscape ? null : entryAddAction}
+            ) : refreshAction}
+            {!compactEntryActions ? importAction : null}
+            {(compactEntryActions ? selectionMode : phoneToolbar) ? selectionAction : null}
+            {!compactEntryActions && !phoneToolbar && !shortLandscape ? entryAddAction : null}
           </View>
         </View>
+        {compactEntryActions && entryActionsOpen ? (
+          <View nativeID="activity-entry-tools" accessibilityLabel="Activity actions" role="group" {...inlineEscape(closeEntryActions)}
+            className="mx-4 mb-2 flex-row flex-wrap gap-1.5 rounded-2xl border border-ink-200 bg-ink-100/60 p-1.5 dark:border-ink-800 dark:bg-ink-900 web:!mx-[16px]">
+            {refreshAction}
+            {importAction}
+            {!selectionMode ? selectionAction : null}
+          </View>
+        ) : null}
 
         {recordedEntry && recordedAccount && !combinedReceipt ? (
           <View className={confirmationSurface}>
@@ -1849,13 +1908,13 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
             </View>
           </View>
         ) : null}
-        <View testID="transaction-refinements" className={`gap-2 px-4 pb-2 ${shortLandscape
+        <View testID="transaction-refinements" className={`gap-2 px-4 pb-2 ${compactEntryActions ? 'web:!px-[16px] web:!gap-[6px]' : ''} ${shortLandscape
           ? 'flex-row flex-wrap items-center' : layout.inlineScopes ? 'flex-row items-center gap-4' : ''}`}>
           {scopes}
           <View testID="transaction-search-toolbar"
             className={`min-w-0 gap-2 ${stackSearchControls ? '' : phoneToolbar ? 'flex-row items-stretch' : 'flex-row items-center'} ${shortLandscape
               ? 'max-w-full basis-[260px] grow shrink web:basis-[min(100%,16.25rem)]' : layout.inlineScopes ? 'flex-1' : ''}`}>
-            <View className={`min-h-11 min-w-0 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 focus-within:border-mint-500 dark:border-ink-800 dark:bg-ink-900 ${stackSearchControls ? '' : 'flex-1'}`}>
+            <View className={`min-h-11 min-w-0 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 focus-within:border-mint-500 dark:border-ink-800 dark:bg-ink-900 ${stackSearchControls ? '' : 'flex-1'} ${compactEntryActions ? 'web:!min-h-[44px] web:!px-[8px] web:!gap-[6px]' : ''}`}>
               <Ionicons aria-hidden name="search-outline" size={18} color={colors.textMuted} accessible={false} />
               <TextInput
                 ref={searchField}
@@ -1873,7 +1932,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 placeholderTextColor={colors.textMuted}
                 maxLength={160}
                 autoCapitalize="none"
-                className="min-h-11 min-w-0 flex-1 py-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50 ios:min-h-[44px] android:min-h-[48px]"
+                className={`min-h-11 min-w-0 flex-1 py-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50 ios:min-h-[44px] android:min-h-[48px] ${compactEntryActions ? 'web:!min-h-[44px] web:!py-[4px]' : ''}`}
               />
               {searchInput ? (
                 <Pressable
@@ -1881,7 +1940,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   accessibilityRole="button"
                   accessibilityLabel="Clear transaction search"
                   {...keepSearchFocus}
-                  className={`h-11 w-11 shrink-0 items-center justify-center rounded-lg ${phoneMinimumTarget} ${FOCUS}`}
+                  className={`h-11 w-11 shrink-0 items-center justify-center rounded-lg ${phoneMinimumTarget} ${compactEntryActions ? 'web:!h-[44px] web:!w-[44px]' : ''} ${FOCUS}`}
                 >
                   <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} aria-hidden />
                 </Pressable>
@@ -1900,12 +1959,12 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   setShowFilters((visible) => !visible);
                 }}
                 {...keepSearchFocus}
-                className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border ${toolbarControlWidth} ${phoneMinimumTarget} ${FOCUS} ${CONTROL_FEEDBACK} ${showFilters || narrowed
+                className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border ${toolbarControlWidth} ${phoneMinimumTarget} ${compactTarget} ${FOCUS} ${CONTROL_FEEDBACK} ${showFilters || narrowed
                   ? 'border-mint-300 bg-mint-100 dark:border-mint-800 dark:bg-mint-950'
                   : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}
               >
                 <Ionicons name="options-outline" size={18} color={showFilters || narrowed ? colors.accent : colors.text} accessible={false} />
-                {showFilterLabel ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">Filters</Text> : null}
+                {showFilterLabel ? <Text className="min-w-0 shrink text-center text-sm font-semibold text-ink-800 dark:text-ink-100">Filters</Text> : null}
                 {filterCount > 0 && layout.showControlLabels ? <View className="min-w-5 items-center rounded-full bg-mint-800 px-1 py-0.5 dark:bg-mint-300">
                   <Text className="text-xs font-semibold tabular-nums text-white dark:text-ink-950">{filterCount}</Text>
                 </View> : null}
@@ -1917,7 +1976,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 accessibilityState={{ disabled: !workspace || offline }}
                 disabled={!workspace || offline}
                 onPress={() => setSavedSearchesVisible(true)}
-                className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border disabled:opacity-50 ${toolbarControlWidth} ${phoneMinimumTarget} ${FOCUS} ${CONTROL_FEEDBACK} ${savedAssociation
+                className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl border disabled:opacity-50 ${toolbarControlWidth} ${phoneMinimumTarget} ${compactTarget} ${FOCUS} ${CONTROL_FEEDBACK} ${savedAssociation
                   ? 'border-mint-300 bg-mint-100 dark:border-mint-800 dark:bg-mint-950'
                   : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}
               >
@@ -1927,7 +1986,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   {layout.showControlLabels ? 'Saved searches' : 'Saved'}
                 </Text> : null}
               </Pressable> : null}
-              {phoneToolbar ? null : selectionAction}
+              {!compactEntryActions && !phoneToolbar ? selectionAction : null}
             </View>
           </View>
         </View>
@@ -2124,18 +2183,21 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
       </ScrollView>
   );
 
+  const wideLedgerBorder = 'border-ink-200 dark:border-ink-800';
+
   return (
     <SafeAreaView edges={accountActivity ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       {accountHeader}
       <View className="w-full max-w-[1272px] flex-1 self-center"
         onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
+        {Platform.OS === 'web' ? <View testID="activity-text-scale" pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+          onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} /> : null}
         {/* Keep the ledger scrollable even with a long confirmation or enlarged text. */}
         {header}
         <View testID="transaction-ledger" accessibilityState={{ busy: updatingLedger }} aria-busy={updatingLedger}
-          className={`min-h-0 flex-1 overflow-hidden ${isWide && !filteredEmpty
-            ? 'mx-4 mb-3 rounded-2xl border border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900' : ''}`}>
+          className={`min-h-0 flex-1 overflow-hidden ${isWide && !filteredEmpty ? 'mx-4 mb-3' : ''}`}>
           {ledgerColumns && (transactions.length > 0 || loadingLedger) ? (
-            <View className="flex-row items-center gap-2.5 border-b border-ink-200 bg-white px-4 py-2.5 dark:border-ink-800 dark:bg-ink-900">
+            <View className={`flex-row items-center gap-2.5 rounded-t-2xl border bg-white px-4 py-2.5 dark:bg-ink-900 ${wideLedgerBorder}`}>
               <Text className="min-w-0 flex-1 pl-[46px] text-xs font-semibold text-ink-600 dark:text-ink-300">Transaction</Text>
               <Text style={{ width: ledgerColumnWidths.category }} className="text-xs font-semibold text-ink-600 dark:text-ink-300">Category</Text>
               <Text style={{ width: ledgerColumnWidths.account }} className="text-xs font-semibold text-ink-600 dark:text-ink-300">Account</Text>
@@ -2144,8 +2206,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
           ) : null}
 
           {loadingLedger ? (
-            <View accessibilityLabel="Loading transactions" className={`gap-4 px-4 py-4 ${isCompact
-              ? 'mx-4 mt-3 rounded-2xl border border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900' : ''}`}>
+            <View accessibilityLabel="Loading transactions" className={`gap-4 border-x border-b bg-white px-4 py-4 dark:bg-ink-900 ${wideLedgerBorder} ${isCompact
+              ? 'mx-4 mt-3 rounded-2xl border-t' : ledgerColumns ? 'rounded-b-2xl' : 'rounded-2xl border-t'}`}>
               {[0, 1, 2, 3, 4].map((index) => (
                 <View key={index} className="flex-row items-center gap-3 px-2">
                   <Skeleton className="h-9 w-9" rounded="full" />
@@ -2178,7 +2240,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
               renderSectionHeader={({ section }) => (
                 <View className={`flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-1 ${isCompact
                   ? 'border-x border-transparent bg-ink-50 px-3 pb-2 pt-3 dark:bg-ink-950 sm:px-4'
-                  : 'border-b border-ink-200/80 bg-ink-100 px-4 py-2 dark:border-ink-800 dark:bg-ink-950'}`}>
+                  : `border-x border-b bg-ink-100 px-4 py-2 dark:bg-ink-950 ${wideLedgerBorder} ${
+                    !ledgerColumns && section.key === sections[0]?.key ? 'rounded-t-2xl border-t' : ''}`}`}>
                   <Text accessibilityRole="header" aria-level={2} className={`min-w-0 max-w-full font-semibold text-ink-800 dark:text-ink-200 ${isCompact ? 'text-sm' : 'text-xs'}`}>
                     {section.title}
                   </Text>
@@ -2200,7 +2263,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
               renderItem={({ item, index, section }) => (
                 <View className={isCompact
                   ? `overflow-hidden border-x border-t border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${index === 0 ? 'rounded-t-2xl' : ''} ${section?.data.at(-1)?.id === item.id ? 'rounded-b-2xl border-b' : ''}`
-                  : 'border-b border-ink-100 bg-white dark:border-ink-800/70 dark:bg-ink-900'}>
+                  : `border-x border-b bg-white dark:bg-ink-900 ${wideLedgerBorder} ${
+                    section && section.key === sections.at(-1)?.key && section.data.at(-1)?.id === item.id ? 'overflow-hidden rounded-b-2xl' : ''}`}>
                   <TransactionRow
                     transaction={item}
                     accountLabel={item.household_id === householdId ? activityAccounts?.labels.get(item.account_id) : undefined}

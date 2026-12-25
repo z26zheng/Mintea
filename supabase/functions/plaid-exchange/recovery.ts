@@ -22,15 +22,17 @@ export function recoveryAction(input: unknown): RecoveryAction | null {
 }
 
 function instant(value: unknown): string {
-  // PostgREST emits UTC with up to six fractional digits. Reject dates
-  // normalized by Date.parse, including impossible days and 24:00.
+  // PostgREST renders timestamptz in the database session's time zone.
+  // Validate the calendar fields before applying that offset. Date.parse
+  // alone normalizes impossible days and 24:00 into the following day.
   if (typeof value !== 'string' ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value)) throw unavailable();
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/.test(value)) throw unavailable();
+  const wallTime = value.slice(0, 19);
+  const local = Date.parse(wallTime + 'Z');
+  if (!Number.isFinite(local) || new Date(local).toISOString().slice(0, 19) !== wallTime) throw unavailable();
   const ms = Date.parse(value);
   if (!Number.isFinite(ms)) throw unavailable();
-  const utc = new Date(ms).toISOString();
-  if (utc.slice(0, 19) !== value.slice(0, 19)) throw unavailable();
-  return utc;
+  return new Date(ms).toISOString();
 }
 
 function privateResult(data: unknown) {

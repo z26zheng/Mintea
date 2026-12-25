@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { checkPublishedStorePages } from '../scripts/check-client-export.mjs';
+
+const origin = 'https://mintea.example.com';
+const support = 'support@mintea.example.com';
+const publisher = 'Mintea Publishing';
+const settings = {
+  EXPO_PUBLIC_MINTEA_SITE_URL: origin,
+  EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: publisher,
+  EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: support,
+  EXPO_PUBLIC_SUPABASE_ANON_KEY: 'private-fixture-value',
+};
+const routes = ['/', '/help', '/privacy', '/delete-account'];
+const entryScript = '/_expo/static/js/web/release.js';
+const entryStyle = '/_expo/static/css/release.css';
+
+function markup(path, {
+  canonical = origin + path,
+  byline = publisher,
+  email = support,
+  mailbox = 'mailto:' + email,
+  shell = false,
+  deletionReviewLink = '<a href="/security/delete-account">Open the private review</a>',
+  script = entryScript,
+  style = entryStyle,
+  extraHead = '',
+} = {}) {
+  const contact = `<a href="${mailbox}">${email}</a>`;
+  const fallback = path === '/'
+    ? `<main class="mintea-resource"><section id="about"><p data-mintea-publisher-contact>Mintea is operated by ${byline}.</p>${contact}</section></main>`
+    : `<main class="mintea-resource" data-mintea-resource="${path.slice(1)}">
+        <section data-mintea-publisher-contact><p>Published by ${byline}</p>${contact}</section>
+        ${path === '/delete-account' ? deletionReviewLink : ''}</main>`;
+  const content = shell ? `<!-- <noscript>${fallback}</noscript> -->` : `<noscript>${fallback}</noscript>`;
+  return `<html><head><link rel="canonical" href="${canonical}" />
+    <link rel="stylesheet" href="${style}" />${extraHead}</head>
+    <body>${content}<div id="root"></div><script src="${script}"></script></body></html>`;
+}
+
+function html(content) {
+  return new Response(content, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+}
+
+function asset(path) {
+  return path.endsWith('.css')
+    ? new Response('.flex-row { display: flex }', { headers: { 'content-type': 'text/css; charset=UTF-8' } })
+    : new Response('globalThis.mintea = {};', { headers: { 'content-type': 'application/javascript' } });
+}
+
+test('checks all four public pages and each distinct app asset on the configured HTTPS origin with no authentication', async () => {
+  const seen = [];
+  const lazyScript = '/_expo/static/js/web/module.js';
+  const lazyStyle = '/_expo/static/css/print.css';
+  let deadline;
+  await checkPublishedStorePages(settings, async (url, options) => {
+    const { origin: site, pathname, search, hash } = new URL(url);
+    const page = routes.includes(pathname);
+    assert.equal(site, origin);
+    assert.equal(search + hash, '');
+    assert.equal(options.redirect, page ? 'error' : 'manual');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.referrerPolicy, 'no-referrer');
+    assert.equal(options.method ?? 'GET', 'GET');
+    assert.deepEqual(options.headers, { Accept: page ? 'text/html' : pathname.endsWith('.css') ? 'text/css' : 'text/javascript, application/javascript' });
+    assert.ok(options.signal instanceof AbortSignal);
+    deadline ??= options.signal;
+    assert.equal(options.signal, deadline);
+    seen.push(pathname);
+    if (!page) return asset(pathname);
+    return html(markup(pathname, {
+      script: pathname === '/help' ? '.' + entryScript : entryScript,
+      extraHead: `<link href=${origin + lazyScript} rel="modulepreload">
+        <link rel="preload" as="script" href="${entryScript}">
+        <link rel="stylesheet" media="print" href="${lazyStyle}">
+        <link rel="preload" as="style" href="${lazyStyle}">
+        <script>const inline = '<script src="https://outside.example.com/ignored.js">';</script>
+        <!-- <script src="https://outside.example.com/ignored.js"></script> -->
+        <template><template></template><link rel="stylesheet" href="https://outside.example.com/ignored.css"></template>`,
+    }));
+  });
+  assert.deepEqual(seen, [...routes, entryStyle, lazyScript, entryScript, lazyStyle]);
+});
+
+test('uses a configured personal publisher, approved alternate origin, and encoded mailbox', async () => {
+  const personalOrigin = 'https://family.example.com';
+  await checkPublishedStorePages({
+    EXPO_PUBLIC_MINTEA_SITE_URL: personalOrigin + '/',
+    EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: "Ziyou & Family's Budget",
+    EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'support+mintea@family.example.com',
+  }, async (url) => {
+    const { origin: site, pathname } = new URL(url);
+    assert.equal(site, personalOrigin);
+    if (!routes.includes(pathname)) return asset(pathname);
+    return html(markup(pathname, {
+      canonical: personalOrigin + pathname,
+      byline: 'Ziyou &amp; Family&#39;s Budget',
+      email: 'support+mintea@family.example.com',
+      mailbox: 'mailto:support%2Bmintea@family.example.com',
+    }));
+  });
+});
+
+test('rejects unsafe or malformed app references before requesting any app asset', async () => {
+  for (const [extraHead, reason] of [
+    [`<script src="https://external.example.com${entryScript}"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="https://secret-user:private-value@mintea.example.com${entryScript}"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="//mintea.example.com${entryScript}"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="https://[invalid-host${entryScript}"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="${entryScript}?private=private-value"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="${entryScript}#private-value"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="/_expo/static/js/web/private-value/../release.js"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="/_expo/static/js/web/%2E/release.js"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    ['<link rel="stylesheet">', /CSS reference.*same-origin Expo asset/],
+    [`<link rel="stylesheet" href="${entryScript}">`, /CSS reference.*same-origin Expo asset/],
+    ['<base href="https://external.example.com/private-value">', /changes the base URL/],
+  ]) {
+    const seen = [];
+    await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+      const { pathname } = new URL(url);
+      seen.push(pathname);
+      return html(markup(pathname, { extraHead: pathname === '/help' ? extraHead : '' }));
+    }), (error) => /published \/help/.test(error.message) && reason.test(error.message) &&
+      !/external\.example\.com|private-value|secret-user|invalid-host/.test(error.message));
+    assert.deepEqual(seen, routes);
+  }
+});
+
+test('a preload or non-executing reference cannot stand in for an active script or stylesheet', async () => {
+  for (const [from, to] of [
+    ['<script src=', '<script type="application/json" src='],
+    ['<script src=', '<script nomodule src='],
+    ['rel="stylesheet"', 'rel="preload" as="style"'],
+    ['rel="stylesheet"', 'rel="stylesheet" type="text/plain"'],
+    ['rel="stylesheet"', 'rel="stylesheet" media="print"'],
+    ['rel="stylesheet"', 'rel="stylesheet" disabled'],
+  ]) {
+    await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+      const { pathname } = new URL(url);
+      assert.ok(routes.includes(pathname));
+      const page = markup(pathname, {
+        extraHead: '<script type="module" src="/_expo/static/js/web/runtime.js"></script>' +
+          '<link rel="stylesheet" href="/_expo/static/css/runtime.css">',
+      });
+      return html(pathname === '/privacy' ? page.replace(from, to) : page);
+    }), /privacy page does not load the same web client/);
+  }
+});
+
+test('reports missing assets, fallback HTML, content type mismatches and redirects without exposing response details', async () => {
+  for (const [path, invalid, reason] of [
+    [entryScript, () => new Response('private-value', { status: 404 }), /JavaScript reference 1 returned HTTP 404/],
+    [entryStyle, () => new Response('private-value', { status: 404 }), /CSS reference 1 returned HTTP 404/],
+    [entryStyle, () => html('<html>private-value</html>'), /CSS reference 1 returned fallback HTML/],
+    [entryScript, () => new Response('\ufeff<!-- private-value --><!DOCTYPE html><html>…</html>', {
+      headers: { 'content-type': 'text/javascript' },
+    }), /JavaScript reference 1 returned fallback HTML/],
+    [entryStyle, () => new Response('<h1>private-value</h1>', { headers: { 'content-type': 'text/css' } }), /CSS reference 1 returned fallback HTML/],
+    [entryStyle, () => new Response('private-value', { headers: { 'content-type': 'application/private-value' } }), /CSS reference 1.*content type/],
+    [entryScript, () => Response.redirect(origin + '/help?private=private-value'), /JavaScript reference 1 redirected/],
+    [entryStyle, () => Response.redirect('https://external.example.com/private-value'), /CSS reference 1 redirected/],
+    [entryStyle, () => { throw new Error('private-value'); }, /CSS reference 1 could not be reached/],
+  ]) {
+    const seen = [];
+    await assert.rejects(checkPublishedStorePages(settings, async (url, options) => {
+      const { pathname } = new URL(url);
+      seen.push(pathname);
+      if (routes.includes(pathname)) return html(markup(pathname));
+      assert.equal(options.redirect, 'manual');
+      return pathname === path ? invalid() : asset(pathname);
+    }), (error) => reason.test(error.message) && !/private-value|external\.example\.com/.test(error.message));
+    assert.deepEqual(seen, [...routes, entryStyle, entryScript]);
+  }
+});
+
+test('caps the distinct assets to probe and reads only the start of an asset', async () => {
+  const extraHead = Array.from({ length: 25 }, (_, index) => `<link rel="modulepreload" href="/_expo/static/js/web/chunk-${index}.js">`).join('');
+  const seen = [];
+  await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+    const { pathname } = new URL(url);
+    seen.push(pathname);
+    return html(markup(pathname, { extraHead }));
+  }), /too many distinct app assets/);
+  assert.deepEqual(seen, routes);
+
+  let cancelled = false;
+  const script = new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('const asset = ' + '1'.repeat(2048))); },
+    cancel() { cancelled = true; },
+  });
+  await checkPublishedStorePages(settings, async (url) => {
+    const { pathname } = new URL(url);
+    if (routes.includes(pathname)) return html(markup(pathname));
+    return pathname === entryScript ? new Response(script, { headers: { 'content-type': 'text/javascript' } }) : asset(pathname);
+  });
+  assert.ok(cancelled);
+});
+
+test('rejects a missing contact and an unusable website before requests', async () => {
+  for (const overrides of [
+    { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '' },
+    { EXPO_PUBLIC_MINTEA_SITE_URL: 'https://mintea-seven.vercel.app' },
+    { EXPO_PUBLIC_MINTEA_SITE_URL: 'https://mintea.example.com/?private=hidden' },
+  ]) {
+    let requests = 0;
+    await assert.rejects(checkPublishedStorePages({ ...settings, ...overrides }, async () => { requests++; }),
+      (error) => /EXPO_PUBLIC_MINTEA_/.test(error.message) && !/hidden|private-fixture-value/.test(error.message));
+    assert.equal(requests, 0);
+  }
+});
+
+test('rejects stale shells, incorrect publisher contact, canonical URLs, and stale linked files', async () => {
+  for (const [path, override, reason] of [
+    ['/help', { shell: true }, /\/help.*no-JavaScript/],
+    ['/help', { byline: 'unexpected-private-publisher' }, /\/help.*publisher/],
+    ['/privacy', { mailbox: 'mailto:unexpected-private-address@mintea.example.com' }, /\/privacy.*support email/],
+    ['/privacy', { canonical: 'https://unexpected-private-origin.example.com/privacy' }, /\/privacy.*canonical/],
+    ['/delete-account', { canonical: origin + '/help' }, /\/delete-account.*canonical/],
+    ['/delete-account', { deletionReviewLink: '<a href="/download">Get the app</a>' }, /\/delete-account.*browser deletion review/],
+    ['/help', { script: '/_expo/static/js/web/stale.js' }, /\/help.*same web client/],
+  ]) {
+    await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+      const { pathname } = new URL(url);
+      return html(markup(pathname, pathname === path ? override : {}));
+    }), (error) => reason.test(error.message) && !/unexpected-private|private-fixture-value|stale\.js/.test(error.message),
+    `reject ${path} with ${Object.keys(override).join(', ')}`);
+  }
+});
+
+test('inert markup and quoted strings cannot supply canonical metadata, public contact or a deletion review', async () => {
+  const cases = [
+    [/<link rel="canonical"[^>]*>/, /canonical/],
+    [/<noscript>[\s\S]*?<\/noscript>/, /no-JavaScript/],
+    [/<section data-mintea-publisher-contact>[\s\S]*?<\/section>/, /no-JavaScript/],
+    [/<p>Published by [^<]*<\/p>/, /no-JavaScript/],
+    [/<a href="mailto:[^<]*<\/a>/, /no-JavaScript/],
+    [/<a href="\/security\/delete-account">[^<]*<\/a>/, /browser deletion review/],
+  ];
+  for (const [target, reason] of cases) {
+    for (const wrapper of [
+      '<template><template></template>$&</template>',
+      '<script>const example = `$&`;</script>',
+      '<style>/* $& */</style>',
+      '<textarea>$&</textarea>',
+      '<!-- $& -->',
+      '<div data-example=\'$&\'></div>',
+      '<div hidden>$&</div>',
+    ]) {
+      await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+        const { pathname } = new URL(url);
+        assert.ok(routes.includes(pathname));
+        const body = markup(pathname);
+        return html(pathname === '/delete-account' ? body.replace(target, wrapper) : body);
+      }), (error) => error.message.includes('/delete-account') && reason.test(error.message),
+      'ignore ' + target + ' inside ' + wrapper);
+    }
+  }
+});
+
+test('inert copies before the real metadata and fallback do not interfere with a valid page', async () => {
+  await checkPublishedStorePages(settings, async (url) => {
+    const { pathname } = new URL(url);
+    if (!routes.includes(pathname)) return asset(pathname);
+    const page = markup(pathname, { extraHead: '<template><link rel="canonical" href="https://example.com" /></template>' });
+    return html(page.replace('<body>', '<body><noscript><style>body { height: auto }</style></noscript>' +
+      '<script>const example = \'<noscript><main class="mintea-resource"></main></noscript>\';</script>'));
+  });
+});
+
+test('rejects redirects, non-HTML responses, and request failures without echoing private details', async () => {
+  for (const invalid of [
+    () => Response.redirect(origin + '/privacy?private=unexpected-private-data'),
+    () => Response.redirect('https://external.example.com/?private=unexpected-private-data'),
+    () => Response.json({ details: 'unexpected-private-data' }),
+    () => { throw new Error('unexpected-private-data'); },
+  ]) {
+    await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+      const { pathname } = new URL(url);
+      return pathname === '/help' ? invalid() : html(markup(pathname));
+    }), (error) => /published \/help page must return HTTP 200 HTML directly/.test(error.message) &&
+      !/unexpected-private-data|external\.example\.com|private-fixture-value/.test(error.message));
+  }
+});

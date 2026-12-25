@@ -89,6 +89,24 @@ test('shows two equally scaled bars from one decorative baseline without progres
   assert.doesNotMatch(unsupported, /w-px|style="width:/);
 });
 
+test('the Overview compacts one-sided cash flow without dropping signed amounts, posted counts or report context', () => {
+  for (const [totals, expected] of [
+    [{ incomeCents: 0, spendingCents: 1125, netCents: -1125 }, /-CA\$11\.25.*Dec 22.*Net income.*CA\$0\.00.*Net spending.*CA\$11\.25.*Posted entries/],
+    [{ incomeCents: 1234, spendingCents: 0, netCents: 1234 }, /\+CA\$12\.34.*Dec 22.*Net income.*CA\$12\.34.*Net spending.*CA\$0\.00.*Posted entries/],
+    [{ incomeCents: 0, spendingCents: -1234, netCents: 1234 }, /\+CA\$12\.34.*Net expense credits.*\+CA\$12\.34.*Posted entries/],
+  ]) {
+    const report = { countedTransactions: 1, savingsRate: null, ...totals };
+    const { markup } = render(report);
+    assert.match(markup, expected);
+    assert.match(markup, /basis-\[6.5rem\]/);
+    assert.doesNotMatch(markup, /w-px|style="width:/);
+    assert.match(render(report, { variant: 'preview' }).markup, /style="width:100%"/);
+  }
+  const unverified = render({ incomeCents: Number.MAX_SAFE_INTEGER + 1, spendingCents: 0, netCents: null, savingsRate: null }).markup;
+  assert.match(unverified, /Out of range.*Net income.*Out of range.*Net spending.*CA\$0\.00/);
+  assert.doesNotMatch(unverified, /basis-\[6.5rem\]|style="width:/);
+});
+
 test('retains exact signs, currency and savings rules for credits and net outflows', () => {
   const credits = render({ incomeCents: -12_500, spendingCents: -22_500, netCents: 10_000, savingsRate: null }).markup;
   assert.match(credits, /\+CA\$100\.00.*Net income reversals.*-CA\$125\.00.*Net expense credits.*\+CA\$225\.00.*Posted entries/);

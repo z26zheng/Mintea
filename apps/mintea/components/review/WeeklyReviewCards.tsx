@@ -68,7 +68,13 @@ export function WeeklyFlow({ model, currency, currentRange, previousRange, compa
         <Text className={`${currencyText} tracking-tight ${net.length > 15 ? 'text-lg sm:text-2xl' : 'text-3xl sm:text-[39px] sm:leading-[46px]'}`}>
           {net}
         </Text>
-        <Text className="text-sm leading-5 text-mint-100">{reviewDateLabel(currentRange)} · {currency}</Text>
+        <View className="flex-row flex-wrap items-center justify-between gap-x-3">
+          <Text className="min-w-0 max-w-full shrink text-sm leading-5 text-mint-100">{reviewDateLabel(currentRange)} · {currency}</Text>
+          <Pressable accessibilityRole="button" onPress={openReport} className="min-h-[44px] min-w-[44px] max-w-full flex-row items-center gap-2 rounded-lg px-2 py-1 hover:bg-white/10 active:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300 android:min-h-[48px]">
+            <Text className="min-w-0 shrink text-sm font-semibold text-mint-100 web:[overflow-wrap:anywhere]">Open latest 7 days in Reports</Text>
+            <DecorativeIcon name="arrow-forward" size={15} color="#A2EBC5" />
+          </Pressable>
+        </View>
       </View>
       <View className="flex-row flex-wrap gap-x-4 gap-y-3 border-t border-white/20 pt-3 sm:gap-x-7 sm:pt-4">
         <FlowMeasure label="Money in" current={current.inflowCents} previous={previous?.inflowCents ?? null} compare={compare} maximum={maximum} currency={currency} />
@@ -94,10 +100,6 @@ export function WeeklyFlow({ model, currency, currentRange, previousRange, compa
             <Text className="text-sm font-semibold text-mint-100">Retry prior activity</Text>
           </Pressable>
         ) : null}
-        <Pressable accessibilityRole="button" onPress={openReport} className="min-h-11 flex-row items-center gap-2 self-start rounded-lg px-2 hover:bg-white/10 active:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300">
-          <Text className="text-sm font-semibold text-mint-100">Open weekly report</Text>
-          <DecorativeIcon name="arrow-forward" size={15} color="#A2EBC5" />
-        </Pressable>
       </View>
     </View>
   );

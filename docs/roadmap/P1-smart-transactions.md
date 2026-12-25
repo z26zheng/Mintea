@@ -9,6 +9,11 @@ related changes together. [Editing saved activity and Undo](#editing-saved-activ
 
 ### Find a purchase
 
+On a narrow phone, open **Actions** to refresh, import a statement or
+select several transactions. **Add**, Search and Filters stay on the
+page. Closing Import returns to Actions. On wider screens the tools
+appear directly above the list.
+
 Search for `coffee seattle` to find `COFFEE SHOP #123 SEATTLE`, or a
 purchase with Coffee in the merchant name and Seattle in the memo. The
 matcher first looks for a literal fragment in the merchant, description,

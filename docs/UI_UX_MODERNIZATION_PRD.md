@@ -11,6 +11,38 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 
 ## December 2026 review
 
+### Small screens and large text
+
+- Make the first balance readable before asking for earlier balances.
+  On a short landscape screen, drop the redundant **Current total**
+  caption before reducing the space for the amount. Keep the recording
+  date or partial coverage alongside a dated balance. Show the full date
+  to screen readers when the visible date is abbreviated.
+- Preserve the sign, currency, thousands groups and cents at 200% text
+  size. Let a long negative amount wrap between digit groups. Keep all
+  five tab labels in order when navigation needs two rows.
+- Keep **Add** and **Actions** next to each other on narrow phones.
+  On Activity, group Refresh, Import and Select under Actions. Keep
+  Search and Filters usable at 200% text size. A short ledger should
+  end with the last entry. A long one should still page to its oldest
+  purchase.
+- Keep Search and Profile within reach when a tablet's sidebar scrolls.
+  Page through full rows where they fit. Keep the focused destination
+  visible and return focus when an overlay closes.
+- On Bills, put the date range and due amount near the top. Let the
+  actions wrap at larger text sizes, including **Review bill requests**.
+  Keep the shortcut on the same control when a follow-up arrives.
+- On Activity, keep Search editable in landscape, leave room for the
+  first purchase and group entries under their posting dates. On Budget,
+  give a first-time reader a choice of a monthly cap or a category limit.
+  Keep a purchase draft intact when the phone rotates and the tools move.
+- Distinguish a first visit to Bills from a schedule with no payment in
+  the selected dates. Clear amounts and empty-state copy together when a
+  household changes or a refresh, offline device or new day invalidates
+  the schedule.
+
+See the [small-screen verification results](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25).
+
 ### Account access and daily use
 
 - Show **Profile & sign out** on the compact shortcut beside Search

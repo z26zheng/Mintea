@@ -93,7 +93,7 @@ function billDevice() {
 }
 
 function workspace({ historyStatus = 'checking', bills = [], events = [], initialFocus = true, canSaveFiles = false,
-  width = 393, fontScale = 1, platform = 'android', storage = billDevice(), random, storageWait, saveTextFile } = {}) {
+  width = 393, fontScale = 1, platform = 'android', storage = billDevice(), random, storageWait, saveTextFile, hasBillFollowUp = false } = {}) {
   const slots = [];
   const data = { today, defaultCurrency: 'USD', bills, events, tracked: bills, upcoming: events, accounts: [],
     overdue: [], overdueEstimates: [], suggestions: [], hidden: [], movedDates: [], occurrenceMarks: [] };
@@ -102,6 +102,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   let focused = initialFocus;
   let currentSession = true;
   let retries = 0;
+  let followUpRefreshes = 0;
   const trackingRefreshes = [];
   const focusEvents = [];
   const browserEvents = new Map();
@@ -199,7 +200,13 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/BillCalendar': elements('BillCalendar'),
     '../../components/BillCancellationDialog': elements('BillCancellationDialog'),
     '../../components/AssistedBillIntake': elements('AssistedBillIntake'),
-    '../../components/AssistedBillHistory': elements('AssistedBillHistory'),
+    '../../components/AssistedBillHistory': {
+      ...elements('AssistedBillHistory'),
+      useAssistedBillFollowUp: (active) => ({
+        hasFollowUp: active && hasBillFollowUp && currentSession,
+        refresh: () => { if (active && currentSession) followUpRefreshes++; },
+      }),
+    },
     '../../components/BillPrivateRequest': elements('BillPrivateRequest'),
     '../../components/DialogFocusReturn': elements('DialogFocusReturn'),
     '../../components/BillSavingsDialog': elements('BillSavingsDialog'),
@@ -228,6 +235,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     focus(value) { focused = value; },
     endSession() { currentSession = false; },
     get retries() { return retries; },
+    get followUpRefreshes() { return followUpRefreshes; },
     render() {
       cursor = 0;
       effects = [];
@@ -250,10 +258,36 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
         find: (type, label) => find(type, label)?.props,
         key: (type) => find(type)?.key,
         parent: (type, label) => find(type, label)?.parent,
+        position: (type, label) => nodes.indexOf(find(type, label)),
       };
     },
   };
 }
+
+test('Bills gives a current owner a private follow-up action with no request information in routing', () => {
+  const ui = workspace({ hasBillFollowUp: true, historyStatus: 'ready' });
+  ui.render().find('Pressable', 'Refresh bills').onPress();
+  assert.equal(ui.followUpRefreshes, 1);
+  const trigger = ui.render().find('Button', 'Review bill requests');
+  assert.equal(trigger.disabled, false);
+  trigger.onPress();
+  const history = ui.render().find('AssistedBillHistory');
+  assert.equal(history.initialFollowUp, true);
+  assert.equal(history.initialId, undefined);
+  assert.deepEqual(ui.searchParams, {});
+  assert.deepEqual(ui.destinations, []);
+  history.close();
+  assert.equal(ui.render().find('AssistedBillHistory'), undefined);
+
+  ui.focus(false);
+  assert.equal(ui.render().find('Button', 'Review bill requests'), undefined);
+  assert.equal(ui.render().find('Button', 'Bill requests').disabled, true);
+  ui.focus(true);
+  const openBeforeSwitch = ui.render().find('Button', 'Review bill requests').onPress;
+  ui.endSession();
+  openBeforeSwitch();
+  assert.equal(ui.render().find('AssistedBillHistory'), undefined);
+});
 
 test('a private posted-payment review is available from Upcoming and Manage and never outlives its scope', () => {
   const account = { id: 'debit', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
@@ -888,8 +922,21 @@ test('request history waits for a verified scope and remains reachable when sche
 });
 
 test('the narrow Bills header places refresh with the title and preserves the labeled actions', () => {
-  for (const [width, fontScale] of [[320, 1], [560, 1.8]]) {
+  for (const [width, fontScale, markerWidth, compact] of [[320, 1, 16, true], [320, 2, 16, false], [560, 2, 16, false], [320, 1, 32, false]]) {
     const ui = workspace({ platform: 'web', width, fontScale, historyStatus: 'ready' });
+    ui.render().all('View').find(({ testID }) => testID === 'bills-text-scale')
+      .onLayout({ nativeEvent: { layout: { width: markerWidth } } });
+    const upcoming = ui.render();
+    const keyboardOrder = [
+      upcoming.position('Pressable', 'Refresh bills'), upcoming.position('ProfileShortcut'),
+      upcoming.position('Button', 'Bill requests'), upcoming.position('FamilyBillSchedules'),
+      upcoming.position('Pressable', 'Add bill'), upcoming.position('Pressable', 'Upcoming'),
+      upcoming.position('Pressable', 'Calendar'), upcoming.position('Pressable', 'Subscriptions'),
+      upcoming.position('Pressable', 'Manage'), upcoming.position('BillSummary'),
+    ];
+    assert.ok(keyboardOrder.every((position, i) => position >= 0 && (i === 0 || position > keyboardOrder[i - 1])));
+    assert.ok(upcoming.find('BillSummary').needsSetup);
+
     ui.render().find('Pressable', 'Subscriptions').onPress();
     const page = ui.render();
     assert.equal(page.parent('Pressable', 'Refresh bills'), page.parent('Text', 'Bills'));
@@ -898,6 +945,15 @@ test('the narrow Bills header places refresh with the title and preserves the la
     const refresh = page.find('Pressable', 'Refresh bills');
     assert.match(refresh.className, /\bh-12\b.*\bw-12\b/);
     assert.match(page.find('Pressable', 'Add subscription').className, /\bmin-h-12\b/);
+    assert.equal(page.find('FamilyBillSchedules').compact, compact);
+    assert.equal(page.parent('FamilyBillSchedules').className.includes('items-stretch'), compact);
+    assert.equal(page.find('Button', 'Bill requests').className, compact ? 'flex-1 !px-2' : undefined);
+    for (const label of ['Upcoming', 'Calendar', 'Subscriptions', 'Manage']) {
+      const mode = page.find('Pressable', label);
+      assert.match(mode.className, /\bmin-h-11 min-w-11\b/);
+      assert.equal(mode.className.includes('w-1/2'), !compact);
+      assert.equal(mode.children[1].props.children, label);
+    }
     assert.equal(refresh.children.props.name, 'refresh');
     assert.equal(page.all('DecorativeIcon').some(({ name }) => name === 'add'), false);
     assert.equal(page.find('Pressable', 'Subscriptions')['aria-pressed'], true);
@@ -906,6 +962,37 @@ test('the narrow Bills header places refresh with the title and preserves the la
     refresh.onPress();
     assert.equal(ui.retries, 1);
   }
+});
+
+test('the compact Bills follow-up cue and ordinary history share one trigger and return target', () => {
+  const ui = workspace({ platform: 'web', width: 320, historyStatus: 'ready', hasBillFollowUp: true });
+  const before = ui.render();
+  const action = before.find('Button', 'Review bill requests');
+  const target = ui.control();
+  action.ref.current = target;
+  assert.equal(action.className, 'flex-[1.35] !px-2');
+  assert.equal(before.find('Button', 'Bill requests'), undefined);
+  assert.equal(before.parent('Button', 'Review bill requests'), before.parent('FamilyBillSchedules'));
+  action.onPress();
+  const opened = ui.render();
+  assert.equal(opened.find('AssistedBillHistory').initialFollowUp, true);
+  assert.equal(opened.find('DialogFocusReturn').fallback.current, target);
+  assert.equal(opened.find('Button', 'Bill requests').ref, action.ref);
+  assert.ok(opened.find('FamilyBillSchedules').disabled);
+  opened.find('AssistedBillHistory').close();
+  assert.equal(ui.render().find('Button', 'Review bill requests').ref.current, target);
+});
+
+test('the wide Bills header keeps refresh and the full-sized actions together', () => {
+  const page = workspace({ platform: 'web', width: 1280, historyStatus: 'ready' }).render();
+  const actionRow = page.parent('Pressable', 'Add bill');
+  assert.equal(page.parent('Pressable', 'Refresh bills'), actionRow);
+  assert.equal(page.parent('Button', 'Bill requests'), actionRow);
+  assert.equal(page.parent('FamilyBillSchedules'), actionRow);
+  assert.equal(page.find('FamilyBillSchedules').compact, false);
+  assert.equal(page.find('Button', 'Bill requests').className, undefined);
+  assert.equal(page.find('Pressable', 'Add bill').children[0].props.name, 'add');
+  assert.ok(page.find('Text', 'Bills & subscriptions'));
 });
 
 test('Manage search finds bills across status counts and keeps hidden schedules in their own list', () => {
@@ -1285,7 +1372,8 @@ test('Upcoming and Subscriptions agree on duplicate counts for the verified read
 test('Upcoming offers one calendar action in both the compact and side-by-side empty states', () => {
   for (const [width, contentWidth] of [[320, 320], [1440, 1120]]) {
     const ui = workspace({ platform: 'web', width, historyStatus: 'ready' });
-    ui.render().all('View').find(({ onLayout }) => onLayout).onLayout({ nativeEvent: { layout: { width: contentWidth } } });
+    ui.render().all('View').find(({ testID }) => testID === 'bills-workspace')
+      .onLayout({ nativeEvent: { layout: { width: contentWidth } } });
     const page = ui.render();
     const inlineCalendar = contentWidth >= 1040;
     assert.equal(Boolean(page.find('BillCalendar')), inlineCalendar);
@@ -1366,7 +1454,8 @@ test('paid and skipped confirmations open the exact updated occurrence and retur
     const wide = status === 'paid';
     const ui = workspace({ historyStatus: 'ready', bills: [bill], events: [other, due], width: wide ? 1440 : 393 });
     if (wide) {
-      ui.render().all('View').find(({ onLayout }) => onLayout).onLayout({ nativeEvent: { layout: { width: 1120 } } });
+      ui.render().all('View').find(({ testID }) => testID === 'bills-workspace')
+        .onLayout({ nativeEvent: { layout: { width: 1120 } } });
       ui.render().find('BillCalendar').onSelect(today);
     }
     const pending = Promise.withResolvers();
