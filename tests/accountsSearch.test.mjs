@@ -6,6 +6,7 @@ import * as accounts from '../packages/core/src/domain/accounts.ts';
 import { filterAccountsForList } from '../packages/core/src/domain/accountList.ts';
 import { visibleCreditCards } from '../packages/core/src/domain/cardUsage.ts';
 import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
+import { formatMoney } from '../packages/core/src/domain/money.ts';
 import * as overview from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
@@ -22,7 +23,7 @@ function account(id, currency = 'USD', overrides = {}) {
   };
 }
 
-function accountsPage(rows, width = 390) {
+function accountsPage(rows, width = 390, fontScale = 1) {
   const states = [];
   const visits = [];
   const scrolls = [];
@@ -54,6 +55,7 @@ function accountsPage(rows, width = 390) {
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
     'react-native': {
       ...types('Pressable RefreshControl ScrollView Text TextInput View'), Platform: { OS: 'web' },
+      useWindowDimensions: () => ({ width, fontScale }),
     },
     'react-native-safe-area-context': types('SafeAreaView'),
     'expo-router': {
@@ -89,6 +91,7 @@ function accountsPage(rows, width = 390) {
     '../../components/RecentManualAccountRecovery': types('RecentManualAccountRecovery'),
     '../../components/accounts/AccountOutcomeNotice': types('AccountOutcomeNotice'),
     '../../components/accounts/CardUsageSummary': types('CardUsageSummary'),
+    '../../components/accounts/FittedAccountBalance': types('FittedAccountBalance'),
     '../../components/AccountRow': types('AccountRow'),
     '../../components/overview/Welcome': types('Welcome'),
   };
@@ -110,6 +113,10 @@ function accountsPage(rows, width = 390) {
       rows: tree.filter(({ props }) => props.account && props.label).map(({ props }) => props),
       input: tree.find(({ type }) => type === 'TextInput')?.props,
       summary: tree.find(({ type }) => type?.name === 'AccountsSummary')?.props,
+      balances: () => {
+        const summary = tree.find(({ type }) => type?.name === 'AccountsSummary');
+        return nodes(summary.type(summary.props)).filter(({ type }) => type === 'FittedAccountBalance').map(({ props }) => props);
+      },
       checked: tree.find(({ props }) => props['aria-checked'])?.props.children[1].props.children,
       status: tree.find(({ props }) => props.accessibilityLiveRegion === 'polite')?.props.children.join(''),
       hidden: tree.find(({ props }) => props.accessibilityLabel?.includes('hidden accounts ('))?.props,
@@ -129,6 +136,77 @@ function accountsPage(rows, width = 390) {
     openRecoveryFromSearch() { params = { ...params, reviewRemoved: '1' }; },
   };
 }
+
+test('Accounts uses the fitted balance for signed net worth and both subtotals', () => {
+  const page = accountsPage([
+    account('Cash', 'USD', { is_asset: true, include_in_net_worth: true, current_balance_cents: 432198 }),
+    account('Loan', 'USD', { is_asset: false, include_in_net_worth: true, current_balance_cents: -987654 }),
+  ], 320, 2);
+  assert.deepEqual(page.render().balances(), [
+    { cents: -555456, currency: 'USD' },
+    { cents: 432198, currency: 'USD', size: 'detail' },
+    { cents: 987654, currency: 'USD', size: 'detail' },
+  ]);
+});
+
+function fittedBalance(os, fontScale = 1) {
+  const file = new URL('../apps/mintea/components/accounts/FittedAccountBalance.tsx', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const slots = [];
+  let next = 0;
+  const jsx = (type, props) => ({ type, props });
+  const modules = {
+    react: { useState(initial) {
+      const index = next++;
+      return [slots[index] ?? initial, (value) => { slots[index] = value; }];
+    } },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react-native': { Text: 'Text', View: 'View', Platform: { OS: os }, useWindowDimensions: () => ({ width: 320, fontScale }) },
+    '@mintea/core': { formatMoney },
+    '../ui': { Money: 'Money' },
+  };
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => modules[name], exports);
+  return (props) => {
+    next = 0;
+    return exports.FittedAccountBalance(props);
+  };
+}
+
+test('the measured balance fits ordinary text and preserves exact sign, currency and decimals when it reflows', () => {
+  const layout = (width) => ({ nativeEvent: { layout: { width } } });
+  for (const os of ['web', 'ios', 'android']) {
+    const render = fittedBalance(os, os === 'web' ? 1 : 2);
+    const ordinary = { cents: 432198, currency: 'USD' };
+    let tree = render(ordinary);
+    tree.props.onLayout(layout(254));
+    if (os === 'web') {
+      assert.match(render(ordinary).props.children[1].props.className, /text-4xl/);
+      assert.equal(tree.props.children[0].props['aria-hidden'], true);
+      tree.props.children[0].props.onLayout(layout(32));
+    }
+    tree.props.onLayout(layout(190));
+    assert.match(render(ordinary).props.children[1].props.className, /text-xl/);
+
+    const cents = -1234567890;
+    const amount = formatMoney(cents, { currency: 'CHF' });
+    const text = render({ cents, currency: 'CHF' }).props.children[1];
+    assert.equal(text.props.accessibilityLabel, amount);
+    assert.equal(text.props.numberOfLines, undefined);
+    assert.equal(text.props.maxFontSizeMultiplier, undefined);
+    const children = text.props.children;
+    const visible = typeof children === 'string' ? children.replaceAll('\u200B', '') : children.filter((part) => typeof part === 'string').join('');
+    assert.equal(visible, amount);
+    const finalGroup = typeof children === 'string' ? children.split('\u200B').at(-1) : children.at(-1);
+    assert.equal(finalGroup, '678.90');
+
+    const unavailable = render({ cents: null, currency: 'CHF' });
+    assert.equal(unavailable.type, 'Money');
+    assert.equal(unavailable.props.cents, null);
+  }
+});
 
 test('phone Accounts offers Profile during setup, loading, recovery and everyday use', () => {
   const page = accountsPage([]);
