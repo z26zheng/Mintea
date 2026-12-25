@@ -28,6 +28,31 @@ The rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Public web, store and account deletion | Help, Privacy and the deletion request path are implemented. The company section appears when publisher name and support email are configured. The client and outbound email support an approved site origin. | Verify the domain, redirects, mail links, public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
+### Interrupted bank sign-in and alternate imports, December 25
+
+In three local WebKit scenarios at `16302c76`, a reader found the
+statement option before starting Plaid. A lost exchange reply led to
+**Check bank connections**. A review allowed one attempt for another
+bank. The earlier connection appeared later in the saved list. An expired
+return opened Import with no account selected. A Family member could see
+that a shared account had stopped updating without seeing its owner’s
+bank actions. Searching Help for “bank connection interrupted” now leads
+to the review steps.
+
+Both workspace type checks, 234 focused Node tests and 72 Deno tests
+passed. The populated PostgreSQL 17 rehearsal at `d14bb9cc` upgraded
+through 234 migrations. It preserved seven accounts, 303 transactions
+and 2,708 observations. Fifteen authenticated bank callback checks used
+a simulated provider. Two readers tested the private connection status
+and SimpleFIN pilot boundary. Only the selected tester could connect.
+The preview left the ledger unchanged, and forgetting saved access
+succeeded. The release checks rejected 101 altered configurations.
+
+All bank tests used fictional data. Check the configured Link modes,
+provider enrollment, permissions, delayed replies and signed-device
+returns separately before enabling a provider.
+[Connection review](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
+
 ### Custom domain, sign-in and recovery, December 25
 
 At `66f8a417`, two local WebKit scenarios passed at 320 × 568. The default

@@ -801,6 +801,26 @@ use and expires after at most 15 minutes. An expired or malformed return
 opens recovery without starting a new connection. A different phone number
 continues to use the in-page flow.
 
+Deploy the token and exchange workers before enabling the updated
+clients. The web client specifies `webRedirectMode` as `in-page` or
+`sandbox-resume`. Verify the returned mode. A preexisting callback
+setting must never redirect an in-page request on the updated worker.
+Older workers can omit the mode. Keep their legacy redirect setting
+unset during the transition. A conflicting mode or unexpected callback
+must stop Link. For Sandbox resume, also test a missing callback, a
+different origin and a non-Sandbox household.
+
+The client gives token creation and sign-in rechecks 15 seconds each.
+Exchange and sync each have a 45-second limit. A client timeout leaves
+the server outcome unknown. From **Review bank connections**, choose
+**Check bank connections**. The authenticated `plaid-exchange` status
+request reads counts for the current owner, household and environment.
+Check the `private, no-store` response. Only `pending`, `uncertain` or
+`none` should reach the client. A missing receipt can coincide with a
+saved connection. Check that the saved list refreshes and a stale review
+cannot start an additional connection. Confirm that the status request
+makes no provider calls and returns no bank identifiers or credentials.
+
 Existing web clients can still use `PLAID_REDIRECT_URI` on the same origin
 at `/link/oauth`. Remove stale settings. Registering a URI alone does not
 add a resume flow to legacy clients. Older deployments that reused this
