@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -162,6 +163,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   }, browser);
   const { Import } = loadRouteModule('app/import/index.tsx', {
     ...common,
+    'expo-crypto': { randomUUID },
     react: { ...react, useLayoutEffect: react.useEffect },
     '@tanstack/react-query': {
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : queryKey[0] === 'categoryTree' ? tree : { isSuccess: true, data: accounts },
@@ -354,6 +356,14 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
     const request = view.requests.at(-1);
     assert.equal(request.approval, undefined);
     assert.equal(request.input.accountId, 'family');
+    assert.match(request.input.bankStatement.requestId, /^[a-f0-9-]{36}$/);
+    assert.equal(request.input.bankStatement.format, 'simplefin');
+    assert.equal(request.input.bankStatement.readerId, 'reader');
+    assert.deepEqual(request.input.bankStatement.destination, {
+      household_id: 'home', owner_user_id: 'reader', visibility: 'family',
+      type: 'depository', name: 'Travel checking', is_manual: true,
+      plaid_account_id: undefined, plaid_item_id: undefined,
+    });
     assert.deepEqual(request.input.rows.map(({ amountCents }) => amountCents), [-149,2199]);
     assert.doesNotMatch(JSON.stringify(request.input), /First bank|Second bank|2500|SimpleFIN/);
     await view.complete({ plan: { toImport: request.input.rows, duplicates: [], possibleMatches: [],
@@ -362,6 +372,7 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
     if (os === 'web') {
       view.show().button('Import 2 transactions').onPress();
       assert.deepEqual(view.requests.at(-1).approval.approved, [2,3]);
+      assert.equal(view.requests.at(-1).input, request.input);
     } else {
       const stale = view.show().button('Import 2 transactions');
       view.background();
@@ -412,6 +423,10 @@ test('OFX and QFX use the reviewed import path and require confirmation for the 
     confirmed.button('Preview import').onPress();
     const input = view.requests.at(-1).input;
     assert.equal(input.accountId, 'private-card');
+    assert.equal(input.bankStatement.format, format);
+    assert.equal(input.bankStatement.destination.type, 'credit');
+    assert.equal(input.bankStatement.destination.visibility, 'private');
+    assert.doesNotMatch(JSON.stringify(input), /fixture-charge|fixture-return|1111222233334444/);
     assert.deepEqual(input.rows.map(({ date, amountCents }) => [date, amountCents]), [['2026-12-23', -1275], ['2026-12-24', 450]]);
     assert.equal(view.requests.at(-1).approval, undefined);
     const [duplicate, refund] = input.rows;
@@ -419,7 +434,42 @@ test('OFX and QFX use the reviewed import path and require confirmation for the 
       imported: 0, changed: false });
     view.show().button('Import 1 transaction').onPress();
     assert.deepEqual(view.requests.at(-1).approval.approved, [refund.line]);
+    assert.equal(view.requests.at(-1).input.bankStatement.requestId, input.bankStatement.requestId);
   }
+});
+
+test('a lost statement reply keeps its receipt for Check and rotates it after a confirmed partial import', async () => {
+  const destination = { ...account, plaid_item_id: null, plaid_account_id: null, current_balance_cents: 34100 };
+  const view = workflow([destination]);
+  const source = { name: 'Sample', currency: 'USD', balanceCents: -104, transactions: [
+    { date: '2026-12-12', amountCents: -149, description: 'Coffee' },
+    { date: '2026-12-20', amountCents: -149, description: 'Coffee' },
+  ] };
+  view.show().bridge.onChoose(source, { accounts: [source], skippedPendingCount: 0, warnings: [] });
+  view.show().accountPicker.onSelect(destination);
+  view.show().singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  const { input } = view.requests.at(-1);
+  assert.equal('current_balance_cents' in input.bankStatement.destination, false);
+  const [purchase, similar] = input.rows;
+  const plan = { rows: input.rows, toImport: [purchase], duplicates: [], possibleMatches: [similar], pendingMatches: [] };
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).approval.approved, [purchase.line]);
+  view.backend.import = async () => { throw new Error('Reply lost'); };
+  await view.runRequest();
+  view.show().button('Check for imported rows').onPress();
+  const check = view.requests.at(-1);
+  assert.equal(check.approval, undefined);
+  assert.deepEqual(check.input, input);
+  // Here the write never reached the server. Confirming again still uses the original receipt.
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).input, input);
+  await view.complete({ plan, imported: 1, changed: false });
+  view.show().button('Preview again').onPress();
+  assert.notEqual(view.requests.at(-1).input.bankStatement.requestId, input.bankStatement.requestId);
+  assert.equal(view.requests.at(-1).approval, undefined);
 });
 
 test('a malformed QFX never opens a preview or exposes the selected filename', async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
+import { randomUUID } from 'expo-crypto';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
@@ -160,6 +161,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [reviewRevision, setReviewRevision] = useState(0);
   const activeRequest = useRef(false);
   const importController = useRef<AbortController | null>(null);
+  // A lost reply can be checked without re-posting or relying on an ambiguous
+  // date and amount match. This receipt belongs only to this review.
+  const statementRequest = useRef<{ key: string; id: string } | null>(null);
   // Keep only line numbers from an unconfirmed submission. A later match
   // proves that an entry exists, not which request created it.
   const unconfirmed = useRef<{ key: string; lines: Set<number> } | null>(null);
@@ -256,7 +260,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     (!selectedAmountSign || (selectedAmountSign === 'direction-column' && columns.direction === undefined));
   const destinationIdentity = selected ? csvImportDestinationIdentity(selected) : undefined;
   const reportingYear = Number(today.slice(0, 4));
-  const setupKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, selected?.name, resolvedSourceValue, confirmedSingleAccount,
+  const setupKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, selected?.name,
+    selected?.is_manual, selected?.plaid_item_id, selected?.plaid_account_id, resolvedSourceValue, confirmedSingleAccount,
     columns, dateOrder, selectedAmountSign, amountFormat, reportingYear]);
   const descriptionChoice = numberChoice?.key === setupKey ? numberChoice.value : null;
   const reviewKey = JSON.stringify([setupKey, descriptionChoice]);
@@ -407,6 +412,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         void queryClient.invalidateQueries();
       } else if (approval) {
         receipt.clearStatement();
+        statementRequest.current = null;
         const lines = new Set(approval.approved);
         const outcome = csvImportOutcome(result.plan, scope.skipped, { approval, imported: result.imported });
         recordMapping(scope.sourceKey, scope.destination, outcome);
@@ -738,6 +744,27 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   function submit(commit: boolean) {
     if (activeRequest.current || pendingSourceChange.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
         (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
+    let input: CsvImportInput;
+    if (commit && activeReview) input = activeReview.input;
+    else {
+      input = { accountId: selected.id, currency: selected.currency, rows: parsed.rows };
+      if (bankStatement) {
+        if (statementRequest.current?.key !== reviewKey) {
+          try {
+            statementRequest.current = { key: reviewKey, id: randomUUID() };
+          } catch {
+            setError('Could not start this statement review. Reopen Mintea and try again.');
+            focus.request('response');
+            return;
+          }
+        }
+        const { name, owner_user_id, household_id, visibility, type, is_manual, plaid_item_id, plaid_account_id } = selected;
+        input.bankStatement = {
+          format: bankStatement.format, readerId, requestId: statementRequest.current.id,
+          destination: { name, owner_user_id, household_id, visibility, type, is_manual, plaid_item_id, plaid_account_id },
+        };
+      }
+    }
     if (Platform.OS !== 'web') Keyboard.dismiss();
     activeRequest.current = true;
     focus.request('response');
@@ -746,7 +773,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     importController.current = controller;
     run.mutate({
       controller, attempt: reviewAttempt,
-      input: commit && activeReview ? activeReview.input : { accountId: selected.id, currency: selected.currency, rows: parsed.rows },
+      input,
       scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
         identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
         sourceName, skipped: parsed.problems.length },
@@ -844,7 +871,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                             : 'Choose a CSV, OFX or QFX export from your bank or card issuer.'} />
                     </View>
                   </View>
-                  {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
+                  {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
                   {!source ? <SimplefinConnection disabled={exitBusy || profileUnavailable || !!exit.confirmation}
                     destinationCurrencies={accounts.isSuccess && !accounts.isPaused ? bridgeCurrencies : []}
                     onBusyChange={setBridgeBusy} onChoose={chooseBridgeAccount} /> : null}
@@ -1056,7 +1083,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   ) : null}
                   {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
                     <ImportPreview key={`preview-${reviewRevision}`} rows={parsed.rows} skipped={parsed.problems}
-                      unassigned={parsed.unassignedProblems} plan={plan} sourceNumber={sourceNumber}
+                      unassigned={parsed.unassignedProblems} plan={plan} sourceNumber={sourceNumber} bankStatement={!!bankStatement}
                       approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy} categories={kept?.byLine}
                       onOverride={(line) => setOverrides((current) => current.includes(line)
                         ? current.filter((value) => value !== line) : [...current, line])} />
@@ -1182,8 +1209,9 @@ type ReviewTab = 'included' | 'duplicates' | 'possible' | 'pending' | 'skipped' 
 const PAGE_SIZE = 8;
 
 function ImportPreview({
-  rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories, sourceNumber,
+  rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories, sourceNumber, bankStatement,
 }: {
+  bankStatement: boolean;
   rows: ParsedRow[]; skipped: RowProblem[]; unassigned?: RowProblem[]; plan: ImportPlan | null; approvedRows: ParsedRow[];
   overrides: number[]; currency: string | undefined; busy: boolean; onOverride: (line: number) => void;
   categories?: ReadonlyMap<number, string> | undefined;
@@ -1243,7 +1271,9 @@ function ImportPreview({
         <Text className={detailText}>These rows may match pending bank activity. Preview again after the bank posts the hold or after the retry date shown for a removed hold.</Text>
       ) : null}
       {current === 'possible' && possible.length ? (
-        <Text className={detailText}>A posted entry matches the amount and either the posting date or the bank’s purchase date. Include a row only if you’ve checked that it represents a separate transaction.</Text>
+        <Text className={detailText}>{bankStatement
+          ? 'The same amount appears on this date, a nearby posting date or the bank’s purchase date. Even identical purchases can be separate. Include a row only after checking Activity.'
+          : 'A posted entry matches the amount and either the posting date or the bank’s purchase date. Include a row only if you’ve checked that it represents a separate transaction.'}</Text>
       ) : null}
       {list.length ? (
         <View>
