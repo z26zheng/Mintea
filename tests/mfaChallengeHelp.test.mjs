@@ -56,6 +56,7 @@ function screen(platform, initialCheck = false) {
     },
     'react-native-safe-area-context': {}, 'react-native-svg': {}, '@expo/vector-icons/Ionicons': {}, '../BrandMark': {}, '../ui': {},
     '../../lib/theme': {}, '../../lib/formKeyboard': {}, '../../lib/authFlow': flow, '../../lib/useUnobscuredWindowHeight': {},
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
     '../../lib/auth': { useAuth: () => auth },
     '@mintea/core': {
       isAuthenticatorCode: (code) => /^\d{6}$/.test(code),

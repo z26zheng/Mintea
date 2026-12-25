@@ -9,7 +9,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
-import { MinteaLockup } from '../BrandMark';
+import { MinteaLockup, MinteaMark } from '../BrandMark';
 import { DecorativeIcon } from '../ui';
 import { useTheme } from '../../lib/theme';
 import { authKeyboardSubmission } from '../../lib/authFlow';
@@ -20,12 +20,15 @@ type Icon = React.ComponentProps<typeof Ionicons>['name'];
 export type NativeAuthHome = { disabled: boolean; onPress?: (() => void) | undefined };
 
 export const authKeyboardSubmit = authKeyboardSubmission(Platform.OS);
+// The shared Field keeps its scalable font. Limit fixed layout geometry to narrow web forms.
+export const narrowAuthField = 'web:[&_input]:!min-h-[48px] web:[&_input]:!px-[12px] web:[&_input]:!py-[4px]';
 
 export function dismissNativeAuthKeyboard() {
   if (Platform.OS !== 'web') Keyboard.dismiss();
 }
 
-export function AuthFrame({ title, headingNotice, description, announceDescription, glyph, nativeHome, compact = false, layoutHeight, webFocus, children }: {
+export function AuthFrame({ title, headingNotice, description, announceDescription, glyph, nativeHome, compact = false, narrowWebForm = false,
+  layoutHeight, webFocus, children }: {
   title: string;
   headingNotice?: string | null;
   description?: string | undefined;
@@ -33,6 +36,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
   glyph?: Icon;
   nativeHome?: NativeAuthHome | undefined;
   compact?: boolean;
+  narrowWebForm?: boolean;
   layoutHeight?: number;
   webFocus?: RefObject<View | null> | undefined;
   children?: ReactNode;
@@ -73,9 +77,15 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
             keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
             contentContainerClassName="grow"
           >
-            <View className={`grow ${isDesktop ? 'px-10 py-7' : `px-4 sm:px-6 ${compact ? 'py-3' : 'py-4'}`}`}>
-              <View className="flex-row flex-wrap items-center justify-between gap-3">
-                <MinteaLockup compact />
+            <View className={`grow ${narrowWebForm ? 'px-[16px] py-[12px]' : isDesktop ? 'px-10 py-7'
+              : `px-4 sm:px-6 ${compact ? 'py-3' : 'py-4'}`}`}>
+              <View className={`flex-row flex-wrap items-center justify-between ${narrowWebForm ? 'gap-[8px]' : 'gap-3'}`}>
+                {narrowWebForm ? (
+                  <View className="max-w-full flex-row items-center gap-[8px]">
+                    <View aria-hidden className="shrink-0"><MinteaMark size={32} /></View>
+                    <Text className="min-w-0 shrink text-[1.125rem] font-bold leading-[1.15] tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">Mintea</Text>
+                  </View>
+                ) : <MinteaLockup compact />}
                 {!isNative || nativeHome ? (
                   <Link href="/" dismissTo asChild>
                     <Pressable
@@ -84,10 +94,12 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
                       accessibilityLabel="Home"
                       disabled={homeDisabled}
                       accessibilityState={{ disabled: homeDisabled }}
-                      className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-1.5 rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${homeDisabled ? 'opacity-60' : ''}`}
+                      className={`ios:min-h-[44px] android:min-h-[48px] flex-row items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${
+                        narrowWebForm ? 'min-h-[44px] min-w-[44px] max-w-full gap-[6px] px-[8px]' : 'min-h-11 gap-1.5 px-2'
+                      } ${homeDisabled ? 'opacity-60' : ''}`}
                     >
                       <DecorativeIcon name="arrow-back" size={15} color="#138661" />
-                      <Text className="text-sm font-semibold text-ink-600 dark:text-ink-300">
+                      <Text className={`text-sm font-semibold text-ink-600 dark:text-ink-300 ${narrowWebForm ? 'min-w-0 shrink leading-[1.2] web:[overflow-wrap:anywhere]' : ''}`}>
                         Home
                       </Text>
                     </Pressable>
@@ -95,13 +107,15 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
                 ) : null}
               </View>
               <View ref={form} role={isNative ? undefined : 'main'}
-                className={`w-full max-w-[410px] grow self-center ${compact ? 'pt-3 pb-4' : isShort ? 'pt-5 pb-4' : 'justify-center py-8'}`}>
+                className={`w-full max-w-[410px] grow self-center ${narrowWebForm ? 'pt-[12px] pb-[16px]'
+                  : compact ? 'pt-3 pb-4' : isShort ? 'pt-5 pb-4' : 'justify-center py-8'}`}>
                 <View className={`gap-3 ${isShort ? 'flex-row items-center' : ''}`}>
                   {glyph ? <AuthGlyph name={glyph} compact={isShort} /> : null}
                   <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1}
                     accessibilityLabel={Platform.OS === 'ios' && headingNotice ? `${title}. ${headingNotice}` : undefined}
                     className={`min-w-0 shrink font-semibold tracking-tight text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] web:focus-visible:outline-none ${
-                      compact ? 'text-[28px] leading-8' : isDesktop && !isShort ? 'text-5xl leading-[1.08]' : 'text-[32px] leading-[37px]'
+                      narrowWebForm ? 'text-[calc(16px_+_0.75rem)] leading-[1.1]' : compact ? 'text-[28px] leading-8'
+                        : isDesktop && !isShort ? 'text-5xl leading-[1.08]' : 'text-[32px] leading-[37px]'
                     }`}>
                     {title}
                   </Text>
@@ -112,7 +126,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
                     {description}
                   </Text>
                 ) : null}
-                <View className={compact ? 'mt-3 gap-2.5' : isShort ? 'mt-4 gap-3' : 'mt-6 gap-4'}>{children}</View>
+                <View className={narrowWebForm ? 'mt-[12px] gap-[10px]' : compact ? 'mt-3 gap-2.5' : isShort ? 'mt-4 gap-3' : 'mt-6 gap-4'}>{children}</View>
               </View>
             </View>
           </ScrollView>
@@ -206,7 +220,7 @@ function BrandPanel() {
   );
 }
 
-export function AuthButton({ label, onPress, icon, secondary = false, loading = false, disabled = false, ref }: {
+export function AuthButton({ label, onPress, icon, secondary = false, loading = false, disabled = false, narrowWebForm = false, ref }: {
   ref?: Ref<View> | undefined;
   label: string;
   onPress: () => void;
@@ -214,6 +228,7 @@ export function AuthButton({ label, onPress, icon, secondary = false, loading = 
   secondary?: boolean;
   loading?: boolean;
   disabled?: boolean;
+  narrowWebForm?: boolean;
 }) {
   const { colors } = useTheme();
   const motion = useMotionAllowed(loading);
@@ -226,7 +241,9 @@ export function AuthButton({ label, onPress, icon, secondary = false, loading = 
       aria-busy={loading}
       disabled={disabled || loading}
       onPress={onPress}
-      className={`min-h-[54px] flex-row items-center justify-center gap-2 rounded-2xl border px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 ${
+      className={`min-h-[54px] flex-row items-center justify-center rounded-2xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 ${
+        narrowWebForm ? 'gap-[8px] px-[14px] py-[8px]' : 'gap-2 px-4 py-3'
+      } ${
         secondary
           ? 'border-ink-300 bg-white hover:bg-ink-50 active:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800'
           : 'border-mint-700 bg-mint-700 hover:bg-mint-800 active:bg-mint-900 dark:border-mint-300 dark:bg-mint-300 dark:hover:bg-mint-200 dark:active:bg-mint-100'
@@ -243,7 +260,7 @@ export function AuthButton({ label, onPress, icon, secondary = false, loading = 
           accessible={false}
         />
       ) : null}
-      <Text className={`min-w-0 shrink text-center text-base font-semibold web:[overflow-wrap:anywhere] ${
+      <Text className={`min-w-0 shrink text-center text-base font-semibold web:[overflow-wrap:anywhere] ${narrowWebForm ? 'leading-[1.2]' : ''} ${
         secondary ? 'text-ink-950 dark:text-ink-50' : 'text-white dark:text-mint-950'
       }`}>
         {label}
