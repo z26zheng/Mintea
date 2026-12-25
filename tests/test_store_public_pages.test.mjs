@@ -277,8 +277,43 @@ test('inert copies before the real metadata and fallback do not interfere with a
   });
 });
 
+test('foreign script and stylesheet references cannot replace active HTML entries', async () => {
+  for (const namespace of ['svg', 'math']) {
+    for (const target of [/<script src="[^"]+"><\/script>/, /<link rel="stylesheet"[^>]+>/]) {
+      await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+        const { pathname } = new URL(url);
+        assert.ok(routes.includes(pathname));
+        const original = markup(pathname);
+        const entry = original.match(target)[0];
+        const foreign = '<' + namespace + '>' + entry + '</' + namespace + '>';
+        return html(original.replace(entry, '').replace('</body>', foreign + '</body>'));
+      }), /does not load the same web client/);
+    }
+  }
+});
+
+test('recognizes HTML JavaScript types on entry elements and asset responses', async () => {
+  const types = [
+    'application/ecmascript', 'application/javascript', 'application/x-ecmascript', 'application/x-javascript',
+    'text/ecmascript', 'text/javascript', 'text/javascript1.0', 'text/javascript1.1', 'text/javascript1.2',
+    'text/javascript1.3', 'text/javascript1.4', 'text/javascript1.5', 'text/jscript', 'text/livescript',
+    'text/x-ecmascript', 'text/x-javascript',
+  ];
+  for (const type of types) {
+    await checkPublishedStorePages(settings, async (url) => {
+      const { pathname } = new URL(url);
+      if (pathname === entryScript) {
+        return new Response('globalThis.mintea = {};', { headers: { 'content-type': type + '; charset=utf-8' } });
+      }
+      if (!routes.includes(pathname)) return asset(pathname);
+      const page = markup(pathname);
+      return html(pathname === '/help' ? page.replace('<script src=', '<script type="' + type.toUpperCase() + '" src=') : page);
+    });
+  }
+});
+
 test('legacy script language is used only when the entry omits type', async () => {
-  for (const attrs of ['language="JAVASCRIPT"', 'language=""', 'type="" language="python"', 'type="module" language="python"']) {
+  for (const attrs of ['language="JAVASCRIPT"', 'language="javascript1.5"', 'language=""', 'type="" language="python"', 'type="module" language="python"']) {
     await checkPublishedStorePages(settings, async (url) => {
       const { pathname } = new URL(url);
       if (!routes.includes(pathname)) return asset(pathname);

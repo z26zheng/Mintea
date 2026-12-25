@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 import { assertPublicClient, checkProductionClientTarget, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
-import { escapeHtml } from './web-html.mjs';
+import { createRequire } from 'node:module';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
 import { validatePublicSupportContact } from '../apps/mintea/lib/publicSupportContact.js';
 import { configuredMinteaOrigin, httpsSiteOrigin, legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
@@ -29,7 +29,7 @@ const publicPageRoutes = ['home', 'help', 'privacy', 'delete-account'];
 const maximumPublicAssets = 24;
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
-    mime: /^(?:text|application)\/(?:java|ecma)script$/ },
+    mime: /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/ },
   style: { label: 'CSS', file: /^\/_expo\/static\/css\/[\w.+-]+\.css$/, accept: 'text/css', mime: /^text\/css$/ },
 };
 
@@ -69,15 +69,6 @@ function productionWebConfig(env, storeWeb) {
   return { origin: store?.origin ?? configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL) ?? legacyMinteaOrigin, webOrigin, contact };
 }
 
-function htmlAttributes(tag) {
-  const attributes = new Map();
-  for (const [, name, double, single, bare] of tag.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
-    const key = name.toLowerCase();
-    if (!attributes.has(key)) attributes.set(key, (double ?? single ?? bare ?? '').trim());
-  }
-  return attributes;
-}
-
 function baselineStylesheet(attributes) {
   if (attributes.get('rel')?.toLowerCase() !== 'stylesheet' || attributes.has('disabled')) return false;
   // Print and conditional links cannot establish the baseline layout.
@@ -89,16 +80,18 @@ function executableScript(attributes) {
   // With no type attribute, HTML uses text/<language> for nonempty legacy
   // language values. An explicit type (including the empty string) wins.
   const language = attributes.get('language');
-  const type = (attributes.get('type') ?? (language ? 'text/' + language : '')).toLowerCase();
-  return !attributes.has('nomodule') && (!type || type === 'module' || publishedAssetTypes.script.mime.test(type));
+  const explicit = attributes.get('type');
+  const type = explicit === undefined ? (language ? 'text/' + language.toLowerCase() : 'text/javascript')
+    : explicit === '' ? 'text/javascript' : explicit.trim().toLowerCase();
+  return !attributes.has('nomodule') && (type === 'module' || publishedAssetTypes.script.mime.test(type));
 }
 
 // A successful Metro export can still have raw Tailwind directives and no
 // layout utilities. Check the CSS the browser loads, including offline demos.
 function webStyleEntries(html) {
   const files = [];
-  for (const { tag, closing, attributes } of pageTags(html)) {
-    if (tag !== 'link' || closing || !baselineStylesheet(attributes)) continue;
+  for (const { tag, attributes } of htmlElements(parsePage(html))) {
+    if (tag !== 'link' || !baselineStylesheet(attributes)) continue;
     const file = attributes.get('href')?.match(/^\/?(_expo\/static\/css\/[\w.+-]+\.css)$/)?.[1];
     if (file && !file.includes('..')) files.push(file);
   }
@@ -164,8 +157,8 @@ export function checkClientExport(platform, directory, env, { productionWeb = fa
 
 function webEntries(html) {
   const files = [];
-  for (const { tag, closing, attributes } of pageTags(html)) {
-    if (tag !== 'script' || closing || !executableScript(attributes)) continue;
+  for (const { tag, attributes } of htmlElements(parsePage(html))) {
+    if (tag !== 'script' || !executableScript(attributes)) continue;
     const file = attributes.get('src')?.match(/^\/?(_expo\/static\/js\/web\/[\w.+-]+\.js)$/)?.[1];
     if (file && !file.includes('..')) files.push(file);
   }
@@ -184,95 +177,82 @@ function publicPagePath(route) {
   return route === 'home' ? '/' : '/' + route;
 }
 
-// Inspect the generated Expo markup without executing it. Read a complete tag
-// (including quoted attributes) at a time. Script text, templates, comments
-// and disabled-JavaScript content cannot supply normal page tags. Scan the
-// contents of a real noscript separately when checking the accessible fallback.
-function* pageTags(html, visibleOnly = false) {
-  const tags = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:-]*)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
-  const hidden = [];
-  for (let match = tags.exec(html); match; match = tags.exec(html)) {
-    const tag = match[2]?.toLowerCase();
-    if (!tag) continue;
-    const closing = match[1] === '/';
-    const raw = match[0];
-    const attributes = htmlAttributes(raw);
-    let fallback;
-    const rawText = /^(?:noscript|script|style|textarea|title|iframe|xmp|noembed|noframes)$/.test(tag);
-    if (!closing && rawText) {
-      const close = new RegExp('</' + tag + '\\s*>', 'gi');
-      close.lastIndex = tags.lastIndex;
-      const end = close.exec(html);
-      if (end && tag === 'noscript') fallback = html.slice(tags.lastIndex, end.index);
-      tags.lastIndex = end ? close.lastIndex : html.length;
-    } else if (!closing && tag === 'plaintext') {
-      return;
+// The deploy job checks its target before installing project dependencies.
+// Load the parser only for web artifacts and the public store-site check.
+const require = createRequire(import.meta.url);
+function parsePage(html, scriptingEnabled = true) {
+  return require('parse5').parse(html, { scriptingEnabled });
+}
+
+function* htmlElements(root, visibleOnly = false) {
+  const stack = [...root.childNodes].reverse();
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node.tagName) continue;
+    if (node.namespaceURI === 'http://www.w3.org/1999/xhtml') {
+      const tag = node.tagName;
+      const attributes = new Map(node.attrs.map(({ name, value }) => [name, value]));
+      // The generated fallback uses a style block and no inline styles.
+      // Do not infer visibility from arbitrary CSS at submission time.
+      if (tag === 'template' || (visibleOnly && (attributes.has('hidden') || attributes.has('inert') ||
+          attributes.has('style') || attributes.has('popover') || attributes.get('aria-hidden')?.toLowerCase() === 'true' ||
+          ((tag === 'dialog' || tag === 'details') && !attributes.has('open'))))) continue;
+      yield { node, tag, attributes };
     }
-    // The generated fallback uses a style block and no inline styles. Refuse
-    // inline-styled containers here. CSS, escapes and custom properties need
-    // browser rendering to verify. Hidden containers can still load assets.
-    const invisible = visibleOnly && (attributes.has('hidden') || attributes.has('inert') ||
-      attributes.has('style') || attributes.has('popover') || attributes.get('aria-hidden')?.toLowerCase() === 'true' ||
-      ((tag === 'dialog' || tag === 'details') && !attributes.has('open')));
-    if (closing && hidden.length) {
-      if (tag === hidden.at(-1)) hidden.pop();
-      continue;
-    }
-    if (!closing && (tag === 'template' || hidden.length || invisible)) {
-      if (!rawText && !/^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/.test(tag)) {
-        hidden.push(tag);
-      }
-      continue;
-    }
-    yield { tag, closing, raw, attributes, index: match.index, fallback };
+    for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push(node.childNodes[i]);
   }
 }
 
-function publicFallback(content, route, contact) {
+function exactText(node) {
+  const [child] = node.childNodes;
+  return node.childNodes.length === 1 && child.nodeName === '#text' ? child.value : '';
+}
+
+function publicFallback(fallback, route, contact) {
   const home = route === 'home';
-  const mainTag = home ? '<main class="mintea-resource">' :
-    '<main class="mintea-resource" data-mintea-resource="' + route + '">';
-  const publisher = escapeHtml(contact.publisher);
-  const byline = home ? '<p data-mintea-publisher-contact>Mintea is operated by ' + publisher + '.</p>'
-    : '<p>Published by ' + publisher + '</p>';
-  const mailbox = '<a href="' + escapeHtml(contact.href) + '">' + escapeHtml(contact.email) + '</a>';
-  let inMain = false, inContact = false, hasPublisher = false, hasEmail = false;
-  let complete = false, deletionReview = false;
-  for (const { tag, raw, attributes, index, closing } of pageTags(content, true)) {
-    if (raw === mainTag) inMain = true;
-    if (!inMain) continue;
-    if (closing && tag === 'main') return complete ? { deletionReview } : null;
-    if (tag === 'section') {
-      if (closing && inContact && hasPublisher && hasEmail) complete = true;
-      inContact = !closing && (home ? attributes.get('id') === 'about' : attributes.has('data-mintea-publisher-contact'));
-      hasPublisher = hasEmail = false;
-    }
-    if (closing) continue;
-    if (inContact && tag === 'p') hasPublisher ||= content.startsWith(byline, index);
-    if (tag === 'a') {
-      if (inContact) hasEmail ||= content.startsWith(mailbox, index);
-      if (raw === '<a href="/security/delete-account">') {
-        deletionReview ||= /^\s*[^<\s][^<]*<\/a>/.test(content.slice(index + raw.length));
+  const byline = home ? 'Mintea is operated by ' + contact.publisher + '.' : 'Published by ' + contact.publisher;
+  for (const { node: main, tag, attributes } of htmlElements(fallback, true)) {
+    if (tag !== 'main' || attributes.get('class') !== 'mintea-resource' ||
+        attributes.get('data-mintea-resource') !== (home ? undefined : route)) continue;
+    let complete = false, deletionReview = false;
+    for (const element of htmlElements(main, true)) {
+      if (element.tag === 'a' && element.attributes.get('href') === '/security/delete-account' && exactText(element.node).trim()) {
+        deletionReview = true;
       }
+      if (element.tag !== 'section' || !(home ? element.attributes.get('id') === 'about' :
+          element.attributes.has('data-mintea-publisher-contact'))) continue;
+      let hasPublisher = false, hasEmail = false;
+      for (const child of htmlElements(element.node, true)) {
+        if (child.tag === 'p' && (!home || child.attributes.has('data-mintea-publisher-contact'))) {
+          hasPublisher ||= exactText(child.node) === byline;
+        }
+        if (child.tag === 'a' && child.attributes.get('href') === contact.href) {
+          hasEmail ||= exactText(child.node) === contact.email;
+        }
+      }
+      complete ||= hasPublisher && hasEmail;
     }
+    if (complete) return { deletionReview };
   }
 }
 
 function checkPublicPage(html, route, { origin, contact }) {
   const path = publicPagePath(route);
+  // With scripting disabled the browser parses body noscript as markup.
+  // The separate script-enabled parse below sees that fallback as text.
+  const document = parsePage(html, false);
   const canonical = [];
-  let inHead = false, headClosed = false, fallback;
-  for (const { tag, closing, raw, attributes, fallback: content } of pageTags(html, true)) {
-    if (tag === 'head' && !headClosed) {
-      inHead = !closing;
-      headClosed = closing;
+  let fallback;
+  for (const { node, tag, attributes } of htmlElements(document, true)) {
+    if (tag === 'link' && node.parentNode.tagName === 'head' &&
+        attributes.get('rel')?.toLowerCase().split(/\s+/).includes('canonical')) {
+      canonical.push(attributes.get('href'));
     }
-    if (inHead && tag === 'link' && !closing && attributes.get('rel')?.toLowerCase().split(/\s+/).includes('canonical')) {
-      canonical.push(raw);
+    if (tag === 'noscript' && node.parentNode.tagName !== 'head' && contact && !fallback) {
+      fallback = publicFallback(node, route, contact);
     }
-    if (headClosed && content && contact && !fallback) fallback = publicFallback(content, route, contact);
   }
-  if (canonical.length !== 1 || canonical[0] !== '<link rel="canonical" href="' + origin + path + '" />') {
+  if (canonical.length !== 1 || canonical[0] !== origin + path) {
     throw new Error('The ' + path + ' page has an unexpected canonical URL. Check the intended website.');
   }
   if (contact && !fallback) {
@@ -306,14 +286,14 @@ function publishedAppEntries(html, pageUrl, path) {
   const entries = [];
   let hasScript = false;
   let hasStylesheet = false;
-  for (const { tag, closing, attributes } of pageTags(html)) {
-    if (closing || !['base', 'link', 'script'].includes(tag)) continue;
+  for (const { tag, attributes } of htmlElements(parsePage(html))) {
+    if (!['base', 'link', 'script'].includes(tag)) continue;
     if (tag === 'base' && attributes.has('href')) {
       throw new Error(`The published ${path} page changes the base URL for app assets.`);
     }
     const rel = attributes.get('rel')?.toLowerCase().split(/\s+/) ?? [];
     const preload = rel.includes('preload') ? attributes.get('as')?.toLowerCase() : undefined;
-    const type = attributes.get('type')?.toLowerCase();
+    const type = attributes.get('type')?.trim().toLowerCase();
     let kind;
     let active = false;
     if ((tag === 'script' && attributes.has('src')) || (tag === 'link' && (rel.includes('modulepreload') || preload === 'script'))) {

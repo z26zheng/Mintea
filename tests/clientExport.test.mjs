@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -514,6 +514,8 @@ test('Vercel checks production and builds previews offline even with production 
     const scripts = join(cwd, 'scripts');
     const bin = join(cwd, 'bin');
     mkdirSync(scripts);
+    mkdirSync(join(cwd, 'node_modules'));
+    symlinkSync(fileURLToPath(new URL('../node_modules/parse5', import.meta.url)), join(cwd, 'node_modules/parse5'), 'junction');
     mkdirSync(bin);
     for (const filename of ['build-vercel.sh', 'build-web-demo.sh', 'check-client-export.mjs', 'web-html.mjs',
       'plaid-ios-association.mjs', 'plaid-ios-link.cjs', 'public-client.cjs', 'production-supabase.json']) {
