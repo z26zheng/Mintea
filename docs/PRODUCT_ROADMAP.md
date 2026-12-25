@@ -25,6 +25,17 @@ back. Manual balances and file imports remain available.
 or carried one forward. Open **View values** for the dates and amounts.
 Choose **View report** on the cash flow card to check the posted entries.
 
+**Why is my bill missing from Upcoming?** Check the dates on **Due soon**.
+An annual renewal may sit outside the next 30 days. Use **Manage** for the
+full schedule. If Mintea asks you to reconnect or retry, wait for an
+updated schedule before treating the window as clear.
+
+**Where should I start with a budget?** Open **Budget** and choose **Set
+monthly cap** for an overall spending limit or **Category limit** for one
+category. On phones, the plan sits above the other tools. Test both
+choices at enlarged text sizes and check that changing orientation keeps
+your draft. [Small-screen checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
+
 **What if the bank stopped syncing?** Check **Accounts** or the bank
 in Settings. If the connection is unsupported, its owner can choose
 **Import statements** and review a file against the existing account.
@@ -150,7 +161,7 @@ after changes to sign-in, navigation or saved drafts.
 | Explain a deposit | **Review uncategorized inflows** opens the posted credits in the displayed income figure. The category preview explains how a return changes spending. | Check a refund in Overview, Reports and a recent-income estimate. Repeat with a transfer and a budget-excluded category. |
 | Read a saved receipt | Open a saved JPEG or PNG in **Receipts** on an eligible purchase you own. Choose **Read item prices on this device**, check items and review the allocation. | Match the purchase to the cent. Verify the original attachment count and check the split in Activity and Reports. |
 | Resume a paused savings goal | Choose **Update balance** on an eligible manual account. Confirm an unchanged amount or edit it. **Manage account link** changes the source. | Test two same-day observations and another reader. Verify one observation for the date and no new transaction. |
-| Track a private request | Search for cancellation, negotiation or bill requests. Repeated requests on the same day show a time when the other labels match. | Close a fictional request without a provider outcome. The bill should stay scheduled. |
+| Track a private request | **Review bill requests** finds owner-only follow-ups behind closed cases. **Show all requests** restores history and both templates. Repeated requests show the time when other labels match. | Place an offer behind 20 closed cases. Check privacy with a second member. Close the request without a provider outcome and confirm the bill stays scheduled. |
 | Compare a quote | **Compare prices** uses a shared first year with a first charge for each plan. **Prepare to negotiate** offers a script and official billing links. | Check a moved charge and the next regular date. Verify keyboard and screen reader access, and confirm provider guidance separately. |
 | Correct a savings entry | In **Goal activity**, review the latest eligible private contribution and resulting balance before choosing Undo. The history retains the correction. | Cancel, lose a reply, change the goal from a second device and switch users in a second tab. Verify the amount changes at most once and only for its owner. |
 | Plan recurring savings | Search for **Plan recurring savings** for contribution and receipt guidance. **Test savings transfers** opens information for eligible enrolled workspaces. | Verify setup and transfer history on rebuilt clients, including the fallback to the recurring savings guide. Confirm external Sandbox separately. |

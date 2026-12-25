@@ -63,7 +63,7 @@ import { FamilyBillSchedules } from '../../components/FamilyBillSchedules';
 import { BillCalendar } from '../../components/BillCalendar';
 import { BillCancellationDialog } from '../../components/BillCancellationDialog';
 import { AssistedBillIntake } from '../../components/AssistedBillIntake';
-import { AssistedBillHistory } from '../../components/AssistedBillHistory';
+import { AssistedBillHistory, useAssistedBillFollowUp } from '../../components/AssistedBillHistory';
 import { BillPrivateRequest } from '../../components/BillPrivateRequest';
 import { DialogFocusReturn } from '../../components/DialogFocusReturn';
 import { BillSavingsDialog, type BillSavingsDraft } from '../../components/BillSavingsDialog';
@@ -130,7 +130,7 @@ type Dialog =
   | { kind: 'remove'; plan: BillPlanRow }
   | { kind: 'cancel-subscription'; bill: VisibleBill; confirmedDate?: string; focus?: BillCancellationFocus | undefined }
   | { kind: 'assisted-intake'; bill: VisibleBill; target: AssistedBillTarget }
-  | { kind: 'assisted-history'; initialId?: string | undefined }
+  | { kind: 'assisted-history'; initialId?: string | undefined; initialFollowUp?: boolean }
   | ({ kind: 'compare-prices'; openedOn: string } & BillSavingsTarget);
 
 function paymentStatusMessage(attempt: PaymentAttempt): string | PaymentFeedback {
@@ -598,6 +598,7 @@ export default function Bills() {
 
   const ready = focused && !dialog && !recurring.isError && !recurring.isSaving;
   const requestsReady = focused && !dialog && recurring.hasScope && !recurring.isSaving && calendarPhase !== 'saving';
+  const billFollowUp = useAssistedBillFollowUp(requestsReady);
   const defaultCurrency = data?.defaultCurrency;
   const today = data?.today;
   const resetSave = recurring.resetSave;
@@ -1293,9 +1294,13 @@ export default function Bills() {
   const latestCancellation = dialog?.kind === 'cancel-subscription' ? currentCancellation(dialog.bill) : undefined;
   const staleCancellation = dialog?.kind === 'cancel-subscription' && canShowDialog && !recurring.isSaving &&
     (!latestCancellation || latestCancellation.plan?.updated_at !== dialog.bill.plan?.updated_at || latestCancellation.payeeKey !== dialog.bill.payeeKey);
+  const refreshBills = () => {
+    void recurring.refetch();
+    billFollowUp.refresh();
+  };
   const refresh = (
     <Pressable accessibilityRole="button" accessibilityLabel="Refresh bills" disabled={recurring.isRefreshing}
-      onPress={() => void recurring.refetch()}
+      onPress={refreshBills}
       className={`h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-ink-200 bg-white hover:bg-ink-100 disabled:opacity-50 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS}`}>
       <DecorativeIcon name="refresh" size={18} color={colors.accent} />
     </Pressable>
@@ -1314,7 +1319,7 @@ export default function Bills() {
         className="flex-1 bg-ink-50 dark:bg-ink-950"
         contentContainerClassName="pb-16"
         refreshControl={
-          <RefreshControl refreshing={recurring.isRefreshing} onRefresh={() => void recurring.refetch()} tintColor={colors.accent} />
+          <RefreshControl refreshing={recurring.isRefreshing} onRefresh={refreshBills} tintColor={colors.accent} />
         }
       >
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-5 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
@@ -1328,8 +1333,10 @@ export default function Bills() {
               <ProfileShortcut placement="header" current="bills" />
             </View>
             <View className="max-w-full flex-row flex-wrap items-center gap-2">
-              {recurring.hasScope ? <Button ref={requestsTrigger} label="Bill requests" variant="secondary" disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'}
-                onPress={() => openDialog({ kind: 'assisted-history' })} /> : null}
+              {recurring.hasScope ? <Button ref={requestsTrigger} label={billFollowUp.hasFollowUp ? 'Review bill requests' : 'Bill requests'}
+                variant="secondary" disabled={!requestsReady} onPress={() => {
+                  if (requestsReady && isCurrentSession()) openDialog({ kind: 'assisted-history', initialFollowUp: billFollowUp.hasFollowUp });
+                }} /> : null}
               <FamilyBillSchedules focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
               <Pressable ref={addTrigger} accessibilityRole="button" accessibilityLabel={addLabel} onPress={addBill}
                 disabled={!data || recurring.isError || recurring.isSaving || calendarPhase === 'saving'}
@@ -1781,7 +1788,8 @@ export default function Bills() {
                   }} />
               ) : null}
               {dialog.kind === 'assisted-history' ? (
-                <AssistedBillHistory key={dialog.initialId ?? reviewScope} initialId={dialog.initialId} close={closeDialog} visible={active && canShowRequests}
+                <AssistedBillHistory key={dialog.initialId ?? reviewScope} initialId={dialog.initialId} initialFollowUp={dialog.initialFollowUp}
+                  close={closeDialog} visible={active && canShowRequests}
                   backLabel={backLabel} notice={active ? feedbackMessage : null}
                   browseBills={active && index === 0 && canShowDialog ? () => {
                     if (changing.current || recurring.isSaving) return;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
+import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as concierge from '../packages/core/src/domain/assistedBills.ts';
 import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 
@@ -21,9 +21,11 @@ const ready = {
 };
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
-  resolveOutcome, readRequest, prepareSave, openShare, configured = true } = {}) {
+  resolveOutcome, readRequest, prepareSave, openShare, configured = true, readHistory, historyState = {}, followUpState = {},
+  olderHistoryState = {} } = {}) {
   const state = [];
   const refs = [];
+  const effects = [];
   const layouts = [];
   const blur = new Set();
   const appChanges = new Set();
@@ -41,7 +43,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     appChanges.add(listener);
     return { remove: () => appChanges.delete(listener) };
   } };
-  const viewer = { session: {}, scope: {}, current: true, focused: true };
+  const viewer = { session: { user: { id: 'private-user' } }, id: 'private-user', mfaStatus: 'ready', scope: {}, current: true, focused: true };
   const navigation = {
     isFocused: () => viewer.focused,
     addListener(event, listener) {
@@ -52,9 +54,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   };
   let index = 0;
   let refIndex = 0;
+  let effectIndex = 0;
   let layoutIndex = 0;
-  let mounted = false;
-  const calls = { submits: [], writes: [], reads: [], copies: [], saves: [], links: [], view: [] };
+  let commitEffects = [];
+  const calls = { submits: [], writes: [], reads: [], copies: [], saves: [], links: [], view: [], queryOptions: [], invalidations: [] };
   const detailCache = new Map();
   const node = (type, props) => ({ type, props });
   const refetch = async () => undefined;
@@ -69,7 +72,15 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
         const position = refIndex++;
         return (refs[position] ??= { current: initial });
       },
-      useEffect(callback) { if (!mounted) callback(); },
+      useEffect(callback, deps) {
+        const slot = effectIndex++;
+        const previous = effects[slot];
+        if (previous?.deps && deps?.every((value, i) => value === previous.deps[i])) return;
+        commitEffects.push(() => {
+          previous?.clean?.();
+          effects[slot] = { deps, clean: callback() };
+        });
+      },
       useLayoutEffect(callback, deps) {
         const slot = layoutIndex++;
         const previous = layouts[slot];
@@ -82,12 +93,32 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     'react-native': { Platform: { OS: platform }, AppState: appState, Pressable: 'Pressable', Text: 'Text', View: 'View',
       Linking: { openURL: async (url) => { calls.links.push(url); } } },
     '@tanstack/react-query': {
-      useQuery: ({ queryKey }) => ({ data: queryKey[0] === 'assisted-bill-detail'
-        ? detailCache.get(queryKey[2]) ?? detailCase : { providers, openRequestId }, isSuccess: true, refetch }),
-      useInfiniteQuery: () => ({ data: { pages: [cases] }, isSuccess: true, refetch }),
+      useQuery: (options) => {
+        const { queryKey } = options;
+        if (queryKey[2] === 'follow-up') {
+          calls.queryOptions.push(options);
+          return { refetch, ...followUpState };
+        }
+        if (queryKey[2] === 'older-follow-up') {
+          calls.queryOptions.push(options);
+          return { refetch, ...olderHistoryState };
+        }
+        return { data: queryKey[0] === 'assisted-bill-detail'
+          ? detailCache.get(queryKey[2]) ?? detailCase : { providers, openRequestId }, isSuccess: true, refetch };
+      },
+      useInfiniteQuery: (options) => {
+        calls.queryOptions.push(options);
+        return { data: { pages: [cases] }, isSuccess: true, isFetchedAfterMount: true, refetch, ...historyState };
+      },
       useQueryClient: () => ({
         cancelQueries: async () => {},
-        setQueryData: (key, update) => detailCache.set(key[2], update(detailCache.get(key[2]))),
+        isFetching: () => historyState.isFetching ? 1 : 0,
+        setQueryData(key, update) {
+          if (key.length === 2 && key[0] === 'assisted-bill-history') {
+            if (historyState.data) historyState.data = update(historyState.data);
+          } else detailCache.set(key[2], update(detailCache.get(key[2])));
+        },
+        invalidateQueries: (options) => { calls.invalidations.push(options); },
       }),
     },
     'expo-crypto': { randomUUID: () => 'fixture-request-id' },
@@ -108,15 +139,16 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
         calls.reads.push(id);
         return readRequest?.(id, signal);
       },
+      assistedBillHistory: async (_client, cursor, signal) => readHistory?.(cursor, signal) ?? cases,
     },
     '../lib/auth': { useAuth: () => {
       assert.ok(configured, 'The demo has no AuthProvider');
-      return { client: {}, session: viewer.session, queryViewer: 'private-user',
+      return { client: {}, session: viewer.session, queryViewer: viewer.id, mfaStatus: viewer.mfaStatus,
         sessionScope: viewer.scope, isCurrentSession: () => viewer.current };
     } },
     '../lib/fileHandoff': fileHandoff,
     '../lib/supabase': { isSupabaseConfigured: configured },
-    '../lib/requestDeadline': { withRequestDeadline },
+    '../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
     '../lib/saveFile': { saveTextFile: async (name, contents, mime, current, _verify, handoff) => {
@@ -145,7 +177,9 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   function render(component, props) {
     index = 0;
     refIndex = 0;
+    effectIndex = 0;
     layoutIndex = 0;
+    commitEffects = [];
     const elements = [];
     const strings = [];
     function visit(element) {
@@ -157,16 +191,16 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       visit(element.props.children);
     }
     visit(exports[component](props));
-    mounted = true;
+    commitEffects.forEach((commit) => commit());
     return {
       text: strings.join(' '),
       get: (type, label) => elements.find((element) => element.type === type && (!label ||
         element.props.label === label || element.props.accessibilityRole === label || element.props.accessibilityLabel === label))?.props,
-      getAll: (type, role) => elements.filter((element) => element.type === type && element.props.accessibilityRole === role).map(({ props }) => props),
+      getAll: (type, role) => elements.filter((element) => element.type === type && (!role || element.props.accessibilityRole === role)).map(({ props }) => props),
     };
   }
 
-  return { render, calls, viewer, blur: () => {
+  return { render, calls, viewer, followUp: exports.useAssistedBillFollowUp, blur: () => {
     viewer.focused = false;
     blur.forEach(listener => listener());
   }, browserBlur() { browserWindow.dispatchEvent(new Event('blur')); }, changeVisibility(state) {
@@ -175,7 +209,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   }, appChanges, changeAppState(state) {
     appState.currentState = state;
     appChanges.forEach(listener => listener(state));
-  }, unmount() { layouts.forEach(layout => layout.clean?.()); } };
+  }, unmount() { [...effects, ...layouts].forEach(effect => effect.clean?.()); } };
 }
 
 const target = { billId: 'own-plan', revision: 'current', kind: 'negotiate' };
@@ -188,10 +222,297 @@ test('empty private bill history offers a route to check tracked bills without s
     browseBills: () => history.calls.view.push('tracked bills'),
   });
   assert.match(screen.text, /Check a tracked bill for cancellation or price options/);
+  assert.match(screen.text, /Contact your provider yourself.*Concierge requests/);
+  assert.deepEqual(screen.getAll('BillPrivateRequest').map(({ kind }) => kind), ['cancel', 'negotiate']);
   screen.get('Button', 'Browse tracked bills').onPress();
   assert.deepEqual(history.calls.view, ['tracked bills']);
   assert.deepEqual(history.calls.submits, []);
   assert.deepEqual(history.calls.writes, []);
+});
+
+test('the Bills cue checks the current owner, returns a boolean, and hides stale or unverified results', async () => {
+  const pending = { ...ready, status: 'working', result: null };
+  const followUpState = { data: true, isSuccess: true, isFetchedAfterMount: true, fetchStatus: 'idle' };
+  let recent = [ready];
+  let release;
+  const fixture = harness('AssistedBillHistory', {
+    followUpState,
+    readHistory(cursor, signal) {
+      assert.equal(cursor, undefined);
+      assert.ok(signal instanceof AbortSignal);
+      return release ?? recent;
+    },
+  });
+  const cue = (active = true) => fixture.followUp(active).hasFollowUp;
+  assert.equal(cue(), true);
+  const options = fixture.calls.queryOptions.at(-1);
+  assert.deepEqual(options.queryKey, ['assisted-bill-history', 'private-user', 'follow-up']);
+  assert.equal(options.enabled, true);
+  assert.equal(options.refetchInterval, undefined);
+  assert.equal(options.gcTime, 0);
+  const read = () => options.queryFn({ signal: new AbortController().signal });
+  assert.equal(await read(), true);
+  recent = [pending, { ...ready, status: 'withdrawn' }, { ...ready, status: 'closed', service_paused: true }];
+  assert.equal(await read(), false);
+  recent = [{ ...pending, service_paused: true }];
+  assert.equal(await read(), true);
+  recent = [{ ...pending, authorized: false }];
+  assert.equal(await read(), true);
+  recent = [{ ...pending, expires_at: '2000-01-01T00:00:00Z' }];
+  assert.equal(await read(), true);
+
+  assert.equal(cue(false), false);
+  assert.equal(fixture.calls.queryOptions.at(-1).enabled, false);
+  assert.deepEqual(fixture.calls.queryOptions.at(-1).queryKey, ['assisted-bill-history', null, 'follow-up']);
+  followUpState.fetchStatus = 'paused';
+  assert.equal(cue(), false);
+  followUpState.fetchStatus = 'idle';
+  followUpState.isSuccess = false;
+  assert.equal(cue(), false);
+  followUpState.isSuccess = true;
+  followUpState.isFetchedAfterMount = false;
+  assert.equal(cue(), false);
+  followUpState.isFetchedAfterMount = true;
+  followUpState.isPlaceholderData = true;
+  assert.equal(cue(), false);
+  followUpState.isPlaceholderData = false;
+  let finish;
+  release = new Promise((resolve) => { finish = resolve; });
+  const previousOwner = read();
+  fixture.viewer.current = false;
+  finish([ready]);
+  await assert.rejects(previousOwner, /Could not check your private bill requests/);
+  assert.equal(cue(), false);
+  fixture.viewer.id = 'another-user';
+  assert.equal(cue(), false);
+  assert.equal(fixture.calls.queryOptions.at(-1).enabled, false);
+});
+
+test('the Bills cue finds older actionable cases and stops on a repeated cursor', async () => {
+  const closed = Array.from({ length: 20 }, (_, index) => ({ ...ready, id: `closed-${index}`, status: 'closed' }));
+  const cursors = [];
+  let repeat = false;
+  const fixture = harness('AssistedBillHistory', { readHistory(cursor) {
+    cursors.push(cursor);
+    return cursor && !repeat ? [ready] : closed;
+  } });
+  fixture.followUp(true);
+  const { queryFn } = fixture.calls.queryOptions.at(-1);
+  assert.equal(await queryFn({ signal: new AbortController().signal }), true);
+  assert.deepEqual(cursors, [undefined, 'closed-19']);
+  repeat = true;
+  cursors.length = 0;
+  await assert.rejects(queryFn({ signal: new AbortController().signal }), /Could not check your private bill requests/);
+  assert.deepEqual(cursors, [undefined, 'closed-19']);
+});
+
+test('follow-up history filters loaded pages in server order and retains the original cursor', () => {
+  const queued = { ...ready, status: 'working', result: null };
+  const withName = (item, id) => ({ ...item, id, provider: { ...provider, name: id } });
+  const firstPage = [withName(queued, 'Still in progress'), withName(ready, 'Ready now'),
+    ...Array.from({ length: 18 }, (_, i) => withName({ ...ready, status: 'closed' }, `Closed ${i}`))];
+  const secondPage = [withName({ ...queued, service_paused: true }, 'Older handoff')];
+  let loaded = 0;
+  const historyState = { data: { pages: [firstPage] }, hasNextPage: true, fetchNextPage() {
+    loaded++;
+    historyState.data = { pages: [firstPage, secondPage] };
+    historyState.hasNextPage = false;
+  } };
+  const history = harness('AssistedBillHistory', { historyState });
+  const render = () => history.render('AssistedBillHistory', {
+    initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  const labels = (screen) => screen.getAll('Pressable', 'button').map(({ accessibilityLabel }) => accessibilityLabel.split(' · ')[0]);
+  const initial = render();
+  assert.equal(initial.get('BudgetDialog').title, 'Bill requests needing review');
+  assert.deepEqual(labels(initial), ['Ready now']);
+  assert.equal(history.calls.queryOptions.find(({ getNextPageParam }) => getNextPageParam).getNextPageParam(firstPage), firstPage.at(-1).id);
+  assert.equal(history.calls.queryOptions.at(-1).enabled, false);
+  initial.get('Button', 'Load older requests').onPress();
+  const older = render();
+  assert.equal(loaded, 1);
+  assert.deepEqual(labels(older), ['Ready now', 'Older handoff']);
+  older.get('Pressable', 'button').onPress();
+  assert.equal(render().get('BudgetDialog').title, 'Negotiation request');
+  render().get('Button', 'Back to requests needing review').onPress();
+  assert.deepEqual(labels(render()), ['Ready now', 'Older handoff']);
+  render().getAll('Pressable', 'button')[1].onPress();
+  assert.match(render().text, /The concierge desk is paused/);
+  assert.equal(render().get('BillPrivateRequest').kind, 'negotiate');
+  render().get('Button', 'Back to requests needing review').onPress();
+  render().get('Button', 'Show all requests').onPress();
+  assert.deepEqual(labels(render()), [...firstPage, ...secondPage].map(({ provider }) => provider.name));
+  assert.deepEqual(history.calls.writes, []);
+});
+
+test('opening follow-up history loads up to the first older match and preserves manual pagination', async () => {
+  const closedPage = (number) => Array.from({ length: 20 }, (_, i) => ({
+    ...ready, status: 'closed', id: `closed-${number}-${i}`, provider: { ...provider, name: `Closed ${number}-${i}` },
+  }));
+  const firstPage = closedPage(1);
+  const secondPage = closedPage(2);
+  const match = { ...ready, provider: { ...provider, name: 'Older offer' } };
+  const paused = { ...ready, id: 'older-paused', status: 'working', service_paused: true,
+    provider: { ...provider, name: 'Older handoff' } };
+  const thirdPage = [match, ...closedPage(3).slice(1, 19), paused];
+  const fourthPage = [{ ...ready, id: 'manual', provider: { ...provider, name: 'Manual follow-up' } }];
+  const cursors = [];
+  const olderHistoryState = {};
+  const historyState = {
+    data: { pages: [firstPage], pageParams: [null] }, hasNextPage: true,
+    fetchNextPage() {
+      const { pages, pageParams } = historyState.data;
+      assert.equal(pages.at(-1).at(-1).id, paused.id);
+      historyState.data = { pages: [...pages, fourthPage], pageParams: [...pageParams, paused.id] };
+      historyState.hasNextPage = false;
+    },
+  };
+  const fixture = harness('AssistedBillHistory', { historyState, olderHistoryState, readHistory(cursor, signal) {
+    assert.ok(signal instanceof AbortSignal);
+    cursors.push(cursor);
+    if (cursor === 'closed-1-19') return secondPage;
+    assert.equal(cursor, 'closed-2-19');
+    return thirdPage;
+  } });
+  const render = () => fixture.render('AssistedBillHistory', {
+    initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  const labels = (screen) => screen.getAll('Pressable', 'button').map(({ accessibilityLabel }) => accessibilityLabel.split(' · ')[0]);
+  const initial = render();
+  assert.equal(initial.get('Loading').label, 'Checking older private bill requests…');
+  assert.doesNotMatch(initial.text, /No requests currently need review/);
+  const lookup = fixture.calls.queryOptions.at(-1);
+  assert.equal(lookup.enabled, true);
+  assert.deepEqual(lookup.queryKey, ['assisted-bill-history', 'private-user', 'older-follow-up', 'closed-1-19']);
+  olderHistoryState.data = await lookup.queryFn({ signal: new AbortController().signal });
+  olderHistoryState.isSuccess = true;
+  assert.deepEqual(cursors, ['closed-1-19', 'closed-2-19']);
+
+  historyState.isFetching = true;
+  render();
+  assert.deepEqual(historyState.data.pages, [firstPage]);
+  historyState.isFetching = false;
+  render();
+  assert.deepEqual(historyState.data, { pages: [firstPage, secondPage, thirdPage], pageParams: [null, ...cursors] });
+  const found = render();
+  assert.deepEqual(labels(found), ['Older offer', 'Older handoff']);
+  assert.equal(found.get('Loading'), undefined);
+  assert.equal(fixture.calls.queryOptions.at(-1).enabled, false);
+  found.get('Button', 'Load older requests').onPress();
+  assert.deepEqual(labels(render()), ['Older offer', 'Older handoff', 'Manual follow-up']);
+  render().get('Button', 'Show all requests').onPress();
+  const all = render();
+  assert.deepEqual(labels(all), [firstPage, secondPage, thirdPage, fourthPage].flat().map((item) => item.provider.name));
+  assert.deepEqual(all.getAll('BillPrivateRequest').map(({ kind }) => kind), ['cancel', 'negotiate']);
+});
+
+test('an older lookup error leaves manual loading available and exhaustion confirms an empty result', async () => {
+  const page = Array.from({ length: 20 }, (_, i) => ({ ...ready, status: 'closed', id: `closed-${i}` }));
+  const historyState = { data: { pages: [page], pageParams: [null] }, hasNextPage: true };
+  const olderHistoryState = {};
+  let older = page;
+  const fixture = harness('AssistedBillHistory', { historyState, olderHistoryState, readHistory: () => older });
+  const render = () => fixture.render('AssistedBillHistory', {
+    initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  render();
+  const { queryFn } = fixture.calls.queryOptions.at(-1);
+  const read = () => queryFn({ signal: new AbortController().signal });
+  await assert.rejects(read(), /Could not check older private bill requests/);
+  olderHistoryState.isError = true;
+  const error = render();
+  assert.ok(error.get('ErrorNotice'));
+  assert.ok(error.get('Button', 'Load older requests'));
+  assert.doesNotMatch(error.text, /No requests currently need review/);
+
+  older = [];
+  olderHistoryState.data = await read();
+  olderHistoryState.isSuccess = true;
+  olderHistoryState.isError = false;
+  render();
+  assert.deepEqual(historyState.data, { pages: [page, []], pageParams: [null, 'closed-19'] });
+  historyState.hasNextPage = false;
+  assert.match(render().text, /No requests currently need review/);
+  assert.equal(fixture.calls.queryOptions.at(-1).enabled, false);
+});
+
+test('an older lookup stops on abort and discards results from a departed owner', async () => {
+  const page = Array.from({ length: 20 }, (_, i) => ({ ...ready, status: 'closed', id: `closed-${i}` }));
+  const data = { pages: [page], pageParams: [null] };
+  const historyState = { data, hasNextPage: true };
+  const olderHistoryState = {};
+  let finish;
+  let transportSignal;
+  const fixture = harness('AssistedBillHistory', { historyState, olderHistoryState, readHistory(_cursor, signal) {
+    transportSignal = signal;
+    return new Promise((resolve) => { finish = resolve; });
+  } });
+  const render = (visible = true) => fixture.render('AssistedBillHistory', {
+    initialFollowUp: true, visible, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  render();
+  const { queryFn } = fixture.calls.queryOptions.at(-1);
+  const controller = new AbortController();
+  const hidden = queryFn({ signal: controller.signal });
+  render(false);
+  assert.equal(fixture.calls.queryOptions.at(-1).enabled, false);
+  assert.deepEqual(fixture.calls.queryOptions.at(-1).queryKey, ['assisted-bill-history', null, 'older-follow-up', undefined]);
+  controller.abort();
+  assert.equal(transportSignal.aborted, true);
+  await assert.rejects(hidden, /Could not check older private bill requests/);
+  finish([ready]);
+
+  render();
+  const departed = queryFn({ signal: new AbortController().signal });
+  fixture.viewer.current = false;
+  finish([ready]);
+  await assert.rejects(departed, /Could not check older private bill requests/);
+  olderHistoryState.data = { pages: [[ready]], pageParams: ['closed-19'] };
+  olderHistoryState.isSuccess = true;
+  assert.equal(render().getAll('Pressable', 'button').length, 0);
+  assert.equal(fixture.calls.queryOptions.at(-1).enabled, false);
+  assert.equal(historyState.data, data);
+});
+
+test('follow-up history with an incomplete or failed read does not show a clear status', () => {
+  const queued = { ...ready, status: 'queued', result: null };
+  const historyState = { hasNextPage: true, isSuccess: true };
+  const history = harness('AssistedBillHistory', { cases: [queued], historyState });
+  const render = () => history.render('AssistedBillHistory', {
+    initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  assert.match(render().text, /Load older requests to keep checking for follow-ups/);
+  assert.doesNotMatch(render().text, /No requests currently need review/);
+  historyState.hasNextPage = false;
+  historyState.isPaused = true;
+  assert.ok(render().get('ErrorNotice'));
+  assert.doesNotMatch(render().text, /No requests currently need review/);
+  historyState.isPaused = false;
+  historyState.isError = true;
+  historyState.isSuccess = false;
+  assert.ok(render().get('ErrorNotice'));
+  assert.doesNotMatch(render().text, /No requests currently need review/);
+  historyState.isError = false;
+  historyState.isSuccess = true;
+  assert.match(render().text, /No requests currently need review/);
+});
+
+test('an independently verified close leaves the filtered list even before the history refresh', async () => {
+  const closed = { ...ready, revision: ready.revision + 1, status: 'closed',
+    resolution: { action: 'closed_without_change', date: null } };
+  const historyState = { data: { pages: [[ready]], pageParams: [null] } };
+  const fixture = harness('AssistedBillHistory', { historyState, readRequest: () => closed });
+  const render = () => fixture.render('AssistedBillHistory', {
+    initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  render().get('Pressable', 'button').onPress();
+  render().get('Button', 'Close without a provider outcome').onPress();
+  render().get('Button', 'Confirm close request').onPress();
+  await flush();
+  assert.equal(historyState.data.pages[0][0], closed);
+  render().get('Button', 'Back to requests needing review').onPress();
+  assert.match(render().text, /No requests currently need review/);
+  assert.doesNotMatch(render().text, /Ready for your review/);
 });
 
 test('intake requires explicit action-specific consent and keeps the self-service path when concierge is off', async () => {
@@ -318,6 +639,7 @@ test('closing a private bill request confirms that no provider outcome was recor
   screen().get('Button', 'Confirm close request').onPress();
   await flush();
   assert.deepEqual(fixture.calls.writes, [[ready, 'fixture-request-id', 'closed_without_change', null]]);
+  assert.deepEqual(fixture.calls.invalidations, [{ queryKey: ['assisted-bill-history', 'private-user', 'follow-up'], exact: true }]);
   assert.match(screen().text, /Request closed without recording a provider outcome\./);
   assert.match(screen().text, /Your change is saved/);
   assert.doesNotMatch(screen().text, /permission ends at|Could not confirm/);
