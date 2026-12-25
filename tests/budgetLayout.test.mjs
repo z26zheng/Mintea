@@ -2889,10 +2889,10 @@ test('the Budget starter puts setup before posted spending only for the current,
     onCap: () => actions.push('cap'), onAdd: () => actions.push('category') };
 
   const starter = view.render({ ...props, starter: showBudgetStarter([complete, complete], situation) });
-  assert.match(starter, /Start with one limit.*Set monthly cap.*Add a category limit.*Net credit.*\$6\.50/);
+  assert.match(starter, /Start with one limit.*Monthly cap.*Category limit.*Net credit.*USD.*\$6\.50/);
   assert.doesNotMatch(starter, /Flexible spending room|None set|Not set/);
   assert.equal(view.buttons.get('Set monthly cap').variant ?? 'primary', 'primary');
-  assert.equal(view.buttons.get('Add a category limit').variant, 'ghost');
+  assert.equal(view.buttons.get('Add a category limit').variant, 'secondary');
   assert.deepEqual(actions, []);
   view.buttons.get('Set monthly cap').onPress();
   view.buttons.get('Add a category limit').onPress();
@@ -2904,6 +2904,70 @@ test('the Budget starter puts setup before posted spending only for the current,
     const starter = showBudgetStarter([complete], { ...situation, ...changed });
     assert.match(view.render({ ...props, starter }), /Flexible spending room.*Net credit.*Set cap.*Add limit/);
   }
+});
+
+test('the first-limit card pairs compact actions and keeps posted evidence available across wide and enlarged layouts', () => {
+  let width = 320;
+  let fontScale = 1;
+  let measure;
+  const controls = new Map();
+  const view = budgetView('BudgetSummary', {
+    'react-native': {
+      useWindowDimensions: () => ({ width, fontScale }),
+      View: ({ children, className, onLayout, nativeID }) => {
+        if (onLayout) measure = onLayout;
+        return createElement('div', { className, id: nativeID }, children);
+      },
+      Text: ({ children, accessibilityRole, 'aria-level': level, numberOfLines }) => {
+        assert.equal(numberOfLines, undefined);
+        return accessibilityRole === 'header' ? createElement(`h${level}`, null, children) : children;
+      },
+      Pressable: ({ children, accessibilityLabel, onPress, 'aria-controls': controlsId, 'aria-expanded': expanded }) => {
+        if (controlsId) controls.set(controlsId, { onPress, expanded });
+        return createElement('button', { 'aria-label': accessibilityLabel, 'aria-controls': controlsId, 'aria-expanded': expanded }, children);
+      },
+    },
+    '../SpendingTransactions': {
+      SpendingTransactions: ({ transactions, currency, showContext }) =>
+        `${transactions[0].id} ${currency} ${showContext ? 'with context' : ''}`,
+    },
+  });
+  const props = {
+    starter: true, summary: null, room: null, cap: budgetProgress(null, 1125), limits: budgetProgress(null, 1125),
+    unplannedCents: 1125, overCount: 0, transactions: [{ id: 'posted-fixture' }], canAdd: true, postedThrough: 'Dec 25',
+  };
+  const phone = view.render(props);
+  assert.match(phone, /<h2>Start with one limit<\/h2><div class="gap-2 flex-row flex-wrap">Monthly capCategory limit/);
+  assert.match(phone, /Net posted.*USD.*Through Dec 25.*\$11\.25/);
+  assert.doesNotMatch(phone, /posted-fixture|\$0\.00|left/);
+  const [activityId, calculationId] = controls.keys();
+  assert.notEqual(activityId, calculationId);
+  assert.deepEqual([...controls.values()].map(({ expanded }) => expanded), [false, false]);
+  assert.ok(phone.includes(`id="${activityId}"`));
+  assert.ok(phone.includes(`id="${calculationId}"`));
+  controls.get(activityId).onPress();
+  assert.match(view.render(props), /Posted USD entries.*posted-fixture USD with context/);
+  assert.equal(controls.get(activityId).expanded, true);
+
+  width = 1260;
+  measure({ nativeEvent: { layout: { width: 952 } } });
+  const desktop = view.render(props);
+  assert.match(desktop, /overflow-hidden flex-row items-stretch.*Start with one limit.*Set monthly cap.*Add a category limit.*\$11\.25/);
+  assert.equal(controls.get(activityId).expanded, true);
+  controls.get(calculationId).onPress();
+  const calculation = view.render(props);
+  assert.match(calculation, /Set a monthly cap or a category limit to see how much is left.*Net posted outside category limits.*\$11\.25/);
+  assert.doesNotMatch(calculation, /posted-fixture|\$0\.00/);
+  assert.equal(controls.get(activityId).expanded, false);
+  assert.equal(controls.get(calculationId).expanded, true);
+
+  width = 320;
+  fontScale = 2;
+  measure({ nativeEvent: { layout: { width: 288 } } });
+  const largeText = view.render(props);
+  assert.match(largeText, /<h2>Start with one limit<\/h2><div class="gap-2 ">Set monthly capAdd a category limit/);
+  assert.doesNotMatch(largeText, /overflow-hidden flex-row items-stretch/);
+  assert.equal(controls.get(calculationId).expanded, true);
 });
 
 function carryReviewFixture({ applyCarry = () => 1, checkPlans } = {}) {
