@@ -872,9 +872,9 @@ export function reviewOverdueBills(
   return [...latest.values()].sort((a, b) => b.date.localeCompare(a.date) || a.bill.name.localeCompare(b.bill.name));
 }
 
-function overlap(plan: BillPlanRow, bill: RecurringBill) {
+function overlap(plan: BillPlanRow, bill: RecurringBill, reviewedPlanByPayment: ReadonlyMap<string, string>) {
   if (plan.account_id !== bill.accountId || plan.currency !== bill.currency) return 0;
-  const historyIds = new Set(plan.evidence_ids);
+  const historyIds = new Set(plan.evidence_ids.filter((id) => (reviewedPlanByPayment.get(id) ?? plan.id) === plan.id));
   return bill.payments.filter(({ id }) => historyIds.has(id)).length;
 }
 
@@ -1125,7 +1125,7 @@ export function buildRecurringWorkspace({
   ]));
   const occurrenceKey = (billId: string, day: string) => `${billId}/${day}`;
   const reviewedByOccurrence = new Map<string, { match: ReviewedBillPaymentMatch; payee: string | undefined }>();
-  const reviewedIds = new Set<string>();
+  const reviewedPlanByPayment = new Map<string, string>();
   if (reviewedPaymentMatches.length) {
     const knownPayments = new Map(availableLedger.map((payment) => [payment.id, payment]));
     const planById = new Map(plans.map((plan) => [plan.id, plan]));
@@ -1145,15 +1145,16 @@ export function buildRecurringWorkspace({
       if (live && (live.accountId !== plan.account_id || live.date !== match.payment_date || live.amountCents !== match.amount_cents ||
           !isInBillCurrency(live, plan.currency))) continue;
       const key = occurrenceKey(plan.id, occurrence.nominalDate);
-      if (reviewedIds.has(match.payment_id) || reviewedByOccurrence.has(key)) continue;
-      reviewedIds.add(match.payment_id);
+      if (reviewedPlanByPayment.has(match.payment_id) || reviewedByOccurrence.has(key)) continue;
+      reviewedPlanByPayment.set(match.payment_id, plan.id);
       reviewedByOccurrence.set(key, { match, payee: live?.payee });
     }
   }
-  // A reviewed payment is already assigned. Inference, price review and
-  // recurring estimates must not use it for a second occurrence.
-  const ledger = availableLedger.filter(({ accountId, id }) => activeAccounts.has(accountId) && !reviewedIds.has(id));
-  const historyById = new Map(ledger.filter((payment) => !payment.splitParent).map((payment) => [payment.id, payment]));
+  const activeLedger = availableLedger.filter(({ accountId }) => activeAccounts.has(accountId));
+  // A reviewed debit can identify its own schedule's payee. Only unassigned
+  // debits may settle another date or be used for price review or estimates.
+  const ledger = activeLedger.filter(({ id }) => !reviewedPlanByPayment.has(id));
+  const historyById = new Map(activeLedger.filter((payment) => !payment.splitParent).map((payment) => [payment.id, payment]));
   const detected = [...availableEstimates, ...expiredEstimates].filter(({ accountId }) => activeAccounts.has(accountId));
   const postedStatements = new Map(statementPayments.map((payment) => [payment.bill_id, payment]));
   const detectedByPlan = new Map<string, RecurringBill>();
@@ -1162,7 +1163,7 @@ export function buildRecurringWorkspace({
     if (plan.card_account_id) continue;
     const candidates = detected.filter((bill) => !used.has(bill.id));
     const matches = candidates.flatMap((bill) => {
-      const shared = overlap(plan, bill);
+      const shared = overlap(plan, bill, reviewedPlanByPayment);
       return shared ? [{ bill, shared }] : [];
     }).sort((a, b) => b.shared - a.shared);
     const manual = !matches.length ? candidates.filter((bill) => matchesPlanSchedule(plan, bill)) : [];
@@ -1182,7 +1183,8 @@ export function buildRecurringWorkspace({
     if (plan.source_payment_id) ids.add(plan.source_payment_id);
     const evidence = [...ids].flatMap((id) => {
       const payment = historyById.get(id);
-      return payment && payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency) ? [payment] : [];
+      return payment && (reviewedPlanByPayment.get(id) ?? plan.id) === plan.id &&
+        payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency) ? [payment] : [];
     });
     return [plan.id, evidence] as const;
   }));
@@ -1207,7 +1209,7 @@ export function buildRecurringWorkspace({
       categoryIcon: null,
       currency: plan.currency,
       cadence: plan.cadence,
-      payments: observedPayments.filter(({ id, amountCents }) => !ignored.has(id) && !reviewedIds.has(id) &&
+      payments: observedPayments.filter(({ id, amountCents }) => !ignored.has(id) && !reviewedPlanByPayment.has(id) &&
         (!isManualSubscription(plan) || (!plan.subscription_price_history?.length && amountCents === plan.amount_cents))
       ).sort((a, b) => b.date.localeCompare(a.date)),
       estimatedAmountCents: plan.amount_cents,
@@ -1220,7 +1222,7 @@ export function buildRecurringWorkspace({
 
   const unmatchedEstimates = detected.filter((bill) => !used.has(bill.id)).map((bill) => ({
     ...bill, accountName: activeAccounts.get(bill.accountId)!.name, plan: null,
-    payments: bill.payments.filter(({ id }) => !reviewedIds.has(id)),
+    payments: bill.payments.filter(({ id }) => !reviewedPlanByPayment.has(id)),
   }));
   const suggestions = unmatchedEstimates.filter(({ nextDate }) => nextDate >= today);
   const visibleTracked = tracked.filter(({ plan }) => plan?.state === 'tracked');

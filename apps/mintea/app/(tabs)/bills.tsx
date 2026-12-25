@@ -1077,14 +1077,35 @@ export default function Bills() {
     if (!data?.reviewedPaymentMatches) return;
     const accounts = new Map(data.accounts.map((account) => [account.id, account]));
     const dates = new Map<string, BillEvent[]>();
-    const lastDue = addBillDays(data.today, 7);
-    for (const event of data.events) {
+    const add = (event: BillEvent) => {
       const { bill } = event;
-      if (!event.reviewedPaymentMatch && (!completeHistory || (event.override?.moved_date ?? event.nominalDate) > lastDue)) continue;
-      if (!canReviewBillPaymentMatch(event, accounts.get(bill.accountId))) continue;
+      if (!canReviewBillPaymentMatch(event, accounts.get(bill.accountId))) return;
       const group = dates.get(bill.id) ?? [];
       group.push(event);
       dates.set(bill.id, group);
+    };
+    const lastDue = addBillDays(data.today, 7);
+    for (const event of data.events) {
+      if (event.reviewedPaymentMatch || (completeHistory && (event.override?.moved_date ?? event.nominalDate) <= lastDue)) add(event);
+    }
+
+    // Saved matches can outlive the rolling calendar. Offer the verified
+    // receipt for removal without adding an occurrence to the calendar or totals.
+    if (data.reviewedPaymentMatches.length) {
+      const calendarDates = new Set(data.events.map(({ bill, nominalDate }) => `${bill.plan?.id}/${nominalDate}`));
+      const bills = new Map(data.tracked.map((bill) => [bill.plan?.id, bill]));
+      const marks = new Map(data.occurrenceMarks.map((mark) => [`${mark.bill_id}/${mark.nominal_date}`, mark]));
+      for (const match of data.reviewedPaymentMatches) {
+        const { bill_id, nominal_date: nominalDate } = match;
+        const key = `${bill_id}/${nominalDate}`;
+        if (calendarDates.has(key)) continue;
+        const bill = bills.get(bill_id);
+        const plan = bill?.plan;
+        const override = marks.get(key);
+        if (!bill || !plan || plan.updated_at !== match.plan_revision || (override?.updated_at ?? null) !== match.occurrence_revision) continue;
+        add({ bill, nominalDate, override, date: match.payment_date, status: 'posted',
+          amountCents: match.amount_cents, paymentId: match.payment_id, reviewedPaymentMatch: match });
+      }
     }
     for (const group of dates.values()) {
       group.sort((a, b) => (b.override?.moved_date ?? b.nominalDate).localeCompare(a.override?.moved_date ?? a.nominalDate));
@@ -1743,9 +1764,9 @@ export default function Bills() {
                   unavailable={recurring.isError || recurring.historyStatus === 'unavailable'}
                   onRetry={() => void recurring.refetch()} onClose={closeDialog}
                   onInspect={(paymentId) => {
-                    if (!isCurrentSession() || !focused || billReader.current !== reviewScope) return;
+                    if (!isCurrentSession() || !focused || billReader.current !== reviewScope || changing.current || recurring.isSaving) return;
                     closeDialog();
-                    actions.onOpenTransaction(paymentId);
+                    openRouteModal({ pathname: '/transaction/[id]', params: { id: paymentId } }, null, () => billsHeading.current);
                   }}
                   onDone={(message, match) => {
                     if (billReader.current !== reviewScope || !isCurrentSession()) return;

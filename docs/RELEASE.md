@@ -221,16 +221,17 @@ migrations and the exact build revision on the schema and Edge Functions.
    in that order. Verify `20261224120000` and a cleared deployment revision
    before deploying workers.
 
-   Confirm that ordinary, filtered and saved searches
-   page through equal dates and timestamps without repeating or skipping a
-   row. Have another member split an older purchase. Its allocations
-   should keep the original place in Activity even when filtered by
-   category. Only authenticated users may run the new reads. The previous
-   functions must still accept their original cursors. Use two clients
-   to submit the same amount from the same goal revision with distinct
-   requests. Confirm a single increase and one history entry. Only the
-   successful request should match the receipt, including after another
-   client acknowledges it.
+   Check ordinary, filtered and saved searches with equal dates and
+   timestamps. Page a category filter and a saved search through two
+   purchases with the same recorded timestamp. Have another member split
+   the purchase after the cursor. Its allocations should appear once in
+   the original purchase’s place. Only authenticated users may run the
+   new reads. Previous functions must still accept their original cursors.
+
+   Use two clients to submit the same amount from the same goal revision
+   with distinct requests. Confirm a single increase and one history entry.
+   Only the successful request should match the receipt, including after
+   another client acknowledges it.
    Verify that neither the receipt list nor history exposes request keys.
    Check the activity and correction RPC permissions. A Family member must
    have no access to a private contribution. Race two owner sessions undoing

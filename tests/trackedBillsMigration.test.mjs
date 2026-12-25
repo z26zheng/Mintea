@@ -321,6 +321,53 @@ test('an adjacent date with its own reviewed payment leaves a separate debit ava
     [[nearby, privatePayment], [today, secondDebit]]);
 }));
 
+test('a reviewed source remains payee evidence for a renamed bill’s next debit', () => fixture(async (db) => {
+  const { today, nearby } = await reviewedFixture(db);
+  await asUser(db, a);
+  const renamed = await matchingPlan(db, nearby, 'Apartment Internet');
+  const unrelated = await matchingPlan(db, today, 'Club Dues', privateAccount, 'once');
+  await db.query('update recurring_bill_plans set source_payment_id = $2, evidence_ids = array[$2::uuid] where id = $1',
+    [renamed.id, privatePayment]);
+  const next = uuid(850);
+  await db.query(`insert into transactions (id, household_id, account_id, date, amount_cents, description)
+    values ($1, $2, $3, $4, -1500, 'Private sample')`, [next, household, privateAccount, today]);
+  assert.equal((await matchCandidates(db, unrelated.id, today)).length, 0);
+
+  const source = (await matchCandidates(db, renamed.id, nearby)).find(({ payment_id }) => payment_id === privatePayment);
+  assert.ok(source);
+  assert.equal((await saveMatch(db, source, false, uuid(851))).payment_id, privatePayment);
+  assert.deepEqual((await matchCandidates(db, renamed.id, today)).map(({ payment_id }) => payment_id), [next]);
+  assert.equal((await matchCandidates(db, unrelated.id, today)).length, 0);
+
+  await db.exec('reset role');
+  const competing = await internalMatchProof(db, unrelated.id, today, next);
+  assert.equal(competing.payment_id, next);
+  await asUser(db, a);
+  await assert.rejects(saveMatch(db, competing, false, uuid(852)), { code: '23505' });
+}));
+
+test('changing a manual subscription to a detected source permanently retires its reviewed payment', () => fixture(async (db) => {
+  const { today, far_away: farAway } = await reviewedFixture(db);
+  await asUser(db, a);
+  const subscription = await matchingPlan(db, today, 'Streaming service', privateAccount, 'monthly', 'subscription');
+  const [candidate] = await matchCandidates(db, subscription.id, today);
+  const request = uuid(853);
+  assert.equal((await saveMatch(db, candidate, false, request)).payment_id, privatePayment);
+
+  const detected = uuid(854);
+  await db.query(`insert into transactions (id, household_id, account_id, date, amount_cents, description)
+    values ($1, $2, $3, $4, -1500, 'Streaming service')`, [detected, household, privateAccount, farAway]);
+  await db.query('update recurring_bill_plans set source_payment_id = $2, evidence_ids = array[$2::uuid] where id = $1',
+    [subscription.id, detected]);
+  assert.equal((await listMatches(db)).length, 0);
+  await db.query("update recurring_bill_plans set source_payment_id = null, evidence_ids = '{}' where id = $1", [subscription.id]);
+  assert.equal((await listMatches(db)).length, 0);
+  await assert.rejects(saveMatch(db, candidate, false, request), { code: '40001' });
+
+  const [fresh] = await matchCandidates(db, subscription.id, today);
+  assert.equal((await saveMatch(db, fresh, false, uuid(855))).payment_id, privatePayment);
+}));
+
 test('another schedule’s evidence takes precedence, and a moved subscription uses its original price', () => fixture(async (db) => {
   const { today } = await reviewedFixture(db);
   await asUser(db, a);

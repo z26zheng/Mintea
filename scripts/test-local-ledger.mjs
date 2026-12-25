@@ -261,7 +261,7 @@ async function checkReviewedBillPayments({ client, readers, householdId, account
   console.log('Passed competing private bill payment choices, read-only verification after a lost reply, unmatching, and Family visibility checks.');
 }
 
-async function checkActivityPaging({ client, owner, member, outsider, service, account, category, expense, householdId, otherHousehold, signal }) {
+async function checkActivityPaging({ client, owner, member, outsider, service, account, category, householdId, otherHousehold, signal }) {
   const { fetchTransaction, fetchTransactionsPage } = await import(new URL('db/transactions.ts', core));
   const { fetchActivitySavedSearches, saveActivitySavedSearch } = await import(new URL('db/activitySavedSearch.ts', core));
   const shared = await account(owner, householdId, 'Family Activity paging fixture', 'family');
@@ -314,7 +314,7 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
       const full = cursors.length === pageSize;
       const final = cursors.at(-1);
       assert.deepEqual(result.nextCursor, full ? {
-        id: final.id, date: final.date, activity_recorded_at: final.created_at,
+        id: final.id, date: final.date, activity_recorded_at: final.created_at, activity_purchase_id: final.id,
       } : null, `${label}, cursor after page ${page + 1}`);
       assert.equal(result.nextPage, full ? page + 1 : null, `${label}, continuation after page ${page + 1}`);
       if (!full) break;
@@ -351,13 +351,14 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
   await assert.rejects(request(outsider, savedFilter)(), { code: '42501' });
 
   const filterArgs = { p_search: search, p_start_date: startDate, p_end_date: endDate, p_account_ids: [shared.id] };
-  const legacyCursor = { p_before_date: sharedRows[1].date, p_before_id: sharedRows[1].id };
+  const incompleteCursor = { p_before_date: sharedRows[1].date,
+    p_before_created_at: cursorFor.get(sharedRows[1].id).created_at, p_before_id: sharedRows[1].id };
   const rpc = (reader, name, args) => reader.rpc(name, { p_limit: 2, ...args }).select('id,date').abortSignal(signal);
   for (const [endpoint, args] of [
     ['read_ledger_transaction_page_v3', { ...filterArgs, p_currency: 'USD' }],
     ['read_saved_activity_transaction_page_v2', savedArgs],
   ]) {
-    assert.deepEqual(resultData(await rpc(owner, endpoint, { ...args, ...legacyCursor })), [], `${endpoint} returns no rows for partial cursors`);
+    assert.deepEqual(resultData(await rpc(owner, endpoint, { ...args, ...incompleteCursor })), [], `${endpoint} returns no rows for partial cursors`);
     assert.equal((await rpc(client(null), endpoint, args)).error?.code, '42501');
     assert.equal((await rpc(service, endpoint, args)).error?.code, '42501');
   }
@@ -382,14 +383,22 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
   await assert.rejects(open({ pageSize: 2, after: nextCursor }), stale);
   await checkPages(request(owner, { savedActivitySearch: { ...savedFilter.savedActivitySearch, revision: revised } }),
     [hiddenRow], 'Hidden saved Activity search after a revision change');
-  console.log('Passed Activity paging by date, full recorded time and UUID through table, filtered and saved-search reads, including visibility and legacy cursors.');
+  console.log('Passed chronological Activity paging through table, filtered and saved-search reads, including visibility and legacy cursors.');
 
   const splitDate = '2025-12-31';
   const splitScope = { accountIds: [shared.id], startDate: splitDate, endDate: splitDate };
   const splitCategory = (await category('Fictional Activity split category')).id;
-  const earlier = await expense(owner, shared, 'Fictional earlier purchase', splitCategory, splitDate);
-  const later = await expense(owner, shared, 'Fictional later purchase', splitCategory, splitDate);
-  const parent = await fetchTransaction(member, earlier.transaction_id, signal);
+  // UUIDs issued to new split parts sort above these fixtures. Without a
+  // purchase ID in the seek, both allocations would land before the cursor.
+  const parentId = '00000000-0000-0000-0000-000000000040';
+  const boundaryId = '00000000-0000-0000-0000-000000000050';
+  const olderId = '00000000-0000-0000-0000-000000000030';
+  const tiedPurchases = [
+    [parentId, 'Fictional purchase to split'], [boundaryId, 'Fictional page boundary'], [olderId, 'Fictional following purchase'],
+  ];
+  resultData(await service.from('transactions').insert(tiedPurchases.map(([id, description]) =>
+    transaction(0, splitDate, '123456', { id, description, category_id: splitCategory }))).select('id').abortSignal(signal));
+  const parent = await fetchTransaction(member, parentId, signal);
   const splitFilters = { ...splitScope, categoryIds: [splitCategory] };
   const splitName = 'Fictional split paging search';
   const splitRevision = await saveActivitySavedSearch(owner, householdId, splitName, {
@@ -403,8 +412,10 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
   })];
   const starts = await Promise.all(splitPages.map((readPage) => readPage({ pageSize: 1 })));
   for (const start of starts) {
-    assert.deepEqual(start.transactions.map(({ id }) => id), [later.transaction_id]);
-    assert.ok(start.nextCursor);
+    assert.deepEqual(start.transactions.map(({ id }) => id), [boundaryId]);
+    assert.deepEqual(start.nextCursor, {
+      id: boundaryId, date: splitDate, activity_recorded_at: parent.created_at, activity_purchase_id: boundaryId,
+    });
   }
   const parts = resultData(await member.rpc('save_transaction_split_edit', {
     p_transaction_id: parent.id, p_expected_updated_at: parent.updated_at, p_expected_children: [],
@@ -414,8 +425,9 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
     ],
   }).abortSignal(signal)).toSorted((left, right) => right.id.localeCompare(left.id));
   assert.equal(parts.length, 2);
+  assert.ok(parts.every(({ id }) => id > boundaryId));
   const unfiltered = await request(owner, splitScope)();
-  assert.deepEqual(unfiltered.transactions.map(({ id }) => id), [later.transaction_id, earlier.transaction_id]);
+  assert.deepEqual(unfiltered.transactions.map(({ id }) => id), [boundaryId, parentId, olderId]);
   for (const [index, readPage] of splitPages.entries()) {
     let after = starts[index].nextCursor;
     for (const part of parts) {
@@ -423,12 +435,16 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
       assert.deepEqual(next.transactions.map(({ id, created_at }) => ({ id, created_at })),
         [{ id: part.id, created_at: part.created_at }]);
       assert.notEqual(part.created_at, parent.created_at);
-      assert.deepEqual(next.nextCursor, { id: part.id, date: splitDate, activity_recorded_at: parent.created_at });
+      assert.deepEqual(next.nextCursor, {
+        id: part.id, date: splitDate, activity_recorded_at: parent.created_at, activity_purchase_id: parentId,
+      });
       after = next.nextCursor;
     }
-    assert.deepEqual((await readPage({ pageSize: 1, after })).transactions, []);
+    const next = await readPage({ pageSize: 1, after });
+    assert.deepEqual(next.transactions.map(({ id }) => id), [olderId]);
+    assert.deepEqual((await readPage({ pageSize: 1, after: next.nextCursor })).transactions, []);
   }
-  console.log('Passed filtered and saved Activity continuations after another Family member splits an earlier same-day purchase.');
+  console.log('Passed filtered and saved Activity continuations when a Family member splits a purchase tied with the page boundary.');
 }
 
 async function checkLedger({ client, readers, memberAgain, service }, signal) {
@@ -796,7 +812,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     assert.deepEqual(changed.map(({ account_id, visibility }) => [account_id, visibility]), [[accountId, 'family']]);
   };
   await checkReviewedBillPayments({ client, readers, householdId, account, expense, shareAccount, signal });
-  await checkActivityPaging({ client, owner, member, outsider, service, account, category, expense, householdId, otherHousehold, signal });
+  await checkActivityPaging({ client, owner, member, outsider, service, account, category, householdId, otherHousehold, signal });
 }
 
 if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {

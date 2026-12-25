@@ -1728,7 +1728,7 @@ export type Database = {
         Returns: TransactionRow[];
       };
       read_saved_activity_transaction_page_v2: {
-        Args: Database['public']['Functions']['read_saved_activity_transaction_page']['Args'] & { p_before_created_at?: string };
+        Args: Database['public']['Functions']['read_saved_activity_transaction_page']['Args'] & { p_before_created_at?: string; p_before_purchase_id?: string };
         Returns: TransactionRow[];
       };
       apply_reversible_ledger_bulk_action: Database['public']['Functions']['apply_ledger_bulk_action'];
@@ -2546,10 +2546,14 @@ export type Database = {
         Returns: TransactionRow[];
       };
       read_ledger_transaction_page_v3: {
-        Args: Database['public']['Functions']['read_ledger_transaction_page_v2']['Args'] & { p_before_created_at?: string };
+        Args: Database['public']['Functions']['read_ledger_transaction_page_v2']['Args'] & { p_before_created_at?: string; p_before_purchase_id?: string };
         Returns: TransactionRow[];
       };
       activity_recorded_at: {
+        Args: { p_entry: TransactionRow };
+        Returns: string;
+      };
+      activity_purchase_id: {
         Args: { p_entry: TransactionRow };
         Returns: string;
       };

@@ -80,6 +80,34 @@ test('one explicit payment settles its reviewed occurrence before inference, eve
   }
 });
 
+test('a reviewed source debit still identifies later payments for its renamed bill only', () => {
+  const anchor = '2026-11-20';
+  const following = '2026-12-20';
+  const source = payment({ id: 'original-debit', date: anchor });
+  const next = payment({ id: 'next-debit', date: following });
+  const renamed = plan({ name: 'Apartment Internet', anchor_date: anchor, classification: 'bill', updated_at: billRevision,
+    source_payment_id: source.id, evidence_ids: [source.id] });
+  const inputs = { plans: [renamed], ledger: [source, next], accounts: [privateChecking] };
+  const settled = (result) => result.events.find(({ bill, nominalDate }) => bill.id === renamed.id && nominalDate === following);
+  assert.equal(settled(workspace(inputs)).paymentId, next.id);
+
+  const unrelatedSource = payment({ id: 'other-source', date: '2026-10-20', payee: 'other-merchant', normalizedName: 'other organization' });
+  const unrelated = plan({ id: 'unrelated-plan', name: 'Club Dues', anchor_date: following, classification: 'bill',
+    source_payment_id: unrelatedSource.id, evidence_ids: [unrelatedSource.id, source.id] });
+  const reviewed = { ...reviewedPayment, nominal_date: anchor, payment_date: anchor, payment_id: source.id };
+  const estimate = suggested({ payeeKey: source.payee, payments: [next, source], nextDate: '2027-01-20' });
+  for (const detected of [[], [estimate]]) {
+    const current = workspace({ ...inputs, detected, plans: [renamed, unrelated], ledger: [...inputs.ledger, unrelatedSource],
+      reviewedPaymentMatches: [reviewed] });
+    assert.equal(settled(current).status, 'posted');
+    assert.equal(settled(current).paymentId, next.id);
+    assert.equal(current.events.filter(({ paymentId }) => paymentId === source.id).length, 1);
+    const otherDue = current.events.find(({ bill, nominalDate }) => bill.id === unrelated.id && nominalDate === following);
+    assert.equal(otherDue.status, 'expected');
+    assert.equal(otherDue.hasPossibleMatch, undefined);
+  }
+});
+
 test('a new match always leaves room to ignore the debit if the reader removes it', () => {
   const event = workspace({ plans: [plan({ cadence: 'once', updated_at: billRevision })], accounts: [privateChecking] }).events[0];
   const ignored = Array.from({ length: 20 }, (_, index) => String(index));
