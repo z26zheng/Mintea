@@ -289,6 +289,10 @@ export function TrendPanel({
     Math.max(1, ...totals.map(({ amount }) => (amount ?? 'Out of range').length)),
     accountLabel.length * 8 + 24 + (footerAction ? footerAction.label.length * 8 + 24 : 0),
   );
+  // The web layout measures rem units. A fixed inline pixel size would
+  // leave the amounts behind when the reader increases the text size.
+  const amountType = fontSize === 20 ? 'text-xl leading-[1.5625rem]' : 'text-sm leading-[1.125rem]';
+  const nativeAmountStyle = Platform.OS === 'web' ? undefined : { fontSize, lineHeight: Math.ceil(fontSize * 1.25) };
   const inlineUpdate = footerAction && (!accountTotals || inlineActions);
   const inlineAccounts = accountTotals ? inlineActions : !small;
   const plot = total === null ? null : (
@@ -421,8 +425,8 @@ export function TrendPanel({
                     <View key={label} className={`min-w-0 gap-1 ${columns ? 'flex-1' : ''}`}>
                       <Text className="text-xs font-medium text-ink-500 dark:text-ink-400">{showCurrentTotals ? label : `Latest ${label.toLowerCase()}`}</Text>
                       {amount === null ? <Money cents={null} currency={currency} size="sm" /> : (
-                        <Text accessibilityLabel={amount} style={{ fontSize, lineHeight: Math.ceil(fontSize * 1.25) }}
-                          className="max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                        <Text accessibilityLabel={amount} style={nativeAmountStyle}
+                          className={`max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${amountType}`}>
                           {columns ? amount : groupedAmount(amount)}
                         </Text>
                       )}

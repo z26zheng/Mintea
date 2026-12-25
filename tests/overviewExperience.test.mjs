@@ -2231,6 +2231,52 @@ test('the 30-day bill card pairs totals with currency codes, counts the full win
   assert.match(render({ entries: [cad, usd] }), />CAD<\/span><span [^>]*web:\[overflow-wrap:anywhere\][^>]*>1,234,567,890\.17<\/span>/);
 });
 
+test('the Overview footer scales both web amounts with the reader’s text size and leaves native scaling to the system', () => {
+  const rendered = [];
+  const device = { OS: 'web' };
+  const window = { width: 320, fontScale: 2 };
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    'react-native': { Platform: device, View: pass, Pressable: pass, useWindowDimensions: () => window,
+      Text: ({ children, ...props }) => {
+        if (props.accessibilityLabel?.startsWith('$')) rendered.push(props);
+        return children;
+      } },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': {
+      buildFinancialChartSeries: () => [], financialMetricHeadline: () => null, balanceTrendComparison: () => ({ observations: 0 }),
+      FINANCIAL_METRIC_DEFINITIONS: { netWorth: { emptyMessage: 'No balance snapshots yet.' } }, RANGE_PRESETS: ['6M'], formatMoney,
+    },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Skeleton: empty, Money: empty },
+    '../FinancialChart': { FinancialChart: empty },
+    './TrendControls': { TrendControls: empty },
+  });
+  function amounts() {
+    rendered.length = 0;
+    renderToStaticMarkup(createElement(TrendPanel, {
+      data: [], currency: 'USD', currencies: ['USD'], preset: '6M', openAccounts: empty,
+      summary: { netCents: 354076, assetsCents: 432198, liabilitiesCents: -78122 },
+    }));
+    assert.deepEqual(rendered.map(({ accessibilityLabel }) => accessibilityLabel), ['$4,321.98', '$781.22']);
+    return rendered;
+  }
+  for (const amount of amounts()) {
+    assert.equal(amount.style?.fontSize, undefined);
+    assert.match(amount.className, /text-sm\b/);
+  }
+  window.width = 1260;
+  for (const amount of amounts()) {
+    assert.equal(amount.style?.fontSize, undefined);
+    assert.match(amount.className, /text-xl\b/);
+  }
+  window.width = 320;
+  for (const os of ['ios', 'android']) {
+    device.OS = os;
+    for (const amount of amounts()) assert.equal(amount.style.fontSize, 14);
+  }
+});
+
 test('no included balances is unavailable while zero is still a recorded amount', () => {
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     'react-native': { Platform: { OS: 'web' }, Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1.8 }) },
