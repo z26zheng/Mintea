@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { createElement } from 'react';
+import { createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
@@ -1089,6 +1089,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let dashboardTask;
   let online = true;
   let privacyReady = true;
+  let overviewCards = overviewLayout.DEFAULT_OVERVIEW;
   let toolbarOffset = 140;
   const privacyWrites = [];
   const document = { visibilityState: 'visible', querySelectorAll: () => [] };
@@ -1128,7 +1129,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       attach(ref, label);
       return label;
     },
-    Card: pass, ErrorNotice: ({ message }) => message, IconButton: ({ label, className, ref, onPress }) => {
+    Card: pass, IconBadge: empty, ErrorNotice: ({ message }) => message, IconButton: ({ label, className, ref, onPress }) => {
       actions.set(label, onPress);
       attach(ref, label);
       return createElement('button', { 'aria-label': label, className });
@@ -1137,6 +1138,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     Money: ({ cents }) => formatMoney(cents), Screen: pass, Skeleton: empty,
   };
   const react = {
+    useId,
     useState(initial) {
       const index = slot++;
       if (!(index in slots)) slots[index] = initial;
@@ -1278,7 +1280,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: ({ placement, short }) =>
       createElement('button', { 'data-placement': placement }, short ? 'Search icon' : 'Search') },
     '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
-    '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewLayout.DEFAULT_OVERVIEW,
+    '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewCards,
       edit: () => { editCalls++; } }) },
     '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: privacyReady, hidden: hideDetails,
       setHidden: (next) => { hideDetails = next; privacyWrites.push(next); } }) },
@@ -1322,6 +1324,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   function render() {
     slot = 0;
     actions.clear();
+    const priorImportRef = buttons.get('Import transactions')?.ref;
+    if (priorImportRef) priorImportRef.current = null;
     buttons.clear();
     descriptions.clear();
     controlRows.length = 0;
@@ -1486,7 +1490,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     visibility: 'private', is_manual: true, current_balance_cents: 0 })]);
   const opened = render();
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
-  assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity/);
+  assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity.*No transactions yet.*Opening balances are tracked separately.*Import transactions/);
+  assert.equal(buttons.get('Import transactions').variant, 'ghost');
+  assert.equal(buttons.get('Import transactions').describedBy, undefined);
   assert.equal(actions.has('Weekly review'), false);
   assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
   actions.get('Tools')();
@@ -1685,33 +1691,63 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     const previousActivity = reads.activity;
     const [manual] = previousAccounts.data;
     const linked = { ...manual, id: 'linked-checking', is_manual: false, plaid_item_id: 'bank' };
+    const emptyRead = successful({ pages: [{ transactions: [], nextPage: null }] });
     reads.accounts = successful([linked]);
-    reads.activity = successful({ pages: [{ transactions: [], nextPage: null }] });
-    assert.match(render(), /Wait for any bank sync to finish before importing the same dates.*existing account.*review possible duplicates.*Import transactions/);
+    reads.activity = emptyRead;
+    assert.match(render(), /Add transaction.*Weekly review.*Recent activity.*No bank transactions yet.*Let any bank sync finish before importing the same dates.*Import transactions/);
+    assert.equal(buttons.get('Import transactions').variant, 'ghost');
+    assert.ok(buttons.get('Import transactions').describedBy);
     assert.equal(buttons.get('Import transactions').disabled, false);
     actions.get('Import transactions')();
     assert.equal(routes.pop(), '/import');
+    const returnFocus = routeFocus.pop();
+    assert.equal(returnFocus.opener.name, 'Import transactions');
+    assert.equal(returnFocus.fallback(), returnFocus.opener);
     refreshing = true;
-    render();
+    assert.match(render(), /No bank transactions yet.*Let any bank sync finish before importing the same dates.*Import transactions/);
     assert.equal(buttons.get('Import transactions').disabled, true);
+    assert.equal(returnFocus.fallback().name, 'Recent activity');
     actions.get('Import transactions')();
     assert.equal(routes.includes('/import'), false);
     reads.accounts = successful([manual, linked]);
-    render();
+    assert.match(render(), /Wait for any bank sync to finish before importing the same dates.*existing account.*review possible duplicates.*Import transactions/);
+    assert.equal(buttons.get('Import transactions').variant, 'secondary');
     assert.equal(buttons.get('Import transactions').disabled, false);
     refreshing = false;
 
+    reads.accounts = successful([linked]);
+    reads.activity = { ...emptyRead, isFetching: true };
+    const revalidating = render();
+    assert.match(revalidating, /Checking recent activity/);
+    assert.doesNotMatch(revalidating, /No bank transactions yet|Import transactions/);
+    reads.activity = successful({ pages: [{ transactions: [{ ...purchase, account_id: linked.id }], nextPage: null }] });
+    assert.match(render(), /Recent activity.*See all.*Groceries/);
+    assert.equal(returnFocus.fallback().name, 'Recent activity');
+
+    reads.activity = emptyRead;
+    hideDetails = true;
+    assert.doesNotMatch(render(), /No bank transactions yet|Import transactions/);
+    hideDetails = false;
+    overviewCards = { ...overviewCards, hidden: [...overviewCards.hidden, 'activity'] };
+    assert.doesNotMatch(render(), /Recent activity|Import transactions/);
+    assert.equal(calls.get('activity'), false);
+    overviewCards = overviewLayout.DEFAULT_OVERVIEW;
+
+    reads.accounts = successful([{ ...linked, owner_user_id: 'partner', visibility: 'family' }]);
+    const sharedLedger = render();
+    assert.match(sharedLedger, /No bank transactions yet.*Bank activity appears here after it syncs/);
+    assert.doesNotMatch(sharedLedger, /Import transactions/);
+
     for (const unusable of [
-      { ...linked, owner_user_id: 'other', visibility: 'family' },
       { ...linked, currency: 'JPY' }, { ...linked, is_hidden: true }, { ...linked, type: 'investment' },
       { ...linked, household_id: 'different-home' },
     ]) {
       reads.accounts = successful([unusable]);
-      assert.doesNotMatch(render(), /Import transactions|Wait for any bank sync/);
+      assert.doesNotMatch(render(), /Import transactions|Let any bank sync finish/);
     }
     reads.accounts = successful([linked]);
-    reads.activity = { ...reads.activity, isPlaceholderData: true };
-    assert.doesNotMatch(render(), /Import transactions|Wait for any bank sync/);
+    reads.activity = { ...emptyRead, isPlaceholderData: true };
+    assert.doesNotMatch(render(), /No bank transactions yet|Import transactions/);
     reads.accounts = previousAccounts;
     reads.activity = previousActivity;
   });

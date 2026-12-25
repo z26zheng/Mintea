@@ -51,7 +51,7 @@ import { BalanceChanges } from '../../components/overview/BalanceChanges';
 import { AccountBalances, TopSpending } from '../../components/overview/OverviewDetails';
 import { DEFAULT_TREND_DISPLAY, TrendPanel } from '../../components/overview/TrendPanel';
 import { BudgetSnapshot, CashSnapshot } from '../../components/overview/MonthlyCards';
-import { Activity, ComingUp } from '../../components/overview/Activity';
+import { Activity, ComingUp, FirstActivity } from '../../components/overview/Activity';
 import { RefreshFeedback, useAccountRefresh } from '../../components/AccountRefresh';
 import { PlaidConnectionFeedback } from '../../components/PlaidConnectOptions';
 import { AccountSetupCard } from '../../components/overview/Welcome';
@@ -510,6 +510,13 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       recent.isSuccess && !recent.isFetching && !recent.isPlaceholderData && categories.isSuccess });
   const importWhileSyncing = Boolean(emptyActivity?.canImportLinked && !emptyActivity.canImportManual && refreshing);
   const firstTransaction = !!emptyActivity?.firstManualCurrency && isManualAccountCurrency(emptyActivity.firstManualCurrency);
+  const firstLinkedLedger = entryAccounts.eligible.length === 1 && Boolean(emptyActivity?.hasLinkedLedger);
+  const canImportActivity = emptyActivity?.canImportManual || emptyActivity?.canImportLinked;
+  const importActivity = () => {
+    if (focused && canImportActivity && !importWhileSyncing) {
+      open('/import', importTrigger.current, () => importTrigger.current ?? activityHeading.current ?? addAction.current ?? overviewHeading.current);
+    }
+  };
   const periodFallback = unavailable || period.isPaused ? (
     <Card><ErrorNotice message="Reconnect to check this month’s activity." onRetry={() => {
       retry();
@@ -659,18 +666,19 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           <ErrorNotice message={unavailable ? 'Refresh to verify recent activity.' : activityChanged ? 'Your accounts changed. Refresh to check recent activity.'
             : recent.isPaused || categories.isPaused ? 'Reconnect to load recent activity.' : 'Recent transactions couldn’t load.'}
             onRetry={() => { if (unavailable || activityChanged) retry(); else { void recent.refetch(); void categories.refetch(); } }} />
+        ) : firstTransaction || firstLinkedLedger ? (
+          <FirstActivity linked={firstLinkedLedger} importRef={importTrigger} importDisabled={importWhileSyncing}
+            onImport={canImportActivity ? importActivity : undefined} />
         ) : emptyActivity ? (
           <View className="gap-3 px-5 pb-3 pt-1 sm:px-6">
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-              {setup ? ACTIVITY_SETUP_HELP[setup] : firstTransaction ? 'No transactions yet. Your opening balance is recorded separately.'
+              {setup ? ACTIVITY_SETUP_HELP[setup]
                 : emptyActivity.canImportLinked ? 'No transactions yet. Wait for any bank sync to finish before importing the same dates. Choose the existing account and review possible duplicates.'
                   : emptyActivity.hasLinkedLedger ? 'No transactions yet. Bank activity appears here after it syncs.' : 'Recorded transactions will appear here.'}
             </Text>
-            {emptyActivity.canImportManual || emptyActivity.canImportLinked ? (
-              <Button ref={importTrigger} variant="secondary" label="Import transactions" className="self-start"
-                disabled={importWhileSyncing} onPress={() => {
-                  if (focused && !importWhileSyncing) open('/import', importTrigger.current, () => importTrigger.current ?? addAction.current);
-                }} />
+            {canImportActivity ? (
+              <Button ref={importWhileSyncing ? undefined : importTrigger} variant="secondary" label="Import transactions" className="self-start"
+                disabled={importWhileSyncing} onPress={importActivity} />
             ) : null}
           </View>
         ) : recent.isPending || categories.isPending || rows.length === 0 ? (

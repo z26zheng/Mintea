@@ -1,7 +1,7 @@
-import { useState, type ReactNode, type Ref } from 'react';
-import { Pressable, Text, useWindowDimensions, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import { useId, useState, type ReactNode, type Ref } from 'react';
+import { Platform, Pressable, Text, useWindowDimensions, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { addBillDays, formatFullDate, formatMoney, formatShortDate, formatTransactionDate, recurringTotals } from '@mintea/core';
-import { Card, Money } from '../ui';
+import { Button, Card, IconBadge, Money } from '../ui';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const rowAction = `hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus}`;
@@ -159,6 +159,35 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
         </View>
       ))}
     </Card>
+  );
+}
+
+export function FirstActivity({ linked, importRef, importDisabled, onImport }: {
+  linked: boolean;
+  importRef: Ref<View>;
+  importDisabled: boolean;
+  onImport?: () => void;
+}) {
+  const helpId = useId();
+  const help = linked
+    ? onImport ? 'Let any bank sync finish before importing the same dates.' : 'Bank activity appears here after it syncs.'
+    : 'Opening balances are tracked separately.';
+
+  return (
+    <View className="gap-1 px-5 pb-1 pt-1 sm:px-6">
+      <View className="min-w-0 flex-row items-center gap-2">
+        <IconBadge name={linked ? 'business-outline' : 'receipt-outline'} size={28} tone="neutral" />
+        <Text className="min-w-0 shrink text-sm font-semibold leading-5 text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+          {linked ? 'No bank transactions yet' : 'No transactions yet'}
+        </Text>
+      </View>
+      <Text nativeID={helpId} className="text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{help}</Text>
+      {onImport ? (
+        <Button ref={importDisabled ? undefined : importRef} label="Import transactions" variant="ghost"
+          describedBy={linked ? helpId : undefined} accessibilityHint={linked && Platform.OS !== 'web' ? help : undefined}
+          className="-ml-2 self-start !px-2" disabled={importDisabled} onPress={onImport} />
+      ) : null}
+    </View>
   );
 }
 
