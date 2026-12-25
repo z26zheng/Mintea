@@ -46,6 +46,11 @@ switch tabs briefly and come back within two minutes. Mintea checks
 your access and history before showing unfinished fields again. Reloading
 or switching accounts clears them. [Credit center](CREDIT_CENTER.md)
 
+**Which account paid for this?** Open a purchase and choose
+**View account**. When two accounts have the same name, the link still
+opens the one on the saved entry. Return to the purchase to keep reviewing.
+[Finding a purchase](roadmap/P1-smart-transactions.md#find-a-purchase)
+
 **Is this balance from today?** On Overview, tap the plot or choose
 **Explore chart**. Select a day to see whether Mintea recorded a balance
 or carried one forward. Open **View values** for the dates and amounts.

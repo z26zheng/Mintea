@@ -101,6 +101,13 @@ An iOS Release simulator at `aea1251c` canceled sign-out, switched to a
 second fictional household and kept only the new session across restart.
 After sign-out, a cold start showed sign-in without either balance.
 
+At `b115ec40` a WebKit test opened a purchase from Overview with two
+same-named checking accounts in the household. **View account** opened
+the correct account by ID. Browser Back and Escape restored focus to
+the account action at 320, 390 and 1,170 pixels. At 320 pixels with
+200% text, the action measured 222 × 45 pixels. Unsaved description
+changes disabled the action and left the original entry intact.
+
 A simulated web tab switch in Credit center hid the private fields, read
 the journal again and restored the unfinished score. An unfinished date
 required confirmation again. Cancel and page reload cleared drafts.
