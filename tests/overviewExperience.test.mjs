@@ -1920,6 +1920,13 @@ test('recent activity groups a verified transfer once, fills the preview, and op
   }
   assert.doesNotMatch(render([from]), /Account 2|Transfer in/);
   assert.doesNotMatch(render([from, to], 'Refresh to verify recent activity.'), /Move the tea fund|Willow Checking/);
+  const compact = (onAll) => renderToStaticMarkup(createElement(Activity, {
+    rows: [other[0], other[1], to, other[2], other[3], from, other[4]], compact: true, today, onRow: empty, onAll,
+  }));
+  const phone = compact(empty);
+  assert.match(phone, /See all.*Ordinary 0.*Ordinary 1.*From · Willow Checking · Account 1.*To · Willow Checking · Account 2/);
+  assert.doesNotMatch(phone, /Ordinary 2/);
+  assert.match(compact(undefined), /Ordinary 4/);
 });
 
 test('a bill total needs the same active accounts, including the card and its payment source', () => {
@@ -2237,6 +2244,78 @@ test('Overview keeps one balance update above the chart with several currencies 
   const enlargedWide = render(['USD', 'CAD']);
   assert.match(enlargedWide, /Overview currency, CAD.*<button>Update balance<\/button>.*1M chart range.*data-chart="true".*View accounts in CAD/);
   assert.equal(enlargedWide.match(/Update balance/g)?.length, 1);
+});
+
+test('a phone trend preview keeps verified dates and amounts and expands in the current reader and currency only', () => {
+  let slot;
+  let evidence;
+  let chart;
+  let toggle;
+  const states = [];
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    react: { ...createRequire(import.meta.url)('react'), useState(initial) {
+      const i = slot++;
+      if (!(i in states)) states[i] = initial;
+      return [states[i], (value) => { states[i] = value; }];
+    } },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+      Pressable: (props) => {
+        if (props.accessibilityState?.expanded !== undefined) toggle = props;
+        return props.children;
+      } },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '6M'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+    '../FinancialChart': { FinancialChart: (props) => { chart = props; return props.comparison; }, balancePointStatus: () => 'Recorded' },
+    './TrendControls': { TrendControls: ({ balanceAction }) => balanceAction },
+  });
+  const reading = (date, netCents, coverage = {}) => ({ date, netCents, balanceCoverage: { netWorth: {
+    eligibleAccounts: 1, coveredAccounts: 1, recordedAccounts: 1, lastRecordedDate: date, ...coverage,
+  } } });
+  const first = reading('2026-12-01', 10000);
+  const last = reading('2026-12-20', 15010);
+  const props = {
+    allowPreview: true, data: [first, last], preset: '6M', currency: 'USD', currencies: ['USD', 'CAD'],
+    summary: { netCents: 15010, assetsCents: 15010, liabilitiesCents: 0 }, historyScope: ['reader', 'home', [['bank']]],
+    updateBalance: { label: 'Update balance', trigger: null, open: empty },
+    openAccounts: empty, balanceDetails: () => { evidence++; return 'Balance details'; },
+  };
+  const render = (overrides = {}) => {
+    slot = evidence = 0;
+    toggle = chart = undefined;
+    return renderToStaticMarkup(createElement(TrendPanel, { ...props, ...overrides }));
+  };
+  const preview = render();
+  assert.match(preview, /Update balance.*\+\$50\.10.*Dec 1 – Dec 20.*Explore chart.*View accounts in USD/);
+  assert.doesNotMatch(preview, /1M6M|Latest assets|Balance details/);
+  assert.equal(chart.overviewPreview, true);
+  assert.equal(chart.headlineCents, 15010);
+  assert.match(chart.headlineLabel, /December 20, 2026/);
+  assert.equal(evidence, 0);
+  assert.equal(toggle.accessibilityState.expanded, false);
+  toggle.onPress();
+  const expanded = render();
+  assert.match(expanded, /Collapse chart.*1M6M.*Balance details.*Latest assets.*View accounts in USD/);
+  assert.equal(toggle.accessibilityState.expanded, true);
+  assert.equal(chart.overviewPreview, false);
+  assert.equal(evidence, 1);
+  assert.match(render({ historyScope: ['second', 'home', [['bank']]] }), /Explore chart/);
+  assert.match(render({ currency: 'CAD' }), /Explore chart.*View accounts in CAD/);
+  render();
+  toggle.onPress();
+  assert.match(render(), /Explore chart/);
+  for (const overrides of [
+    { allowPreview: false }, { balancesStale: true }, { error: true }, { data: undefined }, { data: [last] },
+    { summary: { ...props.summary, netCents: 15011 } }, { display: { metric: 'netWorth', chart: 'bar' } },
+    { data: [first, reading(last.date, last.netCents, { eligibleAccounts: 2 })] },
+    { data: [reading(first.date, 10000, { eligibleAccounts: 2 }), reading(last.date, 15010, { eligibleAccounts: 2 })] },
+    { data: [first, reading('2026-12-10', null, { coveredAccounts: 0, unverifiedAccounts: 1 }), last] },
+  ]) {
+    assert.doesNotMatch(render(overrides), /Explore chart|Collapse chart/);
+    assert.notEqual(chart?.overviewPreview, true);
+  }
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {

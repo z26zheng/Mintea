@@ -70,6 +70,7 @@ export function FinancialChart({
   forecast = false,
   height = 200,
   featured = false,
+  overviewPreview = false,
   takeTransition,
   comparison,
   pointControl,
@@ -87,6 +88,7 @@ export function FinancialChart({
   forecast?: boolean;
   height?: number;
   featured?: boolean;
+  overviewPreview?: boolean;
   takeTransition?: () => boolean;
   comparison?: ReactNode;
   pointControl?: { date: string; onSelect: (date: string) => void; label?: (point: FinancialChartPoint) => string; hint?: string };
@@ -104,7 +106,7 @@ export function FinancialChart({
   const balanceLine = chartType === 'line' && Boolean(series[0]?.coverage);
   const singleBalance = separatePreview && balanceLine && series.length === 1;
   const tooShortForLine = singleBalance || (chartType === 'line' && !balanceLine && series.length < 2);
-  const canInspect = !tooShortForLine && series.length >= (balanceLine ? 2 : 1);
+  const canInspect = !overviewPreview && !tooShortForLine && series.length >= (balanceLine ? 2 : 1);
   const dateIndices = useMemo(() => new Map(series.map(({ date }, index) => [date, index])), [series]);
   const selectedDate = pointControl?.date ?? (canInspect && selection?.scope === scope ? selection.date : undefined);
   const selectedIndex = selectedDate === undefined ? null : dateIndices.get(selectedDate) ?? null;
@@ -565,38 +567,57 @@ export function FinancialChart({
     </Svg>
   ) : null, [chartType, colors, dimmedBarIndex, featured, forecast, height, id, includeZero, plot, recordedIndices, recordedOnly, series, width]);
 
+  const headline = (
+    <View className={compact ? "px-4" : "px-4 pb-1"}>
+      {headlineLabel && !overviewPreview ? (
+        <Text className={`text-sm text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''}`}>
+          {coverageLabel ? `${headlineTitle} · ${coverageLabel}` : headlineTitle}
+        </Text>
+      ) : null}
+      {/* Native automatic fitting can reduce a full-width headline to a dot
+          when a measured line height and negative tracking are both set.
+          Compute a readable size once, then let large text wrap naturally. */}
+      <Text
+        numberOfLines={Platform.OS === 'web' && !wrap ? 1 : undefined}
+        accessibilityLabel={featured && !active ? [headlineLabel, coverageLabel, story].filter(Boolean).join(', ') : story}
+        className="max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere]"
+        style={{
+          color: displayedValue < 0 && !featured ? colors.negative : colors.text,
+          fontSize: headlineSize,
+          letterSpacing: -headlineSize * 0.044,
+          lineHeight: Math.ceil(headlineSize * 1.22),
+        }}
+      >
+        {story}
+      </Text>
+      {overviewPreview ? comparison : featured ? (
+        <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, 44 * fontScale) }}>
+          {!active ? (
+            <View onLayout={(event) => setComparisonHeight(Math.max(24, event.nativeEvent.layout.height))}>{comparison}</View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+  const carryLegend = hasCarry ? (
+    <View className="flex-row items-center gap-1.5">
+      <View className={chartType === 'line' ? 'w-4 border-t-2 border-dashed border-ink-400 dark:border-ink-500'
+        : 'h-2 w-2 rounded-sm bg-mint-500/40'} />
+      <Text className="shrink text-xs text-ink-500 dark:text-ink-400">Carried forward</Text>
+    </View>
+  ) : null;
+  if (overviewPreview) {
+    return (
+      <View onLayout={onLayout}>
+        {headline}
+        <View style={{ height, pointerEvents: 'none' }}>{marks}</View>
+        {carryLegend ? <View className="px-4 pb-2">{carryLegend}</View> : null}
+      </View>
+    );
+  }
   return (
     <View onLayout={onLayout}>
-      <View className={compact ? "px-4" : "px-4 pb-1"}>
-        {headlineLabel ? (
-          <Text className={`text-sm text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''}`}>
-            {coverageLabel ? `${headlineTitle} · ${coverageLabel}` : headlineTitle}
-          </Text>
-        ) : null}
-        {/* Native automatic fitting can reduce a full-width headline to a dot
-            when a measured line height and negative tracking are both set.
-            Compute a readable size once, then let large text wrap naturally. */}
-        <Text
-          numberOfLines={Platform.OS === 'web' && !wrap ? 1 : undefined}
-          accessibilityLabel={featured && !active ? [headlineLabel, coverageLabel, story].filter(Boolean).join(', ') : story}
-          className="max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere]"
-          style={{
-            color: displayedValue < 0 && !featured ? colors.negative : colors.text,
-            fontSize: headlineSize,
-            letterSpacing: -headlineSize * 0.044,
-            lineHeight: Math.ceil(headlineSize * 1.22),
-          }}
-        >
-          {story}
-        </Text>
-        {featured ? (
-          <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, 44 * fontScale) }}>
-            {!active ? (
-              <View onLayout={(event) => setComparisonHeight(Math.max(24, event.nativeEvent.layout.height))}>{comparison}</View>
-            ) : null}
-          </View>
-        ) : null}
-      </View>
+      {headline}
       {tooShortForLine && cursor ? (
         <View className="mx-4 mb-3 mt-2 justify-center gap-1 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950"
           style={featured && !singleBalance ? { minHeight: height } : undefined}>
@@ -748,13 +769,7 @@ export function FinancialChart({
           ) : null}
           <View className={`${inlineLegend ? 'mt-1 flex-row flex-wrap items-center gap-x-2' : 'mt-2'} px-4 ${showStats ? 'justify-between' : 'justify-end'}`}>
             {showStats ? <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-1">
-              {hasCarry ? (
-                <View className="flex-row items-center gap-1.5">
-                  <View className={chartType === 'line' ? 'w-4 border-t-2 border-dashed border-ink-400 dark:border-ink-500'
-                    : 'h-2 w-2 rounded-sm bg-mint-500/40'} />
-                  <Text className="text-xs text-ink-500 dark:text-ink-400">Carried forward</Text>
-                </View>
-              ) : null}
+              {carryLegend}
               {series.length === 1 && cursor ? (
                 <Text className="text-xs text-ink-500 dark:text-ink-400">{describePoint(cursor)}</Text>
               ) : !showExtremes ? null : plot.actualMin !== plot.actualMax ? (

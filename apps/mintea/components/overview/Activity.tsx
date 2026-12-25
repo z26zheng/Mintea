@@ -33,7 +33,7 @@ type RecentTransfer = [from: RecentRow, to: RecentRow];
 type ActivityItem = { entry: RecentRow; transfer?: RecentTransfer };
 type OpenActivityRow = (id: string, opener: unknown) => void;
 
-function recentActivityItems(rows: RecentRow[]) {
+function recentActivityItems(rows: RecentRow[], limit: 3 | 6) {
   const byId = new Map(rows.map((row) => [row.id, row]));
   const grouped = new Set<string>();
   const items: ActivityItem[] = [];
@@ -51,7 +51,7 @@ function recentActivityItems(rows: RecentRow[]) {
     } else {
       items.push({ entry });
     }
-    if (items.length === 6) break;
+    if (items.length === limit) break;
   }
   return items;
 }
@@ -134,9 +134,10 @@ function ActivityTransfer({ transfer: [from, to], stacked, nameWidth, today, onR
   );
 }
 
-export function Activity({ rows, today, onAll, onRow, children, fallback, heading }: {
+export function Activity({ rows, today, onAll, onRow, children, fallback, heading, compact = false }: {
   rows: RecentRow[]; today: string; onAll?: (event: GestureResponderEvent) => void; onRow: OpenActivityRow;
   heading?: Ref<Text>;
+  compact?: boolean;
   children?: ReactNode; fallback?: ReactNode;
 }) {
   const { width, fontScale } = useWindowDimensions();
@@ -149,7 +150,7 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
       <SectionTop title="Recent activity" action="See all" onPress={onAll} heading={heading}
         onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)} />
       {children}
-      {fallback ?? recentActivityItems(rows).map(({ entry, transfer }) => (
+      {fallback ?? recentActivityItems(rows, compact && onAll ? 3 : 6).map(({ entry, transfer }) => (
         <View key={entry.id}>
           <View aria-hidden className="mx-5 border-t border-ink-100 dark:border-ink-800 sm:mx-6" />
           {transfer ? <ActivityTransfer transfer={transfer} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} />
