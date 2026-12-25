@@ -37,18 +37,19 @@ The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank 
 
 ### First-use and account comparison
 
-These client changes are in the development candidate. The regression fixtures
-exercise control order and entered email at 320 × 568 with enlarged text and a
-shorter keyboard-height simulation. Welcome focus fixtures cover a remount and
-withhold focus on an unrelated history entry or changed destination. Check the
-actual page at narrow and short sizes, including period-button wrapping, browser
-Back, reduced motion and assistive technology. [Form tests](../tests/nativeFirstRun.test.mjs) · [Welcome tests](../tests/demoRoutes.test.mjs)
+WebKit at `4d886f80` verified the development candidate at 320 pixels with
+enlarged text, in a dark phone layout and on desktop. Browser Back restored
+focus to the initiating Welcome link after a remount. The narrow form kept
+the entered email and the control order as the viewport shortened. The
+fixtures also check reduced motion and guard unrelated history entries.
+Repeat with a screen reader and an actual phone keyboard on the signed build. [Form tests](../tests/nativeFirstRun.test.mjs) · [Welcome tests](../tests/demoRoutes.test.mjs)
 
-The overlap fixtures cover owner and household eligibility, conservative purchase
-matching, complete reads of the selected pair, and discarding a late result
-after the session changes. Verify the reads and activity links in a configured
-client. A comparison with insufficient evidence leaves the account question
-open. [Matching tests](../tests/manualPlaidComparison.test.mjs) · [Presentation tests](../tests/manualPlaidComparisonPresentation.test.mjs)
+On the same build with a disposable PostgREST ledger, both account pickers
+returned focus, three fictional purchases matched and the two activity links
+opened the right accounts. A second household member’s private activity
+stayed hidden. Expiring consent during the joint read suppressed the result.
+An account with 501 transactions kept both links and produced no inference.
+The browser made no ledger writes. Recheck on a configured release client. [Matching tests](../tests/manualPlaidComparison.test.mjs) · [Presentation tests](../tests/manualPlaidComparisonPresentation.test.mjs)
 
 ### Recovering savings changes, December 25
 
