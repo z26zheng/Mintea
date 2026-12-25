@@ -62,14 +62,14 @@ test('undoing a removal leaves a move prepared before that removal retired', () 
   await rows(db, `insert into accounts (id, household_id, owner_user_id, name, type, is_manual, visibility, currency)
     values ($1, $2, $3, 'Wallet', 'depository', true, 'private', 'CAD')`, [destination, home, owner]);
   const moveArgs = (reviewed) => asUser(db, owner, async () => {
-    const [target] = await rows(db, `select source_id, source_revision::text, destination_id, destination_revision::text
+    const [target] = await rows(db, `select source_id, source_revision::text, destination_id, destination_revision::text, review_generation
       from preview_manual_transaction_move($1, $2)`, [reviewed.id, reviewed.revision]);
-    return [reviewed.id, reviewed.revision, target.source_id, target.source_revision, target.destination_id, target.destination_revision];
+    return [reviewed.id, reviewed.revision, target.source_id, target.source_revision, target.destination_id, target.destination_revision, target.review_generation];
   });
   const prepareMove = (args) => asUser(db, owner, async () =>
-    (await rows(db, 'select prepare_manual_transaction_move($1,$2,$3,$4,$5,$6) as id', args))[0].id);
+    (await rows(db, 'select prepare_manual_transaction_move($1,$2,$3,$4,$5,$6,$7) as id', args))[0].id);
   const move = (args, requestId) => asUser(db, owner, async () =>
-    (await rows(db, 'select move_manual_transaction($1,$2,$3,$4,$5,$6,$7) as id', [...args, requestId]))[0].id);
+    (await rows(db, 'select move_manual_transaction($1,$2,$3,$4,$5,$6,$7) as id', [...args.slice(0, 6), requestId]))[0].id);
   const original = await moveArgs(entry);
   const interrupted = await prepareMove(original);
   assert.ok(interrupted);

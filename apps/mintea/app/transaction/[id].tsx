@@ -413,10 +413,13 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           editorScopeIsCurrent({ reader: check.reader, accessRevision }) &&
           latest.transaction.id === check.request.id && latest.transaction.household_id === check.householdId &&
           (check.status === 'retired' || latest.transaction.updated_at !== check.request.revision)) {
-        if (moveRecoveryStore?.replace(id, check, null) &&
-            (check.status !== 'confirmed' || check.accessRevision !== accessRevision) &&
-            latest.transaction.account_id !== check.request.target.source_id) {
-          // Activity uses transaction filter objects. Keep this editor read in flight.
+        const { source_id: source, destination_id: destination } = check.request.target;
+        if (moveRecoveryStore?.replace(id, check, null) && latest.transaction.account_id !== source) {
+          if (check.status === 'recovered' && latest.transaction.account_id === destination) {
+            reportActivityEdit(latest.transaction, 'moved', source);
+          }
+          // The current cache may have been replaced during verification even
+          // if its access revision matches. Keep this editor read in flight.
           void queryClient.invalidateQueries({ queryKey: ['transactions'], predicate: ({ queryKey }) =>
             typeof queryKey[1] === 'object' && queryKey[1] !== null });
         }
@@ -1682,8 +1685,16 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     </LedgerActionDialog>
   ) : null;
 
+  const retrySource = moveCheck && retryMoveReady
+    ? accounts.data?.find(({ id }) => id === moveCheck.request.target.source_id) : undefined;
+  const retryDestination = moveCheck && retryMoveReady
+    ? accounts.data?.find(({ id }) => id === moveCheck.request.target.destination_id) : undefined;
   const moveRecovery = moveCheck ? (
     <View className="items-start gap-2">
+      {retrySource && retryDestination ? <>
+        <Text className="text-sm text-ink-700 dark:text-ink-300">From {accountChoiceLabel(retrySource, accountQualifiers)}</Text>
+        <Text className="text-sm text-ink-700 dark:text-ink-300">To {accountChoiceLabel(retryDestination, accountQualifiers)}</Text>
+      </> : null}
       <ErrorNotice message={moveCheck.status === 'unconfirmed'
         ? retryMoveReady
           ? 'We couldn’t confirm the move. Check the saved transaction, or retry the original move to the same account.'
@@ -1942,19 +1953,20 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     }) : [];
   const moveReadFailed = moveTargets.isError || accounts.isError;
   const moveListChanged = moveReviewReady && availableMoveTargets.length !== moveTargets.data.length;
-  function moveSelectionStatus(target: MoveTarget) {
+  function moveSelectionStatus(target: MoveTarget, requireCurrentGeneration = false) {
     const preview = queryClient.getQueryState<MoveTarget[]>(movePreviewKey);
     const accountRows = queryClient.getQueryState<AccountRow[]>(accountQuery.queryKey);
     if (preview?.status !== 'success' || preview.fetchStatus !== 'idle' ||
         accountRows?.status !== 'success' || accountRows.fetchStatus !== 'idle') return 'unavailable';
-    return preview.data?.some((choice) => sameMoveTarget(choice, target)) &&
+    return preview.data?.some((choice) => sameMoveTarget(choice, target) &&
+      (!requireCurrentGeneration || choice.review_generation === target.review_generation)) &&
       moveAccountsMatch(accountRows.data, current, target, session?.user.id) ? 'ready' : 'stale';
   }
 
   async function prepareMove(target: MoveTarget, label: string) {
     if (liveMoveReview.current !== 'choosing' || pendingMoveReview.current || !form || latestForm.current !== form ||
         !accountName || !moveReviewReady || staleSnapshot || dirty || !isCurrentSession() ||
-        !editorAccessIsCurrent(accountAccess) || moveSelectionStatus(target) !== 'ready' || !canCommit(form.baseline)) return;
+        !editorAccessIsCurrent(accountAccess) || moveSelectionStatus(target, true) !== 'ready' || !canCommit(form.baseline)) return;
     const controller = new AbortController();
     pendingMoveReview.current = controller;
     setPreparingMove(true);
@@ -2570,39 +2582,38 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         </LedgerActionDialog>
       ) : null}
       {dialog === 'move' ? (
-        <LedgerActionDialog title={moveDecision ? 'Move this transaction?' : 'Choose where to move this transaction'}
-          contentKey={moveDecision ? 'review' : 'accounts'} onClose={closeMove}>
+        <LedgerActionDialog title={moveCheck ? 'Check this move' : moveDecision ? 'Move this transaction?' : 'Choose where to move this transaction'}
+          contentKey={moveCheck ? 'recovery' : moveDecision ? 'review' : 'accounts'} onClose={closeMove}>
           <DialogFocusReturn />
           {correctionSummary}
-          {moveDecision ? (
+          {moveRecovery ?? (moveDecision ? (
             <>
               <Text className="text-sm text-ink-700 dark:text-ink-300">From {moveDecision.source}</Text>
               <Text className="text-sm text-ink-700 dark:text-ink-300">To {moveDecision.destination}</Text>
               <Text className="text-sm text-ink-600 dark:text-ink-400">Tags and receipts move with this transaction. Account balances stay the same.</Text>
-              {moveRecovery ?? <>
-                {!moveNeedsReview ? <Text className="text-xs text-ink-600 dark:text-ink-400">This review expires 10 minutes after you choose an account.</Text> : null}
-                {moveNeedsReview ? <ErrorNotice message="The review expired or the details changed. Review the move again."
-                  onRetry={recheckMove} /> : moveTargets.isPaused || accounts.isPaused
-                  ? <ErrorNotice message="Reconnect to confirm this move." />
-                  : moveReadFailed ? <ErrorNotice message="Could not check eligible accounts." onRetry={refreshMoveOptions} />
-                  : !moveReviewReady ? <Loading label="Checking account details…" />
-                  : move.error ? <ErrorNotice message="Could not confirm the move. Try again to check its result." /> : null}
-                {updateBlocked && !moveNeedsReview ? <ErrorNotice message={updateBlocked} /> : null}
-                <Button label={move.error && !moveNeedsReview ? 'Retry move' : 'Move transaction'} loading={move.isPending}
-                  disabled={dirty || moveNeedsReview || !moveReviewReady} onPress={() => {
-                    if (liveMoveReview.current !== moveDecision || !isCurrentSession() || !editorAccessIsCurrent(moveDecision) ||
-                        moveNeedsReview || dirty || !moveReviewReady || !form || latestForm.current !== form ||
-                        moveSelectionStatus(moveDecision.request.target) !== 'ready' || !canCommit(form.baseline)) return;
-                    sendMove({ request: moveDecision.request, reader: sessionScope, accessRevision: access?.revision ?? 0,
-                      householdId: current.household_id, status: 'sending', retrying: false }, null);
-                  }} />
-                <Button label="Choose another account" variant="secondary" disabled={busy} onPress={() => {
-                  if (hasUncheckedAccountMove() || pendingOperation.current) return;
-                  liveMoveReview.current = null;
-                  move.reset();
-                  setMoveDecision(null);
+              {!moveNeedsReview ? <Text className="text-xs text-ink-600 dark:text-ink-400">This review expires 10 minutes after you choose an account.</Text> : null}
+              {moveNeedsReview ? <ErrorNotice message="The review expired or the details changed. Review the move again."
+                onRetry={recheckMove} /> : moveTargets.isPaused || accounts.isPaused
+                ? <ErrorNotice message="Reconnect to confirm this move." />
+                : moveReadFailed ? <ErrorNotice message="Could not check eligible accounts." onRetry={refreshMoveOptions} />
+                : !moveReviewReady ? <Loading label="Checking account details…" />
+                : move.error ? <ErrorNotice message="Could not confirm the move. Try again to check its result." /> : null}
+              {updateBlocked && !moveNeedsReview ? <ErrorNotice message={updateBlocked} /> : null}
+              <Button label={move.error && !moveNeedsReview ? 'Retry move' : 'Move transaction'} loading={move.isPending}
+                disabled={dirty || moveNeedsReview || !moveReviewReady} onPress={() => {
+                  if (liveMoveReview.current !== moveDecision || !isCurrentSession() || !editorAccessIsCurrent(moveDecision) ||
+                      moveNeedsReview || dirty || !moveReviewReady || !form || latestForm.current !== form ||
+                      moveSelectionStatus(moveDecision.request.target) !== 'ready' || !canCommit(form.baseline)) return;
+                  sendMove({ request: moveDecision.request, reader: sessionScope, accessRevision: access?.revision ?? 0,
+                    householdId: current.household_id, status: 'sending', retrying: false }, null);
                 }} />
-              </>}
+              <Button label="Choose another account" variant="secondary" disabled={busy} onPress={() => {
+                if (liveMoveReview.current !== moveDecision || hasUncheckedAccountMove() || pendingOperation.current) return;
+                liveMoveReview.current = null;
+                move.reset();
+                setMoveDecision(null);
+                refreshMoveOptions();
+              }} />
             </>
           ) : (
             <>
@@ -2622,7 +2633,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                     onPress={() => prepareMove(target, label)} />
                 ))}
             </>
-          )}
+          ))}
           <Button label={moveCheck ? 'Close move review' : 'Cancel move'} variant="ghost" disabled={busy} onPress={closeMove} />
         </LedgerActionDialog>
       ) : null}

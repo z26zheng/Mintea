@@ -23,9 +23,11 @@ const scopedGoalRelease = '20261225083000';
 const balanceCoverageRelease = '20261225084000';
 const balanceCoverageLossRelease = '20261225134000';
 const boundedMovePatch = '20261225143000';
+const moveGenerationPatch = '20261225143500';
+const previewMoveRpc = 'public.preview_manual_transaction_move(uuid,timestamptz)';
 const moveReviewArgs = 'uuid,timestamptz,uuid,timestamptz,uuid,timestamptz';
 const moveArgs = `${moveReviewArgs},uuid`;
-const prepareMoveRpc = `public.prepare_manual_transaction_move(${moveReviewArgs})`;
+const prepareMoveRpc = `public.prepare_manual_transaction_move(${moveReviewArgs},integer)`;
 const checkMoveRpc = `public.check_manual_transaction_move(${moveArgs})`;
 const writeMoveRpc = `public.move_manual_transaction(${moveArgs})`;
 const processMoveRpc = `public.process_manual_transaction_move(${moveArgs},text)`;
@@ -234,7 +236,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225134000'"));
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225141500'"));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${boundedMovePatch}'`));
-      for (const signature of [prepareMoveRpc, checkMoveRpc, writeMoveRpc, processMoveRpc]) {
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${moveGenerationPatch}'`));
+      for (const signature of [previewMoveRpc, prepareMoveRpc, checkMoveRpc, writeMoveRpc, processMoveRpc]) {
         assert.ok(args.at(-1).includes(signature));
       }
       assert.match(args.at(-1), /manual_transaction_requests_move_authorization_pair/);
@@ -545,10 +548,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.equal(schema.transaction_move_check_guard, false);
         return;
       }
-      if (step === boundedMovePatch) {
+      if (step === boundedMovePatch || step === moveGenerationPatch) {
         const [schema] = await rows(db, releasedSchemaSql);
         assert.equal(schema.contract, release);
-        assert.equal(schema.transaction_move_check_guard, true);
+        assert.equal(schema.transaction_move_check_guard, step === moveGenerationPatch);
         return;
       }
       if (step < '20261221045000') return;
@@ -1560,7 +1563,7 @@ $$;
     const captureReceipts = 'public.manual_transaction_requests';
     const moveAuthorizationPair = 'manual_transaction_requests_move_authorization_pair';
     for (const drift of [
-      ...[release, boundedMovePatch].map((step) =>
+      ...[release, boundedMovePatch, moveGenerationPatch].map((step) =>
         `delete from supabase_migrations.schema_migrations where version = '${step}'`),
       'create table public.retired_manual_transaction_moves (request_id uuid)',
       `create function public.settle_manual_transaction_move(${moveArgs},boolean) returns text language sql as $$ select 'retired'::text $$`,
@@ -1584,7 +1587,12 @@ $$;
         `grant update (pending_move_review) on table ${captureReceipts} to ${role}`,
       ]),
       ...['public', 'anon', 'authenticated', 'service_role'].map((role) => `grant execute on function ${processMoveRpc} to ${role}`),
-      ...[prepareMoveRpc, checkMoveRpc, writeMoveRpc].flatMap((rpc) => [
+      `alter table ${captureReceipts} alter column move_review_generation set default 1`,
+      `alter table ${captureReceipts} alter column move_review_generation drop not null`,
+      `alter function ${previewMoveRpc} volatile`,
+      `alter function ${previewMoveRpc} security invoker`,
+      `create function public.prepare_manual_transaction_move(${moveReviewArgs}) returns uuid language sql as $$ select null::uuid $$`,
+      ...[previewMoveRpc, prepareMoveRpc, checkMoveRpc, writeMoveRpc].flatMap((rpc) => [
         `alter function ${rpc} owner to authenticated`,
         `revoke execute on function ${rpc} from authenticated`,
         `grant execute on function ${rpc} to authenticated with grant option`,
