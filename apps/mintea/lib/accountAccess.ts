@@ -483,6 +483,7 @@ export function createAccountFormReceipt() {
   let saved: string | null = null;
   let recording: AccountRecordingReceipt | null = null;
   let outcome: AccountOutcome | null = null;
+  let statementAccountOrigin = false;
   let statement: {
     viewer: string; household: string; revision: number; scope: string; draft: CsvAccountSetup;
   } | null = null;
@@ -491,6 +492,8 @@ export function createAccountFormReceipt() {
   return {
     getSnapshot: () => saved,
     getRecording: () => recording,
+    hasStatementAccountOrigin: () => statementAccountOrigin,
+    markStatementAccountOrigin() { statementAccountOrigin = true; },
     rememberStatement(viewer: string, household: string, revision: number, scope: string | undefined, draft: CsvAccountSetup | null) {
       statement = scope && draft ? { viewer, household, revision, scope, draft } : null;
     },

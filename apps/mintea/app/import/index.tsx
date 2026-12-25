@@ -706,7 +706,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       statementDestination.accountCreation.clear(routeKey);
     }
     if (Platform.OS !== 'web') Keyboard.dismiss();
-    openModal('/account/new', opener, () => destinationTrigger.current ?? manualAccountTrigger.current);
+    // Keep the editor restricted even if the private one-shot hint expires
+    // before the account route mounts. The route carries only the origin flag.
+    openModal(fileStatement ? { pathname: '/account/new', params: { fromStatement: '1' } } : '/account/new',
+      opener, () => destinationTrigger.current ?? manualAccountTrigger.current);
   }
 
   function recordMapping(sourceKey: string | undefined, destination: CsvImportDestination, outcome?: CsvImportOutcome) {
