@@ -126,7 +126,7 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
-The combined development candidate at `e421222e` includes the recovery changes in the open [PR #112](https://github.com/z26zheng/Mintea/pull/112). The populated PostgreSQL 17 rehearsal advanced through 19, 209 and 232 migrations, reaching contract `20261224120000`. The final step retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed, together with isolated SimpleFIN and restricted service simulations. Earlier simulator and emulator runs exercised account switching. Hosted rollout, physical-device checks and signed store builds remain pending. [Verification log](PRODUCT_REVIEW.md#current-release-candidate)
+The rehearsal at `34098fb5` includes the phone improvements from [PR #117](https://github.com/z26zheng/Mintea/pull/117). The populated PostgreSQL 17 rehearsal advanced through 19, 209 and 232 migrations, reaching contract `20261224120000`. The final step retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed, together with isolated SimpleFIN and restricted service simulations. Earlier simulator and emulator runs exercised account switching. The [custom site](https://mintea-ai.app/) serves the current production project. The new client and database rollout, hosted authentication checks, physical-device checks and signed store builds remain pending. [Verification log](PRODUCT_REVIEW.md#current-release-candidate)
 
 | Area | Implemented locally | Remaining work |
 |---|---|---|

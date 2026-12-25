@@ -19,6 +19,9 @@ in the EAS production environment for both stores. Supply the approved publisher
 name and one monitored mailbox for locked-out users and account deletion requests.
 Store bundles reject missing or invalid values. The publisher must verify the
 mailbox and the signed-out support and deletion pages before submission.
+Set `EXPO_PUBLIC_MINTEA_SITE_URL` to the same approved HTTPS origin as web
+for Family invitations and links opened from the app. Confirm that older
+invitations on the original host still open. [Domain rollout](RELEASE.md#custom-public-domain)
 
 The `development`, `preview`, and local Release workflows can still use a
 local synthetic backend or omit both public settings for the sample. Expo
@@ -108,7 +111,9 @@ requires builds made with Xcode 26 or later and the iOS 26 SDK or later.
 [Apple submission requirements][apple-sdk]
 
 Supply the production `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`,
-publisher name and support email used by the build in the local verification environment.
+publisher name, support email and `EXPO_PUBLIC_MINTEA_SITE_URL` used by the build
+in the local verification environment. Match the exact spelling, including any
+trailing slash. The signed package check looks for the configured URL in Hermes.
 The checks do not print those values. If production push was enabled, supply
 `EXPO_PUBLIC_MINTEA_NATIVE_PUSH=true` when checking iOS.
 
