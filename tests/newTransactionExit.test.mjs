@@ -1889,6 +1889,24 @@ test('the first refund choice after a category refresh uses the same result that
   assert.equal(screen.requests[0].input.categoryId, 'dining');
 });
 
+test('enlarged browser text gives each entry type its own row and leaves room for the date field', () => {
+  const screen = draftScreen('web', { link: 'checking', width: 320 });
+  const ordinary = screen.render();
+  assert.equal(ordinary('SegmentedControl').columns, 2);
+  assert.equal(ordinary('SegmentedControl').compact, false);
+  ordinary('View', ({ className }) => className === 'absolute h-px w-4 opacity-0').onLayout({ nativeEvent: { layout: { width: 32 } } });
+
+  const enlarged = screen.render();
+  const modes = enlarged('SegmentedControl');
+  assert.equal(modes.columns, 1);
+  assert.equal(modes.compact, true);
+  assert.deepEqual(modes.options.map(({ label }) => label), ['Expense', 'Income', 'Refund', 'Transfer']);
+  assert.equal(enlarged('BillDateInput', 'Transaction date').compact, true);
+  assert.equal(enlarged('Field', 'Amount (USD)').compact, true);
+  modes.onChange('transfer');
+  assert.equal(screen.render()('SegmentedControl').value, 'transfer');
+});
+
 test('entry type switches keep compatible categories, clear mismatches, and preserve refund receipt handoff', async () => {
   const dining = { id: 'dining', name: 'Dining', system_key: null };
   const salary = { id: 'salary', name: 'Paycheck', system_key: null };

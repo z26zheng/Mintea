@@ -459,6 +459,7 @@ export function Field({
   description,
   accessory,
   submitBehavior,
+  compact = false,
   className = '',
   ...props
 }: TextInputProps & {
@@ -467,6 +468,7 @@ export function Field({
   error?: string;
   description?: string;
   accessory?: ReactNode;
+  compact?: boolean;
   className?: string;
 }) {
   const messageId = useId();
@@ -474,6 +476,8 @@ export function Field({
   const { colors } = useTheme();
   const surface = props.readOnly || props.editable === false ? 'bg-ink-100 dark:bg-ink-800' : 'bg-white dark:bg-ink-900';
   const border = error ? 'border-negative dark:border-red-300' : 'border-field-outline focus:border-mint-600 dark:focus:border-mint-300';
+  const spacing = compact ? 'min-h-[44px] w-full min-w-0 px-[10px] py-[8px]'
+    : 'min-h-12 px-4 py-2.5';
   const input = (
     <TextInput
       accessibilityLabel={label || props.placeholder}
@@ -481,7 +485,7 @@ export function Field({
       placeholderTextColor={colors.textMuted}
       {...(Platform.OS === 'web' && message ? { 'aria-describedby': messageId } : {})}
       {...(Platform.OS === 'web' && error ? { 'aria-invalid': true } : {})}
-      className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] px-4 py-2.5 rounded-xl border ios:focus:border-2 android:focus:border-2 text-base text-ink-900 dark:text-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-900 ${surface} ${border}`}
+      className={`${spacing} ios:min-h-[44px] android:min-h-[48px] rounded-xl border ios:focus:border-2 android:focus:border-2 text-base text-ink-900 dark:text-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-900 ${surface} ${border}`}
       {...props}
       {...formSubmitProps(Platform.OS, submitBehavior)}
     />
@@ -489,13 +493,13 @@ export function Field({
   return (
     <View className={className}>
       {label ? (
-        <Text className="text-sm font-medium text-ink-600 dark:text-ink-300 mb-1.5">
+        <Text className={`text-sm font-medium text-ink-600 dark:text-ink-300 ${compact ? 'mb-[6px]' : 'mb-1.5'}`}>
           {label}
         </Text>
       ) : null}
 
       {accessory ? (
-        <View className="flex-row items-center gap-2">
+        <View className={`flex-row items-center ${compact ? 'gap-[8px]' : 'gap-2'}`}>
           <View className="min-w-0 flex-1">{input}</View>
           {accessory}
         </View>
@@ -711,6 +715,7 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   disabled = false,
+  compact = false,
   className = '',
 }: {
   selectedRef?: Ref<View>;
@@ -718,13 +723,16 @@ export function SegmentedControl<T extends string>({
   /** Force balanced rows for large text or a narrow container. */
   columns?: 1 | 2;
   disabled?: boolean;
+  compact?: boolean;
   value: T;
   onChange: (value: T) => void;
   className?: string;
 }) {
+  const spacing = compact ? 'min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] px-[6px] py-[6px]'
+    : `min-h-11 min-w-11 ${!columns && options.length >= 4 ? 'px-0.5 sm:px-1.5' : 'px-1.5'} py-2`;
   return (
     <View
-      className={`flex-row flex-wrap bg-ink-100 dark:bg-ink-800 rounded-xl p-1 ${className}`}
+      className={`flex-row flex-wrap bg-ink-100 dark:bg-ink-800 rounded-xl ${compact ? 'p-[4px]' : 'p-1'} ${className}`}
     >
       {options.map((option) => {
         const selected = option.value === value;
@@ -739,7 +747,7 @@ export function SegmentedControl<T extends string>({
             accessibilityLabel={option.label}
             accessibilityState={{ selected, disabled }}
             aria-pressed={selected}
-            className={`${columns === 1 ? 'w-full' : columns === 2 ? 'w-1/2' : 'flex-1'} min-h-11 min-w-11 justify-center rounded-lg items-center ${!columns && options.length >= 4 ? 'px-0.5 sm:px-1.5' : 'px-1.5'} py-2 ${segmentSurface(selected)}`}
+            className={`${columns === 1 ? 'w-full' : columns === 2 ? 'w-1/2' : 'flex-1'} justify-center rounded-lg items-center ${spacing} ${segmentSurface(selected)}`}
           >
             <Text
               className={`min-w-0 max-w-full text-center text-sm font-medium web:[overflow-wrap:anywhere] ${segmentLabel(selected)}`}

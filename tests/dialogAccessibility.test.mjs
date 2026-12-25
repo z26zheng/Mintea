@@ -756,3 +756,32 @@ test('the password visibility button keeps its input outline while the form is d
     assert.match(control.className, editable ? /bg-white hover:bg-ink-100 dark:bg-ink-900/ : /bg-ink-100 dark:bg-ink-800/);
   }
 });
+
+test('compact date fields reserve width for the full entered date and keep the calendar target', () => {
+  const Platform = { OS: 'web' };
+  const { Field } = load('components/ui.tsx', {
+    react: { useId: () => 'date-feedback' },
+    'react-native': { Animated: { View: 'animated' }, Platform, TextInput: 'input', Text: 'text', View: 'view' },
+    'react-native-safe-area-context': {}, '@expo/vector-icons/Ionicons': {}, '@mintea/core': {},
+    nativewind: { cssInterop: (component) => component }, '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useMotionAllowed': {}, '../lib/formKeyboard': { formSubmitProps: () => ({}) }, '../lib/segmentStyles': {},
+  });
+  const { DateInput } = load('components/DateInput.tsx', {
+    react: { useId: () => 'date', useRef: (current) => ({ current }), useState: (initial) => [initial, () => {}], useEffect() {} },
+    'react-native': { Platform, Text: 'text', Pressable: 'button', View: 'view' },
+    '@expo/vector-icons/Ionicons': { default: 'icon' }, '@mintea/core': {},
+    '../lib/theme': { useTheme: () => ({ colors: {} }) }, './billCalendarView': {},
+    './dateChooser': { validChooserDate: (value) => Boolean(value), initialChooserDate: (value) => value },
+    './ui': { Field },
+  });
+  for (const compact of [false, true]) {
+    const date = DateInput({ label: 'Transaction date', value: '2026-12-25', onChange() {}, compact }).props.children[0];
+    assert.equal(date.props.compact, compact);
+    const field = Field(date.props);
+    const input = find(field, ({ accessibilityLabel }) => accessibilityLabel === 'Transaction date, year month day');
+    const calendar = find(field, ({ accessibilityLabel }) => accessibilityLabel === 'Open calendar for transaction date');
+    assert.equal(input.value, '2026-12-25');
+    assert.match(input.className, compact ? /w-full min-w-0 px-\[10px\]/ : /min-h-12 px-4/);
+    assert.match(calendar.className, compact ? /h-\[44px\] w-\[44px\] android:h-\[48px\] android:w-\[48px\]/ : /h-12 w-12/);
+  }
+});

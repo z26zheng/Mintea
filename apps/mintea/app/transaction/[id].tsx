@@ -23,7 +23,7 @@ import { deliverEditedActivity, updateEditedActivityRemoval, type ActivityEditUn
 import type { ActivityScope } from '../../lib/recordedActivityOutcome';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { receiptTextReader } from '../../lib/receiptScan';
-import { useBreakpoint } from '../../lib/breakpoints';
+import { BREAKPOINTS, useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
 import { Button, Card, Divider, ErrorNotice, Field, Loading, ModalHeader, Screen, SegmentedControl, SettingRow } from '../../components/ui';
 import { BankRestoreSummary } from '../../components/BankRestoreSummary';
@@ -275,8 +275,8 @@ function mergeDraft(form: EditorForm, latest: Baseline, newTags: TagRow[]) {
   return { draft, changed, kept, replaced, stagedTags, audienceChanged };
 }
 
-function EditorChoice({ label, value, onPress, disabled, buttonRef, children }: {
-  label: string; value: string; onPress: () => void; disabled?: boolean; buttonRef?: RefObject<View | null>; children?: ReactNode;
+function EditorChoice({ label, value, onPress, disabled, buttonRef, children, compact = false }: {
+  label: string; value: string; onPress: () => void; disabled?: boolean; buttonRef?: RefObject<View | null>; children?: ReactNode; compact?: boolean;
 }) {
   const { colors } = useTheme();
   return (
@@ -284,11 +284,12 @@ function EditorChoice({ label, value, onPress, disabled, buttonRef, children }: 
       <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">{label}</Text>
       <Pressable ref={buttonRef} accessibilityRole="button" accessibilityLabel={label + ', ' + value}
         disabled={disabled} onPress={onPress}
-        className="min-h-12 flex-row items-center gap-3 rounded-xl border border-ink-200 bg-white px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900">
+        className={`flex-row items-center rounded-xl border border-ink-200 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 ${compact
+          ? 'min-h-[44px] android:min-h-[48px] gap-[6px] px-[8px] py-[6px]' : 'min-h-12 gap-3 px-3 py-2'}`}>
         <View className="min-w-0 flex-1">
-          {children ?? <Text className="text-sm font-medium text-ink-900 dark:text-ink-100">{value}</Text>}
+          {children ?? <Text className="text-sm font-medium text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]">{value}</Text>}
         </View>
-        <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
+        <Ionicons aria-hidden accessible={false} name="chevron-forward" size={17} color={colors.textMuted} />
       </Pressable>
     </View>
   );
@@ -308,8 +309,13 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const route = useRoute();
   const queryClient = useQueryClient();
   const { colors } = useTheme();
-  const { isLarge } = useBreakpoint();
+  const { width, fontScale } = useBreakpoint();
   const insets = useSafeAreaInsets();
+  const [webTextScale, setWebTextScale] = useState(1);
+  const readableWidth = (width - insets.left - insets.right) / Math.max(1, fontScale, webTextScale);
+  const isLarge = readableWidth >= BREAKPOINTS.lg;
+  const compactForm = readableWidth < 260;
+  const sectionColumns = readableWidth < 135 ? 1 : 2;
   const native = Platform.OS !== 'web';
   const android = Platform.OS === 'android';
   const scroll = useRef<ScrollView>(null);
@@ -1723,6 +1729,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     });
   }
 
+  const detailsCardClass = compactForm ? 'gap-[12px] p-[12px]' : `gap-4 p-4 ${isLarge ? 'min-w-0 flex-1' : ''}`;
+  const receiptButtonSpacing = '!px-[12px] !py-[6px] web:!min-h-[44px]';
   const editor = (
     <>
       <TransactionFormHeader title="Edit transaction" subtitle={record.is_pending ? 'Pending activity' : 'Posted activity'}
@@ -1732,14 +1740,15 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
         contentContainerStyle={Platform.OS === 'ios' ? { paddingBottom: Math.max(64, insets.bottom + 24) } : undefined}
-        contentContainerClassName="gap-4 px-4 py-5 pb-16 sm:px-6">
+        contentContainerClassName={`pb-16 ${compactForm ? 'gap-[12px] px-[16px] pt-[12px]' : 'gap-4 px-4 py-5 sm:px-6'}`}>
         {attempted && !valid ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">
           {patch.rule?.action === 'enable' && !hasAutomationAction ? 'Choose a merchant or category to enable automation.' : 'Review the highlighted fields before saving.'}
         </Text> : null}
         {disposition === 'unavailable' && dirty ? <ErrorNotice message="The linked transaction must be available to save this change." /> : null}
-        <View className="min-w-0 gap-1 overflow-hidden rounded-[22px] bg-[#0A4937] px-5 py-4 dark:bg-[#104734] sm:px-6 sm:py-5">
+        <View className={`min-w-0 gap-1 overflow-hidden rounded-[22px] bg-[#0A4937] dark:bg-[#104734] ${compactForm
+          ? 'px-[16px] py-[12px]' : 'px-5 py-4 sm:px-6 sm:py-5'}`}>
           <LeafContours />
-          <Text numberOfLines={2} className="text-sm font-medium text-mint-100">
+          <Text numberOfLines={compactForm ? undefined : 2} className="text-sm font-medium text-mint-100 web:[overflow-wrap:anywhere]">
             {transferAccounts ? '' : `${accountName ?? 'Transaction'} · `}{formatFullDate(dateValid ? draft.date : current.date)}
           </Text>
           <TransactionAmount cents={signedAmount} currency={current.currency} size="hero" onGreen />
@@ -1756,16 +1765,18 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           <FamilyReviewAssignment key={record.id} client={client} transactionId={record.id}
             readerId={session.user.id} disabled={busy || dirty || staleSnapshot} onChanged={refreshReviewBaseline} />
         ) : null}
-        <View className="flex-row flex-wrap items-center justify-between gap-2">
-          <SegmentedControl options={SECTIONS} value={section} onChange={(next) => {
-            if (next === 'details') splitReveal.current = null;
-            setSection(next);
-          }} disabled={splitOpen} className={splitParentId ? 'w-full sm:w-auto sm:min-w-44' : 'min-w-44 max-w-full'} />
+        <View className={`flex-row flex-wrap items-center justify-between ${compactForm ? 'gap-[8px]' : 'gap-2'}`}>
+          <SegmentedControl options={SECTIONS} value={section} compact={compactForm} columns={compactForm ? sectionColumns : undefined}
+            onChange={(next) => {
+              if (next === 'details') splitReveal.current = null;
+              setSection(next);
+            }} disabled={splitOpen} className={compactForm ? 'w-full min-w-0'
+              : splitParentId ? 'w-full sm:w-auto sm:min-w-[176px]' : 'min-w-[176px] max-w-full'} />
           <View className={splitParentId
-            ? 'w-full min-w-0 max-w-full flex-row flex-wrap gap-2 sm:w-auto'
+            ? `w-full min-w-0 max-w-full flex-row flex-wrap ${compactForm ? 'gap-[8px]' : 'gap-2 sm:w-auto'}`
             : 'min-w-0 max-w-full flex-row flex-wrap gap-2'}>
             {splitParentId ? <Button ref={splitParentTrigger} label="Open split editor" variant="secondary" disabled={!canOpenSplitParent}
-              className="basis-[11rem] grow sm:basis-auto sm:grow-0"
+              className={compactForm ? `w-full ${receiptButtonSpacing}` : 'basis-[11rem] grow sm:basis-auto sm:grow-0'}
               onPress={(event) => {
                 if (!canOpenSplitParent || !readOnline() || pendingOperation.current || reloadingRef.current ||
                     !editorAccessIsCurrent({ reader: sessionScope, accessRevision: access?.revision ?? 0 }) ||
@@ -1774,9 +1785,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                   event.currentTarget, () => splitParentTrigger.current);
               }} /> : null}
             {canManageReceipts ? <Button ref={receiptsTrigger} label="Receipts" variant="secondary"
+              className={compactForm ? receiptButtonSpacing : undefined}
               disabled={busy} onPress={() => { setAddReceiptOnOpen(false); setDialog('receipt'); }} /> : receiptParentId ? (
                 <Button ref={originalReceiptsTrigger} label="View receipts" accessibilityLabel="View receipts on original transaction"
-                  variant="secondary" className="basis-[8.5rem] grow sm:basis-auto sm:grow-0"
+                  variant="secondary" className={compactForm ? `w-full ${receiptButtonSpacing}` : 'basis-[8.5rem] grow sm:basis-auto sm:grow-0'}
                   disabled={busy || !receiptScopeReady || staleSnapshot}
                   onPress={(event) => {
                     if (pendingOperation.current || reloadingRef.current || !navigation.isFocused()) return;
@@ -1836,9 +1848,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
         {section === 'details' ? (
           <View className={isLarge ? 'flex-row items-start gap-4' : 'gap-4'}>
-            <Card className={isLarge ? 'min-w-0 flex-1 gap-4 p-4' : 'gap-4 p-4'}>
+            <Card className={detailsCardClass}>
               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Details</Text>
-              <Field label="Description" value={draft.description} onChangeText={(value) => change({ description: value })}
+              <Field label="Description" value={draft.description} compact={compactForm} onChangeText={(value) => change({ description: value })}
                 editable={!busy} maxLength={500} error={attempted && !draft.description.trim() ? 'Enter a description.' : undefined} />
               {bankImport ? (
                 <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
@@ -1879,8 +1891,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
               {!lockedAmount ? (
                 <>
                   {original.manually_recorded_pair ? null : <SegmentedControl options={DIRECTIONS} value={draft.direction}
+                    columns={compactForm ? 1 : undefined} compact={compactForm}
                     onChange={(direction) => change({ direction })} />}
-                  <Field label={'Amount (' + current.currency + ')'} value={draft.amount} onChangeText={(value) => change({ amount: value })}
+                  <Field label={'Amount (' + current.currency + ')'} value={draft.amount} compact={compactForm} onChangeText={(value) => change({ amount: value })}
                     editable={!busy} inputMode="decimal" keyboardType="decimal-pad" maxLength={24}
                     error={!amountValid && (attempted || draft.amount.length > 0) ? 'Enter a positive amount with up to two decimal places.' : undefined} />
                 </>
@@ -1894,19 +1907,19 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                 <Text className="text-sm text-ink-600 dark:text-ink-400">
                   {current.parent_id ? 'This date comes from the original transaction.' : 'The matching transaction must be visible to change the date.'}
                 </Text>
-              ) : <BillDateInput label="Transaction date" value={draft.date} onChange={(date) => change({ date })}
+              ) : <BillDateInput label="Transaction date" value={draft.date} compact={compactForm} onChange={(date) => change({ date })}
                   today={profile.data ? reportingDate : undefined} min={current.date >= '1900-01-01' ? '1900-01-01' : undefined}
                   editable={!busy}
                   error={!dateValid && (attempted || draft.date.length >= 10) ? 'Enter a valid calendar date.' : undefined} />}
               {original.manually_recorded_pair ? <Text className="text-sm text-ink-600 dark:text-ink-400">Amount and date changes apply to both sides of this manual transfer.</Text> : null}
               {!lockedAmount && current.plaid_transaction_id ? <Text className="text-xs text-ink-600 dark:text-ink-400">Amount and date edits apply to activity and reports in Mintea.</Text> : null}
-              <Field label="Memo" value={draft.notes} onChangeText={(value) => change({ notes: value })}
+              <Field label="Memo" value={draft.notes} compact={compactForm} onChangeText={(value) => change({ notes: value })}
                 editable={!busy} maxLength={4000} placeholder="Add a note" multiline />
             </Card>
 
-            <Card className={isLarge ? 'min-w-0 flex-1 gap-4 p-4' : 'gap-4 p-4'}>
+            <Card className={detailsCardClass}>
               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Organize</Text>
-              <EditorChoice label="Merchant" value={merchantLabel} onPress={() => setPicker('merchant')} disabled={busy} />
+              <EditorChoice label="Merchant" value={merchantLabel} compact={compactForm} onPress={() => setPicker('merchant')} disabled={busy} />
               {draft.merchantId || draft.merchantName ? (
                 <View className="flex-row flex-wrap gap-1">
                   <Button label="Clear merchant" variant="ghost" disabled={busy}
@@ -1922,7 +1935,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                 </View>
               ) : null}
               <EditorChoice label="Category" value={transactionCategoryLabel(draft.categoryId, categoryById.get(draft.categoryId ?? '')?.name, categories.isLoading)}
-                onPress={() => setPicker('category')} buttonRef={categoryTrigger} disabled={busy} />
+                compact={compactForm} onPress={() => setPicker('category')} buttonRef={categoryTrigger} disabled={busy} />
               {categoryNote ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">{categoryNote}</Text> : null}
               {suggestion && suggestedCategory ? (
                 <View className="gap-1 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
@@ -1942,7 +1955,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
               {reviewCategory ? <ErrorNotice message="Choose the category again after changing the transaction details." /> : null}
               {draft.categoryId ? <View className="self-start"><Button label="Clear category" variant="ghost" disabled={busy}
                 onPress={() => change({ categoryId: null, categorySuggestionCount: null, refund: false })} /></View> : null}
-              <EditorChoice label="Tags" value={tagLabel}
+              <EditorChoice label="Tags" value={tagLabel} compact={compactForm}
                 onPress={() => setPicker('tags')} disabled={busy}>
                 {selectedTags.length && selectedTags.length === draft.tags.length ? <TagList tags={selectedTags} size="base" /> : null}
               </EditorChoice>
@@ -2364,6 +2377,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       } : undefined}>
         {loadError ? unableToOpen : editor}
       </View>
+      {!native ? (
+        <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+          onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+      ) : null}
       {confirmation}
     </Screen>
   );
