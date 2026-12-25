@@ -86,10 +86,10 @@
   mask-image: linear-gradient(transparent, #000 16px);
 }
 
-/* Preserve reading order, including keyboard shortcuts and Help targets.
-   A two-pixel implicit row accommodates variable-height cards without
-   stretching the shorter card or leaving a blank band under it. */
-@supports (display: grid) {
+/* Keep the same keyed card elements and reading order across layouts.
+   In the wide grid, only the cards produce boxes. Two-pixel tracks
+   let each column grow with its own cards. */
+@supports (display: grid) and (display: contents) {
   #root [data-overview-grid] {
     display: grid;
     grid-template-columns: minmax(0, 1.65fr) minmax(352px, 1fr);
@@ -98,19 +98,24 @@
     row-gap: 0;
   }
 
+  #root [data-overview-grid] [data-overview-card-group] { display: contents; }
   #root [data-overview-grid][data-overview-fit] { grid-auto-rows: 2px; }
-  [data-overview-grid] > [data-overview-card] {
+  [data-overview-grid] [data-overview-card] {
     grid-column: 1;
     padding-block-end: 1.25rem;
   }
-  [data-overview-grid][data-overview-fit] > [data-overview-card] {
+  [data-overview-grid][data-overview-fit] [data-overview-card] {
     grid-row-end: span var(--overview-rows, 1);
   }
-  [data-overview-grid] > :is([data-overview-card="activity"], [data-overview-card="bills"], [data-overview-card="goal"]),
-  [data-overview-grid="default"] > [data-overview-card="budget"] { grid-column: 2; }
-  [data-overview-grid="default"] > :is([data-overview-card="spending"], [data-overview-card="goal"]),
-  [data-overview-grid="summary"] > [data-overview-card="spending"] { padding-block-end: 0; }
-  [data-overview-grid="summary"] > [data-overview-card="spending"] { grid-column: 1 / -1; }
+  [data-overview-grid] :is([data-overview-card="activity"], [data-overview-card="bills"], [data-overview-card="goal"]),
+  [data-overview-grid="default"] [data-overview-card="budget"] { grid-column: 2; }
+  [data-overview-grid="default"] :is([data-overview-card="spending"], [data-overview-card="goal"]) { padding-block-end: 0; }
+  [data-overview-grid="summary"] :is([data-overview-card="budget"], [data-overview-card="goal"]) { order: 1; }
+  [data-overview-grid="summary"] [data-overview-card="spending"] {
+    grid-column: 1 / -1;
+    order: 2;
+    padding-block-end: 0;
+  }
 }
 
 .mintea-recovery {

@@ -62,7 +62,7 @@ import { AccountPicker } from '../../components/AccountPicker';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const overviewToolsLabel = 'Tools';
 const overviewToolsDescriptionId = 'overview-tools-description';
-const summaryGridOrder: readonly OverviewCard[] = ['trend', 'activity', 'cash', 'bills', 'budget', 'goal', 'spending'];
+const overviewCardGroup = Platform.OS === 'web' ? { dataSet: { overviewCardGroup: 'true' } } : {};
 type BalanceChoice = { purpose: 'today' | 'update' | 'earlier'; id: string | null };
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
@@ -848,11 +848,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </Text>
                 <Button label="Edit overview" onPress={prefs.edit} />
               </Card>
-            ) : grid ? (summaryGrid ? summaryGridOrder : displayedCards).map((id) => (
-              <View key={id} {...{ dataSet: { overviewCard: id } }} className="min-w-0">
-                {cards[id]}
-              </View>
-            )) : overviewRows(displayedCards, true).map((row) => {
+            ) : overviewRows(displayedCards, true).map((row) => {
               const { horizontal, pairSummaries } = overviewRowLayout(row, layoutWidth);
               // Fill a short companion stack without stretching a balance card beside a long ledger.
               const stretch = horizontal && row.second.length === 2 && (
@@ -861,15 +857,16 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               );
               const columns = stretch ? 'flex-row items-stretch' : 'flex-row items-start';
               return (
-                <View key={row.first[0]} className={`gap-3 sm:gap-5 ${horizontal ? columns : ''}`}>
+                <View key={row.first[0]} {...overviewCardGroup} className={`gap-3 sm:gap-5 ${horizontal ? columns : ''}`}>
                   {(['first', 'second'] as const).map((side) => {
                     const column = row[side];
                     if (!column.length) return null;
                     const pairs = pairSummaries && column.length === 2;
                     return (
-                      <View key={side} className={`min-w-0 gap-3 sm:gap-5 ${horizontal ? (row.weight === side ? 'flex-[1.65]' : 'flex-1') : pairs ? 'flex-row' : ''}`}>
+                      <View key={side} {...overviewCardGroup} className={`min-w-0 gap-3 sm:gap-5 ${horizontal ? (row.weight === side ? 'flex-[1.65]' : 'flex-1') : pairs ? 'flex-row' : ''}`}>
                         {column.map((id) => (
-                          <View key={id} className={`min-w-0 ${pairs ? 'flex-1' : ''} ${stretch && side === 'first' ? 'grow' : ''}`}>
+                          <View key={id} {...(Platform.OS === 'web' ? { dataSet: { overviewCard: id } } : {})}
+                            className={`min-w-0 ${pairs ? 'flex-1' : ''} ${stretch && side === 'first' ? 'grow' : ''}`}>
                             {cards[id]}
                           </View>
                         ))}

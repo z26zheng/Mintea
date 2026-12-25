@@ -201,7 +201,10 @@ test('web card tracks follow measured height and release when leaving Overview',
       removeProperty(name) { delete this[name]; },
     },
   }));
-  const root = { querySelectorAll: () => cards, dataset: {} };
+  const root = { querySelectorAll: (selector) => {
+    assert.equal(selector, '[data-overview-card]');
+    return cards;
+  }, dataset: {} };
   delete globalThis.ResizeObserver;
   assert.equal(fitOverviewCards(root), undefined);
   assert.deepEqual(root.dataset, {});
