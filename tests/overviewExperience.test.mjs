@@ -593,7 +593,8 @@ test('Overview and Accounts include file import on first use and remember each o
   const platform = { OS: 'web' };
   const { Welcome } = loadOverview('Welcome.tsx', {
     react: { useRef: () => [manual, property, csv][refIndex++], useState: () => [width, (value) => { width = value; }] },
-    'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }) },
+    'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }),
+      useNavigation: () => ({ navigate: (route) => routes.push(route) }) },
     'react-native': {
       Platform: platform, useWindowDimensions: () => ({ fontScale }),
       Text: ({ children, 'aria-level': level }) => createElement(level ? 'h' + level : 'span', null, children),
@@ -658,7 +659,10 @@ test('Overview and Accounts include file import on first use and remember each o
     assert.equal(fallback(), next.current);
   }
   actions.get('Open Budget')();
-  assert.deepEqual(routes[3], { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
+  assert.deepEqual(routes[3], { name: 'budget', params: { fromOverview: undefined }, merge: true });
+  render('Overview');
+  actions.get('Open Budget')();
+  assert.deepEqual(routes[4], { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
 });
 
 test('first-account setup keeps manual and budget actions available while bank access is checked', () => {
@@ -681,7 +685,7 @@ test('first-account setup keeps manual and budget actions available while bank a
       beforeLink, label, description, statementHelp ? 'Can’t find your bank?' : null) }, '../ui': ui,
   });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
-    'expo-router': { useRouter: () => router }, 'react-native': {
+    'expo-router': { useRouter: () => router, useNavigation: () => router }, 'react-native': {
       Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: windowWidth, fontScale: 1 }),
     },
     'react-native-safe-area-context': { SafeAreaView: pass },
@@ -705,7 +709,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   actions.get('Import statements')();
   actions.get('Open Budget')();
   assert.deepEqual(routes, [{ pathname: '/account/new', params: { recordActivity: '1' } }, '/import',
-    { pathname: '/(tabs)/budget', params: { fromOverview: '1' } }]);
+    { name: 'budget', params: { fromOverview: undefined }, merge: true }]);
   assert.match(render({ isPaused: true }), /Reconnect to check bank connections/);
   const connected = render({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true });
   assert.match(connected, /Review bank connections/);
@@ -897,7 +901,7 @@ test('empty Accounts shows private recovery ahead of creation only when removals
   };
   const { Welcome } = loadOverview('Welcome.tsx', {
     'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
-    'expo-router': { useRouter: () => ({}) }, '../../lib/routeModal': { useRouteModal: empty },
+    'expo-router': { useRouter: () => ({}), useNavigation: () => ({}) }, '../../lib/routeModal': { useRouteModal: empty },
     '../ui': ui, '../PlaidConnectOptions': { PlaidConnectionFeedback: empty }, './WelcomeIllustration': { WelcomeIllustration: empty },
     './FirstBankAction': { FirstBankAction: ({ setupActions }) => createElement('div', null, setupActions, 'Connect a bank') },
   });

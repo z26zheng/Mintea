@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
+import { useNavigation } from 'expo-router';
 import { assistedBillEvidenceGuide, assistedBillRequest, assistedBillRequestFile, type AssistedBillKind } from '@mintea/core';
 
+import { useAuth } from '../lib/auth';
 import { copyBillRequest } from '../lib/copyBillRequest';
 import { saveTextFile } from '../lib/saveFile';
 import { Button, ErrorNotice } from './ui';
@@ -9,35 +11,52 @@ import { Button, ErrorNotice } from './ui';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
 export function BillPrivateRequest({ kind, fullWidth = false }: { kind: AssistedBillKind; fullWidth?: boolean }) {
+  const navigation = useNavigation();
+  const { session, sessionScope, isCurrentSession } = useAuth();
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const active = useRef(false);
   const writing = useRef(false);
-  useEffect(() => {
+  const scope = useRef(sessionScope);
+  const pendingFile = useRef<AbortController>(null);
+  useLayoutEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
-  }, []);
+    scope.current = sessionScope;
+    const stop = navigation.addListener('blur', () => pendingFile.current?.abort());
+    return () => {
+      active.current = false;
+      pendingFile.current?.abort();
+      stop();
+    };
+  }, [navigation, sessionScope]);
 
   async function exportRequest(action: 'copy' | 'save') {
-    if (writing.current) return;
+    const file = action === 'save' ? new AbortController() : null;
+    const canContinue = () => active.current && (!file || (!file.signal.aborted && navigation.isFocused() &&
+      scope.current === sessionScope && (!session || isCurrentSession())));
+    if (writing.current || !canContinue()) return;
     writing.current = true;
+    pendingFile.current = file;
     setSaving(true);
     setError('');
     setFeedback('');
     try {
-      if (action === 'copy') {
+      if (!file) {
         await copyBillRequest(assistedBillRequest(kind));
         if (active.current) setFeedback('Request copied.');
       } else {
-        const filename = kind === 'cancel' ? 'cancellation-request.txt' : 'lower-price-request.txt';
-        const started = await saveTextFile(filename, assistedBillRequestFile(kind), 'text/plain', () => active.current);
-        if (active.current && started) setFeedback(Platform.OS === 'web' ? 'Download started.' : 'Choose a private destination in your device’s share sheet.');
+        const filename = kind === 'cancel' ? 'mintea-cancellation-request.txt' : 'mintea-lower-price-request.txt';
+        const started = await saveTextFile(filename, assistedBillRequestFile(kind), 'text/plain', canContinue, undefined, {
+          signal: file.signal, timeoutMs: 15_000, onHandoff() {},
+        });
+        if (canContinue() && started) setFeedback(Platform.OS === 'web' ? 'Download started.' : 'Choose a private destination in your device’s share sheet.');
       }
     } catch {
-      if (active.current) setError(action === 'copy' ? 'Clipboard unavailable. Select the request text to copy it.' : 'Could not prepare the file. You can still copy the request.');
+      if (canContinue()) setError(action === 'copy' ? 'Clipboard unavailable. Select the request text to copy it.' : 'Could not prepare the file. You can still copy the request.');
     } finally {
+      pendingFile.current = null;
       writing.current = false;
       if (active.current) setSaving(false);
     }

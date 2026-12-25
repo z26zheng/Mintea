@@ -68,8 +68,11 @@ flow. Remove the worktree after the branch is no longer needed.
    password recovery or Google sign-in against hosted Supabase, follow the
    [local web setup](README.md#4-point-the-app-at-it). Verify both public
    Supabase values, the exact loopback `EXPO_PUBLIC_MINTEA_WEB_ORIGIN`, and
-   the matching redirect rule on the hosted project. Restart Expo after
-   changing `apps/mintea/.env.local`.
+   the matching callback and recovery rules on the hosted project. On an
+   additional origin, the rule must match the submitted query as well as
+   the path. Use the literal `\?` and the `flow` and `attempt` patterns in the
+   [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist). Restart Expo
+   after changing `apps/mintea/.env.local`.
 
 ## Test accounts
 
@@ -150,7 +153,8 @@ re-export it from wrapper modules that need runtime wiring.
 
 Use a disposable GoTrue database and loopback SMTP capture for this check.
 Configure GoTrue with email autoconfirm, a fresh signing key, and the loopback
-origin as its site URL. Allow `/reset-password` on that origin as a redirect.
+origin as its site URL. If the fixture uses a separate return origin, allow its
+exact password recovery rules from the [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist).
 Expose the GoTrue API under `/auth/v1`. The mail capture fixture must return
 `{"link":"<local verification URL>"}` from its operator-selected HTTP endpoint
 when a message is available, or HTTP 404 while it waits. The fixture keeps all
@@ -179,8 +183,9 @@ messages belong outside version control.
 
 For a separate authenticator run, start with an empty local mail queue.
 Require email confirmation, turn off email autoconfirm and enable TOTP
-enrollment and verification on the disposable GoTrue instance. Allow the
-loopback `/auth/callback` return. Run the same command with
+enrollment and verification on the disposable GoTrue instance. This fixture
+can submit a bare loopback `/auth/callback` in addition to Mintea's
+query-bearing signup return. Run the same command with
 `MINTEA_LOCAL_AUTH_MFA=1`. This checks enrollment, sign-in, renewal and
 sign-out during a delayed challenge. Keep the authenticator seed, codes
 and all links inside the fixture. Stop and remove the fixture after each
@@ -195,9 +200,9 @@ checks both link orders, continued access after a refresh and the original
 account ID. Never print captured links or use a hosted mail service.
 
 To verify a signup confirmation from a different device, switch off email
-autoconfirm **only in the disposable fixture**. Allow `/auth/callback` on
-the loopback origin, empty the local mail queue and set the fixture’s SMTP
-minimum interval to one second or less. Run the same command with
+autoconfirm **only in the disposable fixture**. Use the loopback signup and
+confirmation resend return rule, empty the local mail queue and set the
+fixture’s SMTP minimum interval to one second or less. Run the same command with
 `MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1`. The check requests a replacement
 email, redeems the fresh link from separate client storage and verifies
 that the family invitation survives. Never print the verification links.

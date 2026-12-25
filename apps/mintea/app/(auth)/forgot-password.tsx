@@ -22,13 +22,13 @@ export default function ForgotPassword() {
 }
 
 function ResetRequest() {
-  const { requestPasswordReset, resumedInvite,
+  const { requestPasswordReset, resumedInvite, providers,
     passwordResetDraft, setPasswordResetDraft } = useAuth();
   const router = useRouter();
   const { resume, setup, status: statusParam } = useLocalSearchParams<{ resume?: string; setup?: string; status?: string | string[] }>();
   // The hint changes copy only. This uses the usual reset flow and never
   // creates a second account or accepts a provider password.
-  const fromGoogle = setup === 'google' && Platform.OS !== 'web';
+  const fromGoogle = setup === 'google' && !providers.includes('google');
   const reviewFamily = resume === FAMILY_SWITCH_RESUME;
   const status = normalizeSignInStatus(statusParam);
   const invite = reviewFamily || resume === 'family' ? resumedInvite : null;
@@ -145,7 +145,7 @@ function ResetRequest() {
     <AuthFrame
       title={fromGoogle ? 'Set a Mintea password' : 'Reset your password'}
       description={fromGoogle
-        ? 'Enter the email you used with Google. Open the reset link on this device to keep your existing Mintea account and history. Your Google password stays the same.'
+        ? `Enter the email you used with Google. Open the reset link ${Platform.OS === 'web' ? 'in this browser' : 'on this device'} to keep your existing Mintea account and history. Your Google password stays the same.`
         : 'Enter your email address and we’ll send you a link to choose a new password.'}
       glyph="key-outline"
     >

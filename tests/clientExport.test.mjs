@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -48,7 +48,20 @@ test('a cached Expo transform cannot silently reuse different public build setti
     { ...local, EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true' }, { ...local, EXPO_NO_CLIENT_ENV_VARS: '1' },
     { ...local, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Fixture Company' },
     { ...local, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help@example.test' },
+    { ...local, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'false' },
   ]) assert.notEqual(cacheVersion(different), version);
+});
+
+test('the web Google switch rejects typos before generating a client', () => {
+  for (const value of [undefined, '', 'true', 'false']) {
+    assert.doesNotThrow(() => cacheVersion({ ...local, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: value }));
+    assert.doesNotThrow(() => checkProductionClientTarget({ ...production, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: value }));
+  }
+  for (const value of ['False', '0', ' false ', 'disabled']) {
+    const flag = { EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: value };
+    assert.throws(() => cacheVersion(flag), /MINTEA_WEB_GOOGLE_SIGN_IN to true or false/);
+    assert.throws(() => checkProductionClientTarget({ ...production, ...flag }), /MINTEA_WEB_GOOGLE_SIGN_IN to true or false/);
+  }
 });
 
 test('NativeWind transforms are reusable only within the same checkout and public environment', () => {
@@ -403,6 +416,96 @@ test('the production command rejects a demo, stale or wrong-target Vercel artifa
   } finally {
     rmSync(output, { recursive: true, force: true });
   }
+});
+
+test('the outer Vercel verification uses only allowlisted production settings and rejects conflicting sources', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mintea-vercel-public-env-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const artifact = join(cwd, '.vercel/output/static');
+  const temporaryExport = join(cwd, 'dist');
+  const entry = '_expo/static/js/web/entry.js';
+  const file = join(cwd, '.vercel/.env.production.local');
+  const script = fileURLToPath(new URL('../scripts/check-client-export.mjs', import.meta.url));
+  const injector = fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url));
+  const supported = {
+    ...production, ...storePublicConfig,
+    EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: "Mintea Fixtüré & Friends' Budget #1",
+    EXPO_PUBLIC_MINTEA_WEB_ORIGIN: 'https://separate.example.com/',
+    MINTEA_PLAID_IOS_TEAM_ID: 'AB12CD34EF',
+  };
+  const privateValue = 'unrelated-private-fixture';
+  const writePulled = (env) => writeFileSync(file, [
+    '# Pulled from Vercel Production',
+    ...Object.entries(env).map(([key, value]) => `${key}=${JSON.stringify(value)}`),
+    `SERVER_SECRET="${privateValue}\nEXPO_PUBLIC_MINTEA_SITE_URL=https://ignored.example.com\n"`,
+    'SERVER_COMMAND="$(touch sourced-marker)"',
+    'NODE_OPTIONS="--require=./missing-module.cjs"',
+  ].join('\n'));
+  const prepareArtifact = (env) => {
+    mkdirSync(join(temporaryExport, dirname(entry)), { recursive: true });
+    writeFileSync(join(temporaryExport, 'index.html'),
+      `<html><head>${writeWebStyles(temporaryExport)}</head><body><div id="root"></div><script src="/${entry}"></script></body></html>`);
+    writeFileSync(join(temporaryExport, entry), JSON.stringify(Object.values(env)));
+    const inject = spawnSync(process.execPath, ['--experimental-strip-types', injector], {
+      cwd, encoding: 'utf8', env: { EXPO_NO_DOTENV: '1', ...env },
+    });
+    assert.equal(inject.status, 0, inject.stderr);
+    rmSync(artifact, { recursive: true, force: true });
+    renameSync(temporaryExport, artifact);
+  };
+  const check = (overrides = {}) => {
+    const result = spawnSync(process.execPath, [script, 'production-web', '.vercel/output/static', '--vercel-env'], {
+      cwd, encoding: 'utf8', env: { ...production, ...overrides },
+    });
+    for (const value of [...Object.values(supported), privateValue]) {
+      assert.ok(!(result.stdout + result.stderr).includes(value), 'The verifier must not print environment values');
+    }
+    assert.ok(!existsSync(join(cwd, 'sourced-marker')));
+    return result;
+  };
+
+  mkdirSync(dirname(artifact), { recursive: true });
+  prepareArtifact(supported);
+  assert.match(check().stderr, /Cannot read the pulled Vercel production environment/);
+  writePulled(supported);
+  const verified = check();
+  assert.equal(verified.status, 0, verified.stderr);
+  for (const name of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY', 'EXPO_PUBLIC_MINTEA_SITE_URL',
+    'EXPO_PUBLIC_MINTEA_WEB_ORIGIN', 'EXPO_PUBLIC_MINTEA_PUBLISHER_NAME', 'MINTEA_PLAID_IOS_TEAM_ID']) {
+    const rejected = check({ [name]: '' });
+    assert.equal(rejected.status, 1);
+    assert.ok(rejected.stderr.includes(`${name} differs between the process and the pulled Vercel production environment`));
+  }
+
+  for (const [name, value, error] of [
+    ['MINTEA_PLAID_IOS_TEAM_ID', '', /Apple association/],
+    ['MINTEA_PLAID_IOS_TEAM_ID', 'ZY98XW76TS', /Apple association/],
+    ['EXPO_PUBLIC_MINTEA_SITE_URL', '', /Plaid on iOS requires EXPO_PUBLIC_MINTEA_SITE_URL/],
+    ['EXPO_PUBLIC_MINTEA_SITE_URL', 'https://stale.example.com', /missing the configured Mintea website/],
+    ['EXPO_PUBLIC_MINTEA_SITE_URL', 'https://budget.example.com/private', /Set EXPO_PUBLIC_MINTEA_SITE_URL/],
+    ['EXPO_PUBLIC_MINTEA_WEB_ORIGIN', 'https://stale.example.com', /missing the configured web return origin/],
+    ['EXPO_PUBLIC_MINTEA_WEB_ORIGIN', 'https://*.example.com', /Set EXPO_PUBLIC_MINTEA_WEB_ORIGIN/],
+    ['EXPO_PUBLIC_MINTEA_WEB_ORIGIN', 'http://localhost:8081', /Set EXPO_PUBLIC_MINTEA_WEB_ORIGIN/],
+    ['EXPO_PUBLIC_MINTEA_PUBLISHER_NAME', '', /Set EXPO_PUBLIC_MINTEA_PUBLISHER_NAME and EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL together/],
+    ['EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL', 'support@example.test?subject=private', /valid public publisher name and support email/],
+  ]) {
+    writePulled({ ...supported, [name]: value });
+    const rejected = check();
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, error);
+  }
+
+  const independent = { ...production, EXPO_PUBLIC_MINTEA_WEB_ORIGIN: supported.EXPO_PUBLIC_MINTEA_WEB_ORIGIN };
+  prepareArtifact(independent);
+  writePulled(independent);
+  assert.equal(check().status, 0);
+  writePulled({ ...independent, MINTEA_STORE_BUILD: '1' });
+  assert.match(check().stderr, /Store builds require a valid public publisher name and support email/);
+
+  const personal = { ...production, ...storeSite, MINTEA_PLAID_IOS_TEAM_ID: supported.MINTEA_PLAID_IOS_TEAM_ID };
+  prepareArtifact(personal);
+  writePulled(personal);
+  assert.equal(check().status, 0);
 });
 
 test('Vercel checks production and builds previews offline even with production settings', () => {

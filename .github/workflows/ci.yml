@@ -220,7 +220,7 @@ jobs:
             --token="$vercel_token"
           npx --yes "vercel@$VERCEL_CLI_VERSION" build --prod \
             --token="$vercel_token"
-          node scripts/check-client-export.mjs production-web .vercel/output/static
+          node scripts/check-client-export.mjs production-web .vercel/output/static --vercel-env
           node scripts/verify-production-readiness.mjs
           sh scripts/check-current-main.sh
           npx --yes "vercel@$VERCEL_CLI_VERSION" deploy --prebuilt --prod \

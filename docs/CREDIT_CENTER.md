@@ -12,6 +12,11 @@ report. Handle identity details and report files outside Mintea. A report shows
 credit history. A credit score comes from a separate source.
 [AnnualCreditReport.com](https://www.annualcreditreport.com/)
 
+To find a score, open **Where can I find my credit score?** in Help. Check
+your lender or credit card issuer for a dated score and its source. In
+Search, type “check credit score” and choose **Credit center**. Help is also
+available when signed out.
+
 ## Private score history and review dates
 
 Sign in and open **Credit center** from the sidebar, **More** on a phone, **Accounts**, or Search. Try “credit score” or “credit bureau”. Your manual scores and review dates are private to your Mintea identity, including in a shared household. The journal and official links work without a linked bank or provider enrollment.
@@ -22,6 +27,22 @@ Sign in and open **Credit center** from the sidebar, **More** on a phone, **Acco
 - Open Equifax, Experian or TransUnion in Credit center for official dispute, freeze and fraud alert instructions. After reviewing a report, choose **Add review date** or **Edit review date**. Select the day you reviewed it, from January 1, 2000 through today in your reporting timezone. Review the proposed change and confirm **Save date**. To remove the date, choose **Clear review date** and confirm. If Mintea cannot confirm a change, **Check latest** reads the saved date. If it differs from your request, review the current date before confirming again.
 
 The [journal rules](../packages/core/src/domain/creditJournal.ts) and [database checks](../supabase/migrations/20261222120000_private_credit_journal.sql) allow up to 600 manual entries. Each bureau, model and date can have one score. On a conflicting edit, refresh before deciding which entry to keep. Review dates come from your own checklist. The public Credit center keeps manual entries and links to official resources. It does not retrieve real reports, provide credit scores, send credit alerts or determine lending eligibility. [Review date rules](../supabase/migrations/20261224110000_credit_review_dates.sql)
+
+If a save or removal loses its reply, check the latest entry before
+trying again. A temporary network error lets you keep editing in the
+same session. Refresh before exporting. Losing access to the journal or
+switching accounts clears the private view.
+
+## Plan the next review
+
+Choose **Plan a report check-in**, pick a future day and select **Review
+check-in**. Review the date, then download the file in a browser or use
+the phone’s share sheet. Open `mintea-personal-check-in.ics` in your
+calendar to add the all-day **Personal check-in**. Consider who can see
+your destination calendar. The file contains no score, bureau, report
+history or account details. Preparing it leaves the saved review date
+alone and gives Mintea no access to your calendar.
+[Calendar file](../apps/mintea/lib/creditCheckInCalendar.ts)
 
 ## Test reports
 

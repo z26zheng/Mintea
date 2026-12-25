@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useRef, useState, type RefObject } from 'react';
+import { Pressable, Text, View, type TextInput } from 'react-native';
 import {
   creditBureaus, creditReportSite, creditResources, creditReviewDateIssue, formatFullDate,
   type CreditBureau, type CreditJournal, type CreditReviewChange,
@@ -9,7 +9,8 @@ import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Button, Card, DecorativeIcon } from '../ui';
-import { detail, emphasis, OfficialLink, ring, Section } from './CreditParts';
+import { CreditCheckInCalendar } from './CreditCheckInCalendar';
+import { CreditRefreshNotice, detail, emphasis, OfficialLink, ring, Section, type CreditRefresh } from './CreditParts';
 
 type ReviewDraft = { bureau: CreditBureau; original: string | null; date: string | null; revision: number };
 type ReviewDialog =
@@ -21,20 +22,22 @@ function savedDateText(date: string | null) {
   return date ? 'Saved review date: ' + formatFullDate(date) + '.' : 'No review date is saved.';
 }
 
-export function CreditReports({ journal, commit, checkLatest, busy, navigation }: {
+export function CreditReports({ journal, commit, checkLatest, busy, navigation, heading, refreshNeeded }: {
   navigation: { expanded: CreditBureau | null };
   journal: CreditJournal | null; commit: (change: CreditReviewChange) => Promise<void>;
   checkLatest: () => Promise<CreditJournal | null>; busy: boolean;
+  heading?: RefObject<Text | null>; refreshNeeded: CreditRefresh | null;
 }) {
   const [expanded, setExpanded] = useState<CreditBureau | null>(navigation.expanded);
   const [dialog, setDialog] = useState<ReviewDialog | null>(null);
   const selected = useRef<View>(null);
+  const reviewDate = useRef<TextInput>(null);
   const status = useRef<Text>(null);
   const working = useRef(false);
   const issue = dialog?.draft.date != null && journal ? creditReviewDateIssue(dialog.draft.date, journal.today) : null;
 
   function openEditor(bureau: CreditBureau, clear = false) {
-    if (!journal || busy || working.current) return;
+    if (!journal || busy || refreshNeeded || working.current) return;
     const original = journal.reviewed[bureau] ?? null;
     setDialog({ step: clear ? 'confirm' : 'edit', draft: {
       bureau, original, revision: journal.reviewRevisions[bureau] ?? 0,
@@ -43,7 +46,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation }
   }
 
   async function apply() {
-    if (dialog?.step !== 'confirm' || issue || busy || working.current) return;
+    if (dialog?.step !== 'confirm' || issue || busy || refreshNeeded || working.current) return;
     const { draft } = dialog;
     working.current = true;
     try {
@@ -82,7 +85,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation }
   return (
     <Card className="gap-4 p-4 sm:p-5">
       <View className="gap-1.5">
-        <Section>Free U.S. reports</Section>
+        <Section ref={heading}>Free U.S. reports</Section>
         <Text className={detail}>Check all three reports free each week at AnnualCreditReport.com. The reports show your credit history. Scores are separate.</Text>
       </View>
       <OfficialLink url={creditReportSite} primary label="Get your reports" />
@@ -117,9 +120,9 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation }
                   {journal ? <View className="gap-1">
                     <Button variant="secondary" label={reviewed ? 'Edit review date' : 'Add review date'}
                       accessibilityLabel={(reviewed ? 'Edit ' : 'Add ') + bureau + ' review date'}
-                      disabled={busy} onPress={() => openEditor(bureau)} />
+                      disabled={busy || !!refreshNeeded} onPress={() => openEditor(bureau)} />
                     {reviewed ? <Button variant="ghost" label="Clear review date" accessibilityLabel={'Clear ' + bureau + ' review date'}
-                      disabled={busy} onPress={() => openEditor(bureau, true)} /> : null}
+                      disabled={busy || !!refreshNeeded} onPress={() => openEditor(bureau, true)} /> : null}
                   </View> : null}
                 </View>
               ) : null}
@@ -128,6 +131,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation }
         })}
       </View>
 
+      {journal && !dialog ? <CreditCheckInCalendar viewer={journal.userId} today={journal.today} paused={busy || !!refreshNeeded} /> : null}
       <View className="gap-1 rounded-2xl bg-ink-50 p-3.5 dark:bg-ink-800">
         <Text className={emphasis}>See something unfamiliar?</Text>
         <Text className={detail}>Contact the company and dispute errors with each bureau that lists them. A freeze is free and must be placed separately at each bureau.</Text>
@@ -139,13 +143,14 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation }
           <BudgetDialog title={dialog.step === 'edit' ? 'Review date' : dialog.step === 'confirm' ?
             (dialog.draft.date === null ? 'Confirm clear' : 'Confirm review date') : 'Latest review date'}
             subtitle={dialog.draft.bureau} busy={busy} close={() => { if (!working.current) setDialog(null); }}
-            focusKey={dialog.step} focusTarget={dialog.step === 'check' || dialog.step === 'matched' ? status : undefined}
+            focusKey={dialog.step} focusTarget={dialog.step === 'edit' ? reviewDate
+              : dialog.step === 'check' || dialog.step === 'matched' ? status : undefined}
             footer={dialog.step === 'edit' ? (
               <Button label="Review date change" disabled={!!issue || busy || !dialog.draft.date || dialog.draft.date === dialog.draft.original}
                 onPress={() => setDialog({ step: 'confirm', draft: dialog.draft })} />
             ) : dialog.step === 'confirm' ? (
               <View className="flex-row flex-wrap gap-1">
-                <Button label={dialog.draft.date === null ? 'Clear date' : 'Save date'} loading={busy} disabled={!!issue}
+                <Button label={dialog.draft.date === null ? 'Clear date' : 'Save date'} loading={busy} disabled={!!issue || !!refreshNeeded}
                   variant={dialog.draft.date === null ? 'danger' : 'primary'} onPress={() => void apply()} />
                 {dialog.draft.date !== null ? <Button label="Edit date" variant="ghost" disabled={busy}
                   onPress={() => setDialog({ step: 'edit', draft: dialog.draft })} /> : null}
@@ -153,7 +158,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation }
             ) : dialog.step === 'check' ? <Button label="Check latest" loading={busy} onPress={() => void check()} /> :
               <Button label="Done" onPress={() => setDialog(null)} />}>
             {dialog.step === 'edit' ? (
-              <DateInput label="Report review date" today={journal.today} min="2000-01-01" max={journal.today}
+              <DateInput ref={reviewDate} label="Report review date" today={journal.today} min="2000-01-01" max={journal.today}
                 value={dialog.draft.date ?? ''} editable={!busy} error={dialog.draft.date ? issue ?? undefined : undefined}
                 onChange={date => setDialog({ step: 'edit', draft: { ...dialog.draft, date } })} />
             ) : dialog.step === 'confirm' ? (
@@ -169,6 +174,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation }
                 {dialog.step === 'check' ? dialog.message : savedDateText(dialog.draft.date)}
               </Text>
             )}
+            {refreshNeeded && (dialog.step === 'edit' || dialog.step === 'confirm') ? <CreditRefreshNotice {...refreshNeeded} /> : null}
           </BudgetDialog>
         </>
       ) : null}

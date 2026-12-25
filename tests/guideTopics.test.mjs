@@ -99,6 +99,22 @@ test('privacy search routes local sign-out and account switches to the session c
     { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } });
 });
 
+test('public Help separates finding a score from getting an official report and links to the private journal', () => {
+  const topic = guideTopic('help', 'credit-score');
+  for (const query of ['get my credit score', 'free credit score', 'credit score reporting', 'export credit history',
+    'where can I find my credit score?', 'FICO score', 'VantageScore', 'check my credit score']) {
+    assert.equal(guideResults('help', query)[0], topic, query);
+  }
+  assert.equal(guideResults('help', 'get my free credit report')[0]?.id, 'free-credit-reports');
+  assert.equal(topic.creditReportLinkLabel, undefined);
+  assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/credit');
+  const copy = topic.paragraphs.join(' ');
+  assert.match(copy, /bank or credit card app.*score date.*bureau.*scoring model/);
+  assert.match(copy, /does not pull your credit file or calculate a score/);
+  assert.match(copy, /private to you.*Export review dates/);
+  assert.match(copy, /Plan a report check-in.*future date.*Personal check-in.*may see it/);
+});
+
 test('public Help explains where to get free credit reports without a Mintea account', () => {
   const topic = guideTopic('help', 'free-credit-reports');
   assert.equal(guideResults('help', 'get my credit report')[0], topic);

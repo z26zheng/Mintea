@@ -156,10 +156,10 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Subscription cancellation concierge | Self-service provider guides, templates and cancellation records. Advisory concierge starts disabled. Users confirm changes with providers. [Assisted bills](ASSISTED_BILLS.md) | Absent | Premium — signature feature |
-| Bill negotiation | Self-service price and fee comparison. Disabled-by-default concierge can collect a nonbinding quote after authorized testing | Absent | Free to start, 35–60% success fee |
-| Credit score | Private manual journal with dated histories grouped by bureau and model, score age and a separate export. Bureau-supplied scores and ongoing monitoring remain unavailable. [Credit center](CREDIT_CENTER.md) | Absent | Free |
-| Full credit report | Official consumer report, dispute, freeze and fraud resources with private, confirmed review dates. In-app reports are fictional and test-only. Live bureau access pending | Absent | Premium — FICO 2, Experian |
+| Subscription cancellation concierge | Self-service provider guides, plain-text requests on web and phones, and cancellation records. Advisory concierge starts disabled. Users confirm changes with providers. [Assisted bills](ASSISTED_BILLS.md) | Absent | Premium — signature feature |
+| Bill negotiation | Self-service price and fee comparison and a downloadable request. Staffed negotiation remains disabled pending provider and operator approval | Absent | Free to start, 35–60% success fee |
+| Credit score | Score source guidance, private manual histories grouped by bureau and model, score age and a separate export. Bureau-supplied scores and ongoing monitoring remain unavailable. [Credit center](CREDIT_CENTER.md) | Absent | Free |
+| Full credit report | Official consumer report, dispute, freeze and fraud resources with private review dates and an optional calendar file for a future check-in. In-app reports are fictional and test-only. Live bureau access pending | Absent | Premium — FICO 2, Experian |
 
 ### J · Account security and portability
 

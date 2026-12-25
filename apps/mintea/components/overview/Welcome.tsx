@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
-import { useRouter } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
 import { Platform, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -20,6 +20,15 @@ export function Welcome({ householdId, page, nextFocus, recovery, headerAction, 
   children?: ReactNode;
 }) {
   const router = useRouter();
+  const navigation = useNavigation<{ navigate(options: { name: 'budget'; params: { fromOverview: undefined }; merge: true }): void }>();
+  function openBudget() {
+    if (page === 'Overview') {
+      router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
+    } else {
+      // Keep the Budget tab's selected month when arriving from Accounts.
+      navigation.navigate({ name: 'budget', params: { fromOverview: undefined }, merge: true });
+    }
+  }
   return (
     <SafeAreaView edges={Platform.OS === 'web' ? ['left', 'right'] : ['left']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <Screen scroll maxWidth="6xl">
@@ -37,7 +46,7 @@ export function Welcome({ householdId, page, nextFocus, recovery, headerAction, 
           {showSetup ? <>
             <AccountSetupCard householdId={householdId} nextFocus={nextFocus} firstAccount={firstAccount}
               secondaryAction={<Button label="Open Budget" variant="ghost" className="px-2.5"
-                onPress={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: '1' } })} />} />
+                onPress={openBudget} />} />
             <Text className="max-w-md px-2.5 text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
               You can set spending limits before adding an account.
             </Text>

@@ -51,6 +51,10 @@ function checkProductionClientTarget(env, { store = isStoreBuild(env) } = {}) {
 function assertPublicClient(env, requiredProject) {
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  const webGoogle = env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN;
+  if (webGoogle && !['true', 'false'].includes(webGoogle)) {
+    throw new Error('Set EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN to true or false.');
+  }
   const sandboxReturn = env.EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH;
   if (sandboxReturn && !['true', 'false'].includes(sandboxReturn)) {
     throw new Error('Set EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH to true or false.');

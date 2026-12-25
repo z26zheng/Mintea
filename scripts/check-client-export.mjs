@@ -3,12 +3,64 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseEnv } from 'node:util';
 import { assertPublicClient, checkProductionClientTarget, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
 import { escapeHtml } from './web-html.mjs';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
-import { configuredMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
+import { validatePublicSupportContact } from '../apps/mintea/lib/publicSupportContact.js';
+import { configuredMinteaOrigin, httpsSiteOrigin, legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 export { checkProductionClientTarget };
+
+const vercelPublicSettings = [
+  'EXPO_PUBLIC_SUPABASE_URL',
+  'EXPO_PUBLIC_SUPABASE_ANON_KEY',
+  'EXPO_PUBLIC_MINTEA_SITE_URL',
+  'EXPO_PUBLIC_MINTEA_WEB_ORIGIN',
+  'EXPO_PUBLIC_MINTEA_PUBLISHER_NAME',
+  'EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL',
+  'EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN',
+  'EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH',
+  'MINTEA_PLAID_IOS_TEAM_ID',
+  'MINTEA_STORE_BUILD',
+  'EAS_BUILD_PROFILE',
+];
+
+function readPulledEnv(env) {
+  let pulled;
+  try {
+    pulled = parseEnv(readFileSync('.vercel/.env.production.local', 'utf8'));
+  } catch {
+    throw new Error('Cannot read the pulled Vercel production environment. Run vercel pull for production before checking the artifact.');
+  }
+  // The pulled file can contain credentials and process settings. Keep those
+  // out of the verification environment and reject ambiguous build inputs.
+  const config = {};
+  for (const name of vercelPublicSettings) {
+    const fromProcess = env[name];
+    const fromVercel = pulled[name];
+    if (fromProcess !== undefined && fromVercel !== undefined && fromProcess !== fromVercel) {
+      throw new Error(`${name} differs between the process and the pulled Vercel production environment. Align them before rebuilding.`);
+    }
+    if (fromVercel !== undefined || fromProcess !== undefined) config[name] = fromVercel ?? fromProcess;
+  }
+  return config;
+}
+
+function productionWebConfig(env, storeWeb) {
+  const store = storeWeb ? checkStorePublicConfig(env) : null;
+  const webOrigin = env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN;
+  if (webOrigin && !httpsSiteOrigin(webOrigin)) {
+    throw new Error('Set EXPO_PUBLIC_MINTEA_WEB_ORIGIN to an HTTPS DNS origin without a port, path, query or fragment for production web.');
+  }
+  const publisherName = env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME;
+  const email = env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL;
+  const contact = store?.contact ?? validatePublicSupportContact({ publisherName, email });
+  if ((publisherName || email) && !contact) {
+    throw new Error('Set EXPO_PUBLIC_MINTEA_PUBLISHER_NAME and EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL together to a valid public publisher name and support email.');
+  }
+  return { origin: store?.origin ?? configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL) ?? legacyMinteaOrigin, webOrigin, contact };
+}
 
 // A successful Metro export can still have raw Tailwind directives and no
 // layout utilities. Check the CSS the browser loads, including offline demos.
@@ -50,18 +102,18 @@ export function checkWebStyles(directory, html = readFileSync(join(directory, 'i
 
 export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|store-web> <export-directory> or production-target, store-target, or store-contact');
+    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|store-web> <export-directory> [--vercel-env] or production-target, store-target, or store-contact');
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) throw new Error('Supply both public client values from the intended build environment.');
   assertPublicClient(env);
-  const store = storeWeb ? checkStorePublicConfig(env) : null;
+  const webConfig = platform === 'web' && (productionWeb || storeWeb) ? productionWebConfig(env, storeWeb) : null;
   // Check only the entry files this export actually loads. A previous output
   // left next to them must never make a different build pass.
   let files, styles;
   if (platform === 'web') {
-    if (productionWeb || storeWeb) checkIosAssociation(directory, env);
+    if (webConfig) checkIosAssociation(directory, env);
     const html = readFileSync(join(directory, 'index.html'), 'utf8');
     files = webEntries(html);
     styles = checkWebStyles(directory, html);
@@ -81,8 +133,11 @@ export function checkClientExport(platform, directory, env, { productionWeb = fa
   if (site && !(platform === 'web' ? hasWebValue(entries, site) : entries.some((entry) => entry.includes(site)))) {
     throw new Error('The client is missing the configured Mintea website. Rebuild with the intended public origin.');
   }
-  if (platform === 'web' && (storeWeb || (productionWeb && site))) {
-    checkWebPages(directory, env, files, styles, entries, store);
+  if (webConfig?.webOrigin && !hasWebValue(entries, webConfig.webOrigin)) {
+    throw new Error('The client is missing the configured web return origin. Rebuild with the intended public origin.');
+  }
+  if (webConfig && (site || webConfig.webOrigin || webConfig.contact)) {
+    checkWebPages(directory, env, files, styles, entries, webConfig);
   }
 }
 
@@ -99,9 +154,7 @@ function hasWebValue(entries, expected) {
   return entries.some((entry) => entry.includes(double) || entry.includes(single));
 }
 
-function checkWebPages(directory, env, files, styles, entries, store) {
-  const contact = store?.contact;
-  const origin = store?.origin ?? configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL);
+function checkWebPages(directory, env, files, styles, entries, { origin, contact }) {
   if (contact && (!hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) ||
       !hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL))) {
     throw new Error('The running web app is missing the configured publisher or support email. Rebuild the client.');
@@ -140,32 +193,36 @@ function checkWebPages(directory, env, files, styles, entries, store) {
       : '<p>Published by ' + publisher + '</p>';
     const mailbox = '<a href="' + escapeHtml(contact.href) + '">' + escapeHtml(contact.email) + '</a>';
     if (!section?.includes(byline) || !section.includes(mailbox)) {
-      throw new Error('The ' + path + ' page in the store web export is missing the configured publisher or support email. Rebuild with the intended public contact.');
+      throw new Error('The ' + path + ' page is missing the configured publisher or support email. Rebuild with the intended public contact.');
     }
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , mode, directory] = process.argv;
+  const [, , mode, directory, option, ...extra] = process.argv;
   try {
+    if (option !== undefined && (mode !== 'production-web' || option !== '--vercel-env' || extra.length)) {
+      throw new Error('Pass --vercel-env only after production-web and its export directory.');
+    }
+    const env = option === '--vercel-env' ? readPulledEnv(process.env) : process.env;
     const productionWeb = mode === 'production-web' || mode === 'store-web';
     if (mode === 'web-styles' && directory) {
       checkWebStyles(directory);
       console.log('Verified the compiled styles linked from the web export.');
     } else if (mode === 'store-target') {
-      checkProductionClientTarget(process.env, { store: true });
+      checkProductionClientTarget(env, { store: true });
       console.log('Verified the production Supabase target, custom site origin, and public publisher contact.');
     } else if (mode === 'production-target') {
-      checkProductionClientTarget(process.env);
+      checkProductionClientTarget(env);
       console.log('Verified the production client targets the Supabase deployment project.');
     } else if (mode === 'store-contact') {
-      checkStoreSupportContact(process.env);
+      checkStoreSupportContact(env);
       console.log('Verified the configured publisher name and support email.');
     } else {
-      if (productionWeb) checkProductionClientTarget(process.env);
+      if (productionWeb) checkProductionClientTarget(env);
       const platform = productionWeb ? 'web' : mode;
-      const storeWeb = mode === 'store-web' || (productionWeb && isStoreBuild(process.env));
-      checkClientExport(platform, directory, process.env, { productionWeb, storeWeb });
+      const storeWeb = mode === 'store-web' || (productionWeb && isStoreBuild(env));
+      checkClientExport(platform, directory, env, { productionWeb, storeWeb });
       if (storeWeb) {
         console.log('Verified the publisher and support link on Home, Help, Privacy, and Delete account.');
       }

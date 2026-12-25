@@ -97,18 +97,17 @@ export function ProfileShortcut({ placement, current, compact = false }: {
   // the same tap target. Opening the link never ends a session.
   const compactCopy = (
     <View className={placement === 'rail' ? 'min-w-0 shrink items-center' : 'min-w-0 shrink'}>
-      <Text className={`font-semibold web:[overflow-wrap:anywhere] ${placement === 'rail'
-        ? 'text-xs leading-4 text-ink-900 dark:text-ink-50'
-        : 'text-sm leading-5 text-mint-950 dark:text-mint-50'}`}>Profile</Text>
-      <Text className="text-xs font-medium leading-4 text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">&amp; sign out</Text>
+      <Text className={`font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${placement === 'rail'
+        ? 'text-xs leading-4' : 'text-sm leading-5'}`}>Profile</Text>
+      <Text className="text-xs font-medium leading-4 text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">&amp; sign out</Text>
     </View>
   );
   if (placement === 'overview' || placement === 'header') {
     return (
       <Link href={profileIdentityHref} asChild>
         <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
-          className={`min-h-[44px] min-w-[44px] android:min-h-[48px] max-w-full flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-100 px-2 py-1 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus}`}>
-          <Ionicons name="person-outline" size={18} color={colors.accent} accessible={false} aria-hidden />
+          className={`min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] max-w-full flex-row items-center justify-center gap-1.5 rounded-2xl border border-ink-200 bg-white px-2 py-1 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus}`}>
+          <Ionicons name="person-outline" size={18} color={colors.textMuted} accessible={false} aria-hidden />
           {compactCopy}
         </Pressable>
       </Link>
@@ -122,7 +121,7 @@ export function ProfileShortcut({ placement, current, compact = false }: {
       <View className="shrink-0 border-t border-ink-200/70 px-1.5 py-1 dark:border-ink-800/70">
         <Link href={profileIdentityHref} asChild>
           <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
-            className={`min-h-11 flex-row items-center justify-center gap-1 rounded-xl border border-ink-200 bg-ink-50 px-1 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${focus}`}>
+            className={`min-h-11 flex-row android:min-h-[48px] items-center justify-center gap-1 rounded-xl border border-ink-200 bg-ink-50 px-1 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 dark:active:bg-ink-700 ${focus}`}>
             {compactCopy}
           </Pressable>
         </Link>
@@ -202,12 +201,13 @@ function SidebarPages({ rail, padding, children }: { rail: boolean; padding: str
         {children}
       </ScrollView>
       {edge ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={atEnd ? 'Back to top of navigation' : 'Show more navigation links'}
+        <Pressable accessibilityRole="button" accessibilityLabel={atEnd ? 'Back to top of navigation'
+          : rail ? 'Scroll down in navigation' : 'Show more navigation links'}
           aria-controls={web ? listId : undefined}
           onPress={page} className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] shrink-0 flex-row items-center justify-center gap-1 rounded-xl hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${rail ? 'mx-1.5' : 'mx-4'} ${focus}`}>
           <Ionicons name={atEnd ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} aria-hidden />
           <Text maxFontSizeMultiplier={1.6} className="min-w-0 shrink text-center text-xs font-semibold text-mint-800 dark:text-mint-200">
-            {atEnd ? (rail ? 'Top' : 'Back to top') : (rail ? 'More' : 'More links')}
+            {atEnd ? 'Back to top' : rail ? 'Scroll down' : 'More links'}
           </Text>
         </Pressable>
       ) : null}
