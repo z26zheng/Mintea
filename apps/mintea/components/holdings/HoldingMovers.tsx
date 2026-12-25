@@ -70,6 +70,7 @@ function RecordedDates({ history, period, onPick }: {
           } } : {})}>
           {candidates.slice(0, visible).map(({ date, valued }) => (
             <Pressable key={date} accessibilityRole="button" accessibilityState={{ selected: date === period[editing] }}
+              aria-current={date === period[editing] ? 'date' : undefined}
               accessibilityLabel={`${formatFullDate(date)}, ${valued} ${valued === 1 ? 'position' : 'positions'} with recorded values`}
               onPress={() => { onPick({ ...period, [editing]: date }); close(editing); }}
               className={`min-h-11 flex-row flex-wrap items-center justify-between gap-x-3 rounded-lg px-2 py-1.5 ${focus} ${date === period[editing] ? 'bg-mint-50 dark:bg-mint-950' : ''}`}>

@@ -85,7 +85,9 @@ test('reads only the two selected accounts and compares reviewed returns at iden
   const screen = fixture(t);
   assert.deepEqual(screen.reads, []);
   assert.equal(screen.render().button('Check recorded balances').disabled, true);
+  assert.equal(screen.render().checkbox('Brokerage')['aria-checked'], false);
   screen.render().checkbox('Brokerage').onPress();
+  assert.equal(screen.render().checkbox('Brokerage')['aria-checked'], true);
   screen.render().checkbox('Retirement').onPress();
   assert.equal(screen.render().checkbox('College').disabled, true);
   await screen.press('Check recorded balances');
@@ -94,7 +96,9 @@ test('reads only the two selected accounts and compares reviewed returns at iden
   assert.equal(screen.render().date('Closing date').value, closing);
   assert.equal(screen.render().button('Compare returns').disabled, true);
   assert.doesNotMatch(screen.render().text, /15.00%|10.00%/);
+  assert.equal(screen.render().checkbox('I verified')['aria-checked'], false);
   screen.render().checkbox('I verified').onPress();
+  assert.equal(screen.render().checkbox('I verified')['aria-checked'], true);
   await screen.press('Compare returns');
   assert.match(screen.render().text, /15\.00% time-weighted return.*10\.00% time-weighted return/);
   assert.deepEqual(screen.reads.map(({ id }) => id), ['a', 'b', 'a', 'b']);

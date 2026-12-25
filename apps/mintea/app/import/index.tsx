@@ -937,6 +937,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination)} /> : null}
                   {overlapKey ? (
                     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: acknowledgedOverlap === overlapKey, disabled: busy }}
+                      aria-checked={acknowledgedOverlap === overlapKey}
                       disabled={busy} className="min-h-11 flex-row items-center gap-2 self-start rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
                       onPress={() => { setAcknowledgedOverlap(acknowledgedOverlap === overlapKey ? null : overlapKey); resetPreview(); }}>
                       <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{acknowledgedOverlap === overlapKey ? '☑' : '☐'}</Text>

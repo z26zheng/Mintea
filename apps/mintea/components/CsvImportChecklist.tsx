@@ -65,6 +65,7 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
           return (
             <Pressable key={group.value} accessibilityRole="button"
               accessibilityState={{ selected: active, disabled: busy || group.ambiguous }}
+              aria-current={active ? 'step' : undefined}
               accessibilityLabel={[`Source ${start + index + 1}`, label, caption, destinationLabel, details].filter(Boolean).join(', ')}
               disabled={busy || group.ambiguous} onPress={() => onSelect(group)}
               className={`min-h-12 gap-0.5 rounded-xl border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${active

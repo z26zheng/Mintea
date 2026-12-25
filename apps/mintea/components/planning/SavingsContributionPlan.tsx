@@ -284,6 +284,7 @@ function PlanEditor({ draft, setDraft, status, linked, disabled, saving, onSave 
             <View className="flex-row flex-wrap gap-2">
               {(Object.entries(CADENCES) as [SavingsContributionCadence, string][]).map(([value, label]) => (
                 <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: cadence === value, disabled }}
+                  aria-pressed={cadence === value}
                   disabled={disabled} onPress={() => update({ cadence: value })}
                   className={`min-h-11 justify-center rounded-xl border px-3 focus-visible:ring-2 focus-visible:ring-mint-500 ${cadence === value
                     ? 'border-mint-600 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>

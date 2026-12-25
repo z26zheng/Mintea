@@ -121,7 +121,7 @@ export function InvestmentComparison({ accounts, client, currency, today, isCurr
         {eligible.map(account => {
           const chosen = selected.includes(account.id);
           const disabled = busy || (!chosen && selected.length === 2);
-          return <Pressable key={account.id} accessibilityRole="checkbox" accessibilityState={{ checked: chosen, disabled }}
+          return <Pressable key={account.id} accessibilityRole="checkbox" accessibilityState={{ checked: chosen, disabled }} aria-checked={chosen}
             disabled={disabled} onPress={() => toggle(account.id)}
             className={`min-h-12 flex-row items-center gap-2 rounded-lg px-2 py-1 ${focus} ${disabled ? 'opacity-60' : ''}`}>
             <DecorativeIcon name={chosen ? 'checkbox' : 'square-outline'} size={19} color={chosen ? '#25805F' : '#68746E'} />
@@ -172,7 +172,7 @@ export function InvestmentComparison({ accounts, client, currency, today, isCurr
           {available > 0 && !showReturns ? (
             <>
               <Text className={muted}>Check the detailed balances and cash-flow journal in Account return before confirming.</Text>
-              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: confirmed, disabled: busy }}
+              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: confirmed, disabled: busy }} aria-checked={confirmed}
                 disabled={busy} onPress={() => setConfirmed(!confirmed)}
                 className={`min-h-12 flex-row items-center gap-2 rounded-lg px-2 ${focus}`}>
                 <DecorativeIcon name={confirmed ? 'checkbox' : 'square-outline'} size={19} color={confirmed ? '#25805F' : '#68746E'} />

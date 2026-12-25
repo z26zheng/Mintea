@@ -175,6 +175,7 @@ export function BudgetTools({
                     {options.slice(0, shown).map((option) => (
                       <Pressable key={option.id} accessibilityRole="button" accessibilityLabel={`${option.name}, ${option.group}`}
                         accessibilityState={{ selected: option.id === categoryId }}
+                        aria-pressed={option.id === categoryId}
                         className={`min-h-12 w-full justify-center rounded-lg px-2 py-2 hover:bg-ink-100 dark:hover:bg-ink-800 sm:w-1/2 lg:w-1/3 ${focusRing}
                           ${option.id === categoryId ? 'bg-mint-50 dark:bg-mint-950' : ''}`}
                         onPress={() => {

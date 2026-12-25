@@ -95,7 +95,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation }
           const today = !!journal && reviewed === journal.today;
           return (
             <View key={bureau} className="border-t border-ink-200 dark:border-ink-800">
-              <Pressable ref={open ? selected : undefined} accessibilityRole="button" accessibilityState={{ expanded: open }}
+              <Pressable ref={open ? selected : undefined} accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
                 onPress={() => { navigation.expanded = open ? null : bureau; setExpanded(navigation.expanded); }}
                 className={`min-h-16 flex-row items-center gap-2.5 rounded-xl py-2.5 pr-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${ring}`}>
                 <View className="h-9 w-9 items-center justify-center rounded-full bg-ink-100 dark:bg-ink-800">

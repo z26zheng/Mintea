@@ -172,6 +172,7 @@ export function ActivitySavedSearches({
                   <Pressable accessibilityRole="button"
                     accessibilityLabel={`Open ${search.name}${search.settings ? '' : ', filter unavailable'}`}
                     accessibilityState={{ disabled: locked || !search.settings, selected: activeId === search.id }}
+                    aria-current={activeId === search.id ? 'true' : undefined}
                     disabled={locked || !search.settings}
                     onPress={() => submit({ kind: 'open', search })}
                     className={`min-h-11 min-w-0 flex-1 justify-center rounded-lg px-2 py-1.5 ${focus} ${activeId === search.id

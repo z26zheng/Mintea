@@ -233,6 +233,7 @@ function OverlapPair({ pair, opened, extraId, busy, review, cancel, choose, appl
               <View className="flex-row flex-wrap items-center gap-2">
                 <Button label={`Open entry ${index + 1}`} variant="ghost" disabled={busy} onPress={() => openTransaction(entry.id)} />
                 {entry.source !== 'bank' ? <Pressable accessibilityRole="radio"
+                  aria-checked={extraId === entry.id}
                   accessibilityLabel={`Select entry ${index + 1} to hide`} accessibilityState={{ checked: extraId === entry.id, disabled: busy }}
                   disabled={busy} onPress={() => choose(entry.id)}
                   className={`min-h-11 justify-center rounded-lg border px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${extraId === entry.id
