@@ -147,6 +147,172 @@ export async function prepareCsvImport(
   };
 }
 
+const simplefinMatchPageSize = 500;
+const simplefinMatchLedgerLimit = 10_000;
+const simplefinMatchUnavailable = 'Could not check for matching transactions in other accounts. Review the import again.';
+const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+type SimplefinMatchEntry = {
+  id: string;
+  account_id: string;
+  date: string;
+  amount_cents: string;
+  description: string;
+  original_description: string | null;
+};
+
+function checkSimplefinMatchAbort(signal?: RequestSignal) {
+  if (signal?.aborted) throw Object.assign(new Error('Read canceled.'), { name: 'AbortError' });
+}
+
+async function readSimplefinMatchViewer(client: MinteaClient, signal?: RequestSignal) {
+  checkSimplefinMatchAbort(signal);
+  if (!signal) return client.auth.getUser();
+  // The Auth SDK does not accept a signal for getUser. Stop waiting on
+  // cancellation and never use its late reply to start a ledger read.
+  let cancel!: () => void;
+  const canceled = new Promise<null>((resolve) => {
+    cancel = () => resolve(null);
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+  try {
+    return await Promise.race([client.auth.getUser(), canceled]);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+function isSimplefinPostingDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '0001-01-01') return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function simplefinMatchKey(date: string, cents: string, description: string, original?: string | null) {
+  const text = (original?.trim() || description.trim()).replace(/\s+/g, ' ').toLowerCase();
+  return text ? JSON.stringify([date, cents, text]) : null;
+}
+
+/** Compare posted occurrences in the reader's other bank and card accounts in memory. */
+export async function fetchSimplefinDestinationMatches(
+  client: MinteaClient, input: CsvImportInput, signal?: RequestSignal,
+): Promise<{ accountId: string; lines: number[] }[]> {
+  checkSimplefinMatchAbort(signal);
+  const { accountId, bankStatement, currency, rows } = input;
+  if (bankStatement?.format !== 'simplefin' || !rows.length) return [];
+  const { readerId, destination } = bankStatement;
+  const { household_id: householdId } = destination;
+  const bankTypes = ['depository', 'credit'] as const;
+  if (![accountId, readerId, householdId].every((value) => uuidPattern.test(value)) || !/^[A-Z]{3}$/.test(currency) ||
+      destination.owner_user_id !== readerId || !bankTypes.some((type) => type === destination.type) ||
+      !destination.is_manual || destination.plaid_item_id !== null || destination.plaid_account_id !== null) {
+    throw new Error(simplefinMatchUnavailable);
+  }
+
+  const inputLines = new Map<string, number[]>();
+  const seenLines = new Set<number>();
+  let firstDate = rows[0]!.date;
+  let lastDate = firstDate;
+  for (const { date, line, amountCents, description, originalDescription } of rows) {
+    if (!isSimplefinPostingDate(date) || !Number.isSafeInteger(line) || line < 1 || seenLines.has(line) ||
+        !Number.isSafeInteger(amountCents)) throw new Error(simplefinMatchUnavailable);
+    const key = simplefinMatchKey(date, String(amountCents), description, originalDescription);
+    if (!key) throw new Error(simplefinMatchUnavailable);
+    seenLines.add(line);
+    const lines = inputLines.get(key) ?? [];
+    lines.push(line);
+    inputLines.set(key, lines);
+    if (date < firstDate) firstDate = date;
+    if (date > lastDate) lastDate = date;
+  }
+  for (const lines of inputLines.values()) lines.sort((a, b) => a - b);
+
+  async function verifyScope() {
+    const profile = client.from('profiles').select('household_id').eq('id', readerId).eq('household_id', householdId);
+    const account = client.from('accounts').select('id')
+      .eq('id', accountId).eq('household_id', householdId).eq('owner_user_id', readerId)
+      .eq('currency', currency).eq('type', destination.type).eq('is_manual', true).eq('is_hidden', false)
+      .is('deleted_at', null).is('merged_into_account_id', null).is('merged_at', null)
+      .is('plaid_item_id', null).is('plaid_account_id', null);
+    const [activeProfile, currentDestination] = await Promise.all([
+      (signal ? profile.abortSignal(signal) : profile).maybeSingle(),
+      (signal ? account.abortSignal(signal) : account).maybeSingle(),
+    ]);
+    checkSimplefinMatchAbort(signal);
+    if (activeProfile.error || activeProfile.data?.household_id !== householdId ||
+        currentDestination.error || currentDestination.data?.id !== accountId) throw new Error(simplefinMatchUnavailable);
+  }
+
+  const accountCounts = new Map<string, Map<string, number>>();
+  try {
+    // A caller-supplied reader ID cannot establish ownership of a Family account.
+    const viewer = await readSimplefinMatchViewer(client, signal);
+    checkSimplefinMatchAbort(signal);
+    if (!viewer || viewer.error || viewer.data.user?.id !== readerId) throw new Error(simplefinMatchUnavailable);
+    await verifyScope();
+
+    let cursor: string | undefined;
+    let readCount = 0;
+    let expectedCount: number | null = null;
+    for (;;) {
+      checkSimplefinMatchAbort(signal);
+      // Apply the ownership and live-account constraints to every RLS-scoped page.
+      // Query parameters contain only ledger scope and the validated posting-day span.
+      let query = client.from('transactions')
+        .select('id,account_id,date,amount_cents::text,description,original_description,account:accounts!transactions_account_id_fkey!inner()',
+          cursor ? undefined : { count: 'exact' })
+        .eq('household_id', householdId).eq('currency', currency).neq('account_id', accountId)
+        .eq('account.household_id', householdId).eq('account.owner_user_id', readerId).eq('account.currency', currency)
+        .in('account.type', bankTypes).eq('account.is_hidden', false)
+        .is('account.deleted_at', null).is('account.merged_into_account_id', null).is('account.merged_at', null)
+        .eq('is_pending', false).is('deleted_at', null).is('parent_id', null)
+        .gte('date', firstDate).lte('date', lastDate).order('id').limit(simplefinMatchPageSize);
+      if (cursor) query = query.gt('id', cursor);
+      const { data, error, count } = await (signal ? query.abortSignal(signal) : query)
+        .overrideTypes<SimplefinMatchEntry[], { merge: false }>();
+      checkSimplefinMatchAbort(signal);
+      if (error || !Array.isArray(data) || data.length > simplefinMatchPageSize) throw new Error(simplefinMatchUnavailable);
+      if (!cursor) {
+        if (count === null || !Number.isSafeInteger(count) || count < 0 || count > simplefinMatchLedgerLimit) {
+          throw new Error(simplefinMatchUnavailable);
+        }
+        expectedCount = count;
+      }
+      readCount += data.length;
+      if (expectedCount === null || readCount > expectedCount) throw new Error(simplefinMatchUnavailable);
+      if (!data.length) {
+        if (readCount !== expectedCount) throw new Error(simplefinMatchUnavailable);
+        break;
+      }
+      for (const entry of data) {
+        if (!entry || !uuidPattern.test(entry.id) || (cursor && entry.id <= cursor) ||
+            !uuidPattern.test(entry.account_id) || entry.account_id === accountId || !isSimplefinPostingDate(entry.date) ||
+            entry.date < firstDate || entry.date > lastDate ||
+            typeof entry.amount_cents !== 'string' || !/^-?\d+$/.test(entry.amount_cents) ||
+            typeof entry.description !== 'string' || (entry.original_description !== null && typeof entry.original_description !== 'string')) {
+          throw new Error(simplefinMatchUnavailable);
+        }
+        cursor = entry.id;
+        const key = simplefinMatchKey(entry.date, entry.amount_cents, entry.description, entry.original_description);
+        if (!key || !inputLines.has(key)) continue;
+        const counts = accountCounts.get(entry.account_id) ?? new Map<string, number>();
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        accountCounts.set(entry.account_id, counts);
+      }
+    }
+    await verifyScope();
+  } catch {
+    checkSimplefinMatchAbort(signal);
+    // A backend error can include field values or the query. Keep them private.
+    throw new Error(simplefinMatchUnavailable);
+  }
+
+  return [...accountCounts.keys()].sort().map((accountId) => {
+    const lines = [...accountCounts.get(accountId)!].flatMap(([key, count]) => inputLines.get(key)!.slice(0, count));
+    return { accountId, lines: lines.sort((a, b) => a - b) };
+  });
+}
+
 export type CsvOverlapEntry = {
   id: string;
   updated_at: string;

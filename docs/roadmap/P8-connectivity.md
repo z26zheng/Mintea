@@ -295,6 +295,19 @@ use a shorter statement file or choose another eligible account from the same
 preview. Only confirmed rows are imported. Recorded balances stay as entered,
 and Family members with access to a shared destination can see its saved rows.
 
+Before importing, Mintea compares the selected rows with posted activity
+in your other active, visible bank and credit card accounts. A possible match
+has the same posting date, currency, signed amount and bank description.
+Counts appear separately for each account. Review the destination and
+acknowledge possible matches before continuing. Changing your selection
+requires a fresh check. If the check fails or the matches change, review
+again. No import starts from the failed check.
+
+This comparison uses the accounts you own and checks up to 10,000 entries
+in the selected date span. It runs again just before saving. Activity in
+another account can change during the save. The destination’s own duplicate
+checks still apply when Mintea writes the rows.
+
 After submitting one account, selecting another source from the same
 preview for that destination requires an extra confirmation before review.
 Check Activity if the first submission lost its reply. Returning to the

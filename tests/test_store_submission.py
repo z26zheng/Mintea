@@ -6,6 +6,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import unittest
+from unittest.mock import patch
 import warnings
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -17,7 +18,13 @@ PROJECT = "71a3f060-43d2-4cb5-8af2-ca25643bddb6"
 OTHER_PROJECT = "f7228bba-a3de-43f1-8fd9-f49248f50fc3"
 REVISION = "ab" * 20
 PUBLISHER = "Fixture Orchard Publishing LLC"
-PUBLIC_PUBLISHER_ENV = {"EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": PUBLISHER}
+SUPPORT = "support@bank.example.com"
+ORIGIN = "https://bank.example.com"
+PUBLIC_PUBLISHER_ENV = {
+    "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": PUBLISHER,
+    "EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL": SUPPORT,
+    "EXPO_PUBLIC_MINTEA_SITE_URL": ORIGIN,
+}
 IOS_PLAID_ENV = {
     "MINTEA_PLAID_IOS_TEAM_ID": "ABCD123456",
     "EXPO_PUBLIC_MINTEA_SITE_URL": "https://bank.example.com",
@@ -37,6 +44,10 @@ class StoreSubmissionTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
         self.calls = []
+        fixture = hashlib.sha256(f"{PUBLISHER}\n{SUPPORT}\n{ORIGIN}".encode()).hexdigest()
+        approved = patch.dict(SCRIPT["check_publisher"].__globals__, PUBLIC_IDENTITY_SHA256=fixture)
+        approved.start()
+        self.addCleanup(approved.stop)
 
     def package(self, platform, embedded=PROJECT, extra=None, app_name="Mintea"):
         file = self.directory / ("mintea.aab" if platform == "android" else "mintea.ipa")
@@ -102,6 +113,26 @@ class StoreSubmissionTest(unittest.TestCase):
                                     env={"EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": public})
                     self.assertNotIn(PUBLISHER, str(error.exception))
         self.assertEqual(self.calls, [])
+
+    def test_matching_typos_and_unapproved_contact_or_host_do_not_reach_a_remote_check(self):
+        for platform in ENTRIES:
+            artifact = self.package(platform)
+            for field, value in (
+                ("EXPO_PUBLIC_MINTEA_PUBLISHER_NAME", "Fixture Orchard Publishing Inc."),
+                ("EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL", "personal@bank.example.com"),
+                ("EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL", ""),
+                ("EXPO_PUBLIC_MINTEA_SITE_URL", "https://bank.example.com.other.test"),
+                ("EXPO_PUBLIC_MINTEA_SITE_URL", ORIGIN + "//"),
+                ("EXPO_PUBLIC_MINTEA_SITE_URL", ORIGIN + "/help"),
+            ):
+                with self.subTest(platform=platform, field=field):
+                    verified = value if field == "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME" else PUBLISHER
+                    with self.assertRaisesRegex(ValueError, "approved Mintea release identity") as error:
+                        self.verify(platform, artifact, env={field: value}, verified_publisher=verified)
+                    if value:
+                        self.assertNotIn(value, str(error.exception))
+        self.assertEqual(self.calls, [])
+        self.verify("ios", self.package("ios"), env={"EXPO_PUBLIC_MINTEA_SITE_URL": ORIGIN + "/"})
 
     def test_fails_before_running_subprocesses_with_invalid_approval_or_archive(self):
         for platform in ENTRIES:

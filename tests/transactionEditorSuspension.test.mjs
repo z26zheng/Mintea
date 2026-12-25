@@ -8,7 +8,7 @@ import * as exit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
-import { createTransactionMoveRecovery } from '../apps/mintea/lib/accountAccess.ts';
+import { createTransactionMoveRecovery, verifiedTransactionMoveRecovery } from '../apps/mintea/lib/accountAccess.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import { createModalRouteFocus } from '../apps/mintea/lib/modalRouteFocus.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
@@ -41,8 +41,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const cacheWrites = [];
   const invalidations = [];
   const reader = moveWorkspace?.reader ?? {};
-  const transactionMoveRecovery = moveWorkspace?.store ?? createTransactionMoveRecovery();
   const editAccess = { status: 'ready', revision: 3 };
+  const transactionMoveRecovery = verifiedTransactionMoveRecovery(moveWorkspace?.store ?? createTransactionMoveRecovery(),
+    () => editAccess.status === 'ready');
   const editDeliveries = [];
   const editRemovals = [];
   const saves = [];
@@ -2517,6 +2518,34 @@ test('move authorization is prepared once per explicit destination choice and ca
   assert.equal('requestId' in screen.preparations[0].selection, false);
 });
 
+test('returning to move choices refreshes the review generation and only current choices can prepare', async () => {
+  const refreshed = [];
+  const moveRead = { refresh: (key) => refreshed.push(key) };
+  const screen = transactionScreen({ moveTarget: true, moveRead });
+  const withGeneration = (generation) => {
+    screen.moveTargets[0] = { ...screen.moveTargets[0], review_generation: generation };
+  };
+  withGeneration(1);
+  const original = chooseMove(screen);
+  moveRead.prepare = async () => withGeneration(2);
+  await original.onPress();
+  const authorized = screen.render();
+  assert.equal(authorized('Button', 'Move transaction').disabled, false);
+  refreshed.length = 0;
+  authorized('Button', 'Choose another account').onPress();
+  assert.deepEqual(refreshed, ['accounts', 'transaction-move-preview']);
+  screen.render();
+  await original.onPress();
+  assert.equal(screen.preparations.length, 1);
+
+  moveRead.prepare = async () => withGeneration(3);
+  await screen.render()('LedgerActionChoice', 'Wallet').onPress();
+  assert.equal(screen.preparations[1].selection.target.review_generation, 2);
+  screen.render()('Button', 'Move transaction').onPress();
+  await screen.finishAction();
+  assert.equal(screen.moves[0].requestId, 'issued-2');
+});
+
 test('an obsolete, interrupted or timed-out move review cannot expose an actionable confirmation', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const change of ['reader', 'scope', 'accounts', 'transaction', 'blur', 'timeout', 'stale']) {
@@ -2622,6 +2651,34 @@ test('the editor delivers a confirmed move to its Activity origin only under the
     await screen.finishAction();
     if (revoke) assert.deepEqual(screen.editDeliveries, []);
     else {
+      const [receipt] = screen.editDeliveries;
+      assert.equal(receipt.token, 'activity-origin');
+      assert.equal(receipt.result, 'moved');
+      assert.equal(receipt.sourceAccountId, 'checking');
+      assert.equal(receipt.entry.id, 'transaction');
+      assert.equal(receipt.entry.account_id, 'wallet');
+    }
+  }
+});
+
+test('checking a lost move reply reports the reviewed destination to Activity exactly once', async () => {
+  for (const accountId of ['wallet', 'cash']) {
+    const screen = transactionScreen({ moveTarget: true, activityEdit: 'activity-origin', moveError: new Error('Lost response'),
+      moveRead: { checkOutcome: async () => 'moved' }, record: { household_id: 'home' },
+      bank: { account: { household_id: 'home' } } });
+    screen.accountRows.at(-1).household_id = 'home';
+    (await reviewMove(screen))('Button', 'Move transaction').onPress();
+    await screen.finishAction();
+    assert.deepEqual(screen.editDeliveries, []);
+
+    screen.receiveRevision({ account_id: accountId, updated_at: 'saved-revision' });
+    await screen.render()('Button', 'Check saved transaction').onPress();
+    await screen.readEditor();
+    assert.deepEqual(screen.moveChecks, screen.moves);
+    assert.equal(screen.moves.length, 1);
+    if (accountId === 'cash') assert.deepEqual(screen.editDeliveries, []);
+    else {
+      assert.equal(screen.editDeliveries.length, 1);
       const [receipt] = screen.editDeliveries;
       assert.equal(receipt.token, 'activity-origin');
       assert.equal(receipt.result, 'moved');
@@ -2918,40 +2975,70 @@ test('a reopened editor keeps the original move locked and shares its retry acro
   assert.equal(reopened.currentRecord().account_id, 'wallet');
 });
 
-test('a confirmed move refreshes Activity in the new native access scope', async () => {
-  const write = Promise.withResolvers();
+test('a competing move review displays the shared retry destination and sends that exact request', async () => {
   const workspace = { store: createTransactionMoveRecovery(), reader: {} };
-  const openScreen = (moveRead = {}) => {
-    const screen = transactionScreen({ platform: 'android', moveWorkspace: workspace, moveTarget: true, moveRead,
-      record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
-    screen.accountRows.at(-1).household_id = 'home';
-    return screen;
-  };
-  const original = openScreen({ writeWait: write.promise });
+  const options = { moveWorkspace: workspace, moveTarget: true, record: { household_id: 'home' },
+    bank: { account: { household_id: 'home' } } };
+  const original = transactionScreen({ ...options, moveError: new Error('Lost response') });
+  const competing = transactionScreen(options);
+  original.accountRows.at(-1).household_id = 'home';
+  const wallet = competing.accountRows.at(-1);
+  wallet.household_id = 'home';
+  competing.accountRows.push({ ...wallet, id: 'cash', name: 'Cash', updated_at: 'cash-revision' });
+  competing.moveTargets.push({ ...competing.moveTargets[0], destination_id: 'cash', destination_revision: 'cash-revision' });
+  chooseMove(competing);
+  await competing.render()('LedgerActionChoice', 'Cash').onPress();
+  const destination = (view, name) => view('Text', ({ children }) => String(children) === `To ,${name}`);
+  assert.ok(destination(competing.render(), 'Cash'));
+
   (await reviewMove(original))('Button', 'Move transaction').onPress();
-  original.setEditAccess({ revision: 4 });
-  const reopened = openScreen();
-  reopened.setEditAccess({ revision: 4 });
-  reopened.render();
-
-  write.resolve();
   await original.finishAction();
-  assert.equal(original.invalidations.length, 1);
-  assert.equal(workspace.store.read('transaction').status, 'confirmed');
+  const shared = competing.render();
+  assert.equal(destination(shared, 'Cash'), undefined);
+  assert.ok(destination(shared, 'Wallet'));
+  const retry = shared('Button', 'Retry move');
+  assert.equal(retry.disabled, false);
+  retry.onPress();
+  await competing.finishAction();
+  assert.deepEqual(competing.moves, original.moves);
+});
 
-  await original.readEditor();
-  assert.equal(workspace.store.read('transaction').status, 'confirmed');
-  assert.deepEqual(reopened.invalidations, []);
-  reopened.receiveRevision({ account_id: 'wallet', updated_at: 'moved-revision' });
-  await reopened.readEditor();
+test('a confirmed move refreshes Activity in a replacement native cache even when the access revision matches', async () => {
+  for (const revision of [3, 4]) {
+    const write = Promise.withResolvers();
+    const workspace = { store: createTransactionMoveRecovery(), reader: {} };
+    const openScreen = (moveRead = {}) => {
+      const screen = transactionScreen({ platform: 'android', moveWorkspace: workspace, moveTarget: true, moveRead,
+        record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
+      screen.accountRows.at(-1).household_id = 'home';
+      return screen;
+    };
+    const original = openScreen({ writeWait: write.promise });
+    (await reviewMove(original))('Button', 'Move transaction').onPress();
+    original.setEditAccess({ status: 'checking', revision });
+    const reopened = openScreen();
+    reopened.setEditAccess({ revision });
+    reopened.render();
 
-  assert.equal(workspace.store.read('transaction'), null);
-  assert.equal(reopened.invalidations.length, 1);
-  const [{ queryKey, predicate }] = reopened.invalidations;
-  assert.deepEqual(queryKey, ['transactions']);
-  assert.equal(predicate({ queryKey: ['transactions', { accountId: 'checking' }] }), true);
-  assert.equal(predicate({ queryKey: ['transactions', { accountId: 'wallet' }] }), true);
-  assert.equal(predicate({ queryKey: ['transactions', 'editor', 'reader', 'transaction'] }), false);
+    write.resolve();
+    await original.finishAction();
+    assert.equal(original.invalidations.length, 1);
+    assert.equal(workspace.store.read('transaction').status, 'confirmed');
+
+    await original.readEditor();
+    assert.equal(workspace.store.read('transaction').status, 'confirmed');
+    assert.deepEqual(reopened.invalidations, []);
+    reopened.receiveRevision({ account_id: 'wallet', updated_at: 'moved-revision' });
+    await reopened.readEditor();
+
+    assert.equal(workspace.store.read('transaction'), null);
+    assert.equal(reopened.invalidations.length, 1);
+    const [{ queryKey, predicate }] = reopened.invalidations;
+    assert.deepEqual(queryKey, ['transactions']);
+    assert.equal(predicate({ queryKey: ['transactions', { accountId: 'checking' }] }), true);
+    assert.equal(predicate({ queryKey: ['transactions', { accountId: 'wallet' }] }), true);
+    assert.equal(predicate({ queryKey: ['transactions', 'editor', 'reader', 'transaction'] }), false);
+  }
 });
 
 test('a gateway or ambiguous retry failure keeps an original revision locked', async () => {

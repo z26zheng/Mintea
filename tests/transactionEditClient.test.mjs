@@ -34,10 +34,10 @@ test('moving a transaction passes the write deadline to the reviewed request', a
 test('move review requests a server ID for exactly the selected transaction and account versions', async () => {
   const { signal } = new AbortController();
   const selection = { id: entry.id, revision: entry.updated_at,
-    target: { source_id: 'from', source_revision: 'old-source', destination_id: 'to', destination_revision: 'old-destination' } };
+    target: { review_generation: 3, source_id: 'from', source_revision: 'old-source', destination_id: 'to', destination_revision: 'old-destination' } };
   const client = { rpc(name, args) {
     assert.equal(name, 'prepare_manual_transaction_move');
-    assert.deepEqual(args, {
+    assert.deepEqual(args, { p_review_generation: 3,
       p_id: entry.id, p_revision: entry.updated_at, p_source_id: 'from', p_source_revision: 'old-source',
       p_destination_id: 'to', p_destination_revision: 'old-destination',
     });
@@ -47,12 +47,16 @@ test('move review requests a server ID for exactly the selected transaction and 
     } };
   } };
   assert.deepEqual(await prepareManualTransactionMove(client, selection, signal), { ...selection, requestId: 'issued-by-server' });
+  for (const review_generation of [undefined, null, '3', -1, 1.5, 2_147_483_648]) {
+    await assert.rejects(prepareManualTransactionMove(client,
+      { ...selection, target: { ...selection.target, review_generation } }, signal), { code: '40001' });
+  }
 });
 
 test('retired moves require a new review and an unexpected returned transaction is never a success', async () => {
   const { signal } = new AbortController();
   const review = { id: entry.id, revision: entry.updated_at, requestId: 'issued-by-server',
-    target: { source_id: 'from', source_revision: 'old-source', destination_id: 'to', destination_revision: 'old-destination' } };
+    target: { review_generation: 0, source_id: 'from', source_revision: 'old-source', destination_id: 'to', destination_revision: 'old-destination' } };
   const client = (data, error = null) => ({ rpc: () => ({ abortSignal: async () => ({ data, error }) }) });
   for (const run of [prepareManualTransactionMove, moveManualTransaction]) {
     await assert.rejects(run(client(null), review, signal), { code: '40001' });

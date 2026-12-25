@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
-  fetchActiveAccountsForExport, fetchProfile, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
+  fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
   isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
@@ -37,7 +37,7 @@ import {
   type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress, type CsvStatementFormat, type StatementSource,
 } from '../../lib/csvImportChecklist';
 import { useRouteModal } from '../../lib/routeModal';
-import { withRequestDeadline } from '../../lib/requestDeadline';
+import { withQueryDeadline, withRequestDeadline } from '../../lib/requestDeadline';
 import { useDismiss } from '../../lib/useDismiss';
 import { useInlineFocus } from '../../lib/useInlineFocus';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
@@ -83,7 +83,11 @@ type DestinationSuggestion = Pick<StatementDestinationSuggestion, 'accountId' | 
 type DescriptionChoice = 'skip-rows' | 'full-text';
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; verification?: string | undefined };
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number };
-type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; attempt: string; controller: AbortController };
+type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; simplefinMatches?: string;
+  attempt: string; controller: AbortController };
+type SimplefinMatches = Awaited<ReturnType<typeof fetchSimplefinDestinationMatches>>;
+const simplefinMatchQuery = 'simplefin-destination-matches';
+const simplefinMatchError = 'Could not check for matches in your other accounts.';
 type StatementRequest = {
   key: string;
   input: CsvImportInput & { bankStatement: NonNullable<CsvImportInput['bankStatement']> };
@@ -127,6 +131,24 @@ function sameStatementDestination(account: AccountRow, selection: AccountRow) {
     account.plaid_item_id === selection.plaid_item_id && account.plaid_account_id === selection.plaid_account_id;
 }
 
+function reviewSimplefinMatches(matches: SimplefinMatches, accounts: readonly AccountRow[] | undefined,
+  householdId: string, readerId: string, destination: Pick<CsvImportInput, 'accountId' | 'currency'>) {
+  if (!accounts) return null;
+  const reviewed = [];
+  for (const { accountId, lines } of [...matches].sort((a, b) => a.accountId.localeCompare(b.accountId))) {
+    const account = accounts.find(({ id }) => id === accountId);
+    if (!account || accountId === destination.accountId || account.household_id !== householdId ||
+        account.owner_user_id !== readerId || account.currency !== destination.currency ||
+        (account.type !== 'depository' && account.type !== 'credit') || account.is_hidden || account.deleted_at ||
+        account.merged_into_account_id || account.merged_at) return null;
+    reviewed.push({ account, lines: [...lines].sort((a, b) => a - b) });
+  }
+  return {
+    accounts: reviewed,
+    signature: JSON.stringify(reviewed.map(({ account, lines }) => [account.id, account.name, account.visibility, account.type, lines])),
+  };
+}
+
 function Import() {
   const { client, session, sessionScope } = useAuth();
   const profile = useQuery({ ...profileQuery(client), enabled: !!session });
@@ -167,7 +189,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const openModal = useRouteModal();
   const dismiss = useDismiss('/(tabs)/settings');
   const queryClient = useQueryClient();
-  const accounts = useQuery({ ...accountsQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
+  const accountQuery = accountsQuery(client);
+  const accounts = useQuery({ ...accountQuery, refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
   const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, profileUnavailable ? undefined : householdId);
   const focused = useIsFocused();
   const { receipt, revision, scope, monitor, statementDestination } = useStatementSetup();
@@ -217,6 +240,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     return restored;
   });
   const [acknowledgedOverlap, setAcknowledgedOverlap] = useState<string | null>(null);
+  const [confirmedSimplefinMatches, setConfirmedSimplefinMatches] = useState<string | null>(null);
+  const liveSimplefinReview = useRef<{ key: string; confirmed: boolean } | null>(null);
   const [reviewRevision, setReviewRevision] = useState(0);
   const activeRequest = useRef(false);
   const importController = useRef<AbortController | null>(null);
@@ -252,6 +277,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (liveBridge.current) {
         coveredBridge.current = true;
         liveBridge.current = null;
+        void queryClient.cancelQueries({ queryKey: [simplefinMatchQuery, routeKey] });
         statementRequest.current = null;
         currentReview.current = null;
       }
@@ -308,6 +334,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   function clearBridge(interrupted: boolean) {
     if (!liveBridge.current) return;
     liveBridge.current = null;
+    void queryClient.cancelQueries({ queryKey: [simplefinMatchQuery, routeKey] });
     currentReview.current = null;
     importController.current?.abort();
     importController.current = null;
@@ -538,11 +565,53 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     });
   }, [accounts.isSuccess, accounts.isFetching, accounts.isPaused, importable]);
 
+  const simplefinMatchInput = bridge && activeReview && approvedRows.length
+    ? { ...activeReview.input, rows: approvedRows } : null;
+  const simplefinMatchKey = [simplefinMatchQuery, routeKey, revision, reviewRevision, simplefinMatchInput?.bankStatement?.requestId,
+    simplefinMatchInput?.rows.map(({ line }) => line)] as const;
+  const matchAccountsReady = canChooseDestination && accounts.isFetchedAfterMount && !accounts.isFetching;
+  const simplefinScopeReady = Boolean(bridge && bridgeIsCurrent(bridge.snapshot));
+  const simplefinMatchRead = useQuery({
+    queryKey: simplefinMatchKey,
+    enabled: Boolean(simplefinMatchInput && matchAccountsReady && simplefinScopeReady),
+    queryFn: ({ signal }) => withQueryDeadline(signal, (request) => {
+      if (!simplefinMatchInput || !bridge || !bridgeIsCurrent(bridge.snapshot) || currentReview.current !== reviewAttempt) {
+        return Promise.reject(new Error(simplefinMatchError));
+      }
+      return fetchSimplefinDestinationMatches(client, simplefinMatchInput, request);
+    }, simplefinMatchError),
+    networkMode: 'always',
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const simplefinMatches = simplefinMatchInput && simplefinScopeReady && matchAccountsReady && simplefinMatchRead.isSuccess &&
+    !simplefinMatchRead.isFetching && !simplefinMatchRead.isPaused && !simplefinMatchRead.isPlaceholderData
+    ? reviewSimplefinMatches(simplefinMatchRead.data, accounts.data, householdId, readerId, simplefinMatchInput) : null;
+  const simplefinReviewKey = simplefinMatches ? JSON.stringify([simplefinMatchKey, simplefinMatches.signature]) : null;
+  const simplefinConfirmed = Boolean(simplefinMatches && (!simplefinMatches.accounts.length ||
+    confirmedSimplefinMatches === simplefinReviewKey));
+  const simplefinMatchUnavailable = accounts.isError || accounts.isPaused || simplefinMatchRead.isError || simplefinMatchRead.isPaused ||
+    (matchAccountsReady && simplefinMatchRead.isSuccess && !simplefinMatchRead.isFetching && !simplefinMatches);
+  useLayoutEffect(() => {
+    liveSimplefinReview.current = simplefinReviewKey ? { key: simplefinReviewKey, confirmed: simplefinConfirmed } : null;
+    return () => { liveSimplefinReview.current = null; };
+  }, [simplefinReviewKey, simplefinConfirmed]);
+  useEffect(() => {
+    if (confirmedSimplefinMatches && confirmedSimplefinMatches !== simplefinReviewKey) setConfirmedSimplefinMatches(null);
+  }, [confirmedSimplefinMatches, simplefinReviewKey]);
+
+  function currentSimplefinMatches(matches: SimplefinMatches, destination: Pick<CsvImportInput, 'accountId' | 'currency'>) {
+    const current = queryClient.getQueryState<AccountRow[]>(accountQuery.queryKey);
+    return current?.status === 'success' && current.fetchStatus === 'idle'
+      ? reviewSimplefinMatches(matches, current.data, householdId, readerId, destination) : null;
+  }
+
   const run = useMutation({
     // An offline review must not become a queued write when the connection returns.
     networkMode: 'always',
     retry: false,
-    mutationFn: async ({ input, approval, scope, attempt, controller }: ImportRequest) => {
+    mutationFn: async ({ input, approval, simplefinMatches: reviewedMatches, scope, attempt, controller }: ImportRequest) => {
       const [reader, [destination]] = await withRequestDeadline((signal) => Promise.all([
         fetchProfile(client, signal), fetchActiveAccountsForExport(client, input.accountId, signal),
       ]), 'The destination check took too long. No import started.', 15_000, controller);
@@ -554,6 +623,21 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         throw new Error('The destination or your household access changed. Choose the account and review the import again.');
       }
       if (approval) {
+        if (input.bankStatement?.format === 'simplefin') {
+          const approved = new Set(approval.approved);
+          const matches = await withRequestDeadline((signal) => fetchSimplefinDestinationMatches(client,
+            { ...input, rows: input.rows.filter(({ line }) => approved.has(line)) }, signal), simplefinMatchError, 15_000, controller)
+            .catch(() => { throw new Error(`${simplefinMatchError} No import started.`); });
+          if (!bridge || !bridgeIsCurrent(bridge.snapshot) || currentReview.current !== attempt ||
+              controller.signal.aborted || importController.current !== controller) {
+            throw new Error('The import review changed. No import started.');
+          }
+          const currentMatches = currentSimplefinMatches(matches, input);
+          if (!currentMatches) throw new Error(`${simplefinMatchError} No import started.`);
+          if (currentMatches.signature !== reviewedMatches) {
+            throw new Error('The matches in your other accounts changed. No import started.');
+          }
+        }
         unconfirmed.current = { key: scope.key, lines: new Set(approval.approved) };
         if (bridge) {
           // Keep the pairing once the approval can reach the ledger, even if its reply is lost.
@@ -753,6 +837,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   function resetPreview() {
     currentReview.current = null;
     unconfirmed.current = null;
+    setConfirmedSimplefinMatches(null);
     setNumberChoice(null);
     focus.cancel();
     run.reset();
@@ -967,6 +1052,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (activeRequest.current || pendingSourceChange.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
         (bridge && !bridgeIsCurrent(bridge.snapshot)) ||
         (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
+    if (commit && bridge) {
+      const live = liveSimplefinReview.current;
+      if (!live || live.key !== simplefinReviewKey || !live.confirmed || !simplefinMatches) return;
+      const check = queryClient.getQueryState<SimplefinMatches>(simplefinMatchKey);
+      if (check?.status !== 'success' || check.fetchStatus !== 'idle' || !check.data ||
+          currentSimplefinMatches(check.data, { accountId: selected.id, currency: selected.currency })?.signature !== simplefinMatches.signature) return;
+    }
     let input: CsvImportInput = commit && activeReview ? activeReview.input
       : { accountId: selected.id, currency: selected.currency, rows: parsed.rows };
     if (bankStatement) {
@@ -1011,6 +1103,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
         identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
         sourceName, skipped: parsed.problems.length },
+      ...(commit && bridge && simplefinMatches ? { simplefinMatches: simplefinMatches.signature } : {}),
       ...(commit && plan && kept ? { approval: {
         approved: approvedRows.map(({ line }) => line),
         reviewedPossible: plan.possibleMatches.map(({ line }) => line).sort((a, b) => a - b),
@@ -1352,8 +1445,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <ImportPreview key={`preview-${reviewRevision}`} rows={parsed.rows} skipped={parsed.problems}
                       unassigned={parsed.unassignedProblems} plan={plan} sourceNumber={sourceNumber} bankStatement={!!bankStatement}
                       approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy} categories={kept?.byLine}
-                      onOverride={(line) => setOverrides((current) => current.includes(line)
-                        ? current.filter((value) => value !== line) : [...current, line])} />
+                      onOverride={(line) => {
+                        if (bridge) {
+                          if (activeRequest.current || currentReview.current !== reviewAttempt || !bridgeIsCurrent(bridge.snapshot)) return;
+                          liveSimplefinReview.current = null;
+                          setConfirmedSimplefinMatches(null);
+                        }
+                        setOverrides((current) => current.includes(line) ? current.filter((value) => value !== line) : [...current, line]);
+                      }} />
                   ) : null}
                   {plan && (checkCategories || choices.size > 0) ? (
                     <CsvImportCategories key={`categories-${reviewRevision}`} choices={choices} suggestions={suggestions} sourceNumber={sourceNumber}
@@ -1392,11 +1491,49 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       {sourceReview.transfers ? <Text className={detailText}>Link transfers in Activity after both entries appear there.</Text> : null}
                     </View>
                   ) : null}
+                  {simplefinMatchInput && simplefinScopeReady ? !simplefinMatches ? (
+                    simplefinMatchUnavailable ? (
+                      <ErrorNotice message={simplefinMatchError} onRetry={canPreview && !busy ? () => {
+                        submit(false);
+                        void accounts.refetch();
+                      } : undefined} />
+                    ) : (
+                      <Text className={detailText} accessibilityLiveRegion="polite" aria-live="polite">
+                        Checking for matches in your other accounts…
+                      </Text>
+                    )
+                  ) : simplefinMatches.accounts.length ? (
+                    <View className="min-w-0 gap-2 rounded-xl bg-amber-50 p-3 dark:bg-amber-950">
+                      <View className="min-w-0 gap-1" accessibilityLiveRegion="polite" aria-live="polite">
+                        <SectionHeading title="Possible matches in your other accounts" level={3}
+                          detail="These selected transactions may already be in Mintea. Review the matches or change the destination account above." />
+                        {simplefinMatches.accounts.map(({ account, lines }) => (
+                          <Text key={account.id} className={detailText}>
+                            {`${accountChoiceLabel(account, accountQualifiers)} · ${lines.length.toLocaleString()} ${lines.length === 1 ? 'match' : 'matches'}`}
+                          </Text>
+                        ))}
+                      </View>
+                      <Pressable accessibilityRole="checkbox" accessibilityLabel="Continue with this destination despite possible matches"
+                        accessibilityState={{ checked: simplefinConfirmed, disabled: busy }} aria-checked={simplefinConfirmed}
+                        disabled={busy} className="min-h-11 min-w-0 flex-row items-center gap-2 rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+                        onPress={() => {
+                          if (!bridge || !bridgeIsCurrent(bridge.snapshot) || !simplefinReviewKey || activeRequest.current ||
+                              currentReview.current !== reviewAttempt || liveSimplefinReview.current?.key !== simplefinReviewKey) return;
+                          liveSimplefinReview.current = null;
+                          setConfirmedSimplefinMatches((current) => current === simplefinReviewKey ? null : simplefinReviewKey);
+                        }}>
+                        <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{simplefinConfirmed ? '☑' : '☐'}</Text>
+                        <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">
+                          Continue with this destination despite possible matches
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null : null}
                   {plan ? (
                     approvedRows.length ? (
                       <Button label={`Import ${approvedRows.length.toLocaleString()} ${approvedRows.length === 1 ? 'transaction' : 'transactions'}`}
                         onPress={() => submit(true)} loading={run.isPending && run.variables?.approval !== undefined}
-                        disabled={!canPreview || busy || categoryCheckBlocked} />
+                        disabled={!canPreview || busy || categoryCheckBlocked || (!!bridge && !simplefinConfirmed)} />
                     ) : (
                       <View className="gap-2">
                         {plan.possibleMatches.length > 0 || plan.pendingMatches.length === 0 ? (

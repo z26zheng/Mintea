@@ -313,6 +313,8 @@ def check_ios_info(info, identifier, build_number, widget):
                 "Expected the Mintea WidgetKit extension.")
         require(not usage_keys, "Unexpected permission descriptions on the iOS widget.")
         return
+    require(info.get("CFBundleDisplayName") == info.get("CFBundleName") == "Mintea",
+            "The signed iOS app display name and bundle name must match Mintea.")
     scene_manifest = info.get("UIApplicationSceneManifest")
     scenes = scene_manifest.get("UISceneConfigurations") if isinstance(scene_manifest, dict) else None
     application_scenes = scenes.get("UIWindowSceneSessionRoleApplication") if isinstance(scenes, dict) else None

@@ -287,6 +287,11 @@ verify both stale and refreshed confirmations fail while both debits qualify.
 Hide the competing debit, then confirm and replay the remaining match. The
 receipt stays private and confirmation leaves the ledger and balance unchanged.
 
+For SimpleFIN Bridge, compare selected rows with repeated purchases in the
+reader’s other bank and credit card accounts. The local ledger suite checks
+per-account counts, posted rows, and reader and household boundaries through
+PostgREST. It uses fictional ledger entries and never connects to a bank.
+
 ### E2E testing
 
 There is no automated E2E harness yet (Playwright for web is the likely first

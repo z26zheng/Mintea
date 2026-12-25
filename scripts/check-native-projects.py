@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 APP = Path(__file__).resolve().parents[1] / "apps" / "mintea"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 TOOLS = "{http://schemas.android.com/tools}"
+APP_NAME = "Mintea"
 # The Android photo picker grants access to just the chosen receipt. Expo's
 # screenshot listener can add gallery permissions even when no listener is used.
 # Connection changes use ConnectivityManager. The optional network library
@@ -26,10 +27,19 @@ def require(condition, explanation):
         raise SystemExit(f"Native project check failed. {explanation}")
 
 
+def check_ios_display_name(info):
+    require(
+        info.get("CFBundleDisplayName") == APP_NAME
+        and info.get("CFBundleName") in {APP_NAME, "$(PRODUCT_NAME)"},
+        "Use Mintea as the iOS app display name and bundle name.",
+    )
+
+
 def check_ios():
     project = APP / "ios" / "Mintea"
     with (project / "Info.plist").open("rb") as source:
         info = plistlib.load(source)
+    check_ios_display_name(info)
     scenes = info.get("UIApplicationSceneManifest", {}).get("UISceneConfigurations", {})
     sessions = scenes.get("UIWindowSceneSessionRoleApplication", [])
     require(
@@ -216,16 +226,47 @@ def check_android_launcher(source, application):
             f"Draw only the Mintea monogram and leaf in the {name} vector.",
         )
 
+def check_android_display_name(source, application):
+    label = ANDROID + "label"
+    resource = "@string/app_name"
+    allowed_labels = {APP_NAME, resource}
+    app_label = application.get(label)
+    require(app_label in allowed_labels, "Use Mintea as the Android application label.")
+
+    launcher_labels = {app_label}
+    for component in application.findall("activity") + application.findall("activity-alias"):
+        for intent in component.findall("intent-filter"):
+            if (intent.find(f"action[@{ANDROID}name='android.intent.action.MAIN']") is not None
+                    and intent.find(f"category[@{ANDROID}name='android.intent.category.LAUNCHER']") is not None):
+                component_label = component.get(label, app_label)
+                launcher_labels.update((component_label, intent.get(label, component_label)))
+    require(launcher_labels <= allowed_labels, "Use Mintea for the Android launcher label.")
+    if resource not in launcher_labels:
+        return
+
+    default_names = 0
+    for path in (source / "res").glob("values*/*.xml"):
+        values = ElementTree.parse(path)
+        names = values.findall("string[@name='app_name']") + values.findall("item[@name='app_name'][@type='string']")
+        for entry in names:
+            require("".join(entry.itertext()) == APP_NAME,
+                    "Use Mintea for Android's app_name string in every configuration.")
+            if path.parent.name == "values":
+                default_names += 1
+    require(default_names == 1, "Define one default Android app_name string for Mintea.")
+
+
 def check_android():
+    source = APP / "android/app/src/main"
     gradle = (APP / "android/app/build.gradle").read_text()
     require(
         "tasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {\n"
         "    outputs.upToDateWhen { false }\n}" in gradle,
         "Recheck the Expo client settings when rebuilding a previously bundled Android app.",
     )
-    manifest = ElementTree.parse(APP / "android/app/src/main/AndroidManifest.xml")
+    manifest = ElementTree.parse(source / "AndroidManifest.xml")
     application = manifest.find("application")
-    activity = (APP / "android/app/src/main/java/com/mintea/app/MainActivity.kt").read_text()
+    activity = (source / "java/com/mintea/app/MainActivity.kt").read_text()
     require(
         activity.count("setRecentsScreenshotEnabled(false)") == 1
         and "if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)" in activity,
@@ -250,7 +291,8 @@ def check_android():
         any(item.get(ANDROID + "scheme") == "mintea" for item in manifest.findall(".//intent-filter/data")),
         "The mintea URL scheme is missing on Android.",
     )
-    check_android_launcher(APP / "android/app/src/main", application)
+    check_android_display_name(source, application)
+    check_android_launcher(source, application)
     check_android_shortcuts(application)
     check_android_widget(application)
     blocked = {
@@ -299,4 +341,4 @@ if __name__ == "__main__":
         check_ios()
         check_ios_widget()
         check_android()
-        print("Expo generated scene startup, deep links, Home Screen shortcuts, widgets, adaptive launcher icons, platform privacy settings and permission exclusions.")
+        print("Checked generated Mintea display names, scene startup, deep links, Home Screen shortcuts, widgets, launcher icons, privacy settings and permissions.")

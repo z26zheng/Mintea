@@ -524,6 +524,83 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
   console.log('Passed filtered and saved Activity continuations when a Family member splits a purchase tied with the page boundary.');
 }
 
+async function checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal }) {
+  const { fetchSimplefinDestinationMatches } = await import(new URL('db/import.ts', core));
+  const signedIn = (reader) => {
+    const connection = client(reader);
+    // The ledger fixture supplies real PostgREST claims without a GoTrue server.
+    connection.auth = { getUser: async () => ({ data: { user: { id: reader.id } }, error: null }) };
+    return connection;
+  };
+  const owner = signedIn(readers.owner);
+  const member = signedIn(readers.member);
+  const outsider = signedIn(readers.outsider);
+  const bankItem = resultData(await service.from('plaid_items').insert({
+    household_id: householdId, owner_user_id: readers.owner.id,
+    plaid_item_id: 'fictional-simplefin-overlap-item', plaid_environment: 'sandbox', institution_name: 'Fictional fixture bank',
+  }).select('id').single().abortSignal(signal));
+  const manualBank = (name, reader = readers.owner, home = householdId) => ({
+    id: randomUUID(), household_id: home, owner_user_id: reader.id, name, visibility: 'family',
+    currency: 'USD', type: 'depository', is_asset: true, is_manual: true, plaid_item_id: null, plaid_account_id: null,
+  });
+  const destination = manualBank('SimpleFIN destination fixture');
+  const reserve = { ...manualBank('SimpleFIN private reserve fixture'), visibility: 'private' };
+  const card = {
+    ...manualBank('SimpleFIN linked card fixture'), type: 'credit', is_asset: false, is_manual: false,
+    plaid_item_id: bankItem.id, plaid_account_id: 'fictional-simplefin-overlap-account',
+  };
+  const memberBank = manualBank('SimpleFIN Family member fixture', readers.member);
+  const unrelatedBank = manualBank('SimpleFIN unrelated household fixture', readers.outsider, outsiderHome);
+  resultData(await service.from('accounts').insert([destination, reserve, card, memberBank, unrelatedBank]).abortSignal(signal));
+
+  const date = '2026-03-15';
+  const description = 'Fictional SimpleFIN Market #18';
+  const amountCents = -4_317;
+  const posting = (account, overrides = {}) => ({
+    id: randomUUID(), household_id: account.household_id, account_id: account.id,
+    currency: 'USD', date, description, amount_cents: amountCents, ...overrides,
+  });
+  resultData(await service.from('transactions').insert([
+    posting(destination),
+    posting(reserve),
+    posting(card, { description: 'Edited display name', original_description: ' FICTIONAL  SimpleFIN Market #18 ' }),
+    posting(card),
+    posting(card, { is_pending: true }),
+    posting(card, { deleted_at: '2026-03-16T00:00:00Z' }),
+    posting(card, { amount_cents: -amountCents }),
+    posting(memberBank),
+    posting(unrelatedBank),
+  ], { defaultToNull: false }).abortSignal(signal));
+
+  const statement = {
+    accountId: destination.id, currency: 'USD', rows: [12, 2, 7].map((line) => ({ line, date, description, amountCents })),
+    bankStatement: { format: 'simplefin', readerId: readers.owner.id, requestId: randomUUID(), destination },
+  };
+  const visiblePostings = (who, account) => who.from('transactions').select('id').eq('account_id', account.id)
+    .is('deleted_at', null).abortSignal(signal).then(resultData);
+  assert.equal((await visiblePostings(owner, memberBank)).length, 1, 'The owner can read another member’s Family posting.');
+  assert.equal((await visiblePostings(member, destination)).length, 1, 'The member can read the owner’s Family destination.');
+  assert.deepEqual(await visiblePostings(owner, unrelatedBank), [], 'The unrelated household remains outside the owner’s ledger.');
+  assert.deepEqual(await fetchSimplefinDestinationMatches(owner, statement, signal), [
+    { accountId: card.id, lines: [2, 7] }, { accountId: reserve.id, lines: [2] },
+  ].sort((a, b) => a.accountId.localeCompare(b.accountId)));
+  const unavailable = /Could not check for matching transactions in other accounts/;
+  await assert.rejects(fetchSimplefinDestinationMatches(member, statement, signal), unavailable);
+  await assert.rejects(fetchSimplefinDestinationMatches(outsider, statement, signal), unavailable);
+  await assert.rejects(fetchSimplefinDestinationMatches(member, {
+    ...statement, bankStatement: {
+      ...statement.bankStatement, readerId: readers.member.id,
+      destination: { ...destination, owner_user_id: readers.member.id },
+    },
+  }, signal), unavailable);
+  await assert.rejects(fetchSimplefinDestinationMatches(owner, {
+    ...statement, accountId: unrelatedBank.id, bankStatement: {
+      ...statement.bankStatement, destination: { ...unrelatedBank, owner_user_id: readers.owner.id },
+    },
+  }, signal), unavailable);
+  console.log('Passed SimpleFIN cross-account matching, per-account occurrences and reader isolation through PostgREST.');
+}
+
 async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const source = (path) => import(new URL(`db/${path}.ts`, core));
   const { unwrap } = await source('client');
@@ -731,8 +808,26 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const selection = await preparePurchase('Fictional move with a lost reply');
   const oldReview = await prepareManualTransactionMove(owner, selection, signal);
   const secondSession = client(readers.owner);
-  const freshReview = await prepareManualTransactionMove(secondSession, selection, signal);
+  async function reviewAgain(reader, original) {
+    const choices = await fetchManualTransactionMoveTargets(reader, { id: original.id, updated_at: original.revision }, signal);
+    const target = choices.find((choice) => choice.destination_id === original.target.destination_id);
+    assert.ok(target);
+    assert.equal(target.review_generation, original.target.review_generation + 1);
+    return { ...original, target };
+  }
+  const newSelection = await reviewAgain(secondSession, selection);
+  const competingChoices = await Promise.allSettled([owner, secondSession].map((reader) =>
+    prepareManualTransactionMove(reader, newSelection, signal)));
+  const issued = competingChoices.filter(({ status }) => status === 'fulfilled');
+  const conflicts = competingChoices.filter(({ status }) => status === 'rejected');
+  assert.equal(issued.length, 1);
+  assert.deepEqual(conflicts.map(({ reason }) => reason.code), [stale.code]);
+  const freshReview = issued[0].value;
+  await assert.rejects(prepareManualTransactionMove(owner, selection, signal), stale);
+  await assert.rejects(prepareManualTransactionMove(owner, newSelection, signal), stale);
+  assert.equal(await checkManualTransactionMove(secondSession, freshReview, signal), 'unconfirmed');
   assert.notEqual(oldReview.requestId, freshReview.requestId);
+  console.log('Passed concurrent choices from one move preview and rejection of delayed prepare requests.');
   for (const retired of [oldReview, { ...freshReview, requestId: randomUUID() }]) {
     assert.equal(await checkManualTransactionMove(owner, retired, signal), 'retired');
     await assert.rejects(moveManualTransaction(owner, retired, signal), stale);
@@ -782,7 +877,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   assert.equal((await queuedMove).error?.code, stale.code);
   assert.equal(await checkManualTransactionMove(owner, expiring, signal), 'retired');
   assert.equal((await fetchTransaction(owner, expiring.id, signal)).account_id, pocket.id);
-  const afterExpiry = await prepareManualTransactionMove(owner, expiringSelection, signal);
+  const afterExpiry = await prepareManualTransactionMove(owner, await reviewAgain(owner, expiringSelection), signal);
   assert.notEqual(afterExpiry.requestId, expiring.requestId);
   await assert.rejects(moveManualTransaction(secondSession, expiring, signal), stale);
   assert.equal(await checkManualTransactionMove(owner, afterExpiry, signal), 'unconfirmed');
@@ -1026,6 +1121,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   };
   await checkReviewedBillPayments({ client, readers, householdId, account, expense, shareAccount, signal });
   await checkActivityPaging({ client, owner, member, outsider, service, account, category, householdId, otherHousehold, signal });
+  await checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal });
 }
 
 if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {

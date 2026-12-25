@@ -1,4 +1,4 @@
-import type { MinteaClient } from '@mintea/core';
+import type { AccountRow, MinteaClient } from '@mintea/core';
 
 export type AccountCreationAttempt = { requestId: string; expiresAt: number };
 export type AccountCreationScope = { viewerId: string; householdId: string };
@@ -61,8 +61,12 @@ export async function waitForAccountRecoveryStorage<T>(operation: Promise<T>) {
   }
 }
 
+// Keep the manual receipt fields visible to callers even when TypeScript
+// simplifies the union of the two Supabase projections to the shared ID.
+type ManualCreationReceipt = Pick<AccountRow, 'id' | 'name' | 'type' | 'subtype' | 'is_asset' | 'currency' | 'current_balance_cents' | 'visibility'>;
+
 export async function findAccountCreation(client: MinteaClient, operation: AccountCreationOperation,
-  scope: AccountCreationScope, attempt: AccountCreationAttempt, signal: AbortSignal) {
+  scope: AccountCreationScope, attempt: AccountCreationAttempt, signal: AbortSignal): Promise<ManualCreationReceipt | Pick<AccountRow, 'id'> | null> {
   const unavailable = () => new Error('Could not check whether the account was added.');
   if (signal.aborted) throw unavailable();
 
