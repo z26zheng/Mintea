@@ -3344,9 +3344,15 @@ test('signed-in web navigation keeps Overview reachable without clamping enlarge
   }
 });
 
-test('More keeps Expo web navigation on Link and attaches focus tracking to its child', () => {
+test('More keeps Expo link focus tracking as Settings and Help reflow at large text sizes', () => {
   const paths = [];
   const remembered = [];
+  const states = [];
+  const platform = { OS: 'web' };
+  let stateIndex = 0;
+  let measureRem;
+  let measureUtilities;
+  let inline;
   let unread = 0;
   const Link = ({ href, children, ...props }) => {
     // Expo Router sets onClick on web, but RN Web Pressable dispatches its
@@ -3359,8 +3365,9 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
       assert.equal(props.asChild, true);
       assert.equal(children.props.accessibilityRole, 'link');
       assert.equal(children.props.accessibilityLabel, 'Help');
-      assert.match(children.props.className, /min-h-14/);
+      assert.match(children.props.className, /min-h-\[56px\]/);
       assert.match(children.props.className, /focus-visible:ring-2/);
+      assert.equal(children.props.className.split(' ').includes('flex-1'), inline);
     }
     paths.push(href);
     children.props.onPress?.({ currentTarget: href });
@@ -3369,8 +3376,18 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
   let width = 320;
   let fontScale = 1;
   const { default: More } = loadRoute('app/(tabs)/more.tsx', {
+    react: { ...require('react'), useState: (initial) => {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], (value) => { states[index] = value; }];
+    } },
     'expo-router': { Link },
-    'react-native': { Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ width, fontScale }) },
+    'react-native': { Platform: platform, Pressable: pass, Text: pass, useWindowDimensions: () => ({ width, fontScale }),
+      View: ({ className, onLayout, children }) => {
+        if (className === 'absolute h-px w-4 opacity-0') measureRem = onLayout;
+        if (className === 'mx-4 mb-[12px]' && onLayout) measureUtilities = onLayout;
+        return children;
+      } },
     '../../components/AppNavigation': {
       AppearancePicker: empty, useUnreadCount: () => unread,
       ProfileShortcut: ({ placement, current }) => {
@@ -3388,7 +3405,8 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
     } },
     '../../lib/theme': theme,
   });
-  for ([width, fontScale, unread] of [[320, 1, 0], [320, 2, 105], [1024, 1, 1]]) {
+  function render() {
+    stateIndex = 0;
     paths.length = 0;
     remembered.length = 0;
     const markup = renderToStaticMarkup(createElement(More));
@@ -3401,6 +3419,26 @@ test('More keeps Expo web navigation on Link and attaches focus tracking to its 
       '/(tabs)/bills', '/(tabs)/plan', '/(tabs)/reports',
     ]);
   }
+  inline = true;
+  render();
+  measureRem({ nativeEvent: { layout: { width: 32 } } });
+  measureUtilities({ nativeEvent: { layout: { width: 256 } } });
+  inline = false;
+  render();
+
+  states.length = 0;
+  platform.OS = 'android';
+  fontScale = 2;
+  unread = 105;
+  render();
+
+  states.length = 0;
+  platform.OS = 'web';
+  width = 1024;
+  fontScale = 1;
+  unread = 1;
+  inline = true;
+  render();
 });
 
 test('the sample overview puts edits and the new balance within reach on every screen', () => {

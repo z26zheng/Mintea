@@ -273,9 +273,9 @@ export function WorkspaceSearchButton({ placement, short = false, horizontalRail
     : inlineRail ? 'flex-row items-center gap-[6px] rounded-xl px-[7px] py-[4px]'
     : compact ? 'items-center justify-center gap-0.5 rounded-xl py-1'
     : shortSidebar ? 'min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-2'
-    : 'flex-row items-center gap-2 rounded-xl px-3';
+    : card ? 'flex-row items-center gap-[8px] rounded-xl px-[12px] py-[8px]' : 'flex-row items-center gap-2 rounded-xl px-3';
   const surface = card || overview ? 'bg-white dark:bg-ink-900' : 'bg-ink-50 dark:bg-ink-800';
-  const spacing = card ? 'mx-4 mb-3 min-h-14' : overview || shortSidebar || inlineRail ? '' : short ? 'mb-1' : 'mb-4';
+  const spacing = card ? 'mx-4 mb-[12px] min-h-[56px]' : overview || shortSidebar || inlineRail ? '' : short ? 'mb-1' : 'mb-4';
 
   return (
     <Pressable ref={launcher} nativeID={search.focused ? launcherIds[placement] : undefined}
@@ -288,7 +288,8 @@ export function WorkspaceSearchButton({ placement, short = false, horizontalRail
       <Ionicons name="search-outline" size={overview ? 18 : 20} color={colors.accent} accessible={false} aria-hidden />
       {overview && short ? null : compact ? <Text className={`min-w-0 text-ink-800 dark:text-ink-100 ${
         inlineRail ? 'shrink text-[0.6875rem] leading-[1.2] font-semibold web:[overflow-wrap:anywhere]' : 'text-[11px] font-medium'}`}>Search</Text> : (
-        <Text className={`min-w-0 font-semibold text-ink-800 dark:text-ink-100 ${overview || shortSidebar ? 'shrink text-sm' : card ? 'flex-1 text-base' : 'flex-1 text-sm'}`}>
+        <Text className={`min-w-0 font-semibold text-ink-800 dark:text-ink-100 ${overview || shortSidebar ? 'shrink text-sm'
+          : card ? 'flex-1 text-base web:!leading-[1.25] web:[overflow-wrap:anywhere]' : 'flex-1 text-sm'}`}>
           {label}
         </Text>
       )}

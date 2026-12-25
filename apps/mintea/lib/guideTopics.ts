@@ -361,11 +361,13 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'screen', group: 'What others can see', title: 'How do I hide details on a shared screen?',
-    aliases: 'hide overview presentation password biometric lock screenshot security device',
+    aliases: 'hide show balances mask amounts figures overview presentation password biometric lock screenshot security device',
+    exactAliases: ['hide balance', 'hide balances', 'show balance', 'show balances', 'hide overview details', 'show overview details',
+      'mask balances', 'screen privacy', 'privacy mode'],
     paragraphs: [
-      'On Overview, select the eye button to hide figures, names and charts. Other pages still show your records. Sign out before leaving a shared device.',
+      'On Overview, select the eye button to hide balances, names and charts. Select it again to show those details. Other pages still show your records. Sign out before leaving a shared device.',
       'In the mobile app, Settings → Access → Device app lock can require a passcode or biometrics when you return. Two-factor sign-in is a separate setting for your Mintea account.',
-    ], command: 'access-settings',
+    ], command: 'overview-privacy',
   },
   {
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
