@@ -3,7 +3,7 @@ import type { PlaidLinkAttempt } from './nativePlaidLink';
 
 const LINK_SCRIPT = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
 
-type Attempt = PlaidLinkAttempt & { presentation(): Promise<boolean> };
+type Attempt = PlaidLinkAttempt & { presentation(): Promise<boolean>; receivedRedirectUri?: string };
 type Phase = 'idle' | 'preparing' | 'open' | 'finishing';
 
 /** Load the official SDK only when starting Link. A failed tag can be retried. */
@@ -94,6 +94,7 @@ export function createWebPlaidLauncher(load = loadPlaidWeb, setupMs = 45_000) {
       if (terminal) return;
       const link = sdk.create({
         token,
+        ...(attempt.receivedRedirectUri === undefined ? {} : { receivedRedirectUri: attempt.receivedRedirectUri }),
         onLoad: () => { void Promise.resolve().then(open).catch(() => finish(() => attempt.fail(), true)); },
         onSuccess: (publicToken) => { if (opened) finish(() => attempt.complete(publicToken)); },
         onExit: (error) => finish(error ? () => attempt.fail() : attempt.reset),

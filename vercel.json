@@ -10,11 +10,32 @@
     { "source": "/delete-account", "destination": "/static/resources/delete-account.html" },
     { "source": "/", "destination": "/static/resources/home.html" },
     {
-      "source": "/((?!_expo/|static/|assets/|favicon|og\\.png).*)",
+      "source": "/((?!_expo/|static/|assets/|favicon|og\\.png|\\.well-known/).*)",
       "destination": "/index.html"
     }
   ],
   "headers": [
+    {
+      "source": "/.well-known/apple-app-site-association",
+      "headers": [
+        { "key": "Content-Type", "value": "application/json" },
+        { "key": "Cache-Control", "value": "public, max-age=300" }
+      ]
+    },
+    {
+      "source": "/link/ios",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
+    {
+      "source": "/link/oauth",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
     {
       "source": "/_expo/static/(.*)",
       "headers": [

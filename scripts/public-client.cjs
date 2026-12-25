@@ -41,6 +41,18 @@ function checkProductionClientTarget(env) {
 function assertPublicClient(env, requiredProject) {
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  const sandboxReturn = env.EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH;
+  if (sandboxReturn && !['true', 'false'].includes(sandboxReturn)) {
+    throw new Error('Set EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH to true or false.');
+  }
+  if (sandboxReturn === 'true') {
+    if (requiredProject || isStoreBuild(env) || env.VERCEL_ENV === 'production') {
+      throw new Error('Disable Plaid Sandbox web returns for production and store builds.');
+    }
+    if (!url || !key || !configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL)) {
+      throw new Error('Plaid Sandbox web returns require a configured client and an explicit HTTPS website.');
+    }
+  }
   if (!url && !key && !requiredProject) return; // Fully offline demo.
   configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL);
   if (!url || !key?.trim() || key !== key.trim()) {

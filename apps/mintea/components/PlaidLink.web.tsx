@@ -1,15 +1,9 @@
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Text, View } from 'react-native';
-import { useNavigation } from 'expo-router';
 
-import { useAccountAccess } from '../lib/accountAccessBoundary';
-import { useAuth } from '../lib/auth';
-import { createWebPlaidLauncher } from '../lib/webPlaidLink';
-import { usePlaidConnect } from '../lib/usePlaidConnect';
+import { useWebPlaidFlow } from '../lib/useWebPlaidFlow';
 import { PlaidLinkFailure, type BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button } from './ui';
-
-const plaid = createWebPlaidLauncher();
 
 /**
  * Web implementation. Metro picks this over `PlaidLink.tsx` for the web
@@ -40,57 +34,7 @@ export function LinkAccountButton({
   description?: string;
   fitContent?: boolean;
 }) {
-  const { client, session } = useAuth();
-  const { error, reviewConnections, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect();
-  const phase = useSyncExternalStore(plaid.subscribe, plaid.getSnapshot, plaid.getSnapshot);
-  const [showRecovery, setShowRecovery] = useState(false);
-  const navigation = useNavigation();
-  const access = useAccountAccess();
-  const monitor = access?.monitor;
-  const accessRevision = access?.revision;
-
-  function start() {
-    const userId = session?.user.id;
-    if (disabled || isBusy || !userId || !monitor) return;
-    setShowRecovery(true);
-    if (phase !== 'idle') return;
-    const options = { itemId, phoneNumber };
-    let signedOut = false;
-    let ownsLink = false;
-    const { data: { subscription } } = client.auth.onAuthStateChange((event, next) => {
-      if (event !== 'SIGNED_OUT' && next?.user.id === userId) return;
-      signedOut = true;
-      if (ownsLink) plaid.cancel();
-    });
-    async function authorize() {
-      if (signedOut) throw new Error('Your sign-in changed. Start a new bank connection.');
-      const token = await readActiveToken(true);
-      if (signedOut) throw new Error('Your sign-in changed. Start a new bank connection.');
-      return token;
-    }
-    const canPresent = () => {
-      const current = monitor.getSnapshot();
-      return !signedOut && navigation.isFocused() && current.revision === accessRevision && current.status === 'ready';
-    };
-    ownsLink = plaid.start({
-      requestToken: () => begin(options, authorize),
-      presentation: async () => {
-        if (!canPresent()) return false;
-        await authorize();
-        return canPresent();
-      },
-      complete: async (publicToken) => {
-        if (signedOut) return reset();
-        const result = await complete(publicToken, options, authorize);
-        if (result && !signedOut) onLinked?.();
-      },
-      reset,
-      fail: failToOpen,
-      settled: () => { ownsLink = false; subscription.unsubscribe(); setShowRecovery(false); },
-    });
-    if (!ownsLink) subscription.unsubscribe();
-  }
-
+  const { error, reviewConnections, notice, isBusy, activeHere, phase, start, cancel } = useWebPlaidFlow();
   const failure = !isBusy && phase === 'idle' ? error : null;
   const showSetupActions = Boolean(beforeLink) && !(failure && reviewConnections);
   const link = (
@@ -101,10 +45,10 @@ export function LinkAccountButton({
         loading={isBusy}
         disabled={disabled}
         className={fitContent ? 'self-start' : undefined}
-        onPress={start}
+        onPress={() => { if (!disabled) start({ itemId, phoneNumber, onLinked }); }}
       />
-      {showRecovery && (phase === 'preparing' || phase === 'open') ? (
-        <Button label="Cancel bank connection attempt" variant="ghost" onPress={() => { setShowRecovery(false); plaid.cancel(); }} />
+      {activeHere && (phase === 'preparing' || phase === 'open') ? (
+        <Button label="Cancel bank connection attempt" variant="ghost" onPress={cancel} />
       ) : null}
       {failure && itemId ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{failure}</Text> : null}
       {failure && !itemId ? <PlaidLinkFailure message={failure} alternatives={alternatives} reviewConnections={reviewConnections}

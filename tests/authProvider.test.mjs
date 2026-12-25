@@ -18,10 +18,15 @@ import { chunkKey } from '../packages/core/src/domain/secureChunks.ts';
 
 const nativeStorageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
 const chunksUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
+const plaidStorageUrl = new URL('../apps/mintea/lib/plaidWebReturn.ts', import.meta.url).href;
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
+  if (context.parentURL === plaidStorageUrl && ['./plaidWebCallback', './webAuthStorage'].includes(specifier)) {
+    return nextResolve(specifier + '.ts', context);
+  }
   return nextResolve(context.parentURL === nativeStorageUrl && specifier === '@mintea/core' ? chunksUrl : specifier, context);
 } });
 const { createNativeExitWarning, createNativeSessionStorage } = await import(nativeStorageUrl);
+const { createPlaidWebReturn } = await import(plaidStorageUrl);
 hook.deregister();
 
 const knownSession = (id, issuedAt = 0, sessionId = `${id}-session`) => ({
@@ -51,6 +56,7 @@ function authProvider(path, first, callback, {
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp, openBrowser, dismissBrowser,
+  initialPlaidReturn = null,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = sharedItems ?? new Map(stored);
@@ -89,6 +95,8 @@ function authProvider(path, first, callback, {
     addEventListener(name, listener) { listeners.set(name, listener); },
     removeEventListener(name) { listeners.delete(name); },
   };
+  let plaidCallback = initialPlaidReturn;
+  const plaidReturns = createPlaidWebReturn(() => browser, async (operation) => operation());
   let index = 0;
   let effects = [];
   let authEvent;
@@ -239,6 +247,12 @@ function authProvider(path, first, callback, {
     './authFlow': flow, './authSession': boundaries, './assuranceState': assurance, './signInEmailChange': signInEmail,
     './nativeAuth': native,
     './webAuthStartup': loadWebAuthStartup(platform === 'web' ? browser : undefined),
+    './plaidWebStartup': { takeInitialPlaidWebReturn: () => {
+      const next = plaidCallback;
+      plaidCallback = null;
+      return next;
+    } },
+    './plaidWebReturn': plaidReturns,
     './webSignInRecovery': webRecovery,
     './homeShortcuts': { homeShortcutInbox: { receive() {}, duringSignOut: (endSession) => endSession() } },
     './pushEnrollment': { revokeNativePushForSignOut: async () => {} },
@@ -328,6 +342,7 @@ function authProvider(path, first, callback, {
   });
   return {
     calls, items, tabItems, key, store, authorizations, oauthExchanges, storedCodeExchanges, redirects, browserOpen, passwordUpdates, passwordBearers, browser, revocations,
+    plaidReturns, get plaidCallback() { return plaidCallback; },
     visit(path) {
       browser.location = new URL(`${origin}${path}`);
       browser.location.assign = location.assign;
@@ -1026,6 +1041,64 @@ test('browser storage changes and restored tabs immediately retire an account re
     resume.resolve();
     await tick();
     assert.equal(view.render().session?.access_token, next.access_token);
+  }
+});
+
+test('bank OAuth survives a refresh of its login and retires on a sibling-tab account switch', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const browserOrigin = 'https://bank.example.test';
+  const received = `${browserOrigin}/link/oauth?oauth_state_id=fixture`;
+  const session = knownSession('reader');
+  const scope = { userId: 'reader', householdId: 'household', sessionId: 'reader-session', origin: browserOrigin };
+  const link = { token: 'link-sandbox-original', expiration: new Date(Date.now() + 60_000).toISOString() };
+  const original = authProvider('/link/oauth', session, null, { browserOrigin, initialPlaidReturn: received });
+  original.render();
+  await tick();
+  original.render();
+  await tick();
+  assert.equal(original.render().queryViewer, 'reader');
+  await original.plaidReturns.savePlaidWebAttempt(scope, link);
+
+  original.receive('TOKEN_REFRESHED', knownSession('reader', 1));
+  await tick();
+  assert.equal(original.plaidCallback, received);
+  assert.equal(original.tabItems.has('mintea.plaid-web:return:v1'), true);
+
+  const replacement = knownSession('reader', 2, 'different-login');
+  const otherTab = authProvider('/dashboard', replacement, null, { browserOrigin, sharedItems: original.items });
+  otherTab.render();
+  await tick();
+  const nextScope = { ...scope, sessionId: 'different-login' };
+  const { id } = await otherTab.plaidReturns.savePlaidWebAttempt(nextScope, { ...link, token: 'link-sandbox-replacement' });
+  original.storageChanged();
+  await tick();
+  assert.equal(original.render().queryViewer, null);
+  assert.equal(original.plaidCallback, null);
+  assert.equal(original.tabItems.has('mintea.plaid-web:return:v1'), false);
+  assert.equal(original.items.get('mintea.plaid-web:active:v1'), id);
+  assert.equal((await otherTab.plaidReturns.claimPlaidWebAttempt(nextScope))?.token, 'link-sandbox-replacement');
+  t.mock.timers.tick(150);
+  await tick();
+});
+
+test('password recovery and explicit sign-out clear an unconsumed bank OAuth return', async () => {
+  for (const action of ['PASSWORD_RECOVERY', 'sign-out']) {
+    const browserOrigin = 'https://bank.example.test';
+    const reader = knownSession('reader');
+    const view = authProvider('/link/oauth', reader, null, {
+      browserOrigin, initialPlaidReturn: `${browserOrigin}/link/oauth?oauth_state_id=fixture`,
+    });
+    view.render();
+    await tick();
+    await view.plaidReturns.savePlaidWebAttempt({
+      userId: 'reader', householdId: 'household', sessionId: 'reader-session', origin: browserOrigin,
+    }, { token: 'link-sandbox-fixture', expiration: new Date(Date.now() + 60_000).toISOString() });
+    if (action === 'sign-out') await view.render().signOut();
+    else view.receive(action, reader);
+    await tick();
+    assert.equal(view.plaidCallback, null, action);
+    assert.equal(view.tabItems.has('mintea.plaid-web:return:v1'), false, action);
+    assert.equal(view.items.has('mintea.plaid-web:active:v1'), false, action);
   }
 });
 

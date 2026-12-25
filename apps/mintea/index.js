@@ -1,3 +1,7 @@
-import '@expo/metro-runtime';
-import './lib/webAuthStartup';
-import 'expo-router/entry';
+import { canStartAfterPlaidReturn } from './lib/plaidWebStartup';
+
+if (canStartAfterPlaidReturn) {
+  require('@expo/metro-runtime');
+  require('./lib/webAuthStartup');
+  require('expo-router/entry');
+}

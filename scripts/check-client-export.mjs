@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertPublicClient, checkProductionClientTarget, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
 import { escapeHtml } from './web-html.mjs';
+import { checkIosAssociation } from './plaid-ios-association.mjs';
 import { configuredMinteaOrigin, legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 export { checkProductionClientTarget };
@@ -21,6 +22,7 @@ export function checkClientExport(platform, directory, env, { productionWeb = fa
   // left next to them must never make a different build pass.
   let files;
   if (platform === 'web') {
+    if (productionWeb || storeWeb) checkIosAssociation(directory, env);
     const html = readFileSync(join(directory, 'index.html'), 'utf8');
     files = webEntries(html);
   } else {

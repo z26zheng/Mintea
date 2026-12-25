@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import runpy
 from types import SimpleNamespace
@@ -15,6 +16,9 @@ PACKAGE = APP["android"]["package"]
 IPHONE = APP["ios"]["bundleIdentifier"]
 TEAM = "ABCD123456"
 BUILD = "8"
+ASSOCIATED_DOMAINS = "com.apple.developer.associated-domains"
+PLAID_DOMAIN = "applinks:app.example.com"
+PLAID_REDIRECT = "https://app.example.com/link/ios"
 
 
 def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE):
@@ -39,6 +43,15 @@ def ios_info(identifier=IPHONE):
         "NSCameraUsageDescription": "Receipt camera", "NSPhotoLibraryUsageDescription": "Receipt selection",
         "NSFaceIDUsageDescription": "Device lock", "CFBundleURLTypes": [{"CFBundleURLSchemes": [APP["scheme"]]}],
         "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": False, "NSAllowsLocalNetworking": False},
+    }
+
+
+def ios_profile(identifier=IPHONE):
+    return {
+        "Platform": ["iOS"], "TeamIdentifier": [TEAM],
+        "Entitlements": {"application-identifier": f"{TEAM}.{identifier}", "beta-reports-active": True},
+        "DeveloperCertificates": [b"test-distribution-certificate"],
+        "ExpirationDate": datetime.now(timezone.utc) + timedelta(days=1),
     }
 
 
@@ -151,6 +164,116 @@ class TestStoreBuild(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
                 check({**entitlements, **changes}, TEAM, IPHONE, False)
 
+    def test_ios_plaid_expected_link_uses_the_shared_config_and_approved_signing_team(self):
+        check = script["expected_ios_plaid_link"]
+        env = {"PATH": os.environ["PATH"], "EXPO_PUBLIC_MINTEA_SITE_URL": "https://app.example.com/"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertIsNone(check(TEAM))
+        with patch.dict(os.environ, {**env, "MINTEA_PLAID_IOS_TEAM_ID": TEAM}, clear=True):
+            self.assertEqual(check(TEAM), {
+                "teamId": TEAM, "origin": "https://app.example.com",
+                "associatedDomain": PLAID_DOMAIN, "redirectUri": PLAID_REDIRECT,
+            })
+            with self.assertRaisesRegex(SystemExit, "match the approved Apple signing team"):
+                check("ZZZZ123456")
+        for changes in (
+            {"MINTEA_PLAID_IOS_TEAM_ID": "abcd123456"},
+            {"EXPO_PUBLIC_MINTEA_SITE_URL": "https://mintea-seven.vercel.app"},
+            {"EXPO_PUBLIC_MINTEA_SITE_URL": "https://app.example.com:443"},
+            {"EXPO_PUBLIC_MINTEA_SITE_URL": ""},
+        ):
+            with (
+                self.subTest(changes=changes),
+                patch.dict(os.environ, {**env, "MINTEA_PLAID_IOS_TEAM_ID": TEAM, **changes}, clear=True),
+                self.assertRaisesRegex(SystemExit, "MINTEA_PLAID_IOS_TEAM_ID and approved EXPO_PUBLIC_MINTEA_SITE_URL"),
+            ):
+                check(TEAM)
+
+    def test_ios_plaid_requires_the_exact_public_expo_configuration(self):
+        check = script["check_ios_plaid_config"]
+        link = {"associatedDomain": PLAID_DOMAIN, "redirectUri": PLAID_REDIRECT}
+        config = {"ios": {"associatedDomains": [PLAID_DOMAIN]}, "extra": {"plaidIosLink": PLAID_REDIRECT}}
+        check(config, link)
+        check({"ios": {}, "extra": {"eas": {"projectId": "fixture"}}}, None)
+        for altered in (
+            {},
+            {**config, "ios": {"associatedDomains": [PLAID_DOMAIN, "applinks:other.example.com"]}},
+            {**config, "ios": {"associatedDomains": [PLAID_REDIRECT]}},
+            {**config, "extra": {"plaidIosLink": None}},
+            {**config, "extra": {"plaidIosLink": "https://other.example.com/link/ios"}},
+            {**config, "extra": {"plaidIosLink": "https://app.example.com/link/oauth"}},
+            {**config, "extra": {"plaidIosLink": PLAID_REDIRECT + "?oauth_state_id=fixture"}},
+        ):
+            with self.subTest(altered=altered), self.assertRaisesRegex(SystemExit, "approved iOS Plaid callback"):
+                check(altered, link)
+        for altered in (config, {"ios": {"associatedDomains": []}}, {"extra": {"plaidIosLink": None}}):
+            with self.subTest(altered=altered), self.assertRaisesRegex(SystemExit, "unexpectedly enables iOS Plaid"):
+                check(altered, None)
+        with self.assertRaisesRegex(SystemExit, "embedded iOS Expo configuration"):
+            check({"ios": None}, link)
+
+    def test_ios_plaid_requires_only_the_approved_signed_domain_on_the_main_app(self):
+        check = script["check_ios_entitlements"]
+        identity = {"application-identifier": f"{TEAM}.{IPHONE}", "com.apple.developer.team-identifier": TEAM}
+        check({**identity, ASSOCIATED_DOMAINS: [PLAID_DOMAIN]}, TEAM, IPHONE, False, plaid_domain=PLAID_DOMAIN)
+        with self.assertRaisesRegex(SystemExit, "exactly the approved Plaid Associated Domain"):
+            check(identity, TEAM, IPHONE, False, plaid_domain=PLAID_DOMAIN)
+        for domains in ([], [PLAID_DOMAIN, PLAID_DOMAIN], [PLAID_DOMAIN, "applinks:other.example.com"],
+                        ["applinks:*.example.com"], ["*"], [PLAID_DOMAIN + "?mode=developer"], PLAID_DOMAIN):
+            with self.subTest(domains=domains), self.assertRaisesRegex(SystemExit, "exactly the approved Plaid Associated Domain"):
+                check({**identity, ASSOCIATED_DOMAINS: domains}, TEAM, IPHONE, False, plaid_domain=PLAID_DOMAIN)
+        for identifier in (IPHONE, f"{IPHONE}.widgets"):
+            with self.subTest(identifier=identifier), self.assertRaisesRegex(SystemExit, "Unexpected Associated Domains"):
+                check({**identity, "application-identifier": f"{TEAM}.{identifier}", ASSOCIATED_DOMAINS: [PLAID_DOMAIN]},
+                      TEAM, identifier, False)
+
+    def test_ios_plaid_provisioning_profile_must_authorize_the_signed_domain(self):
+        check = script["check_profile"]
+        certificate = b"test-distribution-certificate"
+        profile = ios_profile()
+        with self.assertRaisesRegex(SystemExit, "must authorize the approved Plaid Associated Domain"):
+            check(profile, TEAM, IPHONE, False, certificate, plaid_domain=PLAID_DOMAIN)
+        for domains in ([PLAID_DOMAIN], ["*"], [PLAID_DOMAIN, "applinks:other.example.com"]):
+            with self.subTest(domains=domains):
+                authorized = {**profile, "Entitlements": {**profile["Entitlements"], ASSOCIATED_DOMAINS: domains}}
+                check(authorized, TEAM, IPHONE, False, certificate, plaid_domain=PLAID_DOMAIN)
+        for domains in ([], [None, PLAID_DOMAIN], ["applinks:other.example.com"], ["applinks:*.example.com"], "*"):
+            with self.subTest(domains=domains), self.assertRaisesRegex(SystemExit, "must authorize the approved Plaid Associated Domain"):
+                unauthorized = {**profile, "Entitlements": {**profile["Entitlements"], ASSOCIATED_DOMAINS: domains}}
+                check(unauthorized, TEAM, IPHONE, False, certificate, plaid_domain=PLAID_DOMAIN)
+        for identifier in (IPHONE, f"{IPHONE}.widgets"):
+            with self.subTest(identifier=identifier), self.assertRaisesRegex(SystemExit, "Unexpected Associated Domains"):
+                disabled = ios_profile(identifier)
+                disabled["Entitlements"][ASSOCIATED_DOMAINS] = ["*"]
+                check(disabled, TEAM, identifier, False, certificate)
+
+    def test_ios_app_checks_plaid_configuration_and_passes_expected_domain_only_to_main_product(self):
+        check = script["check_ios_app"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory) / "Mintea.app"
+            widget = app / "PlugIns" / "MinteaWidget.appex"
+            widget.mkdir(parents=True)
+            constants = app / "EXConstants.bundle"
+            constants.mkdir()
+            config = constants / "app.config"
+            (app / "main.jsbundle").write_bytes(b"fixture")
+            link = {"associatedDomain": PLAID_DOMAIN, "redirectUri": PLAID_REDIRECT}
+            config.write_text(json.dumps({"ios": {"associatedDomains": [PLAID_DOMAIN]}, "extra": {"plaidIosLink": PLAID_REDIRECT}}))
+            calls = []
+            with patch.dict(os.environ, {"MINTEA_IOS_TEAM_ID": TEAM}), patch.dict(check.__globals__, {
+                "expected_ios_plaid_link": lambda team: link,
+                "check_ios_product": lambda *args, **kwargs: calls.append((args, kwargs)),
+                "check_bundle": lambda *_: None,
+            }):
+                check(app, BUILD, "fixture-url", "fixture-key")
+                self.assertEqual(calls, [
+                    ((app, IPHONE, BUILD, TEAM), {"plaid_domain": PLAID_DOMAIN}),
+                    ((widget, f"{IPHONE}.widgets", BUILD, TEAM), {"widget": True}),
+                ])
+                config.write_text("{}")
+                with self.assertRaisesRegex(SystemExit, "approved iOS Plaid callback"):
+                    check(app, BUILD, "fixture-url", "fixture-key")
+
     def test_ios_info_requires_supported_xcode_and_device_sdk_for_app_and_widget(self):
         check = script["check_ios_info"]
         for widget in (False, True):
@@ -194,12 +317,8 @@ class TestStoreBuild(unittest.TestCase):
 
     def test_ios_profile_rejects_adhoc_development_wrong_bundle_and_expiry(self):
         check = script["check_profile"]
-        entitlements = {"application-identifier": f"{TEAM}.{IPHONE}", "beta-reports-active": True}
-        profile = {
-            "Platform": ["iOS"], "TeamIdentifier": [TEAM], "Entitlements": entitlements,
-            "DeveloperCertificates": [b"test-distribution-certificate"],
-            "ExpirationDate": datetime.now(timezone.utc) + timedelta(days=1),
-        }
+        profile = ios_profile()
+        entitlements = profile["Entitlements"]
         check(profile, TEAM, IPHONE, False, b"test-distribution-certificate")
         for changes, message in (
             ({"ProvisionedDevices": ["test-device"]}, "App Store provisioning"),

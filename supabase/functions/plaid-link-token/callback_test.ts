@@ -1,0 +1,301 @@
+import assert from 'node:assert/strict';
+import { selectLinkCallback } from '../_shared/plaidLinkCallback.ts';
+
+const origin = 'https://mintea-sandbox.example.com';
+const callback = `${origin}/link/oauth`;
+const webRedirectUri = 'http://localhost:8081/link/oauth';
+const appUrl = 'https://mintea.example.com';
+const iosRedirectUri = `${appUrl}/link/ios`;
+const androidPackageName = 'com.mintea.app';
+
+const sandboxWeb = {
+  platform: 'web',
+  environment: 'sandbox' as const,
+  requestedRedirectUri: callback,
+  origin,
+  sandboxWebRedirectUri: callback,
+  webRedirectUri,
+  iosRedirectUri,
+  appUrl,
+  androidPackageName,
+};
+
+Deno.test('accepts and echoes the configured callback for Sandbox web on its origin', () => {
+  assert.deepEqual(selectLinkCallback(sandboxWeb), {
+    plaid: { redirect_uri: callback },
+    acceptedRedirectUri: callback,
+  });
+});
+
+Deno.test('requires the effective Sandbox environment and the explicit web platform', () => {
+  assert.equal(
+    selectLinkCallback({ ...sandboxWeb, environment: 'production' }),
+    null,
+  );
+  for (const platform of ['ios', 'android', undefined, null, 'Web']) {
+    assert.equal(selectLinkCallback({ ...sandboxWeb, platform }), null);
+  }
+});
+
+Deno.test('requires the matching browser origin and dedicated callback setting', () => {
+  for (
+    const origin of [
+      null,
+      'null',
+      `${sandboxWeb.origin}/`,
+      'https://other.example.com',
+    ]
+  ) {
+    assert.equal(selectLinkCallback({ ...sandboxWeb, origin }), null);
+  }
+
+  for (
+    const sandboxWebRedirectUri of [
+      undefined,
+      '',
+      'https://other.example.com/link/oauth',
+    ]
+  ) {
+    assert.equal(
+      selectLinkCallback({
+        ...sandboxWeb,
+        sandboxWebRedirectUri,
+        webRedirectUri: callback,
+      }),
+      null,
+    );
+  }
+});
+
+Deno.test('rejects null, nonstring, and unregistered callback values', () => {
+  for (
+    const requestedRedirectUri of [
+      null,
+      false,
+      1,
+      {},
+      [callback],
+      '',
+      `${callback}/`,
+    ]
+  ) {
+    assert.equal(
+      selectLinkCallback({ ...sandboxWeb, requestedRedirectUri }),
+      null,
+    );
+  }
+});
+
+Deno.test('rejects matching configurations that are not a canonical HTTPS DNS callback', () => {
+  for (
+    const invalidOrigin of [
+      'http://mintea-sandbox.example.com',
+      'https://MINTEA-SANDBOX.example.com',
+      'https://mintea-sandbox.example.com.',
+      'https://mintea-sandbox.example.com:443',
+      'https://mintea-sandbox.example.com:8443',
+      'https://user:password@mintea-sandbox.example.com',
+      'https://127.0.0.1',
+      'https://[::1]',
+      'https://localhost',
+      'https://mintea-sandbox.example.com/',
+    ]
+  ) {
+    const invalidCallback = `${invalidOrigin}/link/oauth`;
+    assert.equal(
+      selectLinkCallback({
+        ...sandboxWeb,
+        origin: invalidOrigin,
+        requestedRedirectUri: invalidCallback,
+        sandboxWebRedirectUri: invalidCallback,
+      }),
+      null,
+      invalidCallback,
+    );
+  }
+
+  for (
+    const path of [
+      '/link/oauth/',
+      '/link/./oauth',
+      '/link/%6fauth',
+      '/link/oauth?',
+      '/link/oauth?code=123',
+      '/link/oauth#',
+      '/link/oauth#fragment',
+      '/another/path',
+    ]
+  ) {
+    const invalidCallback = `${origin}${path}`;
+    assert.equal(
+      selectLinkCallback({
+        ...sandboxWeb,
+        requestedRedirectUri: invalidCallback,
+        sandboxWebRedirectUri: invalidCallback,
+      }),
+      null,
+      invalidCallback,
+    );
+  }
+});
+
+Deno.test('preserves legacy fallback for web and callers without a platform', () => {
+  for (const platform of ['web', undefined]) {
+    assert.deepEqual(
+      selectLinkCallback({
+        ...sandboxWeb,
+        platform,
+        requestedRedirectUri: undefined,
+        origin: null,
+      }),
+      { plaid: { redirect_uri: webRedirectUri } },
+    );
+  }
+
+  assert.deepEqual(
+    selectLinkCallback({
+      ...sandboxWeb,
+      environment: 'production',
+      requestedRedirectUri: undefined,
+      webRedirectUri: undefined,
+    }),
+    { plaid: {} },
+  );
+});
+
+Deno.test('keeps a legacy browser on its initiating origin and omits stale configuration', () => {
+  const legacyRequest = {
+    ...sandboxWeb,
+    requestedRedirectUri: undefined,
+    origin: 'http://localhost:8081',
+  };
+  assert.deepEqual(selectLinkCallback(legacyRequest), {
+    plaid: { redirect_uri: webRedirectUri },
+  });
+  for (const platform of ['web', undefined]) {
+    assert.deepEqual(
+      selectLinkCallback({ ...legacyRequest, platform, origin: appUrl }),
+      { plaid: {} },
+    );
+    assert.deepEqual(
+      selectLinkCallback({ ...legacyRequest, platform, origin: 'null' }),
+      { plaid: {} },
+    );
+  }
+  for (
+    const webRedirectUri of [
+      'not a URL',
+      'mintea://link/oauth',
+      'http://account@localhost:8081/link/oauth',
+      'http://localhost:8081/link/ios',
+      'http://localhost:8081/other/../link/oauth',
+      'http://localhost:8081/other/%2e%2e/link/oauth',
+      'http://localhost:8081/link/oauth?',
+      'http://localhost:8081/link/oauth#',
+    ]
+  ) {
+    assert.deepEqual(selectLinkCallback({ ...legacyRequest, webRedirectUri }), {
+      plaid: {},
+    });
+  }
+  assert.equal(selectLinkCallback({ ...legacyRequest, platform: 'iOS' }), null);
+});
+
+Deno.test('uses only the Android package and ignores unrelated configuration', () => {
+  const defaultRequest = { ...sandboxWeb, requestedRedirectUri: undefined };
+  assert.deepEqual(
+    selectLinkCallback({
+      ...defaultRequest,
+      platform: 'android',
+      appUrl: 'invalid',
+      iosRedirectUri: 'invalid',
+      webRedirectUri: 'invalid',
+    }),
+    {
+      plaid: { android_package_name: androidPackageName },
+    },
+  );
+});
+
+const iosRequest = {
+  ...sandboxWeb,
+  platform: 'ios',
+  requestedRedirectUri: undefined,
+  origin: null,
+};
+
+Deno.test('uses only the dedicated iOS universal link for both item environments', () => {
+  for (const environment of ['sandbox', 'production'] as const) {
+    assert.deepEqual(selectLinkCallback({ ...iosRequest, environment }), {
+      plaid: { redirect_uri: iosRedirectUri },
+    });
+  }
+  for (const iosRedirectUri of ['', undefined]) {
+    assert.deepEqual(
+      selectLinkCallback({ ...iosRequest, iosRedirectUri, appUrl: undefined }),
+      { plaid: {} },
+    );
+  }
+  assert.equal(
+    selectLinkCallback({ ...iosRequest, requestedRedirectUri: iosRedirectUri }),
+    null,
+  );
+});
+
+Deno.test('requires an explicit approved iOS app origin and exact callback path', () => {
+  for (
+    const appUrl of [
+      undefined,
+      '',
+      'https://another.example.com',
+      'https://mintea.example.com?mode=ios',
+      'https://mintea.example.com/old',
+      'https://mintea.example.com:443',
+      'http://mintea.example.com',
+      'https://127.0.0.1',
+    ]
+  ) {
+    assert.equal(selectLinkCallback({ ...iosRequest, appUrl }), null, appUrl);
+  }
+  const legacyOrigin = 'https://mintea-seven.vercel.app';
+  assert.equal(
+    selectLinkCallback({
+      ...iosRequest,
+      appUrl: legacyOrigin,
+      iosRedirectUri: `${legacyOrigin}/link/ios`,
+    }),
+    null,
+  );
+  for (
+    const iosRedirectUri of [
+      webRedirectUri,
+      `${appUrl}/link/oauth`,
+      `${appUrl}/link/ios/`,
+      `${appUrl}/link/./ios`,
+      `${appUrl}/else/../link/ios`,
+      `${appUrl}/else/%2e%2e/link/ios`,
+      `${appUrl}/link/ios?`,
+      `${appUrl}/link/ios#`,
+      `${appUrl}/link/ios?attempt=123`,
+      `${appUrl}/link/ios#fragment`,
+      'https://MINTEA.example.com/link/ios',
+      'https://mintea.example.com:443/link/ios',
+      'https://user@mintea.example.com/link/ios',
+      'http://mintea.example.com/link/ios',
+      'https://mintea.example.com.other.example.com/link/ios',
+    ]
+  ) {
+    assert.equal(
+      selectLinkCallback({ ...iosRequest, iosRedirectUri }),
+      null,
+      iosRedirectUri,
+    );
+  }
+  assert.deepEqual(
+    selectLinkCallback({
+      ...iosRequest,
+      appUrl: 'https://MINTEA.example.com/',
+    }),
+    { plaid: { redirect_uri: iosRedirectUri } },
+  );
+});

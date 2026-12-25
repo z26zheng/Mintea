@@ -740,6 +740,7 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
         return { itemId: 'existing-bank' };
       } },
       './auth': { useAuth: () => ({ session: { user: { id: 'reader' } } }) },
+      './authSession': { localSessionId: empty },
       './ui': { Button: ({ label, ...props }) => { actions.set(label, props); return createElement('button', null, label); } },
       '../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor: {} }) },
       '../lib/bankConnectionNavigation': { bankConnectionsHref: connectionsHref,
@@ -751,12 +752,12 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
         createNativePlaidLauncher: () => ({ getSnapshot: () => phase }),
         PLAID_RESTART_REQUIRED: 'Restart Mintea to connect a bank.',
       },
-      '../lib/webPlaidLink': { createWebPlaidLauncher: () => ({ getSnapshot: () => phase }) },
       'react-native-plaid-link-sdk': {},
     };
     const connect = loadOverview('../../lib/usePlaidConnect.ts', modules);
     const { LinkAccountButton } = loadOverview(platform === 'web' ? '../PlaidLink.web.tsx' : '../PlaidLink.tsx', {
       ...modules, '../lib/auth': modules['./auth'], '../lib/usePlaidConnect': connect,
+      '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => ({ ...connect.usePlaidConnect(), phase }) },
       './PlaidLinkFailure': loadOverview('../PlaidLinkFailure.tsx', modules),
     });
     const alternatives = { manualHref, importCsv: true };
