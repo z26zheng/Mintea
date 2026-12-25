@@ -418,7 +418,10 @@ test('retrying a switch from a Family invitation forwards only its owned in-memo
 
 function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => ({ id: 'reader', household_id: 'current' }),
   preparePlanningForFamilyJoin = async () => empty, deadline = withRequestDeadline } = {}) {
-  const slots = [];
+  const gateSlots = [];
+  const reviewSlots = [];
+  let slots = gateSlots;
+  let params = { token };
   const previews = [];
   const switches = [];
   const joins = [];
@@ -433,9 +436,10 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
   authTask.setUser('reader');
   const auth = { session: { user: { id: 'reader', email: 'reader@example.test' } }, sessionScope: {}, authTask, mfaStatus: 'ready' };
   function useState(initial) {
+    const state = slots;
     const slot = index++;
-    if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial;
-    return [slots[slot], (value) => { slots[slot] = typeof value === 'function' ? value(slots[slot]) : value; }];
+    if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+    return [state[slot], (value) => { state[slot] = typeof value === 'function' ? value(state[slot]) : value; }];
   }
   const Button = () => null;
   const Field = () => null;
@@ -461,7 +465,7 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
         slots[slot] = { deps, cleanup: effect() };
       },
     },
-    'expo-router': { useRouter: () => ({ replace: (href) => destinations.push(href) }), useLocalSearchParams: () => ({ token }),
+    'expo-router': { Redirect: empty, useRouter: () => ({ replace: (href) => destinations.push(href) }), useLocalSearchParams: () => params,
       useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }) },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, ScrollView: pass },
     '@tanstack/react-query': {
@@ -497,12 +501,21 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
     '../../components/settings/SessionSettings': { SessionSettings },
     '../../components/ui': { Screen: pass, Card: pass, Button, Field, IconBadge: empty, ModalHeader, ErrorNotice },
   }, deadline);
-  const invitation = Route().type();
-  slots.length = 0;
+  const Gate = Route().type;
+  function renderGate(next = params) {
+    params = next;
+    slots = gateSlots;
+    index = 0;
+    const result = Gate();
+    index = 0;
+    return result ?? Gate();
+  }
+  const invitation = renderGate();
   return {
-    token, previews, switches, joins, auth, dismissals, destinations, checks,
+    token, previews, switches, joins, auth, dismissals, destinations, checks, renderGate,
     setFocused(value) { focused = value; },
     render() {
+      slots = reviewSlots;
       index = 0;
       const tree = invitation.type(invitation.props);
       return {
@@ -533,6 +546,26 @@ test('a verified user can replace a malformed invitation without putting their p
   assert.deepEqual(screen.destinations, []);
   screen.switches[0].resolve();
   await switching;
+  Object.assign(screen.auth, { session: null, sessionScope: {}, familySwitch: screen.switches[0].invitation });
+  const next = screen.renderGate();
+  assert.deepEqual(next.props.href, authFlow.familySwitchDestination('/(auth)/sign-in'));
+  assert.ok(!JSON.stringify(next.props.href).includes(pasted));
+  assert.equal(screen.renderGate({ token: 'another-broken-link' }).props.invalidLink, true);
+  assert.equal(screen.renderGate({ token: 'oops' }).props.invalidLink, true);
+});
+
+test('a failed or unrelated switch cannot continue from a broken family invitation', async () => {
+  const screen = invitationScreen({ token: 'oops' });
+  screen.render().field.onChangeText('b'.repeat(64));
+  const switching = screen.render().switchAction.confirm();
+  const request = screen.switches[0];
+  request.reject(new Error('Sign-out failed'));
+  await assert.rejects(switching, /Sign-out failed/);
+  assert.equal(screen.renderGate().props.invalidLink, true);
+  Object.assign(screen.auth, { session: null, sessionScope: {}, familySwitch: { ...request.invitation } });
+  const invalid = screen.renderGate();
+  assert.equal(invalid.props.invalidLink, true);
+  assert.equal(invalid.props.href, undefined);
 });
 
 function invitationDeadlines(t) {
