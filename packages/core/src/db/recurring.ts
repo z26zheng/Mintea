@@ -339,6 +339,7 @@ export async function saveBillPlan(
   creationId?: string,
   signal?: RequestSignal,
 ): Promise<void> {
+  if (signal?.aborted) throw new Error('The bill request was canceled before it started.');
   const table = client.from('recurring_bill_plans');
   if (id) {
     const patch = input.classification === 'bill'
@@ -347,7 +348,7 @@ export async function saveBillPlan(
     if (!editedAt) throw new Error('Reopen the bill to review the latest schedule.');
     const edit = table.update(patch).eq('id', id).eq('updated_at', editedAt)
       .eq('household_id', scope.householdId).eq('user_id', scope.userId);
-    const { data, error } = await edit.select('id').maybeSingle();
+    const { data, error } = await (signal ? edit.abortSignal(signal) : edit).select('id').maybeSingle();
     if (!error && !data) throw new Error('This bill changed. Close the editor and refresh before editing again.');
     if (error) throw new Error('Could not save the bill. Refresh and try again.');
     return;
