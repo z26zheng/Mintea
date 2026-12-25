@@ -25,6 +25,7 @@ ENTRIES = {
     "android": "base/assets/app.config",
     "ios": "Payload/Mintea.app/EXConstants.bundle/app.config",
 }
+STORE_SITE_CHECK = ["node", "scripts/check-client-export.mjs", "store-site"]
 
 
 class StoreSubmissionTest(unittest.TestCase):
@@ -56,13 +57,14 @@ class StoreSubmissionTest(unittest.TestCase):
                 self.calls.clear()
                 digest = self.verify(platform, artifact)
                 self.assertEqual(digest, hashlib.sha256(artifact.read_bytes()).hexdigest())
-                self.assertEqual(len(self.calls), 3)
-                (verify, env), (listings, _), (backend, _) = self.calls
+                self.assertEqual(len(self.calls), 4)
+                (verify, env), (listings, _), (site, _), (backend, _) = self.calls
                 self.assertEqual(env, {"MINTEA_EAS_PROJECT_ID": PROJECT})
                 self.assertEqual(verify[1:6], ["scripts/check-store-build.py", platform, str(artifact.resolve()), "--build-number", "17"])
                 self.assertEqual(verify[6:], ["--bundletool", str(self.directory.resolve() / "bundletool.jar")]
                                  if platform == "android" else [])
                 self.assertEqual(listings, ["node", "scripts/check-store-listings.mjs"])
+                self.assertEqual(site, STORE_SITE_CHECK)
                 self.assertEqual(backend[-1], REVISION)
 
     def test_fails_before_running_subprocesses_with_invalid_approval_or_archive(self):
@@ -93,16 +95,18 @@ class StoreSubmissionTest(unittest.TestCase):
     def test_checks_the_published_association_only_for_an_opted_in_ios_upload(self):
         artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
         self.assertEqual(self.verify("ios", artifact, env=IOS_PLAID_ENV), hashlib.sha256(artifact.read_bytes()).hexdigest())
-        self.assertEqual(len(self.calls), 4)
-        association, settings = self.calls[2]
-        backend, _ = self.calls[3]
+        self.assertEqual(len(self.calls), 5)
+        site, _ = self.calls[2]
+        association, settings = self.calls[3]
+        backend, _ = self.calls[4]
+        self.assertEqual(site, STORE_SITE_CHECK)
         self.assertEqual(association, ["node", "scripts/plaid-ios-association.mjs"])
         self.assertEqual(settings, {"MINTEA_EAS_PROJECT_ID": PROJECT, **IOS_PLAID_ENV})
         self.assertEqual(backend[-1], REVISION)
 
         self.calls.clear()
         self.verify("android", self.package("android", extra=IOS_PLAID_EXTRA), env=IOS_PLAID_ENV)
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.calls), 4)
         self.assertNotIn(association, [command for command, _ in self.calls])
 
     def test_rejects_mismatched_ios_opt_in_before_running_any_checks(self):
@@ -120,8 +124,20 @@ class StoreSubmissionTest(unittest.TestCase):
         artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
         with self.assertRaisesRegex(ValueError, "published Apple association could not be verified"):
             self.verify("ios", artifact, env=IOS_PLAID_ENV, run=fail_association)
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.calls), 4)
         self.assertEqual(self.calls[-1], ["node", "scripts/plaid-ios-association.mjs"])
+
+    def test_failed_published_site_stops_before_other_remote_checks(self):
+        def fail_site(command, env, failure, timeout):
+            self.calls.append(command)
+            if command == STORE_SITE_CHECK:
+                raise ValueError(failure)
+
+        artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
+        with self.assertRaisesRegex(ValueError, "published store pages could not be verified"):
+            self.verify("ios", artifact, env=IOS_PLAID_ENV, run=fail_site)
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.calls[-1], STORE_SITE_CHECK)
 
     def test_local_validation_failure_stops_checks_and_artifact_changes_are_rejected(self):
         artifact = self.package("ios")

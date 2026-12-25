@@ -25,6 +25,7 @@ const vercelPublicSettings = [
   'MINTEA_STORE_BUILD',
   'EAS_BUILD_PROFILE',
 ];
+const publicPageRoutes = ['home', 'help', 'privacy', 'delete-account'];
 
 function readPulledEnv(env) {
   let pulled;
@@ -102,7 +103,7 @@ export function checkWebStyles(directory, html = readFileSync(join(directory, 'i
 
 export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|store-web> <export-directory> [--vercel-env] or production-target, store-target, or store-contact');
+    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|store-web> <export-directory> [--vercel-env] or production-target, store-target, store-contact, or store-site');
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -154,46 +155,91 @@ function hasWebValue(entries, expected) {
   return entries.some((entry) => entry.includes(double) || entry.includes(single));
 }
 
+function publicPagePath(route) {
+  return route === 'home' ? '/' : '/' + route;
+}
+
+function checkPublicPage(html, route, { origin, contact }) {
+  const path = publicPagePath(route);
+  const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? '';
+  const canonical = head.match(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi) ?? [];
+  if (canonical.length !== 1 || canonical[0] !== '<link rel="canonical" href="' + origin + path + '" />') {
+    throw new Error('The ' + path + ' page has an unexpected canonical URL. Check the intended website.');
+  }
+  if (!contact) return;
+
+  // Home and the resource pages use different landmarks and contact bylines.
+  const home = route === 'home';
+  const mainTag = home ? '<main class="mintea-resource">' :
+    '<main class="mintea-resource" data-mintea-resource="' + route + '">';
+  const pages = html.matchAll(/<noscript>([\s\S]*?)<\/noscript>/g);
+  const fallback = [...pages].map(([, content]) => content).find((content) => content.includes(mainTag));
+  const main = fallback?.split(mainTag)[1]?.split('</main>')[0];
+  const section = home
+    ? main?.match(/<section id="about"[^>]*>([\s\S]*?)<\/section>/)?.[1]
+    : main?.match(/<section data-mintea-publisher-contact>([\s\S]*?)<\/section>/)?.[1];
+  const publisher = escapeHtml(contact.publisher);
+  const byline = home ? '<p data-mintea-publisher-contact>Mintea is operated by ' + publisher + '.</p>'
+    : '<p>Published by ' + publisher + '</p>';
+  const mailbox = '<a href="' + escapeHtml(contact.href) + '">' + escapeHtml(contact.email) + '</a>';
+  if (!section?.includes(byline) || !section.includes(mailbox)) {
+    throw new Error('The ' + path + ' page is missing the configured publisher or support email in its no-JavaScript content.');
+  }
+  return main;
+}
+
 function checkWebPages(directory, env, files, styles, entries, { origin, contact }) {
   if (contact && (!hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) ||
       !hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL))) {
     throw new Error('The running web app is missing the configured publisher or support email. Rebuild the client.');
   }
-  for (const route of ['home', 'help', 'privacy', 'delete-account']) {
-    const path = route === 'home' ? '/' : '/' + route;
+  for (const route of publicPageRoutes) {
+    const path = publicPagePath(route);
     let html;
     try {
       html = readFileSync(join(directory, 'static', 'resources', route + '.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
     } catch {
       throw new Error('The web export is missing or cannot read the ' + path + ' page.');
     }
-    const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? '';
-    const canonical = head.match(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi) ?? [];
-    if (canonical.length !== 1 || canonical[0] !== '<link rel="canonical" href="' + origin + path + '" />') {
-      throw new Error('The ' + path + ' page has an unexpected canonical URL. Rebuild with the intended website.');
-    }
+    checkPublicPage(html, route, { origin, contact });
     if (webEntries(html).join('\n') !== files.join('\n') || webStyleEntries(html).join('\n') !== styles.join('\n')) {
       throw new Error('The ' + path + ' page does not load the expected web client.');
     }
-    if (!contact) continue;
+  }
+}
 
-    // Inspect the exact visible contact section in the static response. The
-    // resource pages and Home use different bylines and different landmarks.
-    const home = route === 'home';
-    const mainTag = home ? '<main class="mintea-resource">' :
-      '<main class="mintea-resource" data-mintea-resource="' + route + '">';
-    const pages = html.matchAll(/<noscript>([\s\S]*?)<\/noscript>/g);
-    const fallback = [...pages].map(([, content]) => content).find((content) => content.includes(mainTag));
-    const main = fallback?.split(mainTag)[1]?.split('</main>')[0];
-    const section = home
-      ? main?.match(/<section id="about"[^>]*>([\s\S]*?)<\/section>/)?.[1]
-      : main?.match(/<section data-mintea-publisher-contact>([\s\S]*?)<\/section>/)?.[1];
-    const publisher = escapeHtml(contact.publisher);
-    const byline = home ? '<p data-mintea-publisher-contact>Mintea is operated by ' + publisher + '.</p>'
-      : '<p>Published by ' + publisher + '</p>';
-    const mailbox = '<a href="' + escapeHtml(contact.href) + '">' + escapeHtml(contact.email) + '</a>';
-    if (!section?.includes(byline) || !section.includes(mailbox)) {
-      throw new Error('The ' + path + ' page is missing the configured publisher or support email. Rebuild with the intended public contact.');
+export async function checkPublishedStorePages(env, request = fetch) {
+  const config = checkStorePublicConfig(env);
+  const pages = await Promise.all(publicPageRoutes.map(async (route) => {
+    const path = publicPagePath(route);
+    const url = config.origin + path;
+    let html;
+    try {
+      const response = await request(url, {
+        redirect: 'error', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
+        headers: { Accept: 'text/html' }, signal: AbortSignal.timeout(10_000),
+      });
+      const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+      if (response.status !== 200 || response.redirected || (response.url && response.url !== url) || type !== 'text/html') {
+        await response.body?.cancel();
+        throw new Error('Unexpected page response.');
+      }
+      html = (await response.text()).replace(/<!--[\s\S]*?-->/g, '');
+    } catch {
+      // The response, redirect destination or network error may contain private data.
+      throw new Error('The published ' + path + ' page must return HTTP 200 HTML directly from the approved website.');
+    }
+    const fallback = checkPublicPage(html, route, config);
+    if (route === 'delete-account' && !/<a href="\/security\/delete-account">[^<]+<\/a>/.test(fallback ?? '')) {
+      throw new Error('The published /delete-account page is missing the link to the browser deletion review.');
+    }
+    return { path, files: webEntries(html), styles: webStyleEntries(html) };
+  }));
+
+  const [home] = pages;
+  for (const { path, files, styles } of pages) {
+    if (!files.length || !styles.length || files.join('\n') !== home.files.join('\n') || styles.join('\n') !== home.styles.join('\n')) {
+      throw new Error('The published ' + path + ' page does not load the same web client as Home.');
     }
   }
 }
@@ -218,6 +264,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else if (mode === 'store-contact') {
       checkStoreSupportContact(env);
       console.log('Verified the configured publisher name and support email.');
+    } else if (mode === 'store-site' && directory === undefined) {
+      await checkPublishedStorePages(env);
+      console.log('Verified published Home, Help, Privacy, and Delete account pages.');
     } else {
       if (productionWeb) checkProductionClientTarget(env);
       const platform = productionWeb ? 'web' : mode;
