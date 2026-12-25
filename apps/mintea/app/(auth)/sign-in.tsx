@@ -22,7 +22,8 @@ import {
   validateAuthPassword,
   type AuthMode,
 } from '../../lib/authFlow';
-import { AuthButton, AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
+import { AuthButton, AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit,
+  dismissNativeAuthKeyboard, narrowAuthField } from '../../components/auth/AuthFrame';
 import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { AuthPasswordField } from '../../components/auth/AuthPasswordField';
 import { FinishSignIn } from '../../components/auth/FinishSignIn';
@@ -439,7 +440,8 @@ export default function SignIn() {
   // Use width so opening the web keyboard keeps the form in the same order.
   const compactWebForm = Platform.OS === 'web' && width < 480 && !providersFirst;
   const compactWebSignIn = compactWebForm && !isSignUp;
-  const recoveryAction = compactWebSignIn ? 'min-w-0 max-w-full web:basis-32 web:grow web:shrink py-1' : undefined;
+  const fieldClassName = compactWebForm ? narrowAuthField : '';
+  const recoveryAction = compactWebSignIn ? 'min-w-0 max-w-full web:basis-[128px] web:grow web:shrink py-[4px]' : undefined;
   const providerButtons = providers.length ? (
     <View className="gap-2">
       {providerError ? <AuthNotice error>{providerError}</AuthNotice> : null}
@@ -447,6 +449,7 @@ export default function SignIn() {
         <AuthButton key={provider}
           label={provider === 'google' ? status?.googleLabel ?? 'Continue with Google' : 'Sign in with Apple'}
           icon={provider === 'google' ? 'logo-google' : 'logo-apple'} onPress={() => continueWithProvider(provider)}
+          narrowWebForm={compactWebForm}
           secondary loading={busy === provider} disabled={Boolean(busy && busy !== provider)} />
       ))}
       {nativeProvider ? <AuthButton label="Cancel sign-in" secondary onPress={() => {
@@ -463,6 +466,7 @@ export default function SignIn() {
       headingNotice={headingNotice}
       nativeHome={nativeHome}
       compact={compactSwitch || compactWebForm}
+      narrowWebForm={compactWebForm}
       layoutHeight={layoutHeight}
       description={invite || reviewFamily ? 'Use the email address your family invitation was sent to.'
         : compactSwitch ? undefined : status?.subtitle ?? (isSignUp ? undefined : signInDestinationHint(authTask.peek()))}
@@ -477,6 +481,7 @@ export default function SignIn() {
       {providersFirst && providerButtons ? <>{providerButtons}<AuthDivider label={compactSwitch ? 'or use email' : 'or'} /></> : null}
       <Field
         ref={emailInput}
+        className={fieldClassName}
         label="Email address"
         value={email}
         onPressIn={() => { focusAfterPasswordCancel.current = false; }}
@@ -504,6 +509,7 @@ export default function SignIn() {
       <AuthPasswordField
         key={mode}
         ref={passwordInput}
+        className={fieldClassName}
         label={isSignUp ? 'Create password' : 'Password'}
         value={password}
         onChangeText={(value) => { setPassword(value); setError(null); }}
@@ -512,18 +518,20 @@ export default function SignIn() {
         textContentType={isSignUp ? 'newPassword' : 'password'}
         editable={!busy}
         onSubmitEditing={submit}
+        narrowWebForm={compactWebForm}
         returnKeyType="go"
         error={passwordError}
         {...(isSignUp ? { description: `At least ${MIN_PASSWORD_LENGTH} characters.` } : {})}
       />
       {error ? <AuthNotice error>{error}</AuthNotice> : null}
       <AuthButton
+        narrowWebForm={compactWebForm}
         label={isSignUp ? 'Create account' : 'Sign in'}
         onPress={submit}
         loading={busy === 'password'}
         disabled={Boolean(busy && busy !== 'password')}
       />
-      {busy === 'password' ? <AuthButton label={isSignUp ? 'Stop waiting' : 'Cancel sign-in'} secondary onPress={cancelPasswordSignIn} /> : null}
+      {busy === 'password' ? <AuthButton label={isSignUp ? 'Stop waiting' : 'Cancel sign-in'} secondary narrowWebForm={compactWebForm} onPress={cancelPasswordSignIn} /> : null}
       {compactWebForm ? providersAfterPassword : null}
       {!isSignUp ? (
         <View className={`flex-row flex-wrap justify-center ${compactWebSignIn ? 'gap-x-2 gap-y-1' : 'gap-x-1'}`}>

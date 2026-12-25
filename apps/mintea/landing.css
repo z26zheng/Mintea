@@ -728,17 +728,18 @@
   .mt-topbar .mt-brand { font-size: 21px; gap: 7px; }
   .mt-topbar .mt-brand svg { width: 32px; height: 32px; }
   .mt-account { margin-inline-start: auto; gap: 4px 18px; }
-  .mt-account .mt-plain, .mt-topbar .mt-about-link, .mt-foot nav a { font-size: 14px; }
-  .mt-account .mt-pill { min-height: 44px; font-size: 14px; padding: 10px 17px; }
+  .mt-account .mt-plain, .mt-topbar .mt-about-link { font-size: calc(8px + .375rem); }
+  .mt-foot nav a { font-size: 14px; }
+  .mt-account .mt-pill { min-height: 44px; font-size: calc(8px + .375rem); padding: 10px 17px; }
   .mt-account .mt-pill svg { display: none; }
   .mt-hero { grid-template-columns: minmax(0, 1fr); gap: 36px; padding-block: 44px 54px; }
   .mt-intro { width: 100%; }
   .mt-hero h1 { font-size: clamp(50px, 14.38vw, 88px); line-height: .99; letter-spacing: -.044em; }
-  .mt-intro p { font-size: clamp(17px, 4.48vw, 22px); margin-top: 20px; line-height: 1.38; }
+  .mt-intro p { font-size: max(clamp(17px, 4.48vw, 22px), calc(9px + .5rem)); margin-top: 16px; line-height: 1.38; }
   .mt-actions { margin-top: 24px; gap: 21px; }
-  .mt-actions .mt-plain { font-size: 15px; gap: 7px; }
+  .mt-actions .mt-plain { font-size: calc(8px + .4375rem); gap: 7px; }
   .mt-actions .mt-plain svg { width: 20px; }
-  .mintea-landing .mt-green { min-height: 50px; padding-inline: 20px; }
+  .mintea-landing .mt-green { min-height: 50px; font-size: calc(8px + .4375rem); padding-inline: 20px; }
   .mt-art { aspect-ratio: 1 / .97; }
   .mt-balance { width: 76%; }
   .mt-balance strong { font-size: 8.3cqw; }
@@ -788,9 +789,10 @@
   .mt-topbar[data-about-navigation] .mt-account .mt-pill { padding-inline: 10px; }
   .mt-topbar .mt-brand { font-size: 19px; }
   .mt-topbar .mt-brand svg { width: 28px; height: 28px; }
-  .mt-hero { padding-top: 32px; gap: 30px; }
-  .mt-hero h1 { font-size: clamp(2.5rem, 14.4vw, 3.375rem); }
-  .mt-actions { gap: 14px; }
+  .mt-hero { padding-top: 24px; gap: 22px; }
+  /* Let the headline grow with text settings even when the viewport-based size is small. */
+  .mt-hero h1 { font-size: max(clamp(40px, 14.4vw, 54px), calc(24px + 1rem)); }
+  .mt-actions { margin-top: 20px; gap: 8px 14px; }
   .mintea-landing .mt-green { padding-inline: 16px; }
   .mt-art { aspect-ratio: 1 / 1.06; }
   .mt-balance { width: 80%; }
