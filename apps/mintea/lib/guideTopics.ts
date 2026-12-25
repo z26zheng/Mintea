@@ -32,6 +32,7 @@ const help: readonly GuideTopic[] = [
   {
     id: 'simplefin', group: 'Getting started', title: 'Can I use another service if Plaid misses my bank?',
     aliases: 'simple fin simplefin bridge bank feed alternate bank connector other bank provider',
+    exactAliases: ['simplefin', 'simplefin bridge'],
     paragraphs: [
       'Bank coverage varies. CSV, OFX and QFX files are free to import. SimpleFIN Bridge is a separate paid service. Existing subscribers can open SimpleFIN in Import where available.',
       'Add your own manual bank or card account first. Paste a one-time setup token from SimpleFIN. Never enter your bank password here. Request a preview to see up to 30 days of posted transactions. You can refresh once an hour.',
@@ -341,15 +342,30 @@ const privacy: readonly GuideTopic[] = [
     ], command: 'session',
   },
   {
-    id: 'providers', group: 'Data and services', title: 'What goes to a bank or property service?',
-    aliases: 'plaid simplefin ofx qfx rentcast estimate address valuation credentials disconnect consent bank connection',
+    id: 'providers', group: 'Data and services', title: 'How does Mintea use Plaid and bank data?',
+    aliases: 'credentials disconnect consent bank connection',
     paragraphs: [
       'Bank linking is optional. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
-      'If you use SimpleFIN Bridge, Mintea exchanges your setup token for encrypted read-only access stored on its server. Only you can request a preview. Importing to a shared account makes the imported transactions visible to people with access to that account.',
-      'Forget the connection in Import to erase saved access. Leaving the household or deleting your account also removes that access. Revoke the authorization separately in SimpleFIN. Disconnecting leaves imported entries in Activity.',
       'For posted transactions, Mintea keeps the latest date, amount and currency it receives from the bank separately from your edits. This lets you compare an eligible purchase with your saved version before restoring a value.',
-      'Use Settings → Banks to review a disconnection and what happens to saved history. For a property, you can enter a value manually. Requesting a RentCast estimate sends the property address to RentCast.',
+      'Use Settings → Banks to review a disconnection and what happens to saved history.',
     ], command: 'bank-settings',
+  },
+  {
+    id: 'simplefin-data', group: 'Data and services', title: 'How does Mintea use SimpleFIN Bridge data?',
+    aliases: 'simple fin setup token encrypted credential import disconnect revoke',
+    paragraphs: [
+      'If SimpleFIN Bridge is available to you, Mintea exchanges your one-time setup token for read-only access and stores the resulting credential encrypted on its server. The connection belongs to you in your current household.',
+      'When you request a preview, Mintea receives account names, currencies, balances and posted transaction details from SimpleFIN. Its server uses provider identifiers to process the response. Mintea holds the preview temporarily and clears it when you leave Import or switch apps. Transactions you confirm are saved to the selected Mintea account. People with access to a shared account can see them there.',
+      'Forget the connection in Import to remove the saved credential from Mintea. Leaving your current household or deleting your account also removes it. Revoke access separately in SimpleFIN. After you forget the connection, imported transactions stay in Activity.',
+    ],
+  },
+  {
+    id: 'property-services', group: 'Data and services', title: 'What do address lookup and property estimates share?',
+    aliases: 'photon komoot census geocoder rentcast valuation property type bedrooms bathrooms square footage',
+    paragraphs: [
+      'You can enter an address and property value manually. If you choose Send search to address providers, Mintea sends what you typed to Photon by Komoot for address matches. If Photon returns no usable match, Mintea sends the same search to the U.S. Census Geocoder.',
+      'When you request a RentCast estimate, Mintea sends the address and any property type, bedroom count, bathroom count and square footage you provided. If you allow monthly estimates, those details can be sent again for refreshes. Open the property to turn off monthly estimates.',
+    ],
   },
   {
     id: 'device', group: 'Data and services', title: 'What stays on my device?',
@@ -409,12 +425,22 @@ const privacy: readonly GuideTopic[] = [
     ], command: 'export',
   },
   {
+    id: 'retention', group: 'Your records', title: 'How long does Mintea keep my records?',
+    aliases: 'retention retained logs backups backup storage copies after deletion',
+    paragraphs: [
+      'Mintea keeps records you save for ongoing use, such as transactions and receipt files, in your account. How removal works depends on the record. The account deletion review tells you what Mintea will remove from its active systems and what the Family will keep.',
+      'Service logs and backups may retain information after it is removed from your account. Copies you downloaded or shared can remain where you saved or sent them. Outside services handle their own records under their policies. Use the Privacy contact for questions about retention or your personal data.',
+    ],
+  },
+  {
     id: 'delete', group: 'Your records', title: 'How do I delete my Mintea account?',
-    aliases: 'deletion erase remove sign in close permanently data recovery retention',
+    aliases: 'deletion erase remove sign in close permanently data recovery locked out',
     paragraphs: [
       'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. Check the list of accounts and bank connections. You can cancel before confirming.',
       'In a solo household, deletion removes your sign-in and household records. If others remain, the Family keeps its shared history and other members’ data. Mintea removes your own private records, including private credit history, bill requests and uploaded receipts, and disconnects your bank connections.',
-      'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If interrupted, sign back in with the same account and use Check account deletion status when shown. Deleting the app alone leaves your account in place.',
+      'If others remain in the household, the review may ask you to resolve shared accounts or make another member an owner first. It also shows any provider cleanup that must finish before deletion can continue.',
+      'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If interrupted, sign back in with the same account and use Check account deletion status when shown.',
+      'You can start from the public Delete account page in a browser, even if you removed the app. If you still can’t sign in or finish, use the private support contact on that page when shown. Deleting the app alone leaves your account in place.',
     ], command: 'access-settings',
   },
 ];

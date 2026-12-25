@@ -24,8 +24,8 @@ export type PublicResourceKind = keyof typeof publicResources;
 
 export const publicContactCopy = {
   help: { heading: 'Account support', description: 'Email for help with sign-in or other account questions.' },
-  privacy: { heading: 'Privacy contact', description: 'Email about Mintea’s privacy practices or your personal data.' },
-  'delete-account': { heading: 'Help with account deletion', description: 'Email if you can’t sign in or finish deleting your account.' },
+  privacy: { heading: 'Privacy contact', description: 'Email about Mintea’s privacy practices or your personal data. Mintea uses your address and message to respond.' },
+  'delete-account': { heading: 'Help with account deletion', description: 'Email for private help with your deletion request if you can’t sign in or finish.' },
 } satisfies Record<PublicResourceKind, { heading: string; description: string }>;
 
 export const publicContactSafety = 'Keep passwords, verification codes and financial details out of email.';
@@ -52,7 +52,8 @@ export const deletionSections = [
     title: 'What Mintea removes',
     paragraphs: [
       'For a solo household, deletion removes your sign-in and household records. If others remain, Mintea removes your sign-in, private accounts and personal records. It disconnects your bank connections and removes receipt files you attached. Your Family keeps its shared history and other members’ records.',
-      'The review shows any ownership, credit test cleanup or pending test transfer steps you need to resolve first. Copies already downloaded or shared outside Mintea may remain.',
+      'The review shows any ownership, credit test cleanup or pending test transfer steps you need to resolve first. Deletion removes any saved SimpleFIN credential from Mintea. Revoke SimpleFIN authorization separately in SimpleFIN.',
+      'Information may remain in service logs, backups or records held by providers after Mintea removes it from your active account. Copies already downloaded or shared outside Mintea may remain. For retention questions, see Privacy and data.',
     ],
   },
   {
