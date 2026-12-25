@@ -51,6 +51,12 @@ the household and its reporting time zone when you return.
   flexible limits apply, Budget uses the smaller allowance after remaining
   fixed and irregular commitments. When only fixed limits apply, the
   headline shows what remains in those categories.
+- **Refunds and reserves.** In **Calculation**, a credit above this month’s
+  spending in a funded fixed or irregular category gets a separate line.
+  For a $500 cap and a $100 unpaid fixed bill, a $20 refund brings cap
+  room to $520. The bill still needs $100 and the category keeps the $20
+  credit, leaving $400 for flexible spending. A category with no commitment
+  keeps no reserve.
 - **Reuse last month’s cap.** If the selected month has no cap, open
   **Set cap**. When the previous month has a verified cap, its amount and
   month appear together. Selecting that amount fills the draft. Edit it or

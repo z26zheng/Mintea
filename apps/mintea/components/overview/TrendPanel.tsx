@@ -318,15 +318,17 @@ export function TrendPanel({
   );
 
   const controlledPlot = canPreview ? <View nativeID={chartId}>{plot}</View> : plot;
+  const tintedBalance = startingHistory || (canPreview && Platform.OS !== 'web');
+  const balanceGradient = Platform.OS === 'web' && !startingHistory && (leadBalance || canPreview);
 
   return (
     <Card className={`grow overflow-hidden px-1 sm:px-2 ${conciseStart ? 'pt-[4px]' : 'pt-2 sm:pt-3'} ${
-      startingHistory ? '!bg-[#F1FBF5] dark:!bg-[#102D25]'
-        : leadBalance ? 'relative !border-mint-200/70 dark:!border-mint-800/70' : ''
+      tintedBalance ? '!bg-[#F1FBF5] dark:!bg-[#102D25]'
+        : balanceGradient ? 'relative !border-mint-200/70 dark:!border-mint-800/70' : ''
     }`}>
-      {leadBalance && !startingHistory ? (
-        <View aria-hidden pointerEvents="none" className="absolute inset-x-0 top-0 h-[clamp(112px,16vw,180px)] bg-gradient-to-b
-          from-[#E9F8EF] to-transparent dark:from-[#174033]/75" />
+      {balanceGradient ? (
+        <View aria-hidden pointerEvents="none" className={`absolute inset-x-0 top-0 bg-gradient-to-b to-transparent ${canPreview
+          ? 'h-[160px] from-[#DBF8E9] dark:from-[#164F3C]' : 'h-[clamp(112px,16vw,180px)] from-[#E9F8EF] dark:from-[#174033]/75'}`} />
       ) : null}
       {startingHistory ? <LeafContours quiet /> : null}
       {/* Browser text zoom resizes rem units independently of the window.

@@ -745,7 +745,7 @@ test('the first typed statement suggests a matching manual account and still req
   const first = view.show();
   assert.match(first.text, /Add a manual credit card in CAD/);
   first.button('Add manual account').onPress();
-  assert.equal(view.modalOpeners[0].href, '/account/new');
+  assert.deepEqual(view.modalOpeners[0].href, { pathname: '/account/new', params: { fromStatement: '1' } });
   const suggestion = view.takeAccountSuggestion();
   assert.deepEqual(suggestion, { type: 'credit', currency: 'CAD', originatingRoute: 'import',
     viewer: 'reader', householdId: 'home', revision: 0, sessionScope: suggestion.sessionScope });

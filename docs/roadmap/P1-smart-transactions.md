@@ -161,7 +161,14 @@ accounts are excluded. The entry must be posted and recorded in Mintea.
 Linked, split, hidden or assigned entries and recorded payment evidence
 are ineligible. A matching entry at the destination blocks that choice.
 A changed account or transaction requires a fresh review.
-[Move checks](../../supabase/migrations/20261222134000_move_manual_transaction.sql)
+If the reply is lost, choose **Check saved transaction**. Closing and
+reopening the editor or adding another account leaves the request open.
+Mintea refreshes both accounts before it offers **Retry move** for the
+original request. If a rename or another change invalidates that request,
+the server retires it before allowing a fresh review. A delayed copy of
+the old request can no longer move the purchase.
+
+[Move checks](../../supabase/migrations/20261222134000_move_manual_transaction.sql) · [Interrupted moves](../../supabase/migrations/20261225141500_check_manual_transaction_move.sql)
 
 ### Remove a recorded transfer
 

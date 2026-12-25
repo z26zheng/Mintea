@@ -178,12 +178,12 @@ export function FirstActivity({ linked, importRef, importDisabled, onImport }: {
       <View className="min-w-0 flex-row items-center gap-2">
         <IconBadge name={linked ? 'business-outline' : 'receipt-outline'} size={28} tone="neutral" />
         <Text className="min-w-0 shrink text-sm font-semibold leading-5 text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-          {linked ? 'No bank transactions yet' : 'No transactions yet'}
+          {linked ? 'No bank activity yet' : 'No activity yet'}
         </Text>
       </View>
       <Text nativeID={helpId} className="text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{help}</Text>
       {onImport ? (
-        <Button ref={importDisabled ? undefined : importRef} label="Import transactions" variant="ghost"
+        <Button ref={importDisabled ? undefined : importRef} label="Import statement" variant="ghost"
           describedBy={linked ? helpId : undefined} accessibilityHint={linked && Platform.OS !== 'web' ? help : undefined}
           className="-ml-2 self-start !px-2" disabled={importDisabled} onPress={onImport} />
       ) : null}

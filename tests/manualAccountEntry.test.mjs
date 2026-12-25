@@ -21,7 +21,7 @@ import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as accountCreationRecovery from '../apps/mintea/lib/accountCreationRecovery.ts';
 import { csvImportDestinationIdentity } from '../apps/mintea/lib/csvImportChecklist.ts';
 import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
-import { createStatementDestinationSetup, verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
+import { createAccountFormReceipt, createStatementDestinationSetup, verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
 
 const entryModule = new URL('../apps/mintea/lib/manualAccountEntry.ts', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -123,7 +123,7 @@ function recoveryStorage() {
 }
 
 function accountEntry(platform, { transferSetup, recordActivity, activityReturn, invalidateQueries, verifyAfterReturn, destinationCurrency,
-  width = 1280, storage = recoveryStorage(), capture, previousRoute } = {}) {
+  width = 1280, storage = recoveryStorage(), capture, previousRoute, fromStatement, verifiedAccountAdded } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -132,14 +132,14 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
   const routes = [];
   const creations = [];
   const access = { revision: 0, status: 'ready' };
+  const sceneReceipt = createAccountFormReceipt();
   const statementDestination = createStatementDestinationSetup();
   const navigation = { getState: () => ({ index: 1, routes: [{ key: previousRoute }, { key: 'new-account' }] }) };
   const monitor = { getSnapshot: () => access, verifiedScope: () => access.status === 'ready' ? 'verified' : undefined,
-    verifiedAccountAdded: ({ accountId, revision }) => accountId === 'created' && revision + 1 === access.revision,
+    verifiedAccountAdded: verifiedAccountAdded ?? (({ accountId, revision }) => accountId === 'created' && revision + 1 === access.revision),
     verifyAfterReturn };
   let sessionScope = {};
   let currentSession = true;
-  let recording = null;
   const writes = [];
   const attempts = [];
   const rpcWrites = [];
@@ -174,8 +174,6 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
   let online = true;
   let focused = true;
   let receipt = { data: null };
-  let completed = false;
-  let taken = false;
   let dismissed = 0;
   let slot = 0;
   const transferConfirmations = [];
@@ -223,7 +221,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
       useWindowDimensions: () => ({ width, fontScale: 1 }),
     },
     'expo-router': {
-      Link: 'Link', useIsFocused: () => focused, useLocalSearchParams: () => ({ transferSetup, recordActivity, activityReturn }),
+      Link: 'Link', useIsFocused: () => focused, useLocalSearchParams: () => ({ transferSetup, recordActivity, activityReturn, fromStatement }),
       useNavigation: () => navigation, useRoute: () => ({ key: 'new-account' }),
     },
     '../../lib/routeModal': {
@@ -273,9 +271,11 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
       visibility === 'family' ? { expectedReaders: ['member'] } : {} },
     '../../components/ui': hosts,
     '../../components/useDraftExit': { useDraftExit: (input) => { draftExit = input; return {}; } },
-    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed, recording,
-      finish: (saved) => { completed = true; recording = saved; }, take: () => { if (taken) return false; taken = true; return true; },
-    }), useStatementSetup: () => ({ statementDestination }), useTransferAccountSetup: () => ({ monitor, revision: access.revision, handoff: {
+    '../../lib/accountAccessBoundary': { useAccountFormReceipt: (form) => ({
+      completed: sceneReceipt.getSnapshot() === form, recording: sceneReceipt.getRecording(),
+      finish: (saved) => sceneReceipt.complete(form, saved), take: () => sceneReceipt.take(form),
+    }), useStatementSetup: () => ({ receipt: sceneReceipt, statementDestination, scope: monitor.verifiedScope() }),
+    useTransferAccountSetup: () => ({ monitor, revision: access.revision, handoff: {
       confirm: (...args) => transferConfirmations.push(args), destinationCurrency: () => destinationCurrency,
     } }),
     },
@@ -332,7 +332,19 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     paint() { for (const [id, callback] of [...frames]) { frames.delete(id); callback(); } },
     changeSession() { sessionScope = {}; },
     endCurrentSession() { currentSession = false; },
+    clearStatementFlag() { fromStatement = undefined; },
     blur() { focused = false; render(); },
+    refocus() { focused = true; return render(); },
+    hide() {
+      for (const effect of effectSlots.values()) effect.cleanup?.();
+      effectSlots.clear();
+    },
+    rotateAccess() {
+      for (const effect of effectSlots.values()) effect.cleanup?.();
+      effectSlots.clear();
+      slots.length = 0;
+      access.revision++;
+    },
     unmount() { for (const effect of effectSlots.values()) effect.cleanup?.(); },
     disconnect() { online = false; },
     receipt(result) { receipt = result; },
@@ -343,9 +355,10 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     run() { return mutation.mutationFn(attempts.at(-1)); },
     async settle() {
       const attempt = attempts.at(-1);
-      try { await mutation.onSuccess(await mutation.mutationFn(attempt), attempt); }
-      catch (reason) { error = reason; mutation.onError(reason, attempt); }
-      finally { pending = false; mutation.onSettled(); }
+      const current = mutation;
+      try { await current.onSuccess(await current.mutationFn(attempt), attempt); }
+      catch (reason) { error = reason; current.onError(reason, attempt); }
+      finally { pending = false; current.onSettled(); }
     },
     get dirty() { return draftExit.dirty; }, get dismissed() { return dismissed; },
     reject(reason) { error = reason; mutation.onError(reason, attempts.at(-1)); pending = false; mutation.onSettled(); },
@@ -660,7 +673,7 @@ test('transfer account setup starts in the source currency and explains incompat
 });
 
 test('a card statement starts compact and can review or restore the matching type and currency', () => {
-  const entry = accountEntry('web', { previousRoute: 'import', width: 320 });
+  const entry = accountEntry('web', { previousRoute: 'import', fromStatement: '1', width: 320 });
   entry.statementDestination.accountCreation.remember({
     originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope,
     type: 'credit', currency: 'CAD',
@@ -732,9 +745,49 @@ test('a card statement starts compact and can review or restore the matching typ
     [{ type: 'credit', currency: 'CAD', balanceCents: 2523 }]);
 });
 
+test('a same-revision return unlocks a verified statement form on its first render', () => {
+  const entry = accountEntry('web', { previousRoute: 'import', fromStatement: '1', width: 320 });
+  entry.statementDestination.accountCreation.remember({
+    originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope,
+    type: 'depository', currency: 'CAD',
+  });
+  entry.render();
+  const first = entry.render();
+  first('Account name').onChangeText('Cedar checking');
+  first('Balance held (CAD)').onChangeText('19.50');
+  const ready = entry.render();
+  assert.equal(ready('Add account').disabled, false);
+
+  entry.blur();
+  ready('Add account').onPress();
+  assert.deepEqual(entry.writes, []);
+  const resumed = entry.refocus();
+  assert.equal(resumed('Account name').editable, true);
+  assert.equal(resumed('Account name').value, 'Cedar checking');
+  assert.equal(resumed('Add account').disabled, false);
+
+  entry.access.status = 'checking';
+  const verifying = entry.render();
+  assert.equal(verifying('Account name').editable, false);
+  assert.equal(verifying('Add account').disabled, true);
+  resumed('Add account').onPress();
+  assert.deepEqual(entry.writes, []);
+
+  // A hidden React tree disconnects layout effects, preserving its state.
+  entry.hide();
+  entry.access.status = 'ready';
+  const visible = entry.render();
+  assert.equal(visible('Account name').editable, true);
+  assert.equal(visible('Balance held (CAD)').value, '19.50');
+  assert.equal(visible('Add account').disabled, false);
+  visible('Add account').onPress();
+  assert.deepEqual(entry.writes.map(({ currency, balanceCents }) => ({ currency, balanceCents })),
+    [{ currency: 'CAD', balanceCents: 1950 }]);
+});
+
 test('statement setup rejects stale review and save presses after sign-out or a household access change', async () => {
   const start = (platform) => {
-    const entry = accountEntry(platform, { previousRoute: 'import', width: 320 });
+    const entry = accountEntry(platform, { previousRoute: 'import', fromStatement: '1', width: 320 });
     entry.statementDestination.accountCreation.remember({
       originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope,
       type: 'depository', currency: 'EUR',
@@ -763,6 +816,88 @@ test('statement setup rejects stale review and save presses after sign-out or a 
   const lost = revoked.render();
   assert.equal(lost('Add account'), undefined);
   assert.equal(lost('ErrorNotice').message, 'Account access changed. Return to the statement to try again.');
+});
+
+test('an expired statement editor stays restricted across a remount before or after consuming the suggestion', () => {
+  const accessError = 'Account access changed. Return to the statement to try again.';
+  for (const consumed of [false, true]) {
+    const entry = accountEntry('web', { previousRoute: 'import', fromStatement: '1', width: 320 });
+    entry.statementDestination.accountCreation.remember({
+      originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope,
+      type: 'credit', currency: 'CAD',
+    });
+    let old;
+    if (consumed) {
+      entry.render();
+      const screen = entry.render();
+      screen('Account name').onChangeText('Travel card');
+      screen('Amount owed (CAD)').onChangeText('20.00');
+      old = entry.render()('Add account');
+      assert.equal(old.disabled, false);
+      // A surviving scene retains only the origin even if the route flag is removed.
+      entry.clearStatementFlag();
+    }
+    entry.rotateAccess();
+    assert.equal(entry.render()('Add account'), undefined);
+    old?.onPress();
+    const expired = entry.render();
+    assert.equal(expired('ErrorNotice').message, accessError);
+    assert.equal(expired('Account name'), undefined);
+    assert.equal(expired('CAD credit card'), undefined);
+    assert.equal(expired('Balance held (USD)'), undefined);
+    assert.deepEqual(entry.writes, []);
+    assert.deepEqual(entry.rpcWrites, []);
+  }
+
+  const reopened = accountEntry('web', { fromStatement: '1' });
+  assert.equal(reopened.render()('Add account'), undefined);
+  assert.equal(reopened.render()('ErrorNotice').message, accessError);
+  const outsideImport = accountEntry('web', { previousRoute: 'activity', fromStatement: '1' });
+  outsideImport.statementDestination.accountCreation.remember({
+    originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: outsideImport.sessionScope,
+    type: 'credit', currency: 'CAD',
+  });
+  assert.equal(outsideImport.render()('Add account'), undefined);
+  assert.equal(outsideImport.render()('ErrorNotice').message, accessError);
+  const ordinary = accountEntry('web', { previousRoute: 'import' });
+  assert.ok(ordinary.render()('Balance held (USD)'));
+  assert.ok(ordinary.render()('Add account'));
+});
+
+test('statement creation returns to Import after a remount only if the original save is confirmed', async () => {
+  for (const change of ['after-confirmation', 'exact-addition', 'unrelated', 'signed-out']) {
+    const entered = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const entry = accountEntry('web', { previousRoute: 'import', fromStatement: '1',
+      capture: () => { entered.resolve(); return response.promise; },
+      verifiedAccountAdded: (added) => (change === 'exact-addition' || change === 'signed-out') && added.accountId === 'created' &&
+        added.viewer === 'viewer' && added.householdId === 'home' && added.revision === 0 && added.sessionScope === entry.sessionScope,
+    });
+    entry.statementDestination.accountCreation.remember({
+      originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope,
+      type: 'depository', currency: 'CAD',
+    });
+    entry.render();
+    const screen = entry.render();
+    screen('Account name').onChangeText('Travel checking');
+    screen('Balance held (CAD)').onChangeText('20.00');
+    entry.render()('Add account').onPress();
+    const settling = entry.settle();
+    await entered.promise;
+    if (change !== 'after-confirmation') {
+      if (change === 'signed-out') entry.endCurrentSession();
+      entry.rotateAccess();
+      assert.equal(entry.render()('Add account'), undefined);
+    }
+    response.resolve({ id: 'created' });
+    await settling;
+    if (change === 'after-confirmation') entry.rotateAccess();
+    assert.equal(entry.render()('Add account'), undefined);
+    assert.equal(entry.rpcWrites.length, 1);
+    const shouldReturn = change === 'after-confirmation' || change === 'exact-addition';
+    if (shouldReturn) assert.ok(entry.render()('Returning to Import…'));
+    assert.equal(entry.dismissed, shouldReturn ? 1 : 0, change);
+  }
 });
 
 for (const platform of ['web', 'ios', 'android']) {

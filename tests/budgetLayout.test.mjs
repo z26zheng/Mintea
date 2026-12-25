@@ -3587,6 +3587,31 @@ test('short carry reviews reclaim space above the choices and keep actions outsi
   assert.equal(closed, 4);
 });
 
+test('Budget separates credits from the unpaid amounts and withholds stale calculations', () => {
+  const view = budgetView('BudgetSummary');
+  const month = '2026-12-01';
+  const result = budget.monthlyBudget({
+    month, capCents: 50_000, eligible: new Set(['internet', 'insurance']),
+    plans: [{ category_id: 'internet', month, bucket_type: 'fixed', planned_cents: 10_000 }],
+    targets: [{ category_id: 'insurance', start_month: month, due_month: month, target_cents: 5_000, opening_cents: 0 }],
+    activity: [{ id: 'internet', amountCents: -2_000 }, { id: 'insurance', amountCents: -500 }],
+  });
+  const props = { summary: result.headline, room: result.room, cap: result.cap, limits: result.total,
+    unplannedCents: result.unplannedCents, overCount: 0, canAdd: true, transactions: [] };
+  const brief = view.render(props);
+  assert.match(brief, /\$350\.00/);
+  assert.doesNotMatch(brief, /category credits/);
+  view.buttons.get('Budget calculation').onPress();
+  const details = view.render(props);
+  assert.match(details, /Cap room before reserves.*\$525\.00 left/);
+  assert.match(details, /Fixed reserves.*\$100\.00.*Fixed category credits.*\$20\.00/);
+  assert.match(details, /Irregular reserves.*\$50\.00.*Irregular category credits.*\$5\.00/);
+  assert.match(details, /Cap room after reserves.*\$350\.00 left.*stay available in their original categories/);
+  for (const state of [{ partialActivity: true }, { cachedActivity: true }, { capLoading: true }, { capError: true }]) {
+    assert.doesNotMatch(view.render({ ...props, ...state }), /category credits|Fixed reserves|Irregular reserves|Cap room after reserves/);
+  }
+});
+
 test('Budget exposes posted transactions and edit controls separately from its cap calculation', () => {
   const view = budgetView('BudgetSummary', { '../SpendingTransactions': {
     SpendingTransactions: ({ transactions, currency, showContext }) => `${transactions[0].id} ${currency} ${showContext ? 'with context' : ''}`,

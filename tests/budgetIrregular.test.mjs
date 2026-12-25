@@ -52,6 +52,8 @@ test('flexible limits pool unplanned and uncategorized actuals while cap actuals
     flexibleSpentCents: 16000,
     fixedReserveCents: 30000,
     irregularReserveCents: 11000,
+    fixedReserveCreditCents: 0,
+    irregularReserveCreditCents: 0,
     planRemainingCents: 24000,
     capRemainingCents: 29000,
     remainingCents: 24000,
@@ -86,11 +88,45 @@ test('credits, zero limits, overspending and unconfigured plans stay distinct', 
   ];
   const result = budgetFlexibleRoom(1000, rows, 50);
   assert.equal(result.fixedReserveCents, 1200);
+  assert.equal(result.fixedReserveCreditCents, 200);
+  assert.equal(result.irregularReserveCreditCents, 0);
   assert.equal(result.irregularReserveCents, 0);
   assert.equal(result.flexibleSpentCents, 350);
   assert.equal(result.remainingCents, -350);
   assert.equal(budgetFlexibleRoom(null, [{ bucket: 'flexible', plannedCents: null, spentCents: 0 }]).remainingCents, null);
   assert.equal(budgetFlexibleRoom(0, []).remainingCents, 0);
+});
+
+test('fixed and irregular credits remain in the right category without changing flexible room twice', () => {
+  for (const bucket of ['fixed', 'irregular']) {
+    const target = bucket === 'fixed' ? { plannedCents: 10_000 }
+      : { plannedCents: 8_000, irregularCommitmentCents: 10_000 };
+    for (const [spentCents, reserve, credit, room] of [
+      [-2_000, 12_000, 2_000, 40_000],
+      [0, 10_000, 0, 40_000],
+      [5_000, 5_000, 0, 40_000],
+      [10_000, 0, 0, 40_000],
+      [12_000, 0, 0, 38_000],
+    ]) {
+      const result = budgetFlexibleRoom(50_000, [{ bucket, ...target, spentCents }]);
+      assert.equal(result[bucket + 'ReserveCents'], reserve);
+      assert.equal(result[bucket + 'ReserveCreditCents'], credit);
+      assert.equal(result.capRemainingCents, room);
+      assert.equal(result.remainingCents, room);
+    }
+  }
+  const mixed = budgetFlexibleRoom(50_000, [
+    { bucket: 'fixed', plannedCents: 10_000, spentCents: -2_000 },
+    { bucket: 'fixed', plannedCents: 5_000, spentCents: 4_000 },
+    { bucket: 'irregular', plannedCents: null, irregularCommitmentCents: 7_000, spentCents: -1_500 },
+    { bucket: 'fixed', plannedCents: 0, spentCents: -300 },
+    { bucket: 'flexible', plannedCents: 35_000, spentCents: -800 },
+  ]);
+  assert.equal(mixed.fixedReserveCents - mixed.fixedReserveCreditCents, 11_000);
+  assert.equal(mixed.irregularReserveCents - mixed.irregularReserveCreditCents, 7_000);
+  assert.equal(mixed.fixedReserveCreditCents, 2_000);
+  assert.equal(mixed.irregularReserveCreditCents, 1_500);
+  assert.equal(mixed.remainingCents, 29_100);
 });
 
 test('large cents remain exact and unsupported totals fail closed', () => {
