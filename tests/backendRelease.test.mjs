@@ -12,6 +12,8 @@ const previousBillRelease = '20261224070000';
 const firstActivityRelease = '20261224080000';
 const splitActivityRelease = '20261224090000';
 const bridgeRelease = '20261224100000';
+const creditRelease = '20261224110000';
+const statementRpc = 'public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[])';
 const reviewDateRpc = 'public.set_credit_review_date(uuid,text,date,integer)';
 const bridgeRpc = 'public.simplefin_connection_action(text,uuid,uuid,uuid,text,uuid,text,text)';
 const revision = '01234567'.repeat(5);
@@ -182,7 +184,7 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223014000'/);
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223015000'/);
       assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
-      for (const signature of [...correctionRpcs, ...billPaymentRpcs, ...activityPageRpcs, bridgeRpc, reviewDateRpc]) assert.ok(args.at(-1).includes(signature));
+      for (const signature of [...correctionRpcs, ...billPaymentRpcs, ...activityPageRpcs, bridgeRpc, reviewDateRpc, statementRpc]) assert.ok(args.at(-1).includes(signature));
       return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? bridgeRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
@@ -193,7 +195,8 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
         private_bill_payment_guard: fail === 'missing-payment-result' ? undefined : fail !== 'missing-payment-guard',
         chronological_activity_guard: fail === 'missing-activity-result' ? undefined : fail !== 'missing-activity-guard',
         private_bridge_guard: fail === 'missing-bridge-result' ? undefined : fail !== 'missing-bridge-guard',
-        credit_review_guard: fail === 'missing-review-result' ? undefined : fail !== 'missing-review-guard' }]);
+        credit_review_guard: fail === 'missing-review-result' ? undefined : fail !== 'missing-review-guard',
+        statement_import_guard: fail === 'missing-statement-result' ? undefined : fail !== 'missing-statement-guard' }]);
     }
     if (capture) return stdout([{ populated, upgraded, compatible, protected: upgraded && hook }]);
     let command = args.slice(0, 2).join(' ');
@@ -314,6 +317,11 @@ test('failures and unclear remote state stop before the next deployment step', a
     await assert.rejects(interrupted.run(), /Could not verify the private SimpleFIN storage and RPC/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
   }
+  for (const fail of ['missing-statement-guard', 'missing-statement-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the reviewed bank statement RPC and receipts/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
   for (const fail of ['missing-review-guard', 'missing-review-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the private credit review dates and RPCs/);
@@ -429,7 +437,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= bridgeRelease ? bridgeRelease
+        const expected = step >= creditRelease ? creditRelease
+          : step >= bridgeRelease ? bridgeRelease
           : step >= splitActivityRelease ? splitActivityRelease
           : step >= firstActivityRelease ? firstActivityRelease
           : step >= previousBillRelease ? previousBillRelease
@@ -466,7 +475,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, csv_guard: true, transaction_edit_guard: false, private_goal_correction_guard: false,
-            private_bill_payment_guard: false, chronological_activity_guard: false, private_bridge_guard: false, credit_review_guard: false,
+            private_bill_payment_guard: false, chronological_activity_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
           }]);
           const marker = readFileSync('supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql', 'utf8');
           await db.exec('begin');
@@ -484,7 +493,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: false,
-            private_bill_payment_guard: false, chronological_activity_guard: false, private_bridge_guard: false, credit_review_guard: false,
+            private_bill_payment_guard: false, chronological_activity_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -501,7 +510,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
-            private_bill_payment_guard: false, chronological_activity_guard: false, private_bridge_guard: false, credit_review_guard: false,
+            private_bill_payment_guard: false, chronological_activity_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -555,7 +564,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
-            private_bill_payment_guard: true, chronological_activity_guard: false, private_bridge_guard: false, credit_review_guard: false,
+            private_bill_payment_guard: true, chronological_activity_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -639,7 +648,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     const expectedSchema = {
       contract: release, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
       savings_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
-      private_bill_payment_guard: true, chronological_activity_guard: true, private_bridge_guard: true, credit_review_guard: true,
+      private_bill_payment_guard: true, chronological_activity_guard: true, private_bridge_guard: true, credit_review_guard: true, statement_import_guard: true,
     };
     assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
     await asUser(db, owner, async () => {
@@ -894,7 +903,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       }
     }
     for (const drift of [
-      `delete from supabase_migrations.schema_migrations where version = '${release}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${creditRelease}'`,
       'grant create on schema mintea_credit to authenticated',
       'grant select on mintea_credit.reviews to service_role',
       'grant update (reviewed_on) on mintea_credit.reviews to authenticated',
@@ -916,6 +925,24 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       try {
         await db.exec(drift);
         assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, credit_review_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${release}'`,
+      'alter table mintea_statement_import.receipts disable row level security',
+      'grant update (inserted_lines) on mintea_statement_import.receipts to authenticated',
+      'drop policy statement_receipts_insert on mintea_statement_import.receipts',
+      `grant execute on function ${statementRpc} to anon`,
+      `alter function ${statementRpc} reset search_path`,
+      `alter function ${statementRpc} security definer`,
+      `drop function ${statementRpc}`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, statement_import_guard: false }], drift);
       } finally {
         await db.exec('rollback');
       }

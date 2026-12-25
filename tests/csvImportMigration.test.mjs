@@ -760,3 +760,93 @@ test('a posting-date review finds earlier authorizations and rejects a competing
       ('${household}', '${account}', '2027-01-03', -4900, 'Shoe repair', 'CAD', null)`);
   assert.deepEqual(await readOverlaps(db), [], 'an out-of-range competitor can still make an in-range pair ambiguous');
 }));
+
+const statementDestination = id(970);
+const statementAccount = {
+  name: 'Manual statement account', owner_user_id: owner, household_id: household, visibility: 'private',
+  type: 'depository', is_manual: true, plaid_item_id: null, plaid_account_id: null,
+};
+
+async function setupBankStatementAccount(db) {
+  await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,currency,visibility,is_manual)
+    values ($1,$2,$3,$4,'depository','CAD','private',true)`,
+  [statementDestination, household, owner, statementAccount.name]);
+}
+
+async function applyBankStatement(db, data, {
+  requestId = id(971), reader = owner, destination = statementAccount, format = 'simplefin',
+  approved = null, possible = null, overrides = null, pending = null,
+} = {}) {
+  return (await db.query(`select * from public.import_reviewed_bank_statement(
+    $1,'CAD',$2::jsonb,$3,$4,$5,$6::jsonb,$7::integer[],$8::integer[],$9::integer[],$10::integer[])`,
+  [statementDestination, JSON.stringify(data), format, reader, requestId, JSON.stringify(destination),
+    approved, possible, overrides, pending])).rows[0];
+}
+
+test('manual statements review adjacent-day duplicates and same-day lookalikes, with exact Mintea request recovery', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,original_description,currency)
+    values ($1,$4,$5,'2026-12-21',-2000,'Market','Market · original memo','CAD'),
+      ($2,$4,$5,$6,-3000,'Coffee','Coffee','CAD'), ($3,$4,$5,'2026-12-19',2500,'Shop','Shop','CAD')`,
+  [id(973), id(974), id(975), household, statementDestination, date]);
+  const data = [statementRow(2, -2000, 'Market'), statementRow(3, -3000, 'Coffee'), statementRow(4, -2500, 'Shop')];
+  await asOwner(db);
+  const review = await applyBankStatement(db, data);
+  assert.deepEqual(review.new_lines, [4]);
+  assert.deepEqual(review.exact_match_lines, []);
+  assert.deepEqual(review.possible_match_lines, [2, 3]);
+  const approval = { approved: [3, 4], possible: [2, 3], overrides: [3], pending: [] };
+  assert.equal((await applyBankStatement(db, data, approval)).inserted_count, 2);
+  assert.equal((await applyBankStatement(db, data, approval)).inserted_count, 2);
+  const recovered = await applyBankStatement(db, data);
+  assert.deepEqual(recovered.exact_match_lines, [3, 4]);
+  assert.deepEqual(recovered.new_lines, []);
+  assert.deepEqual(recovered.possible_match_lines, [2]);
+  assert.equal(recovered.inserted_count, 0);
+  await assert.rejects(applyBankStatement(db, data, { ...approval, approved: [2, 3, 4], overrides: [2, 3] }), { code: '40001' });
+  const fresh = await applyBankStatement(db, data, { requestId: id(972) });
+  assert.deepEqual(fresh.new_lines, []);
+  assert.deepEqual(fresh.possible_match_lines, [2, 3, 4]);
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1', [statementDestination])).rows[0].count, 5);
+}));
+
+test('an earlier bank statement review cannot approve a changed audience, reader or linked state', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const data = [statementRow(2, -900, 'Private preview fixture')];
+  const approval = { approved: [2], possible: [], overrides: [], pending: [] };
+  await asOwner(db);
+  assert.deepEqual((await applyBankStatement(db, data)).new_lines, [2]);
+  await db.exec('reset role');
+  await db.query("update accounts set visibility='family' where id=$1", [statementDestination]);
+  await asOwner(db);
+  await assert.rejects(applyBankStatement(db, data, approval), { code: '40001' });
+  await assert.rejects(applyBankStatement(db, data, { ...approval, reader: other }), { code: '42501' });
+  await db.exec('reset role');
+  await db.query("update accounts set visibility='private', is_manual=false, plaid_item_id=$2, plaid_account_id='linked-fixture' where id=$1",
+    [statementDestination, item]);
+  await asOwner(db);
+  await assert.rejects(applyBankStatement(db, data, approval), { code: '40001' });
+  await assert.rejects(applyBankStatement(db, data, { ...approval, destination: {
+    ...statementAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'linked-fixture',
+  } }), { code: '42501' });
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1', [statementDestination])).rows[0].count, 0);
+  await db.exec('reset role');
+  assert.equal((await db.query('select count(*)::int as count from mintea_statement_import.receipts')).rows[0].count, 0);
+}));
+
+test('the statement SDK sends locked destination evidence and the Mintea request key without bank IDs', async () => {
+  const calls = [];
+  const client = { rpc(name, args) {
+    calls.push({ name, args });
+    return { single: async () => ({ data: { new_lines: [2], exact_match_lines: [], possible_match_lines: [], pending_match_lines: [],
+      pending_match_deadlines: {}, inserted_count: 0, preview_changed: false }, error: null }) };
+  } };
+  await prepareCsvImport(client, {
+    accountId: statementDestination, currency: 'CAD', rows: [{ line: 2, date, amountCents: -900, description: 'Fictional market' }],
+    bankStatement: { format: 'qfx', readerId: owner, requestId: id(971), destination: statementAccount },
+  });
+  assert.deepEqual(calls, [{ name: 'import_reviewed_bank_statement', args: {
+    p_account_id: statementDestination, p_currency: 'CAD', p_rows: [statementRow(2, -900, 'Fictional market')],
+    p_format: 'qfx', p_reader_id: owner, p_request_id: id(971), p_destination: statementAccount,
+  } }]);
+});

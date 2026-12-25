@@ -1,0 +1,172 @@
+-- Bank statements reuse the CSV review and add destination binding and a
+-- Mintea request receipt. Never store provider identifiers or source files.
+create schema mintea_statement_import;
+revoke all on schema mintea_statement_import from public, anon, authenticated, service_role;
+grant usage on schema mintea_statement_import to authenticated;
+
+create table mintea_statement_import.receipts (
+  reader_id uuid not null,
+  household_id uuid not null,
+  request_id uuid not null,
+  account_id uuid not null references public.accounts(id) on delete cascade,
+  input_digest bytea not null,
+  approval_digest bytea not null,
+  inserted_lines integer[] not null,
+  primary key (reader_id, request_id),
+  foreign key (household_id, reader_id) references public.household_members(household_id, user_id) on delete cascade
+);
+alter table mintea_statement_import.receipts enable row level security;
+revoke all on mintea_statement_import.receipts from public, anon, authenticated, service_role;
+grant select, insert on mintea_statement_import.receipts to authenticated;
+create policy statement_receipts_reader on mintea_statement_import.receipts for select to authenticated
+  using (reader_id = (select auth.uid()) and household_id = (
+    select profile.household_id from public.profiles profile where profile.id = (select auth.uid())));
+create policy statement_receipts_insert on mintea_statement_import.receipts for insert to authenticated
+  with check (reader_id = (select auth.uid()) and household_id = (
+    select profile.household_id from public.profiles profile where profile.id = (select auth.uid())));
+
+create function public.import_reviewed_bank_statement(
+  p_account_id uuid, p_currency text, p_rows jsonb, p_format text, p_reader_id uuid, p_request_id uuid,
+  p_destination jsonb, p_approved_lines integer[] default null, p_reviewed_possible_lines integer[] default null,
+  p_override_lines integer[] default null, p_reviewed_pending_lines integer[] default null
+)
+returns table (
+  new_lines integer[], exact_match_lines integer[], possible_match_lines integer[],
+  pending_match_lines integer[], pending_match_deadlines jsonb, inserted_count integer, preview_changed boolean
+)
+language plpgsql security invoker set search_path = '' as $$
+declare
+  destination public.accounts%rowtype;
+  previous mintea_statement_import.receipts%rowtype;
+  preview record;
+  available_lines integer[];
+  exact_lines integer[];
+  possible_lines integer[];
+  nearby_lines integer[];
+  pending_lines integer[];
+  expected_lines integer[];
+  input_hash bytea;
+  approval_hash bytea;
+  manual_account boolean;
+  written integer;
+begin
+  if not coalesce(public.financial_mfa_authorized(), false) or p_format is null or p_format not in ('simplefin', 'ofx', 'qfx') or p_request_id is null
+    or p_reader_id is null or p_reader_id is distinct from (select auth.uid())
+    or jsonb_typeof(p_destination) is distinct from 'object' then
+    raise exception 'Verify your account and review the statement again.' using errcode = '42501';
+  end if;
+
+  -- The existing matcher validates MFA, scope, currency and rows, and holds
+  -- the profile and account locks through this entire preview or commit.
+  select * into strict preview from public.import_reviewed_csv_transactions_v3(p_account_id, p_currency, p_rows);
+  select account.* into destination from public.accounts account
+    where account.id = p_account_id and not account.is_hidden and account.deleted_at is null
+      and account.merged_into_account_id is null and account.type in ('credit', 'depository');
+  if not found or p_destination is distinct from jsonb_build_object(
+    'name', destination.name, 'owner_user_id', destination.owner_user_id, 'household_id', destination.household_id,
+    'visibility', destination.visibility, 'type', destination.type, 'is_manual', destination.is_manual,
+    'plaid_item_id', destination.plaid_item_id, 'plaid_account_id', destination.plaid_account_id
+  ) then
+    raise exception 'The destination account changed. Choose it again and review the import.' using errcode = '40001';
+  end if;
+  manual_account := destination.is_manual and destination.plaid_item_id is null and destination.plaid_account_id is null;
+  if p_format = 'simplefin' and (not manual_account or destination.owner_user_id <> p_reader_id) then
+    raise exception 'Choose your own manual bank or card account for this SimpleFIN statement.' using errcode = '42501';
+  end if;
+
+  input_hash := sha256(convert_to(jsonb_build_array(p_account_id, p_currency, p_format, p_destination, p_rows)::text, 'UTF8'));
+  approval_hash := sha256(convert_to(jsonb_build_array(
+    p_approved_lines, p_reviewed_possible_lines, p_reviewed_pending_lines, p_override_lines
+  )::text, 'UTF8'));
+  select * into previous from mintea_statement_import.receipts receipt
+    where receipt.reader_id = p_reader_id and receipt.request_id = p_request_id;
+  if found and (previous.account_id <> p_account_id or previous.input_digest <> input_hash or
+      (p_approved_lines is not null and previous.approval_digest <> approval_hash)) then
+    raise exception 'This statement request has already been used. Review the import again.' using errcode = '40001';
+  end if;
+
+  exact_lines := preview.exact_match_lines;
+  possible_lines := preview.possible_match_lines;
+  if manual_account then
+    -- Statement posting dates and the household's reporting dates may
+    -- differ by a day. Only a signed amount and matching description can
+    -- make that adjacent-date row a possible match.
+    select array(
+      select row.line from jsonb_to_recordset(p_rows) as row(line integer, date date, description text, original_description text, amount_cents bigint)
+      where row.line = any(preview.new_lines) and row.date between date '1000-01-01' and date '9999-12-31'
+        and exists (
+          select 1 from public.transactions tx
+          where tx.account_id = destination.id and tx.household_id = destination.household_id
+            and tx.currency = destination.currency and tx.amount_cents = row.amount_cents
+            and tx.date between row.date - 1 and row.date + 1 and tx.date <> row.date
+            and not tx.is_pending and tx.deleted_at is null and tx.parent_id is null
+            and (lower(regexp_replace(btrim(tx.description), '\s+', ' ', 'g')) =
+              lower(regexp_replace(btrim(row.description), '\s+', ' ', 'g'))
+              or lower(regexp_replace(btrim(coalesce(nullif(btrim(tx.original_description), ''), tx.description)), '\s+', ' ', 'g')) =
+              lower(regexp_replace(btrim(coalesce(nullif(btrim(row.original_description), ''), row.description)), '\s+', ' ', 'g')))
+        )
+      order by row.line
+    ) into nearby_lines;
+    -- Distinct transactions can share the same date, signed amount and payee.
+    -- Without a stored provider ID, let the reader decide from the statement.
+    possible_lines := array(select distinct line from unnest(possible_lines || exact_lines || nearby_lines) entry(line) order by line);
+    exact_lines := '{}'::integer[];
+  end if;
+  available_lines := array(select line from unnest(preview.new_lines) entry(line) where not (line = any(possible_lines)) order by line);
+
+  if previous.request_id is not null then
+    -- A lost response followed by the same approved request never inserts
+    -- again. A status-only check identifies the rows this request committed.
+    exact_lines := array(select distinct line from unnest(exact_lines || previous.inserted_lines) entry(line) order by line);
+    available_lines := array(select line from unnest(available_lines) entry(line) where not (line = any(exact_lines)) order by line);
+    possible_lines := array(select line from unnest(possible_lines) entry(line) where not (line = any(exact_lines)) order by line);
+    pending_lines := array(select line from unnest(preview.pending_match_lines) entry(line) where not (line = any(exact_lines)) order by line);
+    return query select available_lines, exact_lines, possible_lines, pending_lines, preview.pending_match_deadlines,
+      case when p_approved_lines is null then 0 else cardinality(previous.inserted_lines) end, false;
+    return;
+  end if;
+
+  if p_approved_lines is null then
+    return query select available_lines, exact_lines, possible_lines, preview.pending_match_lines, preview.pending_match_deadlines, 0, false;
+    return;
+  end if;
+
+  expected_lines := array(select distinct line from unnest(available_lines || p_override_lines) entry(line) order by line);
+  if p_override_lines is null or p_approved_lines is distinct from expected_lines
+    or p_reviewed_possible_lines is distinct from possible_lines or p_reviewed_pending_lines is distinct from preview.pending_match_lines
+    or not (p_override_lines <@ possible_lines)
+    or cardinality(p_override_lines) <> (select count(distinct line) from unnest(p_override_lines) entry(line))
+    or cardinality(expected_lines) = 0 then
+    return query select available_lines, exact_lines, possible_lines, preview.pending_match_lines, preview.pending_match_deadlines, 0, true;
+    return;
+  end if;
+
+  insert into mintea_statement_import.receipts (reader_id, household_id, request_id, account_id, input_digest, approval_digest, inserted_lines)
+  values (p_reader_id, destination.household_id, p_request_id, destination.id, input_hash, approval_hash, expected_lines);
+  insert into public.transactions (
+    household_id, account_id, date, amount_cents, currency, description, original_description, is_hidden, needs_review
+  )
+  select destination.household_id, destination.id, row.date, row.amount_cents, destination.currency, btrim(row.description),
+    coalesce(nullif(btrim(row.original_description), ''), btrim(row.description)), coalesce(row.hidden, false), true
+  from jsonb_to_recordset(p_rows) as row(line integer, date date, amount_cents bigint, description text, original_description text, hidden boolean)
+  where row.line = any(expected_lines);
+  get diagnostics written = row_count;
+  return query select available_lines, exact_lines, possible_lines, preview.pending_match_lines, preview.pending_match_deadlines, written, false;
+end
+$$;
+
+revoke all on function public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[])
+  from public, anon, authenticated, service_role;
+grant execute on function public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[])
+  to authenticated;
+
+do $release$
+begin
+  update mintea_deploy.backend set contract = '20261224120000', revision = null
+    where singleton and contract = '20261224110000';
+  if not found then
+    raise exception 'Could not verify the previous Mintea backend contract';
+  end if;
+end
+$release$;
+notify pgrst, 'reload schema';
