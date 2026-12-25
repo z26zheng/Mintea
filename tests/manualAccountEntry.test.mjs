@@ -118,7 +118,7 @@ function recoveryStorage() {
 }
 
 function accountEntry(platform, { transferSetup, recordActivity, activityReturn, invalidateQueries, verifyAfterReturn, destinationCurrency,
-  width = 1280, storage = recoveryStorage(), capture } = {}) {
+  width = 1280, storage = recoveryStorage(), capture, previousRoute } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -127,6 +127,8 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
   const routes = [];
   const creations = [];
   const access = { revision: 0, status: 'ready' };
+  const statementDestination = createStatementDestinationSetup();
+  const navigation = { getState: () => ({ index: 1, routes: [{ key: previousRoute }, { key: 'new-account' }] }) };
   const monitor = { getSnapshot: () => access, verifiedScope: () => access.status === 'ready' ? 'verified' : undefined,
     verifiedAccountAdded: ({ accountId, revision }) => accountId === 'created' && revision + 1 === access.revision,
     verifyAfterReturn };
@@ -212,7 +214,10 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
       useWindowDimensions: () => ({ width, fontScale: 1 }),
     },
-    'expo-router': { Link: 'Link', useIsFocused: () => focused, useLocalSearchParams: () => ({ transferSetup, recordActivity, activityReturn }) },
+    'expo-router': {
+      Link: 'Link', useIsFocused: () => focused, useLocalSearchParams: () => ({ transferSetup, recordActivity, activityReturn }),
+      useNavigation: () => navigation, useRoute: () => ({ key: 'new-account' }),
+    },
     '../../lib/routeModal': {
       useReplaceRouteModal: () => (route) => routes.push(route),
       useRememberCreatedAccountFocus: () => (receipt) => creations.push(receipt),
@@ -262,7 +267,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     '../../components/useDraftExit': { useDraftExit: (input) => { draftExit = input; return {}; } },
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed, recording,
       finish: (saved) => { completed = true; recording = saved; }, take: () => { if (taken) return false; taken = true; return true; },
-    }), useTransferAccountSetup: () => ({ monitor, revision: access.revision, handoff: {
+    }), useStatementSetup: () => ({ statementDestination }), useTransferAccountSetup: () => ({ monitor, revision: access.revision, handoff: {
       confirm: (...args) => transferConfirmations.push(args), destinationCurrency: () => destinationCurrency,
     } }),
     },
@@ -307,7 +312,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
   }
   return {
     access, accounts, routes, creations, defaultCurrency, options, profile, render, retries, writes, focus, rpcWrites, receiptReads, transferConfirmations,
-    followUp, controls, doc, monitor, writeSignals,
+    followUp, controls, doc, monitor, writeSignals, statementDestination,
     get sessionScope() { return sessionScope; },
     paint() { for (const [id, callback] of [...frames]) { frames.delete(id); callback(); } },
     changeSession() { sessionScope = {}; },
@@ -636,6 +641,46 @@ test('transfer account setup starts in the source currency and explains incompat
   entry.render();
   assert.equal(entry.dirty, false);
   assert.deepEqual(entry.writes, []);
+});
+
+test('statement account setup starts with editable compatible choices and guards incompatible saves', () => {
+  const entry = accountEntry('web', { previousRoute: 'import' });
+  entry.statementDestination.accountCreation.remember({
+    originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope,
+    type: 'credit', currency: 'CAD',
+  });
+  entry.render();
+  let screen = entry.render();
+  assert.equal(entry.dirty, false);
+  assert.deepEqual(entry.writes, []);
+  assert.equal(screen('ManualCurrencyPicker').value, 'CAD');
+  assert.equal(screen('Credit card')['aria-checked'], true);
+  assert.ok(screen('We selected a CAD credit card to match your statement. Check the details before adding it.'));
+
+  screen('Account name').onChangeText('Travel card');
+  screen('Amount owed (CAD)').onChangeText('25.23');
+  screen('ManualCurrencyPicker').onSelect('USD');
+  screen = entry.render();
+  assert.equal(screen('Add account').disabled, true);
+  assert.ok(screen('Choose a CAD credit card to use this statement.'));
+  screen('Add account').onPress();
+  assert.deepEqual(entry.writes, []);
+
+  screen('ManualCurrencyPicker').onSelect('CAD');
+  entry.render()('Cash or bank').onPress();
+  screen = entry.render();
+  assert.equal(screen('Cash or bank')['aria-checked'], true);
+  assert.equal(screen('Add account').disabled, true);
+  screen('Add account').onPress();
+  assert.deepEqual(entry.writes, []);
+
+  screen('Credit card').onPress();
+  screen = entry.render();
+  assert.equal(screen('Amount owed (CAD)').value, '25.23');
+  assert.equal(screen('Add account').disabled, false);
+  screen('Add account').onPress();
+  assert.deepEqual(entry.writes.map(({ type, currency, balanceCents }) => ({ type, currency, balanceCents })),
+    [{ type: 'credit', currency: 'CAD', balanceCents: 2523 }]);
 });
 
 for (const platform of ['web', 'ios', 'android']) {

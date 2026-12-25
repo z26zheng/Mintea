@@ -403,13 +403,17 @@ type AccountOutcomeTarget = {
 export type AccountAccessReceipt = AccountOutcomeTarget & { sessionScope: object };
 export type AccountRecordingReceipt = AccountAccessReceipt;
 
-export type StatementDestinationSuggestion = AccountAccessReceipt & { originatingRoute: string; destinationIdentity: string };
+type StatementSetupScope = Omit<AccountAccessReceipt, 'accountId'> & { originatingRoute: string };
+export type StatementDestinationSuggestion = StatementSetupScope & { accountId: string; destinationIdentity: string };
+export type StatementAccountSuggestion = StatementSetupScope & { type: 'depository' | 'credit'; currency: string };
 
-/** One in-memory destination hint for the Import route pushed from an account. */
-export function createStatementDestinationSetup() {
-  let pending: StatementDestinationSuggestion | undefined;
+function createStatementSuggestion<T extends StatementSetupScope>() {
+  let pending: T | undefined;
   return {
-    remember(suggestion: StatementDestinationSuggestion) { pending = suggestion; },
+    remember(suggestion: T) { pending = suggestion; },
+    clear(originatingRoute: string) {
+      if (pending?.originatingRoute === originatingRoute) pending = undefined;
+    },
     take(originatingRoute: string | undefined, viewer: string, householdId: string, revision: number, sessionScope: object) {
       const suggestion = pending;
       pending = undefined;
@@ -418,6 +422,14 @@ export function createStatementDestinationSetup() {
         return suggestion;
       }
     },
+  };
+}
+
+/** One in-memory hint in each direction between Import and an account route. */
+export function createStatementDestinationSetup() {
+  return {
+    ...createStatementSuggestion<StatementDestinationSuggestion>(),
+    accountCreation: createStatementSuggestion<StatementAccountSuggestion>(),
   };
 }
 
