@@ -211,7 +211,12 @@ file has two identical coffee purchases on the next day and Activity has
 one matching purchase, only one line is a possible match. Check the other
 line under new purchases. Preview again if a prior review has changed.
 A confirmed receipt still identifies rows you already imported.
-[Statement import contract](../../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql) · [Matching rules](../../supabase/migrations/20261225152000_match_manual_statement_occurrences.sql)
+
+If two stores charged you the same amount on Monday and one of those
+charges appears on Tuesday’s statement, the Monday match can move to
+an equally good alternative. This keeps both charges available for review.
+Mintea keeps the stronger same-day match when the two differ in quality.
+[Statement import contract](../../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql) · [Matching rules](../../supabase/migrations/20261225161000_reassign_manual_statement_matches.sql)
 
 ### CAMT.053 bank files
 

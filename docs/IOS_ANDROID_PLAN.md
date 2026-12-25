@@ -710,8 +710,8 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Backend.** The local populated rehearsal reached all 241 migrations and
-   contract `20261225152000`. Repeat the checks on the release environment.
+1. **Backend.** The local populated rehearsal reached all 242 migrations and
+   contract `20261225161000`. Repeat the checks on the release environment.
    Verify the authorization cutover, row access,
    authentication assurance, private storage and the matching Edge revision.
    Verify email delivery and suppression in staging before enabling hosted
