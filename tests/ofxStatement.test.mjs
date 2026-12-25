@@ -40,6 +40,44 @@ test('XML card statements retain local posting dates and original charge and ref
   ]);
 });
 
+test('XML comments preserve the statement, leaf whitespace and physical posting lines', () => {
+  const text = credit
+    .replace('\n<?OFX', '\r\n<!-- Fake <OFX> and <STMTTRN> -->\r\n<?OFX')
+    .replace('\n<OFX>', '\n<!-- First\rsecond -->\n<OFX>')
+    .replace('Garden &amp; Tea', 'Garden<!-- private &fixture; --> &amp; <!-- ignored -->Tea')
+    .replace('<STMTTRN><DTPOSTED>20260301', '<!-- two\r\nlines -->\n    <STMTTRN><DTPOSTED>20260301') +
+    '\n<!-- after the root -->';
+  const result = parseOfxStatement(text, 2);
+  assert.deepEqual(result.grid, parseOfxStatement(credit, 2).grid);
+  assert.deepEqual(result.lines, [1, 8, 11]);
+  assert.throws(() => parseOfxStatement(text, 1), /shorter date range/);
+
+  const bare = credit.slice(credit.indexOf('<OFX>'));
+  const boundaryComment = `<!--${'x'.repeat(4089)}-->`;
+  assert.deepEqual(parseOfxStatement(boundaryComment + bare, 2).grid, result.grid);
+  assert.throws(() => parseOfxStatement(boundaryComment + '\n' + bare, 2), /incomplete or malformed/);
+});
+
+test('XML comment support keeps malformed comments, other declarations and split entities invalid', () => {
+  for (const file of [
+    credit.replace('<OFX>', '<!-- unterminated <OFX>'),
+    credit.replace('<OFX>', '<!-- interior -- delimiter --><OFX>'),
+    credit.replace('<OFX>', '<!-- trailing hyphen ---><OFX>'),
+    credit.replace('<OFX>', `<!--${'x'.repeat(4096)}--><OFX>`),
+    credit.replace('<OFX>', '<!DOCTYPE OFX [<!ENTITY outside "unexpected">]><OFX>'),
+    credit.replace('<OFX>', '<?different fixture="yes"?><OFX>'),
+    credit.replace('<BANKTRANLIST>', '<BANKTRANLIST><!-- inner -- delimiter -->'),
+    credit.replace('</OFX>', '</OFX><!-- incomplete'),
+    credit.replace('</OFX>', '</OFX>&#32;'),
+    credit.replace('&amp;', '&am<!-- split -->p;'),
+    credit.replace('&amp;', '<!-- before -->&unknown;'),
+    credit.replace('&amp;', '<![CDATA[&]]>'),
+    statement().replace('<STMTTRN>', '<!-- SGML is unchanged --><STMTTRN>'),
+  ]) {
+    assert.throws(() => parseOfxStatement(file, 2), /incomplete or malformed/);
+  }
+});
+
 test('incomplete, multi-account, unsupported and contradictory statements fail atomically', () => {
   for (const [text, message] of [
     [statement().replace('</STMTTRN>', ''), /incomplete or malformed/],

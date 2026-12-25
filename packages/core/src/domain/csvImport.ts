@@ -502,6 +502,11 @@ export function parseCsvAmount(raw: string, format: CsvAmountFormat = 'decimal-p
   // Require a nonzero first thousands group. In particular, 0,250 must
   // never be interpreted as 250 units of the currency.
   text = text.replace(/^[$£€¥]\s*|\s*[$£€¥]$/, '');
+  // Some statements group thousands with regular, nonbreaking or narrow
+  // nonbreaking spaces. Validate one consistent separator before removing it.
+  if (/^[1-9]\d{0,2}([ \u00a0\u202f])\d{3}(?:\1\d{3})*(?:[.,]\d{1,2})?$/.test(text)) {
+    text = text.replace(/[ \u00a0\u202f]/g, '');
+  }
   const decimalComma = format === 'decimal-comma';
   const parts = text.match(decimalComma
     ? /^(\d+|[1-9]\d{0,2}(?:\.\d{3})+)?(?:,(\d{1,2}))?$/

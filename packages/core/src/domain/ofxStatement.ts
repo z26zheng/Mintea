@@ -16,14 +16,23 @@ const singleStatementTags: Record<string, string> = {
   STMTRS: 'statement', CCSTMTRS: 'statement', BANKACCTFROM: 'source', CCACCTFROM: 'source', BANKTRANLIST: 'transactions',
 };
 
+const maximumPrologLength = 4096;
+const maximumTagLength = 64;
+
+function xmlCommentEnd(text: string, start: number) {
+  const end = text.indexOf('--', start + 4);
+  if (end < 0 || text[end + 2] !== '>') throw malformed();
+  return end + 3;
+}
+
 function documentStart(text: string) {
-  const root = /<OFX\s*>/i.exec(text);
-  if (!root || root.index > 4096) throw malformed();
-  const header = text.slice(0, root.index).trim();
-  if (!header) return { index: root.index, sgml: false };
-  if (/^OFXHEADER\s*:\s*100\b/i.test(header)) {
+  const prolog = text.slice(0, maximumPrologLength);
+  let index = prolog.length - prolog.trimStart().length;
+  if (/^OFXHEADER\s*:\s*100\b/i.test(prolog.slice(index))) {
+    const root = /<OFX\s*>/i.exec(text);
+    if (!root || root.index > maximumPrologLength) throw malformed();
     const fields = new Map<string, string>();
-    for (const line of header.split(/\r\n?|\n/)) {
+    for (const line of text.slice(0, root.index).trim().split(/\r\n?|\n/)) {
       if (!line.trim()) continue;
       const match = /^([A-Z]+):\s*([A-Z0-9._-]+)\s*$/i.exec(line);
       if (!match || fields.has(match[1]!.toUpperCase())) throw malformed();
@@ -33,16 +42,28 @@ function documentStart(text: string) {
         ['SECURITY', 'COMPRESSION'].some((field) => fields.has(field) && fields.get(field) !== 'NONE')) throw unsupported();
     return { index: root.index, sgml: true };
   }
-  // Only recognize XML/OFX headers. No general processing instructions,
-  // attributes, external declarations or network-backed parsing are used.
-  const xml = header.replace(/^<\?xml\s+version\s*=\s*(['"])1\.[01]\1(?:\s+encoding\s*=\s*(['"])[A-Za-z0-9._-]+\2)?(?:\s+standalone\s*=\s*(['"])(?:yes|no)\3)?\s*\?>\s*/i, '');
-  const ofx = xml.replace(/^<\?OFX\s+(?:[A-Z]+\s*=\s*(?:"[A-Za-z0-9._-]+"|'[A-Za-z0-9._-]+')\s*)+\?>\s*$/i, (match) => {
-    if (!/\bOFXHEADER\s*=\s*['"]200['"]/i.test(match) || !/\bVERSION\s*=\s*['"]2\d\d['"]/i.test(match) ||
-        (/\bSECURITY\s*=/i.test(match) && !/\bSECURITY\s*=\s*['"]NONE['"]/i.test(match))) throw unsupported();
-    return '';
-  });
-  if (ofx) throw malformed();
-  return { index: root.index, sgml: false };
+
+  function skipCommentsAndWhitespace() {
+    while (index < prolog.length) {
+      if (/\s/.test(prolog[index]!)) index++;
+      else if (prolog.startsWith('<!--', index)) index = xmlCommentEnd(prolog, index);
+      else break;
+    }
+  }
+
+  // The only recognized declarations are the XML and OFX headers.
+  const xml = /^<\?xml\s+version\s*=\s*(['"])1\.[01]\1(?:\s+encoding\s*=\s*(['"])[A-Za-z0-9._-]+\2)?(?:\s+standalone\s*=\s*(['"])(?:yes|no)\3)?\s*\?>/i.exec(prolog.slice(index));
+  index += xml?.[0].length ?? 0;
+  skipCommentsAndWhitespace();
+  const ofx = /^<\?OFX\s+(?:[A-Z]+\s*=\s*(?:"[A-Za-z0-9._-]+"|'[A-Za-z0-9._-]+')\s*)+\?>/i.exec(prolog.slice(index))?.[0];
+  if (ofx) {
+    if (!/\bOFXHEADER\s*=\s*['"]200['"]/i.test(ofx) || !/\bVERSION\s*=\s*['"]2\d\d['"]/i.test(ofx) ||
+        (/\bSECURITY\s*=/i.test(ofx) && !/\bSECURITY\s*=\s*['"]NONE['"]/i.test(ofx))) throw unsupported();
+    index += ofx.length;
+    skipCommentsAndWhitespace();
+  }
+  if (!/^<OFX\s*>/.test(text.slice(index, index + maximumTagLength + 1))) throw malformed();
+  return { index, sgml: false };
 }
 
 const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -62,7 +83,7 @@ function content(value: string, sgml: boolean) {
     }
     if (sgml && !key.startsWith('#')) return match;
     throw malformed();
-  }).trim();
+  });
 }
 
 function readDocument(text: string, rowLimit: number) {
@@ -81,21 +102,32 @@ function readDocument(text: string, rowLimit: number) {
       if (next === 10 || (next === 13 && text.charCodeAt(cursor) !== 10)) line++;
     }
   }
+  function readText(node: Element | undefined) {
+    let value = '';
+    for (;;) {
+      const nextTag = text.indexOf('<', cursor);
+      const end = nextTag === -1 ? text.length : nextTag;
+      const segment = text.slice(cursor, end);
+      if (segment.trim()) {
+        if (!node || node.children.length || node.value || (sgml && aggregates.has(node.name))) throw malformed();
+        // Decode each segment separately. A comment cannot join a broken
+        // entity or turn the decoded characters into XML.
+        value += content(segment, sgml);
+      } else value += segment;
+      advance(end);
+      if (sgml || !text.startsWith('<!--', cursor)) return value.trim();
+      advance(xmlCommentEnd(text, cursor));
+    }
+  }
   advance(index);
   while (cursor < text.length) {
-    const before = text.indexOf('<', cursor);
-    const endText = before === -1 ? text.length : before;
     const node = stack.at(-1);
-    const value = text.slice(cursor, endText).trim();
-    if (value) {
-      if (!node || node.children.length || node.value || (sgml && aggregates.has(node.name))) throw malformed();
-      node.value = content(value, sgml);
-    }
-    advance(endText);
+    const value = readText(node);
+    if (node && value) node.value = value;
     if (cursor === text.length) break;
 
     const nameEnd = text.indexOf('>', cursor + 1);
-    if (nameEnd < 0 || nameEnd - cursor > 64) throw malformed();
+    if (nameEnd < 0 || nameEnd - cursor > maximumTagLength) throw malformed();
     const tag = /^<(\/?)([A-Za-z][A-Za-z0-9._-]*)(\s*\/?)\s*>$/.exec(text.slice(cursor, nameEnd + 1));
     if (!tag) throw malformed();
     const [, closing, rawName, suffix] = tag;

@@ -376,6 +376,48 @@ test('money parsing refuses ambiguous separators, fractional cents, and unsafe a
   assert.equal(parseCsvAmount('90071992547409.91'), Number.MAX_SAFE_INTEGER);
 });
 
+test('money parsing accepts consistent space grouping with either decimal convention', () => {
+  for (const separator of [' ', '\u00a0', '\u202f']) {
+    assert.equal(parseCsvAmount(`1${separator}234${separator}567.89`), 123456789);
+    assert.equal(parseCsvAmount(`€−1${separator}234,56`, 'decimal-comma'), -123456);
+    assert.equal(parseCsvAmount(`(1${separator}234,56 €)`, 'decimal-comma'), -123456);
+    assert.equal(parseCsvAmount(`1${separator}234`, 'decimal-comma'), 123400);
+    assert.equal(parseCsvAmount(`1${separator}234,56`, 'decimal-point'), null);
+    assert.equal(parseCsvAmount(`1${separator}234.56`, 'decimal-comma'), null);
+  }
+  assert.equal(parseCsvAmount('90\u202f071\u202f992\u202f547\u202f409.91'), Number.MAX_SAFE_INTEGER);
+  for (const amount of [
+    '1 23.45', '1234 567.89', '0 123.45', '1  234.56', '1 234 56', '1 234.5 6',
+    '1\u00a0234\u202f567.89', '1\t234.56', '1\u2009234.56', '1 234,567', '1 234.567',
+    '1,234 567.89', '1 234,567.89', '1 234.567,89', '1 234e2', '1 234.56-+',
+    '90\u202f071\u202f992\u202f547\u202f409.92',
+  ]) {
+    assert.equal(parseCsvAmount(amount, 'decimal-point'), null, amount);
+    assert.equal(parseCsvAmount(amount, 'decimal-comma'), null, amount);
+  }
+});
+
+test('regional CSV grouping detects decimal comma with signed cents and keeps ambiguous dates undecided', () => {
+  const file = parseTransactionCsvFile('Date;Description;Amount (EUR)\r\n' +
+    '23/12/2026;Groceries;-1\u202f234,56\r\n24/12/2026;Refund;2\u00a0345,67');
+  const options = { lines: file.lines, amountSign: 'positive-inflow', currency: 'EUR' };
+  const result = buildImportRows(file.grid, detectColumns(file.grid[0]), options);
+  assert.equal(file.delimiter, ';');
+  assert.equal(result.dateOrder, 'dmy');
+  assert.equal(result.dateOrderAssumed, false);
+  assert.equal(result.amountFormat, 'decimal-comma');
+  assert.equal(result.amountFormatAssumed, false);
+  assert.deepEqual(result.problems, []);
+  assert.deepEqual(result.rows.map(({ line, date, amountCents }) => [line, date, amountCents]),
+    [[2, '2026-12-23', -123456], [3, '2026-12-24', 234567]]);
+
+  const ambiguous = parseTransactionCsvFile('Date;Description;Amount (EUR)\n03/04/2026;Groceries;-1\u202f234,56');
+  const columns = detectColumns(ambiguous.grid[0]);
+  assert.equal(buildImportRows(ambiguous.grid, columns, options).dateOrderAssumed, true);
+  const confirmed = buildImportRows(ambiguous.grid, columns, { ...options, dateOrder: 'dmy' });
+  assert.deepEqual(confirmed.rows.map(({ date, amountCents }) => [date, amountCents]), [['2026-04-03', -123456]]);
+});
+
 test('rejects malformed quoted records rather than dropping or combining rows', () => {
   assert.throws(() => parseCsv('date,description\n2026-01-02,"unclosed'), /Unclosed quote/);
   assert.throws(() => parseCsv('date,description\n2026-01-02,"quoted"other'), /Invalid CSV quote/);
