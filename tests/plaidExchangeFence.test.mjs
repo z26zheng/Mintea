@@ -151,11 +151,59 @@ test('an ambiguous legacy closure stays held after its lease expires until an op
     const removedClaim = await beginLegacy(removed);
     assert.deepEqual(await stage(db, removed, removedClaim, 'legacy-removed-item', 'legacy-removed-token'), [{ staged: true }]);
     await rows(db, 'select close_plaid_exchange($1,$2,$3,true)', [owner, removed, removedClaim]);
+    // Only a separate provider acknowledgement proves the reason for this closure.
+    await insertItem(db, disconnectItem, 'legacy-removed-item');
+    await rows(db, `insert into plaid_disconnect_receipts (item_id, household_id, owner_user_id, mode, provider_removed_at)
+      values ($1,$2,$3,'keep',now())`, [disconnectItem, household, owner]);
 
     const attachedClaim = await beginLegacy(attached);
     assert.deepEqual(await stage(db, attached, attachedClaim, 'legacy-attached-item', 'legacy-attached-token'), [{ staged: true }]);
     const [saved] = await rows(db, 'select * from attach_plaid_exchange($1,$2,$3,$4,null)', [owner, household, attached, attachedClaim]);
     assert.equal(saved.phase, 'saved');
+  });
+});
+
+test('a legacy attachment conflict keeps its Item evidence and holds deletion until confirmed removal', () => {
+  const fingerprint = '4'.repeat(64);
+  const providerItem = 'legacy-attachment-conflict';
+  const stamp = '2026-01-01T00:00:00.000Z';
+  return scenario(async (db) => {
+    const [held] = await operatorReview(db);
+    assert.equal(held?.state, 'held');
+    assert.equal(held.provider_item_known, true);
+    assert.equal(held.item_protected, true);
+    const [history] = await rows(db, `select closed_at, legacy_closed_at, provider_access_token, provider_item_id
+      from plaid_exchange_requests where token_fingerprint = $1`, [fingerprint]);
+    assert.equal(history.closed_at, null);
+    assert.equal(history.legacy_closed_at.toISOString(), stamp);
+    assert.equal(history.provider_access_token, null);
+    assert.equal(history.provider_item_id, providerItem);
+    assert.deepEqual(await status(db), [{ outcome: 'pending' }]);
+    assert.deepEqual(await hasOpen(db, owner, household), [{ open: true }]);
+    await assert.rejects(rows(db, 'delete from auth.users where id = $1', [owner]), /still requires review/);
+    assert.deepEqual(await reserve(db, held.review_id, providerItem), []);
+    assert.deepEqual(await resolve(db, held.review_id, 'operator_no_grant'), [{ settled: false }]);
+    assert.deepEqual(await resolve(db, held.review_id, 'existing_item', providerItem), [{ settled: false }]);
+    assert.deepEqual(await resolve(db, held.review_id, 'provider_removed', providerItem), [{ settled: false }]);
+    assert.deepEqual(await tombstone(db, providerItem), []);
+    await rows(db, "insert into plaid_disconnect_receipts (item_id,household_id,owner_user_id,mode,attempt_id) values ($1,$2,$3,'keep',$4)",
+      [disconnectItem, household, member, disconnectAttempt]);
+    assert.deepEqual(await rows(db, 'select record_plaid_disconnect_provider($1,$2,$3,$4) as recorded',
+      [disconnectItem, household, member, disconnectAttempt]), [{ recorded: true }]);
+    const [confirmed] = await operatorReview(db);
+    assert.equal(confirmed.state, 'provider_removed');
+    assert.deepEqual(await resolve(db, confirmed.review_id, 'provider_removed', providerItem), [{ settled: true }]);
+    assert.deepEqual(await hasOpen(db, owner, household), [{ open: false }]);
+    await rows(db, 'delete from auth.users where id = $1', [owner]);
+  }, async (db) => {
+    await insertItem(db, disconnectItem, providerItem, member);
+    const [issued] = await rows(db, "select * from begin_plaid_exchange($1,$2,$3,'sandbox')", [owner, household, fingerprint]);
+    assert.deepEqual(await stage(db, fingerprint, issued.claim_id, providerItem, 'legacy-conflict-access'), [{ staged: true }]);
+    const [conflict] = await rows(db, 'select * from attach_plaid_exchange($1,$2,$3,$4,null)', [owner, household, fingerprint, issued.claim_id]);
+    assert.equal(conflict.phase, 'conflict');
+    await rows(db, 'update plaid_exchange_requests set closed_at = $2 where token_fingerprint = $1 and closed_at is not null',
+      [fingerprint, stamp]);
+    await expire(db, fingerprint);
   });
 });
 

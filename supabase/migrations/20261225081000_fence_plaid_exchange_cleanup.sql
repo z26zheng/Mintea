@@ -26,12 +26,31 @@ alter table public.plaid_exchange_requests
     and (cleanup_reserved_at is null or (provider_item_id is not null and local_item_id is null
       and (closed_at is not null or provider_access_token is not null)))
   );
--- A legacy close without an Item ID could record either a provider error or
--- confirmed removal of an unstaged grant. The receipt cannot distinguish them.
--- Hold those receipts and all unfinished exchanges for operator reconciliation.
-update public.plaid_exchange_requests
+-- The old attach-conflict path cleared a credential and closed the receipt
+-- while retaining its provider Item ID. The same closure could also follow
+-- a confirmed removal. Only independent removal evidence for this exact
+-- Item, owner, environment and household can distinguish them at cutover.
+with prior_items as (
+  select id, owner_user_id, household_id, plaid_environment::text as environment, plaid_item_id as provider_item_id
+    from public.plaid_items
+  union all
+  select local_item_id, owner_user_id, household_id, environment, provider_item_id
+    from public.plaid_exchange_requests where local_item_id is not null
+), confirmed as (
+  select item.* from prior_items item
+  where exists (select 1 from public.plaid_disconnect_receipts receipt
+    where receipt.item_id = item.id and receipt.household_id = item.household_id
+      and receipt.owner_user_id = item.owner_user_id and receipt.provider_removed_at is not null)
+    or exists (select 1 from public.account_deletion_requests deletion
+      where deletion.household_id = item.household_id and item.id = any(deletion.disconnected_item_ids))
+)
+update public.plaid_exchange_requests pending
 set legacy_closed_at = closed_at, closed_at = null, reconciliation_required = true
-where local_item_id is null and (closed_at is null or provider_item_id is null);
+where pending.local_item_id is null and (pending.closed_at is null or not exists (
+  select 1 from confirmed where confirmed.provider_item_id = pending.provider_item_id
+    and confirmed.owner_user_id = pending.owner_user_id and confirmed.household_id = pending.household_id
+    and confirmed.environment = pending.environment
+));
 
 -- Keep a conflicting credential in its own held receipt for reconciliation.
 -- Only one receipt can hold an eligible staged credential for an Item.
