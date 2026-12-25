@@ -40,19 +40,24 @@ test('translates a Plaid error code into something actionable', () => {
 });
 
 test('an unsupported bank connection offers statement import', () => {
-  const health = assessConnection(item({ status: 'error', error_code: 'ITEM_NOT_SUPPORTED' }), NOW);
-  assert.deepEqual(health, {
-    severity: 'critical',
-    label: 'Unsupported',
-    detail: 'Your bank no longer supports syncing through this connection.',
-    action: 'import-statement',
-  });
+  for (const error_code of ['ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED']) {
+    const health = assessConnection(item({ status: 'error', error_code }), NOW);
+    assert.deepEqual(health, {
+      severity: 'critical',
+      label: 'Unsupported',
+      detail: 'Your bank no longer supports syncing through this connection.',
+      action: 'import-statement',
+    });
+  }
+  const temporary = assessConnection(item({ status: 'error', error_code: 'INSTITUTION_NOT_AVAILABLE' }), NOW);
+  assert.equal(temporary.label, 'Error');
 });
 
 test('a Family member gets the warning without owner-only recovery advice or diagnostics', () => {
   for (const problem of [
     { status: 'error' },
     { status: 'error', error_code: 'ITEM_NOT_SUPPORTED' },
+    { status: 'error', error_code: 'INSTITUTION_NO_LONGER_SUPPORTED' },
     { status: 'login_required', error_message: 'Owner diagnostic' },
     { status: 'pending_expiration' },
     { consent_expires_at: '2026-07-30T12:00:00Z' },

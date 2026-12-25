@@ -229,7 +229,7 @@ export async function syncTransactions(
       reviewRequired: data.review_required,
     };
   } catch (error) {
-    await recordItemError(admin, item.id, error, { cursor: item.cursor, startedAt });
+    await recordItemError(admin, item, error, { cursor: item.cursor, startedAt });
     throw error;
   }
 }
@@ -249,8 +249,13 @@ export async function syncCachedBalances(
   if (!cachedBalanceSyncDue(item.lastBalanceRefreshedAt, now)) return 0;
   const startedAt = await beginBalanceObservation(admin, item, false);
   if (!startedAt) return 0;
-  const accounts = await loadBalancesFromPlaid(item, '/accounts/get');
-  return (await persistBalances(admin, item, accounts, startedAt, false)).accounts_updated;
+  try {
+    const accounts = await loadBalancesFromPlaid(item, '/accounts/get');
+    return (await persistBalances(admin, item, accounts, startedAt, false)).accounts_updated;
+  } catch (error) {
+    await recordItemError(admin, item, error, { startedAt, balance: true });
+    throw error;
+  }
 }
 
 type BalanceItem = {
@@ -292,6 +297,10 @@ export async function refreshRealtimeBalancesIfDue(
       missingObservation: incomplete && result.accounts_updated === 0,
       partialObservation: incomplete && result.accounts_updated > 0 };
   } catch (error) {
+    // Releasing the claim also advances the Item's updated_at. Record the
+    // provider error first so our own release cannot invalidate the guard.
+    await recordItemError(admin, item, error, { startedAt, balance: true });
+
     // Only an explicit provider rejection confirms the request did not
     // complete. A timeout, lost response, or database failure keeps the claim.
     if (error instanceof PlaidApiError && error.status >= 400 && error.status < 500 && error.code) {
@@ -301,7 +310,6 @@ export async function refreshRealtimeBalancesIfDue(
       if (releaseError) console.warn('Could not release rejected balance claim', { code: releaseError.code });
     }
 
-    await recordItemError(admin, item.id, error, { startedAt });
     throw error;
   }
 }
@@ -372,9 +380,9 @@ async function persistBalances(
 /** Provider health errors are the only failures that change connection health. */
 export async function recordItemError(
   admin: SupabaseClient,
-  itemId: string,
+  item: { id: string; householdId: string },
   error: unknown,
-  guard?: { cursor?: string | null; startedAt: string },
+  guard: { cursor?: string | null; startedAt: string; balance?: boolean },
 ): Promise<void> {
   if (!(error instanceof PlaidApiError)) return;
   const code = error.code;
@@ -382,21 +390,21 @@ export async function recordItemError(
     ? 'login_required'
     : code === 'ITEM_NOT_FOUND' || code === 'ACCESS_NOT_GRANTED' || code === 'USER_PERMISSION_REVOKED'
       ? 'revoked'
-      : null;
+      : code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED' ? 'error' : null;
   if (!status) return;
 
   let query = admin
     .from('plaid_items')
     .update({ status, error_code: code, error_message: null })
-    .eq('id', itemId)
-    .is('disconnect_requested_at', null);
-  if (guard) {
-    query = query.lte('updated_at', guard.startedAt);
-    if (guard.cursor !== undefined) {
-      query = guard.cursor === null
-        ? query.is('transactions_cursor', null)
-        : query.eq('transactions_cursor', guard.cursor);
-    }
+    .eq('id', item.id)
+    .eq('household_id', item.householdId)
+    .is('disconnect_requested_at', null)
+    .lte('updated_at', guard.startedAt);
+  if (guard.balance) query = query.eq('balance_observation_started_at', guard.startedAt);
+  if (guard.cursor !== undefined) {
+    query = guard.cursor === null
+      ? query.is('transactions_cursor', null)
+      : query.eq('transactions_cursor', guard.cursor);
   }
 
   try {

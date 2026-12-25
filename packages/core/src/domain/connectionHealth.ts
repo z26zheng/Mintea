@@ -65,8 +65,34 @@ const RECONNECTABLE = new Set([
   'error',
 ]);
 
+const unsupportedBankError = (code: unknown) => code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED';
+
 export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
-  return item.status !== 'good' && item.error_code === 'ITEM_NOT_SUPPORTED';
+  return item.status !== 'good' && unsupportedBankError(item.error_code);
+}
+
+/** Only fixed messages leave the SDK callback. */
+export function plaidLinkExitMessage(code: unknown): string {
+  if (unsupportedBankError(code)) return 'Plaid can’t sync this bank. You can import a statement from your bank.';
+  switch (code) {
+    case 'PRODUCTS_NOT_SUPPORTED':
+    case 'NO_ACCOUNTS':
+      return 'Plaid couldn’t find an eligible account for this connection. You can import a statement from your bank.';
+    case 'INSTITUTION_DOWN':
+    case 'INSTITUTION_NOT_RESPONDING':
+    case 'INSTITUTION_NOT_AVAILABLE':
+      return 'Your bank is unavailable through Plaid right now. Try again later or import a statement.';
+    case 'ITEM_LOCKED':
+      return 'Your bank locked this sign-in. Unlock it directly with your bank before trying again.';
+    case 'INVALID_CREDENTIALS':
+    case 'INSUFFICIENT_CREDENTIALS':
+    case 'ITEM_LOGIN_REQUIRED':
+      return 'Your bank sign-in couldn’t be verified. Check that you can sign in directly with your bank, then try again in Plaid.';
+    case 'INVALID_MFA':
+      return 'Your bank didn’t accept the verification. Check it through your bank before trying again in Plaid.';
+    default:
+      return 'Plaid couldn’t finish connecting this bank. Try again or use a statement from your bank.';
+  }
 }
 
 export function assessConnection(
