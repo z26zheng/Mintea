@@ -11,8 +11,10 @@ import {
   createLinkToken,
   exchangePublicToken,
   fetchPlaidExchangeStatus,
+  finishSavedPlaidAuthorization,
   plaidConnectionRefreshFeedback,
   profileQuery,
+  reviewSavedPlaidAuthorization,
   syncPlaidItem,
   type ExchangeResponse,
   type LinkTokenOptions,
@@ -21,6 +23,7 @@ import {
   type PlaidSyncNotice,
 } from '@mintea/core';
 
+import type { useAccountAccess } from './accountAccessBoundary';
 import { useAuth } from './auth';
 import { localSessionId } from './authSession';
 import { withRequestDeadline } from './requestDeadline';
@@ -67,9 +70,13 @@ function usePlaidScope() {
 }
 
 export type PlaidExchangeReview = Readonly<{
-  phase: 'exchanging' | 'pending' | 'unconfirmed' | 'saved';
+  phase: 'exchanging' | 'recovering' | 'pending' | 'unconfirmed' | 'saved';
   differentBank?: 'pending' | 'uncertain';
 }>;
+
+export function plaidExchangeReviewBusy(review: PlaidExchangeReview | null) {
+  return review?.phase === 'exchanging' || review?.phase === 'recovering';
+}
 
 function createExchangeReview() {
   let current: PlaidExchangeReview | null = null;
@@ -82,7 +89,7 @@ function createExchangeReview() {
     listeners.forEach((listener) => listener());
   }
   function observe(expected: PlaidExchangeReview | null, outcome: PlaidExchangeStatus) {
-    if (current !== expected || current?.phase === 'exchanging') return undefined;
+    if (current !== expected || plaidExchangeReviewBusy(current)) return undefined;
     const phase = outcome === 'pending' ? 'pending' : outcome === 'uncertain' || current?.phase === 'pending'
       ? 'unconfirmed' : current?.phase;
     if (phase && (phase !== current?.phase || current.differentBank)) publish({ phase });
@@ -97,17 +104,17 @@ function createExchangeReview() {
     },
     observe,
     prepare(expected: PlaidExchangeReview | null, outcome: PlaidExchangeStatus | 'legacy') {
-      if (current !== expected || current?.phase === 'exchanging') return null;
+      if (current !== expected || plaidExchangeReviewBusy(current)) return null;
       if (outcome === 'legacy') return current ? null : { review: null };
       const approved = current?.differentBank;
       const reviewed = observe(expected, outcome);
       if (reviewed === undefined || (reviewed && (!approved || (outcome === 'pending' && approved !== 'pending')))) return null;
       return { review: reviewed };
     },
-    begin(expected: PlaidExchangeReview | null) {
-      if (current !== expected || current?.phase === 'exchanging') return null;
+    begin(expected: PlaidExchangeReview | null, phase: 'exchanging' | 'recovering' = 'exchanging') {
+      if (current !== expected || plaidExchangeReviewBusy(current)) return null;
       prior = current;
-      const attempt = { phase: 'exchanging' } as const;
+      const attempt = { phase } as const;
       publish(attempt);
       return attempt;
     },
@@ -118,7 +125,7 @@ function createExchangeReview() {
       publish(phase ? { phase } : previous);
     },
     acknowledge(review: PlaidExchangeReview, outcome: PlaidExchangeStatus) {
-      if (current !== review || review.phase === 'exchanging') return;
+      if (current !== review || plaidExchangeReviewBusy(review)) return;
       publish(outcome === 'none' ? null : { phase: review.phase, differentBank: outcome });
     },
   };
@@ -129,6 +136,8 @@ function createExchangeReview() {
 const exchangeReviews = new WeakMap<object, Map<string, ReturnType<typeof createExchangeReview>>>();
 const emptyReview = () => null;
 const noSubscription = () => () => {};
+export type PlaidExchangeStore = ReturnType<typeof createExchangeReview>;
+
 function useExchangeReview(sessionScope?: object, userId?: string, householdId?: string) {
   let store;
   if (sessionScope && userId && householdId) {
@@ -153,6 +162,41 @@ export function usePlaidExchangeReview() {
     return outcome;
   }, checkConnectionCopy), [client, readActiveToken]);
   return { ...useExchangeReview(sessionScope, userId, householdId), checkStatus };
+}
+
+/** Recovery requires the same verified login. The selector stays in the review UI. */
+export function useSavedPlaidAuthorization(access: ReturnType<typeof useAccountAccess>) {
+  const scope = usePlaidScope();
+  const { client, userId, householdId, loginId, sessionScope, isCurrentSession, mfaStatus } = scope;
+  const readActiveToken = useActivePlaidToken(scope);
+  const monitor = access?.monitor;
+  const revision = access?.revision;
+  const login = userId && householdId && loginId ? { userId, householdId, sessionId: loginId } : null;
+  const canReview = !!login && mfaStatus === 'ready' && access?.status === 'ready';
+  const isCurrent = () => {
+    const current = monitor?.getSnapshot();
+    return canReview && isCurrentSession() && current?.status === 'ready' && current.revision === revision;
+  };
+  async function run<T>(request: (token: string) => Promise<T>, valid: () => boolean, signal: AbortSignal, maySend = valid) {
+    const requireCurrent = () => {
+      if (!login || signal.aborted || !isCurrent() || !valid()) throw new Error('This saved authorization review ended.');
+      return login;
+    };
+    const token = await readActiveToken(true, requireCurrent(), signal);
+    requireCurrent();
+    if (!maySend()) throw new Error('This saved authorization review ended.');
+    const result = await request(token);
+    await readActiveToken(true, requireCurrent(), signal);
+    requireCurrent();
+    return result;
+  }
+  return {
+    canReview, isCurrent, sessionScope, userId, householdId, loginId, monitor, revision,
+    review: (valid: () => boolean, signal: AbortSignal) =>
+      run((token) => reviewSavedPlaidAuthorization(client, token, signal), valid, signal),
+    finish: (selector: string, valid: () => boolean, signal: AbortSignal, maySend: () => boolean) =>
+      run((token) => finishSavedPlaidAuthorization(client, selector, token, signal), valid, signal, maySend),
+  };
 }
 
 const feedbackKey = (userId?: string, householdId?: string) =>
@@ -467,12 +511,12 @@ export function usePlaidConnect() {
   const isBusy = status === 'creating-token' || status === 'awaiting-user' ||
     status === 'exchanging' || status === 'syncing';
 
-  const reviewConnections = Boolean(review && review.phase !== 'exchanging');
+  const reviewConnections = Boolean(review && !plaidExchangeReviewBusy(review));
   const error = review?.phase === 'pending' ? 'A bank connection may still be finishing. Check Bank connections before trying again.'
     : review?.phase === 'unconfirmed' ? 'Could not confirm whether this bank connection was saved.'
     : review?.phase === 'saved' ? 'The bank connection was saved. Review Bank connections and retry sync there.'
       : failure?.message ?? null;
-  return { error, localError: failure?.message ?? null, reviewConnections, exchangePending: review?.phase === 'exchanging',
+  return { error, localError: failure?.message ?? null, reviewConnections, exchangePending: plaidExchangeReviewBusy(review),
     differentBank: Boolean(review?.differentBank), canLinkNewBank: () => {
       const pending = exchange?.read();
       return !pending || Boolean(pending.differentBank);
