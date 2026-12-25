@@ -2538,6 +2538,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
   let refSlot;
   let views;
   let buttons;
+  let texts;
   let focusMoves = 0;
   const focus = () => { focusMoves++; };
   const React = createRequire(import.meta.url)('react');
@@ -2553,7 +2554,9 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       AccessibilityInfo: { sendAccessibilityEvent: focus },
       View: (props) => { views.push(props); return props.children; },
       Text: (props) => {
+        texts.push(props);
         if (props.ref && props.accessibilityRole === 'header') props.ref.current = { focus };
+        if (props['aria-hidden']) return null;
         return props.children;
       },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
@@ -2573,16 +2576,53 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
     stateSlot = refSlot = 0;
     views = [];
     buttons = new Map();
+    texts = [];
     const html = renderToStaticMarkup(createElement(FinancialChart, {
       series, label: 'Net worth', headlineLabel: 'Latest net worth', headlineCents: 15010,
       chartType: 'line', granularity: 'daily', featured: true, ...options,
     }));
     frames.splice(0).forEach((callback) => callback());
-    return { html, buttons, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
+    return { html, buttons, texts, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
       comparison: views.find(({ className }) => className === 'mt-1 justify-center'),
       title: views[0].children[0].props.children[0] };
   };
 }
+
+test('an enlarged web balance keeps its exact cents and reserves the widest chart amount before interaction', () => {
+  const valueCents = Number.MAX_SAFE_INTEGER;
+  const currency = 'CAD';
+  const largest = formatMoney(valueCents, { currency });
+  const smallest = formatMoney(-valueCents, { currency });
+  const closing = formatMoney(42_257, { currency });
+  const render = renderBalanceChart('web', { webTextScale: 2, currency, headlineCents: 42_257,
+    series: [
+      { date: '2026-12-01', valueCents },
+      { date: '2026-12-02', valueCents: -valueCents },
+      { date: '2026-12-03', valueCents: 42_257 },
+    ] });
+  render().layout({ nativeEvent: { layout: { width: 244 } } });
+  const samples = ({ texts }) => texts.filter(({ className }) => className?.includes('web:invisible'));
+  const amount = ({ texts }, label) => texts.find(({ accessibilityLabel }) => accessibilityLabel?.endsWith(label));
+  const initial = render();
+  assert.deepEqual(samples(initial).map(({ children }) => children), [closing, smallest, largest]);
+  assert.ok(samples(initial).every((sample) => sample['aria-hidden'] && sample.accessible === false && sample.selectable === false));
+  assert.equal(amount(initial, closing).style.fontSize, 16);
+  assert.equal(amount(initial, closing).numberOfLines, undefined);
+  for (const [key, label] of [['Home', largest], ['ArrowRight', smallest], ['End', closing]]) {
+    render().chart.onKeyDown({ key, preventDefault() {} });
+    const selected = render();
+    assert.deepEqual(samples(selected), samples(initial));
+    assert.equal(amount(selected, label).children, label);
+    assert.equal(amount(selected, label).numberOfLines, undefined);
+    assert.deepEqual(amount(selected, label).style, amount(initial, closing).style);
+  }
+
+  const ordinary = renderBalanceChart('web', { webTextScale: 2, headlineCents: 219_425 });
+  ordinary().layout({ nativeEvent: { layout: { width: 244 } } });
+  const fitted = amount(ordinary(), '$2,194.25');
+  assert.equal(fitted.style.fontSize, plot.chartHeadlineSize(244, '$2,194.25'.length, true, 2, 68).size);
+  assert.equal(fitted.numberOfLines, undefined);
+});
 
 test('tapping the compact plot opens it while dragging, cancelling, and multitouch leave it closed', () => {
   for (const platform of ['web', 'ios', 'android']) {

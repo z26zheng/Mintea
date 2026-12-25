@@ -127,11 +127,11 @@ export function chartValueWindow(length: number, offset: number, size = chartVal
   return { start, end, first, previous: first > 0 ? Math.max(0, first - size) : null, next: start > 0 ? first + size : null };
 }
 
-export function chartHeadlineSize(available: number, characters: number, featured: boolean, fontScale = 1) {
+export function chartHeadlineSize(available: number, characters: number, featured: boolean, fontScale = 1, totalInset = 36) {
   // A 22px minimum clips international balances in a narrow chart on
   // the web. Let very long strings wrap at a readable size instead.
   const largest = featured ? 52 : 32;
-  const fitted = (available - 36) / (Math.max(1, characters) * 0.59 * Math.max(1, fontScale));
+  const fitted = (available - totalInset) / (Math.max(1, characters) * 0.59 * Math.max(1, fontScale));
   return { size: Math.max(16, Math.min(largest, fitted)), wrap: fitted < 16 };
 }
 

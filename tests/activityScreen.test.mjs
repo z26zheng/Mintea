@@ -452,7 +452,7 @@ test('phone Activity keeps the canvas below the ledger and groups rows under sti
 
   assert.doesNotMatch(ledger().props.className, /bg-white|dark:bg-ink-900/);
   assert.equal(list.stickySectionHeadersEnabled, true);
-  assert.match(list.contentContainerClassName, /\bpx-4\b/);
+  assert.deepEqual(list.contentContainerStyle, { paddingHorizontal: 16, paddingBottom: 32 });
   assert.equal(list.sections.length, 2);
   for (const section of list.sections) {
     const dateHeader = list.renderSectionHeader({ section });
@@ -473,6 +473,16 @@ test('phone Activity keeps the canvas below the ledger and groups rows under sti
   screen.render();
   assert.doesNotMatch(ledger().props.className, /bg-white|dark:bg-ink-900/);
   assert.match(renderedText(screen.list().props.ListEmptyComponent), /No transactions yet/);
+
+  for (const [width, wide, gutter] of [[320, false, 16], [390, false, 16], [768, true, 0], [1260, true, 0]]) {
+    const web = activityScreen({ platform: 'web', width, wide });
+    web.page.data.pages[0].transactions = [purchase];
+    web.render();
+    const list = web.list().props;
+    assert.deepEqual(list.style, { flex: 1, minHeight: 0 });
+    assert.deepEqual(list.contentContainerStyle, { paddingHorizontal: gutter, paddingBottom: 32 });
+    assert.equal(list.stickySectionHeadersEnabled, true);
+  }
 });
 
 test('Activity account filters and merchant search use the same qualified labels and keep filters keyed by ID', () => {

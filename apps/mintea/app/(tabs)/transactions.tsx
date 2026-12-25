@@ -2163,8 +2163,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   tintColor={colors.accent} colors={[colors.accent]} />
               ) : undefined}
               stickySectionHeadersEnabled
-              className="min-h-0 flex-1"
-              contentContainerClassName={isCompact ? 'px-4 pb-8' : 'pb-8'}
+              style={{ flex: 1, minHeight: 0 }}
+              contentContainerStyle={{ paddingHorizontal: isCompact ? 16 : 0, paddingBottom: 32 }}
               onEndReached={() => {
                 if (!page.isFetchNextPageError) loadMoreTransactions();
               }}

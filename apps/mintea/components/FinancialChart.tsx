@@ -415,12 +415,44 @@ export function FinancialChart({
     </Text>
   ) : null;
   const story = formatMoney(displayedValue, { currency });
-  const headlineCharacters = useMemo(() => {
-    if (!featured) return 0;
+  const headlineExamples = useMemo(() => {
+    if (!featured) return [];
     const amounts = plot ? [headlineCents, plot.actualMin, plot.actualMax] : [headlineCents];
-    return Math.max(...amounts.map((cents) => formatMoney(cents, { currency }).length));
+    return [...new Set(amounts.map((cents) => formatMoney(cents, { currency })))];
   }, [currency, featured, headlineCents, plot]);
-  const { size: headlineSize, wrap } = chartHeadlineSize(width, featured ? headlineCharacters : story.length, featured, fontScale);
+  const headlineCharacters = featured ? Math.max(...headlineExamples.map((amount) => amount.length)) : story.length;
+  const featuredWeb = featured && Platform.OS === 'web';
+  // The two rems of horizontal padding grow with browser text zoom.
+  const { size: headlineSize, wrap } = chartHeadlineSize(width, headlineCharacters, featured,
+    featuredWeb ? labelScale : fontScale, featuredWeb ? 32 * webTextScale + 4 : 36);
+  const amountClass = 'min-w-0 max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere]';
+  const amountStyle = {
+    color: displayedValue < 0 && !featured ? colors.negative : colors.text,
+    fontSize: headlineSize,
+    letterSpacing: -headlineSize * 0.044,
+    lineHeight: Math.ceil(headlineSize * 1.22),
+  };
+  const amountLabel = featured && !active ? [headlineLabel, coverageLabel, story].filter(Boolean).join(', ') : story;
+  const amount = featuredWeb ? (
+    <View className="web:grid web:grid-cols-1">
+      {/* Layer the current amount over invisible samples in the same grid cell.
+          A wrapped extreme reserves its room without moving the plot on scrub. */}
+      {headlineExamples.map((example) => (
+        <Text key={example} aria-hidden accessible={false} selectable={false}
+          className={`${amountClass} web:invisible web:col-start-1 web:row-start-1`} style={amountStyle}>
+          {example}
+        </Text>
+      ))}
+      <Text accessibilityLabel={amountLabel} className={`${amountClass} web:col-start-1 web:row-start-1`} style={amountStyle}>
+        {story}
+      </Text>
+    </View>
+  ) : (
+    <Text numberOfLines={Platform.OS === 'web' && !wrap ? 1 : undefined}
+      accessibilityLabel={amountLabel} className={amountClass} style={amountStyle}>
+      {story}
+    </Text>
+  );
   // Include the inspected carried value when the list opens. Keep it in the
   // same position until closing so row selection and paging retain focus.
   const listed = expanded ? series.flatMap((point, index) =>
@@ -628,22 +660,7 @@ export function FinancialChart({
           {visibleTitle}
         </Text>
       ) : null}
-      {/* Native automatic fitting can reduce a full-width headline to a dot
-          when a measured line height and negative tracking are both set.
-          Compute a readable size once, then let large text wrap naturally. */}
-      <Text
-        numberOfLines={Platform.OS === 'web' && !wrap ? 1 : undefined}
-        accessibilityLabel={featured && !active ? [headlineLabel, coverageLabel, story].filter(Boolean).join(', ') : story}
-        className="max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere]"
-        style={{
-          color: displayedValue < 0 && !featured ? colors.negative : colors.text,
-          fontSize: headlineSize,
-          letterSpacing: -headlineSize * 0.044,
-          lineHeight: Math.ceil(headlineSize * 1.22),
-        }}
-      >
-        {story}
-      </Text>
+      {amount}
       {overviewPreview ? comparison : featured ? (
         <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, comparisonMinimum * labelScale) }}>
           {!active ? (
