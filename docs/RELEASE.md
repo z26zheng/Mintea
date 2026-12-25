@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225134000` after all 240
+The current candidate requires contract `20261225152000` after all 241
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -245,12 +245,17 @@ migrations and the exact build revision on the schema and Edge Functions.
    [Plaid balance refresh coverage](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql).
    Verify `20261225084000`, then apply the
    [balance coverage protection](../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql).
-   Verify `20261225134000` and a cleared deployment revision before deploying
+   Verify `20261225134000`, then apply the
+   [manual statement matching upgrade](../supabase/migrations/20261225152000_match_manual_statement_occurrences.sql).
+   Verify `20261225152000` and a cleared deployment revision before deploying
    workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with
    the [release probe](../scripts/deploy-backend.mjs). The probe also
    checks the reviewed statement function body, security settings and
-   permissions. Confirm a previous OFX receipt survives the upgrade.
+   permissions. Confirm a previous OFX receipt survives the upgrade. Preview
+   two manual QFX charges against one nearby posting before upgrading. A
+   stale approval must require another preview and leave all rows intact.
+   Replay a saved receipt and check that its rows are counted only once.
 
    Use synthetic responses to reject a cached and a real-time balance read
    separately. Verify the owner sees a balance warning and Family sees
@@ -384,7 +389,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261225134000@<full commit SHA>` for the exact build.
+   `20261225152000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -394,10 +399,12 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
-On December 25, the local PostgreSQL 17 upgrade at `76b6f402` reached
-`20261225134000` through the 239 and 240 checkpoints. Seven accounts,
+On December 25, the local PostgreSQL 17 upgrade at `90888765` reached
+`20261225152000` through the 239, 240 and 241 checkpoints. Seven accounts,
 303 transactions and 2,708 observations survived. All 61 API scenarios
-passed. The guard rejected 58 changes to the balance coverage contract.
+passed. The guard rejected 58 changes to the balance coverage contract
+and 23 changes to the statement contract, including reinstating the
+previous matcher while keeping the current revision.
 
 The read-only production check for that revision returned HTTP 404 for
 `mintea_release_version` and for the OPTIONS probes to `credit-report`,

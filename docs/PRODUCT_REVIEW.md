@@ -15,11 +15,20 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The populated PostgreSQL 17 upgrade at `76b6f402` passed through 240
-migrations and reached contract `20261225134000`. It retained seven accounts,
+The populated PostgreSQL 17 upgrade at `90888765` passed through 241
+migrations and reached contract `20261225152000`. It retained seven accounts,
 303 transactions and 2,708 observations. All 61 local API scenarios passed.
 The balance export matched 1,002 observations across the API page boundary.
-The release checks rejected all 58 changes to the balance coverage contract.
+The release checks rejected 58 changes to balance coverage and 23 to the
+statement contract.
+
+Before the upgrade, five postings could flag all seven QFX charges as
+possible matches. The same fixture now leaves the two unmatched charges
+new in OFX, QFX and CAMT. The focused database tests covered these files
+in both orders. An unsaved pre-upgrade approval required a new preview
+and wrote nothing. A saved receipt replayed and continued without
+inserting the same charge twice.
+
 At `aea1251c`, both workspaces passed type checking and the web build
 passed alongside 4,078 Node, 39 Python and 99 Deno tests.
 
@@ -37,7 +46,7 @@ invalidates replies to requests made before the repair. All 100 Deno
 tests passed on that revision.
 
 **Hosted release remains blocked.** On December 25 the read-only check
-against `76b6f402` returned HTTP 404 for the release RPC and four Edge
+against `90888765` returned HTTP 404 for the release RPC and four Edge
 routes. Eleven routes responded without the required release revision.
 The public domain served HTML on all five checked routes but the four
 public information pages lacked their canonical links and publisher
@@ -100,6 +109,9 @@ vertically. Close and Save stayed reachable at 320, 390 and 768 pixels.
 An iOS Release simulator at `aea1251c` canceled sign-out, switched to a
 second fictional household and kept only the new session across restart.
 After sign-out, a cold start showed sign-in without either balance.
+On the same revision, an Android 36 emulator passed Back and Cancel from
+the exit prompts, switched accounts and cold-started with the second
+balance. Signing out from Activity stayed signed out after restart.
 
 At `b115ec40` a WebKit test opened a purchase from Overview with two
 same-named checking accounts in the household. **View account** opened
