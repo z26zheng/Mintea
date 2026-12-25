@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Validate the exact AAB or IPA and probe release readiness before submission."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from zipfile import BadZipFile, ZipFile
+
+
+ROOT = Path(__file__).resolve().parent.parent
+EAS_PROJECT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I | re.ASCII)
+BACKEND_REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
+IOS_CONFIG = re.compile(r"Payload/[^/]+\.app/EXConstants\.bundle/app\.config")
+BACKEND_PROBE = """
+import { ready } from './scripts/verify-production-readiness.mjs';
+const env = { ...process.env, VERCEL_GIT_COMMIT_SHA: '', GITHUB_SHA: process.argv[1] };
+if (!await ready(env)) process.exitCode = 1;
+"""
+
+
+def verify_eas_project(artifact, platform, project_id):
+    if not EAS_PROJECT_ID.fullmatch(project_id):
+        raise ValueError("Set MINTEA_EAS_PROJECT_ID to the approved EAS project UUID.")
+
+    try:
+        with ZipFile(artifact) as archive:
+            configs = [name for name in archive.namelist() if (
+                name == "base/assets/app.config" if platform == "android" else IOS_CONFIG.fullmatch(name)
+            )]
+            if len(configs) != 1:
+                raise ValueError("Expected one embedded Expo configuration in the upload file.")
+            config = json.loads(archive.read(configs[0]))
+        extra = config["extra"]
+        embedded = extra["eas"]["projectId"]
+    except (BadZipFile, json.JSONDecodeError, KeyError, TypeError, UnicodeError):
+        raise ValueError("The upload file is missing a readable EAS project binding.") from None
+    if embedded != project_id:
+        raise ValueError("The upload file does not match the approved EAS project.")
+    return extra
+
+
+def artifact_digest(artifact):
+    digest = hashlib.sha256()
+    with artifact.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_artifact_digest(artifact, digest):
+    if artifact_digest(artifact) != digest:
+        raise ValueError("The upload file changed during verification. Check the current file again.")
+
+
+def run_check(command, env, failure, timeout):
+    try:
+        subprocess.run(command, cwd=ROOT, env=env, timeout=timeout, check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        raise ValueError(failure) from None
+
+
+def check_submission(args, env, run=run_check):
+    if not BACKEND_REVISION.fullmatch(args.backend_revision):
+        raise ValueError("Supply the approved full production backend revision.")
+    artifact = args.artifact.resolve()
+    if not artifact.is_file() or artifact.suffix != {"android": ".aab", "ios": ".ipa"}[args.platform]:
+        raise ValueError("Supply the exact signed AAB or IPA that will be submitted.")
+    if args.platform == "android" and not args.bundletool:
+        raise ValueError("Supply the bundletool all-in-one JAR with --bundletool.")
+
+    digest = artifact_digest(artifact)
+    extra = verify_eas_project(artifact, args.platform, env.get("MINTEA_EAS_PROJECT_ID", ""))
+    ios_bank_return = args.platform == "ios" and "plaidIosLink" in extra
+    if args.platform == "ios" and ios_bank_return != bool(env.get("MINTEA_PLAID_IOS_TEAM_ID")):
+        raise ValueError("Match MINTEA_PLAID_IOS_TEAM_ID to the IPA's iOS bank return settings.")
+    command = [sys.executable, "scripts/check-store-build.py", args.platform, str(artifact),
+               "--build-number", args.build_number]
+    if args.bundletool:
+        command.extend(["--bundletool", str(args.bundletool.resolve())])
+    run(command, env, "Signed package validation failed. Run scripts/check-store-build.py with the same inputs for details.", 600)
+    run(["node", "scripts/check-store-listings.mjs"], env,
+        "Store listing validation failed. Run scripts/check-store-listings.mjs for details.", 30)
+    verify_artifact_digest(artifact, digest)
+    if ios_bank_return:
+        run(["node", "scripts/plaid-ios-association.mjs"], env,
+            "The published Apple association could not be verified. Run scripts/plaid-ios-association.mjs for details.", 20)
+    run(["node", "--input-type=module", "-e", BACKEND_PROBE, args.backend_revision], env,
+        "The approved production backend revision could not be verified. Check the release and public Supabase configuration.", 45)
+    verify_artifact_digest(artifact, digest)
+    return digest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform", choices=("android", "ios"))
+    parser.add_argument("artifact", type=Path, help="Exact signed AAB or IPA to submit")
+    parser.add_argument("--build-number", required=True, help="Expected EAS build number or Android versionCode")
+    parser.add_argument("--backend-revision", required=True, help="Approved full production backend Git revision")
+    parser.add_argument("--bundletool", type=Path, help="Android bundletool all-in-one JAR")
+    args = parser.parse_args()
+    try:
+        digest = check_submission(args, os.environ)
+    except OSError:
+        raise SystemExit("Could not read the upload file.") from None
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    print(f"Verified {args.platform} build {args.build_number}, the approved EAS project, and the production backend.")
+    print(f"Upload file SHA-256: {digest}")
+
+
+if __name__ == "__main__":
+    main()

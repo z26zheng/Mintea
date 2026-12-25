@@ -20,6 +20,41 @@ Run `node scripts/check-store-listings.mjs` after editing the paste-ready
 English fields. It checks each character or UTF-8 byte budget and Apple
 keyword formatting.
 
+## Verify the upload file
+
+Confirm the release owner's EAS project UUID and set `MINTEA_EAS_PROJECT_ID`
+in the shell that starts the EAS build and in its production environment.
+Use the same approved UUID when checking the download. Expo embeds it in
+the app's public config even when push is off. If native push is enabled,
+set its project ID to the same UUID.
+
+Use the [store build verification settings](STORE_BUILDS.md#verify-before-upload)
+and supply the exact signed upload file and build number from the approved
+EAS build. Set `APPROVED_BACKEND_REVISION` to the full Git revision of the
+approved production backend deployment.
+
+```sh
+python3 scripts/check-store-submission.py ios "$IOS_IPA" \
+  --build-number "$IOS_BUILD_NUMBER" --backend-revision "$APPROVED_BACKEND_REVISION"
+
+python3 scripts/check-store-submission.py android "$PLAY_AAB" \
+  --build-number "$PLAY_VERSION_CODE" --backend-revision "$APPROVED_BACKEND_REVISION" \
+  --bundletool "$BUNDLETOOL_JAR"
+```
+
+The check validates the embedded EAS project, signing, package and listing
+text. For an IPA with the iOS Plaid return enabled, supply the build's
+`MINTEA_PLAID_IOS_TEAM_ID` and `EXPO_PUBLIC_MINTEA_SITE_URL`. The check
+fetches the website's published Apple association and verifies the team,
+app and exact `/link/ios` path. Confirm Apple CDN propagation and test the
+return on a signed installation separately. [iOS bank return](STORE_BUILDS.md#ios-bank-return)
+
+The check uses the build's public Supabase settings to verify the approved
+schema and Edge Function revision in production. It prints the SHA-256 of
+the verified file. Use that exact file for the intended TestFlight or Play
+testing track. The command performs read-only checks. The standalone
+signed-package and listing checks remain available offline.
+
 ## Review access
 
 The built-in sample opens from **Explore a sample household** on the signed-out

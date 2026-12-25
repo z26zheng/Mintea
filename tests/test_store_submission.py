@@ -1,0 +1,198 @@
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import unittest
+import warnings
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = runpy.run_path(str(ROOT / "scripts/check-store-submission.py"))
+PROJECT = "71a3f060-43d2-4cb5-8af2-ca25643bddb6"
+OTHER_PROJECT = "f7228bba-a3de-43f1-8fd9-f49248f50fc3"
+REVISION = "ab" * 20
+IOS_PLAID_ENV = {
+    "MINTEA_PLAID_IOS_TEAM_ID": "ABCD123456",
+    "EXPO_PUBLIC_MINTEA_SITE_URL": "https://bank.example.com",
+}
+IOS_PLAID_EXTRA = {"plaidIosLink": "https://bank.example.com/link/ios"}
+ENTRIES = {
+    "android": "base/assets/app.config",
+    "ios": "Payload/Mintea.app/EXConstants.bundle/app.config",
+}
+
+
+class StoreSubmissionTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.calls = []
+
+    def package(self, platform, embedded=PROJECT, extra=None):
+        file = self.directory / ("mintea.aab" if platform == "android" else "mintea.ipa")
+        with ZipFile(file, "w") as archive:
+            archive.writestr(ENTRIES[platform], json.dumps({"extra": {"eas": {"projectId": embedded}, **(extra or {})}}))
+        return file
+
+    def verify(self, platform, artifact, *, project=PROJECT, revision=REVISION, run=None, bundletool=True, env=None):
+        def record(command, env, failure, timeout):
+            self.calls.append((command, env))
+        args = argparse.Namespace(platform=platform, artifact=artifact, build_number="17",
+                                  bundletool=self.directory / "bundletool.jar" if platform == "android" and bundletool else None,
+                                  backend_revision=revision)
+        settings = {"MINTEA_EAS_PROJECT_ID": project, **(env or {})}
+        return SCRIPT["check_submission"](args, settings, run=run or record)
+
+    def test_exact_project_and_file_for_both_platforms(self):
+        for platform in ENTRIES:
+            with self.subTest(platform=platform):
+                artifact = self.package(platform)
+                self.calls.clear()
+                digest = self.verify(platform, artifact)
+                self.assertEqual(digest, hashlib.sha256(artifact.read_bytes()).hexdigest())
+                self.assertEqual(len(self.calls), 3)
+                (verify, env), (listings, _), (backend, _) = self.calls
+                self.assertEqual(env, {"MINTEA_EAS_PROJECT_ID": PROJECT})
+                self.assertEqual(verify[1:6], ["scripts/check-store-build.py", platform, str(artifact.resolve()), "--build-number", "17"])
+                self.assertEqual(verify[6:], ["--bundletool", str(self.directory.resolve() / "bundletool.jar")]
+                                 if platform == "android" else [])
+                self.assertEqual(listings, ["node", "scripts/check-store-listings.mjs"])
+                self.assertEqual(backend[-1], REVISION)
+
+    def test_fails_before_running_subprocesses_with_invalid_approval_or_archive(self):
+        for platform in ENTRIES:
+            with self.subTest(platform=platform):
+                artifact = self.package(platform)
+                with self.assertRaisesRegex(ValueError, "approved full production backend revision"):
+                    self.verify(platform, artifact, revision="short")
+                with self.assertRaisesRegex(ValueError, "approved EAS project UUID"):
+                    self.verify(platform, artifact, project="")
+                with self.assertRaisesRegex(ValueError, "does not match the approved EAS project"):
+                    self.verify(platform, artifact, project=OTHER_PROJECT)
+                with ZipFile(artifact, "w") as archive:
+                    archive.writestr(ENTRIES[platform], "{}")
+                with self.assertRaisesRegex(ValueError, "missing a readable EAS project binding"):
+                    self.verify(platform, artifact)
+                with ZipFile(artifact, "a") as archive, warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    archive.writestr(ENTRIES[platform], "{}")
+                with self.assertRaisesRegex(ValueError, "one embedded Expo configuration"):
+                    self.verify(platform, artifact)
+        with self.assertRaisesRegex(ValueError, "exact signed AAB or IPA"):
+            self.verify("ios", self.package("android"))
+        with self.assertRaisesRegex(ValueError, "bundletool all-in-one JAR"):
+            self.verify("android", self.package("android"), bundletool=False)
+        self.assertEqual(self.calls, [])
+
+    def test_checks_the_published_association_only_for_an_opted_in_ios_upload(self):
+        artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
+        self.assertEqual(self.verify("ios", artifact, env=IOS_PLAID_ENV), hashlib.sha256(artifact.read_bytes()).hexdigest())
+        self.assertEqual(len(self.calls), 4)
+        association, settings = self.calls[2]
+        backend, _ = self.calls[3]
+        self.assertEqual(association, ["node", "scripts/plaid-ios-association.mjs"])
+        self.assertEqual(settings, {"MINTEA_EAS_PROJECT_ID": PROJECT, **IOS_PLAID_ENV})
+        self.assertEqual(backend[-1], REVISION)
+
+        self.calls.clear()
+        self.verify("android", self.package("android", extra=IOS_PLAID_EXTRA), env=IOS_PLAID_ENV)
+        self.assertEqual(len(self.calls), 3)
+        self.assertNotIn(association, [command for command, _ in self.calls])
+
+    def test_rejects_mismatched_ios_opt_in_before_running_any_checks(self):
+        for extra, env in ((IOS_PLAID_EXTRA, None), (None, IOS_PLAID_ENV), (IOS_PLAID_EXTRA, {"MINTEA_PLAID_IOS_TEAM_ID": ""})):
+            with self.subTest(extra=extra, env=env), self.assertRaisesRegex(ValueError, "Match MINTEA_PLAID_IOS_TEAM_ID"):
+                self.verify("ios", self.package("ios", extra=extra), env=env)
+        self.assertEqual(self.calls, [])
+
+    def test_failed_published_association_stops_before_probing_the_backend(self):
+        def fail_association(command, env, failure, timeout):
+            self.calls.append(command)
+            if command == ["node", "scripts/plaid-ios-association.mjs"]:
+                raise ValueError(failure)
+
+        artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
+        with self.assertRaisesRegex(ValueError, "published Apple association could not be verified"):
+            self.verify("ios", artifact, env=IOS_PLAID_ENV, run=fail_association)
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.calls[-1], ["node", "scripts/plaid-ios-association.mjs"])
+
+    def test_local_validation_failure_stops_checks_and_artifact_changes_are_rejected(self):
+        artifact = self.package("ios")
+
+        def failing(command, *_):
+            self.calls.append(command)
+            raise ValueError("signed verifier failed")
+
+        with self.assertRaisesRegex(ValueError, "signed verifier failed"):
+            self.verify("ios", artifact, run=failing)
+        self.assertEqual(len(self.calls), 1)
+
+        def replace_during_backend(command, *_):
+            if command[0] == "node" and "-e" in command:
+                self.package("ios", OTHER_PROJECT)
+
+        with self.assertRaisesRegex(ValueError, "upload file changed"):
+            self.verify("ios", artifact, run=replace_during_backend)
+
+    def test_mutated_upload_file_never_reaches_published_checks(self):
+        def replace_during_local_validation(command, *_):
+            self.calls.append(command)
+            if "scripts/check-store-build.py" in command:
+                self.package("ios", OTHER_PROJECT, extra=IOS_PLAID_EXTRA)
+
+        artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
+        with self.assertRaisesRegex(ValueError, "upload file changed"):
+            self.verify("ios", artifact, env=IOS_PLAID_ENV, run=replace_during_local_validation)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.calls[-1], ["node", "scripts/check-store-listings.mjs"])
+
+    def test_backend_probe_uses_the_readiness_check_and_rejects_a_stale_worker(self):
+        fixture = """
+import assert from 'node:assert/strict';
+import { clientFunctions, origin, release } from './scripts/verify-production-readiness.mjs';
+const seen = new Set();
+let releaseChecks = 0;
+globalThis.fetch = async (input, options) => {
+  const url = new URL(input);
+  assert.equal(url.origin, origin);
+  assert.equal(options.redirect, 'error');
+  const expected = release + '@' + process.argv[1];
+  if (url.pathname === '/rest/v1/rpc/mintea_release_version') {
+    assert.equal(options.headers.apikey, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+    releaseChecks++;
+    return Response.json(expected);
+  }
+  assert.equal(options.method, 'OPTIONS');
+  seen.add(url.pathname.split('/').at(-1));
+  const revision = process.argv[2] === 'stale' && url.pathname.endsWith('/plaid-link-token') ? release : expected;
+  return new Response(null, { headers: { 'x-mintea-release': revision } });
+};
+process.on('exit', () => {
+  assert.equal(releaseChecks, process.argv[2] === 'stale' ? 1 : 2);
+  assert.deepEqual(seen, new Set(clientFunctions));
+});
+"""
+        project = json.loads((ROOT / "scripts/production-supabase.json").read_text())["projectRef"]
+        env = {
+            "PATH": os.environ["PATH"], "EXPO_PUBLIC_SUPABASE_URL": f"https://{project}.supabase.co",
+            "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_fixture", "VERCEL_GIT_COMMIT_SHA": "cd" * 20,
+        }
+        for mode, expected_status in (("current", 0), ("stale", 1)):
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    ["node", "--input-type=module", "-e", fixture + SCRIPT["BACKEND_PROBE"], REVISION, mode],
+                    cwd=ROOT, env=env, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, expected_status, result.stderr)
+                self.assertEqual(result.stderr, "")
+
+
+if __name__ == "__main__":
+    unittest.main()
