@@ -1096,6 +1096,96 @@ test('Import shows the originating account only as an explicit choice after a fr
   }
 });
 
+const cadOrigin = { ...account, id: 'cad-linked', name: 'Canadian linked checking', currency: 'CAD', is_manual: false, plaid_item_id: 'bank' };
+const useCadOrigin = `Use ${cadOrigin.name}`;
+
+async function suggestedCsv(csvText) {
+  const view = workflow([account, cadOrigin], csvText);
+  view.suggestDestination(cadOrigin);
+  view.show();
+  const beforeFile = view.show();
+  await beforeFile.button('Choose statement file').onPress();
+  return { view, beforeFile };
+}
+
+test('a USD-labelled CSV retires the CAD suggestion while either destination still can be chosen manually', async () => {
+  const { view, beforeFile } = await suggestedCsv('Date,Description,Amount (USD)\n2026-12-19,Market,-15.00');
+  assert.ok(beforeFile.button(useCadOrigin));
+  const loaded = view.show();
+  assert.equal(loaded.button(useCadOrigin), undefined);
+  beforeFile.button(useCadOrigin).onPress();
+  assert.equal(view.show().accountPicker.selectedId, null);
+  assert.deepEqual(loaded.accountPicker.accounts.map(({ id }) => id).sort(), [account.id, cadOrigin.id].sort());
+  loaded.accountPicker.onSelect(account);
+  view.show().singleAccount.onPress();
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  const review = view.show();
+  assert.equal(review.button('Preview import').disabled, false);
+  review.button('Preview import').onPress();
+  assert.equal(view.requests[0].input.accountId, account.id);
+  assert.equal(view.requests[0].input.currency, 'USD');
+  assert.deepEqual(view.requests[0].input.rows.map(({ amountCents }) => amountCents), [-1500]);
+});
+
+test('CSV suggestions honor explicit row codes and active amount columns while leaving blanks neutral', async () => {
+  for (const [csvText, suggest] of [
+    ['Date,Description,Amount\n2026-12-19,Market,-15.00', true],
+    ['Date,Description,Amount (CAD),Currency\n2026-12-19,Market,-15.00,\n2026-12-20,Cafe,-5.00,cad', true],
+    ['Date,Description,Amount ($),Currency\n2026-12-19,Market,-15.00,', true],
+    ['Date,Description,Amount,Currency\n2026-12-19,Market,-15.00,\n2026-12-20,Cafe,-5.00,USD', false],
+    ['Date,Description,Amount,Currency\n2026-12-19,Market,-15.00,CAD\n2026-12-20,Cafe,-5.00,USD', false],
+    ['Date,Description,Amount (USD),Currency\n2026-12-19,Market,-15.00,CAD', false],
+    ['Date,Description,USD Amount (CAD)\n2026-12-19,Market,-15.00', false],
+    ['Date,Description,Debit CAD,Credit USD\n2026-12-19,Market,15.00,0', true],
+    ['Date,Description,Debit CAD,Credit USD\n2026-12-19,Market,0,15.00', false],
+    ['Date,Description,Amount,Currency\n2026-12-19,Market,-€15.00,CAD', false],
+    ['Date,Description,Amount,Currency\n2026-12-19,Market,-15.00,ZZZ', false],
+  ]) {
+    const { view } = await suggestedCsv(csvText);
+    assert.equal(Boolean(view.show().button(useCadOrigin)), suggest, csvText);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('the CSV suggestion follows the selected source account and retires its previous button', async () => {
+  const { view } = await suggestedCsv([
+    'Date,Description,Account,Amount,Currency',
+    '2026-12-19,Market,Canadian source,-15.00,CAD',
+    '2026-12-20,Cafe,Other source,-5.00,USD',
+  ].join('\n'));
+  const file = view.show();
+  assert.equal(file.button(useCadOrigin), undefined);
+  const [canadian, other] = ['Canadian source', 'Other source'].map((label) => file.checklist.groups.find((group) => group.label === label));
+  assert.ok(canadian && other);
+  file.checklist.onSelect(canadian);
+  const compatible = view.show();
+  assert.ok(compatible.button(useCadOrigin));
+  compatible.checklist.onSelect(other);
+  compatible.button(useCadOrigin).onPress();
+  assert.equal(view.show().button(useCadOrigin), undefined);
+  assert.equal(view.show().accountPicker.selectedId, null);
+  assert.deepEqual(view.requests, []);
+});
+
+test('remapping CSV amount and currency columns rechecks the originating-account suggestion', async () => {
+  const { view } = await suggestedCsv('Date,Description,Amount (CAD),Settlement (USD),File units\n2026-12-19,Market,-15.00,-10.00,USD');
+  const first = view.show();
+  assert.ok(first.button(useCadOrigin));
+  const { columns } = first.columnMapping;
+  first.columnMapping.onChange({ ...columns, currency: 4 });
+  assert.equal(view.show().button(useCadOrigin), undefined);
+  view.show().columnMapping.onChange({ ...columns, amount: 3 });
+  assert.equal(view.show().button(useCadOrigin), undefined);
+  view.show().columnMapping.onChange(columns);
+  assert.ok(view.show().button(useCadOrigin));
+  assert.deepEqual(view.requests, []);
+
+  const protectedColumn = await suggestedCsv('Date,Description,Amount,Currency,Other units\n2026-12-19,Market,-15.00,USD,CAD');
+  const protectedReview = protectedColumn.view.show();
+  protectedReview.columnMapping.onChange({ ...protectedReview.columnMapping.columns, currency: 4 });
+  assert.equal(protectedColumn.view.show().button(useCadOrigin), undefined);
+});
+
 test('an unrelated route, invalidated access or a replacement sign-in retires the suggestion', () => {
   for (const retire of [
     (view) => view.suggestDestination(account, 'account-detail', 'activity'),
