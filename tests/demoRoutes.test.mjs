@@ -2202,6 +2202,51 @@ test('returning from preview or an account form restores the exact homepage link
   assert.deepEqual(restored, [tour, signup]);
 });
 
+test('a remounted welcome page only restores the initiating link on the same browser entry', () => {
+  const frames = [];
+  const restored = [];
+  const document = {};
+  const window = { history: { state: { id: 'welcome' } } };
+  let onFocus;
+  class Element {
+    constructor(path) { this.path = path; }
+    getAttribute(name) { return name === 'href' ? this.path : null; }
+    closest() { return this; }
+  }
+  const LandingPage = loadLanding({
+    react: { ...require('react'), useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
+    'expo-router': { useFocusEffect: (effect) => { onFocus = effect; } },
+    '../../lib/modalRouteFocus': { focusReturnedControl: (target) => { if (target.opener) restored.push(target.opener); } },
+  }, { Element, document, window, requestAnimationFrame: (run) => frames.push(run), cancelAnimationFrame: () => {} });
+  const first = new Element('/sign-in');
+  const second = new Element('/sign-in');
+  const home = { querySelectorAll: () => [first, second] };
+  const back = new Element('/sign-in');
+  function navigate(entry, url, handled = true) {
+    window.history.state.id = 'welcome';
+    const page = LandingPage({});
+    page.props.ref.current = home;
+    page.props.onClickCapture();
+    window.history.state.id = 'sign-in';
+    page.props.onClick({ target: second, defaultPrevented: handled, currentTarget: home });
+    window.history.state.id = entry;
+    const landing = LandingPage({});
+    back.path = url;
+    landing.props.ref.current = { querySelectorAll: () => [new Element(url), back] };
+    onFocus();
+    for (const run of frames.splice(0)) run();
+    onFocus();
+    for (const run of frames.splice(0)) run();
+  }
+  navigate('welcome', '/sign-in');
+  assert.deepEqual(restored, [back]);
+  assert.equal(restored[0], back);
+  navigate('different', '/sign-in');
+  navigate('welcome', '/dashboard');
+  navigate('welcome', '/sign-in', false);
+  assert.equal(restored.length, 1);
+});
+
 test('native cold provider failures restore the switch form alongside any family invitation', () => {
   const invite = 'a'.repeat(64);
   const auth = {

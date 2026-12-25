@@ -229,15 +229,29 @@ function ClosingScene({ primary, label }: { primary: Href; label: string }) {
   );
 }
 
+const returnLinks = 'a[data-landing-preview], a[data-landing-auth]';
+// Browser Back can remount Welcome. Keep only a position and the public
+// route in memory for that browser entry, never a detached DOM tree.
+let pendingReturn: { entry: string; href: string; position: number } | undefined;
+
 export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false }: {
   configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean;
 }) {
+  const page = useRef<HTMLDivElement>(null);
+  const originEntry = useRef<string | null>(null);
   const routeOpener = useRef<HTMLAnchorElement | null>(null);
   useFocusEffect(useCallback(() => {
     const target = routeOpener.current;
     routeOpener.current = null;
-    if (!target) return;
-    const frame = requestAnimationFrame(() => focusReturnedControl({ opener: target, fallback: () => null }, document));
+    const previous = pendingReturn;
+    pendingReturn = undefined;
+    if (!target && !previous) return;
+    const frame = requestAnimationFrame(() => {
+      const replacement = previous && window.history.state?.id === previous.entry
+        ? page.current?.querySelectorAll<HTMLAnchorElement>(returnLinks)[previous.position] : null;
+      const fallback = () => replacement && replacement.getAttribute('href') === previous?.href ? replacement : null;
+      focusReturnedControl({ opener: target ?? fallback(), fallback }, document);
+    });
     return () => cancelAnimationFrame(frame);
   }, []));
   // On a direct visit the SPA resolves the session before mounting the
@@ -255,10 +269,21 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const primary = !configured ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
   const label = !configured ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Start free';
   return (
-    <div className="mintea-landing" onClick={(event) => {
-      // Expo handles same-tab navigation before the click bubbles here.
+    <div className="mintea-landing" ref={page} onClickCapture={() => {
+      // Expo may push the next history entry before the click bubbles.
+      const id: unknown = window.history.state?.id;
+      originEntry.current = typeof id === 'string' && id ? id : null;
+    }} onClick={(event) => {
+      const entry = originEntry.current;
+      originEntry.current = null;
       if (event.defaultPrevented && event.target instanceof Element) {
-        routeOpener.current = event.target.closest<HTMLAnchorElement>('a[data-landing-preview], a[data-landing-auth]');
+        const link = event.target.closest<HTMLAnchorElement>(returnLinks);
+        routeOpener.current = link;
+        pendingReturn = undefined;
+        if (!link || !entry) return;
+        const href = link.getAttribute('href');
+        const position = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(returnLinks)).indexOf(link);
+        if (href && position >= 0) pendingReturn = { entry, href, position };
       }
     }}>
       <a className="mt-skip" href="#main-content">Skip to content</a>
