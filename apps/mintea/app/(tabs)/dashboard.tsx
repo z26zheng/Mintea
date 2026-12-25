@@ -78,20 +78,22 @@ function BusyPanel() {
 export default function Dashboard() {
   const { client, queryViewer } = useAuth();
   const { isCompact, width, fontScale } = useBreakpoint();
+  const { height } = useWindowDimensions();
   // Let large text take a second line of the header. Profile is the visible
   // route to switching accounts even while balances are still loading.
   const [webScale, setWebScale] = useState(1);
   const toolbarScale = Math.max(1, fontScale, webScale);
   const shortcutWidth = width / toolbarScale;
+  const shortLandscape = isCompact && width >= 540 && shortcutWidth >= 290 && height / toolbarScale < 255;
   const shortcuts = isCompact ? (
-    <View className={`max-w-full flex-row flex-wrap items-center gap-2 ${shortcutWidth < 310 ? 'w-full' : ''}`}>
+    <View className={`max-w-full flex-row flex-wrap items-center gap-2 ${!shortLandscape && shortcutWidth < 310 ? 'w-full' : ''}`}>
       {/* The browser's preferred text size changes rem independently of window width. */}
       {Platform.OS === 'web' ? (
         <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
           onLayout={({ nativeEvent }) => setWebScale(nativeEvent.layout.width / 16)} />
       ) : null}
-      <WorkspaceSearchButton placement="overview" short={shortcutWidth < 375} />
-      <ProfileShortcut placement="overview" current="dashboard" />
+      <WorkspaceSearchButton placement="overview" short={shortLandscape || shortcutWidth < 375} />
+      <ProfileShortcut placement="overview" current="dashboard" compact={shortLandscape} />
     </View>
   ) : null;
   const addAction = useRef<View>(null);
@@ -131,14 +133,16 @@ export default function Dashboard() {
   return <Overview key={`${profile.data.id}.${profile.data.household_id}`}
     verified={!unavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData &&
       profile.isSuccess && !profile.isFetching && !profile.isPlaceholderData}
-    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction} shortcuts={shortcuts} toolbarScale={toolbarScale} />;
+    accounts={accounts.data} profile={profile.data} unavailable={unavailable} retry={retry} addAction={addAction}
+    shortcuts={shortcuts} toolbarScale={toolbarScale} shortLandscape={shortLandscape} />;
 }
 
-function Overview({ accounts, profile, unavailable, retry, addAction, verified, shortcuts, toolbarScale }: {
+function Overview({ accounts, profile, unavailable, retry, addAction, verified, shortcuts, toolbarScale, shortLandscape }: {
   accounts: AccountRow[]; profile: ProfileRow; unavailable: boolean; retry: () => void; verified: boolean;
   addAction: RefObject<View | null>;
   shortcuts: ReactNode;
   toolbarScale: number;
+  shortLandscape: boolean;
 }) {
   const router = useRouter();
   const focused = useIsFocused();
@@ -482,8 +486,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const inlineActions = !shortcuts && headerWidth >= 880;
   // A landscape phone with large text still needs the compact actions.
   // Keep the gutters and the icon-only privacy target independent of rem.
-  const phoneToolbar = Boolean(shortcuts && width / toolbarScale < 600);
-  const condensed = phoneToolbar && width / toolbarScale < 245;
+  const phoneToolbar = Boolean(shortcuts && (shortLandscape || width / toolbarScale < 600));
+  const condensed = phoneToolbar && (shortLandscape || width / toolbarScale < 245);
   const phoneActionWidth = Math.max(0, Math.min(actionWidth, width - 32 * (Platform.OS === 'web' && !condensed ? toolbarScale : 1)));
   const phoneReadableWidth = phoneActionWidth / toolbarScale;
   const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
@@ -677,12 +681,13 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       <ScrollView ref={scroll} contentContainerClassName="pb-16"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View ref={scrollContent} collapsable={false} className={`w-full max-w-[1272px] self-center ${condensed ? 'px-[16px]' : 'px-4 sm:px-7 lg:px-9'}`}>
-          <View className={condensed ? 'gap-[6px] py-[8px]' : shortcuts ? `${compactPageRow} pt-4 pb-2` : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
+          <View className={shortLandscape ? 'flex-row flex-wrap items-center justify-between gap-[6px] py-[6px]'
+            : condensed ? 'gap-[6px] py-[8px]' : shortcuts ? `${compactPageRow} pt-4 pb-2` : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
             <View className={condensed ? 'min-w-0 max-w-full flex-row flex-wrap items-baseline justify-between gap-x-[8px]' : shortcuts ? 'min-w-0 max-w-full grow' : 'min-w-[112px] max-w-full flex-1'}>
               <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
                 accessibilityRole="header" aria-level={1} className={condensed ? 'min-w-0 max-w-full text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
                   : shortcuts ? compactPageTitle : 'font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 text-3xl sm:text-[36px] sm:leading-[44px]'}>Overview</Text>
-              <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${shortcuts ? '' : 'mt-1'}`}>{condensed ? formatShortDate(today) : headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
+              {!shortLandscape ? <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${shortcuts ? '' : 'mt-1'}`}>{condensed ? formatShortDate(today) : headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text> : null}
             </View>
             {showActions && inlineActions ? actions : null}
             {shortcuts ?? controls}

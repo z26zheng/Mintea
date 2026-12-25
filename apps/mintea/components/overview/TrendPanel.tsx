@@ -84,6 +84,9 @@ export function TrendPanel({
   const [panelWidth, setPanelWidth] = useState(0);
   const [footerWidth, setFooterWidth] = useState(0);
   const readableWidth = (panelWidth || windowWidth || 0) / Math.max(1, fontScale);
+  // With no history the Net worth heading already identifies the amount.
+  // Preserve the recorded date or coverage explanation for every dated value.
+  const conciseStart = startingHistory && readableWidth < 380 && fontScale >= 1.5;
   const small = readableWidth < 440;
   const narrow = readableWidth < 340;
   const plotHeight = panelWidth > 520 ? 183 : narrow ? 108 : small ? 123 : 154;
@@ -308,7 +311,7 @@ export function TrendPanel({
   const controlledPlot = canPreview ? <View nativeID={chartId}>{plot}</View> : plot;
 
   return (
-    <Card className={`grow overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3 ${startingHistory ? '!bg-[#F1FBF5] dark:!bg-[#102D25]' : ''}`}>
+    <Card className={`grow overflow-hidden px-1 sm:px-2 ${conciseStart ? 'pt-[4px]' : 'pt-2 sm:pt-3'} ${startingHistory ? '!bg-[#F1FBF5] dark:!bg-[#102D25]' : ''}`}>
       {startingHistory ? <LeafContours quiet /> : null}
       {/* Browser text zoom resizes rem units independently of the window.
           Observe one rem without affecting card layout or focus. */}
@@ -357,10 +360,10 @@ export function TrendPanel({
           No {currency} accounts are included in net worth.
         </Text>
       ) : currentTotal || singleBalance || partialSingleBalance ? (
-        <View className="grow justify-center gap-1.5 px-4 pb-2 pt-1 sm:pt-2">
-          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
+        <View className={`grow justify-center gap-1.5 px-4 pb-2 ${conciseStart ? '' : 'pt-1 sm:pt-2'}`}>
+          {!conciseStart ? <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
             {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
-          </Text>
+          </Text> : null}
           <FittedAccountBalance cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} />
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {partialSingleBalance ? `History covers ${partialSingleBalance.coverage.coveredAccounts} of ${partialSingleBalance.coverage.eligibleAccounts} accounts on ${formatFullDate(partialSingleBalance.date)}.`

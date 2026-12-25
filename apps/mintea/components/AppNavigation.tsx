@@ -96,7 +96,8 @@ export function ProfileShortcut({ placement, current, compact = false }: {
   // The small header and the rail have room for a second line within
   // the same tap target. Opening the link never ends a session.
   const compactCopy = (
-    <View className={placement === 'rail' ? 'min-w-0 shrink items-center' : 'min-w-0 shrink'}>
+    <View className={placement === 'rail' ? 'min-w-0 shrink items-center'
+      : placement === 'overview' && compact ? 'min-w-0 shrink flex-row flex-wrap items-baseline gap-x-1' : 'min-w-0 shrink'}>
       <Text className={`font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${placement === 'rail'
         ? 'text-xs leading-4' : 'text-sm leading-5'}`}>Profile</Text>
       <Text className="text-xs font-medium leading-4 text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">&amp; sign out</Text>

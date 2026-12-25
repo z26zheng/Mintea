@@ -1019,6 +1019,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let editCalls = 0;
   let slot = 0;
   let width = 390;
+  let height = 844;
   let fontScale = 1;
   let measureContent;
   let reportingDate = '2026-12-21';
@@ -1112,7 +1113,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       }
       return props.children;
     },
-    useWindowDimensions: () => ({ width, fontScale }),
+    useWindowDimensions: () => ({ width, height, fontScale }),
   };
   const inline = loadOverview('../../lib/useInlineFocus.ts', { react, 'react-native': native },
     { document: { visibilityState: 'visible', activeElement: null, body: null } });
@@ -1365,13 +1366,15 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(opened, /Add your first account|Review removed accounts|Show account setup/);
   // Landscape still needs phone controls when the reader enlarges text.
   width = 660;
+  height = 340;
   fontScale = 2;
   measureContent({ nativeEvent: { layout: { width: 548 } } });
   const landscape = render();
-  assert.match(landscape, /Profile<\/a>.*Add.*Hide overview details.*Tools/);
+  assert.match(landscape, /Profile icon<\/a>.*Add.*Hide overview details.*Tools/);
   assert.doesNotMatch(landscape, /Weekly review/);
   assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
   assert.equal(buttons.has('Add your first transaction'), true);
+  height = 844;
   width = 390;
   fontScale = 1;
   measureContent({ nativeEvent: { layout: { width: 0 } } });
@@ -2333,13 +2336,14 @@ test('Overview shows one amount before and after the first balance date, with ra
   const todayTrigger = { current: null };
   const earlierTrigger = { current: null };
   const actionKeys = new Map();
+  let firstBalanceScale = 1;
   const jsxRuntime = createRequire(import.meta.url)('react/jsx-runtime');
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     'react/jsx-runtime': { ...jsxRuntime, jsxs(type, props, key) {
       if (props.ref === todayTrigger || props.ref === earlierTrigger) actionKeys.set(props.ref, key);
       return jsxRuntime.jsxs(type, props, key);
     } },
-    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: firstBalanceScale }),
       Pressable: ({ accessibilityLabel, children, onPress }) => {
         if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
         const label = (Array.isArray(children) ? children[0] : children)?.props?.children;
@@ -2369,6 +2373,11 @@ test('Overview shows one amount before and after the first balance date, with ra
   const firstBalance = render();
   assert.match(firstBalance, /Current total.*\$4,321\.98.*Record a balance.*Update today’s balance.*View accounts/);
   assert.equal(firstBalance.match(/\$4,321\.98/g).length, 1);
+  firstBalanceScale = 2;
+  const enlarged = render();
+  assert.doesNotMatch(enlarged, /Current total/);
+  assert.match(enlarged, /\$4,321\.98.*Record a balance.*Update today’s balance.*View accounts/);
+  firstBalanceScale = 1;
   assert.doesNotMatch(firstBalance, /chart range|Latest assets|Add earlier balances/);
   const withEarlier = render({ earlierBalances: { ...props.earlierBalances, showAlongsideToday: true } });
   assert.match(withEarlier, /Update today’s balance.*Add earlier balances.*View accounts/);
