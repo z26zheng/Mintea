@@ -35,8 +35,9 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   and make omissions clear when the history is incomplete.
 - **Self-service is in the candidate.** Signed-out users can read the free
   U.S. credit report guidance and prepare a cancellation or negotiation
-  request. Account holders can compare documented offers, track private
-  credit scores and record savings.
+  request. Either bill guide can export an optional generic calendar
+  check-in for manual import. Account holders can compare documented offers,
+  track private credit scores and record savings.
   Concierge intake starts disabled. Provider credit reports and automated
   transfers are restricted to enrolled test households. Live services require
   separate authorization and verification. [Release roadmap](PRODUCT_ROADMAP.md)
@@ -116,7 +117,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Budget rollover and exclusion | Implemented — exclusions and [reviewed carry for new and existing limits](roadmap/P3-budgeting.md#apply-carry-to-an-existing-limit) after the month closes | Core | Premium |
 | Recurring stream detection | Implemented — estimates from posted history, with separate totals by currency and evidence for possible duplicate subscriptions across accounts | Core | Free — signature feature |
 | Upcoming bills list and calendar | Implemented — a preview count, subtotals by currency, search across managed bill groups, estimates, month-end schedules, optional read-only Family schedules and private credit card payment plans | Core | Free |
-| Expected-vs-actual matching, amount-change alerts | Partial — matching, past-due review, private renewal flags, a first-year cost preview, a rolling 12-month calendar, cancellation records and confirmed private payment links and removals across reviewed price changes | Core | Free |
+| Expected-vs-actual matching, amount-change alerts | Partial. The candidate supports reviewed payment links and removals, past-due and renewal checks, a first-year cost preview, a rolling 12-month calendar, and cancellation and price records. Read-only reviews link eligible post-cancellation debits and charges above twice the scheduled price to posted evidence. [Subscription review](roadmap/P4-recurring-bills.md#subscription-review) | Core | Free |
 | Posted subscription spending | Implemented — linked posted payments by month and currency with a ledger drilldown. History can be partial. [History](roadmap/P4-recurring-bills.md#posted-subscription-spending) | Equivalent historical drilldown unverified | Equivalent historical drilldown unverified |
 | Savings goals | Implemented — private goals, deadline pacing, budget preview, linked balances, interrupted goal recovery, protected recurring dates, retry-safe contributions, reviewed Undo for the latest eligible private manual contribution, transfer receipts and opt-in Family contributions | Core | Premium |
 | Debt payoff planning | Implemented — single and multi-debt strategies, estimated time and interest saved against fixed minimums, and dated extra payments in daily cash flow | Core | Absent |
@@ -158,8 +159,8 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Subscription cancellation concierge | Self-service provider guides, plain-text requests on web and phones, and cancellation records. Advisory concierge starts disabled. Users confirm changes with providers. [Assisted bills](ASSISTED_BILLS.md) | Absent | Premium — signature feature |
-| Bill negotiation | Self-service price and fee comparison and a downloadable request. Staffed negotiation remains disabled pending provider and operator approval | Absent | Free to start, 35–60% success fee |
+| Subscription cancellation concierge | Self-service provider guides, plain-text requests, cancellation records, and an optional generic calendar follow-up on web and phones. Users import the file themselves and confirm changes with providers. Advisory concierge starts disabled. [Assisted bills](ASSISTED_BILLS.md) | Absent | Premium — signature feature |
+| Bill negotiation | Self-service price and fee comparison, a downloadable request, and the same optional calendar follow-up. Staffed negotiation remains disabled pending provider and operator approval. [Guide follow-up](ASSISTED_BILLS.md#choose-a-calendar-follow-up) | Absent | Free to start, 35–60% success fee |
 | Credit score | Score source guidance, private manual histories grouped by bureau and model, score age and a separate export. Bureau-supplied scores and ongoing monitoring remain unavailable. [Credit center](CREDIT_CENTER.md) | Absent | Free |
 | Full credit report | Official consumer report, dispute, freeze and fraud resources with private review dates and an optional calendar file for a future check-in. In-app reports are fictional and test-only. Live bureau access pending | Absent | Premium — FICO 2, Experian |
 
