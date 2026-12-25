@@ -37,6 +37,9 @@ export function transactionMoveGuard(migrationDigest) {
         and rpc.pronargdefaults = 0 and rpc.provariadic = 0 and rpc.proconfig = expected.settings
         and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
         and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.callable
+        and (not expected.callable or has_function_privilege(rpc.proowner,
+          to_regprocedure('public.settle_manual_transaction_move(uuid,timestamptz,uuid,timestamptz,uuid,timestamptz,uuid,boolean)'),
+          'EXECUTE') is true)
         and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
         and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
         and not exists (
