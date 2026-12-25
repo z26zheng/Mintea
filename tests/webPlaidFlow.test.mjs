@@ -490,6 +490,74 @@ test('sign-out, password recovery, replacement and cancel retire the stored setu
   }
 });
 
+test('cancel and route blur retire the original return before and during a queued claim', async () => {
+  for (const action of ['cancel', 'navigateAway']) {
+    for (const waitForLock of [false, true]) {
+      const before = await redirect();
+      const barrier = Promise.withResolvers();
+      const returned = reload(before, { lock: (run) => barrier.promise.then(run) });
+      try {
+        assert.equal(returned.received(), true);
+        if (waitForLock) await flush();
+        returned[action]();
+        await flush();
+        assert.equal(returned.tab.entries.size, 0);
+        assert.ok(returned.disposed());
+        barrier.resolve();
+        await flush();
+        assert.equal(returned.shared.entries.size, 0);
+        assert.deepEqual(returned.calls, []);
+        const replay = reload(returned);
+        replay.received();
+        await flush();
+        assert.deepEqual(replay.calls, []);
+        assert.ok(replay.disposed());
+      } finally {
+        barrier.resolve();
+        before.cancel();
+        await flush();
+      }
+    }
+  }
+});
+
+test('a delayed return cannot use or clear a replacement setup in this tab', async () => {
+  for (const cancel of [false, true]) {
+    const before = await redirect();
+    const barrier = Promise.withResolvers();
+    const returned = reload(before, { lock: (run) => barrier.promise.then(run) });
+    const latest = reload(before);
+    try {
+      returned.received();
+      await flush();
+      if (cancel) returned.cancel();
+      await flush();
+      latest.start({ itemId: 'new-item' });
+      await flush();
+      const marker = [...latest.shared.entries.values()];
+      assert.equal(marker.length, 1);
+      barrier.resolve();
+      await flush();
+      assert.deepEqual(returned.calls, []);
+      assert.ok(returned.disposed());
+      assert.deepEqual([...latest.shared.entries.values()], marker);
+      const retry = reload(latest);
+      retry.received();
+      await flush();
+      retry.sdk().onLoad();
+      await flush();
+      retry.sdk().onSuccess(null);
+      await flush();
+      assert.equal(retry.precise('sync')[0][1], 'new-item');
+    } finally {
+      barrier.resolve();
+      latest.cancel();
+      before.cancel();
+      await flush();
+    }
+  }
+});
+
 test('an old save waiting on the storage lock cannot replace a newer attempt after cancellation', async () => {
   const pending = Promise.withResolvers();
   const old = page({ lock: (operation) => pending.promise.then(operation) });

@@ -10,6 +10,7 @@ import test from 'node:test';
 import { createElement, Suspense } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { writeWebStyles } from './webStylesFixture.mjs';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 
@@ -245,7 +246,7 @@ test('store web proof checks the publisher and blank email link on each final pu
   const dist = join(cwd, 'dist');
   const entry = '_expo/static/js/web/entry.js';
   mkdirSync(join(dist, '_expo/static/js/web'), { recursive: true });
-  writeFileSync(join(dist, 'index.html'), `<html><head></head><body><div id="root"></div><script src="/${entry}"></script></body></html>`);
+  writeFileSync(join(dist, 'index.html'), `<html><head>${writeWebStyles(dist)}</head><body><div id="root"></div><script src="/${entry}"></script></body></html>`);
   const { projectRef } = JSON.parse(read('scripts/production-supabase.json'));
   const client = {
     EXPO_PUBLIC_SUPABASE_URL: `https://${projectRef}.supabase.co`,
@@ -297,6 +298,7 @@ test('store web proof checks the publisher and blank email link on each final pu
       original.replace('rel="canonical" href="https://budget.example.com', 'rel="canonical" href="https://stale.example.com'),
       original.replace(/<link rel="canonical"[^>]*>/, '$&$&'),
       original.replace(entry, '_expo/static/js/web/previous.js'),
+      original.replace('web-fixture.css', 'unrelated.css'),
       readFileSync(resource(route === 'help' ? 'privacy' : 'help'), 'utf8'),
     ]) {
       writeFileSync(file, broken);

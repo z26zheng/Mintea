@@ -5,7 +5,7 @@ import { useAccountAccess } from './accountAccessBoundary';
 import { useAuth } from './auth';
 import { localSessionId } from './authSession';
 import { plaidReceivedUri, plaidWebCallbackPath } from './plaidWebCallback';
-import { claimPlaidWebAttempt, clearPlaidWebAttempt, savePlaidWebAttempt } from './plaidWebReturn';
+import { claimPlaidWebAttempt, clearPlaidWebAttempt, readPlaidWebAttemptId, savePlaidWebAttempt } from './plaidWebReturn';
 import { httpsSiteOrigin } from './siteUrl.js';
 import { usePlaidConnect } from './usePlaidConnect';
 import { createWebPlaidLauncher } from './webPlaidLink';
@@ -59,7 +59,9 @@ export function useWebPlaidFlow() {
 
     let interrupted = false;
     let ownsLink = false;
-    let storedId: string | undefined;
+    // Starting Link queues requestToken. Cancel or blur may run even before
+    // that microtask, or while another tab holds the storage lock.
+    let storedId = resuming ? readPlaidWebAttemptId() : null;
     let expiresAt = Infinity;
     const options = { itemId, phoneNumber };
     const cancel = () => {
@@ -96,7 +98,7 @@ export function useWebPlaidFlow() {
       async requestToken() {
         if (!scope) return begin(options, authorize);
         if (resuming) {
-          const attempt = await claimPlaidWebAttempt(scope, canPresent);
+          const attempt = await claimPlaidWebAttempt(scope, canPresent, storedId);
           if (!attempt) {
             if (ownsLink) failToOpen('This bank connection expired or was already used. Check Bank connections before trying again.');
             return null;
