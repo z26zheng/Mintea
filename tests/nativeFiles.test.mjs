@@ -133,6 +133,24 @@ test('web CSV selection rejects lossy bank exports and preserves UTF-8 payees on
   assert.equal(await webCsv.pickCsvFile(), null);
 });
 
+const ofxWithEncodingComments = [
+  '<!-- <?xml version="1.0" encoding="ISO-8859-1"?> --><OFX>Café</OFX>',
+  '<?xml version="1.0" encoding="UTF-8"?>\r\n<!--\r\nCHARSET:1251\r\n<OFX>\r\n--><OFX>Café</OFX>',
+  '<OFX>Café<!--\nCHARSET:1251\n--></OFX>',
+];
+
+test('the web statement picker ignores encoding lookalikes in XML comments', async (t) => {
+  let selected;
+  webFilePicker(t, () => selected);
+  for (const [index, format] of ['ofx', 'qfx', 'qbo'].entries()) {
+    const text = ofxWithEncodingComments[index];
+    selected = new globalThis.File([text], `bank.${format}`);
+    assert.deepEqual(await webCsv.pickStatementFile(), { name: `statement.${format}`, format, text });
+  }
+  selected = new globalThis.File(['<?xml version="1.0" encoding="UTF-16"?><OFX>Fixture</OFX>'], 'bank.qfx');
+  await assert.rejects(webCsv.pickStatementFile(), /Could not read the OFX, QFX or QBO text/);
+});
+
 test('web transaction statements read OFX, QFX and QBO with a generic filename', async (t) => {
   const text = '<OFX>Fixture</OFX>';
   let selected;
@@ -328,6 +346,23 @@ test('the native transaction picker validates unknown types and removes the priv
   device.platform.OS = 'ios';
   assert.equal(device.storage.get(original), 'unmodified');
   device.storage.delete(original);
+});
+
+test('the native statement picker ignores encoding lookalikes and removes its private copy', async () => {
+  for (const platform of ['ios', 'android']) {
+    device.platform.OS = platform;
+    const path = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.qbo';
+    for (const text of ofxWithEncodingComments) {
+      choose(path, new TextEncoder().encode(text), 'application/octet-stream', 'bank.qbo');
+      assert.deepEqual(await pickStatementFile(), { name: 'statement.qbo', format: 'qbo', text });
+      assert.equal(device.storage.has(path), false);
+    }
+    const invalid = '<?xml version="1.0" encoding="UTF-16"?><OFX>Fixture</OFX>';
+    choose(path, new TextEncoder().encode(invalid), 'application/octet-stream', 'bank.qbo');
+    await assert.rejects(pickStatementFile(), /Could not read the OFX, QFX or QBO text/);
+    assert.equal(device.storage.has(path), false);
+  }
+  device.platform.OS = 'ios';
 });
 
 test('native CAMT selection reads UTF-8 from one private copy and leaves CSV-only routes intact', async () => {

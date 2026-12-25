@@ -117,6 +117,44 @@ test('valid posted flags, exact whole cents and literal formula-like text surviv
   }
 });
 
+test('XML comments and content after the OFX root cannot choose a file encoding', () => {
+  const utf8 = new TextEncoder();
+  const bare = credit.slice(credit.indexOf('<OFX>')).replace('Garden &amp; Tea', 'Café');
+  const fakeXml = '<!-- <?xml version="1.0" encoding="ISO-8859-1"?> -->';
+  const fakeLegacy = ['<!-- A note about these labels:', 'CHARSET:1251', 'ENCODING:USASCII', '-->'].join('\r\n');
+  for (const file of [
+    fakeXml + '\n' + bare,
+    fakeLegacy + '\r\n<!-- Example root: <OFX> -->\n' + bare,
+    bare.replace('<BANKTRANLIST>', '<BANKTRANLIST>' + fakeLegacy),
+    bare + '\n' + fakeXml + '\n' + fakeLegacy,
+  ]) {
+    const decoded = readOfxText(utf8.encode(file));
+    assert.equal(decoded, file);
+    assert.equal(parseOfxStatement(decoded, 20_000).grid[1][1], 'Café');
+  }
+
+  const latin1 = '<?xml version="1.0" encoding="ISO-8859-1"?>\n' + fakeLegacy + '\n' + bare;
+  assert.equal(readOfxText(Uint8Array.from(latin1, (letter) => letter.charCodeAt(0))), latin1);
+  const lateLegacy = statement()
+    .replace('CHARSET:1252', '\r\n'.repeat(550) + 'CHARSET:1252')
+    .replace('Market', 'Café\r\nCHARSET:1251');
+  assert.equal(readOfxText(Uint8Array.from(lateLegacy, (letter) => letter.charCodeAt(0))), lateLegacy);
+});
+
+test('encoding declarations with broken syntax or conflicting values are rejected', () => {
+  const bytes = (file) => new TextEncoder().encode(file);
+  for (const file of [
+    credit.replace('encoding="UTF-8"', 'encoding="UTF-8\''),
+    credit.replace('encoding="UTF-8"', 'encoding="UTF-8" encoding="ISO-8859-1"'),
+    credit.replace('encoding="UTF-8"', 'encoding="UTF-16"'),
+    statement().replace('CHARSET:1252', 'CHARSET:'),
+    statement().replace('CHARSET:1252', 'CHARSET:1252\r\nCHARSET:1252'),
+    statement().replace('ENCODING:USASCII', 'ENCODING:UNICODE'),
+  ]) {
+    assert.throws(() => readOfxText(bytes(file)), /Could not read the OFX, QFX or QBO text/);
+  }
+});
+
 test('declared encodings are honored and unknown or contradictory byte streams are rejected', () => {
   const bytes = (text) => Uint8Array.from(text, (character) => character.charCodeAt(0));
   const utf8 = (text) => new TextEncoder().encode(text);
