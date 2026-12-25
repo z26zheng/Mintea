@@ -19,9 +19,13 @@ const entries = (id) => ['Willow Coffee', 'Maple Bookshop', 'Cedar Grocer'].map(
   has_splits: false, plaid_split_adjustment: false, transfer_pair_id: null, date_overridden: false, amount_overridden: false,
   category_id: null, category: null, plaid_category: null,
 }));
+const pairEntries = () => [...entries(manual.id), ...entries(linked.id)];
 const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
 
-function fixture(readTransactions = (query) => ({ data: entries(query.filters.get('account_id')), count: 3 })) {
+function fixture({ readTransactions = () => ({ data: pairEntries(), count: 6 }),
+  readAccounts = () => [manual, linked],
+  readConnection = () => [{ last_synced_at: linked.institution.lastSyncedAt, consent_expires_at: null }],
+} = {}) {
   const slots = [];
   const requests = [];
   const opened = [];
@@ -33,7 +37,7 @@ function fixture(readTransactions = (query) => ({ data: entries(query.filters.ge
     useState(value) {
       const position = index++;
       if (!(position in slots)) slots[position] = value;
-      return [slots[position], (next) => { slots[position] = next; }];
+      return [slots[position], (next) => { slots[position] = typeof next === 'function' ? next(slots[position]) : next; }];
     },
     useRef(value) { return react.useState({ current: value })[0]; },
     useMemo(calculate, deps) {
@@ -51,15 +55,16 @@ function fixture(readTransactions = (query) => ({ data: entries(query.filters.ge
     },
   };
   const client = { from(table) {
-    const query = { table, filters: new Map(), select(columns, options) { this.options = options; return this; },
+    const query = { table, filters: new Map(), select(columns, options) { this.columns = columns; this.options = options; return this; },
       eq(name, value) { this.filters.set(name, value); return this; },
       in(name, values) { this.filters.set(name, values); return this; },
-      gte() { return this; }, lte() { return this; }, is() { return this; }, order() { return this; },
+      gte() { return this; }, lte() { return this; }, is(name, value) { this.filters.set(name, value); return this; }, order() { return this; },
       limit(value) { this.limitCount = value; return this; }, overrideTypes() { return this; },
       abortSignal(signal) { this.signal = signal; return this; },
       then(resolve, reject) {
         requests.push(this);
-        return Promise.resolve(table === 'accounts' ? { data: [manual, linked] } : readTransactions(this)).then(resolve, reject);
+        const result = table === 'accounts' ? { data: readAccounts() } : table === 'plaid_items' ? { data: readConnection() } : readTransactions(this);
+        return Promise.resolve(result).then(resolve, reject);
       },
     };
     return query;
@@ -85,7 +90,7 @@ function fixture(readTransactions = (query) => ({ data: entries(query.filters.ge
   const exports = {};
   new Function('require', 'exports', source)((name) => modules[name], exports);
 
-  function show() {
+  function show(ready = true) {
     index = 0;
     pendingLayout = undefined;
     const elements = [];
@@ -95,7 +100,7 @@ function fixture(readTransactions = (query) => ({ data: entries(query.filters.ge
       elements.push(node);
       visit(node.props.children);
     }
-    visit(exports.ManualPlaidComparison({ accounts: [peer, manual, linked], scope, timeZone: 'UTC', ready: true,
+    visit(exports.ManualPlaidComparison({ accounts: [peer, manual, linked], scope, timeZone: 'UTC', ready,
       refresh() {}, openActivity: (id) => opened.push(id) }));
     pendingLayout?.();
     return (type, label) => elements.find((node) => type === node.type &&
@@ -107,11 +112,17 @@ function fixture(readTransactions = (query) => ({ data: entries(query.filters.ge
     show()('Button', 'Choose manual account').onPress();
     let picker = show()('AccountPicker');
     assert.deepEqual(picker.accounts.map(({ id }) => id), [manual.id]);
+    assert.equal(picker.visible, true);
+    const manualTrigger = picker.returnFocusRef;
     picker.onSelect(manual);
     picker.onClose();
+    assert.equal(show()('AccountPicker').visible, false);
+    assert.equal(show()('AccountPicker').returnFocusRef, manualTrigger);
     show()('Button', 'Choose linked account').onPress();
     picker = show()('AccountPicker');
     assert.deepEqual(picker.accounts.map(({ id }) => id), [linked.id]);
+    assert.equal(picker.visible, true);
+    assert.notEqual(picker.returnFocusRef, manualTrigger);
     picker.onSelect(linked);
     picker.onClose();
     assert.equal(requests.length, 0);
@@ -126,13 +137,24 @@ test('manual account comparison waits for opt-in and only reads the reviewed own
   view.pickPair()();
   await nextTurn();
   const reads = view.requests.filter(({ table }) => table === 'transactions');
-  assert.deepEqual(reads.map(({ filters }) => filters.get('account_id')), [manual.id, linked.id]);
-  for (const { filters, limitCount, options } of reads) {
-    assert.equal(filters.get('owner_account.owner_user_id'), scope.readerId);
-    assert.equal(filters.get('owner_account.household_id'), scope.householdId);
-    assert.equal(filters.get('owner_account.visibility'), manual.visibility);
-    assert.equal(options.count, 'exact');
-    assert.equal(limitCount, 500);
+  assert.equal(reads.length, 1);
+  const [{ filters, limitCount, options, columns }] = reads;
+  assert.deepEqual(filters.get('account_id'), [manual.id, linked.id]);
+  assert.equal(filters.get('owner_account.owner_user_id'), scope.readerId);
+  assert.equal(filters.get('owner_account.household_id'), scope.householdId);
+  assert.equal(filters.get('owner_account.visibility'), manual.visibility);
+  assert.equal(options.count, 'exact');
+  assert.equal(limitCount, 1_000);
+  assert.match(columns, /accounts!transactions_account_id_fkey!inner/);
+  const connectionChecks = view.requests.filter(({ table }) => table === 'plaid_items');
+  assert.equal(connectionChecks.length, 2);
+  for (const { filters: connectionFilters } of connectionChecks) {
+    assert.equal(connectionFilters.get('id'), linked.plaid_item_id);
+    assert.equal(connectionFilters.get('owner_user_id'), scope.readerId);
+    assert.equal(connectionFilters.get('household_id'), scope.householdId);
+    assert.equal(connectionFilters.get('status'), 'good');
+    assert.equal(connectionFilters.get('setup_pending'), false);
+    assert.equal(connectionFilters.get('disconnect_requested_at'), null);
   }
   const result = view.show();
   assert.ok(result('Text', 'Possible overlap'));
@@ -142,17 +164,22 @@ test('manual account comparison waits for opt-in and only reads the reviewed own
 });
 
 test('partial reads and results arriving after a session change cannot present overlap', async () => {
-  const incomplete = fixture((query) => ({ data: entries(query.filters.get('account_id')), count: 501 }));
-  incomplete.pickPair()();
-  await nextTurn();
-  assert.equal(incomplete.show()('Text', 'Possible overlap'), undefined);
+  const oversized = [...pairEntries(), ...Array(498).fill(entries(linked.id)[0])];
+  for (const reply of [{ data: pairEntries(), count: 1_001 }, { data: oversized, count: oversized.length },
+    { data: [...pairEntries(), ...entries(peer.id)], count: 9 }]) {
+    const incomplete = fixture({ readTransactions: () => reply });
+    incomplete.pickPair()();
+    await nextTurn();
+    assert.equal(incomplete.show()('Text', 'Possible overlap'), undefined);
+    assert.ok(incomplete.show()('Button', 'View linked account activity'));
+  }
 
   const held = Promise.withResolvers();
-  const delayed = fixture((query) => held.promise.then(() => ({ data: entries(query.filters.get('account_id')), count: 3 })));
+  const delayed = fixture({ readTransactions: () => held.promise.then(() => ({ data: pairEntries(), count: 6 })) });
   const stale = delayed.pickPair();
   stale();
   await nextTurn();
-  assert.equal(delayed.requests.filter(({ table }) => table === 'transactions').length, 2);
+  assert.equal(delayed.requests.filter(({ table }) => table === 'transactions').length, 1);
   delayed.retireSession();
   assert.ok(delayed.requests.every(({ signal }) => signal.aborted));
   const requestCount = delayed.requests.length;
@@ -161,4 +188,39 @@ test('partial reads and results arriving after a session change cannot present o
   await nextTurn();
   assert.equal(delayed.requests.length, requestCount);
   assert.equal(delayed.show()('Text', 'Possible overlap'), undefined);
+  assert.ok(delayed.show()('Button', 'Compare a manual and linked account'));
+});
+
+test('comparison discards a pending, expired or changed bank connection and an edited account revision', async () => {
+  const healthy = { last_synced_at: linked.institution.lastSyncedAt, consent_expires_at: null };
+  for (const changed of [[], [{ ...healthy, consent_expires_at: '2001-01-01' }], [{ ...healthy, last_synced_at: '2026-12-25' }]]) {
+    let checks = 0;
+    const view = fixture({ readConnection: () => checks++ === 0 ? [healthy] : changed });
+    view.pickPair()();
+    await nextTurn();
+    const rendered = view.show();
+    assert.equal(rendered('Text', 'Possible overlap'), undefined);
+    assert.match(rendered('ErrorNotice').message, /linked account’s bank connection changed or needs attention/);
+    assert.equal(rendered('Button', 'View linked account activity'), undefined);
+  }
+
+  let reads = 0;
+  const edited = fixture({ readAccounts: () => [manual, reads++ === 0 ? linked : { ...linked, updated_at: '2026-12-25' }] });
+  edited.pickPair()();
+  await nextTurn();
+  assert.match(edited.show()('ErrorNotice').message, /Couldn’t verify both accounts/);
+  assert.equal(edited.show()('Text', 'Possible overlap'), undefined);
+});
+
+test('a comparison result and its activity links are invalidated while account data is unverified', async () => {
+  const view = fixture();
+  view.pickPair()();
+  await nextTurn();
+  const openActivity = view.show()('Button', 'View linked account activity').onPress;
+  const unverified = view.show(false);
+  assert.equal(unverified('Text', 'Possible overlap'), undefined);
+  assert.equal(unverified('Button', 'Check for overlapping activity').disabled, true);
+  openActivity();
+  assert.deepEqual(view.opened, []);
+  assert.equal(view.show()('Text', 'Possible overlap'), undefined);
 });
