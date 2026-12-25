@@ -15,10 +15,10 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The current candidate protects due contributions and private goal edits at contract
-`20261225083000` after 238 migrations. Publication requires that contract
+The current candidate records partial bank balance refreshes at contract
+`20261225084000` after 239 migrations. Publication requires that contract
 and the exact matching Edge revision. The populated local upgrade passed at
-`74314a17`. The hosted cutover and checks remain pending.
+`fabca5e8`. The hosted cutover and checks remain pending.
 
 The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery](https://github.com/z26zheng/Mintea/pull/122), [Activity word search](https://github.com/z26zheng/Mintea/pull/121), [Family and phone changes](https://github.com/z26zheng/Mintea/pull/120), [bank returns](https://github.com/z26zheng/Mintea/pull/119) and [reviewed bank statements](https://github.com/z26zheng/Mintea/pull/118). Results below apply to the revisions tested at the time.
 
@@ -26,7 +26,7 @@ The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank 
 |---|---|---|
 | Schema and Edge | At `76e12f62`, the populated PostgreSQL 17 rehearsal advanced through 19, 209 and 234 migrations, ending at contract `20261225080000`. The last upgrade retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed. The release checks rejected 101 altered database configurations, including ten changes to the Activity word matcher. Ten authenticated bank callback checks used a simulated provider. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Saved bank authorization | The candidate implements a four-worker drain on upgraded installations before the authorization fence. The migration holds open legacy receipts for reconciliation. The app supports scoped status, preview and confirmation before a separate refresh imports accounts and activity. | Verify the hosted drain on retry, regional responses, operator reconciliation, Sandbox and signed-device flows. [Authorization checks](RELEASE.md#saved-bank-authorization-checks) |
-| Connectivity | Local SimpleFIN checks covered owner scope, encrypted access, concurrent previews, sanitized output, pending omissions, zero ledger writes and forgetting saved access. The readiness checks rejected 12 altered cases each for SimpleFIN and credit review dates, plus 20 for statement imports. | Verify SimpleFIN setup and preview with approved test access. Exercise CSV, OFX, QFX and CAMT.053 on web and signed devices, including wrong destinations and a dropped import reply. [Connectivity checks](roadmap/P8-connectivity.md#review-a-bank-statement) |
+| Connectivity | Local SimpleFIN checks covered owner scope, encrypted access, concurrent previews, sanitized output, pending omissions, zero ledger writes and forgetting saved access. The readiness checks rejected 12 altered cases each for SimpleFIN and credit review dates, plus 20 for statement imports. | Verify SimpleFIN setup and preview with approved test access. Exercise CSV, OFX, QFX, QBO and CAMT.053 on web and signed devices, including wrong destinations and a dropped import reply. [Connectivity checks](roadmap/P8-connectivity.md#review-a-bank-statement) |
 | Sign-in and first use | Every main tab on a phone and the desktop sidebar lead to Profile. The signed-in email appears above both exits. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Private payment confirmation and removal, self-service guidance and private request tracking are implemented. Subscription history groups verified posted payments by month and currency. | Reconcile history against changed prices, cancellations and ambiguous payment links. Advisory concierge intake remains disabled. [Bills roadmap](roadmap/P4-recurring-bills.md#posted-subscription-spending) |
 | Credit and savings | Manual scores show age and source, bureau review dates require confirmation and their export includes both. Private goal contributions support reviewed Undo with the journal retained. Fictional report and transfer flows have restricted test paths. | Verify external Sandbox access and cleanup when available. Live bureau access and automated transfers require separate approvals and provider arrangements. [Credit center](CREDIT_CENTER.md) · [Goals roadmap](roadmap/P5-goals.md) |
@@ -269,6 +269,40 @@ test dropped the confirmation after commit, checked the receipt and
 retried the same request. Exactly one row remained. A changed format
 could not reuse that receipt. Provider exports and signed-device file
 pickers still need separate validation.
+
+### Partial balances and statement choice, December 25
+
+At `fabca5e8`, the populated PostgreSQL 17 and PostgREST upgrade passed
+61 API scenarios and rejected 15 changes to the balance refresh contract.
+Of four eligible accounts, one returned zero in the right currency. Three
+had a missing amount, missing row or wrong currency. Only the first
+received an observation. An archived account stayed outside the count.
+A retry returned the same one of four after an account changed, and a
+disconnect blocked a stale write.
+
+At `0d1ea961`, both workspace type checks and 1,215 focused tests passed.
+WebKit showed the partial balance warning, a cooldown with no immediate
+retry, and a complete update that cleared the warning. The Settings date
+stated that at least one balance had refreshed. These checks simulated
+the Edge response with a local ledger.
+
+On the same build, missing-bank guidance led to the file picker without
+starting a provider session. The owner opened a CAD account. A USD
+statement hid that suggestion. Choosing a compatible QBO still required
+an explicit account selection and confirmation. The owner saved one
+private debit. Its OFX copy showed one exact match and left the stored
+balance unchanged. The other Family member saw no private entry.
+For a Rocket Money file with one complete and one incomplete source,
+the preview sent only the complete row. The ledger held one private USD
+debit and kept the original account balance.
+
+On the sparse desktop fixture at `1a10fe9d`, the net worth card shrank
+from about 398 to 270 pixels and cash flow moved up 104 pixels. The
+populated chart and activity remained usable from 320 to 1,440 pixels.
+Recovery from Home opened the removed-account dialog, returned focus
+on Cancel and restored the private account after confirmation and reload.
+These results cover the local web client. Signed file pickers, hosted
+workers and live provider behavior need separate verification.
 
 ### Overview and unsupported banks, December 25
 

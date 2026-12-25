@@ -10,7 +10,7 @@ reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
 
-The development candidate includes CSV, OFX, QFX and CAMT.053 statement pickers, private
+The development candidate includes CSV, OFX, QFX, QBO and CAMT.053 statement pickers, private
 Credit center scores and review dates, and updated phone navigation. Earlier
 iOS simulator and Android emulator observations cover the workflows recorded
 below. Verify the exact candidate through physical-device and signed-build
@@ -680,9 +680,11 @@ when changing SDK dependencies.
 | Narrow phone, tablet, large text, both themes | Primary actions, labels and monetary amounts stay reachable. No keyboard, status-bar or tab overlap. |
 | Foreground and day changes | Revalidate access first. A reporting-day change refreshes bill dates and month-to-date figures. An unchanged user retains drafts. |
 | Account switch and private data | The second reader never sees the first reader's charts, saved questions, receipts or device plans. |
-| Files | Import known CSV, OFX, QFX and CAMT.053 files, cancel the picker and verify that the selected account type and currency match. Check an interrupted confirmation. Attach a synthetic photo, retrieve it as its owner, deny another reader and reopen the saved CSV, JSON and calendar in a local viewer. |
+| Files | Import known CSV, OFX, QFX, QBO and CAMT.053 files, cancel the picker and verify that the selected account type and currency match. Check an interrupted confirmation. Attach a synthetic photo, retrieve it as its owner, deny another reader and reopen the saved CSV, JSON and calendar in a local viewer. |
 | Auth | Confirm sign-in, resend, recovery, invitation, authenticator enrollment and removal, device lock, cold return and expired-link handling. |
 | Bank | Exercise Sandbox Link exit, success, retry, update mode and OAuth return. Verify balances, posted changes, privacy and revocation with two members. |
+| Partial bank updates | Return one valid balance and omit another, then retry inside the hourly limit. Verify that the warning remains, the retry action goes away, and a full refresh clears it. Confirm the date in Settings is qualified. |
+| Statement handoff | Try a missing bank, a linked account in the wrong currency and the correct QBO. Confirm the destination explicitly. Reopen the same statement as OFX and check for a duplicate. |
 | Saved bank authorization | In the original live login, open **Bank connections**, choose **Check bank connections**, then review and finish an eligible authorization. Drop the confirmation reply, check for one saved connection and use **Refresh banks** to import. Repeat after changing the household or login and after the review expires. Those reviews must fail. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Recovery | Retry interrupted import, export, connection removal and deletion on a disposable test identity. Check that incomplete requests have a clear safe next step. |
 | Bill payment review | At large text sizes, open two same-day charges. Verify that the notes, date and amount distinguish them, the action buttons stay reachable, and Back exits a status check. Switch users with a choice pending. Check a saved match and its removal after reopening. |
@@ -695,8 +697,8 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through all 238 migrations and
-   contract `20261225083000`. Verify the authorization cutover, row access,
+1. **Staging.** Rehearse a populated upgrade through all 239 migrations and
+   contract `20261225084000`. Verify the authorization cutover, row access,
    authentication assurance, private storage and the matching Edge revision.
    Verify email delivery and suppression in staging before enabling hosted
    delivery. [Release procedure](RELEASE.md)

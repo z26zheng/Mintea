@@ -125,7 +125,7 @@ recorded time and keeps its own creation time. The earlier RPCs remain
 available for older clients. [Activity migration](../supabase/migrations/20261224080000_order_activity_by_recorded_time.sql) · [Split time migration](../supabase/migrations/20261224090000_preserve_purchase_time_for_splits.sql)
 
 Use the same reader, selected account and request ID to confirm a reviewed
-OFX, QFX, CAMT.053 or SimpleFIN statement. The database checks the current scope,
+OFX, QFX, QBO, CAMT.053 or SimpleFIN statement. The database checks the current scope,
 account type, currency and destination identity before applying selected
 rows. A status check verifies the original result without adding rows.
 SimpleFIN’s Edge function protects access in a separate encrypted store.
@@ -133,8 +133,14 @@ Its member-bound claims and reads recheck live session assurance.
 Credit review dates are owner-only rows and stale writes require a fresh
 review. [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md)
 
-The release gate requires schema contract `20261225083000` after 238
-migrations and the matching Edge revision. At `74314a17`, 61 API scenarios
+The release gate requires schema contract `20261225084000` after 239
+migrations and the matching Edge revision. The service-only
+[balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
+counts the eligible accounts and saved balances in the same transaction.
+A retry gets the original counts. A legacy receipt with no expected count
+keeps that value unknown. Cached webhook writes keep their existing response.
+
+At `74314a17`, 61 API scenarios
 passed after the populated upgrade. Manual plan edits preserve dates due
 for review. Private goal changes verify the signed-in reader, household
 and assurance before checking the goal revision. The release checks

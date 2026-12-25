@@ -20,7 +20,9 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   A synced goal retains a receipt for a new, unacknowledged contribution.
   The statement preview checks posted bank purchase dates as well as
   posting dates. A reader can check a delayed import or payment update
-  before trying to save again.
+  before trying to save again. A detailed Rocket Money CSV leaves rows
+  with incomplete account details out of the selected source. Review the
+  exclusions before moving the rest of a ledger.
   The [everyday checks](PRODUCT_REVIEW.md#everyday-checks-december-24)
   cover where to find the controls and what should survive a switch.
 - **The ledger is broad.** Manual and linked accounts, real estate, transfer
@@ -58,7 +60,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
 | Guided duplicate-account merge | Implemented — owner review tied to records and settings, optional currency recovery on matching dates, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
 | CSV import | Implemented — choose a file before adding an account, per-source checklist, optional matching categories, masked numbers and review of flagged descriptions, currency and debit checks, protected reviews, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
-| OFX and QFX import | Implemented — one bank or card statement, posted rows, matching type and currency, destination review and retry protection. CSV remains available. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) | Format coverage unverified | Format coverage unverified |
+| OFX, QFX and QuickBooks Web Connect (QBO) import | Implemented — one bank or card statement, posted rows, matching type and currency, destination review and retry protection. CSV remains available. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) | Format coverage unverified | Format coverage unverified |
 | CAMT.053 bank files | Implemented for single-account UTF-8 versions .001.08 and .001.10. Review similar postings and wait for pending holds. [Supported files](roadmap/P8-connectivity.md#camt053-bank-files) | Format coverage unverified | Format coverage unverified |
 | CSV export | Implemented — scoped downloads or native sharing, signed ledger and split columns, transfer hints, import consistency checks and [dated balances for one account](roadmap/P2-reports.md#account-balance-history) | Core | Premium |
 

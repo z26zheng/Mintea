@@ -65,6 +65,10 @@ active connection and valid consent. A missing, stale or unverified balance
 stays outside the percentage. Credits appear separately and never cancel a
 different card’s debt. Review individual cards for over-limit amounts even
 when combined usage is below 100%. Card usage measures recorded balances.
+The account list leaves the percentage to the verified Card usage view.
+A recent sync on one connection does not establish that every card got
+a new balance. [Partial refreshes](P8-connectivity.md#when-some-balances-stay-the-same)
+
 On phones, **Accounts** puts search and balances above Credit center and
 card usage. Check the full first row on a short phone with the navigation
 bar visible. Keep the Profile shortcut and both account actions in reach.
@@ -89,7 +93,7 @@ amount, currency and limit. It also leaves activity intact.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261224090000`. Check that a [reviewed bill match](P4-recurring-bills.md#confirm-a-posted-payment)
+`20261225084000`. Check that a [reviewed bill match](P4-recurring-bills.md#confirm-a-posted-payment)
 uses one eligible debit once. Change the charge or share the account from
 a second session. The old review must lose its authority, and the account
 balance and transaction must stay unchanged.

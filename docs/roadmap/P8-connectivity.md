@@ -41,9 +41,12 @@ is available only to readers with access to that separate service and an
 enabled Mintea integration.
 
 When a bank reports `ITEM_NOT_SUPPORTED`, its owner can reach import
-from the account or the bank in Settings. Pick the existing destination,
-check the currency and review the proposed transactions. Mintea keeps
-the connection and its history. A Family member can see when updates
+from the account or the bank in Settings. From account details, the importer
+offers that account once by name. Check the name and currency before choosing it.
+A mismatch with the file hides the suggestion. An expired session or
+changed access clears it. Starting from the general bank list leaves the
+destination open for selection. Confirm the destination and review the
+proposed transactions. Mintea keeps the connection and its history. A Family member can see when updates
 stop on a shared account. Only the connection owner sees the diagnostic
 and can manage the connection.
 
@@ -124,8 +127,9 @@ the import, export and archive headers stay visible over long reviews.
 ## Review a bank statement
 
 Open **Activity → Import → Choose statement file** on web, iOS or Android.
-Mintea’s file import is free. Choose a CSV export, an OFX or QFX bank or
-card statement, or a CAMT.053 bank statement. Choose a destination with
+Mintea’s file import is free. Choose a CSV export, an OFX, QFX or
+QuickBooks Web Connect (`.qbo`) bank or card statement, or a CAMT.053
+bank statement. Choose a destination with
 the statement’s account type and currency. Confirm the source and
 destination, then choose **Preview import**. Confirmation includes every row
 marked new. For each possible match, decide whether it represents a separate
@@ -133,7 +137,9 @@ purchase. A pending match must wait. Cancel and choose a smaller export to
 leave out a new transaction. Importing adds activity and leaves balances as
 recorded.
 
-OFX and QFX read posted debits and credits, validate transaction identifiers
+QBO uses the same OFX reader and duplicate checks as QFX. Opening the same
+statement again with a different extension still checks for matches.
+These files read posted debits and credits, validate transaction identifiers
 within the file and mask account identifiers. Use CSV or a corrected export
 if the file contains multiple accounts, unsupported records, malformed data
 or ambiguous corrections. Keep the same review open after an interrupted
@@ -196,6 +202,12 @@ the same supported currency. For a source with more than 20,000 posted rows,
 use a shorter statement file or choose another eligible account from the same
 preview. Only confirmed rows are imported. Recorded balances stay as entered,
 and Family members with access to a shared destination can see its saved rows.
+
+After submitting one account, selecting another source from the same
+preview for that destination requires an extra confirmation before review.
+Check Activity if the first submission lost its reply. Returning to the
+first source alone does not trigger a conflict. The warning uses only the
+open preview and clears with it.
 
 Mintea waits up to 15 seconds for each connection request. Use **Check
 connection** after an interrupted setup or an uncertain Forget result. If
@@ -296,6 +308,13 @@ or regular merchant name alongside the bank description and use the mapped
 previewing. Money in, money out and net totals are available once the format
 is confirmed. Identical source names or account endings at different
 institutions require a distinguishing source column or separate files.
+
+When a detailed Rocket Money export uses the account number, name and
+institution together, Mintea excludes rows with missing details even if
+there is just one complete source. The review shows how many were excluded
+and where to look in the file. Re-export or verify missing details before
+correcting the source. Two accounts with identical details need a distinct
+account ID or separate exports.
 
 Mintea skips explicitly pending, voided, and unfamiliar posting statuses.
 The importer recognizes Status, Transaction Status, Posting Status, Pending
@@ -459,6 +478,23 @@ with the Sandbox provider, including a webhook racing a manual refresh.
 When reconnect verification succeeds and history is still preparing, the
 next retry continues the import without repeating consent verification.
 
+## When some balances stay the same
+
+**Refresh accounts** and **Refresh banks** can request real-time Plaid
+balances once per connection per hour. Transaction history can update
+independently. Mintea records a zero balance when the bank returns zero
+in the account currency. Missing amounts, omitted accounts and mismatched
+currencies keep their previous amounts and observation dates.
+
+A warning distinguishes a partial update from a response with no usable
+balances. If a retry only encounters the hourly limit, the warning stays
+visible and the immediate retry action goes away. A later complete refresh
+clears it. The date in Settings indicates when at least one balance on
+that connection refreshed. Check the individual account’s balance history
+before relying on a specific amount.
+
+[Release checks](../RELEASE.md#partial-balance-refreshes)
+
 ## Additional providers
 
 Scope:
@@ -473,28 +509,21 @@ a stricter gate, described first.
 
 ## P8.1 — A second aggregation provider (MX)
 
-**Do not start this until the data says to.** Mintea already records what is
-needed to decide: `plaid_items` carries `plaid_institution_id`,
-`institution_name`, status, error code and last sync, and connection health
-already classifies the failures. Nothing reads any of it in aggregate.
+Use the [institution reliability snapshot](../INSTITUTION_RELIABILITY.md)
+to identify where another provider could help. It reports bands for
+recorded failures, reconnect eligibility, pending setup and transaction
+sync freshness. The operator query uses saved production connections.
+Each institution needs at least 20 owners and 20 households. A disclosed
+measure needs 10 owners and 10 households on each side. A hidden value
+leaves the result unknown. Local tests use fictional connections.
 
-- **Planned** — a connection-reliability report: failures and reconnect prompts
-  by institution, so the question becomes *which institutions are failing and
-  would MX cover them* rather than *should we add a provider*
-
-MX's advantage is concentrated in credit unions and its transaction enrichment.
-If failures are spread evenly across institutions both providers cover, a second
-aggregator is a second vendor relationship and roughly six hundred lines of
-Plaid-shaped code touched, for no user-visible gain.
-
-**What adoption costs.** Evaluation is genuinely self-serve: MX's dashboard
-grants a free developer tier immediately, with aggregation for up to one hundred
-users, though only across a subset of institutions — which may exclude the
-institution being evaluated. Production is requested from the same dashboard,
-but published market pricing is contract-shaped rather than
-card-on-file, so plan for a sales conversation and a commitment. This is the
-main way MX is *less* self-serve than Plaid, whose production path is
-pay-as-you-go.
+The snapshot cannot count failed attempts before a connection was saved,
+prompt delivery or failures repaired since the last observation. Pair it
+with consented feedback about missing institutions and verify that a
+candidate can connect the affected account types. Compare actual freshness,
+required permissions, duplicate handling and the price at expected volume
+before enabling automatic aggregation. Verify current developer access
+and commercial terms directly with [MX](https://docs.mx.com/).
 
 ### Provider-neutral schema, done first
 

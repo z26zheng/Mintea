@@ -43,6 +43,23 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 
 See the [small-screen verification results](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25).
 
+### Home and connected accounts
+
+- With few observations, size the net worth card to its contents and
+  move cash flow up. Keep the full chart available when history grows.
+  Leave room for a second column of activity and bills on a wide screen.
+- When only linked accounts are available and no transactions have arrived,
+  explain the sync wait before offering **Import transactions**. Link
+  **Review removed accounts** directly to the recovery dialog and return
+  focus to the opener after Cancel.
+- Explain which balances could still show older amounts. If the hourly
+  limit blocks a retry, keep that warning visible without another immediate
+  retry button. Use the qualified date in Bank settings. Show card usage
+  percentages only with a verified observation and credit limit.
+- An account-specific statement handoff offers one matching destination.
+  Require selection and explicit confirmation. Avoid preselecting a
+  destination from general bank help or from a mismatched statement.
+
 ### Account access and daily use
 
 - Show **Profile & sign out** on the compact shortcut beside Search
