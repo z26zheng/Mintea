@@ -60,7 +60,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | CSV import | Implemented — choose a file before adding an account, per-source checklist, optional matching categories, masked numbers and review of flagged descriptions, currency and debit checks, protected reviews, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
 | OFX and QFX import | Implemented — one bank or card statement, posted rows, matching type and currency, destination review and retry protection. CSV remains available. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) | Format coverage unverified | Format coverage unverified |
 | CAMT.053 bank files | Implemented for single-account UTF-8 versions .001.08 and .001.10. Review similar postings and wait for pending holds. [Supported files](roadmap/P8-connectivity.md#camt053-bank-files) | Format coverage unverified | Format coverage unverified |
-| CSV export | Implemented — scoped downloads or native sharing, signed ledger and split columns, transfer hints and import consistency checks | Core | Premium |
+| CSV export | Implemented — scoped downloads or native sharing, signed ledger and split columns, transfer hints, import consistency checks and [dated balances for one account](roadmap/P2-reports.md#account-balance-history) | Core | Premium |
 
 ### B · Accounts and net worth
 

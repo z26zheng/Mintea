@@ -767,6 +767,16 @@ Web downloads the file. iOS and Android open the system share sheet for
 saving or sending a copy. Dismissing the sheet does not confirm a save.
 Verify the destination before sharing financial data.
 
+For one account's dated balances, open **Balance history → Dated
+snapshots → Export balance history CSV**. The export checks every date,
+including those below the visible rows. See [Balance history](P2-reports.md#account-balance-history)
+for signs, currency and reimport limits.
+
+If you leave the screen, switch browser windows or background the app
+during the final check, start the download again. Mintea also rechecks
+the reader and access before it releases a CSV or archive. Once the phone
+has opened its share sheet, use that sheet to cancel or choose a destination.
+
 ### Portable archive
 
 Settings → Export → Portable archive prepares a free, versioned JSON file with

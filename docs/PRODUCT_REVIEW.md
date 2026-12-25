@@ -135,6 +135,21 @@ The legacy production build remains the reference until the custom-domain
 rollout and matching backend are verified. Store signing and provider
 approvals remain separate. [Auth return allowlist](RELEASE.md#auth-return-allowlist)
 
+### Exporting a private balance history, December 25
+
+At `e1ebb3a0`, WebKit opened a fictional CAD card on a 320-pixel screen.
+Closing the page during the final read canceled the first download.
+A second attempt saved `mintea-balance-history.csv`. Both amounts,
+their signs, dates and currency matched the expected file byte for byte.
+A second household member could not open the private account. The account
+and its snapshots stayed unchanged.
+
+After integrating the bank recovery, store and bill changes, both type
+checks and 173 focused tests passed at `474b5b59`. The CSV and archive
+checks covered losing focus, hiding a tab, a sign-in change during the
+last browser check and keeping an open native share sheet available.
+Native sharing used a test adapter. Verify the destination app separately.
+
 ### Finding an older bill request, December 25
 
 At `cd90c375`, a WebKit check with two fictional household members put
