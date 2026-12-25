@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225161000` after all 243
+The current candidate requires contract `20261225164000` after all 244
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -251,7 +251,9 @@ migrations and the exact build revision on the schema and Edge Functions.
    [manual statement matching upgrade](../supabase/migrations/20261225152000_match_manual_statement_occurrences.sql).
    Verify `20261225152000`, then apply the
    [same-day reassignment upgrade](../supabase/migrations/20261225161000_reassign_manual_statement_matches.sql).
-   Verify `20261225161000` and a cleared deployment revision before deploying
+   Verify `20261225161000`, then apply the
+   [detected renewal matching upgrade](../supabase/migrations/20261225164000_review_detected_subscription_payments.sql).
+   Verify `20261225164000` and a cleared deployment revision before deploying
    workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with
    the [release probe](../scripts/deploy-backend.mjs). The probe also
@@ -339,6 +341,15 @@ migrations and the exact build revision on the schema and Edge Functions.
    A reminder candidate prepared before the match should be excluded while
    the match is valid. Correct the ledger payment and confirm that the
    reminder is eligible again.
+   For a subscription saved from an estimate, preview one eligible renewal
+   and post a second exact debit. Both the stale and refreshed proofs must
+   fail with `40001` while both debits qualify. Invalidate the second debit,
+   confirm the first and replay the same request. Check one private receipt
+   and unchanged ledger rows and balance across confirmation and replay.
+   Rename the detected plan and verify its receipt survives. Change the
+   price and move a historical occurrence. Its original due date must select
+   the historical price, and the posting window must follow the moved date.
+   Repeat manual payment selection with two eligible choices.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
    the cleanup migration and service-only access to the completion function.
@@ -359,8 +370,10 @@ migrations and the exact build revision on the schema and Edge Functions.
    authenticated-only execution. It also checks that row security is enabled
    and API roles lack direct access to both private bill payment tables.
    The triggers that protect occurrence edits and retire invalid matches
-   must be enabled. The job also verifies private savings corrections and
-   chronological Activity, including the split purchase time field.
+   must be enabled. The job verifies the renewal function bodies and the
+   permissions on their internal helpers. It also verifies private savings
+   corrections and chronological Activity, including the split purchase
+   time field.
    It checks the SimpleFIN storage permissions, household cleanup triggers
    and service-only connection RPC. It verifies the private credit journal
    and its authenticated review date functions. The statement gate checks
@@ -396,7 +409,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261225161000@<full commit SHA>` for the exact build.
+   `20261225164000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -405,6 +418,24 @@ migrations and the exact build revision on the schema and Edge Functions.
    A failed probe leaves the last production web version in place. [Readiness probe](../scripts/verify-production-readiness.mjs)
 
 ## Rehearsal and verification
+
+On December 25, the populated PostgreSQL 17 and PostgREST upgrade at
+`49751662` reached contract `20261225164000` after 244 migrations. It
+preserved seven accounts, 303 transactions and 2,708 observations. All 61
+API scenarios and 17 local ledger checks passed, including rejected
+ambiguous confirmations, private receipt reads and exact replay of a
+detected renewal match. The release gate rejected 37 changes to bill
+payment checks, 46 to purchase move recovery, 26 to the statement contract
+and 58 to balance coverage. WebKit confirmed exactly one detected renewal
+in its posting month, then removed the match. The ledger and provider state
+stayed unchanged. [Candidate verification record](PRODUCT_REVIEW.md#current-release-candidate)
+
+The latest read-only production check at `58b5574c` returned HTTP 404 for
+`mintea_release_version` and for the OPTIONS probes to `simplefin-connect`,
+`savings-transfer-worker`, `transaction-receipt` and `credit-report`.
+Eleven other workers responded without the required revision. No deployment
+took place. Keep publication blocked until the exact database contract,
+worker revision and public page checks pass. [Public page gates](STORE_SUBMISSION.md#publisher-setup-and-remaining-gates)
 
 On December 25, the local PostgreSQL 17 upgrade at `d986bac6` reached
 `20261225161000` through checkpoints 239 to 243. Seven accounts,

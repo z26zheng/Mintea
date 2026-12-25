@@ -12,12 +12,34 @@ import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation
 import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
 import { loadMotionHook } from './support/motionHook.mjs';
 
-function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id: 'food', name: 'Food', categories: [{ id: 'cafes', name: 'Cafes' }] }] } = {}) {
+const pickerModalSource = new URL('../apps/mintea/components/PickerModal.tsx', import.meta.url);
+const pickerModalCode = ts.transpileModule(readFileSync(pickerModalSource, 'utf8'), {
+  fileName: pickerModalSource.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+}).outputText;
+
+function pickerLayout(os, dimensions) {
+  const exports = {};
+  const modules = {
+    react: {},
+    'react/jsx-runtime': {},
+    'react-native': { Platform: { OS: os }, useWindowDimensions: () => dimensions },
+    'react-native-safe-area-context': {},
+    './SceneModal': {},
+    '../lib/breakpoints': { BREAKPOINTS: { md: 768 } },
+    '../lib/useWebVisualViewport': { useWebVisualViewport: (enabled) => enabled ? dimensions.bounds : undefined },
+    '../lib/modalRouteFocus': {},
+  };
+  new Function('require', 'exports', pickerModalCode)((name) => modules[name], exports);
+  return exports.usePickerLayout;
+}
+
+function renderer(file, { os, width = 320, height = 1000, fontScale = 1, categoryGroups = [{ id: 'food', name: 'Food', categories: [{ id: 'cafes', name: 'Cafes' }] }] } = {}) {
   const source = new URL(`../apps/mintea/components/${file}.tsx`, import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
     fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const state = [];
+  const dimensions = { width, height, fontScale };
   const focus = [];
   const queries = [];
   let cursor = 0;
@@ -30,7 +52,11 @@ function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id
         return [state[slot], (value) => { state[slot] = value; }];
       },
       useMemo: (callback) => callback(),
-      useRef: (initial) => ({ current: initial }),
+      useRef(initial) {
+        const slot = cursor++;
+        if (!(slot in state)) state[slot] = { current: initial };
+        return state[slot];
+      },
     },
     'react/jsx-runtime': { jsx: makeNode, jsxs: makeNode },
     'react-native': { Platform: { OS: os }, FlatList: 'FlatList', Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput' },
@@ -46,7 +72,8 @@ function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id
     '../lib/choiceKeyboard': choiceKeyboard,
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/useInlineFocus': { useInlineFocus: () => ({ request: (target) => focus.push(target), target: () => undefined }) },
-    './PickerModal': { PickerModal: 'PickerModal', PickerBackdrop: 'PickerBackdrop', usePickerReturnFocus: () => () => {} },
+    './PickerModal': { PickerModal: 'PickerModal', PickerBackdrop: 'PickerBackdrop',
+      usePickerLayout: pickerLayout(os, dimensions), usePickerReturnFocus: () => () => {} },
     './ui': { Loading: 'Loading', ErrorNotice: 'ErrorNotice', Field: 'Field', IconBadge: 'IconBadge', DecorativeIcon: 'DecorativeIcon', Money: 'Money' },
   };
   const exports = {};
@@ -56,12 +83,62 @@ function renderer(file, { os, width = 320, fontScale = 1, categoryGroups = [{ id
   }, exports);
   return {
     focus, queries,
+    resize(next) { Object.assign(dimensions, next); },
     render(name, props) {
       cursor = 0;
       return exports[name](props);
     },
   };
 }
+
+test('short account and category pickers keep their controls and results inside the visible viewport', () => {
+  const account = { id: 'wallet', name: 'Wallet', type: 'depository', is_asset: true, current_balance_cents: 0, currency: 'USD' };
+  const category = { id: 'books', name: 'Books' };
+  for (const [name, props, searchLabel, closeLabel, search] of [
+    ['AccountPicker', { accounts: [account] }, 'Search accounts', 'Close account picker', 'Wallet'],
+    ['CategoryPicker', {}, 'Search categories', 'Close category picker', 'Books'],
+  ]) {
+    for (const os of ['web', 'ios', 'android']) {
+      const view = renderer(name, { os, width: 844, height: 1000, fontScale: 2,
+        categoryGroups: [{ id: 'expense', name: 'Expenses', categories: [category] }] });
+      const render = () => view.render(name, { ...props, visible: true, onClose() {}, onSelect() {} });
+      const tall = render();
+      const input = find(tall, 'TextInput');
+      input.onChangeText(search);
+      assert.ok(find(tall, 'PickerBackdrop'));
+      assert.equal(tall.props.transparent, true);
+
+      view.resize({ height: 390 });
+      const short = render();
+      const compactSearch = find(short, 'TextInput');
+      const results = find(short, 'FlatList');
+      assert.equal(short.props.transparent, tall.props.transparent);
+      assert.equal(short.props.surface, 'bg-ink-50 dark:bg-ink-950');
+      assert.equal(find(short, 'PickerBackdrop'), undefined);
+      assert.match(find(short, 'View', (p) => p.accessibilityViewIsModal).className, /min-h-0.*flex-1/);
+      assert.match(results.className, /min-h-0 grow shrink/);
+      assert.equal(results.keyboardShouldPersistTaps, 'handled');
+      assert.equal(results.data.length, 1);
+      assert.equal(compactSearch.ref, input.ref);
+      assert.equal(compactSearch.value, search);
+      assert.equal(compactSearch.accessibilityLabel, searchLabel);
+      assert.equal(compactSearch.autoFocus, false);
+      assert.match(find(short, 'Pressable', (p) => p.accessibilityLabel === closeLabel).className, /h-\[48px\] w-\[48px\]/);
+      assert.equal(find(short, 'View', (p) => p.accessibilityViewIsModal).onKeyDownCapture,
+        os === 'web' ? choiceKeyboard.enterPickerResults : undefined);
+
+      if (os === 'web') {
+        const bounds = { position: 'absolute', top: 34, left: 0, width: 844, height: 245 };
+        view.resize({ height: 1000, bounds });
+        const keyboard = render();
+        assert.equal(find(keyboard, 'View', (p) => p.style === bounds).style, bounds);
+        assert.equal(find(keyboard, 'TextInput').ref, input.ref);
+        assert.equal(find(keyboard, 'TextInput').value, search);
+        assert.equal(find(keyboard, 'PickerBackdrop'), undefined);
+      }
+    }
+  }
+});
 
 test('refund category picking offers only genuine expense categories without changing the full picker', () => {
   const expense = { id: 'expenses', name: 'Food', type: 'expense', categories: [

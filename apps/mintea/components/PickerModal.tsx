@@ -1,9 +1,30 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, View, type ModalProps } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, View, useWindowDimensions, type ModalProps } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { SceneModal } from './SceneModal';
+import { BREAKPOINTS } from '../lib/breakpoints';
+import { useWebVisualViewport } from '../lib/useWebVisualViewport';
 import { focusReturnedControl, type FocusTargets } from '../lib/modalRouteFocus';
+
+/** Fit searchable pickers in the visible window, including above the web keyboard. */
+export function usePickerLayout(visible: boolean) {
+  const { width, height, fontScale } = useWindowDimensions();
+  const web = Platform.OS === 'web';
+  const bounds = useWebVisualViewport(visible && web);
+  const availableWidth = bounds?.width ?? width;
+  const short = (bounds?.height ?? height) / Math.max(1, fontScale) < 480;
+  const centered = availableWidth >= BREAKPOINTS.md && !short;
+  const surface = centered ? 'bg-ink-950/55' : 'bg-ink-50 dark:bg-ink-950';
+
+  return {
+    bounds, width: availableWidth, fontScale, short, centered, surface,
+    frameClassName: `min-h-0 flex-1 ${centered ? `items-center justify-center p-6 ${web ? surface : ''}` : surface}`,
+    panelClassName: `min-h-0 w-full overflow-hidden bg-ink-50 dark:bg-ink-950 ${centered
+      ? 'max-h-[720px] max-w-xl shrink rounded-3xl border border-ink-200 shadow-2xl dark:border-ink-800'
+      : 'flex-1'}`,
+  };
+}
 
 /**
  * Web's focus trap remains active throughout the exit animation. Remember
