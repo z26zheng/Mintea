@@ -21,13 +21,13 @@ Track spending, budget for bills, and follow your savings goals.
 ```text
 Mintea helps you track spending, keep up with bills, and plan for savings.
 
-See balances and net worth in one place. Add accounts manually, import supported CSV statements, or connect a supported U.S. bank to sync account activity.
+See balances and net worth in one place. Add accounts manually, import supported CSV, OFX or QFX statement files for free, or connect a supported U.S. bank to sync account activity.
 
 Create a monthly budget, categorize transactions, and see how much you have left to spend. Review recurring payments and upcoming bills. Set savings goals and compare cash-flow scenarios before changing your plan.
 
 Find subscription cancellation guides and compare what a quote would cost in the first year before switching plans.
 
-You can keep a history of credit scores you enter and find official U.S. credit report resources. Choose which eligible accounts to share with invited household members, and export a copy of your records when you need it.
+Keep a private history of credit scores you enter, record when you reviewed each bureau’s report, and find official U.S. credit report resources. Choose which eligible accounts to share with invited household members, and export a copy of your records when you need it.
 
 Explore the built-in fictional sample with no sign-in. Create a Mintea account to save your own records.
 ```
@@ -41,12 +41,15 @@ Set up a monthly budget, track upcoming bills, and follow savings goals. Explore
 ## App access notes
 
 ```text
-Tap Explore a sample household to try fictional data without sign-in. The sample resets when you leave. Use the secure App access details to sign in. Open Credit center from More or the sidebar to add and edit a manual score, switch histories, and find official report links. Signed-out Help also links to free U.S. reports. Settings > Access > Review account deletion opens the deletion review.
+Try Explore a sample household without sign-in. It uses fictional data and resets when you leave. Use the secure App access details to sign in. Open Credit center from More or the sidebar. Add fictional scores, switch bureau/model histories, then add, edit and clear a bureau review date. Signed-out Help links to AnnualCreditReport.com for external report requests. Settings > Access > Review account deletion opens the deletion review.
 ```
 
 Declare that **some functionality is restricted**. Provide usable, durable
 access to the signed-in paths even though the sample is public. Supply account
 details through the console's secure form. Explain any access restrictions
 truthfully and use a separate expendable review account for a deletion test.
+If the exact candidate includes optional paid SimpleFIN access, update the
+review notes and declarations after confirming the release configuration and
+platform payments treatment.
 The release notes field allows up to 500 Unicode characters per language.
 [App access](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en) · [Release notes](https://support.google.com/googleplay/android-developer/answer/9859348?hl=en)

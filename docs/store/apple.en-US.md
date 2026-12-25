@@ -34,12 +34,12 @@ net worth,expenses,bills,subscriptions,savings,goals,cash flow,finance,ledger
 ```text
 See where your money went and plan for what comes next. Mintea brings your accounts, spending, bills, and savings goals into one place.
 
-• See balances and net worth across your accounts. Add records manually, import supported CSV statements, or connect a supported U.S. bank to sync account activity.
+• See balances and net worth across your accounts. Add records manually, import supported CSV, OFX or QFX statement files for free, or connect a supported U.S. bank to sync account activity.
 • Organize transactions, review spending by category, and set monthly budget limits.
 • See upcoming bills and recurring payments, and mark bills paid as you go.
 • Find a provider’s subscription cancellation guide and compare the first-year cost of a quote before switching plans.
 • Track savings goals and compare cash-flow scenarios before deciding how much to set aside.
-• Keep a history of the credit scores you enter and find official U.S. credit report resources.
+• Keep a private history of credit scores you enter, record when you reviewed each bureau’s report, and find official U.S. credit report resources.
 • Choose which eligible accounts to share with invited household members. Export a copy of your records when you need one.
 
 Explore a fictional household to try Mintea without signing in. Create a Mintea account to save your own records.
@@ -52,9 +52,9 @@ From the welcome screen, tap Explore a sample household. The sample uses fiction
 
 For the signed-in experience, choose Sign in and use the dedicated review access supplied in the secure App Review fields. Reviewers can add a manual account, record a transaction, review a budget, and create a savings goal. Settings > Access > Review account deletion opens the deletion review. Use a separate expendable review account for a permanent deletion test.
 
-Open Credit center from More on a phone or the sidebar on a tablet. In the review account, add fictional manual scores from two sources, select a bureau and model beside the chart, then edit a score. Free U.S. reports links to AnnualCreditReport.com and provides separate review dates for each bureau. The official site is also available from the free U.S. credit report article in signed-out Help.
+Open Credit center from More on a phone or the sidebar on a tablet. Add fictional scores from two sources, switch histories by bureau and model beside the chart, then edit an entry. Under Free U.S. reports, open a bureau and confirm a historical review date. Edit it and confirm a clear. Signed-out Help also links to AnnualCreditReport.com, where consumers request and receive their reports directly.
 
-Bank linking uses Plaid for read-only account and activity sync. Production savings goals are for tracking. Credit report pulls and money movement are limited to restricted test configurations.
+Bank linking uses Plaid for read-only account and activity sync. Import accepts supported CSV, OFX and QFX files. Production savings goals track progress, and Credit center records scores supplied by the user. Restricted test configurations for fictional report pulls and transfers are outside the ordinary production experience.
 ```
 
 The sample covers a representative walkthrough. Sign-in is required for saving
@@ -62,5 +62,7 @@ and syncing personal records. Provide a dedicated, already confirmed synthetic
 review account in App Store Connect and keep the review backend available. If
 using only a fully featured demo in lieu of access because of a legal or security
 constraint, get prior App Review approval. Keep credentials and contact details
-out of this draft. The first version has no **What's New** field.
+out of this draft. If the exact candidate includes optional paid SimpleFIN
+access, update the review notes after confirming the release configuration and
+platform payments treatment. The first version has no **What's New** field.
 [App completeness, §2.1(a)](https://developer.apple.com/app-store/review/guidelines/#app-completeness)

@@ -2,18 +2,26 @@
 
 ## Get a free U.S. credit report
 
-Open Help and look for **Where can I get a free U.S. credit report?** You can open that article while signed out. In workspace Search, choose **Get a free credit report**. You can request a report from Equifax, Experian and TransUnion each week. Enter identity details and request your report directly on the official site. Credit scores are separate. [AnnualCreditReport.com](https://www.annualcreditreport.com/)
+Open Help and look for **Where can I get a free U.S. credit report?** The
+article and official link work without a Mintea account. In workspace Search,
+choose **Get a free credit report**. The link opens the same public destination
+for every reader and carries no Mintea account details. Consumers eligible to
+request U.S. reports can request one from each of Equifax, Experian and TransUnion
+every week. The official site handles identity verification and delivers the
+report. Handle identity details and report files outside Mintea. A report shows
+credit history. A credit score comes from a separate source.
+[AnnualCreditReport.com](https://www.annualcreditreport.com/)
 
 ## Private score history and review dates
 
 Sign in and open **Credit center** from the sidebar, **More** on a phone, **Accounts**, or Search. Try “credit score” or “credit bureau”. Your manual scores and review dates are private to your Mintea identity, including in a shared household. The journal and official links work without a linked bank or provider enrollment.
 
-- Enter the date, bureau, scoring model and whole score shown by your source. Mintea accepts 300–850, groups scores by bureau and model, and compares consecutive entries within one group. Edit a prior entry to correct it. Changing the date, bureau or model can move a point to another history.
+- Copy a whole score from 300 to 850 that you already have from a lender or bureau. Use the date, bureau and model shown with that score. Supported models are VantageScore 3.0 and 4.0 and FICO Score 8, 9 and 10. If the source does not identify the model, ask before recording the score. Mintea compares consecutive entries from the same bureau and model. Edit an entry to correct it. Changing the date, bureau or model can move the entry to another history.
 - The chart shows the score date and how old it is. When you record scores from several sources, use **Score history by bureau and model** beside the chart to see the latest score from each source and open its history.
 - Download your manual scores and review dates from Credit center as `mintea-credit-history.json`. Mintea checks for changes before handing the file to the browser or system share sheet. If any export details changed, review the updated entries and export again. Keep that file private. Account and transaction exports are separate.
 - Open Equifax, Experian or TransUnion in Credit center for official dispute, freeze and fraud alert instructions. After reviewing a report, choose **Add review date** or **Edit review date**. Select the day you reviewed it, from January 1, 2000 through today in your reporting timezone. Review the proposed change and confirm **Save date**. To remove the date, choose **Clear review date** and confirm. If Mintea cannot confirm a change, **Check latest** reads the saved date. If it differs from your request, review the current date before confirming again.
 
-The [journal rules](../packages/core/src/domain/creditJournal.ts) and [database checks](../supabase/migrations/20261222120000_private_credit_journal.sql) allow up to 600 manual entries. Each bureau, model and date can have one score. On a conflicting edit, refresh before deciding which entry to keep. The current features do not provide live monitoring, automatic updates or lending decisions.
+The [journal rules](../packages/core/src/domain/creditJournal.ts) and [database checks](../supabase/migrations/20261222120000_private_credit_journal.sql) allow up to 600 manual entries. Each bureau, model and date can have one score. On a conflicting edit, refresh before deciding which entry to keep. Review dates come from your own checklist. The public Credit center keeps manual entries and links to official resources. It does not retrieve real reports, provide credit scores, send credit alerts or determine lending eligibility. [Review date rules](../supabase/migrations/20261224110000_credit_review_dates.sql)
 
 ## Test reports
 
@@ -67,5 +75,12 @@ deno run --no-lock --node-modules-dir=none \
 node --experimental-strip-types --test tests/credit*.test.mjs tests/serviceDeletion.test.mjs
 deno test --no-lock --node-modules-dir=none supabase/functions/credit-report
 ```
+
+For a store candidate, verify the official link from signed-out Help and the
+manual journal from an authorized synthetic review account. Keep provider test
+features unavailable to ordinary production accounts. Report and score
+screenshots for the listing use fictional entries. Verify the bureau, model
+and score date on each sample, and confirm a historical review date can be
+saved, edited and cleared. [Store submission](STORE_SUBMISSION.md)
 
 The isolated rehearsal exercised an incorrect code, one fictional pull, duplicate rejection, re-opening, revocation, account-deletion checks, cleanup and cross-tab withdrawal. It used no real SMS or consumer file. Before a real rollout, obtain the provider relationship and product approvals, confirm permissible purposes and consent wording, and verify audit, access, support, retention, recovery and deletion in the approved environment. A production integration needs separately reviewed code and operating procedures. Switching on a test flag cannot enable live pulls.

@@ -52,18 +52,22 @@ account deletion and that flow has passed signed-device verification. The iOS
 Google and Apple switch is for builds outside the store profile.
 [Store sign-in configuration](STORE_BUILDS.md#native-provider-sign-in)
 
-In the release, Plaid syncs account activity read-only. Credit
-scores are entered manually and savings goals track progress. Spinwheel and
-Dwolla integrations run in restricted test configurations and must stay
-unavailable to ordinary production accounts.
-[Native sign-in guard](../apps/mintea/app/(auth)/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts)
+The candidate uses read-only Plaid account sync, manual credit records and
+savings goal tracking. An eligible bank or card statement can be imported
+free with a supported CSV, OFX or QFX file. Spinwheel and Dwolla run in
+restricted test configurations. Verify they remain unavailable to ordinary
+production accounts.
+[Native sign-in guard](../apps/mintea/app/(auth)/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts) · [Statement import](../apps/mintea/app/import/index.tsx)
 
 In the dedicated review account, open **More → Credit center** on a phone or
 choose **Credit center** from the tablet sidebar. Add two fictional scores
 from different bureaus or models, switch histories beside the chart, and
-edit an entry. Under **Free U.S. reports**, open a bureau to record or clear
-its review date. Signed-out **Help** includes **Where can I get a free U.S.
-credit report?** with a link to AnnualCreditReport.com.
+edit an entry. Under **Free U.S. reports**, open one bureau, save a past
+review date, edit it and confirm a clear. Signed-out **Help** includes
+**Where can I get a free U.S. credit report?** Follow the public link to
+AnnualCreditReport.com to verify the handoff, then return to Mintea. Use
+fictional scores and dates for store review and screenshots. The destination
+handles real report requests and identity verification.
 [Credit center review paths](CREDIT_CENTER.md)
 
 Reviewers can use cancellation guides, official provider links and negotiation
@@ -71,6 +75,25 @@ preparation. Users confirm any cancellation or offer with their biller and
 record the result themselves. Verify concierge intake and staff desk work are
 disabled in the release backend before submission.
 [Bill guidance and concierge availability](ASSISTED_BILLS.md)
+
+## Optional SimpleFIN Bridge
+
+The Import flow at `6eaf438b` can connect an existing SimpleFIN Bridge account
+when the backend enables it for that reader. SimpleFIN is a separate paid
+service. The reader requests a read-only preview of 30 days of posted
+activity and confirms which transactions to import into an eligible manual
+bank or card account in the same currency. SimpleFIN bills its own subscribers separately
+from the free Mintea download and file import.
+
+The listing drafts describe free file import. Verify whether the exact
+candidate exposes the Bridge since the backend capability and native entry
+point can ship separately. Before exposing it in a store build, confirm the
+publisher's provider terms, territories, privacy disclosures and platform
+payments treatment. Review any provider link for signup, purchase or upgrade
+prompts, including redirects. If included, describe existing-account access and
+separate provider charges in the review notes and update the applicable store
+declarations.
+[Privacy worksheet](store/privacy-worksheet.md) · [Apple payments rules](https://developer.apple.com/app-store/review/guidelines/#payments) · [Google Play payments policy](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en)
 
 ## Public URLs
 

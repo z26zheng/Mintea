@@ -8,8 +8,8 @@ artifact and production backend before submission.
 
 | Play Console choice | Draft answer for Mintea |
 | --- | --- |
-| **Other** | Select. Describe read-only bank account aggregation through optional Plaid Link, budgeting, spend and bill tracking, cash-flow comparisons, recorded investment activity, and savings goal tracking. |
-| **Credit monitoring and reporting** | Include for the manual credit-score history, official report links, and recorded review dates. Explain that users enter scores themselves and obtain reports at the official destinations. The public release provides no live bureau pulls, automatic monitoring, or score-change alerts. |
+| **Other** | Select. Describe optional read-only Plaid Link, free CSV, OFX and QFX file import, budgeting, spend and bill tracking, cash-flow comparisons, recorded investment activity, and savings goal tracking. If shipped, include paid SimpleFIN Bridge as a separate provider that supplies a read-only preview on demand for a reviewed import. |
+| **Credit monitoring and reporting** | Use this declaration for the manual credit-score history, official report links and editable review dates, subject to Play's current category wording. Users supply scores from their lender or bureau. Official report requests and identity verification happen at the external destination, which users can open from signed-out Help. Mintea supplies no live bureau pulls, scores, credit monitoring or score-change alerts in the proposed production configuration. |
 | **Stock trading and portfolio management** | Confirm whether Play includes tracking-only portfolios in this combined choice. Mintea records holdings and sales and displays portfolio performance. Describe that scope in **Other** either way. The app has no trade placement, brokerage service, custody, or discretionary management. |
 | **Banking** | Read-only bank aggregation provides access to existing account activity. Classify it under **Other** on that basis. Mintea does not offer a deposit account or operate as a bank. If Play directs the listing to use **Banking** for aggregation, provide the same service and provider details. |
 | **Mobile payments and digital wallets**, **Money transfer and wire services** | Leave unchecked for the public release. A manual transfer record, scheduled bill, or contribution plan tracks activity. Automated savings via Dwolla runs only in explicitly enrolled Sandbox workspaces. |
@@ -19,13 +19,19 @@ artifact and production backend before submission.
 
 ### Plain-language explanation for Play review
 
-> Mintea is a personal finance tracker. Users can enter records or connect
-> supported U.S. accounts through Plaid to read balances and transactions.
-> Budgets, bill schedules, portfolio views, and goals help users organize those
-> records. Credit scores are manually entered and official credit report links
-> open the provider's site. Production use is read-only with respect to bank
-> accounts. Automated transfers and bureau report pulls exist only in
-> restricted Sandbox configurations.
+> Mintea is a personal finance tracker. Users can enter records, import a
+> supported statement file for free or connect a supported U.S. account
+> through Plaid to read balances and transactions. Users enter credit scores
+> they already have and record report review dates. A public link takes
+> consumers to AnnualCreditReport.com to request reports directly. Production
+> bank connections are read-only. Test bureau pulls and transfers are confined
+> to restricted test configurations.
+
+If the release exposes SimpleFIN, add that eligible existing subscribers can
+authorize one read-only connection for an on-demand preview of posted
+transactions. The user confirms what to import and pays SimpleFIN separately.
+Check the provider's role, payment treatment and distribution scope for that
+candidate. [Store submission](../STORE_SUBMISSION.md#optional-simplefin-bridge)
 
 Validate the publisher category and any requested licensing or territory
 answers with the publishing organization. The dedicated Sandbox paths use
