@@ -133,11 +133,12 @@ Its member-bound claims and reads recheck live session assurance.
 Credit review dates are owner-only rows and stale writes require a fresh
 review. [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md)
 
-The release gate requires schema contract `20261225081000` after 235
-migrations and the matching Edge revision. The populated local upgrade at
-`1fa200ca` reached that contract with the legacy receipt held for review.
-All 61 API scenarios and 15 authenticated callback checks passed. The
-release checks rejected 48 changes to the Plaid authorization contract.
+The release gate requires schema contract `20261225081500` after 236
+migrations and the matching Edge revision. At `5427dcb8`, the populated local
+upgrade preserved all seven accounts and their history. The balance export
+returned all 1,002 readings through a gateway capped at 1,000 rows. It
+caught a changed balance without relying on the number of dates. The
+release checks rejected 25 changes to the export contract.
 The hosted cutover, provider checks and signed store review remain pending.
 [Database verification](PRODUCT_REVIEW.md#current-release-candidate) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 
