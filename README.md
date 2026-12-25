@@ -301,6 +301,12 @@ Transaction webhooks use the free cached `/accounts/get` endpoint instead, prese
 automatic balance history without turning Plaid's background polling into per-request
 Balance charges.
 
+For banks that open an external sign-in page, follow the
+[Plaid return checklist](docs/RELEASE.md#bank-connection-returns).
+The optional web handoff is limited to Sandbox test builds. iOS uses
+its own Universal Link and Android uses its registered package name.
+All three require provider setup before end-to-end verification.
+
 ### Sandbox and production, side by side
 
 **The Plaid environment is a property of the household, never of the deployment

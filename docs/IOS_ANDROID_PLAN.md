@@ -681,8 +681,10 @@ when changing SDK dependencies.
    Verify the approved public web domain, invitation links, SMTP, templates
    and expiry on the intended hosted project.
 3. **Plaid.** Confirm each household is in Sandbox before Link. Register
-   `com.mintea.app` for Android. Register the iOS HTTPS return path and
-   configure associated domains and the matching site association file.
+   `com.mintea.app` for Android. Register the dedicated iOS `/link/ios`
+   return path. The optional build setting generates the Associated
+   Domain and website association for that path. Verify both against the
+   signed build and public host. [iOS bank return](STORE_BUILDS.md#ios-bank-return)
    Check `PLAID_ANDROID_PACKAGE_NAME` and `PLAID_IOS_REDIRECT_URI` on the
    server. Test actual provider handoff separately from simulated responses.
 4. **Builds.** Run EAS from `apps/mintea`. The [profiles](../apps/mintea/eas.json)

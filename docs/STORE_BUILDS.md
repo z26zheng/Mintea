@@ -33,6 +33,38 @@ store Android project rejects a fallback debug keystore. A generated store
 iOS project requires a device Release build with a distribution identity.
 The artifact check confirms the signing and embedded configuration.
 
+## iOS bank return
+
+Leave `MINTEA_PLAID_IOS_TEAM_ID` blank until the publisher has a verified
+Apple team and a custom site. The app can still open ordinary Plaid Link.
+The association applies only to a bank’s return path.
+
+1. Set the same `MINTEA_PLAID_IOS_TEAM_ID` and
+   `EXPO_PUBLIC_MINTEA_SITE_URL` in the website and iOS build environments.
+   Use the ten-character Apple team ID and the exact approved HTTPS origin.
+   The team must match `MINTEA_IOS_TEAM_ID` in the signed package check.
+2. Enable Associated Domains for the main app. Refresh the distribution
+   profile. Verify the only signed domain is `applinks:<approved-host>`.
+   Leave the widget outside this capability. Check the embedded Expo
+   callback, the signature and both profiles with the IPA checks below.
+3. Publish the website and run `node scripts/plaid-ios-association.mjs`
+   from the repository root with the website settings. The public
+   `/.well-known/apple-app-site-association` must return the generated
+   JSON directly with HTTP 200. It must name only this app and
+   `/link/ios`. Recheck the Apple CDN and a signed installation after
+   propagation. Offline previews omit the file.
+4. Register the full approved HTTPS URL ending in `/link/ios` in Plaid.
+   Set Edge `MINTEA_APP_URL` to its origin and `PLAID_IOS_REDIRECT_URI`
+   to the full address. Keep both free of query parameters and fragments.
+   A mismatch blocks token creation on iOS. Keep this setting empty if
+   deploying the server before the website and signed client.
+5. Verify that a warm return re-enters the active LinkKit flow. If iOS
+   terminated the app, review Bank connections before starting again.
+   If the link opened in a browser, check that no bank response reaches
+   the web SDK or remains in the address bar.
+
+[Plaid for iOS](https://plaid.com/docs/link/ios/) · [LinkKit 7 lifecycle](https://github.com/plaid/plaid-link-ios/blob/master/v7-migration-guide.md#resume-after-termination) · [Apple Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
+
 ## Sign-in email
 
 The change action is off by default. Before enabling it, complete the

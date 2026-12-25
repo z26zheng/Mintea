@@ -8,6 +8,21 @@ A pending charge that posts retains applicable user edits. Local fixtures
 exercise interrupted pages, retries and concurrent refreshes. Validate provider
 behavior and Link return paths against Sandbox separately.
 
+## Returning from bank sign-in
+
+In a configured web Sandbox build, a bank can return to the same tab
+to finish the original connection. A duplicate return, another sign-in
+or an expired attempt leads to **Review bank connections**. The user
+can check for a saved connection before opening Link again. Browser
+history is cleared of return parameters before the app router starts.
+
+The iOS build can claim a separate bank return path. A fresh launch
+after the system terminated the app opens connection review. Android
+uses its registered app package. Keep release checks open for hosted
+association, Plaid registration, real Sandbox handoff and signed devices.
+Production web OAuth remains outside this test flow.
+[Setup and test matrix](../RELEASE.md#bank-connection-returns)
+
 ## Posted purchase evidence
 
 A committed bank sync can keep one latest observation for each posting,
