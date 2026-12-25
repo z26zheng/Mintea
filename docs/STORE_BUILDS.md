@@ -145,6 +145,18 @@ iOS verification requires macOS and the Xcode tools. App Store Connect
 requires builds made with Xcode 26 or later and the iOS 26 SDK or later.
 [Apple submission requirements][apple-sdk]
 
+To test the Android name check without signing credentials, use JDK 21,
+Android SDK Platform 36, Build Tools 36.0.0 and the bundletool JAR. Run
+this from the repository root.
+
+```sh
+python3 scripts/test-android-labels.py --sdk "$ANDROID_HOME" --bundletool "$BUNDLETOOL_JAR"
+```
+
+The test builds ten small, temporary unsigned bundles. It checks labels on
+the application, the launcher activity, aliases, intent filters and translated
+resources. Run the signed package checks below on the actual production file.
+
 Supply the production `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`,
 publisher name, support email and `EXPO_PUBLIC_MINTEA_SITE_URL` used by the build
 in the local verification environment. Match the exact spelling, including any

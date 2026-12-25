@@ -59,7 +59,10 @@ registration number or verification document in the checksum inputs.
 
 The upload check reads the signed Android manifest and resource table to
 verify the application and launcher labels, including localized label
-strings. Verify the iOS and Android Home Screen labels in the release build.
+strings. On iOS it checks the main app’s `Info.plist` and every bundled
+`InfoPlist.strings` localization for name overrides. The widget and embedded
+frameworks keep their own names. Verify the iOS and Android Home Screen labels
+in the release build.
 On Android, check the Play-signed internal test install in both the launcher
 and **Settings → Apps**, including each shipped locale. Both should display
 **Mintea**.
