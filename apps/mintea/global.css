@@ -86,14 +86,16 @@
   mask-image: linear-gradient(transparent, #000 16px);
 }
 
-/* Stagger the default desktop cards while keeping the same DOM and focus
-   order as the single column. Long bills can share height with spending
-   instead of forcing a blank band below the cash flow card. */
+/* Stagger card starts so the companion column can continue below a short
+   activity card. Let each card keep its own content height. */
 @supports (display: grid) {
   #root [data-overview-grid] {
     display: grid;
     /* Keep activity and bills legible as the sidebar expands. */
     grid-template-columns: minmax(0, 1.65fr) minmax(352px, 1fr);
+    align-items: start;
+    /* A crossing card needs no gutter at an internal track boundary. */
+    row-gap: 0;
   }
 
   #root [data-overview-grid="default"] {
@@ -104,17 +106,22 @@
       "cash     bills"
       "spending bills"
       "spending goal";
-    align-items: stretch;
   }
 
   #root [data-overview-grid="summary"] {
     grid-template-areas:
       "trend    activity"
+      "trend    bills"
       "cash     bills"
+      "cash     goal"
       "budget   goal"
       "spending spending";
-    align-items: start;
   }
+
+  /* The wrappers supply the gutter where another card follows. */
+  [data-overview-grid] > [data-overview-card] { margin-block-end: 1.25rem; }
+  [data-overview-grid="default"] > :is([data-overview-card="spending"], [data-overview-card="goal"]),
+  [data-overview-grid="summary"] > [data-overview-card="spending"] { margin-block-end: 0; }
 
   [data-overview-card="trend"] { grid-area: trend; }
   [data-overview-card="activity"] { grid-area: activity; }
@@ -123,7 +130,6 @@
   [data-overview-card="bills"] { grid-area: bills; }
   [data-overview-card="goal"] { grid-area: goal; }
   [data-overview-card="spending"] { grid-area: spending; }
-  #root [data-overview-card] > div:only-child { flex-grow: 1; }
 }
 
 .mintea-recovery {

@@ -104,11 +104,13 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
   );
 }
 
-export function CashSnapshot({ month, report, range, currency, onPress, variant = 'preview', savingsInReview = false, incomeReview, navigationHint = 'Opens this month in Reports' }: {
+export function CashSnapshot({ month, report, range, currency, onPress, variant = 'preview', savingsInReview = false, incomeReview,
+  wideLayout = false, navigationHint = 'Opens this month in Reports' }: {
   month: string; report: PeriodSummary; currency: string; onPress?: (event: GestureResponderEvent) => void; variant?: 'overview' | 'preview'; navigationHint?: string;
   range?: DateRange;
   savingsInReview?: boolean;
   incomeReview?: ReactNode;
+  wideLayout?: boolean;
 }) {
   const { colors } = useTheme();
   const overview = variant === 'overview';
@@ -116,6 +118,7 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
   const visibleBars = bars.filter(({ width }) => width !== null && width > 0).length;
   const showBaseline = visibleBars >= (overview ? 2 : 1);
   const compactFlow = overview && bars.length > 0 && !showBaseline && bars.every(({ width }) => width !== null);
+  const denseFlow = overview && wideLayout;
   const validNet = Number.isSafeInteger(report.netCents);
   const explainRate = overview && !savingsInReview && savingsRateNeedsContext(report);
   const rate = compactFlow || savingsInReview || explainRate ? null : displayableSavingsRate(report);
@@ -141,8 +144,8 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
   );
   return (
     <Card className="min-w-0 grow overflow-hidden">
-      <View className={`grow justify-between p-4 ${compactFlow ? 'gap-2 sm:p-5' : 'gap-4 sm:p-6'}`}>
-        <View className="gap-2">
+      <View className={`grow p-4 ${denseFlow ? 'gap-3 sm:px-6 sm:pb-5 sm:pt-3' : `justify-between ${compactFlow ? 'gap-2 sm:p-5' : 'gap-4 sm:p-6'}`}`}>
+        <View className={denseFlow ? 'gap-1' : 'gap-2'}>
           <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <Text accessibilityRole="header" aria-level={2}
               className="min-w-0 max-w-full basis-28 grow text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
@@ -162,7 +165,7 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
           <>
             <View className={compactFlow
               ? 'flex-row flex-wrap gap-x-4 gap-y-1.5 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-950'
-              : `relative ${overview ? 'gap-3.5' : 'gap-3'}`}>
+              : `relative ${overview && !denseFlow ? 'gap-3.5' : 'gap-3'}`}>
               {showBaseline ? <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
                 className="absolute inset-y-0 left-0 w-px bg-ink-300 dark:bg-ink-600" /> : null}
               {bars.map(({ kind, label, amount, width }) => (

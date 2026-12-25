@@ -46,7 +46,7 @@ function groupedAmount(amount: string) {
 export function TrendPanel({
   data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, earlierBalances,
   openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false,
-  noBalanceHistory = false, todayBalance, updateBalance, allowPreview = false, summaryLayout = false,
+  noBalanceHistory = false, todayBalance, updateBalance, allowPreview = false, summaryLayout = false, wideLayout = false,
 }: {
   data?: FinancialSeriesPoint[];
   summary: NetWorthSummary | null;
@@ -71,6 +71,7 @@ export function TrendPanel({
   balancesStale?: boolean;
   allowPreview?: boolean;
   summaryLayout?: boolean;
+  wideLayout?: boolean;
 }) {
   const { colors } = useTheme();
   const { fontScale: deviceScale, width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -91,7 +92,7 @@ export function TrendPanel({
   const conciseStart = startingHistory && (shortLandscape || (readableWidth < 380 && fontScale >= 1.5));
   const small = readableWidth < 440;
   const narrow = readableWidth < 340;
-  const plotHeight = panelWidth > 520 ? 183 : narrow ? 108 : small ? 123 : 154;
+  const standardPlotHeight = panelWidth > 520 ? 183 : narrow ? 108 : small ? 123 : 154;
   // Keep a full touch target for each range before placing all six in one row.
   const rangeWidth = RANGE_PRESETS.length * (Platform.OS === 'android' ? 48 : 44);
   const twoRows = readableWidth < rangeWidth;
@@ -140,6 +141,12 @@ export function TrendPanel({
       return { series: [], total: null, balance: balanceTrendComparison([]), outOfRange: true };
     }
   }, [data, granularity, metric]);
+  // Carry-forward dates are useful context but do not make a sparse balance
+  // history dense. Keep the full scale when there are many actual readings.
+  const sparseBalancePlot = wideLayout && metric !== 'cashFlow' && chart === 'line' &&
+    balance.observations >= 1 && balance.observations <= 5;
+  const plotHeight = sparseBalancePlot ? Math.min(standardPlotHeight, 144) : standardPlotHeight;
+  const leadBalance = wideLayout && metric === 'netWorth' && !!summary && !error && !balancesStale && !outOfRange;
   const latestCoverage = latest?.coverage;
   const partialCoverage = latestCoverage && latestCoverage.coveredAccounts < latestCoverage.eligibleAccounts;
   const recordedDate = latestCoverage?.lastRecordedDate;
@@ -313,7 +320,14 @@ export function TrendPanel({
   const controlledPlot = canPreview ? <View nativeID={chartId}>{plot}</View> : plot;
 
   return (
-    <Card className={`grow overflow-hidden px-1 sm:px-2 ${conciseStart ? 'pt-[4px]' : 'pt-2 sm:pt-3'} ${startingHistory ? '!bg-[#F1FBF5] dark:!bg-[#102D25]' : ''}`}>
+    <Card className={`grow overflow-hidden px-1 sm:px-2 ${conciseStart ? 'pt-[4px]' : 'pt-2 sm:pt-3'} ${
+      startingHistory ? '!bg-[#F1FBF5] dark:!bg-[#102D25]'
+        : leadBalance ? 'relative !border-mint-200/70 dark:!border-mint-800/70' : ''
+    }`}>
+      {leadBalance && !startingHistory ? (
+        <View aria-hidden pointerEvents="none" className="absolute inset-x-0 top-0 h-[clamp(112px,16vw,180px)] bg-gradient-to-b
+          from-[#E9F8EF] to-transparent dark:from-[#174033]/75" />
+      ) : null}
       {startingHistory ? <LeafContours quiet /> : null}
       {/* Browser text zoom resizes rem units independently of the window.
           Observe one rem without affecting card layout or focus. */}

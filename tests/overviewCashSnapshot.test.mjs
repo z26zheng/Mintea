@@ -89,6 +89,15 @@ test('shows two equally scaled bars from one decorative baseline without progres
   assert.doesNotMatch(unsupported, /w-px|style="width:/);
 });
 
+test('the wide Overview cash-flow card keeps report navigation and exact evidence in a compact layout', () => {
+  const options = { onPress: () => {}, incomeReview: 'Review income evidence', wideLayout: true };
+  const { markup } = render({}, options);
+  assert.match(markup, /gap-3 sm:px-6 sm:pb-5 sm:pt-3/);
+  assert.match(markup, /December cash flow.*View report.*\+CA\$600\.00.*Dec 22.*CA\$800\.00.*CA\$200\.00.*Savings rate.*75%.*Review income evidence/);
+  assert.deepEqual([...markup.matchAll(/style="width:([\d.]+)%"/g)].map((match) => match[1]), ['100', '25']);
+  assert.doesNotMatch(render({}, { ...options, variant: 'preview' }).markup, /gap-3 sm:px-6 sm:pb-5 sm:pt-3/);
+});
+
 test('the Overview compacts one-sided cash flow without dropping signed amounts, posted counts or report context', () => {
   for (const [totals, expected] of [
     [{ incomeCents: 0, spendingCents: 1125, netCents: -1125 }, /-CA\$11\.25.*Dec 22.*Net income.*CA\$0\.00.*Net spending.*CA\$11\.25.*Posted entries/],
