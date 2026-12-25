@@ -19,11 +19,11 @@ before handing over the device.
 **What if the text is too small?** Increase the browser text size. On a
 narrow phone in the development build, transaction types stack, the full
 date stays beside the calendar control and **Record** and **Save** remain
-reachable. In **More**, Search, Settings and Help use the available width.
+reachable. In a narrow account editor, **Save** moves below the title so
+the form still fits. In **More**, Search, Settings and Help use the available width.
 On a wide display, Overview cards follow the height of the card above
 them in each column. The selected control keeps focus as the cards reflow.
 [Browser checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
-
 **Where is Import on my phone?** Open **Activity → Actions → Import
 transactions** on a narrow phone. The same menu has Refresh and Select.
 Add, Search and Filters stay on the page. On a tablet, use the scroll
@@ -35,6 +35,21 @@ back. Manual balances and file imports remain available. With a linked
 account and no activity, Home offers **Import transactions**. Check the
 last sync before importing the same dates. When the only account was
 removed, **Review removed accounts** opens the recovery dialog.
+
+**Why can’t I choose my account?** For a bank or card statement, Mintea
+shows accounts with the right currency and account type. If none match,
+add a manual account or choose a different file. Review the destination
+again when changing files. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-statement)
+
+**Can I check my statement while entering a credit score?** On the web,
+switch tabs briefly and come back within two minutes. Mintea checks
+your access and history before showing unfinished fields again. Reloading
+or switching accounts clears them. [Credit center](CREDIT_CENTER.md)
+
+**Which account paid for this?** Open a purchase and choose
+**View account**. When two accounts have the same name, the link still
+opens the one on the saved entry. Return to the purchase to keep reviewing.
+[Finding a purchase](roadmap/P1-smart-transactions.md#find-a-purchase)
 
 **Is this balance from today?** On Overview, tap the plot or choose
 **Explore chart**. Select a day to see whether Mintea recorded a balance
@@ -208,10 +223,11 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
-The December 25 local upgrade at `aea1251c` reached contract
+The December 25 local upgrade at `76b6f402` reached contract
 `20261225134000` after 240 migrations. The fixture kept seven accounts,
 303 transactions and 2,708 balance observations. All 61 API scenarios
-passed. Separate simulations exercised credit, bills and savings.
+passed, and the release gate rejected 58 changes to the balance coverage
+contract. Separate simulations exercised credit, bills and savings.
 An earlier check at `74314a17` also verified 15 authenticated bank callbacks.
 
 The [custom site](https://mintea-ai.app/) serves the earlier production

@@ -45,6 +45,13 @@ its transactions without changing the main Activity search. **Back to
 account** returns to the original account. Clearing an account search
 keeps it scoped to that account.
 
+From a saved purchase, choose **View account** to open its account. For
+a transfer that shows both accounts, the button names the sending or
+receiving side of the current entry. Finish or discard edits first.
+Returning from the account keeps the purchase open and restores focus
+to its account button. If access changes, reopen the purchase to check
+the current details.
+
 Workspace Search understands phrases such as “add income”, “record refund”
 and “record transfer”. Check that the opened form has the expected type
 and that the intended account is still eligible before saving.

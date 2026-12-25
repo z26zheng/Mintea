@@ -129,6 +129,15 @@ test('rejects unsafe or malformed app references before requesting any app asset
   }
 });
 
+test('a whitespace-only media list still applies the published stylesheet to every screen', async () => {
+  await checkPublishedStorePages(settings, async (url) => {
+    const path = new URL(url).pathname;
+    if (!routes.includes(path)) return asset(path);
+    const page = markup(path);
+    return html(path === '/help' ? page.replace('rel="stylesheet"', 'rel="stylesheet" media=" \t\n"') : page);
+  });
+});
+
 test('a preload or non-executing reference cannot stand in for an active script or stylesheet', async () => {
   for (const [from, to] of [
     ['<script src=', '<script type="application/json" src='],
@@ -275,6 +284,11 @@ test('the public pages and deletion review have one reachable Expo mount point w
       '<div style="min-height:100vh;display:none" id="root"></div>',
       '<details>' + mount + '</details>',
       '<div inert>' + mount + '</div>',
+      '<object data="/logo.svg">' + mount + '</object>',
+      '<datalist>' + mount + '</datalist>',
+      '<canvas>' + mount + '</canvas>',
+      '<progress>' + mount + '</progress>',
+      '<meter>' + mount + '</meter>',
     ]) {
       await assert.rejects(verify(path, invalid), (error) => error.message.includes(path) && /web app root/.test(error.message));
     }
@@ -308,6 +322,10 @@ test('inert markup and quoted strings cannot supply canonical metadata, public c
       '<details>$&</details>',
       '<audio>$&</audio>',
       '<video>$&</video>',
+      '<object data="/logo.svg">$&</object>',
+      '<datalist>$&</datalist>',
+      '<progress>$&</progress>',
+      '<meter>$&</meter>',
       '<svg style="display:none"><foreignObject>$&</foreignObject></svg>',
       '<svg visibility="hidden"><foreignObject>$&</foreignObject></svg>',
     ]) {
@@ -320,6 +338,14 @@ test('inert markup and quoted strings cannot supply canonical metadata, public c
       'ignore ' + target + ' inside ' + wrapper);
     }
   }
+});
+
+test('canvas fallback may contain public instructions when scripting is disabled', async () => {
+  await checkPublishedStorePages(settings, async (url) => {
+    const { pathname } = new URL(url);
+    if (!routes.includes(pathname)) return asset(pathname);
+    return html(markup(pathname).replace(/<noscript>[\s\S]*?<\/noscript>/, '<canvas>$&</canvas>'));
+  });
 });
 
 test('inert copies before the real metadata and fallback do not interfere with a valid page', async () => {
