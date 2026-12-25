@@ -15,7 +15,7 @@ export const weeklyReviewLabels = {
   compact: { label: 'Week recap', accessibilityLabel: 'Week recap, weekly review' },
 };
 
-export function OverviewActions({ add, addRef, weekly, review, queue, issue, retry, width, fontScale, firstTransaction = false, needsAccount = false, controls }: {
+export function OverviewActions({ add, addRef, weekly, review, queue, issue, retry, width, fontScale, firstTransaction = false, needsAccount = false, controls, phoneToolbar = false }: {
   add: () => void;
   addRef?: Ref<View>;
   weekly: (event: GestureResponderEvent) => void;
@@ -28,6 +28,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   firstTransaction?: boolean;
   needsAccount?: boolean;
   controls?: ReactNode;
+  phoneToolbar?: boolean;
 }) {
   const { colors } = useTheme();
   const count = review?.count ?? 0;
@@ -36,6 +37,45 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   const queueLabel = `${visibleCount} ${count === 1 && !review?.more ? 'transaction to review' : 'transactions to review'}`;
   const scale = Math.max(1, fontScale);
   const readableWidth = width / scale;
+  const addLabel = needsAccount ? 'Add manual account' : firstTransaction ? 'Add your first transaction' : 'Add transaction';
+  const reviewError = !review && issue ? (
+    <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-2">
+      <Text accessibilityLiveRegion="polite" className="max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300">{issue}</Text>
+      <Button label="Check review queue" variant="ghost" onPress={retry} />
+    </View>
+  ) : null;
+  if (phoneToolbar) {
+    const wrap = readableWidth < 274 || ((firstTransaction || needsAccount) && readableWidth < 350);
+    const showIcon = readableWidth >= 405;
+    const compactLabels = !wrap && readableWidth < 320;
+    const touch = 'min-h-11 min-w-11 android:min-h-[48px] android:min-w-[48px] flex-row items-center justify-center rounded-xl px-0.5 py-1';
+    const text = `${label} text-sm leading-[17px] ${compactLabels ? 'tracking-tight' : ''}`;
+    const quiet = 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-900 dark:active:bg-ink-800';
+    return (
+      <View className="min-w-0 max-w-full gap-1.5">
+        <View accessibilityLabel="Quick actions" className={`max-w-full flex-row flex-wrap items-stretch ${showIcon ? 'gap-2' : 'gap-0.5'}`}>
+          <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={addLabel} onPress={add}
+            className={`${touch} ${wrap ? 'basis-[46%] grow' : 'min-w-[86px] max-w-[168px] flex-[1.28]'} gap-1 bg-mint-600 hover:bg-mint-700 active:bg-mint-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
+            {showIcon ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
+            <Text className={`${text} text-white`}>{addLabel}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={weeklyReviewLabels.full.accessibilityLabel} onPress={weekly}
+            className={`${touch} ${wrap ? 'basis-[46%] grow' : 'min-w-[50px] max-w-[132px] flex-1'} gap-1 ${quiet} ${focus}`}>
+            {showIcon ? <Ionicons name="calendar-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
+            <Text className={`${text} text-ink-900 dark:text-ink-50`}>{compactLabels ? 'This week' : weeklyReviewLabels.full.label}</Text>
+          </Pressable>
+          {hasReview ? <Pressable accessibilityRole="button" accessibilityLabel={queueLabel}
+            accessibilityHint="Opens transactions marked for review" onPress={queue}
+            className={`${touch} ${wrap ? 'grow' : compactLabels ? 'w-11 shrink-0' : 'min-w-[58px] max-w-[110px] shrink-0'} hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${focus}`}>
+            <Text className={`${text} text-mint-700 dark:text-mint-300`}>{compactLabels ? `To do\n${visibleCount}` : `${visibleCount} to review`}</Text>
+          </Pressable> : null}
+          {controls}
+        </View>
+        {reviewError}
+      </View>
+    );
+  }
+
   // Keep the two primary tasks named. A narrow phone has room for two
   // short lines per button alongside three immediately accessible controls.
   const controlsAndGaps = 3 * 44 + 2 * 4 + 4 + 8;
@@ -63,7 +103,6 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   // on both sides. Keep that text width stable while the review count loads.
   const weeklyLabelWidth = inlineControls ? toolbarWeeklyWidth - 10
     : short ? Math.min(Math.ceil(74 * scale), weeklyWidth - (icon ? 32 : 10)) : undefined;
-  const addLabel = needsAccount ? 'Add manual account' : firstTransaction ? 'Add your first transaction' : 'Add transaction';
   const brief = short && !inlineControls;
   const weeklyLabels = brief ? weeklyReviewLabels.compact : weeklyReviewLabels.full;
   const primaryActions = (
@@ -115,12 +154,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
           {controls}
         </>
       )}
-      {!review && issue ? (
-        <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-2">
-          <Text accessibilityLiveRegion="polite" className="max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300">{issue}</Text>
-          <Button label="Check review queue" variant="ghost" onPress={retry} />
-        </View>
-      ) : null}
+      {reviewError}
     </View>
   );
 }
