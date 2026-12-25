@@ -29,7 +29,7 @@ import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedCon
 import { useDraftExit } from '../../components/useDraftExit';
 import type { StatementDestinationSuggestion } from '../../lib/accountAccess';
 import { useStatementSetup } from '../../lib/accountAccessBoundary';
-import { accountChoiceLabel } from '../../lib/accountDisambiguation';
+import { accountChoiceLabel, distinguishAccounts } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
 import { csvCategoryApproval, reviewedCsvCategories, toggleCsvCategory, type CategoryChoices } from '../../lib/csvCategoryReview';
 import {
@@ -86,6 +86,8 @@ type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?:
 type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; simplefinMatches?: string;
   attempt: string; controller: AbortController };
 type SimplefinMatches = Awaited<ReturnType<typeof fetchSimplefinDestinationMatches>>;
+type SimplefinMatchInput = Pick<CsvImportInput, 'accountId' | 'currency' | 'rows'>;
+type SimplefinMatchAccount = { accountId: string; label: string; lines: number[] };
 const simplefinMatchQuery = 'simplefin-destination-matches';
 const simplefinMatchError = 'Could not check for matches in your other accounts.';
 type StatementRequest = {
@@ -132,20 +134,27 @@ function sameStatementDestination(account: AccountRow, selection: AccountRow) {
 }
 
 function reviewSimplefinMatches(matches: SimplefinMatches, accounts: readonly AccountRow[] | undefined,
-  householdId: string, readerId: string, destination: Pick<CsvImportInput, 'accountId' | 'currency'>) {
+  householdId: string, readerId: string, input: SimplefinMatchInput) {
   if (!accounts) return null;
+  const qualifiers = matches.length ? distinguishAccounts(accounts, new Map(), { viewerId: readerId, householdId }) : undefined;
+  const allowedLines = new Set(input.rows.map(({ line }) => line));
+  const accountsById = new Map(accounts.map((account) => [account.id, account]));
+  const matchedAccounts = new Set<string>();
   const reviewed = [];
   for (const { accountId, lines } of [...matches].sort((a, b) => a.accountId.localeCompare(b.accountId))) {
-    const account = accounts.find(({ id }) => id === accountId);
-    if (!account || accountId === destination.accountId || account.household_id !== householdId ||
-        account.owner_user_id !== readerId || account.currency !== destination.currency ||
+    const account = accountsById.get(accountId);
+    if (!account || matchedAccounts.has(accountId) || !lines.length || new Set(lines).size !== lines.length ||
+        lines.some((line) => !allowedLines.has(line)) ||
+        accountId === input.accountId || account.household_id !== householdId ||
+        account.owner_user_id !== readerId || account.currency !== input.currency ||
         (account.type !== 'depository' && account.type !== 'credit') || account.is_hidden || account.deleted_at ||
         account.merged_into_account_id || account.merged_at) return null;
-    reviewed.push({ account, lines: [...lines].sort((a, b) => a - b) });
+    matchedAccounts.add(accountId);
+    reviewed.push({ account, label: accountChoiceLabel(account, qualifiers), lines: [...lines].sort((a, b) => a - b) });
   }
   return {
-    accounts: reviewed,
-    signature: JSON.stringify(reviewed.map(({ account, lines }) => [account.id, account.name, account.visibility, account.type, lines])),
+    accounts: reviewed.map(({ account, label, lines }) => ({ accountId: account.id, label, lines })),
+    signature: JSON.stringify(reviewed.map(({ account, label, lines }) => [account.id, account.name, label, account.visibility, account.type, lines])),
   };
 }
 
@@ -601,10 +610,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (confirmedSimplefinMatches && confirmedSimplefinMatches !== simplefinReviewKey) setConfirmedSimplefinMatches(null);
   }, [confirmedSimplefinMatches, simplefinReviewKey]);
 
-  function currentSimplefinMatches(matches: SimplefinMatches, destination: Pick<CsvImportInput, 'accountId' | 'currency'>) {
+  function currentSimplefinMatches(matches: SimplefinMatches, input: SimplefinMatchInput) {
     const current = queryClient.getQueryState<AccountRow[]>(accountQuery.queryKey);
     return current?.status === 'success' && current.fetchStatus === 'idle'
-      ? reviewSimplefinMatches(matches, current.data, householdId, readerId, destination) : null;
+      ? reviewSimplefinMatches(matches, current.data, householdId, readerId, input) : null;
   }
 
   const run = useMutation({
@@ -625,14 +634,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (approval) {
         if (input.bankStatement?.format === 'simplefin') {
           const approved = new Set(approval.approved);
-          const matches = await withRequestDeadline((signal) => fetchSimplefinDestinationMatches(client,
-            { ...input, rows: input.rows.filter(({ line }) => approved.has(line)) }, signal), simplefinMatchError, 15_000, controller)
+          const matchInput = { ...input, rows: input.rows.filter(({ line }) => approved.has(line)) };
+          const matches = await withRequestDeadline((signal) => fetchSimplefinDestinationMatches(client, matchInput, signal),
+            simplefinMatchError, 15_000, controller)
             .catch(() => { throw new Error(`${simplefinMatchError} No import started.`); });
           if (!bridge || !bridgeIsCurrent(bridge.snapshot) || currentReview.current !== attempt ||
               controller.signal.aborted || importController.current !== controller) {
             throw new Error('The import review changed. No import started.');
           }
-          const currentMatches = currentSimplefinMatches(matches, input);
+          const currentMatches = currentSimplefinMatches(matches, matchInput);
           if (!currentMatches) throw new Error(`${simplefinMatchError} No import started.`);
           if (currentMatches.signature !== reviewedMatches) {
             throw new Error('The matches in your other accounts changed. No import started.');
@@ -1054,10 +1064,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
     if (commit && bridge) {
       const live = liveSimplefinReview.current;
-      if (!live || live.key !== simplefinReviewKey || !live.confirmed || !simplefinMatches) return;
+      if (!live || live.key !== simplefinReviewKey || !live.confirmed || !simplefinMatches || !simplefinMatchInput) return;
       const check = queryClient.getQueryState<SimplefinMatches>(simplefinMatchKey);
       if (check?.status !== 'success' || check.fetchStatus !== 'idle' || !check.data ||
-          currentSimplefinMatches(check.data, { accountId: selected.id, currency: selected.currency })?.signature !== simplefinMatches.signature) return;
+          currentSimplefinMatches(check.data, simplefinMatchInput)?.signature !== simplefinMatches.signature) return;
     }
     let input: CsvImportInput = commit && activeReview ? activeReview.input
       : { accountId: selected.id, currency: selected.currency, rows: parsed.rows };
@@ -1507,12 +1517,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       <View className="min-w-0 gap-1" accessibilityLiveRegion="polite" aria-live="polite">
                         <SectionHeading title="Possible matches in your other accounts" level={3}
                           detail="These selected transactions may already be in Mintea. Review the matches or change the destination account above." />
-                        {simplefinMatches.accounts.map(({ account, lines }) => (
-                          <Text key={account.id} className={detailText}>
-                            {`${accountChoiceLabel(account, accountQualifiers)} · ${lines.length.toLocaleString()} ${lines.length === 1 ? 'match' : 'matches'}`}
-                          </Text>
-                        ))}
                       </View>
+                      <SimplefinMatchDetails key={simplefinReviewKey} accounts={simplefinMatches.accounts} rows={simplefinMatchInput.rows}
+                        currency={simplefinMatchInput.currency} sourceNumber={sourceNumber} />
                       <Pressable accessibilityRole="checkbox" accessibilityLabel="Continue with this destination despite possible matches"
                         accessibilityState={{ checked: simplefinConfirmed, disabled: busy }} aria-checked={simplefinConfirmed}
                         disabled={busy} className="min-h-11 min-w-0 flex-row items-center gap-2 rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
@@ -1611,6 +1618,85 @@ function ImportTotals({ currency, amounts }: { currency: string; amounts: Return
 
 type ReviewTab = 'included' | 'duplicates' | 'possible' | 'pending' | 'skipped' | 'unassigned';
 const PAGE_SIZE = 8;
+
+function SimplefinMatchPages({ page, count, label, onPageChange }: {
+  page: number; count: number; label: 'matching rows' | 'matching accounts'; onPageChange: (page: number) => void;
+}) {
+  if (count <= PAGE_SIZE) return null;
+  const start = page * PAGE_SIZE;
+  const end = Math.min(start + PAGE_SIZE, count);
+  const first = (start + 1).toLocaleString();
+  const range = end === start + 1 ? first : `${first}–${end.toLocaleString()}`;
+  return (
+    <View className="flex-row flex-wrap items-center justify-between gap-1">
+      <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
+        {`${range} of ${count.toLocaleString()} ${label}`}
+      </Text>
+      <View className="flex-row flex-wrap gap-1">
+        <Button label="Previous" accessibilityLabel={`Previous ${label}`} variant="ghost"
+          disabled={page === 0} onPress={() => onPageChange(page - 1)} />
+        <Button label="Next" accessibilityLabel={`Next ${label}`} variant="ghost"
+          disabled={end === count} onPress={() => onPageChange(page + 1)} />
+      </View>
+    </View>
+  );
+}
+
+function SimplefinMatchDetails({ accounts, rows, currency, sourceNumber }: {
+  accounts: SimplefinMatchAccount[]; rows: ParsedRow[]; currency: string; sourceNumber?: string;
+}) {
+  const [accountPage, setAccountPage] = useState(0);
+  const [open, setOpen] = useState<{ accountId: string; rowPage: number } | null>(null);
+  const rowsByLine = useMemo(() => new Map(rows.map((row) => [row.line, row])), [rows]);
+  const start = accountPage * PAGE_SIZE;
+  return (
+    <View className="min-w-0 gap-1">
+      {accounts.slice(start, start + PAGE_SIZE).map(({ accountId, label, lines }) => {
+        const expanded = open?.accountId === accountId;
+        const title = maskCsvAccountText(label, sourceNumber);
+        const summary = `${title} · ${lines.length.toLocaleString()} ${lines.length === 1 ? 'match' : 'matches'}`;
+        const action = expanded ? 'Hide matching rows' : 'Review matching rows';
+        const firstLine = expanded ? open.rowPage * PAGE_SIZE : 0;
+        return (
+          <View key={accountId} className="min-w-0 border-b border-amber-200 dark:border-amber-800">
+            <Pressable accessibilityRole="button" accessibilityLabel={`${action} for ${summary}`}
+              accessibilityState={{ expanded }} aria-expanded={expanded}
+              className="min-h-11 min-w-0 gap-0.5 rounded-lg px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+              onPress={() => setOpen(expanded ? null : { accountId, rowPage: 0 })}>
+              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{summary}</Text>
+              <Text className={detailText}>{action}</Text>
+            </Pressable>
+            {expanded ? (
+              <View className="min-w-0 gap-1 px-2 pb-2">
+                {lines.slice(firstLine, firstLine + PAGE_SIZE).map((line) => {
+                  const row = rowsByLine.get(line)!;
+                  const amount = `${currency} ${row.amountCents > 0 ? '+' : ''}${centsToCsvAmount(row.amountCents)}`;
+                  return (
+                    <View key={line} className="min-w-0 flex-row flex-wrap justify-between gap-x-3 gap-y-1 border-t border-amber-200 py-2 dark:border-amber-800">
+                      <View className="min-w-0 max-w-full grow basis-[116px]">
+                        <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                          {maskCsvAccountText(row.description, sourceNumber)}
+                        </Text>
+                        <Text className={detailText}>{`Line ${line.toLocaleString()} · ${row.date}`}</Text>
+                      </View>
+                      <Text className="max-w-full text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                        {amount}
+                      </Text>
+                    </View>
+                  );
+                })}
+                <SimplefinMatchPages page={open.rowPage} count={lines.length} label="matching rows"
+                  onPageChange={(rowPage) => setOpen({ accountId, rowPage })} />
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+      <SimplefinMatchPages page={accountPage} count={accounts.length} label="matching accounts"
+        onPageChange={(page) => { setOpen(null); setAccountPage(page); }} />
+    </View>
+  );
+}
 
 function ImportPreview({
   rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories, sourceNumber, bankStatement,
