@@ -35,9 +35,9 @@ function nativeLinking() {
 // Compile just the Supabase glob syntax used in the release guide.
 function documentedPattern(rule) {
   const escaped = (literal) => literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = rule.replace(/\\\?|\?|\[[0-9a-f]+\]|./gu, (token) => {
+  const pattern = rule.replace(/\[\?\]|\?|\[[0-9a-f]+\]|./gu, (token) => {
     if (token === '?') return '[^./]';
-    if (token === '\\?') return '\\?';
+    if (token === '[?]') return '[?]';
     if (token.startsWith('[')) return token;
     return escaped(token);
   });
@@ -48,7 +48,8 @@ test('the release rules cover generated web and signed native Auth return URLs',
   const release = readFileSync(new URL('../docs/RELEASE.md', import.meta.url), 'utf8');
   const allowlist = /^### Auth return allowlist\n([\s\S]*?)^## /m.exec(release)[1];
   const rules = [...allowlist.matchAll(/^```text\n([\s\S]+?)\n```/gm)].flatMap(([, lines]) => lines.split('\n'));
-  assert.equal(rules.filter((rule) => rule.includes('\\?')).length, 8);
+  assert.doesNotMatch(allowlist, /\\/, 'Supabase URL Configuration rejects backslashes');
+  assert.equal(rules.filter((rule) => rule.includes('[?]flow=')).length, 8);
   const flows = [
     ['signup', `mail.${attempt}`],
     ['recovery', `mail.${attempt}`],
@@ -78,5 +79,11 @@ test('the release rules cover generated web and signed native Auth return URLs',
   const patterns = rules.map(documentedPattern);
   for (const [index, url] of [...web, ...native].entries()) {
     assert.deepEqual(patterns.flatMap((pattern, rule) => pattern.test(url) ? [rule] : []), [index]);
+    const rejected = [url + '/other', url + '&extra=1', url.replace('://', '://other.')];
+    if (url.includes('?flow=')) {
+      for (const separator of ['/', '.', 'x', '&', '%3F']) rejected.push(url.replace('?flow=', separator + 'flow='));
+      rejected.push(url.replace(attempt, ''), url.replace(attempt, attempt.replace('-4677-', '-3677-')));
+    }
+    for (const candidate of rejected) assert.ok(!patterns.some((pattern) => pattern.test(candidate)), candidate);
   }
 });
