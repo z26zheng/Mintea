@@ -57,7 +57,8 @@ test('entry and authentication titles are level 1 and the transaction and accoun
   // A linked transaction's Bank import heading is a subsection of Details.
   assert.deepEqual(headingLevels('app/transaction/[id].tsx'), ['{2}', '{3}', '{2}']);
   for (const [file, count] of [
-    ['app/transaction/new.tsx', 2],
+    // Preview, account setup and the focusable validation summary sit below the form title.
+    ['app/transaction/new.tsx', 3],
     // The direct balance editor names the selected account below its page title.
     ['app/account/[id].tsx', 3], ['components/accounts/BalanceHistorySummary.tsx', 1],
     ['app/account/new-property.tsx', 3],
@@ -219,6 +220,8 @@ test('a picker backdrop stays pointer-dismissable without taking keyboard or ini
   const { PickerBackdrop } = load('components/PickerModal.tsx', {
     'react-native': { Platform, View: 'view', Pressable: 'pressable' },
     'react-native-safe-area-context': {},
+    '../lib/breakpoints': { BREAKPOINTS: { md: 768 } },
+    '../lib/useWebVisualViewport': { useWebVisualViewport: () => undefined },
     '../lib/modalRouteFocus': {},
     './SceneModal': { SceneModal: 'modal' },
   });
