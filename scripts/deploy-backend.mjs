@@ -9,12 +9,14 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
+import { balanceCoverageGuard } from './release/balance-coverage.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevision, waitForRelease } from './verify-production-readiness.mjs';
 
 // The maximum documented hosted worker lifetime is 400 seconds. Start the
 // drain clock after the last endpoint has switched, then confirm it again.
 // https://supabase.com/docs/guides/functions/limits
 const drainMs = 420000;
+const maintenanceRelease = 'updating-20261225080000';
 
 function cli(args, capture = false) {
   return execFileSync('supabase', args, {
@@ -138,7 +140,7 @@ export function confirmRevision(run, env) {
 // by name so reordering the two statement functions cannot swap their hashes.
 function migrationDigest(filename, name) {
   const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
-  const definitions = [...source.matchAll(/create or replace function public\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
+  const definitions = [...source.matchAll(/create (?:or replace )?function public\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
     .filter(([, candidate]) => candidate === name);
   if (definitions.length !== 1 || !definitions[0][2]) throw new Error('Expected one body for ' + name + ' in ' + filename);
   return createHash('sha256').update(definitions[0][2].replaceAll('\r\n', '\n')).digest('hex');
@@ -555,7 +557,8 @@ export const releasedSchemaSql = `
           and policy.polname = 'statement_receipts_reader' and policy.polcmd = 'r')
         and exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid
           and policy.polname = 'statement_receipts_insert' and policy.polcmd = 'a')
-    ) as statement_import_guard
+    ) as statement_import_guard,
+    (${balanceCoverageGuard(migrationDigest)}) as balance_coverage_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -569,7 +572,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (state.populated && !state.upgraded) {
     console.log('Pausing legacy Edge handlers for the one-time account migration.');
     deployWorkers(run, deploy);
-    const paused = () => check(legacyFunctions, 'updating-' + release);
+    const paused = () => check(legacyFunctions, maintenanceRelease);
     await waitForRelease(paused, 9, wait);
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
@@ -615,6 +618,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].statement_import_guard !== true) {
     throw new Error('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');
+  }
+  if (schema[0].balance_coverage_guard !== true) {
+    throw new Error('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
