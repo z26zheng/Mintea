@@ -1,7 +1,7 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
 Updated December 25, 2026. The Mintea column includes work tested locally
-through `e097c099`. The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining
+through `d986bac6`. The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining
 validation and external approvals.
 
 ## Method and findings
