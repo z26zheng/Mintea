@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Platform, Text, View, type TextInput } from 'react-native';
 import { useNavigation } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
@@ -18,7 +18,7 @@ import { Button } from '../ui';
 import { detail, emphasis } from './CreditParts';
 
 type Step = 'date' | 'review' | 'done';
-type Handoff = { controller: AbortController; started: boolean };
+type Handoff = { controller: AbortController; started: boolean; resumeGeneration: number | undefined };
 
 function foreground() {
   return Platform.OS === 'web' ? typeof document !== 'undefined' && document.visibilityState === 'visible'
@@ -43,31 +43,53 @@ export function CreditCheckInCalendar({ today, viewer, paused }: { today: string
   const ready = available && queryViewer === viewer && !!calendarToday;
   const access = useRef({ sessionScope, ready, paused, today });
 
+  const retirePreparation = useCallback(() => {
+    const current = handoff.current;
+    if (!current || current.started) return;
+    handoff.current = null;
+    current.controller.abort();
+    if (active.current) setPhase(null);
+  }, []);
+
   useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
-      handoff.current?.controller.abort();
+      retirePreparation();
       handoff.current = null;
     };
-  }, []);
+  }, [retirePreparation]);
+
+  useLayoutEffect(() => {
+    const stop = navigation.addListener('blur', retirePreparation);
+    if (Platform.OS === 'web') {
+      const visibility = () => { if (!foreground()) retirePreparation(); };
+      document.addEventListener('visibilitychange', visibility);
+      return () => { stop(); document.removeEventListener('visibilitychange', visibility); };
+    }
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') retirePreparation();
+    });
+    return () => { stop(); appState.remove(); };
+  }, [navigation, retirePreparation]);
 
   useLayoutEffect(() => {
     const scopeChanged = access.current.sessionScope !== sessionScope;
     access.current = { sessionScope, ready, paused, today };
     if (scopeChanged || !ready) {
-      handoff.current?.controller.abort();
+      retirePreparation();
       handoff.current = null;
       setPhase(null);
       setStep(null);
       setDay('');
       setError('');
-    } else if (paused && handoff.current && !handoff.current.started) {
-      handoff.current.controller.abort();
-      handoff.current = null;
-      setPhase(null);
+    } else {
+      const lock = device?.getSnapshot();
+      const current = handoff.current;
+      if (paused || (current && (lock?.nativeResumeGeneration !== current.resumeGeneration ||
+        (lock && (lock.appState !== 'active' || deviceLockCoversSession(lock, viewer)))))) retirePreparation();
     }
-  }, [paused, ready, sessionScope, today]);
+  }, [device, paused, ready, retirePreparation, sessionScope, today, viewer]);
 
   useEffect(() => {
     if (!canSaveFiles) return;
@@ -89,19 +111,16 @@ export function CreditCheckInCalendar({ today, viewer, paused }: { today: string
     return reportingDay > journalDay ? reportingDay : journalDay;
   }
 
-  function canPresent() {
+  function canPresent(lock = device?.getSnapshot()) {
     const current = access.current;
     if (!active.current || !current.ready || current.paused || current.sessionScope !== sessionScope ||
         !foreground() || !navigation.isFocused() || !isCurrentSession()) return false;
-    const lock = device?.getSnapshot();
     return !lock || (lock.appState === 'active' && !deviceLockCoversSession(lock, viewer));
   }
 
   function close() {
     if (handoff.current?.started) return;
-    handoff.current?.controller.abort();
-    handoff.current = null;
-    setPhase(null);
+    retirePreparation();
     setStep(null);
     setDay('');
     setError('');
@@ -129,14 +148,18 @@ export function CreditCheckInCalendar({ today, viewer, paused }: { today: string
       setStep('date');
       return;
     }
-    const operation = { controller: new AbortController(), started: false };
+    const operation = { controller: new AbortController(), started: false, resumeGeneration: device?.getSnapshot().nativeResumeGeneration };
     handoff.current = operation;
     setPhase('preparing');
     setError('');
     const current = () => {
-      if (handoff.current !== operation || operation.controller.signal.aborted || !canPresent()) return false;
+      if (handoff.current !== operation || operation.controller.signal.aborted) return false;
+      const lock = device?.getSnapshot();
       const dayOfHandoff = currentDay(access.current.today);
-      return !!dayOfHandoff && isFutureCheckInDay(day, dayOfHandoff);
+      if (canPresent(lock) && lock?.nativeResumeGeneration === operation.resumeGeneration &&
+          dayOfHandoff && isFutureCheckInDay(day, dayOfHandoff)) return true;
+      retirePreparation();
+      return false;
     };
     try {
       const contents = creditCheckInCalendar(day, latestDay, randomUUID(), new Date());
