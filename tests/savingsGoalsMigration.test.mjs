@@ -773,6 +773,94 @@ test('contribution history is cursor-paged, owner-only, and independent of priva
   });
 });
 
+test('scoped private goal writes lock and verify the reader and household without changing legacy replay rules', async () => {
+  await withDatabase(async (db, households) => {
+    const home = { reader: alice, household: households[alice] };
+    const outside = { reader: carol, household: households[carol] };
+    const withOtherReader = { ...home, reader: bob };
+    const withOtherHome = { ...home, household: outside.household };
+    async function save(tx, scope, { id = null, revision = null, name = 'Emergency fund' } = {}) {
+      const { rows: [goal] } = await tx.query('select * from public.save_scoped_savings_goal($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+        [scope.reader, scope.household, id, revision, request, name, 100_000, 20_000, 10_000, '2027-06-30']);
+      return goal;
+    }
+    const remove = (scope, goal) => db.query('select public.delete_scoped_savings_goal($1,$2,$3,$4)',
+      [scope.reader, scope.household, goal.id, goal.revision]);
+
+    const original = await db.transaction((tx) => asUser(tx, alice, async () => {
+      const goal = await save(tx, home);
+      assert.equal(goal.owner_user_id, alice);
+      assert.equal(goal.household_id, home.household);
+      const { rows: [{ locked }] } = await tx.query(`select count(distinct relation)::int as locked
+        from pg_locks where pid = pg_backend_pid() and mode = 'RowShareLock' and granted
+          and relation in ('public.profiles'::regclass, 'public.household_members'::regclass)`);
+      assert.equal(locked, 2);
+      return goal;
+    }));
+    await asUser(db, alice, async () => {
+      for (const invalid of [withOtherReader, withOtherHome, { ...home, reader: null }, { ...home, household: null }]) {
+        await assert.rejects(save(db, invalid), { code: '42501' });
+        await assert.rejects(remove(invalid, original), { code: '42501' });
+      }
+      assert.deepEqual(await save(db, home), original);
+      assert.deepEqual(await saveGoal(db), original);
+      await assert.rejects(save(db, home, { name: 'Different details for the same request' }), { code: '23505' });
+    });
+
+    await asUser(db, bob, async () => {
+      await assert.rejects(save(db, withOtherReader, { id: original.id, revision: original.revision }), { code: '40001' });
+      await assert.rejects(remove(withOtherReader, original), { code: '40001' });
+      assert.notEqual((await save(db, withOtherReader)).id, original.id);
+    });
+    const outsideGoal = await asUser(db, carol, () => save(db, outside));
+    assert.notEqual(outsideGoal.id, original.id);
+    await db.query('insert into household_members (household_id, user_id, role) values ($1,$2,\'member\')', [home.household, carol]);
+    await db.query('update profiles set household_id=$1 where id=$2', [home.household, carol]);
+    const moved = { ...outside, household: home.household };
+    const movedGoal = await asUser(db, carol, async () => {
+      await assert.rejects(save(db, outside), { code: '42501' });
+      await assert.rejects(remove(outside, outsideGoal), { code: '42501' });
+      const goal = await save(db, moved);
+      assert.notEqual(goal.id, outsideGoal.id);
+      assert.equal(goal.household_id, home.household);
+      return goal;
+    });
+    await db.query('delete from household_members where user_id=$1 and household_id=$2', [carol, home.household]);
+    await asUser(db, carol, async () => {
+      await assert.rejects(save(db, moved), { code: '42501' });
+      await assert.rejects(remove(moved, movedGoal), { code: '42501' });
+    });
+
+    await asUser(db, alice, async () => {
+      const change = { id: original.id, revision: original.revision, name: 'Renamed goal' };
+      const saved = await save(db, home, change);
+      assert.equal(saved.revision, original.revision + 1);
+      assert.equal(saved.name, change.name);
+      await assert.rejects(save(db, home, change), { code: '40001' });
+      await assert.rejects(remove(home, original), { code: '40001' });
+      await remove(home, saved);
+      await assert.rejects(remove(home, saved), { code: '40001' });
+      assert.deepEqual((await db.query('select id from savings_goals where id=$1', [saved.id])).rows, []);
+    });
+    await db.query("insert into auth.mfa_factors values ($1, 'verified')", [alice]);
+    await asUser(db, alice, async () => {
+      await assert.rejects(save(db, home), { code: '42501' });
+      await assert.rejects(remove(home, original), { code: '42501' });
+    });
+
+    for (const [signature, reader] of [
+      ['public.lock_savings_goal_edit_scope(uuid,uuid)', false],
+      ['public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)', true],
+      ['public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)', true],
+    ]) {
+      const { rows: [grants] } = await db.query(`select has_function_privilege('authenticated', $1, 'EXECUTE') as reader,
+        has_function_privilege('anon', $1, 'EXECUTE') as anon, has_function_privilege('service_role', $1, 'EXECUTE') as worker`, [signature]);
+      assert.deepEqual(grants, { reader, anon: false, worker: false });
+    }
+    assert.deepEqual((await db.query('select public.mintea_release_version() as version')).rows, [{ version: '20261225083000' }]);
+  });
+});
+
 function readContributionPlan(db, goal, householdId = goal.household_id) {
   return db.query(`
     select id, cadence, amount_cents, first_due_on::text, next_due_on::text,
