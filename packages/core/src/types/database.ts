@@ -2277,6 +2277,13 @@ export type Database = {
         Args: { p_account_id: string; p_currency: string; p_entries: Json };
         Returns: { added: number; corrected: number }[];
       };
+      verify_balance_history_export: {
+        Args: {
+          p_reader_id: string; p_household_id: string; p_account_id: string;
+          p_expected_updated_at: string; p_is_asset: boolean;
+        };
+        Returns: Json;
+      };
       confirm_manual_account_balance: {
         Args: {
           p_account_id: string; p_expected_updated_at: string; p_balance_cents: number; p_currency: string;

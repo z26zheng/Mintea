@@ -58,6 +58,24 @@ test('investment history keeps all source dates and uses provider denominations 
   await assert.rejects(readInvestmentBalances({ rows: [{ ...observed[0], balance_cents: '9007199254740993' }] }), /exact chart range/);
 });
 
+test('dated brokerage history leaves legacy investment annotations unverified', async () => {
+  const client = createClient('http://localhost', 'test', { auth: { persistSession: false, autoRefreshToken: false }, global: {
+    async fetch(url) {
+      const request = new URL(url);
+      if (request.pathname === '/rest/v1/accounts') {
+        return Response.json([{ id: account.id, account_balances: [{ count: observed.length }] }]);
+      }
+      assert.equal(request.pathname, '/rest/v1/account_balances');
+      assert.equal(request.searchParams.get('select'), 'date,balance_cents::text,balance_currency');
+      return Response.json(request.searchParams.has('date') ? [] : observed);
+    },
+  } });
+  const linkedBrokerage = { ...account, type: 'investment', is_manual: false };
+  const query = accountBalanceHistoryQuery(client, 'reader', linkedBrokerage);
+  const snapshots = await query.queryFn({ signal: new AbortController().signal });
+  assert.deepEqual(snapshots.map(({ currency }) => currency), ['USD', 'CAD', null, null]);
+});
+
 test('the recorded-only trend omits synthetic paths across date gaps', () => {
   const points = [
     { date: '2026-12-16', x: 0, y: 5, recorded: true, scope: 'brokerage' },

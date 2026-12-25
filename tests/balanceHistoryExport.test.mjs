@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { createClient } from '@supabase/supabase-js';
 import ts from 'typescript';
 import { deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
 import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
-const domain = new URL('../packages/core/src/domain/', import.meta.url);
+const core = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, next) {
-  return next(context.parentURL?.startsWith(domain.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')
+  return next(context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')
     ? specifier + '.ts' : specifier, context);
 } });
-const { balanceHistoryCsv } = await import(new URL('balanceHistory.ts', domain));
+const { balanceHistoryCsv } = await import(new URL('domain/balanceHistory.ts', core));
+const { verifyBalanceHistoryExport } = await import(new URL('db/balanceHistory.ts', core));
 hooks.deregister();
 
 const jsx = (type, props) => ({ type, props });
@@ -49,7 +51,6 @@ function exportView(platform = 'web') {
   let currentEffect;
   let focused = true;
   let sessionCurrent = true;
-  let profile = { id: 'reader', household_id: 'home' };
   let access = { status: 'ready', revision: 1 };
   let readHistory = async () => history;
   let beforeHandoff;
@@ -102,15 +103,10 @@ function exportView(platform = 'web') {
     'expo-router': { useNavigation: () => navigation },
     '@mintea/core': {
       balanceHistoryCsv,
-      async fetchProfile(client, signal) {
+      async verifyBalanceHistoryExport(client, reader, selected, signal) {
         assert.equal(client, fakeClient);
         assert.equal(signal.aborted, false);
-        return profile;
-      },
-      async fetchAccountBalanceHistory(client, selected, signal) {
-        assert.equal(client, fakeClient);
-        assert.equal(signal.aborted, false);
-        reads.push([selected.id, selected.household_id, selected.updated_at]);
+        reads.push([reader, selected.household_id, selected.id, selected.updated_at, selected.is_asset]);
         return readHistory(signal);
       },
     },
@@ -156,7 +152,6 @@ function exportView(platform = 'web') {
     refreshes: () => refreshes,
     press() { render().button.onPress(); },
     async settle() { await saving?.catch(() => {}); await flush(); },
-    changeProfile(next) { profile = next; },
     changeHistory(read) { readHistory = read; },
     beforeHandoff(callback) { beforeHandoff = callback; },
     waitForShare(promise) { shareSheet = promise; },
@@ -192,7 +187,7 @@ test('balance export verifies one visible account and keeps names and account ID
   assert.equal(view.render().button.label, 'Export balance history CSV');
   view.press();
   await view.settle();
-  assert.deepEqual(view.reads, [['specific-card', 'home', 'account-revision']]);
+  assert.deepEqual(view.reads, [['reader', 'home', 'specific-card', 'account-revision', false]]);
   assert.deepEqual(view.copies, [{
     name: 'mintea-balance-history.csv', mime: 'text/csv',
     text: '\uFEFFDate,Balance,Currency\r\n2026-12-23,3.00,CAD\r\n2026-12-22,-1.00,\r\n',
@@ -213,21 +208,46 @@ test('unverified, empty, cross-household, or changed balance history cannot be h
   view.props.account = { ...account, visibility: 'private' };
   assert.equal(view.render().button.disabled, true);
   view.props.account = account;
-  view.changeProfile({ id: 'reader', household_id: 'other-home' });
-  view.press();
-  await view.settle();
   assert.deepEqual(view.reads, []);
-  assert.match(view.render().alert.message, /verify the complete balance history/);
-  view.render().alert.onRetry();
-  assert.equal(view.refreshes(), 1);
-  view.changeProfile({ id: 'reader', household_id: 'home' });
-  for (const read of [async () => { throw new Error('Partial read'); },
-    async () => history.slice(0, 1), async () => [{ ...history[0], balanceCents: -900 }, history[1]]]) {
+  for (const read of [async () => { throw new Error('Scope lost'); }, async () => [], async () => history.slice(0, 1),
+    async () => [{ ...history[0], balanceCents: -900 }, history[1]],
+    async () => [history[0], { ...history[1], currency: 'CAD' }],
+    async () => [history[0], { ...history[1], date: '2026-12-21' }]]) {
     view.changeHistory(read);
     view.press();
     await view.settle();
     assert.match(view.render().alert.message, /verify the complete balance history/);
     assert.deepEqual(view.copies, []);
+  }
+  view.render().alert.onRetry();
+  assert.equal(view.refreshes(), 1);
+});
+
+test('export verification reads exact cents and actual currency with a single scoped RPC', async () => {
+  const calls = [];
+  const actual = [
+    { date: '2026-12-23', balance_cents: '-9223372036854775808', balance_currency: null, investment_currency: 'CAD' },
+    { date: '2026-12-22', balance_cents: '100', balance_currency: 'CAD' },
+  ];
+  let reply = actual;
+  const client = createClient('http://localhost', 'test', { auth: { persistSession: false, autoRefreshToken: false }, global: {
+    async fetch(url, init) {
+      calls.push([new URL(url).pathname, init.method, JSON.parse(init.body)]);
+      return Response.json(reply);
+    },
+  } });
+  const signal = new AbortController().signal;
+  const read = () => verifyBalanceHistoryExport(client, 'reader', account, signal);
+  assert.equal(balanceHistoryCsv(await read(), account.is_asset),
+    '\uFEFFDate,Balance,Currency\r\n2026-12-23,92233720368547758.08,\r\n2026-12-22,-1.00,CAD\r\n');
+  assert.deepEqual(calls, [['/rest/v1/rpc/verify_balance_history_export', 'POST', {
+    p_reader_id: 'reader', p_household_id: 'home', p_account_id: 'specific-card',
+    p_expected_updated_at: 'account-revision', p_is_asset: false,
+  }]]);
+  for (reply of [null, {}, [null], [actual[1], actual[0]], [actual[0], actual[0]],
+    [{ ...actual[0], date: '2026-02-30' }], [{ ...actual[0], balance_cents: 100 }],
+    [{ ...actual[0], balance_currency: undefined }]]) {
+    await assert.rejects(read());
   }
 });
 

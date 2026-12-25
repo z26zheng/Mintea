@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Platform, Text, View } from 'react-native';
 import { useNavigation } from 'expo-router';
-import { balanceHistoryCsv, fetchAccountBalanceHistory, fetchProfile, type AccountRow, type BalanceSnapshot } from '@mintea/core';
+import { balanceHistoryCsv, verifyBalanceHistoryExport, type AccountRow, type BalanceSnapshot } from '@mintea/core';
 
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useAuth } from '../../lib/auth';
@@ -47,7 +47,7 @@ export function BalanceHistoryExport({ account, viewerId, snapshots, verified, r
       mounted.current = false;
       if (pending.current && !pending.current.handedOff) pending.current.controller.abort();
     };
-  }, [account.id, account.household_id, account.updated_at, available, sessionScope, revision, navigation, viewerId]);
+  }, [account.id, account.household_id, account.updated_at, account.is_asset, available, sessionScope, revision, navigation, viewerId]);
 
   async function download() {
     if (pending.current || !available || !monitor || !snapshots.length) return;
@@ -89,10 +89,7 @@ export function BalanceHistoryExport({ account, viewerId, snapshots, verified, r
       const csv = balanceHistoryCsv(snapshots, account.is_asset);
       const started = await saveTextFile('mintea-balance-history.csv', csv, 'text/csv', isCurrent, async (signal) => {
         if (signal.aborted || !isCurrent()) return;
-        const profile = await fetchProfile(client, signal).catch(() => null);
-        if (signal.aborted || !isCurrent()) return;
-        if (profile?.id !== viewerId || profile.household_id !== account.household_id) throw new Error(refreshRequired);
-        const latest = await fetchAccountBalanceHistory(client, account, signal).catch(() => null);
+        const latest = await verifyBalanceHistoryExport(client, viewerId, account, signal).catch(() => null);
         if (signal.aborted || !isCurrent()) return;
         if (!latest || balanceHistoryCsv(latest, account.is_asset) !== csv) throw new Error(refreshRequired);
       }, {
