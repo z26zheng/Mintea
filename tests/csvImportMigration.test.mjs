@@ -1231,6 +1231,124 @@ test('CAMT reserves the only authorization and adjacent payee evidence when a we
   assert.deepEqual(repeat.new_lines, []);
 }));
 
+test('CAMT can move a same-day match to preserve authorization evidence despite different original memos', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query("update accounts set is_manual=false, plaid_item_id=$2, plaid_account_id='connected' where id=$1",
+    [statementDestination, item]);
+  const destination = { ...statementAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'connected' };
+  await db.query(`insert into transactions
+    (id, household_id, account_id, date, amount_cents, description, original_description, currency, plaid_transaction_id, authorized_date)
+    values ($3,$1,$2,'2026-12-22',-4900,'Garden Shop','Garden Shop','CAD','authorization-only','2026-12-19'),
+      ($4,$1,$2,'2026-12-22',-4900,'Garden Shop','POS Garden Shop','CAD','payee-only',null),
+      ($5,$1,$2,'2026-12-23',-6700,'Garden Shop','GARDEN SHOP POS PURCHASE','CAD','different-memo','2026-12-20'),
+      ($6,$1,$2,'2026-12-26',-2300,'Garden Shop','Garden Shop','CAD','cascade-1','2026-12-20'),
+      ($7,$1,$2,'2026-12-26',-2300,'Garden Shop','POS Garden Shop','CAD','cascade-2','2026-12-23'),
+      ($8,$1,$2,'2026-12-23',-2300,'Garden Shop','Card purchase','CAD','cascade-3',null)`,
+    [household, statementDestination, id(1700), id(1701), id(1702), id(1703), id(1704), id(1705)]);
+  const data = [
+    { ...statementRow(2, -4900, 'Garden Shop'), date: '2026-12-22' },
+    { ...statementRow(3, -4900, 'Garden Shop'), date: '2026-12-19' },
+    statementRow(4, -6700, 'GARDEN-SHOP'),
+    statementRow(5, -6700, 'GARDEN-SHOP'),
+    statementRow(6, 6700, 'Garden Shop'),
+    statementRow(7, -6700, 'Other payee'),
+    { ...statementRow(8, -2300, 'Garden Shop'), date: '2026-12-26' },
+    { ...statementRow(9, -2300, 'Garden Shop'), date: '2026-12-23' },
+    statementRow(10, -2300, 'Garden Shop'),
+  ];
+  await asOwner(db);
+  const input = { format: 'camt', destination };
+  const possible = [2, 3, 4, 8, 9, 10];
+  const approved = [5, 6, 7];
+  for (const rows of [data, data.toReversed()]) {
+    const preview = await applyBankStatement(db, rows, input);
+    assert.deepEqual(preview.possible_match_lines, possible);
+    assert.deepEqual(preview.new_lines, approved);
+  }
+  const stale = await applyBankStatement(db, data, {
+    ...input, approved: [3, 4, 5, 6, 7, 10], possible: [2, 8, 9], overrides: [], pending: [],
+  });
+  assert.equal(stale.preview_changed, true);
+  assert.equal(stale.inserted_count, 0);
+  const save = await applyBankStatement(db, data, { ...input, approved, possible, overrides: [], pending: [] });
+  assert.equal(save.inserted_count, 3);
+  const recovered = await applyBankStatement(db, data, input);
+  assert.deepEqual(recovered.exact_match_lines, approved);
+  assert.deepEqual(recovered.possible_match_lines, possible);
+  assert.deepEqual(recovered.new_lines, []);
+}));
+
+test('a CAMT receipt keeps its original evidence if a saved payee changes before continuing', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query("update accounts set is_manual=false, plaid_item_id=$2, plaid_account_id='connected' where id=$1",
+    [statementDestination, item]);
+  const destination = { ...statementAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'connected' };
+  const data = [
+    statementRow(2, -3400, 'Garden Shop'),
+    statementRow(3, -3400, 'Other Shop'),
+    { ...statementRow(4, -3400, 'Card Purchase'), date: '2026-12-17' },
+  ];
+  const input = { format: 'camt', destination };
+  await db.query(`insert into transactions (household_id, account_id, date, amount_cents, description, currency, plaid_transaction_id)
+    values ($1,$2,'2026-12-20',-3400,'Other Shop','CAD','former-other'),
+      ($1,$2,'2026-12-17',-3400,'Card Purchase','CAD','former-card')`, [household, statementDestination]);
+  await asOwner(db);
+  const first = await applyBankStatement(db, data, {
+    ...input, approved: [2], possible: [3, 4], pending: [], overrides: [],
+  });
+  assert.equal(first.inserted_count, 1);
+  await db.exec('reset role');
+  await db.query(`update transactions set deleted_at=now() where account_id=$1 and plaid_transaction_id is not null`,
+    [statementDestination]);
+  await db.query(`update transactions set description='Other Shop' where account_id=$1 and plaid_transaction_id is null`,
+    [statementDestination]);
+  await db.query(`insert into transactions
+    (household_id, account_id, date, amount_cents, description, original_description, currency, plaid_transaction_id, authorized_date)
+    values ($1,$2,'2026-12-20',-3400,'Garden Shop','Card Purchase','CAD','updated-card','2026-12-17')`,
+  [household, statementDestination]);
+  await asOwner(db);
+  const next = { ...input, previousRequestId: id(971), requestId: id(975) };
+  const review = await applyBankStatement(db, data, next);
+  assert.deepEqual(review.exact_match_lines, [2]);
+  assert.deepEqual(review.new_lines, [3]);
+  assert.deepEqual(review.possible_match_lines, [4]);
+
+  await db.exec('reset role');
+  await db.query(`insert into transactions
+    (household_id, account_id, date, amount_cents, description, currency, plaid_transaction_id, is_pending, deleted_at, plaid_pending_removed_at)
+    values ($1,$2,'2026-12-20',-3400,'Garden Shop','CAD','later-hold',true,now(),now())`,
+  [household, statementDestination]);
+  await asOwner(db);
+  const held = await applyBankStatement(db, data, next);
+  assert.deepEqual(held.exact_match_lines, [2]);
+  assert.equal(held.pending_match_lines.includes(2), false);
+  assert.equal(Object.hasOwn(held.pending_match_deadlines, '2'), false);
+}));
+
+test('repeated CAMT amounts share candidates and consume each bank posting only once', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query("update accounts set is_manual=false, plaid_item_id=$2, plaid_account_id='connected' where id=$1",
+    [statementDestination, item]);
+  const destination = { ...statementAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'connected' };
+  const count = 256;
+  await db.query(`insert into transactions
+    (household_id, account_id, date, amount_cents, description, original_description, currency, plaid_transaction_id, authorized_date)
+    select $1, $2, '2026-12-23', -1200, 'Market', case when n <= $3 then 'Market' else 'Card Purchase' end,
+      'CAD', 'booking-' || n, case when n <= $3 then date '2026-12-20' end
+    from generate_series(1, $3::integer * 2) n`, [household, statementDestination, count]);
+  const data = Array.from({ length: count * 2 + 1 }, (_, index) => ({
+    ...statementRow(index + 2, -1200, 'Market'),
+    date: index < count ? '2026-12-23' : '2026-12-20',
+  }));
+  data.at(-1).line = 2_147_483_647;
+  await asOwner(db);
+  const result = await applyBankStatement(db, data, { format: 'camt', destination });
+  assert.deepEqual(result.possible_match_lines, data.slice(0, -1).map(row => row.line));
+  assert.deepEqual(result.new_lines, [2_147_483_647]);
+  assert.deepEqual(result.exact_match_lines, []);
+  assert.deepEqual(result.pending_match_lines, []);
+}));
+
 test('manual CAMT assigns nearby evidence only to remaining occurrences in either date direction', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
   await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency)
