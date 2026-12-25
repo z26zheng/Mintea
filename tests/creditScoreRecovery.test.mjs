@@ -5,7 +5,7 @@ import ts from 'typescript';
 import * as journalDomain from '../packages/core/src/domain/creditJournal.ts';
 
 const original = { id: 'score-1', revision: 1, score: 700, asOf: '2026-12-01', bureau: 'Experian', model: 'FICO_SCORE_8' };
-const initial = { userId: 'reader', today: '2026-12-24', entries: [original], reviewed: {} };
+const initial = { userId: 'reader', today: '2026-12-24', entries: [original], reviewed: {}, reviewRevisions: {} };
 
 function load(path, modules) {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -22,7 +22,8 @@ function findProps(element, matches) {
   if (Array.isArray(element)) return element.map(child => findProps(child, matches)).find(Boolean);
   if (!element?.props) return;
   if (typeof element.type === 'function') return findProps(element.type(element.props), matches);
-  return matches(element) ? element.props : findProps(element.props.children, matches);
+  if (matches(element)) return element.props;
+  return findProps(element.props.children, matches) ?? findProps(element.props.footer, matches);
 }
 
 function workspace(journal = initial, children) {
@@ -89,6 +90,112 @@ function workspace(journal = initial, children) {
   }
   return { fresh, requests, writes, query, press, render };
 }
+
+function reportWorkspace() {
+  const states = [];
+  const refs = [];
+  let stateIndex;
+  let refIndex;
+  const node = (type, props) => ({ type, props });
+  const { CreditReports } = load('../apps/mintea/components/credit/CreditReports.tsx', {
+    react: {
+      useState(value) {
+        const index = stateIndex++;
+        if (!(index in states)) states[index] = value;
+        return [states[index], next => { states[index] = next; }];
+      },
+      useRef(value) {
+        const index = refIndex++;
+        return refs[index] ??= { current: value };
+      },
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable' },
+    '@mintea/core': { ...journalDomain, formatFullDate: date => date },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
+    '../DateInput': { DateInput: 'DateInput' },
+    '../DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
+    '../ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon' },
+    './CreditParts': { OfficialLink: 'OfficialLink', Section: 'Section' },
+  });
+  const { getCreditJournal, changeCreditJournal } = load('../packages/core/src/db/creditJournal.ts', {
+    '../domain/creditJournal': journalDomain,
+  });
+  const fresh = { ...initial, reviewed: { Equifax: '2026-12-01' }, reviewRevisions: { Equifax: 1 } };
+  const requests = [];
+  const remote = { data: fresh, writeError: new Error('Fictional response lost') };
+  const client = { rpc(name, input) {
+    requests.push([name, input]);
+    return Promise.resolve(name === 'read_credit_journal' ? { data: remote.data } : { error: remote.writeError });
+  } };
+  const props = {
+    journal: fresh, busy: false, navigation: { expanded: 'Equifax' },
+    commit: change => changeCreditJournal(client, props.journal, change),
+    async checkLatest() {
+      props.journal = await getCreditJournal(client, initial.userId);
+      return props.journal;
+    },
+  };
+  function query(type, label) {
+    stateIndex = refIndex = 0;
+    return findProps(CreditReports(props), element => element.type === type &&
+      [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label));
+  }
+  async function press(label) {
+    const button = query('Button', label);
+    assert.ok(button, label);
+    assert.notEqual(button.disabled, true, label);
+    button.onPress();
+    await new Promise(setImmediate);
+  }
+  return { query, press, props, remote, requests };
+}
+
+test('report edits keep their reviewed revision and require a new confirmation after a check', async () => {
+  const screen = reportWorkspace();
+  await screen.press('Edit Equifax review date');
+  assert.equal(screen.query('DateInput', 'Report review date').value, '2026-12-01');
+  screen.query('DateInput', 'Report review date').onChange('2026-12-25');
+  assert.equal(screen.query('Button', 'Review date change').disabled, true);
+  screen.query('DateInput', 'Report review date').onChange('2024-02-29');
+  await screen.press('Review date change');
+  assert.deepEqual(screen.requests, []);
+  screen.remote.data = { ...screen.props.journal, reviewed: { Equifax: '2026-12-20' }, reviewRevisions: { Equifax: 2 } };
+  screen.props.journal = screen.remote.data; // A passive refresh did not rebind the confirmation.
+  await screen.press('Save date');
+  assert.deepEqual(screen.requests, [['set_credit_review_date', {
+    p_viewer: 'reader', p_bureau: 'Equifax', p_reviewed_on: '2024-02-29', p_expected_revision: 1,
+  }]]);
+  assert.equal(screen.query('Button', 'Save date'), undefined);
+
+  await screen.press('Check latest');
+  assert.deepEqual(screen.requests[1], ['read_credit_journal', { p_viewer: 'reader' }]);
+  assert.equal(screen.requests.length, 2);
+  assert.ok(screen.query('Text', 'Saved review date: 2026-12-20.'));
+  screen.remote.writeError = null;
+  await screen.press('Save date');
+  assert.deepEqual(screen.requests[2], ['set_credit_review_date', {
+    p_viewer: 'reader', p_bureau: 'Equifax', p_reviewed_on: '2024-02-29', p_expected_revision: 2,
+  }]);
+});
+
+test('an uncertain clear checks for the current saved date without clearing it twice', async () => {
+  const screen = reportWorkspace();
+  await screen.press('Clear Equifax review date');
+  assert.deepEqual(screen.requests, []);
+  await screen.press('Clear date');
+  screen.remote.data = { ...screen.props.journal, reviewed: {}, reviewRevisions: { Equifax: 2 } };
+  await screen.press('Check latest');
+  assert.deepEqual(screen.requests, [
+    ['set_credit_review_date', { p_viewer: 'reader', p_bureau: 'Equifax', p_reviewed_on: null, p_expected_revision: 1 }],
+    ['read_credit_journal', { p_viewer: 'reader' }],
+  ]);
+  assert.ok(screen.query('Text', 'No review date is saved.'));
+  assert.equal(screen.query('Button', 'Clear date'), undefined);
+  await screen.press('Done');
+  assert.ok(screen.query('Button', 'Add Equifax review date'));
+});
 
 async function exportWorkspace() {
   const state = [];

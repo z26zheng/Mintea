@@ -1,5 +1,5 @@
-import type { CreditBureau, CreditJournal, ScoreChange } from '../domain/creditJournal';
-import { scoreIssue, validCreditJournal } from '../domain/creditJournal';
+import type { CreditJournal, CreditReviewChange, ScoreChange } from '../domain/creditJournal';
+import { creditReviewDateIssue, scoreIssue, validCreditJournal } from '../domain/creditJournal';
 import type { MinteaClient } from './client';
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
@@ -11,7 +11,7 @@ export async function getCreditJournal(client: MinteaClient, viewer: string, sig
   return data;
 }
 
-export type JournalChange = ScoreChange | { action: 'review'; bureau: CreditBureau; reviewed: boolean };
+export type JournalChange = ScoreChange | CreditReviewChange;
 
 export async function changeCreditJournal(client: MinteaClient, journal: CreditJournal, change: JournalChange, signal?: RequestSignal) {
   const p_viewer = journal.userId;
@@ -31,9 +31,11 @@ export async function changeCreditJournal(client: MinteaClient, journal: CreditJ
     const { error } = await (signal ? request.abortSignal(signal) : request);
     if (error) throw new Error('Couldn’t confirm removal. Check your latest history before trying again.');
   } else {
-    const request = client.rpc('set_credit_review', { p_viewer, p_bureau: change.bureau,
-      p_expected: journal.reviewed[change.bureau] ?? null, p_reviewed: change.reviewed });
+    const issue = change.date === null ? null : creditReviewDateIssue(change.date, journal.today);
+    if (issue) throw new Error(issue);
+    const request = client.rpc('set_credit_review_date', { p_viewer, p_bureau: change.bureau,
+      p_reviewed_on: change.date, p_expected_revision: change.expectedRevision });
     const { error } = await (signal ? request.abortSignal(signal) : request);
-    if (error) throw new Error('Couldn’t update the date. Refresh your report checklist and try again.');
+    if (error) throw new Error('Couldn’t confirm the review date. Check the latest saved date.');
   }
 }

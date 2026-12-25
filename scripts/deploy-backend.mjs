@@ -419,7 +419,51 @@ export const releasedSchemaSql = `
         and not has_function_privilege('authenticated', f.oid, 'EXECUTE')
         and not exists (select 1 from pg_catalog.pg_proc other
           where other.pronamespace = f.pronamespace and other.proname = f.proname and other.oid <> f.oid)
-    ) as private_bridge_guard
+    ) as private_bridge_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224110000'
+    ) and not exists (
+      select 1
+      from (values ('mintea_credit.reviews'), ('mintea_credit.entries')) as journal(relation)
+      left join pg_catalog.pg_class relation on relation.oid = to_regclass(journal.relation)
+      where relation.oid is null or relation.relkind <> 'r' or not relation.relrowsecurity
+        or exists (
+          select 1 from (values ('anon'), ('authenticated'), ('service_role')) as reader(role_name)
+          where has_schema_privilege(reader.role_name, relation.relnamespace, 'USAGE, CREATE')
+            or has_table_privilege(reader.role_name, relation.oid, 'SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRUNCATE, TRIGGER')
+            or has_any_column_privilege(reader.role_name, relation.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+        )
+    ) and exists (
+      select 1 from pg_catalog.pg_attribute date_column
+      join pg_catalog.pg_attribute revision_column on revision_column.attrelid = date_column.attrelid
+      join pg_catalog.pg_attrdef revision_default on revision_default.adrelid = revision_column.attrelid
+        and revision_default.adnum = revision_column.attnum
+      where date_column.attrelid = to_regclass('mintea_credit.reviews')
+        and date_column.attname = 'reviewed_on' and date_column.atttypid = 'date'::regtype and not date_column.attnotnull
+        and revision_column.attname = 'revision' and revision_column.atttypid = 'integer'::regtype and revision_column.attnotnull
+        and pg_get_expr(revision_default.adbin, revision_default.adrelid) = '1'
+        and exists (select 1 from pg_catalog.pg_constraint c where c.conrelid = revision_column.attrelid
+          and c.contype = 'c' and c.convalidated and pg_get_expr(c.conbin, c.conrelid) = '(revision > 0)')
+    ) and not exists (
+      select 1 from (values
+        ('public.read_credit_journal(uuid)', array['p_viewer'], 'jsonb'::regtype, true, true),
+        ('public.set_credit_review(uuid,text,date,boolean)', array['p_viewer','p_bureau','p_expected','p_reviewed'], 'void'::regtype, true, true),
+        ('public.set_credit_review_date(uuid,text,date,integer)',
+          array['p_viewer','p_bureau','p_reviewed_on','p_expected_revision'], 'void'::regtype, true, true),
+        ('mintea_credit.valid_day(uuid)', array['p_viewer'], 'date'::regtype, true, false),
+        ('mintea_credit.write_review(uuid,text,date)', array['p_viewer','p_bureau','p_reviewed_on'], 'void'::regtype, false, false)
+      ) as journal(signature, argument_names, return_type, definer, exposed)
+      left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(journal.signature)
+      where rpc.oid is null or rpc.prokind <> 'f' or rpc.prosecdef <> journal.definer
+        or rpc.provolatile <> 'v' or rpc.proretset or rpc.prorettype <> journal.return_type
+        or rpc.proargnames is distinct from journal.argument_names or rpc.proargmodes is not null
+        or rpc.pronargdefaults <> 0 or rpc.provariadic <> 0
+        or ('search_path=""' = any(rpc.proconfig)) is distinct from true
+        or has_function_privilege('authenticated', rpc.oid, 'EXECUTE') is distinct from journal.exposed
+        or has_function_privilege('anon', rpc.oid, 'EXECUTE') or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        or exists (select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid)
+    ) as credit_review_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -470,6 +514,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].private_bridge_guard !== true) {
     throw new Error('Could not verify the private SimpleFIN storage and RPC. Keep the current workers in place.');
+  }
+  if (schema[0].credit_review_guard !== true) {
+    throw new Error('Could not verify the private credit review dates and RPCs. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);

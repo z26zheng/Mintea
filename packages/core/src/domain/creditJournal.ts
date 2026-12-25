@@ -12,8 +12,10 @@ export type ScoreInput = { bureau: CreditBureau; model: CreditModel; asOf: strin
 export type ScoreEntry = ScoreInput & { id: string; revision: number };
 export type ScoreChange = { action: 'save'; input: ScoreInput; original: ScoreEntry | null }
   | { action: 'remove'; original: ScoreEntry };
+export type CreditReviewChange = { action: 'review'; bureau: CreditBureau; date: string | null; expectedRevision: number };
 export type CreditJournal = {
   userId: string; today: string; entries: ScoreEntry[]; reviewed: Partial<Record<CreditBureau, string>>;
+  reviewRevisions: Partial<Record<CreditBureau, number>>;
 };
 
 export const creditReportSite = 'https://www.annualcreditreport.com/';
@@ -46,10 +48,18 @@ export function creditScoreAgeDays(asOf: string, today: string) {
   return (Date.parse(today) - Date.parse(asOf)) / 86_400_000;
 }
 
+function dateInRange(date: string, today: string) {
+  return calendarDay(date) && date >= '2000-01-01' && calendarDay(today) && date <= today;
+}
+
+export function creditReviewDateIssue(date: string, today: string) {
+  return dateInRange(date, today) ? null : 'Choose a review date from January 1, 2000 through today.';
+}
+
 export function scoreIssue(input: ScoreInput, today: string) {
   if (!creditBureaus.includes(input.bureau) || !Object.hasOwn(creditModels, input.model)) return 'Choose the exact bureau and scoring model on your statement.';
   if (!Number.isInteger(input.score) || input.score < 300 || input.score > 850) return 'Enter a whole number from 300 to 850.';
-  if (!calendarDay(input.asOf) || input.asOf < '2000-01-01' || !calendarDay(today) || input.asOf > today) {
+  if (!dateInRange(input.asOf, today)) {
     return 'Choose the date on your statement, from January 1, 2000 through today.';
   }
   return null;
@@ -58,7 +68,8 @@ export function scoreIssue(input: ScoreInput, today: string) {
 export function validCreditJournal(raw: unknown, owner: string): raw is CreditJournal {
   const value = raw as CreditJournal | null;
   if (!value || !owner || value.userId !== owner || !calendarDay(value.today) || !Array.isArray(value.entries) ||
-    value.entries.length > 600 || !value.reviewed || typeof value.reviewed !== 'object' || Array.isArray(value.reviewed)) return false;
+    value.entries.length > 600 || !value.reviewed || typeof value.reviewed !== 'object' || Array.isArray(value.reviewed) ||
+    !value.reviewRevisions || typeof value.reviewRevisions !== 'object' || Array.isArray(value.reviewRevisions)) return false;
   const ids = new Set<string>();
   const identities = new Set<string>();
   for (const row of value.entries) {
@@ -71,7 +82,10 @@ export function validCreditJournal(raw: unknown, owner: string): raw is CreditJo
     if (identities.has(identity)) return false;
     identities.add(identity);
   }
-  return Object.entries(value.reviewed).every(([key,date]) => creditBureaus.some(b => b === key) && calendarDay(date));
+  return Object.entries(value.reviewRevisions).every(([key, revision]) =>
+    creditBureaus.some(b => b === key) && Number.isInteger(revision) && revision > 0 && revision <= 2_147_483_647) &&
+    Object.entries(value.reviewed).every(([key, date]) =>
+      creditBureaus.some(b => b === key) && dateInRange(date, '9999-12-31') && Object.hasOwn(value.reviewRevisions, key));
 }
 
 export type ScoreRecheck = { kind: 'ready' | 'missing' | 'matches' | 'occupied' }

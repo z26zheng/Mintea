@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  creditBureaus, creditHistories, creditJournalExport, creditReportSite, creditResources, creditScoreAgeDays, scoreIssue,
+  creditBureaus, creditHistories, creditJournalExport, creditReportSite, creditResources, creditReviewDateIssue, creditScoreAgeDays, scoreIssue,
   scorePlot, validCreditJournal,
 } from '../packages/core/src/domain/creditJournal.ts';
 
 const entry = (day, score, change = {}) => ({ id: 'private-'+day, revision: 1, bureau: 'Experian',
   model: 'FICO_SCORE_8', score, asOf: day, ...change });
 const journal = {
-  userId: 'reader', today: '2026-12-22', reviewed: { Experian: '2026-12-01' },
+  userId: 'reader', today: '2026-12-22', reviewed: { Experian: '2026-12-01' }, reviewRevisions: { Experian: 1, Equifax: 3 },
   entries: [entry('2025-12-01',700), entry('2026-03-01',720), entry('2026-07-01',730)],
 };
 
@@ -28,10 +28,12 @@ test('Comparisons use the previous dated entry with the same bureau and model', 
 });
 test('Scores and dates stay in range, including leap years, local midnight and one-point changes',()=>{
   for(const date of ['2024-02-29','2000-01-01',journal.today]){
+    assert.equal(creditReviewDateIssue(date, journal.today), null);
     for (const score of [300,701,850]) assert.equal(scoreIssue(entry(date,score),journal.today),null);
   }
   for(const date of ['2026-02-29','2026-12-23','1999-12-31','2026-12-22T00:00Z','2026-1-1']){
     assert.ok(scoreIssue(entry(date,650),journal.today));
+    assert.ok(creditReviewDateIssue(date, journal.today));
   }
   for (const score of [null,299,850.1,851,NaN,'750']) assert.ok(scoreIssue(entry(journal.today,score),journal.today));
   assert.ok(scoreIssue(entry(journal.today,750,{model:'Unknown'}),journal.today));
@@ -57,7 +59,8 @@ test('Mismatched readers, malformed sources and duplicate entries never render',
   assert.equal(validCreditJournal(journal,'reader'),true);
   assert.equal(validCreditJournal(journal,'other'),false);
   for (const patch of [{today:null},{reviewed:{Other:journal.today}},{reviewed:{Experian:'2026-02-29'}},
-    {entries:[...journal.entries,journal.entries[0]]},{entries:[...journal.entries,{...journal.entries[0],id:'other'}]},
+    {reviewRevisions: undefined}, {reviewRevisions: { Experian: 0 }}, {reviewRevisions: { Other: 1 }},
+    {reviewRevisions: { Equifax: 3 }}, {entries:[...journal.entries,journal.entries[0]]},{entries:[...journal.entries,{...journal.entries[0],id:'other'}]},
     {entries:[{...journal.entries[0],revision:0}]},{entries:[{...journal.entries[0],model:'constructor'}]}]){
     assert.equal(validCreditJournal({...journal,...patch},'reader'),false);
   }
