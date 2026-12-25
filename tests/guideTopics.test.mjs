@@ -20,7 +20,8 @@ test('help finds common tasks, including privacy questions, using only published
     ['unrecognized charge', 'wrong-charge'], ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
   ]) assert.equal(guideResults('help', query)[0]?.id, result, query);
   assert.equal(guideResults('help', 'SimpleFIN Bridge')[0]?.id, 'simplefin');
-  for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch', 'OFX', 'QFX']) {
+  for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch', 'OFX', 'QFX',
+    'CAMT.053', 'camt.053.001.08', 'camt.053.001.10', 'ISO 20022 XML']) {
     assert.equal(guideResults('help', query)[0]?.id, 'import', query);
   }
   assert.equal(guideResults('privacy', 'net worth').length, 0);
@@ -96,6 +97,22 @@ test('privacy search routes local sign-out and account switches to the session c
   assert.match(text, /every Mintea tab in this browser.*Mintea stays signed in elsewhere.*unsaved drafts.*Files you downloaded remain/);
   assert.deepEqual(workspaceCommands.find((command) => command.id === topic.command)?.href,
     { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } });
+});
+
+test('public Help separates finding a score from getting an official report and links to the private journal', () => {
+  const topic = guideTopic('help', 'credit-score');
+  for (const query of ['get my credit score', 'free credit score', 'credit score reporting', 'export credit history',
+    'where can I find my credit score?', 'FICO score', 'VantageScore', 'check my credit score']) {
+    assert.equal(guideResults('help', query)[0], topic, query);
+  }
+  assert.equal(guideResults('help', 'get my free credit report')[0]?.id, 'free-credit-reports');
+  assert.equal(topic.creditReportLinkLabel, undefined);
+  assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/credit');
+  const copy = topic.paragraphs.join(' ');
+  assert.match(copy, /bank or credit card app.*score date.*bureau.*scoring model/);
+  assert.match(copy, /does not pull your credit file or calculate a score/);
+  assert.match(copy, /private to you.*Export review dates/);
+  assert.match(copy, /Plan a report check-in.*future date.*Personal check-in.*may see it/);
 });
 
 test('public Help explains where to get free credit reports without a Mintea account', () => {

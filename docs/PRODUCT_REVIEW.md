@@ -15,18 +15,87 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The database rehearsal at `b9a94b69` covers Activity word search, including prior [bank return](https://github.com/z26zheng/Mintea/pull/119) and [reviewed statement](https://github.com/z26zheng/Mintea/pull/118) changes. The combined client at `f5be996a` also includes the [Family and phone changes](https://github.com/z26zheng/Mintea/pull/120). Earlier results below apply to the revisions tested at the time.
+The rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery](https://github.com/z26zheng/Mintea/pull/122), [Activity word search](https://github.com/z26zheng/Mintea/pull/121), [Family and phone changes](https://github.com/z26zheng/Mintea/pull/120), [bank returns](https://github.com/z26zheng/Mintea/pull/119) and [reviewed bank statements](https://github.com/z26zheng/Mintea/pull/118). Earlier results below apply to the revisions tested at the time.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | The populated PostgreSQL 17 rehearsal advanced through 19, 209 and 233 migrations, ending at contract `20261225060000`. The last upgrade retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed. The release checks rejected 99 altered database configurations, including ten changes to the Activity word matcher. Ten authenticated bank callback checks used a simulated provider. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
-| Connectivity | Local SimpleFIN checks covered owner scope, encrypted access, concurrent previews, sanitized output, pending omissions, zero ledger writes and forgetting saved access. The readiness checks rejected 12 altered cases each for SimpleFIN and credit review dates, plus 18 for statement imports. | Verify SimpleFIN setup and preview with approved test access. Exercise CSV, OFX and QFX on web and signed devices, including wrong destinations and a dropped import reply. [Connectivity checks](roadmap/P8-connectivity.md#review-a-bank-statement) |
+| Schema and Edge | The populated PostgreSQL 17 rehearsal advanced through 19, 209 and 234 migrations, ending at contract `20261225080000`. The last upgrade retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed. The release checks rejected 101 altered database configurations, including ten changes to the Activity word matcher. Ten authenticated bank callback checks used a simulated provider. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Connectivity | Local SimpleFIN checks covered owner scope, encrypted access, concurrent previews, sanitized output, pending omissions, zero ledger writes and forgetting saved access. The readiness checks rejected 12 altered cases each for SimpleFIN and credit review dates, plus 20 for statement imports. | Verify SimpleFIN setup and preview with approved test access. Exercise CSV, OFX, QFX and CAMT.053 on web and signed devices, including wrong destinations and a dropped import reply. [Connectivity checks](roadmap/P8-connectivity.md#review-a-bank-statement) |
 | Sign-in and first use | Every main tab on a phone and the desktop sidebar lead to Profile. The signed-in email appears above both exits. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Private payment confirmation and removal, self-service guidance and private request tracking are implemented. Subscription history groups verified posted payments by month and currency. | Reconcile history against changed prices, cancellations and ambiguous payment links. Advisory concierge intake remains disabled. [Bills roadmap](roadmap/P4-recurring-bills.md#posted-subscription-spending) |
 | Credit and savings | Manual scores show age and source, bureau review dates require confirmation and their export includes both. Private goal contributions support reviewed Undo with the journal retained. Fictional report and transfer flows have restricted test paths. | Verify external Sandbox access and cleanup when available. Live bureau access and automated transfers require separate approvals and provider arrangements. [Credit center](CREDIT_CENTER.md) · [Goals roadmap](roadmap/P5-goals.md) |
 | Investments | Two eligible accounts can show side-by-side time-weighted returns over the same completed dates and currency, with reviewed account evidence. | Verify missing balances and cash flows, concurrent edits and access changes. External pricing, trade and benchmark feeds remain pending. [Investments roadmap](roadmap/P7-investments.md#compare-account-returns) |
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Public web, store and account deletion | Help, Privacy and the deletion request path are implemented. The company section appears when publisher name and support email are configured. The client and outbound email support an approved site origin. | Verify the domain, redirects, mail links, public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Credit, bill requests and account switching, December 25
+
+At `f802319a`, both workspace type checks, 311 focused tests and eight
+WebKit scenarios passed. Public Help separated finding a credit score
+from requesting a report. A lost reply after a score save or removal led
+to a read without a second write. The report date field received focus
+when opened, rejected tomorrow and supported a past date, edit, reload
+and clear. Downloading a future **Personal check-in** left the private
+journal unchanged and kept score and account details out of the file.
+
+Both reviewed bill templates downloaded as plain text. The browser
+stayed on Bills and contacted no provider. The native adapter tests used
+simulated system share sheets. Signed builds still need receiving-app
+checks. No bureau, cancellation service or negotiation desk was connected.
+
+Profile was reachable from the main tabs and compact secondary screens.
+A switch across two windows, Back, sign-out and a cold reload showed the
+expected identity. Budget checks covered retaining a draft and removing
+only the reviewed month’s limit.
+
+### CAMT.053 imports, December 25
+
+Both workspace type checks, 3,749 Node tests, 66 Deno tests and 33
+Python tests passed at `76e12f62`. Web, iOS and Android exports passed
+the client checks. Expo Doctor passed all 21 checks. These were local
+exports with synthetic configuration. Signed store builds remain pending.
+
+At `76e12f62`, a 320-pixel WebKit viewport opened a version .001.08
+`.xml` file. A second fixture at 390 pixels used a version .001.10
+`.camt` file. Each saved a single private purchase for $12.75. The
+picker excluded a credit card and a bank account in another currency.
+Repeating the file showed a possible match. The manual balance stayed
+unchanged. Neither the other Family member nor an unrelated household
+could read the private purchase in the database checks.
+
+The browser checks found no unused memo, source filename, XML or test
+reference in outgoing requests, displayed content or browser storage.
+The 274 focused checks covered mapped labels, hold expiry and conflicting
+same-day, authorization-date and adjacent-day matches. A PostgREST
+test dropped the confirmation after commit, checked the receipt and
+retried the same request. Exactly one row remained. A changed format
+could not reuse that receipt. Provider exports and signed-device file
+pickers still need separate validation.
+
+### Overview and unsupported banks, December 25
+
+At `8f1b882b`, the balance plot stayed at the same height during pointer
+and keyboard inspection in 26 WebKit checks at 320 to 1,440 pixels and
+16 to 32 pixel root font sizes. The six range controls fit, the quick
+actions kept whole words and the bottom tabs stayed within the viewport.
+All 257 focused tests passed, including the owner alert for a bank that
+now needs statements and the mixed alert when another bank needs sign-in.
+
+At `8a36a7d2`, WebKit exercised the populated Overview at 12 widths
+from 320 to 1,440 pixels. In the fictional household, recent activity
+started 432 pixels from the top at 320 pixels wide. A tap opened the
+chart. A drag left it collapsed. Moving back from the latest recorded
+point showed a carried balance and the date it came from. The cash flow
+card opened the same month in Reports. At 320 pixels with enlarged text,
+the action moved below the month instead of breaking the word.
+
+At 320 and 390 pixels, the owner followed the unsupported bank warning
+from Accounts and Settings. A reviewed OFX preview used the chosen
+linked account. The other Family member saw the shared balance and
+the warning without the connection phone, provider details or owner
+actions. An expired web return opened import with no destination set.
+These checks used local PostgreSQL, PostgREST and simulated sign-in.
+Live bank returns and signed native builds need separate checks.
 
 ### Search and web styles, December 25
 

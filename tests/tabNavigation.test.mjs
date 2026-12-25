@@ -225,6 +225,7 @@ test('a short tablet keeps Search and the four daily destinations ahead of a com
     assert.equal(children.at(-1).props.compact, true);
     const profile = nav.profile('rail', true).props.children.props.children.props;
     assert.match(profile.className, /min-h-11 flex-row/);
+    assert.ok(profile.className.split(' ').includes('android:min-h-[48px]'));
     assert.match(profile.accessibilityLabel, /Switch account or sign out/);
     assert.deepEqual(profile.children.props.children.map(({ props }) => props.children), ['Profile', '& sign out']);
   }
@@ -239,6 +240,7 @@ test('short sidebar pages reveal lower links and scroll back up without displaci
     const action = () => region().children[1]?.props;
     const layout = (height) => ({ nativeEvent: { layout: { height } } });
     const move = (y) => list().onScroll({ nativeEvent: { contentOffset: { y } } });
+    const scrollLabel = width < 1060 ? 'Scroll down in navigation' : 'Show more navigation links';
     const positions = [];
     list().ref.current = { scrollTo: (position) => positions.push(position) };
     region().onLayout(layout(320));
@@ -247,7 +249,8 @@ test('short sidebar pages reveal lower links and scroll back up without displaci
     assert.equal(action(), undefined);
     list().onContentSizeChange(width, 740);
     list().onLayout(layout(276));
-    assert.equal(action().accessibilityLabel, 'Show more navigation links');
+    assert.equal(action().accessibilityLabel, scrollLabel);
+    assert.equal(action().children[1].props.children, width < 1060 ? 'Scroll down' : 'More links');
     assert.match(action().className, /min-h-11/);
     if (os !== 'web') {
       const size = os === 'ios' ? 44 : 48;
@@ -264,10 +267,11 @@ test('short sidebar pages reveal lower links and scroll back up without displaci
     action().onPress();
     move(464);
     assert.equal(action().accessibilityLabel, 'Back to top of navigation');
+    assert.equal(action().children[1].props.children, 'Back to top');
     action().onPress();
     assert.deepEqual(positions, [220, 440, 464, 0].map(y => ({ y, animated: false })));
     move(0);
-    assert.equal(action().accessibilityLabel, 'Show more navigation links');
+    assert.equal(action().accessibilityLabel, scrollLabel);
     // 740 fits without the paging control even if the shrunken list is still 700.
     list().onLayout(layout(700));
     region().onLayout(layout(744));
@@ -373,6 +377,9 @@ test('phone headings show one Profile shortcut to the same account controls as t
       assert.deepEqual(control.children[1].props.children.map(({ props }) => props.children), ['Profile', '& sign out']);
       assert.doesNotMatch(JSON.stringify(link), /private-reader|private@example/);
       assert.match(control.className, /min-h-\[44px\].*min-w-\[44px\]/);
+      const styles = control.className.split(' ');
+      for (const style of ['bg-white', 'dark:bg-ink-900', 'hover:bg-ink-100', 'dark:hover:bg-ink-800',
+        'focus-visible:ring-2', 'android:min-h-[48px]', 'android:min-w-[48px]']) assert.ok(styles.includes(style), style);
     }
   }
 });
@@ -528,7 +535,7 @@ test('compact navigation reserves the same icon space and gives the selected des
   const links = nav.render('accounts').props.children.map(({ props }) => props.children.props);
   for (const link of links) {
     const [icon, label] = link.children;
-    assert.match(icon.props.className, /h-7 w-11/);
+    assert.match(icon.props.className, /h-7 w-11 max-w-full/);
     assert.equal(icon.props.className.includes('bg-mint-100/70'), link['aria-current'] === 'page');
     assert.equal(label.props.maxFontSizeMultiplier, 2);
     assert.equal(label.props.numberOfLines, 2);

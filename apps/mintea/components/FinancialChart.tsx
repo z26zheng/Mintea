@@ -70,6 +70,7 @@ export function FinancialChart({
   forecast = false,
   height = 200,
   featured = false,
+  webTextScale = 1,
   overviewPreview = false,
   onExplorePreview,
   takeTransition,
@@ -89,6 +90,7 @@ export function FinancialChart({
   forecast?: boolean;
   height?: number;
   featured?: boolean;
+  webTextScale?: number;
   overviewPreview?: boolean;
   onExplorePreview?: () => void;
   takeTransition?: () => boolean;
@@ -288,7 +290,8 @@ export function FinancialChart({
   const spanDays = (Date.parse((series.at(-1)?.date ?? '') + 'T00:00:00Z') -
     Date.parse((series[0]?.date ?? '') + 'T00:00:00Z')) / 86_400_000;
   const sparseDates = balanceLine && spanDays > series.length - 1;
-  const axisWidth = featured ? width / Math.max(1, fontScale) : width;
+  const labelScale = Math.max(1, fontScale, webTextScale);
+  const axisWidth = featured ? width / labelScale : width;
   const tickCount = Math.min(series.length, sparseDates ? 2 : axisWidth >= 560 ? 5 : axisWidth >= 320 ? 3 : 2);
   const tickIndices = tickCount < 2 ? [] : [...new Set(Array.from({ length: tickCount }, (_, i) => {
     if (balanceLine && plot) return nearestPlotMarker(PADDING.left + i * plot.innerWidth / (tickCount - 1), plot.points) ?? 0;
@@ -376,6 +379,8 @@ export function FinancialChart({
   const shortClear = featured && !showExtremes && axisWidth < 340;
   const inlineLegend = !featured || axisWidth >= 560 || (axisWidth >= 284 && !showExtremes && series.length > 1);
   const activeStatus = featured && active ? balancePointStatus(active, 'Carried forward', false) : null;
+  const partialUpdate = active?.coverage && active.coverage.recordedAccounts > 0 &&
+    active.coverage.recordedAccounts < active.coverage.coveredAccounts;
   const headlineTitle = featured
     ? active ? pointDate(active) : includeZero ? 'Period total' : 'Closing balance'
     : active ? describePoint(active) : headlineLabel;
@@ -383,9 +388,16 @@ export function FinancialChart({
   const coverageLabel = headlineCoverage && headlineCoverage.coveredAccounts < headlineCoverage.eligibleAccounts
     ? `${headlineCoverage.coveredAccounts} of ${headlineCoverage.eligibleAccounts} accounts` : null;
   const carriedFrom = active?.coverage?.recordedAccounts === 0 ? active.coverage.lastRecordedDate : null;
-  // Reserve the wrapped date and status line on narrow charts as points change.
-  const balanceTitleHeight = featured && !includeZero && canInspect && series[0]?.coverage && axisWidth < 280
-    ? 40 * Math.max(1, fontScale) : undefined;
+  // Reserve space for the entire range, including partially covered dates.
+  // Keep the variable-length evidence below the plot so it cannot move the
+  // touch target as the cursor passes from one balance to the next.
+  const partialCoverage = useMemo(() => series.some(({ coverage }) =>
+    coverage && coverage.coveredAccounts < coverage.eligibleAccounts), [series]);
+  const titleLines = !featured || includeZero || !canInspect || !series[0]?.coverage ? 1
+    : partialCoverage ? (axisWidth < 148 ? 4 : axisWidth < 212 ? 3 : axisWidth < 360 ? 2 : 1)
+    : axisWidth < 260 ? 2 : 1;
+  const titleSpace = titleLines === 4 ? 'web:min-h-20' : titleLines === 3 ? 'web:min-h-[3.75rem]'
+    : titleLines === 2 ? 'web:min-h-10' : '';
   const story = formatMoney(displayedValue, { currency });
   const headlineCharacters = useMemo(() => {
     if (!featured) return 0;
@@ -594,8 +606,9 @@ export function FinancialChart({
   const headline = (
     <View className={compact ? "px-4" : "px-4 pb-1"}>
       {headlineLabel && !overviewPreview ? (
-        <Text className={`text-sm text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''}`} style={{ minHeight: balanceTitleHeight }}>
-          {[headlineTitle, coverageLabel, activeStatus].filter(Boolean).join(' · ')}
+        <Text className={`text-sm leading-5 text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''} ${titleSpace}`}
+          style={Platform.OS !== 'web' && titleLines > 1 ? { minHeight: 20 * titleLines * Math.max(1, fontScale) } : undefined}>
+          {[headlineTitle, coverageLabel].filter(Boolean).join(' · ')}
         </Text>
       ) : null}
       {/* Native automatic fitting can reduce a full-width headline to a dot
@@ -615,11 +628,11 @@ export function FinancialChart({
         {story}
       </Text>
       {overviewPreview ? comparison : featured ? (
-        <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, 44 * fontScale) }}>
+        <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, 44 * labelScale) }}>
           {!active ? (
             <View onLayout={(event) => setComparisonHeight(Math.max(24, event.nativeEvent.layout.height))}>{comparison}</View>
-          ) : carriedFrom ? (
-            <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">Last recorded {formatFullDate(carriedFrom)}</Text>
+          ) : activeStatus ? (
+            <Text className="text-sm leading-5 font-medium text-ink-700 dark:text-ink-200">{partialUpdate ? 'Partly updated' : activeStatus}</Text>
           ) : null}
         </View>
       ) : null}
@@ -822,6 +835,11 @@ export function FinancialChart({
               ) : null;
             })}
           </View>
+          {featured && (carriedFrom || partialUpdate) ? (
+            <Text className="mt-1 px-4 text-xs leading-5 text-ink-600 dark:text-ink-300">
+              {carriedFrom ? `Last recorded ${formatFullDate(carriedFrom)}` : activeStatus}
+            </Text>
+          ) : null}
           <View className={`${inlineLegend ? 'mt-1 flex-row flex-wrap items-center gap-x-2' : 'mt-2'} px-4 ${showStats ? 'justify-between' : 'justify-end'}`}>
             {showStats ? <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-1">
               {carryLegend}

@@ -35,10 +35,11 @@ export function checkedCsv(name: string, text: string): string {
 
 export function statementFileFormat(name: string) {
   const extension = name.split('.').at(-1)?.toLowerCase();
-  if (!name.includes('.') || (extension !== 'csv' && extension !== 'ofx' && extension !== 'qfx')) {
-    throw new Error('Choose a CSV, OFX or QFX bank statement file.');
+  if (name.includes('.')) {
+    if (extension === 'xml' || extension === 'camt') return 'camt';
+    if (extension === 'csv' || extension === 'ofx' || extension === 'qfx') return extension;
   }
-  return extension;
+  throw new Error('Choose a CSV, OFX, QFX or CAMT.053 bank statement file.');
 }
 
 const windows1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
@@ -88,9 +89,22 @@ export function readOfxText(bytes: Uint8Array) {
   }
 }
 
+export function readCamtText(bytes: Uint8Array) {
+  const error = () => new Error('Could not read this CAMT.053 file as UTF-8. Download a UTF-8 statement or a CSV export.');
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw error();
+  }
+  if (!text.trim() || /[\u0000\uFFFD]/.test(text)) throw error();
+  return text;
+}
+
 const formats = {
   'text/csv': { extension: 'csv', UTI: 'public.comma-separated-values-text' },
   'text/calendar': { extension: 'ics', UTI: 'com.apple.ical.ics' },
+  'text/plain': { extension: 'txt', UTI: 'public.plain-text' },
   'application/json': { extension: 'json', UTI: 'public.json' },
   'application/pdf': { extension: 'pdf', UTI: 'com.adobe.pdf' },
   'image/jpeg': { extension: 'jpg', UTI: 'public.jpeg' },

@@ -12,6 +12,12 @@ provide directly to the biller and include a checklist for saving written
 confirmation or quotes privately. Use the provider or app store on your
 receipt and confirm changes directly with them.
 
+After reviewing the template, download it in your browser or choose a
+destination in the iOS or Android share sheet. The plain-text files are
+`mintea-cancellation-request.txt` and `mintea-lower-price-request.txt`.
+Saving a file leaves the tracked bill unchanged. Mintea sends no message
+to the provider. Keep any copy you edit with your details private.
+
 For an eligible tracked subscription, open **Cancellation options** and
 record the effective date after the biller confirms it. For a tracked bill,
 open **Compare prices → Prepare to negotiate** for official billing links,

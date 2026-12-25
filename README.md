@@ -20,14 +20,14 @@ and JSON exports are included in the development branch.
 
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261225060000`.
+The current development candidate requires schema contract `20261225080000`.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
 [Verification record](docs/PRODUCT_REVIEW.md#current-release-candidate)
 
 - **[Import](docs/roadmap/P8-connectivity.md#review-a-bank-statement)** accepts
-  CSV, OFX and QFX files. Review the destination and duplicate or pending
+  CSV, OFX, QFX and CAMT.053 files. Review the destination and duplicate or pending
   matches before importing posted transactions. SimpleFIN Bridge is a
   disabled-by-default, on-demand preview for users with existing Bridge access.
 - **[Activity](docs/roadmap/P1-smart-transactions.md#find-a-purchase)** shows

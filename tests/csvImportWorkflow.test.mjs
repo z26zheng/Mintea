@@ -28,8 +28,8 @@ const statement = [
   '21/04/2026;Foreign debit;Travel card;-8,25;EUR',
 ].join('\r\n');
 
-function loadRouteModule(path, modules, browser, extra = '') {
-  const file = new URL(`../apps/mintea/${path}`, import.meta.url);
+function loadModule(path, modules, browser, extra = '') {
+  const file = new URL(`../${path}`, import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8') + extra, {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
@@ -41,7 +41,9 @@ function loadRouteModule(path, modules, browser, extra = '') {
   return exports;
 }
 
-const { simplefinAccountLabel } = loadRouteModule('components/SimplefinConnection.tsx', {
+const { parseCamtStatement } = loadModule('packages/core/src/domain/camtStatement.ts', { './manualAccounts': manualAccounts });
+
+const { simplefinAccountLabel } = loadModule('apps/mintea/components/SimplefinConnection.tsx', {
   'react/jsx-runtime': {}, react: {}, 'react-native': {}, '@tanstack/react-query': {}, 'expo-router': {}, '@mintea/core': {},
   '../lib/auth': {}, '../lib/simplefin': {}, './PublicResources': {}, './ui': {},
 });
@@ -152,7 +154,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       useFocusEffect: (effect) => react.useEffect(effect, [effect]),
     },
   };
-  const draftExit = loadRouteModule('components/useDraftExit.tsx', {
+  const draftExit = loadModule('apps/mintea/components/useDraftExit.tsx', {
     ...common, react: { ...react, useLayoutEffect: react.useEffect },
     'expo-router/react-navigation': {
       usePreventRemove: (blocked, callback) => react.useEffect(() => {
@@ -166,7 +168,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './ui': { Button: 'Button' },
   }, browser);
-  const { Import } = loadRouteModule('app/import/index.tsx', {
+  const { Import } = loadModule('apps/mintea/app/import/index.tsx', {
     ...common,
     'expo-crypto': { randomUUID },
     react: { ...react, useLayoutEffect: react.useEffect },
@@ -182,7 +184,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         };
       },
     },
-    '@mintea/core': { ...csv, parseOfxStatement, ...manualAccounts, centsToCsvAmount, accountsQuery: () => ({ queryKey: ['accounts'] }),
+    '@mintea/core': { ...csv, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, accountsQuery: () => ({ queryKey: ['accounts'] }),
       fetchProfile: (...args) => backend.profile(...args),
       fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
       prepareCsvImport: (...args) => backend.import(...args),
@@ -478,6 +480,70 @@ test('OFX and QFX use the reviewed import path and require confirmation for the 
     assert.deepEqual(view.requests.at(-1).approval.approved, [refund.line]);
     assert.equal(view.requests.at(-1).input.bankStatement.requestId, input.bankStatement.requestId);
   }
+});
+
+test('CAMT.053 keeps statement signs and requires the original bank account in the statement currency', async () => {
+  const wrongCurrency = { ...account, id: 'euro-checking', currency: 'EUR' };
+  const card = { ...account, id: 'credit-card', type: 'credit' };
+  const anotherBank = { ...account, id: 'second-checking', name: 'Everyday checking' };
+  const entry = (date, amount, direction, reference, description) => `<Ntry><NtryRef>${reference}</NtryRef>
+    <Amt Ccy="USD">${amount}</Amt><CdtDbtInd>${direction}</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+    <BookgDt><Dt>${date}</Dt></BookgDt><NtryDtls><TxDtls><AddtlTxInf>${description}</AddtlTxInf></TxDtls></NtryDtls>
+    <AddtlNtryInf>Memo for a private appointment</AddtlNtryInf></Ntry>`;
+  const statementFor = (version) => `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.${version}">
+    <BkToCstmrStmt><Stmt><Acct><Id><Othr><Id>fictitious-account</Id></Othr></Id><Ccy>USD</Ccy></Acct>
+    ${entry('2026-12-23', '12.75', 'DBIT', 'fixture-charge', 'Tea shop')}
+    ${entry('2026-12-24', '4.50', 'CRDT', 'fixture-refund', 'Return')}
+    </Stmt></BkToCstmrStmt></Document>`;
+  for (const [platform, version] of [['web', '08'], ['ios', '10'], ['android', '08']]) {
+    const view = workflow([wrongCurrency, card, account, anotherBank], statement, { width: 390, fontScale: 1 }, platform);
+    view.choose({ format: 'camt', name: 'private-export.xml', text: statementFor(version) });
+    await view.show().button('Choose statement file').onPress();
+    const chosen = view.show();
+    assert.equal(chosen.error, undefined);
+    assert.equal(chosen.section('Statement file').detail, 'CAMT.053 · USD bank account');
+    assert.match(chosen.section('Source account').detail, /where these transactions originally posted/);
+    assert.deepEqual(chosen.accountPicker.accounts.map(({ id }) => id).sort(), [account.id, anotherBank.id].sort());
+    assert.equal(chosen.singleAccount.disabled, true);
+    assert.equal(chosen.columnMapping, undefined);
+    assert.equal(chosen.control('positive-outflow'), undefined);
+    chosen.accountPicker.onSelect(account);
+    assert.equal(view.show().button('Preview import'), undefined);
+    view.show().singleAccount.onPress();
+    view.show().accountPicker.onSelect(anotherBank);
+    assert.equal(view.show().singleAccount['aria-checked'], false);
+    view.show().accountPicker.onSelect(account);
+    view.show().singleAccount.onPress();
+    const confirmed = view.show();
+    assert.equal(confirmed.overlaps.suggestedAccountId, account.id);
+    assert.equal(confirmed.button('Preview import').disabled, false);
+    confirmed.button('Preview import').onPress();
+    const { input } = view.requests.at(-1);
+    assert.equal(input.accountId, account.id);
+    assert.equal(input.currency, 'USD');
+    assert.equal(input.bankStatement.format, 'camt');
+    assert.equal(input.bankStatement.destination.type, 'depository');
+    assert.doesNotMatch(JSON.stringify(input), /fixture-charge|fixture-refund|fictitious-account|private-export|private appointment/);
+    assert.deepEqual(input.rows.map(({ description }) => description), ['Tea shop', 'Return']);
+    assert.ok(input.rows.every((row) => !Object.hasOwn(row, 'originalDescription')));
+    assert.deepEqual(input.rows.map(({ date, amountCents }) => [date, amountCents]), [['2026-12-23', -1275], ['2026-12-24', 450]]);
+    assert.equal(view.requests.at(-1).approval, undefined);
+    const [duplicate, refund] = input.rows;
+    await view.complete({ plan: { toImport: [refund], duplicates: [duplicate], possibleMatches: [], pendingMatches: [], rows: input.rows },
+      imported: 0, changed: false });
+    view.show().button('Import 1 transaction').onPress();
+    assert.deepEqual(view.requests.at(-1).approval.approved, [refund.line]);
+    assert.equal(view.requests.at(-1).input.bankStatement.requestId, input.bankStatement.requestId);
+  }
+
+  const unmatched = workflow([wrongCurrency, card]);
+  unmatched.choose({ format: 'camt', name: 'statement.camt', text: statementFor('08') });
+  await unmatched.show().button('Choose statement file').onPress();
+  const unavailable = unmatched.show();
+  assert.equal(unavailable.accountPicker.accounts.length, 0);
+  assert.equal(unavailable.button('Choose account'), undefined);
+  assert.match(unavailable.text, /Add a manual bank account in USD, or choose another file/);
+  assert.equal(unavailable.button('Preview import'), undefined);
 });
 
 test('a lost statement reply keeps its receipt for Check and rotates it after a confirmed partial import', async () => {
@@ -1243,7 +1309,7 @@ test('mapping examples mask account values even in a different column picker', (
   const slots = [];
   let cursor;
   const node = (type, props) => ({ type, props });
-  const { CsvColumnMapping } = loadRouteModule('components/CsvColumnMapping.tsx', {
+  const { CsvColumnMapping } = loadModule('apps/mintea/components/CsvColumnMapping.tsx', {
     '@mintea/core': csv,
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
     './ui': { SegmentedControl: 'SegmentedControl' },

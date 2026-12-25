@@ -13,6 +13,7 @@ import {
   countUnreadNotifications,
 } from '../packages/core/src/domain/notifications.ts';
 import { parseBudgetReminderTarget, resolveBudgetReminderTarget } from '../packages/core/src/domain/budget.ts';
+import { assessConnection } from '../packages/core/src/domain/connectionHealth.ts';
 
 const healthy = {
   severity: 'ok',
@@ -82,6 +83,48 @@ test('healthy and informational connections do not create attention rows', () =>
     ),
     [],
   );
+});
+
+test('an unsupported connection keeps its alert and opens statement import', () => {
+  const now = new Date('2026-08-09T12:00:00Z');
+  const health = assessConnection({ status: 'error', error_code: 'ITEM_NOT_SUPPORTED' }, now);
+  const bank = source('item-unsupported', 'Fictional Bank', health);
+  const [notification] = buildDerivedNotifications([bank], 0);
+  const [earlier] = buildDerivedNotifications([{ ...bank, health: reconnect }], 0);
+  assert.equal(earlier.actionLabel, 'Review connections');
+  assert.equal(earlier.href, '/(tabs)/settings');
+  assert.equal(notification.key, earlier.key);
+  assert.equal(notification.kind, earlier.kind);
+  assert.equal(notification.severity, 'critical');
+  assert.match(notification.title, /Fictional Bank/);
+  assert.match(notification.message, /no longer supports syncing.*matching existing account/);
+  assert.doesNotMatch(notification.message, /reconnect|sign in/i);
+  assert.equal(notification.actionLabel, 'Import statements');
+  assert.equal(notification.href, '/import');
+
+  const state = { notification_key: earlier.key, read_at: '2026-08-09T11:00:00Z', dismissed_until: null };
+  assert.equal(applyNotificationStates([notification], [state], now)[0].isUnread, false);
+  assert.deepEqual(applyNotificationStates([notification], [{ ...state, dismissed_until: '2026-08-10T12:00:00Z' }], now), []);
+
+  const [allUnsupported] = buildDerivedNotifications([bank, source('another-bank', null, health)], 0);
+  assert.equal(allUnsupported.href, '/import');
+  assert.match(allUnsupported.message, /matching existing account/);
+});
+
+test('one alert takes owners with both sign-in and unsupported bank connections to Bank settings', () => {
+  const unsupported = assessConnection({ status: 'error', error_code: 'ITEM_NOT_SUPPORTED' }, new Date('2026-08-09'));
+  const alerts = buildDerivedNotifications([
+    source('item-unsupported', 'Fictional Bank', unsupported),
+    source('item-login', 'Another Bank', reconnect),
+    source('item-stale', 'Third Bank', stale),
+  ], 0);
+  assert.deepEqual(alerts.map(({ key }) => key), ['condition:connection-reconnect', 'condition:connection-stale']);
+  assert.equal(alerts[0].title, '2 connections need attention');
+  assert.match(alerts[0].message, /Some banks need a new sign-in.*no longer support syncing, import statements/);
+  assert.doesNotMatch(alerts[0].message, /reconnect/i);
+  assert.equal(alerts[0].actionLabel, 'Review connections');
+  assert.equal(alerts[0].href, '/(tabs)/settings?section=banks&task=connections');
+  assert.equal(alerts[1].href, '/(tabs)/settings');
 });
 
 test('read state is per key, while dismissal hides a condition until reminder time', () => {

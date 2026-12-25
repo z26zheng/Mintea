@@ -7,7 +7,7 @@ import {
 test('search ranks exact destinations before aliases and handles case, spacing, diacritics, and phrases', () => {
   assert.equal(searchWorkspaceCommands('  TRANSACTIONS  ')[0]?.id, 'transactions');
   assert.equal(searchWorkspaceCommands('csv import')[0]?.id, 'import');
-  for (const query of ['SimpleFIN', 'SimpleFIN Bridge', 'OFX', 'QFX', 'bank statement']) {
+  for (const query of ['SimpleFIN', 'SimpleFIN Bridge', 'OFX', 'QFX', 'bank statement', 'CAMT.053', 'camt.053.001.08', 'camt.053.001.10', 'ISO 20022 XML']) {
     assert.equal(searchWorkspaceCommands(query)[0]?.id, 'import', query);
   }
   for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch']) {
@@ -84,6 +84,20 @@ test('credit journal and exact test-report searches open the private Credit cent
   assert.match(searchWorkspaceCommands('test credit report')[0]?.detail, /Private score history and official report links/);
   assert.ok(!searchWorkspaceCommands('test').some(({ id }) => id === 'credit'));
   assert.equal(searchWorkspaceCommands('credit card account')[0]?.id, 'accounts');
+});
+
+test('questions about getting a score lead to Help and journal tasks open Credit center', () => {
+  for (const native of [false, true]) {
+    for (const query of ['get my credit score', 'Where can I find my credit score?', 'free credit score', 'get a free credit score']) {
+      assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic: 'credit-score' } }, query);
+    }
+    for (const query of ['credit score reporting', 'export credit history', 'export my credit scores',
+      'download my credit history', 'export review dates', 'VantageScore', 'FICO score', 'add a score',
+      'track my credit score', 'check my credit score', 'record a credit score', 'credit report reminder',
+      'plan a report check-in', 'credit report calendar']) {
+      assert.equal(searchWorkspaceCommands(query, native)[0]?.href, '/credit', query);
+    }
+  }
 });
 
 test('official credit report searches open the public guide before any external site', () => {

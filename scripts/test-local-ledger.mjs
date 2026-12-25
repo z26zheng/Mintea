@@ -663,6 +663,59 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   assert.deepEqual(resultData(await member.from('transactions').select('id').eq('description', statementDescription)), []);
   console.log('Passed the concurrent Family visibility change during a reviewed SimpleFIN import.');
 
+  // Parse a bank export locally. Only the reviewed ledger fields may leave
+  // the device, including when the first successful POST loses its reply.
+  const { parseCamtStatement } = await import(new URL('domain/camtStatement.ts', core));
+  const { buildImportRows, detectColumns } = await import(new URL('domain/csvImport.ts', core));
+  const camtAccount = await account(owner, householdId, 'Private XML statement fixture', 'private');
+  const payee = 'Willow flower market';
+  const xml = `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt>
+    <Stmt><Id>fixture-statement-number</Id><Acct><Id><Othr><Id>fixture-bank-identifier</Id></Othr></Id><Ccy>USD</Ccy></Acct>
+    <Ntry><NtryRef>fixture-entry-reference</NtryRef><Amt Ccy="USD">12.75</Amt><CdtDbtInd>DBIT</CdtDbtInd>
+      <Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>${date}</Dt></BookgDt><AddtlNtryInf>${payee}</AddtlNtryInf>
+    </Ntry></Stmt></BkToCstmrStmt></Document>`;
+  const { grid, currency, lines } = parseCamtStatement(xml, 100);
+  const { rows, problems } = buildImportRows(grid, detectColumns(grid[0]), {
+    lines, currency, dateOrder: 'iso', amountSign: 'positive-inflow', amountFormat: 'decimal-point',
+  });
+  assert.deepEqual(problems, []);
+  assert.equal(rows.length, 1);
+  const camt = {
+    accountId: camtAccount.id, currency, rows,
+    bankStatement: { format: 'camt', readerId: readers.owner.id, requestId: randomUUID(), destination: camtAccount },
+  };
+  assert.doesNotMatch(JSON.stringify(camt), /fixture-(?:statement|bank|entry)-|<Document/);
+  const review = { approved: [rows[0].line], reviewedPossible: [], reviewedPending: [], overrides: [] };
+  const initial = await prepareCsvImport(owner, camt, undefined, signal);
+  assert.equal(initial.statementSaved, false);
+  assert.deepEqual(initial.plan.toImport.map(({ line }) => line), review.approved);
+  assert.deepEqual(await rowsNamed(payee), []);
+  const lost = loseReply('import_reviewed_bank_statement');
+  await assert.rejects(prepareCsvImport(client(readers.owner, lost.adapt), camt, review, signal));
+  assert.equal(lost.committed, true);
+  const receiptCheck = await prepareCsvImport(client(readers.owner), camt, undefined, signal);
+  assert.equal(receiptCheck.statementSaved, true);
+  assert.equal(receiptCheck.imported, 0);
+  assert.deepEqual(receiptCheck.plan.duplicates.map(({ line }) => line), review.approved);
+  const retry = await prepareCsvImport(owner, camt, review, signal);
+  assert.equal(retry.statementSaved, true);
+  assert.equal(retry.imported, 1);
+  assert.equal(retry.changed, false);
+  await assert.rejects(prepareCsvImport(owner, {
+    ...camt, bankStatement: { ...camt.bankStatement, format: 'ofx' },
+  }, review, signal), /request has already been used/i);
+  for (const [reader, user] of [[member, readers.member], [outsider, readers.outsider]]) {
+    await assert.rejects(prepareCsvImport(reader, {
+      ...camt, bankStatement: { ...camt.bankStatement, readerId: user.id },
+    }, undefined, signal));
+    assert.deepEqual(resultData(await reader.from('transactions').select('id').eq('account_id', camtAccount.id)), []);
+  }
+  const purchases = await rowsNamed(payee);
+  assert.equal(purchases.length, 1);
+  assert.equal(purchases[0].account_id, camtAccount.id);
+  assert.equal(purchases[0].amount_cents, -1275);
+  console.log('Passed private CAMT parsing, receipt recovery after a lost reply, replay and reader isolation.');
+
   async function assertNoCapture(input, openingBalance) {
     assert.deepEqual(await rowsNamed(input.description), []);
     assert.deepEqual(await balance(), openingBalance);

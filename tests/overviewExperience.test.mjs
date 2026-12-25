@@ -552,6 +552,9 @@ test('phone quick actions give the review queue priority and keep full accessibl
     assert.equal(row.children.length, 3);
     const controls = [...buttons.values()];
     assert.deepEqual([...buttons.keys()], ['Add transaction', '3+ transactions to review']);
+    assert.ok(buttons.get('Add transaction').className.includes(width >= 380 ? 'web:!min-w-[7rem]' : 'web:!min-w-[5.5rem]'));
+    assert.ok(buttons.get('3+ transactions to review').className.includes('web:!min-w-[3.75rem]'));
+    assert.ok(buttons.get('Add transaction').children[1].props.className.includes('web:!leading-5'));
     assert.ok(controls.every(({ className }) =>
       /min-h-\[44px\] min-w-\[44px\].*android:min-h-\[48px\] android:min-w-\[48px\].*active:bg-/.test(className)));
     assert.ok(controls.every(({ className }) => !/animate-|transition-|scale-|translate-/.test(className)));
@@ -565,6 +568,7 @@ test('phone quick actions give the review queue priority and keep full accessibl
 
   const noQueue = render(288, 1, { review: null });
   assert.match(noQueue, /Add transactionWeekly reviewPrivacy Options/);
+  assert.ok(buttons.get('Weekly review').className.includes('web:!min-w-[4rem]'));
   buttons.get('Weekly review').onPress();
   assert.equal(invoked.at(-1), 'weekly');
   assert.match(render(288, 2, { review: null, weeklyInTools: true, firstTransaction: true }), /AddPrivacy Options/);
@@ -588,7 +592,8 @@ test('Overview and Accounts include file import on first use and remember each o
   const platform = { OS: 'web' };
   const { Welcome } = loadOverview('Welcome.tsx', {
     react: { useRef: () => [manual, property, csv][refIndex++], useState: () => [width, (value) => { width = value; }] },
-    'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }) },
+    'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }),
+      useNavigation: () => ({ navigate: (route) => routes.push(route) }) },
     'react-native': {
       Platform: platform, useWindowDimensions: () => ({ fontScale }),
       Text: ({ children, 'aria-level': level }) => createElement(level ? 'h' + level : 'span', null, children),
@@ -653,7 +658,10 @@ test('Overview and Accounts include file import on first use and remember each o
     assert.equal(fallback(), next.current);
   }
   actions.get('Open Budget')();
-  assert.deepEqual(routes[3], { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
+  assert.deepEqual(routes[3], { name: 'budget', params: { fromOverview: undefined }, merge: true });
+  render('Overview');
+  actions.get('Open Budget')();
+  assert.deepEqual(routes[4], { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
 });
 
 test('first-account setup keeps manual and budget actions available while bank access is checked', () => {
@@ -675,7 +683,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     '../PlaidLink': { LinkAccountButton: ({ label, beforeLink, description }) => createElement('div', null, beforeLink, label, description) }, '../ui': ui,
   });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
-    'expo-router': { useRouter: () => router }, 'react-native': {
+    'expo-router': { useRouter: () => router, useNavigation: () => router }, 'react-native': {
       Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: windowWidth, fontScale: 1 }),
     },
     'react-native-safe-area-context': { SafeAreaView: pass },
@@ -699,7 +707,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   actions.get('Import statements')();
   actions.get('Open Budget')();
   assert.deepEqual(routes, [{ pathname: '/account/new', params: { recordActivity: '1' } }, '/import',
-    { pathname: '/(tabs)/budget', params: { fromOverview: '1' } }]);
+    { name: 'budget', params: { fromOverview: undefined }, merge: true }]);
   assert.match(render({ isPaused: true }), /Reconnect to check bank connections/);
   const connected = render({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true });
   assert.match(connected, /Review bank connections/);
@@ -874,7 +882,7 @@ test('empty Accounts shows private recovery ahead of creation only when removals
   };
   const { Welcome } = loadOverview('Welcome.tsx', {
     'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
-    'expo-router': { useRouter: () => ({}) }, '../../lib/routeModal': { useRouteModal: empty },
+    'expo-router': { useRouter: () => ({}), useNavigation: () => ({}) }, '../../lib/routeModal': { useRouteModal: empty },
     '../ui': ui, '../PlaidConnectOptions': { PlaidConnectionFeedback: empty }, './WelcomeIllustration': { WelcomeIllustration: empty },
     './FirstBankAction': { FirstBankAction: ({ setupActions }) => createElement('div', null, setupActions, 'Connect a bank') },
   });
@@ -2522,7 +2530,7 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
   }
 });
 
-function renderBalanceChart(platform, options = {}) {
+function renderBalanceChart(platform, options = {}, fontScale = 1) {
   const states = [];
   const refs = [];
   const frames = [];
@@ -2540,7 +2548,7 @@ function renderBalanceChart(platform, options = {}) {
       return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
     }, useRef(initial) { return refs[refSlot++] ??= { current: initial }; } },
     'react-native': {
-      Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale: 1 }),
+      Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }),
       Animated: { View: pass, Value: class {} },
       AccessibilityInfo: { sendAccessibilityEvent: focus },
       View: (props) => { views.push(props); return props.children; },
@@ -2570,7 +2578,8 @@ function renderBalanceChart(platform, options = {}) {
       chartType: 'line', granularity: 'daily', featured: true, ...options,
     }));
     frames.splice(0).forEach((callback) => callback());
-    return { html, buttons, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown) };
+    return { html, buttons, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
+      title: views[0].children[0].props.children[0] };
   };
 }
 
@@ -2617,15 +2626,38 @@ test('tapping the compact plot opens it while dragging, cancelling, and multitou
   }
 });
 
+test('partial balance coverage reserves the title height before a point is inspected', () => {
+  const zoomed = renderBalanceChart('web', { webTextScale: 2 });
+  zoomed().layout({ nativeEvent: { layout: { width: 308 } } });
+  assert.ok(zoomed().title.props.className.includes('web:min-h-[3.75rem]'));
+  zoomed().chart.onKeyDown({ key: 'End', preventDefault() {} });
+  assert.ok(zoomed().title.props.className.includes('web:min-h-[3.75rem]'));
+  for (const [platform, fontScale] of [['web', 1], ['android', 1], ['ios', 2]]) {
+    const render = renderBalanceChart(platform, {}, fontScale);
+    render().layout({ nativeEvent: { layout: { width: 320 } } });
+    const closing = render().title.props;
+    if (platform === 'web') assert.match(closing.className, /web:min-h-10/);
+    else assert.ok(closing.style.minHeight >= 40 * fontScale);
+    for (const [key, actionName] of [['Home', 'decrement'], ['ArrowRight', 'decrement'], ['End', 'increment']]) {
+      if (platform === 'web') render().chart.onKeyDown({ key, preventDefault() {} });
+      else render().chart.onAccessibilityAction({ nativeEvent: { actionName } });
+      const point = render().title.props;
+      assert.equal(point.className, closing.className);
+      assert.deepEqual(point.style, closing.style);
+      assert.doesNotMatch(point.children, /balances updated|Recorded|Carried/);
+    }
+  }
+});
+
 test('selected balance dates show their provenance and evidence keeps row focus on selection', () => {
   const render = renderBalanceChart('web');
   render().layout({ nativeEvent: { layout: { width: 320 } } });
   const key = (key) => render().chart.onKeyDown({ key, preventDefault() {} });
   key('Home');
-  assert.match(render().html, /December 1, 2026 · Recorded\$100\.10/);
+  assert.match(render().html, /December 1, 2026\$100\.10Recorded/);
   key('ArrowRight');
   const carried = render();
-  assert.match(carried.html, /December 2, 2026 · Carried forward\$100\.10Last recorded December 1, 2026/);
+  assert.match(carried.html, /December 2, 2026\$100\.10Carried forward.*Last recorded December 1, 2026/);
   assert.match(carried.chart.accessibilityValue.text, /December 2, 2026 · Carried from December 1, 2026, \$100\.10/);
   carried.buttons.get('View values').onPress();
   const evidence = render();
@@ -2636,7 +2668,7 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   const inspected = render();
   assert.equal(inspected.focusMoves, 1);
   assert.equal(inspected.buttons.get(mixed).accessibilityState.selected, true);
-  assert.match(inspected.html, /December 3, 2026 · 2 of 3 accounts · 1 of 2 balances updated\$150\.10/);
+  assert.match(inspected.html, /December 3, 2026 · 2 of 3 accounts\$150\.10Partly updated.*1 of 2 balances updated/);
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {

@@ -257,10 +257,10 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
           <>
             <CreditOptions label="Test bureau" current={source} options={sources} disabled={!!busy}
               change={value => { setSource(value); setConsent(false); }} />
-            <Text className={detail}>Authorize one test report and a VantageScore 4.0 for up to 15 minutes. No automatic requests. Once the temporary connection is removed, the consent receipt is eligible for removal after 30 days.</Text>
+            <Text className={detail}>Authorize one fictional report from the selected bureau for up to 15 minutes. The report may include a VantageScore 4.0. You request it yourself. Once the temporary connection is removed, the consent receipt is eligible for removal after 30 days.</Text>
             {!sample ? (
               <View className="gap-1.5">
-                <Text className={detail}>Spinwheel will send a real verification text to the preapproved test phone. Carrier rates may apply.</Text>
+                <Text className={detail}>Mintea requests only the selected fictional bureau file in this test. Spinwheel will send a real verification text to the preapproved test phone. Carrier rates may apply.</Text>
                 <Text className={detail}>By continuing, you agree to the Spinwheel End User Agreement. Further, you are providing “written instructions” to Spinwheel Solutions, Inc. that authorizes it to obtain your credit profile from any consumer reporting agency.</Text>
                 <OfficialLink label="Spinwheel End User Agreement" url="https://spinwheel.io/legal/end-user-agreement" />
                 <OfficialLink label="Consumer rights and support" url="https://spinwheel.io/consumer-support" />
@@ -278,7 +278,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
           </>
         ) : <Button label="Review test access" variant="secondary" disabled={!!busy} onPress={() => { setExpanded(true); setNotice(''); moveFocus(); }} />
       ) : null}
-      {status?.mode && status.phase === 'off' && waiting ? <Text className={detail}>One report is available every 24 hours. Next request {new Date(status.nextPull!).toLocaleString()}.</Text> : null}
+      {status?.mode && status.phase === 'off' && waiting ? <Text className={detail}>Test requests are limited to one every 24 hours. You can try again {new Date(status.nextPull!).toLocaleString()}.</Text> : null}
       {active && status.phase === 'verification' ? (
         <>
           <Text className={detail}>{sample ? 'Use 000000 for this local simulation.' : 'Enter the code from Spinwheel. It expires within five minutes.'}</Text>

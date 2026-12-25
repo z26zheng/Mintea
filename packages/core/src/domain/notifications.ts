@@ -193,7 +193,7 @@ function countLabel(count: number, singular: string, plural = `${singular}s`): s
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
-function connectionReconnectNotification(
+function connectionAttentionNotification(
   connections: ConnectionNotificationSource[],
 ): DerivedNotification {
   const critical = connections.some(
@@ -201,8 +201,20 @@ function connectionReconnectNotification(
   );
   const first = connections[0];
   const count = connections.length;
+  const importCount = connections.filter(({ health }) => health.action === 'import-statement').length;
+  const importOnly = importCount === count;
+  let message = count === 1
+    ? first?.health.detail ?? 'Reconnect to keep this connection updating.'
+    : 'Reconnect the affected banks to keep balances and activity current.';
+  if (importOnly) {
+    const detail = count === 1 && first ? first.health.detail : 'These banks no longer support syncing through their connections.';
+    message = `${detail} Choose the matching existing account when importing a statement.`;
+  } else if (importCount > 0) {
+    message = 'Some banks need a new sign-in. For banks that no longer support syncing, import statements into the matching existing accounts.';
+  }
 
   return {
+    // Keep existing read and dismissal state when the recommended action changes.
     key: 'condition:connection-reconnect',
     class: 'condition',
     kind: 'connection-health',
@@ -212,12 +224,9 @@ function connectionReconnectNotification(
       count === 1
         ? `${first?.institutionName ?? 'A connection'} needs attention`
         : `${countLabel(count, 'connection')} need attention`,
-    message:
-      count === 1
-        ? first?.health.detail ?? 'Reconnect to keep this connection updating.'
-        : 'Reconnect the affected banks to keep balances and activity current.',
-    actionLabel: 'Review connections',
-    href: '/(tabs)/settings',
+    message,
+    actionLabel: importOnly ? 'Import statements' : 'Review connections',
+    href: importOnly ? '/import' : importCount > 0 ? '/(tabs)/settings?section=banks&task=connections' : '/(tabs)/settings',
   };
 }
 
@@ -257,16 +266,16 @@ export function buildDerivedNotifications(
   connections: ConnectionNotificationSource[],
   duplicateCount: number,
 ): DerivedNotification[] {
-  const reconnect = connections.filter(
-    ({ health }) => health.action === 'reconnect',
+  const needsAttention = connections.filter(
+    ({ health }) => health.action === 'reconnect' || health.action === 'import-statement',
   );
   const stale = connections.filter(
     ({ health }) => health.label === 'Out of date',
   );
   const notifications: DerivedNotification[] = [];
 
-  if (reconnect.length > 0) {
-    notifications.push(connectionReconnectNotification(reconnect));
+  if (needsAttention.length > 0) {
+    notifications.push(connectionAttentionNotification(needsAttention));
   }
 
   if (stale.length > 0) {

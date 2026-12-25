@@ -15,6 +15,15 @@ to finish the original connection. A duplicate return, another sign-in
 or an expired attempt leads to **Review bank connections**. The user
 can check for a saved connection before opening Link again. Browser
 history is cleared of return parameters before the app router starts.
+If the return can no longer finish, **Import statements** opens with no
+account selected. Check for a saved connection first to avoid duplicates.
+
+When a bank reports `ITEM_NOT_SUPPORTED`, its owner can reach import
+from the account or the bank in Settings. Pick the existing destination,
+check the currency and review the proposed transactions. Mintea keeps
+the connection and its history. A Family member can see when updates
+stop on a shared account. Only the connection owner sees the diagnostic
+and can manage the connection.
 
 The iOS build can claim a separate bank return path. A fresh launch
 after the system terminated the app opens connection review. Android
@@ -64,12 +73,14 @@ the import, export and archive headers stay visible over long reviews.
 ## Review a bank statement
 
 Open **Activity → Import → Choose statement file** on web, iOS or Android.
-Mintea’s file import is free. Export a CSV from your bank, or a single bank
-or card statement as OFX or QFX. For OFX and QFX, choose a destination with
+Mintea’s file import is free. Choose a CSV export, an OFX or QFX bank or
+card statement, or a CAMT.053 bank statement. Choose a destination with
 the statement’s account type and currency. Confirm the source and
-destination, then choose **Preview import**. Review duplicate and pending
-matches and confirm only the rows you want to add. Confirmed rows add
-activity and leave balances as recorded.
+destination, then choose **Preview import**. Confirmation includes every row
+marked new. For each possible match, decide whether it represents a separate
+purchase. A pending match must wait. Cancel and choose a smaller export to
+leave out a new transaction. Importing adds activity and leaves balances as
+recorded.
 
 OFX and QFX read posted debits and credits, validate transaction identifiers
 within the file and mask account identifiers. Use CSV or a corrected export
@@ -83,6 +94,30 @@ account, Mintea offers a review when the dates are one day apart, the
 signed amount and currency match, and the payee words agree even if the
 punctuation differs. Check the reference number before keeping both.
 [Statement import contract](../../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql)
+
+### CAMT.053 bank files
+
+Choose a UTF-8 `.xml` or `.camt` export in version `camt.053.001.08`
+or `camt.053.001.10`. Use one complete page of booked transactions
+from a single bank account. Choose a checking or savings account in the
+statement currency. Export CSV instead for batch payments, reversals,
+unposted entries, multiple currencies or labels available only in
+remittance notes. Mintea checks supplied entry counts, sums and a
+single pair of opening and closing booked balances.
+
+Parsing stays on the device. Check each description before you preview.
+Mintea prefers the counterparty name and can fall back to the bank’s
+transaction or entry text. Preview sends the displayed label, date and
+signed amount to Mintea. Other notes, the file and its name, structured
+account identifiers and bank reference fields stay out of the request.
+
+For both linked and manual accounts, check **Possible matches** before
+including a second purchase with the same payee, amount and date. A
+single existing posting can explain only one statement row. Mintea can
+also suggest a match when posting dates differ by a day. Only a receipt
+from this review confirms a row was already saved. Importing activity
+leaves recorded balances unchanged.
+[CAMT parser](../../packages/core/src/domain/camtStatement.ts) · [Review rules](../../supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql)
 
 ## Preview through SimpleFIN Bridge
 

@@ -5,6 +5,7 @@ import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, Rect, Stop 
 import { scorePlot, type ScoreEntry } from '@mintea/core';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
+import { Button } from '../ui';
 
 export const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 export const emphasis = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
@@ -12,6 +13,17 @@ export const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visib
 
 export function Section({ children, ref }: { children: ReactNode; ref?: Ref<Text> }) {
   return <Text ref={ref} tabIndex={ref ? -1 : undefined} accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{children}</Text>;
+}
+
+export type CreditRefresh = { pending: boolean; retry: () => void };
+
+export function CreditRefreshNotice({ pending, retry }: CreditRefresh) {
+  return (
+    <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+      <Text accessibilityLiveRegion="polite" className={detail}>Check your latest credit history before continuing.</Text>
+      <Button label="Check latest" variant="secondary" loading={pending} disabled={pending} onPress={retry} />
+    </View>
+  );
 }
 
 export function OfficialLink({ url, label, primary = false, name }: {

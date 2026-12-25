@@ -35,7 +35,7 @@ export type CsvStatementFormat = { dateOrder?: DateOrder; amountSign?: AmountSig
 export type StatementSource = ReturnType<typeof parseTransactionCsvFile> & {
   name: string;
   revision: number;
-  bankStatement?: { format: 'ofx' | 'qfx'; accountType: 'bank' | 'credit-card'; currency: string } |
+  bankStatement?: { format: 'ofx' | 'qfx' | 'camt'; accountType: 'bank' | 'credit-card'; currency: string } |
     { format: 'simplefin'; accountType: 'unspecified'; currency: string };
 };
 

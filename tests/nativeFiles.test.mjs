@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { checkFileSize, checkedCsv, ownsPickerCopy, receiptFormat, shareOptions } from '../apps/mintea/lib/filePolicy.ts';
+import { assistedBillRequestFile } from '../packages/core/src/domain/assistedBills.ts';
 import { MAX_RECEIPT_PASTE_CHARS, MAX_RECEIPT_PASTE_LINES, readReceiptPaste } from '../packages/core/src/domain/splits.ts';
 
 // Keep the real adapters under test. Fake the OS picker, disk and share
@@ -91,13 +92,17 @@ restoreNativeModules();
 function webFilePicker(t, selection) {
   const previous = globalThis.document;
   const mounted = new Set();
+  const acceptedTypes = [];
   globalThis.document = {
     body: { appendChild: (element) => mounted.add(element) },
     createElement() {
       const selected = selection();
       return Object.assign(new EventTarget(), {
         files: selected ? [selected] : [],
-        click() { this.dispatchEvent(new Event(selected ? 'change' : 'cancel')); },
+        click() {
+          acceptedTypes.push(this.accept.split(','));
+          this.dispatchEvent(new Event(selected ? 'change' : 'cancel'));
+        },
         remove() { mounted.delete(this); },
       });
     },
@@ -107,6 +112,7 @@ function webFilePicker(t, selection) {
     else globalThis.document = previous;
     assert.equal(mounted.size, 0);
   });
+  return acceptedTypes;
 }
 
 test('web CSV selection rejects lossy bank exports and preserves UTF-8 payees on retry', async (t) => {
@@ -135,7 +141,23 @@ test('web transaction statements read OFX/QFX without carrying a personal filena
     assert.deepEqual(await webCsv.pickStatementFile(), { name: `statement.${format}`, format, text });
   }
   selected = new globalThis.File([text], 'fixture.txt');
-  await assert.rejects(webCsv.pickStatementFile(), /CSV, OFX or QFX/);
+  await assert.rejects(webCsv.pickStatementFile(), /CSV, OFX, QFX or CAMT\.053/);
+});
+
+test('web CAMT selection accepts .xml and .camt only in the reviewed statement picker', async (t) => {
+  const text = '<?xml version="1.0" encoding="UTF-8"?><Document>Café 茶</Document>';
+  let selected;
+  const acceptedTypes = webFilePicker(t, () => selected);
+  for (const [extension, type] of [['XML', 'application/xml'], ['camt', 'application/octet-stream']]) {
+    selected = new globalThis.File(['\uFEFF', text], `private-bank-name.${extension}`, { type });
+    assert.deepEqual(await webCsv.pickStatementFile(), { format: 'camt', name: 'statement.camt', text });
+    assert.ok(acceptedTypes.at(-1).includes('.xml'));
+    assert.ok(acceptedTypes.at(-1).includes('.camt'));
+    await assert.rejects(webCsv.pickCsvFile(), /readable UTF-8 CSV/);
+    assert.deepEqual(acceptedTypes.at(-1), ['.csv', 'text/csv']);
+  }
+  selected = new globalThis.File([Uint8Array.of(0xff)], 'damaged.camt');
+  await assert.rejects(webCsv.pickStatementFile(), /Could not read this CAMT\.053 file as UTF-8/);
 });
 
 test('web receipt selection uses the bytes when the browser has no specific MIME type', async (t) => {
@@ -290,6 +312,26 @@ test('the native transaction picker validates unknown types and removes the priv
   device.platform.OS = 'ios';
   assert.equal(device.storage.get(original), 'unmodified');
   device.storage.delete(original);
+});
+
+test('native CAMT selection reads UTF-8 from one private copy and leaves CSV-only routes intact', async () => {
+  const text = '<?xml version="1.0"?><Document>Crème</Document>';
+  for (const platform of ['ios', 'android']) {
+    device.platform.OS = platform;
+    for (const [extension, type] of [['xml', 'text/xml'], ['camt', 'application/octet-stream']]) {
+      const path = root + `DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.${extension}`;
+      choose(path, new TextEncoder().encode(text), type, `private account.${extension}`);
+      assert.deepEqual(await pickStatementFile(), { format: 'camt', name: 'statement.camt', text });
+      assert.equal(device.storage.has(path), false);
+      assert.equal(device.lastOptions.copyToCacheDirectory, true);
+      if (platform === 'android') assert.ok(device.lastOptions.type.includes('text/xml'));
+      choose(path, text, type, `private account.${extension}`);
+      await assert.rejects(pickCsvFile(), /readable UTF-8 CSV/);
+      assert.equal(device.storage.has(path), false);
+      assert.ok(!device.lastOptions.type.includes('text/xml'));
+    }
+  }
+  device.platform.OS = 'ios';
 });
 
 test('picker cancellation and CSV failures are harmless, and only temporary copies are deleted', async () => {
@@ -548,6 +590,34 @@ test('native handoff validates names, limits exposure to a single file, and clea
   await assert.rejects(saveTextFile('mintea-accounts.csv', 'private'), /sharing availability/);
   assert.equal(device.storage.size, 0);
   device.available = true;
+});
+
+test('native bill request templates reach the share sheet as plain text and remove their temporary copies', async (t) => {
+  assert.throws(() => shareOptions('cancellation-request.txt', 'text/plain'), /Invalid export filename/);
+  assert.throws(() => shareOptions('mintea-../lower-price-request.txt', 'text/plain'), /Invalid export filename/);
+  assert.throws(() => shareOptions('mintea-cancellation-request.csv', 'text/plain'), /Invalid export filename/);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    for (const platform of ['ios', 'android']) {
+      device.platform.OS = platform;
+      for (const [kind, filename] of [['cancel', 'mintea-cancellation-request.txt'], ['negotiate', 'mintea-lower-price-request.txt']]) {
+        const content = assistedBillRequestFile(kind);
+        assert.equal(await saveTextFile(filename, content, 'text/plain'), true);
+        const shared = device.shared.at(-1);
+        assert.ok(shared.uri.endsWith(`/${filename}`));
+        assert.equal(shared.content, content);
+        assert.equal(shared.options.mimeType, 'text/plain');
+        assert.equal(shared.options.UTI, 'public.plain-text');
+        if (platform === 'android') {
+          assert.equal(device.storage.get(shared.uri), content);
+          t.mock.timers.tick(60_001);
+        }
+        assert.equal(device.storage.size, 0);
+      }
+    }
+  } finally {
+    device.platform.OS = 'ios';
+  }
 });
 
 test('native export validation runs after availability and before any private file is staged', async () => {

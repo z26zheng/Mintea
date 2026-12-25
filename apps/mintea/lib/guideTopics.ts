@@ -23,10 +23,10 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
-    aliases: 'upload csv ofx qfx excel monarch money rocket rocketmoney mint apple card file duplicates switch',
+    aliases: 'upload csv ofx qfx camt camt053 iso 20022 xml excel monarch money rocket rocketmoney mint apple card file duplicates switch',
     paragraphs: [
-      'In Activity, choose Import. You can also choose Import statements on the first account screen. Use a CSV from your bank or finance app, or an OFX or QFX statement with one bank account or card. You can add a manual account while your file is open.',
-      'Choose a destination for each source account. Match the columns and check the dates, currency and direction of one purchase. Mintea sets aside possible duplicates and charges that may still be pending. Review those matches before importing again.',
+      'In Activity, choose Import. You can also choose Import statements on the first account screen. Choose a CSV from your bank or finance app, or an OFX or QFX statement for one bank account or card. CAMT.053 XML statements (camt.053.001.08 and camt.053.001.10) are supported for one bank account.',
+      'Choose the original account in the statement’s currency. You can add a manual account while your file is open. For CSV, match the columns and check the dates and amount signs. Review possible duplicates and charges that may still be pending before importing.',
     ], command: 'import',
   },
   {
@@ -34,7 +34,7 @@ const help: readonly GuideTopic[] = [
     aliases: 'simple fin simplefin bridge bank feed alternate bank connector other bank provider',
     exactAliases: ['simplefin', 'simplefin bridge'],
     paragraphs: [
-      'Bank coverage varies. CSV, OFX and QFX files are free to import. SimpleFIN Bridge is a separate paid service. Existing subscribers can open SimpleFIN in Import where available.',
+      'Bank coverage varies. Statement files are free to import. SimpleFIN Bridge is a separate paid service. Existing subscribers can open SimpleFIN in Import where available.',
       'Add your own manual bank or card account first. Paste a one-time setup token from SimpleFIN. Never enter your bank password here. Request a preview to see up to 30 days of posted transactions. You can refresh once an hour.',
       'Review each source and destination. Importing keeps your manual balance unchanged. Leaving Import or switching apps clears the preview. To remove saved access, choose Forget SimpleFIN connection in Import and revoke access in SimpleFIN.',
     ], command: 'import',
@@ -145,6 +145,18 @@ const help: readonly GuideTopic[] = [
       'Check the hidden accounts in Accounts. If you removed an eligible manual account in the last 30 days, open Recently removed and review its entries before choosing Restore privately.',
       'Restoring keeps the account private. Check any transfer matches and sharing choices again. Some removals, including properties and investment accounts, have no recovery option.',
     ], command: 'accounts',
+  },
+  {
+    id: 'credit-score', group: 'Accounts and activity', title: 'Where can I find my credit score?',
+    aliases: 'get free check reporting export download track history fico vantagescore bureau equifax experian transunion reminder calendar plan check-in',
+    exactAliases: ['credit score', 'credit scores', 'get credit score', 'free credit score', 'credit score reporting',
+      'check credit score', 'where get credit score', 'export credit history', 'export credit scores'],
+    paragraphs: [
+      'Check your bank or credit card app, your statement, or a lender you already use. Some offer a score for free. Look for the score date, the bureau and the scoring model, such as FICO Score 8 or VantageScore 3.0.',
+      'A credit report lists your credit history and may omit the score. Mintea does not pull your credit file or calculate a score. You can record a score you already have in Credit center. Compare entries from the same bureau and model.',
+      'Sign in and open Credit center → Add a score. Your scores and report review dates stay private to you, even in a Family. Choose Export to download the scores and dates you entered. If you have only saved review dates, choose Export review dates. Keep the file private.',
+      'To plan your next review, choose Plan a report check-in. Pick a future date, review the event and open the downloaded file in your calendar. The title is “Personal check-in”. Other people with calendar access may see it.',
+    ], command: 'credit',
   },
   {
     id: 'free-credit-reports', group: 'Accounts and activity', title: 'Where can I get a free U.S. credit report?',

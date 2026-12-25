@@ -10,7 +10,7 @@ export type CsvImportInput = {
   currency: string;
   rows: ParsedRow[];
   bankStatement?: {
-    format: 'simplefin' | 'ofx' | 'qfx';
+    format: 'simplefin' | 'ofx' | 'qfx' | 'camt';
     readerId: string;
     requestId: string;
     previousRequestId?: string;
