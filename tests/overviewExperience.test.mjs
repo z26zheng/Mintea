@@ -686,7 +686,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
     '../../lib/usePlaidConnect': { usePlaidExchangeReview: () => ({ review: exchangeReview }) },
     '../PlaidLink': { LinkAccountButton: ({ label, beforeLink, description, statementHelp }) => createElement('div', null,
-      beforeLink, label, description, statementHelp ? 'Can’t find your bank?' : null) }, '../ui': ui,
+      beforeLink, exchangeReview ? 'Review the interrupted link' : label, description, statementHelp ? 'Can’t find your bank?' : null) }, '../ui': ui,
     '../PlaidLinkFailure': { PlaidConnectionSaving: () => createElement('p', { 'aria-live': 'polite' }, 'Saving your bank connection…') },
   });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
@@ -741,6 +741,16 @@ test('first-account setup keeps manual and budget actions available while bank a
     assert.equal(actions.has('Add manual account'), false);
     assert.equal(actions.has('Import statements'), false);
     assert.equal(actions.has(stillAvailable), true);
+  }
+  for (const phase of ['pending', 'unconfirmed', 'saved']) {
+    exchangeReview = { phase };
+    for (const read of [{ isPaused: true }, { isError: true }, { isFetching: true },
+      { isSuccess: true, data: [] }, { isSuccess: true, data: [{ household_id: 'home', owner_user_id: 'self' }] },
+      { isSuccess: true, data: [{ household_id: 'old-home', owner_user_id: 'self' }] }]) {
+      const interrupted = render(read);
+      assert.match(interrupted, /Review the interrupted link.*Open Budget/);
+      assert.doesNotMatch(interrupted, /Add manual account|Import statements|Can’t find your bank|Connect a bank with Plaid/);
+    }
   }
   exchangeReview = null;
   assert.match(render({ isError: true }), /Add manual account.*Import statements/);
