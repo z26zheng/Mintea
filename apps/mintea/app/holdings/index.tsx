@@ -12,6 +12,7 @@ import {
 import { summarizeHoldingExposure } from '@mintea/core/domain/holdings';
 
 import { useAuth } from '../../lib/auth';
+import { accountChoiceLabel, distinguishAccounts } from '../../lib/accountDisambiguation';
 import { retainedReview } from '../../lib/retainedReview';
 import { useDismiss } from '../../lib/useDismiss';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
@@ -131,8 +132,14 @@ function Holdings() {
   }, [household, refetchAccounts, timezone]));
 
   const accounts = useMemo(() => accountsQuery.data ?? [], [accountsQuery.data]);
+  // Choose qualifiers before filtering by currency or by individual account.
+  // Only account fields are needed here. Private connection hints stay in bank settings.
+  const qualifiers = useMemo(() => user && household
+    ? distinguishAccounts(accounts, new Map(), { viewerId: user, householdId: household })
+    : new Map<string, string>(), [accounts, household, user]);
   const selectedId = chosenAccount === undefined ? routeAccount : chosenAccount;
   const selectedAccount = accounts.find(({ id }) => id === selectedId);
+  const selectedLabel = selectedAccount && accountChoiceLabel(selectedAccount, qualifiers);
   const scopedAccounts = useMemo(() => selectedId ? accounts.filter(({ id }) => id === selectedId) : accounts, [accounts, selectedId]);
   const scope = useMemo(() => accounts.map((account) => account.id).sort().join(','), [accounts]);
   const holdingsPrefix = ['holdings', user, household] as const;
@@ -257,7 +264,8 @@ function Holdings() {
     returnAccounts.find((account) => account.id === returnOpened?.id));
   const comparisonAccounts = returnAccounts.filter(account => account.currency === currency && account.household_id === household);
   const comparisonScope = JSON.stringify([holdingsScope, today,
-    comparisonAccounts.map(({ id, owner_user_id, visibility }) => JSON.stringify([id, owner_user_id, visibility])).sort()]);
+    comparisonAccounts.map(({ id, owner_user_id, visibility, name }) =>
+      JSON.stringify([id, owner_user_id, visibility, name, qualifiers.get(id)])).sort()]);
   const comparisonVisible = dialogsVerified && comparisonAccounts.length >= 2 && comparisonOpened?.scope === comparisonScope &&
     comparisonOpened.sessionScope === sessionScope && isCurrentSession();
   useEffect(() => {
@@ -322,7 +330,7 @@ function Holdings() {
               <View className="min-w-0 flex-1">
                 <Text ref={pageHeading} tabIndex={-1} accessibilityRole="header" aria-level={1}
                   className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Investments</Text>
-                <Text className={muted}>{selectedAccount?.name ?? 'Portfolio and holdings'}</Text>
+                <Text className={muted}>{selectedLabel ?? 'Portfolio and holdings'}</Text>
               </View>
             </View>
             {today && !loadError && !loading && !accountUnavailable && accounts.length > 0 ? (
@@ -365,7 +373,7 @@ function Holdings() {
             <>
               {canSwitchAccount || canSwitchCurrency ? <Card className="flex-row flex-wrap items-center justify-between gap-3 p-3.5 sm:px-5">
                 {canSwitchAccount ? <View className="min-w-0 flex-row flex-wrap items-center gap-2">
-                  <Button label={selectedAccount?.name ?? 'All investment accounts'} variant="secondary" onPress={() => setPickingAccount('holdings')} />
+                  <Button label={selectedLabel ?? 'All investment accounts'} variant="secondary" onPress={() => setPickingAccount('holdings')} />
                   {selectedAccount ? <Button label="View all accounts" variant="ghost" onPress={() => pickAccount(null)} /> : null}
                 </View> : null}
                 {canSwitchCurrency ? <View accessibilityRole="radiogroup" accessibilityLabel="Holdings currency" className="flex-row flex-wrap items-center gap-2"
@@ -432,7 +440,7 @@ function Holdings() {
                   <PortfolioInsights portfolio={portfolio} currency={currency} onFilter={showPositions} />
                   {exposure ?
                     <HoldingExposure key={holdingsScope} exposure={exposure} currency={currency}
-                      scopeLabel={selectedAccount?.name ?? 'All investment accounts'} ready={dialogsVerified}
+                      scopeLabel={selectedLabel ?? 'All investment accounts'} ready={dialogsVerified}
                       onOpen={(key, label) => showPositions({ kind: 'exposure', key, label })} /> : null}
                 </>
               ) : null}
@@ -459,6 +467,7 @@ function Holdings() {
                     </View>
                     {visibleCoverage.map(({ item, positions }) => (
                       <PortfolioAccount key={item.account.id} item={item} positions={positions}
+                        accountLabel={accountChoiceLabel(item.account, qualifiers)}
                         currency={currency} totalCents={portfolio.currentValueCents}
                         own={item.account.owner_user_id === user} filtered={Boolean(filter)} expandedPosition={expandedPosition}
                         onAdd={() => begin(item.account.id)}
@@ -483,6 +492,7 @@ function Holdings() {
       </ScrollView>
       {pickingAccount === 'return' || accountReturn ? <DialogFocusReturn fallback={returnButton} /> : null}
       <AccountPicker visible={!!pickingAccount && !loadError && !loading && (pickingAccount !== 'return' || dialogsVerified)}
+        qualifiers={qualifiers}
         accounts={pickingAccount === 'return' ? returnAccounts : accounts}
         returnFocusRef={pickingAccount === 'return' ? returnButton : undefined}
         selectedId={selectedAccount?.id ?? null} subtitle={pickingAccount === 'return' ? 'Choose an account for the return estimate' : 'Show holdings for this investment account'}
@@ -492,11 +502,12 @@ function Holdings() {
         }} />
       {dialogDay && accountReturn && user ? (
         <InvestmentReturn key={accountReturn.record.id} client={client} viewer={user} account={accountReturn.record}
+          accountLabel={accountChoiceLabel(accountReturn.record, qualifiers)}
           today={dialogDay} visible={accountReturn.visible} close={() => setReturnOpened(null)} />
       ) : null}
       {comparisonVisible ? (<>
         <DialogFocusReturn fallback={comparisonButton} section={pageHeading} />
-        <InvestmentComparison accounts={comparisonAccounts} client={client} currency={currency} today={today}
+        <InvestmentComparison accounts={comparisonAccounts} qualifiers={qualifiers} client={client} currency={currency} today={today}
           isCurrentSession={isCurrentSession} close={() => setComparisonOpened(null)} />
       </>) : null}
       {dialogDay && salesOpened && salesOpened.owner === user && salesOpened.household === household ? (

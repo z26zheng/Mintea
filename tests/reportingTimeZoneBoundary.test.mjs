@@ -317,6 +317,8 @@ test('Investments opens comparison for the current reader and currency and drops
   assert.equal(comparison.currency, 'USD');
   assert.equal(comparison.today, '2026-12-31');
   assert.deepEqual(comparison.accounts.map(({ id }) => id), ['test', 'twin']);
+  assert.deepEqual([...comparison.qualifiers.entries()], [['test', 'Account 1'], ['twin', 'Account 2']]);
+  assert.equal(screen.render()('AccountPicker').qualifiers.get('twin'), 'Account 2');
 
   screen.changeSessionScope();
   assert.equal(screen.render()('InvestmentComparison'), undefined);
