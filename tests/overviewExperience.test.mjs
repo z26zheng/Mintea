@@ -2571,11 +2571,12 @@ test('recent activity uses measured space for aligned, readable amounts and stac
     measureWidth({ nativeEvent: { layout: { width } } });
     const regular = render();
     assert.match(regular, /Groceries, Food, Willow Checking · Account 2, -\$12\.75 USD/);
-    assert.match(regular, />Groceries<.*>Food<\/span> · Willow Checking · Account 2/);
+    assert.match(regular, />Groceries<.*-\$12\.75.*>Food<\/span> · Willow Checking · Account 2/);
+    assert.equal(regular.match(/justify-between gap-x-2 gap-y-0\.5/g)?.length, rows.length);
     assert.equal(regular.match(/ml-auto items-end/g)?.length, rows.length);
     assert.equal(regular.match(/text-lg font-semibold leading-6 tracking-tight tabular-nums/g)?.length, rows.length);
     assert.match(regular, /Market refund.*\+CA\$1\.32.* CAD.*Pending.*Today/);
-    assert.match(regular, /Transfer out.*90,071,992,547,409\.91/);
+    assert.match(regular, /90,071,992,547,409\.91.*>Transfer out</);
     assert.match(regular, /Amount out of range/);
     assert.match(regular, /rounded-xl px-2 hover:bg-ink-50 active:bg-mint-50 dark:hover:bg-ink-800\/70 dark:active:bg-mint-950/);
     assert.match(regular, /web:motion-safe:transition-colors.*focus-visible:ring-inset/);

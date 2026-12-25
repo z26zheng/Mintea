@@ -145,11 +145,30 @@ test('a decorative activity icon and a fallback initial stay outside the accessi
   }
 });
 
+test('the same categories keep their Activity colors on Overview in both themes', () => {
+  for (const isDark of [false, true]) {
+    const { ActivityGlyph, OverviewActivityGlyph } = loadComponent('ActivityGlyph.tsx', {
+      '../lib/theme': { useTheme: () => ({ isDark, colors: { accent: 'green', textMuted: 'grey' } }) },
+    });
+    for (const category of ['Housing', 'Transport', 'Dining', 'Groceries']) {
+      const glyph = ActivityGlyph({ category, name: 'Corner store' }).props;
+      const preview = OverviewActivityGlyph({ category }).props;
+      assert.equal(preview.children.props.name, glyph.children.props.name);
+      assert.equal(preview.children.props.color, glyph.children.props.color);
+      if (category === 'Groceries') assert.equal(preview.children.props.color, isDark ? '#C8B6FF' : '#614C9D');
+    }
+  }
+});
+
 test('Overview activity glyphs identify categories, verified accounts, and transfer directions without extra accessible text', () => {
   const { OverviewActivityGlyph } = loadComponent('ActivityGlyph.tsx');
   for (const [entry, icon, color] of [
-    [{ category: 'Maple groceries' }, 'basket-outline', 'grey'],
-    [{ category: 'Maple housing' }, 'home-outline', 'grey'],
+    [{ category: 'Maple groceries' }, 'basket-outline', '#614C9D'],
+    [{ category: 'Maple housing' }, 'home-outline', '#335C83'],
+    [{ category: 'Mortgage' }, 'home-outline', '#335C83'],
+    [{ category: 'Transit' }, 'car-outline', '#256294'],
+    [{ category: 'Current events' }, 'receipt-outline', 'grey'],
+    [{ category: 'Groceries', incoming: true }, 'basket-outline', 'green'],
     [{ category: 'Uncategorized', hasAccount: true }, 'wallet-outline', 'grey'],
     [{ category: 'Uncategorized' }, 'receipt-outline', 'grey'],
     [{ category: 'Uncategorized', incoming: true }, 'arrow-down-outline', 'green'],
@@ -164,7 +183,7 @@ test('Overview activity glyphs identify categories, verified accounts, and trans
     assert.equal(props['aria-hidden'], true);
     assert.equal(props.accessibilityElementsHidden, true);
     assert.equal(props.importantForAccessibility, 'no-hide-descendants');
-    assert.match(props.className, color === 'green' ? /dark:bg-mint-950/ : /dark:bg-ink-800/);
+    assert.match(props.className, color === 'green' ? /dark:bg-mint-950/ : color === 'grey' ? /dark:bg-ink-800/ : /dark:bg-\[#/);
   }
 });
 
