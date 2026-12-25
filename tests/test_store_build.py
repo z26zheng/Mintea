@@ -24,18 +24,42 @@ ANDROID_PUSH_SETTINGS = {
     "EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "true",
     "EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID": PUSH_PROJECT,
 }
+FIREBASE_INITIALIZER = ('<provider android:name="com.google.firebase.provider.FirebaseInitProvider" '
+                        f'android:authorities="{PACKAGE}.firebaseinitprovider"/>')
+FIREBASE_LISTENER = ('<service android:name="expo.modules.notifications.service.ExpoFirebaseMessagingService">'
+                     '<intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter></service>')
+
+LAUNCHER_INTENT = (
+    '<intent-filter><action android:name="android.intent.action.MAIN"/>'
+    '<category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
+)
+CALLBACK_INTENT = (
+    '<intent-filter><action android:name="android.intent.action.VIEW"/>'
+    '<category android:name="android.intent.category.DEFAULT"/>'
+    '<category android:name="android.intent.category.BROWSABLE"/>'
+    f'<data android:scheme="{APP["scheme"]}"/></intent-filter>'
+)
 
 
-def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE, components=""):
+def android_activity(*, name=".MainActivity", flags='android:exported="true"',
+                     launcher=LAUNCHER_INTENT, callback=CALLBACK_INTENT):
+    return f'<activity android:name="{name}" {flags}>{launcher}{callback}</activity>'
+
+
+def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE,
+                     activity=None, components=""):
     sdk = SDK["android"]
     permissions = "".join(
         f'<uses-permission android:name="{name}"/>' for name in script["REQUIRED_PERMISSIONS"]
     )
+    if activity is None:
+        activity = android_activity()
     return (
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
         f'package="{package}" android:versionName="{APP["version"]}" android:versionCode="{version}">'
         f'<uses-sdk android:minSdkVersion="{sdk["minSdkVersion"]}" android:targetSdkVersion="{sdk["targetSdkVersion"]}"/>'
-        f'{permissions}{permission}<application android:allowBackup="false" {flags}>{components}</application></manifest>'
+        f'{permissions}{permission}<application android:allowBackup="false" {flags}>'
+        f'{activity}{components}</application></manifest>'
     )
 
 
@@ -122,6 +146,32 @@ class TestStoreBuild(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(SystemExit, message):
                 check(manifest, BUILD)
 
+    def test_android_requires_an_exported_launcher_with_the_browser_callback(self):
+        check = script["check_android_manifest"]
+        check(android_manifest(activity=android_activity(name=f"{PACKAGE}.MainActivity"),
+                               components=android_activity(name=".OptionalActivity", launcher="", callback="")), BUILD)
+        for activity, flags in (
+            ("", ""),
+            (android_activity(), 'android:enabled="false"'),
+            (android_activity(flags=""), ""),
+            (android_activity(flags='android:exported="false"'), ""),
+            (android_activity(flags='android:exported="true" android:enabled="false"'), ""),
+            (android_activity(flags='android:exported="true" android:permission="com.mintea.private"'), ""),
+            (android_activity(), 'android:permission="com.mintea.private"'),
+            (android_activity(launcher=""), ""),
+            (android_activity(callback=""), ""),
+            (android_activity(callback="") + android_activity(name=".OtherActivity", launcher=""), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace("android.intent.action.VIEW", "android.intent.action.MAIN")), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace('<category android:name="android.intent.category.DEFAULT"/>', '')), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace('<category android:name="android.intent.category.BROWSABLE"/>', '')), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace(f'android:scheme="{APP["scheme"]}"', 'android:scheme="other"')), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace('</intent-filter>', '<data android:host="quick-action"/></intent-filter>')), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace('</intent-filter>', '<data android:mimeType="text/plain"/></intent-filter>')), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace('<data ', '</intent-filter><intent-filter><data ')), ""),
+        ):
+            with self.subTest(activity=activity, flags=flags), self.assertRaisesRegex(SystemExit, "launcher|callback"):
+                check(android_manifest(activity=activity, flags=flags), BUILD)
+
     def test_simplefin_is_off_by_default_and_matches_reviewed_native_build(self):
         check = script["check_native_simplefin"]
         enabled = {"MINTEA_NATIVE_SIMPLEFIN": "true"}
@@ -152,10 +202,8 @@ class TestStoreBuild(unittest.TestCase):
 
         check = script["check_android_manifest"]
         permission = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>'
-        initializer = ('<provider android:name="com.google.firebase.provider.FirebaseInitProvider" '
-                       f'android:authorities="{PACKAGE}.firebaseinitprovider"/>')
-        listener = ('<service android:name="expo.modules.notifications.service.ExpoFirebaseMessagingService">'
-                    '<intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter></service>')
+        initializer = FIREBASE_INITIALIZER
+        listener = FIREBASE_LISTENER
         check(android_manifest(permission=permission, components=initializer + listener), BUILD, push=True)
         for manifest, error in (
             (android_manifest(components=initializer + listener), "notifications permission"),
@@ -166,6 +214,21 @@ class TestStoreBuild(unittest.TestCase):
         ):
             with self.subTest(error=error), self.assertRaisesRegex(SystemExit, error):
                 check(manifest, BUILD, push=True)
+
+    def test_android_push_permission_must_be_uncapped_and_absent_when_disabled(self):
+        check = script["check_android_manifest"]
+        components = FIREBASE_INITIALIZER + FIREBASE_LISTENER
+        for tag in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):
+            uncapped = f'<{tag} android:name="android.permission.POST_NOTIFICATIONS"/>'
+            capped = uncapped.replace("/>", ' android:maxSdkVersion="32"/>')
+            unrelated = f'<{tag} android:name="android.permission.VIBRATE" android:maxSdkVersion="32"/>'
+            check(android_manifest(permission=uncapped + unrelated, components=components), BUILD, push=True)
+            check(android_manifest(permission=unrelated), BUILD, push=False)
+            with self.subTest(tag=tag, push=True), self.assertRaisesRegex(SystemExit, "uncapped"):
+                check(android_manifest(permission=capped, components=components), BUILD, push=True)
+            for permission in (uncapped, capped):
+                with self.subTest(permission=permission, push=False), self.assertRaisesRegex(SystemExit, "POST_NOTIFICATIONS"):
+                    check(android_manifest(permission=permission), BUILD, push=False)
 
     def test_bundle_requires_release_bytecode_and_expected_client(self):
         check = script["check_client_strings"]
