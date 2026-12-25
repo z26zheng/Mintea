@@ -398,7 +398,9 @@ test('the production command rejects a demo, stale or wrong-target Vercel artifa
     const entry = `${folder}/entry.js`;
     const script = fileURLToPath(new URL('../scripts/check-client-export.mjs', import.meta.url));
     const check = (env = production) => spawnSync(process.execPath, [script, 'production-web', artifact], {
-      encoding: 'utf8', env: { ...process.env, ...env },
+      // This synthetic artifact contains only the two Supabase settings.
+      // A configured developer shell can also have site and store metadata.
+      encoding: 'utf8', env,
     });
     const writeEntry = (name, env) => writeFileSync(join(artifact, name),
       `const url = ${JSON.stringify(env.EXPO_PUBLIC_SUPABASE_URL)}, key = ${JSON.stringify(env.EXPO_PUBLIC_SUPABASE_ANON_KEY)};`);
