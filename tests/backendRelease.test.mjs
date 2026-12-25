@@ -37,10 +37,11 @@ const saveBillPayment = 'public.save_reviewed_bill_payment_match(uuid,uuid,date,
 const confirmBillReminders = 'public.confirm_bill_reminder_candidates(jsonb)';
 const billPaymentRpcs = [listBillPayments, readBillPayments, saveBillPayment, confirmBillReminders];
 const billPaymentRelations = ['public.reviewed_bill_payment_matches', 'public.reviewed_bill_payment_requests'];
-const ledgerActivityPage = 'public.read_ledger_transaction_page_v3(integer,text,integer,date,timestamptz,uuid,text,uuid[],uuid[],uuid[],uuid[],uuid,boolean,date,date,bigint,bigint,boolean,text,text)';
-const savedActivityPage = 'public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid)';
+const ledgerActivityPage = 'public.read_ledger_transaction_page_v3(integer,text,integer,date,timestamptz,uuid,uuid,text,uuid[],uuid[],uuid[],uuid[],uuid,boolean,date,date,bigint,bigint,boolean,text,text)';
+const savedActivityPage = 'public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid,uuid)';
 const activityPageRpcs = [ledgerActivityPage, savedActivityPage];
 const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
+const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
   const observed = [];
@@ -757,13 +758,17 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       }
     }
     const alteredSavedActivityReader = ({ cursorType = 'timestamptz', cursorName = 'p_before_created_at',
+      purchaseType = 'uuid', purchaseName = 'p_before_purchase_id', includePurchase = true,
       returns = 'public.transactions', defaults = ' default null' } = {}) => {
-      const signature = `public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,${cursorType},uuid)`;
+      const purchaseSignature = includePurchase ? `${purchaseType},` : '';
+      const purchaseArgument = includePurchase ? `${purchaseName} ${purchaseType}${defaults},` : '';
+      const signature = `public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,${cursorType},${purchaseSignature}uuid)`;
       return `
         drop function ${savedActivityPage};
         create function public.read_saved_activity_transaction_page_v2(
           p_household_id uuid, p_id uuid, p_revision uuid, p_limit integer,
-          p_before_date date${defaults}, ${cursorName} ${cursorType}${defaults}, p_before_id uuid${defaults}
+          p_before_date date${defaults}, ${cursorName} ${cursorType}${defaults},
+          ${purchaseArgument} p_before_id uuid${defaults}
         ) returns setof ${returns} language sql stable security invoker set search_path = '' as $$
           select null::${returns} where false
         $$;
@@ -774,7 +779,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${release}'`,
       `delete from supabase_migrations.schema_migrations where version = '${firstActivityRelease}'`,
-      ...[...activityPageRpcs, activityTimestamp].flatMap((rpc) => [
+      ...[...activityPageRpcs, activityTimestamp, activityPurchase].flatMap((rpc) => [
         `drop function ${rpc}`,
         `revoke execute on function ${rpc} from authenticated`,
         `grant execute on function ${rpc} to anon`,
@@ -787,6 +792,14 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       ]),
       alteredSavedActivityReader({ cursorType: 'timestamp' }),
       alteredSavedActivityReader({ cursorName: 'p_before_recorded_at' }),
+      alteredSavedActivityReader({ includePurchase: false }),
+      alteredSavedActivityReader({ purchaseType: 'text' }),
+      alteredSavedActivityReader({ purchaseName: 'p_before_parent_id' }),
+      `alter function ${activityPurchase} stable`,
+      `drop function ${activityPurchase};
+        create function ${activityPurchase} returns text language sql immutable security invoker set search_path = '' as $$ select null::text $$;
+        revoke all on function ${activityPurchase} from public, anon, authenticated, service_role;
+        grant execute on function ${activityPurchase} to authenticated;`,
       alteredSavedActivityReader({ returns: 'text' }),
       alteredSavedActivityReader({ defaults: '' }),
       ...['text', 'setof timestamptz'].map((returns) => `

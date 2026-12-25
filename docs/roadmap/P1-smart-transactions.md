@@ -18,10 +18,12 @@ original purchase time. Splitting a morning purchase after dinner leaves
 it below that afternoon’s purchases.
 
 Regular lists, filtered results and private saved searches use that order
-before selecting a page. The next page starts after the last date, full
-recorded timestamp and entry ID. Preserve the fractional seconds from the
-server. The [release checks](../RELEASE.md#rehearsal-and-verification)
-cover clients that use the earlier two-part cursor.
+before selecting a page. Within an exact timestamp tie, Activity orders by
+the original purchase ID and then the displayed row ID. Allocations stay
+with their purchase when it is split between page requests. The next page
+uses the last date, full recorded timestamp, purchase ID and row ID.
+Preserve the fractional seconds from the server.
+[Release checks](../RELEASE.md#rehearsal-and-verification)
 
 ### Record a transaction
 

@@ -117,10 +117,14 @@ export type TransactionPage = {
   tagIdsByTransaction: Record<string, string[]>;
 };
 
-export type TransactionPageCursor = Pick<TransactionRow, 'date' | 'id'> & { activity_recorded_at: string };
+export type TransactionPageCursor = Pick<TransactionRow, 'date' | 'id'> & {
+  activity_recorded_at: string;
+  activity_purchase_id: string;
+};
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 type LedgerPageRow = TransactionRow & {
   activity_recorded_at?: string;
+  activity_purchase_id?: string;
   ledger_merchant?: MerchantRow | null;
   transaction_tags?: { tag_id: string }[];
   tag_search?: unknown;
@@ -138,17 +142,21 @@ export async function fetchTransactionsPage(
   const pageSize = Math.min(options.pageSize ?? PAGE_SIZE, POSTGREST_ROW_CAP);
   const referenceColumns = filters.includeRowReferences ? ['ledger_merchant:merchants(*)', 'transaction_tags(tag_id)'] : [];
   const { after, signal } = options;
-  const before = { p_before_date: after?.date, p_before_created_at: after?.activity_recorded_at, p_before_id: after?.id };
-  const activityColumns = ['*', 'activity_recorded_at', ...referenceColumns].join(',');
+  const before = {
+    p_before_date: after?.date, p_before_created_at: after?.activity_recorded_at,
+    p_before_purchase_id: after?.activity_purchase_id, p_before_id: after?.id,
+  };
+  const activityColumns = ['*', 'activity_recorded_at', 'activity_purchase_id', ...referenceColumns].join(',');
 
   if (filters.savedActivitySearch) {
     const { householdId, id, revision } = filters.savedActivitySearch;
     let request = client.rpc('read_saved_activity_transaction_page_v2', {
       p_household_id: householdId, p_id: id, p_revision: revision, p_limit: pageSize, ...before,
     }).select(activityColumns)
-      .order('date', { ascending: false }).order('activity_recorded_at', { ascending: false }).order('id', { ascending: false });
+      .order('date', { ascending: false }).order('activity_recorded_at', { ascending: false })
+      .order('activity_purchase_id', { ascending: false }).order('id', { ascending: false });
     if (signal) request = request.abortSignal(signal);
-    return ledgerPage(client, unwrap(await request.overrideTypes<LedgerPageRow[], { merge: false }>()), page, pageSize, signal, 'activity_recorded_at');
+    return ledgerPage(client, unwrap(await request.overrideTypes<LedgerPageRow[], { merge: false }>()), page, pageSize, signal, true);
   }
 
   const filteringByTag = (filters.tagIds?.length ?? 0) > 0;
@@ -179,10 +187,11 @@ export async function fetchTransactionsPage(
       p_direction: filters.direction,
     };
     let query = client.rpc('read_ledger_transaction_page_v3', args).select(activityColumns)
-      .order('date', { ascending: false }).order('activity_recorded_at', { ascending: false }).order('id', { ascending: false });
+      .order('date', { ascending: false }).order('activity_recorded_at', { ascending: false })
+      .order('activity_purchase_id', { ascending: false }).order('id', { ascending: false });
     if (signal) query = query.abortSignal(signal);
     const rows = unwrap(await query.overrideTypes<LedgerPageRow[], { merge: false }>());
-    return ledgerPage(client, rows, page, pageSize, signal, 'activity_recorded_at');
+    return ledgerPage(client, rows, page, pageSize, signal, true);
   }
   const search = transactionSearchExpression(filters.search ?? '');
   const columns = [
@@ -286,11 +295,12 @@ export async function fetchTransactionsPage(
 
 async function ledgerPage(
   client: MinteaClient, rows: LedgerPageRow[], page: number, pageSize: number, signal?: RequestSignal,
-  recordedTimeColumn: 'created_at' | 'activity_recorded_at' = 'created_at',
+  splitAware = false,
 ) {
   const merchants: MerchantRow[] = [];
   const tagIdsByTransaction = new Map<string, string[]>();
-  const transactions = rows.map(({ activity_recorded_at: _recordedAt, ledger_merchant, transaction_tags, tag_search: _tags, merchant_search: _merchant,
+  const transactions = rows.map(({ activity_recorded_at: _recordedAt, activity_purchase_id: _purchaseId,
+    ledger_merchant, transaction_tags, tag_search: _tags, merchant_search: _merchant,
     family_attribution: _attribution, review_assignment: _assignment, ...transaction }) => {
     if (ledger_merchant) merchants.push(ledger_merchant);
     if (transaction_tags?.length) tagIdsByTransaction.set(transaction.id, transaction_tags.map(({ tag_id }) => tag_id));
@@ -301,9 +311,10 @@ async function ledgerPage(
   let nextCursor: TransactionPageCursor | null = null;
   const last = rows.at(-1);
   if (last && transactions.length === pageSize) {
-    const recordedAt = last[recordedTimeColumn];
-    if (!recordedAt) throw new Error('Could not verify the Activity page cursor. Refresh and try again.');
-    nextCursor = { date: last.date, activity_recorded_at: recordedAt, id: last.id };
+    const recordedAt = splitAware ? last.activity_recorded_at : last.created_at;
+    const purchaseId = splitAware ? last.activity_purchase_id : last.id;
+    if (!recordedAt || !purchaseId) throw new Error('Could not verify the Activity page cursor. Refresh and try again.');
+    nextCursor = { date: last.date, activity_recorded_at: recordedAt, activity_purchase_id: purchaseId, id: last.id };
   }
   return {
     transactions,

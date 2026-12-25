@@ -109,7 +109,7 @@ test('the direct ledger keeps exact timestamp ties and reaches the next date eve
     return Response.json(matching.slice(Number(params.get('offset')), Number(params.get('offset')) + limit));
   });
   const first = await fetchTransactionsPage(db, { pageSize: 2 });
-  assert.deepEqual(first.nextCursor, { id: id(5), date, activity_recorded_at: time('123456') });
+  assert.deepEqual(first.nextCursor, { id: id(5), date, activity_recorded_at: time('123456'), activity_purchase_id: id(5) });
   rows = rows.filter((row) => row.id !== first.nextCursor.id);
   const second = await fetchTransactionsPage(db, { pageSize: 2, after: first.nextCursor });
   const third = await fetchTransactionsPage(db, { pageSize: 2, after: second.nextCursor });
@@ -126,7 +126,7 @@ test('the split-aware ledger sends all filters with its cursor and hydrates only
   const date = '2026-12-21';
   const created_at = '2026-12-21T09:15:04.123456+00:00';
   const activity_recorded_at = '2026-12-21T08:41:29.123455+00:00';
-  const cursor = { id: id(51), date, activity_recorded_at };
+  const cursor = { id: id(51), date, activity_recorded_at, activity_purchase_id: id(46) };
   const filters = {
     tagIds: [id(10)], categoryIds: [id(11)], merchantIds: [id(12)], accountIds: [id(13)], familyMemberId: id(14),
     assignedReview: true, needsReview: true, search: '  Literal %_* [text]  ', startDate: date, endDate: date,
@@ -135,16 +135,17 @@ test('the split-aware ledger sends all filters with its cursor and hydrates only
   const db = client(async (url, request) => {
     const endpoint = new URL(url);
     assert.equal(endpoint.pathname, '/rest/v1/rpc/read_ledger_transaction_page_v3');
-    assert.equal(endpoint.searchParams.get('select'), '*,activity_recorded_at,ledger_merchant:merchants(*),transaction_tags(tag_id)');
-    assert.equal(endpoint.searchParams.get('order'), 'date.desc,activity_recorded_at.desc,id.desc');
+    assert.equal(endpoint.searchParams.get('select'), '*,activity_recorded_at,activity_purchase_id,ledger_merchant:merchants(*),transaction_tags(tag_id)');
+    assert.equal(endpoint.searchParams.get('order'), 'date.desc,activity_recorded_at.desc,activity_purchase_id.desc,id.desc');
     assert.deepEqual(JSON.parse(request.body), {
-      p_limit: 1, p_currency: null, p_offset: 0, p_before_date: date, p_before_created_at: activity_recorded_at, p_before_id: cursor.id,
+      p_limit: 1, p_currency: null, p_offset: 0, p_before_date: date, p_before_created_at: activity_recorded_at,
+      p_before_purchase_id: cursor.activity_purchase_id, p_before_id: cursor.id,
       p_search: 'Literal %_* [text]', p_account_ids: [id(13)], p_category_ids: [id(11)], p_merchant_ids: [id(12)],
       p_tag_ids: [id(10)], p_family_member_id: id(14), p_assigned_review: true, p_start_date: date, p_end_date: date,
       p_min_cents: 21, p_max_cents: 100, p_needs_review: true, p_visibility: 'visible', p_direction: 'expense',
     });
     return Response.json([{
-      id: id(50), parent_id: id(45), date, created_at, activity_recorded_at, amount_cents: -30,
+      id: id(50), parent_id: id(45), date, created_at, activity_recorded_at, activity_purchase_id: id(45), amount_cents: -30,
       ledger_merchant: { id: id(12), name: 'Merchant' }, transaction_tags: [{ tag_id: id(99) }],
     }]);
   });
@@ -153,8 +154,9 @@ test('the split-aware ledger sends all filters with its cursor and hydrates only
     [{ id: id(50), parent_id: id(45), amount_cents: -30 }]);
   assert.equal(page.transactions[0].created_at, created_at);
   assert.equal(Object.hasOwn(page.transactions[0], 'activity_recorded_at'), false);
+  assert.equal(Object.hasOwn(page.transactions[0], 'activity_purchase_id'), false);
   assert.deepEqual(page.tagIdsByTransaction, { [id(50)]: [id(99)] });
-  assert.deepEqual(page.nextCursor, { id: id(50), date, activity_recorded_at });
+  assert.deepEqual(page.nextCursor, { id: id(50), date, activity_recorded_at, activity_purchase_id: id(45) });
 });
 
 test('an amount-only account search uses the direct ledger and keeps its magnitude and direction filters', async () => {
@@ -172,25 +174,26 @@ test('an amount-only account search uses the direct ledger and keeps its magnitu
     assert.equal(params.get('order'), 'date.desc,created_at.desc,id.desc');
     return Response.json([{ id: id(25), date, created_at, currency: 'CAD', amount_cents: -600 }]);
   });
-  const page = await fetchTransactionsPage(db, { pageSize: 1, after: { id: id(26), date, activity_recorded_at: created_at },
+  const page = await fetchTransactionsPage(db, { pageSize: 1, after: { id: id(26), date, activity_recorded_at: created_at, activity_purchase_id: id(26) },
     filters: { accountIds: [id(13)], direction: 'expense', minCents: 600, maxCents: 600 } });
   assert.equal(page.transactions[0].currency, 'CAD');
-  assert.deepEqual(page.nextCursor, { id: id(25), date, activity_recorded_at: created_at });
+  assert.deepEqual(page.nextCursor, { id: id(25), date, activity_recorded_at: created_at, activity_purchase_id: id(25) });
 });
 
 test('saved Activity paging always uses the authorized definition and never falls back on a stale search', async () => {
   const savedActivitySearch = { householdId: id(15), id: id(16), revision: id(17) };
-  const cursor = { id: id(91), date: '2026-12-21', activity_recorded_at: '2026-12-21T09:15:04.123456+00:00' };
+  const cursor = { id: id(91), date: '2026-12-21', activity_recorded_at: '2026-12-21T09:15:04.123456+00:00', activity_purchase_id: id(85) };
   const requests = [];
   const db = client(async (url, request) => {
     const endpoint = new URL(url);
     requests.push(endpoint.pathname);
     assert.equal(endpoint.pathname, '/rest/v1/rpc/read_saved_activity_transaction_page_v2');
-    assert.equal(endpoint.searchParams.get('select'), '*,activity_recorded_at,ledger_merchant:merchants(*),transaction_tags(tag_id)');
-    assert.equal(endpoint.searchParams.get('order'), 'date.desc,activity_recorded_at.desc,id.desc');
+    assert.equal(endpoint.searchParams.get('select'), '*,activity_recorded_at,activity_purchase_id,ledger_merchant:merchants(*),transaction_tags(tag_id)');
+    assert.equal(endpoint.searchParams.get('order'), 'date.desc,activity_recorded_at.desc,activity_purchase_id.desc,id.desc');
     assert.deepEqual(JSON.parse(request.body), {
       p_household_id: savedActivitySearch.householdId, p_id: savedActivitySearch.id, p_revision: savedActivitySearch.revision,
-      p_limit: 1, p_before_date: cursor.date, p_before_created_at: cursor.activity_recorded_at, p_before_id: cursor.id,
+      p_limit: 1, p_before_date: cursor.date, p_before_created_at: cursor.activity_recorded_at,
+      p_before_purchase_id: cursor.activity_purchase_id, p_before_id: cursor.id,
     });
     return Response.json({ code: '40001', message: 'This saved search changed or a filter is unavailable.' }, { status: 409 });
   });
@@ -213,15 +216,15 @@ test('a transaction currency goes to the versioned ledger RPC with the amount, s
     const args = JSON.parse(request.body);
     calls.push(args);
     return Response.json([{ id: id(args.p_before_id ? 1 : 2), date, created_at,
-      activity_recorded_at: created_at, currency: 'CAD', amount_cents: -600 }]);
+      activity_recorded_at: created_at, activity_purchase_id: id(args.p_before_id ? 1 : 2), currency: 'CAD', amount_cents: -600 }]);
   });
   const first = await fetchTransactionsPage(db, { filters, pageSize: 1 });
   const next = await fetchTransactionsPage(db, { filters, pageSize: 1, after: first.nextCursor });
-  assert.deepEqual(first.nextCursor, { id: id(2), date, activity_recorded_at: created_at });
+  assert.deepEqual(first.nextCursor, { id: id(2), date, activity_recorded_at: created_at, activity_purchase_id: id(2) });
   assert.deepEqual(next.transactions.map((row) => row.id), [id(1)]);
   const expected = { p_limit: 1, p_offset: 0, p_currency: 'CAD', p_min_cents: 600, p_max_cents: 600,
     p_visibility: 'hidden', p_category_ids: [id(17)], p_account_ids: [id(18)] };
-  assert.deepEqual(calls, [expected, { ...expected, p_before_date: date, p_before_created_at: created_at, p_before_id: id(2) }]);
+  assert.deepEqual(calls, [expected, { ...expected, p_before_date: date, p_before_created_at: created_at, p_before_purchase_id: id(2), p_before_id: id(2) }]);
   await assert.rejects(fetchTransactionsPage(db, { filters: { currency: 'CA%' } }), /valid Activity currency/);
   assert.equal(calls.length, 2);
 });
@@ -237,7 +240,7 @@ test('a failed tag continuation does not accept the ledger page or advance its c
     const endpoint = new URL(url);
     if (endpoint.pathname === '/rest/v1/rpc/read_ledger_transaction_page_v3') {
       reads.push(JSON.parse(request.body));
-      return Response.json([{ id: transaction_id, date, created_at, activity_recorded_at: created_at, transaction_tags: tags.slice(0, 1000) }]);
+      return Response.json([{ id: transaction_id, date, created_at, activity_recorded_at: created_at, activity_purchase_id: transaction_id, transaction_tags: tags.slice(0, 1000) }]);
     }
     assert.equal(endpoint.pathname, '/rest/v1/transaction_tags');
     if (!tagsAvailable) return Response.json({ code: '57014', message: 'Tags could not be loaded.' }, { status: 400 });
@@ -245,22 +248,24 @@ test('a failed tag continuation does not accept the ledger page or advance its c
     return Response.json(tags.filter(({ tag_id }) => !cursor || tag_id > cursor).slice(0, 1000));
   });
   const options = { filters: { search: 'coffee', includeRowReferences: true }, pageSize: 1,
-    after: { id: id(33), date, activity_recorded_at: created_at } };
+    after: { id: id(33), date, activity_recorded_at: created_at, activity_purchase_id: id(33) } };
   await assert.rejects(fetchTransactionsPage(db, options), { code: '57014' });
   tagsAvailable = true;
   const page = await fetchTransactionsPage(db, options);
   assert.deepEqual(reads, [reads[0], reads[0]]);
-  assert.deepEqual(page.nextCursor, { id: transaction_id, date, activity_recorded_at: created_at });
+  assert.deepEqual(page.nextCursor, { id: transaction_id, date, activity_recorded_at: created_at, activity_purchase_id: transaction_id });
   assert.deepEqual(page.tagIdsByTransaction[transaction_id], tags.map(({ tag_id }) => tag_id));
 });
 
 test('a server without chronological RPCs cannot replace a page with a legacy cursor or broaden a saved search', async () => {
-  const after = { id: id(91), date: '2026-12-21', activity_recorded_at: '2026-12-21T09:15:04.123456+00:00' };
+  const after = { id: id(91), date: '2026-12-21', activity_recorded_at: '2026-12-21T09:15:04.123456+00:00', activity_purchase_id: id(85) };
   const calls = [];
   const db = client(async (url, request) => {
     const endpoint = new URL(url);
     calls.push(endpoint.pathname);
-    assert.equal(JSON.parse(request.body).p_before_created_at, after.activity_recorded_at);
+    const cursor = JSON.parse(request.body);
+    assert.equal(cursor.p_before_created_at, after.activity_recorded_at);
+    assert.equal(cursor.p_before_purchase_id, after.activity_purchase_id);
     return Response.json({ code: 'PGRST202', message: 'This function is missing from the schema cache.' }, { status: 404 });
   });
   await assert.rejects(fetchTransactionsPage(db, { after, filters: { search: 'coffee' } }), { code: 'PGRST202' });

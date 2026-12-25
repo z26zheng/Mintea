@@ -71,7 +71,7 @@ test('Activity searches are private, revalidate every page, and preserve complet
         has_table_privilege(role_name,'public.activity_saved_searches','SELECT,INSERT,UPDATE,DELETE') as table_access,
         has_function_privilege(role_name,'public.list_activity_saved_searches(uuid,boolean)','EXECUTE') as list,
         has_function_privilege(role_name,'public.read_saved_activity_transaction_page(uuid,uuid,uuid,integer,date,uuid)','EXECUTE') as pages,
-        has_function_privilege(role_name,'public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid)','EXECUTE') as chronological_pages,
+        has_function_privilege(role_name,'public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid,uuid)','EXECUTE') as chronological_pages,
         has_function_privilege(role_name,'public.activity_saved_search_references_available(uuid,jsonb,uuid)','EXECUTE') as internal
       from unnest(array['anon','authenticated','service_role']) role_name order by role_name
     `);
@@ -177,6 +177,66 @@ test('Activity searches are private, revalidate every page, and preserve complet
       }
     });
 
+    await t.test('split allocations remain after an exact timestamp boundary in filtered and saved searches', async () => {
+      await db.exec('begin');
+      try {
+        const [parent, boundary, following, lowerPart, upperPart] = [40, 50, 30, 60, 70].map(id);
+        const sameDay = '2026-12-20';
+        const sameTime = '2026-12-21T10:11:12.123456Z';
+        await db.query(`
+          insert into transactions(id,household_id,account_id,category_id,date,created_at,description,amount_cents)
+          select purchase_id,$2,$3,$4,$5,$6,'Tied fixture purchases',-1200
+          from unnest($1::uuid[]) purchase_id
+        `, [[parent, boundary, following], home, checking, teamCategory, sameDay, sameTime]);
+        const revision = await save(bob, 'Tied fixture purchases', {
+          ...empty, accountIds: [checking], categoryIds: [teamCategory], startDate: sameDay, endDate: sameDay,
+        });
+        const search = (await list(bob)).find((item) => item.revision === revision);
+        assert.ok(search);
+        const cursorNames = 'p_before_date => $1, p_before_created_at => $2, p_before_purchase_id => $3, p_before_id => $4';
+        const pagers = [
+          {
+            from: `read_ledger_transaction_page_v3(p_limit => 1, p_currency => null, ${cursorNames},
+              p_start_date => $5, p_end_date => $5, p_account_ids => array[$6::uuid], p_category_ids => array[$7::uuid])`,
+            args: [sameDay, checking, teamCategory],
+          },
+          {
+            from: `read_saved_activity_transaction_page_v2(p_household_id => $5, p_id => $6, p_revision => $7,
+              p_limit => 1, ${cursorNames})`,
+            args: [home, search.id, revision],
+          },
+        ].map(({ from, args }) => async (after) => (await authenticate(db, bob, () => db.query(`
+          select id, activity_purchase_id(entry) as purchase_id, activity_recorded_at(entry)::text as recorded_at
+          from ${from} entry
+        `, [after ? sameDay : null, after?.recorded_at ?? null, after?.purchase_id ?? null, after?.id ?? null, ...args]))).rows);
+
+        const starts = [];
+        for (const page of pagers) {
+          const [first] = await page();
+          assert.equal(first.id, boundary);
+          assert.equal(first.purchase_id, boundary);
+          starts.push(first);
+        }
+        await db.query(`
+          insert into transactions(id,household_id,account_id,category_id,date,created_at,description,amount_cents,parent_id,split_position)
+          select part_id,$2,$3,$4,$5,'2026-12-21T11:00:00Z','Fixture allocation',-600,$6,position
+          from unnest($1::uuid[]) with ordinality part(part_id, position)
+        `, [[lowerPart, upperPart], home, checking, teamCategory, sameDay, parent]);
+
+        for (const [index, page] of pagers.entries()) {
+          let cursor = starts[index];
+          for (const [id, purchase_id] of [[upperPart, parent], [lowerPart, parent], [following, following]]) {
+            const [row] = await page(cursor);
+            assert.deepEqual(row, { id, purchase_id, recorded_at: starts[index].recorded_at });
+            cursor = row;
+          }
+          assert.deepEqual(await page(cursor), []);
+        }
+      } finally {
+        await db.exec('rollback');
+      }
+    });
+
     await t.test('private scope, strict writes, stale edits and exact cursor results', async () => {
       for (const invalid of [
         { ...empty, ledgerRows: [{ description: 'not a setting' }] }, { ...empty, minCents: 1.25 },
@@ -211,7 +271,7 @@ test('Activity searches are private, revalidate every page, and preserve complet
       await db.query("update transactions set created_at='2026-12-21T10:11:12.123456Z' where id=$1", [second]);
       const chronological = async ({ reader = bob, revision = search.revision, beforeDate = null,
         beforeCreatedAt = null, beforeId = null } = {}) => (await authenticate(db, reader, () => db.query(`
-        select id,created_at::text from read_saved_activity_transaction_page_v2($1,$2,$3,1,$4,$5,$6)
+        select id,created_at::text from read_saved_activity_transaction_page_v2($1,$2,$3,1,$4,$5,$6,$6)
       `, [home, search.id, revision, beforeDate, beforeCreatedAt, beforeId]))).rows;
       const [newest] = await chronological();
       assert.equal(newest.id, first);

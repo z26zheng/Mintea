@@ -115,7 +115,7 @@ test('split-aware ledger pages match report allocations and preserve original re
       const rpc = chronological ? 'read_ledger_transaction_page_v3'
         : Object.hasOwn(filters, 'p_currency') ? 'read_ledger_transaction_page_v2' : 'read_ledger_transaction_page';
       return (await db.query(`select id,parent_id,created_at::text,updated_at::text,amount_cents::int,is_hidden,needs_review
-        ${chronological ? ', activity_recorded_at(entry)::text as recorded_at' : ''}
+        ${chronological ? ', activity_recorded_at(entry)::text as recorded_at, activity_purchase_id(entry) as purchase_id' : ''}
         from ${rpc}(${sql}) entry`, Object.values(args))).rows;
     });
     const ids = (rows) => rows.map(({ id }) => id);
@@ -202,10 +202,13 @@ test('split-aware ledger pages match report allocations and preserve original re
         const filters = { p_currency: 'CAD', p_tag_ids: [originalTag], p_account_ids: [shared],
           p_min_cents: 600, p_max_cents: 600, p_direction: 'expense', p_limit: 1 };
         const chronological = (cursor = {}) => page({ ...filters, ...cursor }, member, true);
-        const cursorAfter = ({ id, recorded_at }) => ({ p_before_date: date, p_before_created_at: recorded_at, p_before_id: id });
+        const cursorAfter = ({ id, recorded_at, purchase_id }) => ({
+          p_before_date: date, p_before_created_at: recorded_at, p_before_purchase_id: purchase_id, p_before_id: id,
+        });
         const [first] = await chronological();
         assert.equal(first.id, foodPart);
         assert.equal(first.parent_id, root);
+        assert.equal(first.purchase_id, root);
         assert.match(first.created_at, /13:00:00\.123457/);
         assert.match(first.recorded_at, /12:00:00\.123457/);
         const [second] = await chronological(cursorAfter(first));
@@ -214,6 +217,7 @@ test('split-aware ledger pages match report allocations and preserve original re
         assert.equal(third.id, tiedPurchase);
         assert.notEqual(third.created_at, second.created_at);
         assert.equal(third.recorded_at, second.recorded_at);
+        assert.equal(third.purchase_id, tiedPurchase);
         assert.deepEqual(await chronological(cursorAfter(third)), []);
         assert.deepEqual(await chronological({ p_before_date: date, p_before_id: first.id }), []);
         assert.deepEqual(ids(await page(filters)), [secondFood]);
