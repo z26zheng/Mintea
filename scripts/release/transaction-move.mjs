@@ -62,6 +62,9 @@ export function transactionMoveGuard(migrationDigest) {
       and primary_key.conkey = array[transaction_id.attnum, request_id.attnum]
     join pg_catalog.pg_index primary_index on primary_index.indexrelid = primary_key.conindid
       and primary_index.indisprimary and primary_index.indisvalid
+    join pg_catalog.pg_proc settlement on settlement.oid =
+      to_regprocedure('public.settle_manual_transaction_move(uuid,timestamptz,uuid,timestamptz,uuid,timestamptz,uuid,boolean)')
+      and settlement.proowner = receipt.relowner
     where receipt.oid = to_regclass('public.retired_manual_transaction_moves')
       and receipt.relkind = 'r' and receipt.relpersistence = 'p' and receipt.relrowsecurity and not receipt.relforcerowsecurity
       and transaction_id.atttypid = 'uuid'::regtype and request_id.atttypid = 'uuid'::regtype
