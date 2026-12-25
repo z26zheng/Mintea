@@ -13,6 +13,10 @@ from zipfile import BadZipFile, ZipFile
 
 
 ROOT = Path(__file__).resolve().parent.parent
+# Independently reviewed publisher, role contact and canonical origin. This
+# checksum detects a typo shared by both store and build settings. It is
+# neither a credential nor proof of signing authority. See STORE_SUBMISSION.
+PUBLIC_IDENTITY_SHA256 = "92530326a5848ecf8890f9e6b6cd99fb5712d278fdc36450527463f7fb0e0513"
 EAS_PROJECT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I | re.ASCII)
 BACKEND_REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 IOS_CONFIG = re.compile(r"Payload/[^/]+\.app/EXConstants\.bundle/app\.config")
@@ -53,6 +57,13 @@ def check_publisher(env):
         raise ValueError("Set MINTEA_VERIFIED_PUBLISHER_NAME to the verified legal name from the store account.")
     if verified != verified.strip() or verified != env.get("EXPO_PUBLIC_MINTEA_PUBLISHER_NAME"):
         raise ValueError("The public publisher must exactly match the verified legal name from the store account.")
+
+    email = env.get("EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL", "")
+    origin = env.get("EXPO_PUBLIC_MINTEA_SITE_URL", "").removesuffix("/")
+    values = (verified, email, origin)
+    if (any(not value or "\n" in value or "\r" in value for value in values)
+            or hashlib.sha256("\n".join(values).encode("utf-8")).hexdigest() != PUBLIC_IDENTITY_SHA256):
+        raise ValueError("Check the publisher, support email and site against the approved Mintea release identity.")
 
 
 def artifact_digest(artifact):

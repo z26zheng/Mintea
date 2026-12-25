@@ -1,7 +1,9 @@
 from io import StringIO
 from pathlib import Path
 import runpy
+from tempfile import TemporaryDirectory
 import unittest
+from xml.etree import ElementTree
 
 
 script = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "check-native-projects.py"))
@@ -16,6 +18,55 @@ def manifest(extra="", flags="", camera=True, network=True, backup="false"):
         f'<application android:allowBackup="{backup}" {flags}/>'
         f'{capture}{connectivity}{extra}</manifest>'
     )
+
+
+class TestNativeDisplayNames(unittest.TestCase):
+    def test_ios_display_and_bundle_names_are_mintea(self):
+        check = script["check_ios_display_name"]
+        names = {"CFBundleDisplayName": "Mintea", "CFBundleName": "Mintea"}
+        check(names)
+        check({**names, "CFBundleName": "$(PRODUCT_NAME)"})
+        for key in names:
+            with self.subTest(key=key), self.assertRaisesRegex(SystemExit, "iOS app display name"):
+                check({**names, key: "mintea"})
+
+    def test_android_resolves_the_application_and_launcher_labels(self):
+        check = script["check_android_display_name"]
+        ns = script["ANDROID"]
+        application = ElementTree.Element("application", {ns + "label": "@string/app_name"})
+        activity = ElementTree.SubElement(application, "activity", {ns + "name": ".MainActivity"})
+        launcher = ElementTree.SubElement(activity, "intent-filter")
+        ElementTree.SubElement(launcher, "action", {ns + "name": "android.intent.action.MAIN"})
+        ElementTree.SubElement(launcher, "category", {ns + "name": "android.intent.category.LAUNCHER"})
+
+        with TemporaryDirectory() as directory:
+            source = Path(directory)
+            default = source / "res/values/strings.xml"
+            localized = source / "res/values-fr/strings.xml"
+            for path in (default, localized):
+                path.parent.mkdir(parents=True)
+            default.write_text('<resources><string name="app_name">Mintea</string></resources>')
+            localized.write_text('<resources><item type="string" name="app_name">Mintea</item></resources>')
+            check(source, application)
+
+            for entry in (activity, launcher):
+                entry.set(ns + "label", "Internal Name")
+                with self.subTest(entry=entry.tag), self.assertRaisesRegex(SystemExit, "launcher label"):
+                    check(source, application)
+                del entry.attrib[ns + "label"]
+
+            localized.write_text('<resources><item type="string" name="app_name">mintea</item></resources>')
+            with self.assertRaisesRegex(SystemExit, "app_name string in every configuration"):
+                check(source, application)
+            localized.unlink()
+            default.unlink()
+            with self.assertRaisesRegex(SystemExit, "default Android app_name"):
+                check(source, application)
+            application.set(ns + "label", "Mintea")
+            check(source, application)
+            application.set(ns + "label", "Internal Name")
+            with self.assertRaisesRegex(SystemExit, "application label"):
+                check(source, application)
 
 
 class TestAndroidRelease(unittest.TestCase):
