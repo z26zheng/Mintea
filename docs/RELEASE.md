@@ -381,12 +381,18 @@ these checks on the exact candidate.
   same four workers and waits the full 420 seconds after regional
   maintenance is confirmed. Verify that a retry after the fence proceeds
   to schema and worker verification without another drain.
-- Upgrade with an open legacy receipt. Verify that it is held for operator
-  reconciliation and cannot be attached or revoked automatically. Exercise
-  an unknown exchange outcome, a confirmed provider removal and a local
-  Item retirement. Confirm that late responses cannot attach a retired Item,
-  that local retirement alone leaves provider revocation unconfirmed and
-  that unresolved work can block account deletion or a Family transition.
+- Upgrade with an open legacy receipt and an older closure with no recorded
+  provider Item. Check that both are held for operator review and the old
+  close time is retained. Waiting 24 hours must leave the ambiguity intact.
+  A legacy closure with a recorded provider removal or a completed attachment
+  must stay settled. Check that unresolved work blocks account deletion and
+  affected Family transitions.
+- Verify that an operator cannot reserve removal of an attachable grant.
+  Delete or expire the original session, replace the membership or remove
+  write access. With verified evidence, reserve cleanup once. Check that a
+  later attachment fails and that the hold remains until confirmed removal.
+  Losing MFA assurance alone must keep the credential protected. Exercise a
+  local Item retirement and a late provider reply. Neither proves revocation.
 - Stage a single eligible grant. Check status and the saved connection list
   before opening the preview. Change the login, household, membership, Plaid
   environment, writable role or required MFA assurance before confirming.

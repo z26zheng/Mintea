@@ -1,10 +1,10 @@
 -- Old workers could obtain a token for removal without leaving evidence. Drain
--- them before applying this migration. Open receipts from that period need
--- reconciliation before either attachment or removal can be authorized.
+-- them before applying this migration.
 alter table public.plaid_exchange_requests
   add column session_id uuid,
   add column membership_token uuid,
   add column staged_at timestamptz,
+  add column legacy_closed_at timestamptz,
   add column review_id uuid not null default gen_random_uuid() unique,
   add column terminal_reason text check (terminal_reason in (
     'not_dispatched', 'provider_rejected', 'operator_no_grant', 'provider_removed', 'existing_item'
@@ -26,8 +26,12 @@ alter table public.plaid_exchange_requests
     and (cleanup_reserved_at is null or (provider_item_id is not null and local_item_id is null
       and (closed_at is not null or provider_access_token is not null)))
   );
-update public.plaid_exchange_requests set reconciliation_required = true
-where closed_at is null and local_item_id is null;
+-- A legacy close without an Item ID could record either a provider error or
+-- confirmed removal of an unstaged grant. The receipt cannot distinguish them.
+-- Hold those receipts and all unfinished exchanges for operator reconciliation.
+update public.plaid_exchange_requests
+set legacy_closed_at = closed_at, closed_at = null, reconciliation_required = true
+where local_item_id is null and (closed_at is null or provider_item_id is null);
 
 -- Keep a conflicting credential in its own held receipt for reconciliation.
 -- Only one receipt can hold an eligible staged credential for an Item.
@@ -418,8 +422,7 @@ begin
     select case
       when bool_or(r.closed_at is null and (r.provider_item_id is not null or r.lease_expires_at > statement_timestamp()))
         then 'pending'
-      when bool_or(r.closed_at is null or (r.provider_item_id is null and r.terminal_reason is null
-        and r.lease_expires_at >= statement_timestamp() - interval '24 hours')) then 'uncertain'
+      when bool_or(r.closed_at is null) then 'uncertain'
       else 'none'
     end
     from public.plaid_exchange_requests r where r.owner_user_id = p.id and r.household_id = h.id
@@ -799,12 +802,17 @@ begin
   if not found or receipt.lease_expires_at > clock_timestamp() or receipt.cleanup_lease_expires_at > clock_timestamp() then
     return;
   end if;
-  -- An eligible saved grant is for attachment. Only a held grant, one whose
-  -- household scope is no longer valid, or an existing reservation qualifies.
+  -- Protect an attachable grant while its original scope survives. Current MFA
+  -- assurance can change, so it is not a reason to release a cleanup token.
+  -- Attachment and removal serialize on the locked receipt and Item.
   if not receipt.reconciliation_required and receipt.cleanup_reserved_at is null and exists (
     select 1 from public.profiles p join public.household_members m on m.user_id = p.id and m.household_id = p.household_id
-    join public.households h on h.id = p.household_id where p.id = receipt.owner_user_id and p.household_id = receipt.household_id
-      and h.plaid_environment::text = p_environment) then return; end if;
+    join public.households h on h.id = p.household_id
+    join auth.sessions s on s.id = receipt.session_id and s.user_id = p.id
+    where p.id = receipt.owner_user_id and p.household_id = receipt.household_id
+      and h.plaid_environment::text = p_environment and m.membership_token = receipt.membership_token
+      and m.role in ('owner', 'member')
+      and coalesce((to_jsonb(s)->>'not_after')::timestamptz > clock_timestamp(), true)) then return; end if;
 
   perform pg_advisory_xact_lock(hashtextextended(p_provider_item_id, 11772));
   if exists (select 1 from public.plaid_items i where i.plaid_item_id = p_provider_item_id)
