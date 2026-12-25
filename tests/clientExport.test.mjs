@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -318,6 +318,9 @@ test('web export requires linked, compiled layout utilities even when a stale st
     return checkWebStyles(folder);
   };
   assert.doesNotThrow(() => check(styleLink));
+  for (const rel of [' stylesheet ', '\tStyleSheet\n', 'preload stylesheet']) {
+    assert.doesNotThrow(() => check(styleLink.replace('stylesheet', rel)));
+  }
   for (const media of ['screen', ' ALL ', 'print, screen', '']) {
     assert.doesNotThrow(() => check(styleLink.replace('<link ', '<link media="' + media + '" ')));
   }
@@ -331,6 +334,7 @@ test('web export requires linked, compiled layout utilities even when a stale st
   assert.throws(() => check(styleLink + brokenLink), /missing compiled Mintea styles/);
   for (const markup of ['', '<!--' + styleLink + '-->', '<script>' + styleLink + '</script>',
     '<noscript>' + styleLink + '</noscript>', '<template>' + styleLink + '</template>',
+    styleLink.replace('stylesheet', 'alternate stylesheet'),
     styleLink.replace('stylesheet', 'preload'), styleLink.replace('<link ', '<link disabled '),
     styleLink.replace('<link ', '<link media="print" '), styleLink.replace('<link ', '<link MEDIA=print '),
     styleLink.replace('<link ', "<link media='screen and (min-width: 800px)' "),
@@ -514,6 +518,8 @@ test('Vercel checks production and builds previews offline even with production 
     const scripts = join(cwd, 'scripts');
     const bin = join(cwd, 'bin');
     mkdirSync(scripts);
+    mkdirSync(join(cwd, 'node_modules'));
+    symlinkSync(fileURLToPath(new URL('../node_modules/parse5', import.meta.url)), join(cwd, 'node_modules/parse5'), 'junction');
     mkdirSync(bin);
     for (const filename of ['build-vercel.sh', 'build-web-demo.sh', 'check-client-export.mjs', 'web-html.mjs',
       'plaid-ios-association.mjs', 'plaid-ios-link.cjs', 'public-client.cjs', 'production-supabase.json']) {

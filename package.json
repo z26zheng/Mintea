@@ -24,6 +24,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.4",
     "@expo/env": "~2.6.0",
+    "parse5": "8.1.1",
     "typescript": "~6.0.3"
   },
   "engines": {
