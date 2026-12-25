@@ -30,13 +30,23 @@ The rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery
 
 ### Credit, bill requests and account switching, December 25
 
-At `f802319a`, both workspace type checks, 311 focused tests and eight
-WebKit scenarios passed. Public Help separated finding a credit score
+At `f802319a`, both workspace type checks, 3,768 Node tests, 66 Deno tests,
+33 Python tests and all 21 Expo Doctor checks passed. The web, iOS and
+Android exports passed their client checks. These used synthetic settings.
+
+At `154b8555`, all eight WebKit scenarios and 51 focused tests passed
+after the file handoff changes. Public Help separated finding a credit score
 from requesting a report. A lost reply after a score save or removal led
 to a read without a second write. The report date field received focus
 when opened, rejected tomorrow and supported a past date, edit, reload
 and clear. Downloading a future **Personal check-in** left the private
 journal unchanged and kept score and account details out of the file.
+
+Tests at `62209b4a` covered rapid refocus, a lock during preparation and a
+new session for the same reader. An abandoned file request stayed canceled.
+An ordinary refresh kept the draft. The Sandbox test account had to confirm
+again after changing bureaus. Both type checks, 326 focused tests and a
+repeat of all eight WebKit scenarios passed.
 
 Both reviewed bill templates downloaded as plain text. The browser
 stayed on Bills and contacted no provider. The native adapter tests used
