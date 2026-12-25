@@ -15,6 +15,15 @@ to finish the original connection. A duplicate return, another sign-in
 or an expired attempt leads to **Review bank connections**. The user
 can check for a saved connection before opening Link again. Browser
 history is cleared of return parameters before the app router starts.
+If the return can no longer finish, **Import statements** opens with no
+account selected. Check for a saved connection first to avoid duplicates.
+
+When a bank reports `ITEM_NOT_SUPPORTED`, its owner can reach import
+from the account or the bank in Settings. Pick the existing destination,
+check the currency and review the proposed transactions. Mintea keeps
+the connection and its history. A Family member can see when updates
+stop on a shared account. Only the connection owner sees the diagnostic
+and can manage the connection.
 
 The iOS build can claim a separate bank return path. A fresh launch
 after the system terminated the app opens connection review. Android

@@ -28,6 +28,24 @@ The database rehearsal at `b9a94b69` covers Activity word search, including prio
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Public web, store and account deletion | Help, Privacy and the deletion request path are implemented. The company section appears when publisher name and support email are configured. The client and outbound email support an approved site origin. | Verify the domain, redirects, mail links, public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
+### Overview and unsupported banks, December 25
+
+At `8a36a7d2`, WebKit exercised the populated Overview at 12 widths
+from 320 to 1,440 pixels. In the fictional household, recent activity
+started 432 pixels from the top at 320 pixels wide. A tap opened the
+chart. A drag left it collapsed. Moving back from the latest recorded
+point showed a carried balance and the date it came from. The cash flow
+card opened the same month in Reports. At 320 pixels with enlarged text,
+the action moved below the month instead of breaking the word.
+
+At 320 and 390 pixels, the owner followed the unsupported bank warning
+from Accounts and Settings. A reviewed OFX preview used the chosen
+linked account. The other Family member saw the shared balance and
+the warning without the connection phone, provider details or owner
+actions. An expired web return opened import with no destination set.
+These checks used local PostgreSQL, PostgREST and simulated sign-in.
+Live bank returns and signed native builds need separate checks.
+
 ### Search and web styles, December 25
 
 At `f5be996a`, 3,708 Node tests, 66 Deno tests, 33 Python tests, both
