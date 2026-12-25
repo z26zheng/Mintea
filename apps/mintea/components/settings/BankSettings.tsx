@@ -484,7 +484,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
       <Card className="gap-2 p-4">
         <SettingsHeading>Can’t find your bank?</SettingsHeading>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          Download a CSV, OFX, QFX or CAMT.053 statement from your bank and import it for free.
+          Download a CSV, OFX, QFX, QBO or CAMT.053 statement from your bank and import it for free.
         </Text>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{statementAccountGuidance}</Text>
         <Button ref={importButton} label="Import statements" variant="secondary" disabled={!canImport}

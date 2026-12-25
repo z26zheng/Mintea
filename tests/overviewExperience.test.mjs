@@ -860,7 +860,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(actions.get('Can’t find your bank?').expanded, false);
     assert.equal(actions.has('Import a statement'), false);
     actions.get('Can’t find your bank?').onPress();
-    assert.match(render({ beforeLink, statementHelp: true }), /CSV, OFX, QFX or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
+    assert.match(render({ beforeLink, statementHelp: true }), /CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
     assert.equal(actions.get('Can’t find your bank?').expanded, true);
     const statementOpener = {};
     actions.get('Import a statement').onPress({ currentTarget: statementOpener });

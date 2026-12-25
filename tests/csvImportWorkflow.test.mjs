@@ -133,7 +133,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const dismiss = () => depart(['dismiss']);
   const navigation = {
     canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]), isFocused: () => true,
-    getState: () => ({ index: 1, routes: [{ key: previousRoute }, { key: 'import' }] }),
+    getState: () => previousRoute == null ? undefined : ({ index: 1, routes: [{ key: previousRoute }, { key: 'import' }] }),
   };
   const common = {
     react,
@@ -992,6 +992,7 @@ test('Import shows the originating account only as an explicit choice after a fr
 test('an unrelated route, invalidated access or a replacement sign-in retires the suggestion', () => {
   for (const retire of [
     (view) => view.suggestDestination(account, 'account-detail', 'activity'),
+    (view) => view.suggestDestination(account, 'account-detail', null),
     (view) => view.rotateAccess(),
     (view) => { view.profile.data = { ...view.profile.data, household_id: 'new-home' }; },
     (view) => view.replaceReader('another-reader'),

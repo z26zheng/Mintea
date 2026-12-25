@@ -161,7 +161,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'duplicates', label: 'Review duplicate accounts', detail: 'Compare possible matches and review merge history', icon: 'copy-outline', href: '/account/duplicates', keywords: 'duplicate merge history compare accounts' },
   { id: 'import', label: 'Import transactions', detail: 'Review a statement file or check SimpleFIN availability',
     icon: 'cloud-upload-outline', href: '/import',
-    keywords: 'import csv ofx qfx camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge bank feed bank statement bank file upload statement file spreadsheet transactions switch from monarch money rocket rocketmoney mint apple card',
+    keywords: 'import csv ofx qfx qbo quickbooks quick books web connect camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge bank feed bank statement bank file upload statement file spreadsheet transactions switch from monarch money rocket rocketmoney mint apple card',
     exactAliases: ['t find bank', 'cannot find bank', 'bank not supported', 'unsupported bank', 'bank unavailable',
       'bank not listed', 'bank isn t listed', 'bank isn t supported'] },
   { id: 'export', label: 'Export data', detail: 'Open account and transaction exports', icon: 'download-outline', href: '/export', keywords: 'export csv download statement spreadsheet accounts transactions' },

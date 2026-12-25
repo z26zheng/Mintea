@@ -144,7 +144,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   useEffect(() => {
     if (!focused || profileUnavailable || !scope || !isCurrentSession()) return;
     const stack = navigation.getState();
-    if (stack.routes[stack.index]?.key !== routeKey) return;
+    if (!stack || stack.routes[stack.index]?.key !== routeKey) return;
     const suggestion = statementDestination.take(stack.routes[stack.index - 1]?.key, readerId, householdId, revision, sessionScope);
     if (suggestion) setAccountSuggestion(suggestion);
   }, [focused, profileUnavailable, scope, isCurrentSession, navigation, routeKey, statementDestination, readerId, householdId, revision, sessionScope]);

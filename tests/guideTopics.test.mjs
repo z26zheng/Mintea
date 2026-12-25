@@ -20,7 +20,7 @@ test('help finds common tasks, including privacy questions, using only published
     ['unrecognized charge', 'wrong-charge'], ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
   ]) assert.equal(guideResults('help', query)[0]?.id, result, query);
   assert.equal(guideResults('help', 'SimpleFIN Bridge')[0]?.id, 'simplefin');
-  for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch', 'OFX', 'QFX',
+  for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch', 'OFX', 'QFX', 'QBO', 'QuickBooks Web Connect',
     'CAMT.053', 'camt.053.001.08', 'camt.053.001.10', 'ISO 20022 XML']) {
     assert.equal(guideResults('help', query)[0]?.id, 'import', query);
   }
@@ -60,7 +60,7 @@ test('an unsupported bank leads to free statement import across Help and Search'
   const topic = guideTopic('help', 'unsupported-bank');
   assert.equal(topic.command, 'import');
   assert.match(topic.paragraphs.join(' '), /File imports are free.*existing account.*manual account.*separate paid SimpleFIN/);
-  for (const query of ['CSV', 'OFX', 'QFX', 'CAMT.053', 'camt.053.001.10', 'ISO 20022 XML', 'SimpleFIN Bridge']) {
+  for (const query of ['CSV', 'OFX', 'QFX', 'QBO', 'QuickBooks Web Connect', 'CAMT.053', 'camt.053.001.10', 'ISO 20022 XML', 'SimpleFIN Bridge']) {
     assert.ok(searchSettings(query, false).some((result) => result.path === '/import'), query);
   }
 });
