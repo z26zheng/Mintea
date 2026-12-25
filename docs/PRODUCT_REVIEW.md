@@ -15,11 +15,13 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The populated PostgreSQL 17 upgrade at `aea1251c` passed through 240
+The populated PostgreSQL 17 upgrade at `76b6f402` passed through 240
 migrations and reached contract `20261225134000`. It retained seven accounts,
 303 transactions and 2,708 observations. All 61 local API scenarios passed.
 The balance export matched 1,002 observations across the API page boundary.
-The release checks rejected all 53 changes to the balance coverage contract.
+The release checks rejected all 58 changes to the balance coverage contract.
+At `aea1251c`, both workspaces passed type checking and the web build
+passed alongside 4,078 Node, 39 Python and 99 Deno tests.
 
 At `e4399399`, 43 local bank checks and ten WebKit scenarios covered
 pending setup, sign-in recovery, transaction-only updates, delayed balance
@@ -28,8 +30,14 @@ issued before the bank denied access could previously clear the new
 warning. The fix keeps the warning until a later eligible response and
 leaves an independent paid refresh intact. Family sees a general warning.
 
+At `4bb77f0b`, the bank checks expanded to 47, including delayed setup
+and balance replies after a change in access. A late setup response
+cannot create accounts after a newer denial. Repairing balance access
+invalidates replies to requests made before the repair. All 100 Deno
+tests passed on that revision.
+
 **Hosted release remains blocked.** On December 25 the read-only check
-against `aea1251c` returned HTTP 404 for the release RPC and four Edge
+against `76b6f402` returned HTTP 404 for the release RPC and four Edge
 routes. Eleven routes responded without the required release revision.
 The public domain served HTML on all five checked routes but the four
 public information pages lacked their canonical links and publisher

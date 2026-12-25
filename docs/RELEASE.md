@@ -394,10 +394,10 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
-On December 25, the local PostgreSQL 17 upgrade at `aea1251c` reached
+On December 25, the local PostgreSQL 17 upgrade at `76b6f402` reached
 `20261225134000` through the 239 and 240 checkpoints. Seven accounts,
 303 transactions and 2,708 observations survived. All 61 API scenarios
-passed. The guard rejected 53 changes to the balance coverage contract.
+passed. The guard rejected 58 changes to the balance coverage contract.
 
 The read-only production check for that revision returned HTTP 404 for
 `mintea_release_version` and for the OPTIONS probes to `credit-report`,
