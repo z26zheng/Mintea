@@ -909,8 +909,13 @@ test('Transactions offers a named import path and keeps Add one click away on de
     assert.equal(screen.opened.length, 2);
     assert.equal(screen.opened[0], '/import');
     assertAddRoute(screen.opened[1]);
-    assert.equal(screen.openDetails[0].opener, opener);
+    assert.equal(screen.openDetails[0].opener, compactActions ? compactActions.props.ref.current : opener);
     assert.equal(screen.openDetails[0].fallback(), compactActions ? compactActions.props.ref.current : fallback);
+    if (compactActions) {
+      screen.render();
+      assert.equal(screen.action('Activity actions').props['aria-expanded'], false);
+      assert.equal(screen.action('Import transactions'), undefined);
+    }
     assert.deepEqual(screen.filters(), filters);
   }
 });
@@ -1029,6 +1034,7 @@ test('a first statement can open on every platform before an eligible ledger exi
       assert.ok(screen.action('Add manual account'));
       screen.profile.isFetching = true;
       screen.render();
+      screen.revealActivityActions();
       assert.equal(screen.action('Import transactions').props.disabled, true);
       assert.match(screen.entryStatus(), /Checking accounts/);
     }

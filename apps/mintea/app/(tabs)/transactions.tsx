@@ -724,7 +724,11 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     if (entryBlocked || !entryAccessIsCurrent() || (action === 'import' && !canImport)) return;
     const fallback = () => heading.current;
     if (action === 'import') {
-      openModal('/import', opener, () => entryActionsTrigger.current ?? (importAvailable.current ? importTrigger.current : null) ?? heading.current);
+      // The compact menu is transient. Return to its visible trigger, even
+      // if the underlying screen is frozen during the modal transition.
+      if (compactEntryActions) setEntryActionsOpen(false);
+      openModal('/import', compactEntryActions ? entryActionsTrigger.current : opener,
+        () => entryActionsTrigger.current ?? (importAvailable.current ? importTrigger.current : null) ?? heading.current);
       return;
     }
     if (!activityScope || (accountActivity && !filteredAccountId)) return;
