@@ -63,6 +63,8 @@ export function BudgetSummary({
   const readableWidth = available / scale;
   const splitStarter = starter && readableWidth >= 720;
   const pairStarterActions = readableWidth >= 280;
+  const compactStarterActions = canAdd && pairStarterActions && available < 320;
+  const starterActionPadding = compactStarterActions ? '!px-2' : '!px-3';
   const heroWidth = amountWidth || Math.max(0, available - 32);
   const fontSize = Math.max(16, Math.min(width >= 640 ? 44 : 34,
     Math.floor(heroWidth / (Math.max(1, formatted.length) * 0.6 * scale))));
@@ -102,7 +104,7 @@ export function BudgetSummary({
       <View onLayout={(event) => setSummaryWidth(event.nativeEvent.layout.width)}
         className={`overflow-hidden ${splitStarter ? 'flex-row items-stretch' : ''}`}>
         <View className={`overflow-hidden bg-[#0A4937] dark:bg-[#104734] ${starter
-          ? `justify-center gap-3 ${splitStarter ? 'min-w-0 flex-[1.2] p-6' : 'p-4'}`
+          ? `justify-center gap-3 ${splitStarter ? 'min-w-0 flex-[1.2] p-6' : compactStarterActions ? 'px-3 py-4' : 'p-4'}`
           : 'flex-row flex-wrap items-start gap-x-8 gap-y-3 px-4 py-3.5 sm:px-6 sm:py-5'}`}>
           <LeafContours />
           {starter ? (
@@ -110,10 +112,10 @@ export function BudgetSummary({
               <Text accessibilityRole="header" aria-level={2} className="text-2xl font-semibold tracking-tight text-white">
                 Start with one limit
               </Text>
-              <View className={`items-start gap-2 ${pairStarterActions ? 'flex-row flex-wrap' : ''}`}>
-                <Button ref={capTrigger} label="Set monthly cap" className="border border-mint-200/40 !px-3" onPress={onCap} />
+              <View className={`items-start ${compactStarterActions ? 'gap-x-1.5 gap-y-2' : 'gap-2'} ${pairStarterActions ? 'flex-row flex-wrap' : ''}`}>
+                <Button ref={capTrigger} label="Set monthly cap" className={`border border-mint-200/40 ${starterActionPadding}`} onPress={onCap} />
                 {canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd}
-                  className="min-h-12 min-w-11 max-w-full justify-center rounded-2xl border border-mint-100/30 px-3 py-2.5 hover:bg-white/10 active:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200">
+                  className={`min-h-12 min-w-11 max-w-full justify-center rounded-2xl border border-mint-100/30 ${starterActionPadding} py-2.5 hover:bg-white/10 active:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
                   <Text className="shrink text-center text-sm font-semibold text-mint-100 web:[overflow-wrap:anywhere]">
                     {splitStarter ? 'Add a category limit' : 'Category limit'}
                   </Text>

@@ -2922,9 +2922,9 @@ test('the first-limit card pairs compact actions and keeps posted evidence avail
         assert.equal(numberOfLines, undefined);
         return accessibilityRole === 'header' ? createElement(`h${level}`, null, children) : children;
       },
-      Pressable: ({ children, accessibilityLabel, onPress, 'aria-controls': controlsId, 'aria-expanded': expanded }) => {
+      Pressable: ({ children, className, accessibilityLabel, onPress, 'aria-controls': controlsId, 'aria-expanded': expanded }) => {
         if (controlsId) controls.set(controlsId, { onPress, expanded });
-        return createElement('button', { 'aria-label': accessibilityLabel, 'aria-controls': controlsId, 'aria-expanded': expanded }, children);
+        return createElement('button', { className, 'aria-label': accessibilityLabel, 'aria-controls': controlsId, 'aria-expanded': expanded }, children);
       },
     },
     '../SpendingTransactions': {
@@ -2936,8 +2936,12 @@ test('the first-limit card pairs compact actions and keeps posted evidence avail
     starter: true, summary: null, room: null, cap: budgetProgress(null, 1125), limits: budgetProgress(null, 1125),
     unplannedCents: 1125, overCount: 0, transactions: [{ id: 'posted-fixture' }], canAdd: true, postedThrough: 'Dec 25',
   };
+  view.render(props);
+  measure({ nativeEvent: { layout: { width: 286 } } });
   const phone = view.render(props);
-  assert.match(phone, /<h2>Start with one limit<\/h2><div class="items-start gap-2 flex-row flex-wrap">Set monthly cap.*Category limit/);
+  assert.match(phone, /justify-center gap-3 px-3 py-4.*<h2>Start with one limit<\/h2><div class="items-start gap-x-1\.5 gap-y-2 flex-row flex-wrap">Set monthly cap.*Category limit/);
+  assert.match(view.buttons.get('Set monthly cap').className, /!px-2/);
+  assert.match(phone, /<button class="min-h-12 min-w-11[^"]+!px-2[^"]+" aria-label="Add a category limit">Category limit<\/button>/);
   assert.match(phone, /Net posted.*USD.*\$11\.25Through Dec 25.*Calculation.*View transactions \(1\)/);
   assert.doesNotMatch(phone, /posted-fixture|\$0\.00|left/);
   const [calculationId, activityId] = controls.keys();
@@ -2953,6 +2957,7 @@ test('the first-limit card pairs compact actions and keeps posted evidence avail
   measure({ nativeEvent: { layout: { width: 952 } } });
   const desktop = view.render(props);
   assert.match(desktop, /overflow-hidden flex-row items-stretch.*Start with one limit.*Set monthly cap.*Add a category limit.*\$11\.25/);
+  assert.match(view.buttons.get('Set monthly cap').className, /!px-3/);
   assert.equal(controls.get(activityId).expanded, true);
   controls.get(calculationId).onPress();
   const calculation = view.render(props);
@@ -2962,12 +2967,15 @@ test('the first-limit card pairs compact actions and keeps posted evidence avail
   assert.equal(controls.get(calculationId).expanded, true);
 
   width = 320;
-  fontScale = 2;
-  measure({ nativeEvent: { layout: { width: 288 } } });
-  const largeText = view.render(props);
-  assert.match(largeText, /<h2>Start with one limit<\/h2><div class="items-start gap-2 ">Set monthly cap.*Category limit/);
-  assert.doesNotMatch(largeText, /overflow-hidden flex-row items-stretch/);
-  assert.equal(controls.get(calculationId).expanded, true);
+  measure({ nativeEvent: { layout: { width: 286 } } });
+  for (const enlargedScale of [1.15, 2]) {
+    fontScale = enlargedScale;
+    const largeText = view.render(props);
+    assert.match(largeText, /<h2>Start with one limit<\/h2><div class="items-start gap-2 ">Set monthly cap.*Category limit/);
+    assert.match(view.buttons.get('Set monthly cap').className, /!px-3/);
+    assert.doesNotMatch(largeText, /overflow-hidden flex-row items-stretch/);
+    assert.equal(controls.get(calculationId).expanded, true);
+  }
 });
 
 function carryReviewFixture({ applyCarry = () => 1, checkPlans } = {}) {
