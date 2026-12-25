@@ -447,6 +447,8 @@ export type FlexibleRoomRow = {
  * Pool flexible actuals, including eligible categories without limits and
  * uncategorized outflows. Fixed/irregular activity first reduces the reserve,
  * then affects cap headroom once. A due bill takes the place of its set-aside.
+ * Net credits on a funded category stay available to that category. Keep
+ * the credit portion visible without adding it twice to the reserve.
  */
 export function budgetFlexibleRoom(
   capCents: number | null,
@@ -460,6 +462,8 @@ export function budgetFlexibleRoom(
   let capSpent = flexSpent;
   let fixedReserve = 0n;
   let irregularReserve = 0n;
+  let fixedReserveCredit = 0n;
+  let irregularReserveCredit = 0n;
   let hasFlexPlan = false;
 
   for (const row of rows) {
@@ -476,8 +480,14 @@ export function budgetFlexibleRoom(
     } else {
       const commitment = BigInt(Math.max(planned, irregular));
       const remaining = commitment > 0n && commitment > spent ? commitment - spent : 0n;
-      if (row.bucket === 'fixed') fixedReserve += remaining;
-      else irregularReserve += remaining;
+      const credit = remaining > commitment ? remaining - commitment : 0n;
+      if (row.bucket === 'fixed') {
+        fixedReserve += remaining;
+        fixedReserveCredit += credit;
+      } else {
+        irregularReserve += remaining;
+        irregularReserveCredit += credit;
+      }
     }
   }
 
@@ -488,6 +498,8 @@ export function budgetFlexibleRoom(
     flexibleSpentCents: Number(flexSpent),
     fixedReserveCents: Number(fixedReserve),
     irregularReserveCents: Number(irregularReserve),
+    fixedReserveCreditCents: Number(fixedReserveCredit),
+    irregularReserveCreditCents: Number(irregularReserveCredit),
     planRemainingCents: availableFromPlans === null ? null : Number(availableFromPlans),
     capRemainingCents: availableFromCap === null ? null : Number(availableFromCap),
     remainingCents: availableFromPlans === null ? (availableFromCap === null ? null : Number(availableFromCap))
