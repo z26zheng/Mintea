@@ -1173,6 +1173,7 @@ function savedSignInScreen(platform, initial) {
     'expo-router': router, 'react-native': native, 'react-native-safe-area-context': {}, 'react-native-svg': {},
     '@expo/vector-icons/Ionicons': {}, '../BrandMark': {}, '../ui': {}, '../../lib/theme': {},
     '../../lib/formKeyboard': formKeyboard, '../../lib/authFlow': authFlow, '../../lib/useUnobscuredWindowHeight': {},
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
   });
   const { SavedSignInBoundary } = loadRoute('components/SavedSignInBoundary.tsx', {
     react: { useState, useRef: (current) => useState({ current })[0], useCallback },
@@ -2101,8 +2102,8 @@ test('release previews show the entire welcome page without offering unavailable
   assert.match(offline, /Personal accounts, bank connections and imports are unavailable/);
   assert.doesNotMatch(offline, /sign-in|dashboard|Start free|Developer setup|Supabase/);
   const configured = renderToStaticMarkup(createElement(LandingPage));
-  assert.match(configured, /href="\/sign-in"[^>]*>Sign in/);
-  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
+  assert.match(configured, /href="\/sign-in"[^>]*data-landing-auth[^>]*>Sign in/);
+  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*data-landing-auth[^>]*>Start free/);
   assert.match(configured, /href="\/preview"[^>]*data-landing-preview[^>]*>Try the demo/);
   const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
   assert.match(signedIn, /href="\/dashboard"[^>]*>Open app/);
@@ -2154,17 +2155,18 @@ test('Home keeps an interrupted browser sign-out visible and sends the reader ba
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
 });
 
-test('returning from the preview restores the exact homepage link once', () => {
+test('returning from preview or an account form restores the exact homepage link once', () => {
   let onFocus;
   const restored = [];
   const frames = new Map();
   let frame = 0;
   class Element {
-    constructor(opener) { this.opener = opener; }
-    closest(selector) { return selector === 'a[data-landing-preview]' ? this.opener : null; }
+    constructor(opener, kind) { this.opener = opener; this.kind = kind; }
+    closest(selector) { return selector.includes(`a[data-landing-${this.kind}]`) ? this.opener : null; }
   }
   const tour = new Element();
-  const child = new Element(tour);
+  const child = new Element(tour, 'preview');
+  const signup = new Element();
   const document = {};
   const LandingPage = loadLanding({
     react: { ...require('react'), useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
@@ -2190,10 +2192,14 @@ test('returning from the preview restores the exact homepage link once', () => {
   onFocus();
   flush();
   assert.deepEqual(restored, [tour]);
+  page.props.onClick({ target: new Element(signup, 'auth'), defaultPrevented: true });
+  onFocus();
+  flush();
+  assert.deepEqual(restored, [tour, signup]);
   page.props.onClick({ target: child, defaultPrevented: true });
   onFocus()();
   flush();
-  assert.deepEqual(restored, [tour]);
+  assert.deepEqual(restored, [tour, signup]);
 });
 
 test('native cold provider failures restore the switch form alongside any family invitation', () => {
