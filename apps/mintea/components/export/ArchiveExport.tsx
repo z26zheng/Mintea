@@ -117,6 +117,7 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
   }, []));
 
   function begin(next: 'prepare' | 'save') {
+    if (active.current) return null;
     const controller = new AbortController();
     active.current = controller;
     setError(null);
@@ -133,8 +134,9 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
   }
 
   async function prepare() {
-    if (active.current || !workspace.data || workspace.error || readerId !== session?.user.id) return;
+    if (!workspace.data || workspace.error || readerId !== session?.user.id) return;
     const controller = begin('prepare');
+    if (!controller) return;
     setApproved(false);
     setPreview(null);
     setProgress(0);
@@ -151,16 +153,20 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
         setPreview(next);
       }
     } catch (caught) {
-      if (active.current === controller) setError(caught instanceof Error ? caught.message : 'Could not prepare the archive.');
+      if (active.current === controller && !controller.signal.aborted) {
+        setError(caught instanceof Error ? caught.message : 'Could not prepare the archive.');
+      }
     } finally {
+      if (active.current === controller && controller.signal.aborted) setNotice('Archive preparation canceled.');
       controller.abort();
       finish(controller);
     }
   }
 
   async function download() {
-    if (active.current || !preview || !approved || readerId !== session?.user.id) return;
+    if (!preview || !approved || readerId !== session?.user.id) return;
     const controller = begin('save');
+    if (!controller) return;
     const stopWatchingBrowser = Platform.OS === 'web' ? watchBrowserFileHandoff(controller) : undefined;
     let retired = false;
     let started = false;
@@ -205,7 +211,9 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
     } finally {
       stopWatchingBrowser?.();
       if (active.current === controller && (controller.signal.aborted || handedOff === false)) {
-        setNotice('Archive export canceled. Your preview is still available.');
+        const sameScope = isCurrentSession() && currentScope.current.sessionScope === sessionScope &&
+          currentScope.current.accessRevision === accessRevision;
+        setNotice(sameScope ? 'Archive export canceled. Your preview is still available.' : 'Archive export canceled.');
       }
       if (!started) controller.abort();
       finish(controller);

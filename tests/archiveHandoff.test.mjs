@@ -18,6 +18,7 @@ function archiveScreen(platform = 'web') {
   let revision = 1;
   let cleanup;
   let verify = async () => {};
+  let preparation;
   let chooser;
   const shares = [];
   const handoffs = [];
@@ -52,7 +53,8 @@ function archiveScreen(platform = 'web') {
       revision, monitor: { getSnapshot: () => ({ revision, status: 'ready' }) },
     }) },
     '../../lib/archive': { ARCHIVE_EXCLUSIONS: [], ARCHIVE_LIMIT: 5000 },
-    '../../lib/archiveQueries': { prepareArchive: async () => preview, verifyArchiveBeforeSave: (...args) => verify(args[6]) },
+    '../../lib/archiveQueries': { prepareArchive: async () => { if (preparation) await preparation; return preview; },
+      verifyArchiveBeforeSave: (...args) => verify(args[6]) },
     '../../lib/fileHandoff': fileHandoff,
     '../../lib/saveFile': { saveTextFile: async (name, contents, mime, isCurrent, verify, options) => {
       handoffs.push(options);
@@ -84,7 +86,7 @@ function archiveScreen(platform = 'web') {
       visit(node.props.children);
     }
     visit(exports.ArchiveExport({ readerId: 'reader' }));
-    return nodes.find((node) => node.type === type && (!label || node.props.label === label))?.props;
+    return nodes.find((node) => node.type === type && (!label || node.props.label === label || node.props.children === label))?.props;
   }
   const button = (label) => find('Button', label);
   return { browser, button, shares, handoffs, error: () => find('ErrorNotice')?.message,
@@ -94,6 +96,8 @@ function archiveScreen(platform = 'web') {
     blur() { cleanup(); cleanup = undefined; },
     changeAppState: (state) => appStateEvents.forEach((callback) => callback(state)),
     waitForShare: (pending) => { chooser = pending; },
+    delayPreparation: (pending) => { preparation = pending; },
+    shows: (message) => Boolean(find('Text', message)),
   };
 }
 
@@ -121,6 +125,22 @@ test('archive cancellation and deadline keep the current preview but still requi
   assert.match(view.error(), /archive changed/);
   assert.equal(view.button('Download archive'), undefined);
   stuck.resolve();
+  assert.deepEqual(view.shares, []);
+});
+
+test('native backgrounding cancels archive preparation without showing a stale preview or an abort error', async () => {
+  const view = archiveScreen('ios');
+  const preparing = Promise.withResolvers();
+  view.delayPreparation(preparing.promise);
+  view.button('Prepare archive').onPress();
+  view.changeAppState('inactive');
+  view.changeAppState('active');
+  preparing.reject(new Error('Aborted'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(view.error(), undefined);
+  assert.equal(view.button('Save or share archive'), undefined);
+  assert.equal(view.button('Prepare archive').disabled, false);
+  assert.ok(view.shows('Archive preparation canceled.'));
   assert.deepEqual(view.shares, []);
 });
 
