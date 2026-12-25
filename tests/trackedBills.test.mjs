@@ -168,6 +168,36 @@ test('changed evidence cannot settle a reviewed due date and a removed match sta
     plan: { ...plans[0], classification: 'subscription', source_payment_id: 'detected-origin' } } }, privateChecking), false);
 });
 
+test('an observed ledger revision retires stale confirmations in current events and older review choices', () => {
+  const original = '2026-12-21T12:00:00.000001Z';
+  const edited = '2026-12-21T12:00:00.000002Z';
+  const current = { ...reviewedPayment, payment_revision: original };
+  const older = { ...current, nominal_date: '2025-11-23', payment_date: '2025-11-23', payment_id: 'older-payment' };
+  const baseline = { plans: [plan({ updated_at: billRevision, anchor_date: older.nominal_date })], accounts: [privateChecking],
+    reviewedPaymentMatches: [current, older] };
+  const activeEvent = (result) => result.events.find(({ nominalDate }) => nominalDate === current.nominal_date);
+
+  const incomplete = workspace(baseline);
+  assert.equal(activeEvent(incomplete).status, 'posted');
+  assert.ok(!incomplete.events.some(({ nominalDate }) => nominalDate === older.nominal_date));
+
+  const observed = workspace({ ...baseline, ledger: [payment({ updatedAt: original })] });
+  assert.equal(activeEvent(observed).reviewedPaymentMatch, current);
+  const changed = workspace({ ...baseline,
+    ledger: [payment({ updatedAt: edited, payee: 'other-merchant', normalizedName: 'other vendor' })],
+    paymentRevisions: new Map([[older.payment_id, edited]]) });
+  assert.equal(activeEvent(changed).status, 'expected');
+  assert.equal(activeEvent(changed).reviewedPaymentMatch, undefined);
+  assert.equal(changed.upcoming.find(({ nominalDate }) => nominalDate === current.nominal_date)?.amountCents, 1500);
+  assert.deepEqual(incomplete.reviewedPaymentMatches, [current, older]);
+  assert.deepEqual(changed.reviewedPaymentMatches, []);
+
+  const inferred = workspace({ ...baseline, ledger: [payment({ updatedAt: edited })] });
+  assert.equal(activeEvent(inferred).status, 'posted');
+  assert.equal(activeEvent(inferred).reviewedPaymentMatch, undefined);
+  assert.deepEqual(inferred.reviewedPaymentMatches, [older]);
+});
+
 test('a manual schedule supports one-time and annual dates, including leap-day anchors', () => {
   assert.deepEqual(billScheduleDates(plan({ cadence: 'once' }), { start: '2026-12-21', end: '2028-01-01' }), ['2026-12-23']);
   const annual = plan({ cadence: 'annual', anchor_date: '2028-02-29' });
