@@ -1798,6 +1798,18 @@ test('a saved bank purchase opens its exact account and returns focus to the acc
   }
 });
 
+test('a keyboard press can finish after an unchanged purchase renders again', () => {
+  const screen = transactionScreen({ platform: 'web', record: { household_id: 'home' },
+    bank: { account: { household_id: 'home' } } });
+  screen.render();
+  const button = screen.render()('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
+  assert.equal(button.disabled, false);
+  screen.render();
+  button.onPress({ currentTarget: {} });
+  button.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened.map(([href]) => href), [{ pathname: '/account/[id]', params: { id: 'checking' } }]);
+});
+
 test('the account action cannot leave an active edit or use an obsolete account snapshot', () => {
   const accountButton = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
   const setup = (options = {}) => transactionScreen({ record: { household_id: 'home' },
