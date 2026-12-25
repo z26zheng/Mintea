@@ -15,10 +15,10 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The current candidate adds the Plaid authorization fence at contract
-`20261225081000` after 235 migrations. Publication requires that contract
-and the exact matching Edge revision. A populated local upgrade passed
-at `1fa200ca`. The hosted cutover and checks remain pending.
+The current candidate checks dated balance exports in one snapshot at contract
+`20261225081500` after 236 migrations. Publication requires that contract
+and the exact matching Edge revision. The populated local upgrade passed at
+`5427dcb8`. The hosted cutover and checks remain pending.
 
 The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery](https://github.com/z26zheng/Mintea/pull/122), [Activity word search](https://github.com/z26zheng/Mintea/pull/121), [Family and phone changes](https://github.com/z26zheng/Mintea/pull/120), [bank returns](https://github.com/z26zheng/Mintea/pull/119) and [reviewed bank statements](https://github.com/z26zheng/Mintea/pull/118). Results below apply to the revisions tested at the time.
 
@@ -136,6 +136,16 @@ rollout and matching backend are verified. Store signing and provider
 approvals remain separate. [Auth return allowlist](RELEASE.md#auth-return-allowlist)
 
 ### Exporting a private balance history, December 25
+
+At `5427dcb8`, the populated local upgrade from 235 to 236 migrations
+preserved seven accounts, 303 transactions and 2,708 observations. The
+release check rejected 25 changes to the verification function, access
+rules and currency trigger. In a separate test account, PostgREST capped
+a direct query at 1,000 rows. The export check returned all 1,002
+readings with exact signed cents and a blank unknown currency. Changing
+a balance on an existing date changed the result. Another reader and a
+stale account revision both failed verification. WebKit repeated the
+320-pixel download and cancellation checks with the new function.
 
 At `e1ebb3a0`, WebKit opened a fictional CAD card on a 320-pixel screen.
 Closing the page during the final read canceled the first download.

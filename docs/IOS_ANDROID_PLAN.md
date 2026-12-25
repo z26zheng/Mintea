@@ -689,8 +689,8 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through all 235 migrations and
-   contract `20261225081000`. Verify the authorization cutover, row access,
+1. **Staging.** Rehearse a populated upgrade through all 236 migrations and
+   contract `20261225081500`. Verify the authorization cutover, row access,
    authentication assurance, private storage and the matching Edge revision.
    Verify email delivery and suppression in staging before enabling hosted
    delivery. [Release procedure](RELEASE.md)

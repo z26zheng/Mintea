@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225081000` after all 235
+The current candidate requires contract `20261225081500` after all 236
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -235,7 +235,9 @@ migrations and the exact build revision on the schema and Edge Functions.
    [reviewed CAMT statements](../supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql).
    Verify `20261225080000`, then apply the
    [bank authorization fence](../supabase/migrations/20261225081000_fence_plaid_exchange_cleanup.sql).
-   Verify `20261225081000` and a cleared deployment revision before deploying
+   Verify `20261225081000`, then apply the
+   [balance export verification](../supabase/migrations/20261225081500_verify_balance_history_export.sql).
+   Verify `20261225081500` and a cleared deployment revision before deploying
    workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with
    the [release probe](../scripts/deploy-backend.mjs). The probe also
@@ -341,7 +343,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261225081000@<full commit SHA>` for the exact build.
+   `20261225081500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -370,6 +372,19 @@ Web builds check the stylesheets linked from the exported HTML. If the
 layout utilities are missing, repeat the export with a clean Metro cache.
 Treat literal `@tailwind` directives in the shipped CSS as a build failure.
 Verify a phone and desktop layout before promotion.
+
+### Dated balance export checks
+
+- With more than 1,000 readings, compare the downloaded file with every
+  stored date. Include exact cents beyond JavaScript's safe integer range,
+  a debt overpayment and an investment whose recorded currency is missing.
+  The CSV must leave that currency blank even if a portfolio label exists.
+- Change a historical amount between the initial read and the final
+  check. Require a refresh even if the date count and account revision
+  stayed the same. Repeat after access changes and while hiding the page.
+- Verify the reader's permissions and row policies, the currency trigger
+  and the exact SQL for `verify_balance_history_export`. The final check
+  reads every date and the current account in one statement.
 
 ### Saved bank authorization checks
 

@@ -380,7 +380,9 @@ all available readings for that account. The file includes dates, amounts
 and known currencies. It omits names and account identifiers. A blank
 currency means the original reading has no verified denomination. A
 debt appears as a positive amount owed, with overpayments shown as
-negative. Mintea checks the full history again before releasing the file.
+negative. A portfolio label cannot fill a gap in the recorded currency.
+Mintea checks the entire history at once before saving. If someone
+corrects an amount, refresh and review the change before trying again.
 
 When importing an export, remove today's reading, separate currencies and
 confirm missing denominations against your records. Divide long histories
