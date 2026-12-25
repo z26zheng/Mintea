@@ -16,6 +16,7 @@ export function useEvidenceFocus(scope: string | object, ready: boolean, fallbac
     opener: Element | null;
     fallbackKey: string | undefined;
     departed: boolean;
+    stillCurrent?: () => boolean;
   } | null>(null);
   const idFor = useCallback((key: string) => `${prefix}-${key}`, [prefix]);
 
@@ -32,10 +33,11 @@ export function useEvidenceFocus(scope: string | object, ready: boolean, fallbac
       if (!nativeTarget) return;
       const frame = requestAnimationFrame(() => {
         if (pending.current !== target) return;
+        pending.current = null;
+        if (target.stillCurrent && !target.stillCurrent()) return;
         const find = (key?: string) => key ? nativeTarget(key) : undefined;
         const control = find(target.key) ?? find(target.fallbackKey) ?? (fallback.current as View | null);
         if (control) AccessibilityInfo.sendAccessibilityEvent(control, 'focus');
-        pending.current = null;
       });
       return () => cancelAnimationFrame(frame);
     }
@@ -45,6 +47,10 @@ export function useEvidenceFocus(scope: string | object, ready: boolean, fallbac
     const find = (key: string | undefined) => key ? document.getElementById(idFor(key)) : null;
     function restore() {
       if (pending.current !== target || !target) return;
+      if (target.stillCurrent && !target.stillCurrent()) {
+        pending.current = null;
+        return;
+      }
       const result = focusReturnedControl({
         opener: find(target.key) ?? target.opener,
         fallback: () => find(target.fallbackKey) ?? fallback.current,
@@ -56,10 +62,10 @@ export function useEvidenceFocus(scope: string | object, ready: boolean, fallbac
     return () => cancelAnimationFrame(frame);
   }, [fallback, focused, idFor, nativeTarget, ready, scope, update]);
 
-  function remember(key?: string, fallbackKey?: string) {
+  function remember(key?: string, fallbackKey?: string, stillCurrent?: () => boolean) {
     if (Platform.OS !== 'web' && !nativeTarget) return;
     const target = {
-      scope, key, fallbackKey,
+      scope, key, fallbackKey, ...(stillCurrent && { stillCurrent }),
       opener: Platform.OS === 'web' && document.activeElement !== document.body ? document.activeElement : null,
       departed: false,
     };
