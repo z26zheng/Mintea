@@ -133,12 +133,16 @@ Its member-bound claims and reads recheck live session assurance.
 Credit review dates are owner-only rows and stale writes require a fresh
 review. [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md)
 
-The release gate requires schema contract `20261225084000` after 239
+The release gate requires schema contract `20261225134000` after 240
 migrations and the matching Edge revision. The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.
 A retry gets the original counts. A legacy receipt with no expected count
 keeps that value unknown. Cached webhook writes keep their existing response.
+The [coverage protection](../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql)
+records the two balance endpoints separately. Each needs a current,
+complete result to clear its warning. Transaction webhooks keep using the
+cached balance endpoint.
 
 At `74314a17`, 61 API scenarios
 passed after the populated upgrade. Manual plan edits preserve dates due

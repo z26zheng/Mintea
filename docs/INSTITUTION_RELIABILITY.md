@@ -23,9 +23,12 @@ against a verified provider catalog when comparing coverage.
 - `recorded_failure` covers unsupported Items, recorded sign-in or other Item
   errors, revocations, and expired consent. `consent_expiring` covers saved
   warnings or consent due to expire within 14 days.
-- `unsupported` combines saved Items with a non-healthy status and either
-  `ITEM_NOT_SUPPORTED` or `INSTITUTION_NO_LONGER_SUPPORTED`. Both contribute
-  to `recorded_failure` and route the owner to statement import. Temporary
+- `unsupported` includes saved Items with `ITEM_NOT_SUPPORTED` or
+  `INSTITUTION_NO_LONGER_SUPPORTED` in their current error state. It also
+  includes a pending rejection from the cached or real-time balance endpoint
+  when the rest of the connection is healthy. A successful transaction
+  refresh can coexist with either rejection. Both count toward
+  `recorded_failure` and route the owner to statement import. Temporary
   provider unavailability and product-specific errors do not qualify.
 - `reconnect_suggested` estimates eligibility for the owner-facing reconnect
   prompt from saved Item status and consent. Each unsupported Item is excluded.

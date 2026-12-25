@@ -64,6 +64,23 @@ Mintea keeps the connection and its history. A Family member can see when
 updates stop on a shared account. Only the connection owner sees the diagnostic
 and can manage the connection.
 
+A permanent rejection during initial account setup or a reconnect can
+also lead to this option. Mintea checks the owner and saved connection
+version before recording the rejection. A reconnect response for a
+different bank cannot establish the cause. When consent is revoked, a
+delayed error or a sign-in webhook cannot restore access. Mintea must
+verify the reconnected bank.
+
+Transaction and balance refreshes can have different results. With
+[balance coverage protection](../../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql),
+a successful transaction download leaves any outstanding balance warning
+in place. Check the latest balance with your bank. Statement imports can
+fill gaps in activity but leave balances unchanged. A complete, current
+balance update clears only the warning for
+the endpoint that supplied the update. An older response, an empty or
+partial observation, or a replay cannot clear a newer warning.
+A rejected balance request never changes a balance or creates a snapshot.
+
 The iOS build can claim a separate bank return path. A fresh launch
 after the system terminated the app opens connection review. Android
 uses its registered app package. Keep release checks open for hosted
