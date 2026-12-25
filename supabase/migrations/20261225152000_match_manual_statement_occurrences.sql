@@ -534,7 +534,7 @@ $$;
 do $release$
 begin
   update mintea_deploy.backend set contract = '20261225152000', revision = null
-    where singleton and contract = '20261225134000';
+    where singleton and contract = '20261225141500';
   if not found then
     raise exception 'Could not verify the previous Mintea backend contract';
   end if;

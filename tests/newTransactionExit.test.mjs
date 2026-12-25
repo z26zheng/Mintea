@@ -63,7 +63,6 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
   let refresh = Promise.resolve();
   const refreshed = [];
   let reportingDay = '2026-12-21';
-  let motionAllowed = false;
   let online = true;
   let blocksEarlierRecording = false;
   let sessionScope = {};
@@ -206,7 +205,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
       expo.useRouter().push(href);
     } },
     '../../lib/useDismiss': { useDismiss: () => () => { assert.equal(removeGuard, null); commands.push(['dismiss']); } },
-    '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
     '../../components/BillDateInput': { BillDateInput: 'BillDateInput' },
@@ -224,11 +223,10 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     '../../components/overview/MonthlyCards': { LeafContours: 'LeafContours' },
   }, browser, '\nexport { NewTransaction };', timers);
 
-  function render() {
+  function render(attachRefs) {
     at = 0;
     queue = [];
     const tree = NewTransaction();
-    queue.forEach((effect) => effect());
     const nodes = [];
     function walk(element) {
       if (Array.isArray(element)) return element.forEach(walk);
@@ -237,9 +235,12 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
       walk(element.props.children);
     }
     walk(tree);
-    return (type, label) => nodes.find((node) => (node.type === type || node.type.name === type)
+    const get = (type, label) => nodes.find((node) => (node.type === type || node.type.name === type)
       && (label === undefined || (typeof label === 'function' ? label(node.props) : node.props.label === label)
         || (node.type === 'Pressable' && [].concat(node.props.children).some((child) => child?.props?.children === label))))?.props;
+    attachRefs?.(get);
+    queue.forEach((effect) => effect());
+    return get;
   }
   return {
     render, commands, requests, catalog, profile, categories, modalOpeners, handoff, persisted, cleared, captured,
@@ -266,7 +267,6 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
       slots.length = 0;
       accessRevision++;
     },
-    setMotionAllowed(value) { motionAllowed = value; },
     setReportingDay(value) { reportingDay = value; },
     setOnline(value) { online = value; },
     setEntryKind(value) { entryKind = value; },
@@ -399,25 +399,60 @@ test('a direct transfer leaves a suggested source clean and preserves its scope 
   assert.deepEqual(screen.requests, []);
 });
 
-test('an invalid new transaction reveals its errors after render and uses the current motion preference', () => {
-  const screen = draftScreen('web');
-  let get = screen.render();
-  const scrolls = [];
-  get('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+const validationSummary = (get) => get('Text', (props) => props.accessible && props.accessibilityRole === 'header' && props.ref);
 
-  get('Header').onSave();
-  assert.deepEqual(scrolls, []);
-  get = screen.render();
-  assert.equal(get('ErrorNotice').message, 'Check the highlighted fields before recording.');
-  assert.deepEqual(scrolls, [{ y: 0, animated: false }]);
+test('each rejected Record focuses the first specific error on web and native without writing a draft', () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const screen = draftScreen(os, { width: 320, fontScale: 2 });
+    const events = [];
+    let get = screen.render();
+    get('ScrollView').ref.current = { scrollTo: (options) => events.push(options) };
+    const render = () => screen.render((form) => {
+      const summary = validationSummary(form);
+      if (summary) summary.ref.current = { message: summary.children, focus: () => events.push(summary.children) };
+    });
+    const focused = () => os === 'web' ? events.filter((event) => typeof event === 'string')
+      : screen.commands.filter(([event]) => event === 'focus').map(([, target]) => target.message);
+    const submit = (message) => {
+      get('Header').onSave();
+      get = render();
+      assert.equal(validationSummary(get).children, message);
+      assert.equal(validationSummary(get).tabIndex, os === 'web' ? -1 : undefined);
+      assert.equal(focused().at(-1), message);
+      assert.deepEqual(screen.requests, []);
+    };
 
-  screen.setMotionAllowed(true);
-  get = screen.render();
-  assert.equal(scrolls.length, 1);
-  get('Header').onSave();
-  screen.render();
-  assert.deepEqual(scrolls, [{ y: 0, animated: false }, { y: 0, animated: true }]);
-  assert.deepEqual(screen.requests, []);
+    submit('Choose an account.');
+    get('PickerField', 'Account').onPress();
+    const picker = screen.render()('AccountPicker');
+    picker.onSelect(screen.catalog.data[0]);
+    picker.onClose();
+    get = render();
+    assert.deepEqual(focused(), ['Choose an account.']);
+
+    const amountError = 'Enter a positive amount with up to two decimal places.';
+    submit(amountError);
+    assert.equal(get('Field', 'Amount (USD)').error, amountError);
+    submit(amountError);
+    assert.deepEqual(focused().slice(-2), [amountError, amountError]);
+
+    get('Field', 'Amount (USD)').onChangeText('12.34');
+    get('BillDateInput').onChange('2026-02-30');
+    get = render();
+    assert.equal(focused().at(-1), amountError);
+    submit('Enter a calendar date in 1900 or later.');
+    get('BillDateInput').onChange('2026-12-20');
+    get = render();
+    submit('Enter a description.');
+
+    get('Field', 'Description').onChangeText('Lunch');
+    get = render();
+    assert.equal(validationSummary(get), undefined);
+    get('Header').onSave();
+    assert.equal(screen.requests.length, 1);
+    assert.equal(screen.requests[0].input.amountCents, 1234);
+    assert.deepEqual(events.filter((event) => typeof event !== 'string'), Array.from({ length: 5 }, () => ({ y: 0, animated: false })));
+  }
 });
 
 test('direct activity entry offers a usable next step only after confirming the ledger and profile', () => {
@@ -1744,6 +1779,26 @@ test('an amount entered with a native decimal-comma keypad records the intended 
   assert.equal(screen.requests[0].input.amountCents, 1234);
 });
 
+test('new transactions record exact localized cents and reject signs, groups and excess precision before writing', () => {
+  for (const [os, locale, amount] of [['ios', 'ar-EG', '١٢٫٣٤'], ['android', 'fa-IR', '۱۲٫۳۴'], ['web', 'en-US', '١٢٫٣٤']]) {
+    const screen = draftScreen(os, { link: 'checking', locale });
+    let get = screen.render();
+    get('Field', 'Description').onChangeText('Tea');
+    for (const invalid of ['-١٢٫٣٤', '٠', '١٬٢٣٤٫٥٦', '١٢٫٣٤٥']) {
+      get('Field', 'Amount (USD)').onChangeText(invalid);
+      get = screen.render();
+      assert.equal(get('TransactionAmount'), undefined);
+      get('Header').onSave();
+      assert.deepEqual(screen.requests, []);
+    }
+    get('Field', 'Amount (USD)').onChangeText(amount);
+    get = screen.render();
+    assert.equal(get('TransactionAmount').cents, -1234);
+    get('Header').onSave();
+    assert.equal(screen.requests[0].input.amountCents, 1234);
+  }
+});
+
 test('web activity rejects ambiguous three-place comma decimals and records the signed preview’s magnitude', () => {
   const screen = draftScreen('web', { link: 'checking', locale: 'fr-FR' });
   let get = screen.render();
@@ -1802,7 +1857,10 @@ test('a narrow Refund form previews the incoming credit and requires a verified 
   form('Button', 'Record and add receipt').onPress();
   screen.saveShortcut();
   assert.deepEqual(screen.requests, []);
-  assert.match(screen.render()('PickerField', 'Original expense category (required)').error, /available expense category/);
+  form = screen.render();
+  const categoryError = form('PickerField', 'Original expense category (required)').error;
+  assert.match(categoryError, /available expense category/);
+  assert.equal(validationSummary(form).children, categoryError);
 
   screen.render()('PickerField', 'Original expense category (required)').onPress();
   const picker = screen.render()('CategoryPicker');

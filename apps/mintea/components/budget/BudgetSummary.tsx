@@ -31,6 +31,16 @@ function AmountLine({ label, value, short = false }: { label: string; value: str
   </View>;
 }
 
+function ReserveLines({ bucket, total, credit = 0 }: {
+  bucket: 'Fixed' | 'Irregular'; total: number; credit?: number;
+}) {
+  if (total <= 0) return null;
+  return <>
+    <AmountLine label={`${bucket} reserves`} value={formatMoney(total - credit)} />
+    {credit > 0 ? <AmountLine label={`${bucket} category credits`} value={formatMoney(credit)} /> : null}
+  </>;
+}
+
 export function BudgetSummary({
   summary, room, cap, limits, unplannedCents, overCount, incomplete, partialActivity, cachedActivity = false, loadingRoom, capLoading, capError,
   future, postedThrough, transactions, onCap, capTrigger, canAdd, onAdd, allowance, starter = false,
@@ -75,6 +85,7 @@ export function BudgetSummary({
   const daily = verifiedActivity && !future && !incomplete && !loadingRoom && summary && room?.remainingCents != null ? allowance : null;
   const dailyChange = daily && daily.plannedDailyCents !== null ? daily.dailyCents - daily.plannedDailyCents : null;
   const hasReserves = Boolean(room && (room.fixedReserveCents > 0 || room.irregularReserveCents > 0));
+  const hasReservedCredits = Boolean(room && (room.fixedReserveCreditCents > 0 || room.irregularReserveCreditCents > 0));
   const basis = summary?.basis === 'cap' ? 'After spending, credits and reserves'
     : summary?.basis === 'flexible' ? 'After spending and credits in your flexible budget'
       : 'Only categories with monthly limits';
@@ -229,13 +240,16 @@ export function BudgetSummary({
           {verifiedActivity && hasCap && !capError && !capLoading && (hasReserves || !room) ? (
             <AmountLine label="Cap room before reserves" value={remainingLabel(cap.remainingCents)} short={cap.remainingCents < 0} />
           ) : null}
-          {room?.capRemainingCents !== null && room?.capRemainingCents !== undefined ? <>
-            {room.fixedReserveCents > 0 ? <AmountLine label="Fixed reserves" value={formatMoney(room.fixedReserveCents)} /> : null}
-            {room.irregularReserveCents > 0 ? <AmountLine label="Irregular reserves" value={formatMoney(room.irregularReserveCents)} /> : null}
+          {verifiedActivity && hasCap && !capLoading && !capError && room?.capRemainingCents != null ? <>
+            <ReserveLines bucket="Fixed" total={room.fixedReserveCents} credit={room.fixedReserveCreditCents} />
+            <ReserveLines bucket="Irregular" total={room.irregularReserveCents} credit={room.irregularReserveCreditCents} />
             <AmountLine label={hasReserves ? 'Cap room after reserves' : 'Cap room'}
               value={remainingLabel(room.capRemainingCents)} short={room.capRemainingCents < 0} />
+            {hasReservedCredits ? <Text className={muted}>
+              Credits above this month’s spending stay available in their original categories.
+            </Text> : null}
           </> : null}
-          {room?.planRemainingCents !== null && room?.planRemainingCents !== undefined ? <>
+          {verifiedActivity && room?.planRemainingCents != null ? <>
             <AmountLine label="Flexible category limits" value={formatMoney(room.flexiblePlannedCents ?? 0)} />
             <AmountLine label={room.flexibleSpentCents < 0 ? 'Flexible net credit' : 'Flexible net posted'} value={formatMoney(Math.abs(room.flexibleSpentCents))} />
             <AmountLine label="Room under flexible limits" value={remainingLabel(room.planRemainingCents)} short={room.planRemainingCents < 0} />

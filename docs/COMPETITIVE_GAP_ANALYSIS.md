@@ -1,7 +1,7 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
 Updated December 25, 2026. The Mintea column includes work tested locally
-through `e097c099`. The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining
+through `d986bac6`. The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining
 validation and external approvals.
 
 ## Method and findings
@@ -23,7 +23,10 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   posting dates. A reader can check a delayed import or payment update
   before trying to save again. A detailed Rocket Money CSV leaves rows
   with incomplete account details out of the selected source. Review the
-  exclusions before moving the rest of a ledger.
+  exclusions before moving the rest of a ledger. A bank or card statement
+  with no matching account can start a [manual account](roadmap/P8-connectivity.md#review-a-bank-statement)
+  in the file’s currency. Creating it still requires a separate destination
+  review before any charge posts.
   The [everyday checks](PRODUCT_REVIEW.md#everyday-checks-december-24)
   cover where to find the controls and what should survive a switch.
   [WebKit checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)

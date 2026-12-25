@@ -40,12 +40,22 @@ export async function fetchManualTransactionMoveTargets(
   }).abortSignal(signal));
 }
 
-export async function moveManualTransaction(client: MinteaClient, move: ReviewedManualTransactionMove) {
-  return unwrap(await client.rpc('move_manual_transaction', {
+function manualTransactionMoveArgs(move: ReviewedManualTransactionMove) {
+  return {
     p_id: move.id, p_revision: move.revision, p_request_id: move.requestId,
     p_source_id: move.target.source_id, p_source_revision: move.target.source_revision,
     p_destination_id: move.target.destination_id, p_destination_revision: move.target.destination_revision,
-  }));
+  };
+}
+
+export async function moveManualTransaction(client: MinteaClient, move: ReviewedManualTransactionMove) {
+  return unwrap(await client.rpc('move_manual_transaction', manualTransactionMoveArgs(move)));
+}
+
+export async function checkManualTransactionMove(
+  client: MinteaClient, move: ReviewedManualTransactionMove, signal: RequestSignal,
+) {
+  return unwrap(await client.rpc('check_manual_transaction_move', manualTransactionMoveArgs(move)).abortSignal(signal));
 }
 
 export async function fetchTransactionEditorSnapshot(client: MinteaClient, transactionId: string, signal?: RequestSignal) {

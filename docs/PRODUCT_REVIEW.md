@@ -15,12 +15,19 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The populated PostgreSQL 17 upgrade at `e097c099` passed through 242
+The populated PostgreSQL 17 upgrade at `d986bac6` passed through 243
 migrations and reached contract `20261225161000`. It retained seven accounts,
 303 transactions and 2,708 observations. All 61 local API scenarios passed.
 The balance export matched 1,002 observations across the API page boundary.
-The release checks rejected 58 changes to balance coverage and 26 to the
-statement contract.
+The release checks rejected 58 changes to balance coverage, 44 to the
+interrupted move controls and 26 to the statement contract.
+
+In WebKit at `cfe50714`, adding an unrelated account left an unconfirmed
+purchase move locked. Renaming the destination disabled retry. Checking
+the move restored the original account, and the server rejected a delayed
+copy of that request. The first database rehearsal caught a missing
+restrictive policy on the recovery table. The corrected upgrade passed
+the multifactor checks, including rejection of a weakened policy.
 
 Before the upgrade, five postings could flag all seven QFX charges as
 possible matches. The same fixture now leaves the two unmatched charges
@@ -47,7 +54,7 @@ nothing and left the balance unchanged. A separate check switched from
 a Canadian dollar card statement to a U.S. dollar card statement
 and required fresh confirmation of the destination.
 
-All 16 local ledger checks passed at `e097c099`. The earlier full run at
+All 16 local ledger checks passed at `d986bac6`. The earlier full run at
 `90888765` passed 4,104 Node, 39 Python and 100 Deno tests, both workspace
 typechecks, the web build, 21 Expo Doctor checks and both native exports.
 
@@ -68,7 +75,7 @@ invalidates replies to requests made before the repair. All 100 Deno
 tests passed on that revision.
 
 **Hosted release remains blocked.** On December 25 the read-only check
-against `e097c099` returned HTTP 404 for the release RPC and four Edge
+against `d986bac6` returned HTTP 404 for the release RPC and four Edge
 routes. Eleven routes responded without the required release revision.
 The public domain served HTML on all five checked routes but the four
 public information pages lacked their canonical links and publisher
@@ -160,6 +167,16 @@ setup. After a Canadian dollar OFX selection, changing to a U.S. dollar
 QBO file required a fresh confirmation. The preview made no writes.
 Confirmation recorded one $12.75 charge on the chosen card and left all
 balances unchanged.
+
+At `ea6c47bd`, WebKit started in an empty USD household with a CAD
+credit card statement. At 390 × 844 the name, opening balance, visibility
+and **Add account** all fit. At 320 × 568 with 200% text the expanded
+choices reflowed. Escape returned focus to **Review type and currency**.
+Canceling preserved the selected file. An incompatible choice blocked
+saving. **Use statement details** kept the name and balance and focused
+**Add account**. Saving created one private CAD card. Only after a
+separate destination selection and confirmation did the $12.75 purchase
+appear. The recorded card balance stayed at zero.
 
 Local WebKit at `0781a0d5` used fictional data after applying
 240 migrations through contract `20261225134000`. At 320 and 390 pixels

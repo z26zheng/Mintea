@@ -26,6 +26,7 @@ ENTRIES = {
     "ios": "Payload/Mintea.app/EXConstants.bundle/app.config",
 }
 STORE_SITE_CHECK = ["node", "scripts/check-client-export.mjs", "store-site"]
+IOS_STORE_SITE_CHECK = [*STORE_SITE_CHECK, "--ios-bank-return"]
 
 
 class StoreSubmissionTest(unittest.TestCase):
@@ -92,14 +93,14 @@ class StoreSubmissionTest(unittest.TestCase):
             self.verify("android", self.package("android"), bundletool=False)
         self.assertEqual(self.calls, [])
 
-    def test_checks_the_published_association_only_for_an_opted_in_ios_upload(self):
+    def test_checks_the_published_bank_return_and_association_only_for_an_opted_in_ios_upload(self):
         artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
         self.assertEqual(self.verify("ios", artifact, env=IOS_PLAID_ENV), hashlib.sha256(artifact.read_bytes()).hexdigest())
         self.assertEqual(len(self.calls), 5)
         site, _ = self.calls[2]
         association, settings = self.calls[3]
         backend, _ = self.calls[4]
-        self.assertEqual(site, STORE_SITE_CHECK)
+        self.assertEqual(site, IOS_STORE_SITE_CHECK)
         self.assertEqual(association, ["node", "scripts/plaid-ios-association.mjs"])
         self.assertEqual(settings, {"MINTEA_EAS_PROJECT_ID": PROJECT, **IOS_PLAID_ENV})
         self.assertEqual(backend[-1], REVISION)
@@ -107,6 +108,7 @@ class StoreSubmissionTest(unittest.TestCase):
         self.calls.clear()
         self.verify("android", self.package("android", extra=IOS_PLAID_EXTRA), env=IOS_PLAID_ENV)
         self.assertEqual(len(self.calls), 4)
+        self.assertEqual(self.calls[2][0], STORE_SITE_CHECK)
         self.assertNotIn(association, [command for command, _ in self.calls])
 
     def test_rejects_mismatched_ios_opt_in_before_running_any_checks(self):
@@ -130,14 +132,14 @@ class StoreSubmissionTest(unittest.TestCase):
     def test_failed_published_site_stops_before_other_remote_checks(self):
         def fail_site(command, env, failure, timeout):
             self.calls.append(command)
-            if command == STORE_SITE_CHECK:
+            if command == IOS_STORE_SITE_CHECK:
                 raise ValueError(failure)
 
         artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
         with self.assertRaisesRegex(ValueError, "published store pages could not be verified"):
             self.verify("ios", artifact, env=IOS_PLAID_ENV, run=fail_site)
         self.assertEqual(len(self.calls), 3)
-        self.assertEqual(self.calls[-1], STORE_SITE_CHECK)
+        self.assertEqual(self.calls[-1], IOS_STORE_SITE_CHECK)
 
     def test_local_validation_failure_stops_checks_and_artifact_changes_are_rejected(self):
         artifact = self.package("ios")

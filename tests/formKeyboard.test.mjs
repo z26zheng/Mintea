@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { decimalFormAmount, decimalFormUnits, formKeyboardDismissMode, formSubmitProps } from '../apps/mintea/lib/formKeyboard.ts';
+import { parseManualAccountAmount } from '../packages/core/src/domain/manualAccounts.ts';
+import { parseHoldingMicros } from '../packages/core/src/domain/holdings.ts';
 
 test('scrolling a form into view keeps web focus while native users can swipe away the keyboard', () => {
   assert.equal(formKeyboardDismissMode('web'), 'none');
@@ -41,6 +43,21 @@ test('a thousands group requires a decimal-point locale', () => {
   assert.equal(decimalFormAmount('1,234.56', 'en-US'), '1,234.56');
 });
 
+test('ungrouped Arabic and Persian drafts reach the exact cents parser with their signs intact', () => {
+  for (const [text, cents] of [
+    ['١٢٫٣٤', 1234], ['۱۲٫۳۴', 1234], ['١٢.٣٤', 1234], ['12٫34', 1234],
+    ['٫٥', 50], ['١٢٫', 1200], ['۰٫۰۰', 0], ['−۱۲٫۳۴', -1234],
+    ['\u061c-١٢٫٣٤', -1234], ['\u200e−۱۲٫۳۴', -1234],
+  ]) {
+    assert.equal(parseManualAccountAmount(decimalFormAmount(text, 'en-US') ?? ''), cents, text);
+  }
+  assert.equal(decimalFormAmount('\u061c+١٢٫٣٤', 'ar-EG'), '+12.34');
+  for (const text of ['١٬٢٣٤٫٥٦', '١,٢٣٤', '١٢٫٣.٤', '١٢٫٣٫٤', '١٢٫٣٤٥', '١٢e٣', '١٢\u200f٣٤', '٫', '٩٠٠٧١٩٩٢٥٤٧٤٠٩٫٩٢']) {
+    assert.equal(parseManualAccountAmount(decimalFormAmount(text, 'ar-EG') ?? ''), null, text);
+  }
+  assert.equal(parseManualAccountAmount(decimalFormAmount('٩٠٠٧١٩٩٢٥٤٧٤٠٩٫٩١', 'ar-EG') ?? ''), Number.MAX_SAFE_INTEGER);
+});
+
 test('fractional units accept six places and distinguish them from grouped entries', () => {
   assert.equal(decimalFormUnits('1,234', 'fr-FR'), '1.234');
   assert.equal(decimalFormUnits('1,234', 'en-US'), '1,234');
@@ -51,4 +68,7 @@ test('fractional units accept six places and distinguish them from grouped entri
   assert.equal(decimalFormUnits(',000001', 'fr-FR'), '.000001');
   assert.equal(decimalFormUnits('1,2345678', 'fr-FR'), null);
   assert.equal(decimalFormUnits('0,000001', 'de-DE'), '0.000001');
+  assert.equal(parseHoldingMicros(decimalFormUnits('۱٫۲۳۴۵۶۷', 'fa-IR') ?? ''), 1234567);
+  assert.equal(parseHoldingMicros(decimalFormUnits('۱٫۲۳۴۵۶۷۸', 'fa-IR') ?? ''), null);
+  assert.equal(parseHoldingMicros(decimalFormUnits('١٬٢٣٤', 'ar-EG') ?? ''), null);
 });

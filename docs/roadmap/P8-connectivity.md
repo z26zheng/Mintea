@@ -176,12 +176,26 @@ the import, export and archive headers stay visible over long reviews.
 
 ## Review a bank statement
 
-Open **Activity → Import → Choose statement file** on web, iOS or Android.
+Open **Import transactions** from Activity, then choose **Choose
+statement file** on web, iOS or Android. On narrow phones the import
+action is under **Actions**.
 Mintea’s file import is free. Choose a CSV export, an OFX, QFX or
 QuickBooks Web Connect (`.qbo`) bank or card statement, or a CAMT.053
 bank statement. The account picker shows only destinations that match
 the file’s account type and currency. If the list is empty, choose
-**Add manual account** or select another file. A changed account needs
+**Add manual account** or select another file.
+
+When the file identifies a supported account type and currency, the
+account form starts with those details. Select **Review type and currency**
+to check them. **Use statement details** corrects an incompatible choice
+and keeps the name and balance you entered. Use the amount owed for
+a card debt or select **Credit balance** for a card in credit. The
+suggestion stays in memory for the current sign-in, household and
+access level. The account form URL contains no statement details. If the
+form is reopened without a current suggestion, reopen the statement in
+Import before adding the account.
+
+After saving, choose the new account in Import. A changed account needs
 a fresh selection. Confirm the source and destination, then choose
 **Preview import**. Confirmation includes every row
 marked new. For each possible match, decide whether it represents a separate

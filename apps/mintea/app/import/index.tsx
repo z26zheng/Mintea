@@ -265,6 +265,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker'>();
   useEffect(() => {
     if (!focused) return;
+    statementDestination.accountCreation.clear(routeKey);
     void receipt.settleStatement(monitor);
     if (!resumeFocus) return;
     setResumeFocus(false);
@@ -272,7 +273,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     // Leave a reader who has moved to another control alone.
     if (Platform.OS !== 'web' || typeof document === 'undefined' || document.activeElement === document.body ||
         document.activeElement?.matches('main,[inert] *,[aria-hidden="true"] *')) focus.request('destination');
-  }, [focused, receipt, monitor, resumeFocus]);
+  }, [focused, receipt, monitor, resumeFocus, routeKey, statementDestination]);
   const { width, fontScale } = useWindowDimensions();
   // Three equal desktop columns have less room than a wide phone.
   const formatWidth = (width >= 1024 ? 290 : width - 74) / fontScale;
@@ -340,10 +341,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [bridge, destinations.scopeChanged, focused, profileUnavailable, receipt, retirePreview]);
   const bankStatement = source?.bankStatement;
   const fileStatement = bankStatement?.format === 'simplefin' ? undefined : bankStatement;
+  const statementAccountType = fileStatement?.accountType === 'credit-card' ? 'credit' : 'depository';
   const bankAccountLabel = bridge ? 'manual bank account or card' : bankStatement?.accountType === 'credit-card' ? 'credit card' : 'bank account';
   const importable = bridge ? bridgeDestinations.filter(({ currency }) => currency === bridge.account.currency) : destinations.eligible;
   const destinationAccounts = fileStatement ? importable.filter(({ type, currency }) =>
-    currency === fileStatement.currency && type === (fileStatement.accountType === 'bank' ? 'depository' : 'credit')) : importable;
+    currency === fileStatement.currency && type === statementAccountType) : importable;
   const currentDestination = destinationAccounts.find(({ id }) => id === accountChoice?.id);
   const selected = fileStatement && currentDestination && accountChoice && !sameStatementDestination(currentDestination, accountChoice)
     ? undefined : currentDestination;
@@ -689,12 +691,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [exit.confirmation, exit.confirmReset, focused, sourceChange]);
 
   function addManualAccount(opener: unknown = manualAccountTrigger.current) {
-    if (activeRequest.current || accountEditorBlocked || bridge) return;
+    if (activeRequest.current || accountEditorBlocked || bridge || !navigation.isFocused() || !isCurrentSession()) return;
+    const access = monitor.getSnapshot();
+    if (!scope || access.status !== 'ready' || access.revision !== revision) return;
     receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
       source, columns, showColumns, sourceValue, confirmedSingleAccount, formats, mappings, sessionScope,
     } : null);
+    if (fileStatement) {
+      statementDestination.accountCreation.remember({
+        type: statementAccountType, currency: fileStatement.currency, originatingRoute: routeKey,
+        viewer: readerId, householdId, revision, sessionScope,
+      });
+    } else {
+      statementDestination.accountCreation.clear(routeKey);
+    }
     if (Platform.OS !== 'web') Keyboard.dismiss();
-    openModal('/account/new', opener, () => destinationTrigger.current ?? manualAccountTrigger.current);
+    // Keep the editor restricted even if the private one-shot hint expires
+    // before the account route mounts. The route carries only the origin flag.
+    openModal(fileStatement ? { pathname: '/account/new', params: { fromStatement: '1' } } : '/account/new',
+      opener, () => destinationTrigger.current ?? manualAccountTrigger.current);
   }
 
   function recordMapping(sourceKey: string | undefined, destination: CsvImportDestination, outcome?: CsvImportOutcome) {

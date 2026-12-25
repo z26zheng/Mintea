@@ -140,6 +140,7 @@ function NewTransaction() {
   const { handoff, scene, monitor, revision } = useTransferAccountSetup();
   const motionAllowed = useMotionAllowed();
   const scroll = useRef<ScrollView>(null);
+  const validationSummary = useRef<Text>(null);
   const dismiss = useDismiss('/(tabs)/transactions');
   const { accountId: linkedAccountId, accountUnavailable, activityReturn, accountSetupReturn, entryKind } = useLocalSearchParams<{
     accountId?: string; accountUnavailable?: string; activityReturn?: string; accountSetupReturn?: string; entryKind?: string | string[];
@@ -196,14 +197,23 @@ function NewTransaction() {
     ...(kind === 'refund' ? { staleTime: 0 } : {}) });
   const [returningFromSetup, setReturningFromSetup] = useState(() => handoff.has(scene));
   const [restoredConflict, setRestoredConflict] = useState(false);
-  const [invalidAttempts, setInvalidAttempts] = useState(0);
-  const attempted = invalidAttempts > 0;
-  const revealedAttempt = useRef(0);
+  const [saveFailure, setSaveFailure] = useState<{ attempt: number; reason: 'validation' | 'sharing' } | null>(null);
+  const attempted = saveFailure !== null;
+  const revealedFailure = useRef(saveFailure);
   useLayoutEffect(() => {
-    if (invalidAttempts === revealedAttempt.current) return;
-    revealedAttempt.current = invalidAttempts;
-    if (attempted) scroll.current?.scrollTo({ y: 0, animated: motionAllowed });
-  }, [attempted, invalidAttempts, motionAllowed]);
+    if (saveFailure === revealedFailure.current) return;
+    revealedFailure.current = saveFailure;
+    if (!saveFailure || !focused) return;
+    if (saveFailure.reason === 'sharing') {
+      scroll.current?.scrollTo({ y: 0, animated: motionAllowed });
+      return;
+    }
+    const summary = validationSummary.current;
+    if (!summary) return;
+    scroll.current?.scrollTo({ y: 0, animated: false });
+    if (native) AccessibilityInfo.sendAccessibilityEvent(summary, 'focus');
+    else summary.focus();
+  }, [focused, motionAllowed, native, saveFailure]);
   const pendingRequest = useRef<RecordingRequest | null>(null);
   const [recordingIssue, setRecordingIssue] = useState<'unconfirmed' | 'check-activity' | null>(null);
   const [connectionMessage, setConnectionMessage] = useState<string | null>(null);
@@ -309,7 +319,6 @@ function NewTransaction() {
   const validAmount = magnitude !== null && magnitude > 0;
   const validDate = isValidIsoDate(date) && date >= '1900-01-01';
   const validDescription = isTransfer || Boolean(description.trim());
-  const invalid = !source || !validAmount || !validDate || !validDescription || !validRefund || (isTransfer && !destination);
   const selectedTags = (tags.data ?? []).filter(({ id }) => tagIds.includes(id));
   const manualImpact = !isTransfer && !isRefund
     ? categoryImpactContext([{ amount_cents: kind === 'expense' ? -1 : 1, currency: source?.currency }], BUDGET_CURRENCY)
@@ -364,7 +373,7 @@ function NewTransaction() {
         if (request.localScope) void manualRecordingStore.forget(request.localScope, request.input.requestId).catch(() => {});
         pendingRequest.current = null;
         setRecordingIssue(null);
-        setInvalidAttempts((attempts) => attempts + 1);
+        setSaveFailure((failure) => ({ attempt: (failure?.attempt ?? 0) + 1, reason: 'sharing' }));
         const recheck = handoff.rememberRejected(scene, request.viewerId, request.input.householdId, request.sessionScope,
           revision, monitor, {
             kind, category: isTransfer ? null : category, accountId: request.input.accountId,
@@ -447,6 +456,16 @@ function NewTransaction() {
   const unavailableSourceMessage = isTransfer
     ? 'This account changed or is unavailable. Choose an account to continue.'
     : 'This account is no longer available. Choose another.';
+  const sourceError = sourceUnavailable ? unavailableSourceMessage : !source ? 'Choose an account.' : undefined;
+  const destinationUnavailable = source && !destination && destinationId && !checking && !queryError;
+  const destinationError = isTransfer && !destination
+    ? destinationUnavailable ? 'This destination changed or is unavailable. Choose another.' : 'Choose a destination account.'
+    : undefined;
+  const refundError = !validRefund ? 'Choose an available expense category for the original purchase.' : undefined;
+  const amountError = !validAmount ? 'Enter a positive amount with up to two decimal places.' : undefined;
+  const dateError = !validDate ? 'Enter a calendar date in 1900 or later.' : undefined;
+  const descriptionError = !validDescription ? 'Enter a description.' : undefined;
+  const validationMessage = refundError ?? sourceError ?? destinationError ?? amountError ?? dateError ?? descriptionError;
   const setup = !checking && !queryError ? entry?.setup : null;
   const recordDisabled = returningFromSetup || !!queryError || checking || sourceOptions.length === 0 ||
     (isTransfer && (!source || !destination)) || earlierRecording.blocksEntry;
@@ -550,7 +569,7 @@ function NewTransaction() {
 
   function changeKind(next: EntryKind) {
     if (saving.current || pendingRequest.current || accountEditorBlocked || kind === next) return;
-    setInvalidAttempts(0);
+    setSaveFailure(null);
     setKind(next);
     setCategoryNotice(null);
     if (category && next !== 'transfer') {
@@ -593,7 +612,7 @@ function NewTransaction() {
     if (isTransfer && (!monitor.verifiedScope() || monitor.getSnapshot().revision !== revision)) return;
     setRestoredConflict(false);
     if (!householdId || !ownerId || !source || !validAmount || !validDate || !validDescription || !validRefund || (isTransfer && !destination)) {
-      setInvalidAttempts((attempts) => attempts + 1);
+      setSaveFailure((failure) => ({ attempt: (failure?.attempt ?? 0) + 1, reason: 'validation' }));
       return;
     }
     if (!onlineManager.isOnline()) {
@@ -696,8 +715,7 @@ function NewTransaction() {
         compact={compactForm}
         value={category?.name ?? (isRefund ? 'Choose a category' : 'Uncategorized')}
         icon="pricetag-outline" onPress={() => openPicker('category')}
-        error={isRefund && !validRefund && (attempted || (category && !categoryTree.isFetching))
-          ? 'Choose an available expense category for the original purchase.' : undefined}
+        error={attempted || (category && !categoryTree.isFetching) ? refundError : undefined}
         disabled={busy} buttonRef={categoryTrigger} />
       {category ? <View className="self-start">
         <Button label="Clear category" variant="ghost" disabled={busy} onPress={() => setCategory(null)} />
@@ -798,6 +816,14 @@ function NewTransaction() {
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
         contentContainerStyle={native && !android ? { paddingBottom: Math.max(56, insets.bottom + 24) } : undefined}
         contentContainerClassName={`pb-14 ${compactForm ? 'gap-[12px] px-[16px] pt-[12px]' : 'gap-4 px-4 py-5 sm:px-6'}`}>
+        {saveFailure?.reason === 'validation' && !busy && validationMessage ? (
+          <View className="rounded-xl border border-red-200 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/40">
+            <Text key={saveFailure.attempt} ref={validationSummary} accessible accessibilityRole="header" aria-level={2}
+              tabIndex={native ? undefined : -1} className={`text-sm font-semibold leading-5 text-red-700 dark:text-red-300 web:[overflow-wrap:anywhere] ${FOCUS}`}>
+              {validationMessage}
+            </Text>
+          </View>
+        ) : null}
         {errorNotice}
         {!busy && !pendingRequest.current ? earlierRecordingNotice : null}
         {returningFromSetup ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
@@ -835,8 +861,8 @@ function NewTransaction() {
             : recordingAudience
               ? `Nothing was recorded. Account sharing changed. ${recordingAudience}`
               : 'Nothing was recorded. Account sharing changed. Review the selected accounts before trying again.'} />
-        ) : create.error || (attempted && invalid) ? (
-          <ErrorNotice message={create.error?.message ?? 'Check the highlighted fields before recording.'} />
+        ) : create.error ? (
+          <ErrorNotice message={create.error.message} />
         ) : null}
         {!busy && !pendingRequest.current && !earlierRecording.marker && !earlierRecording.loading && !earlierRecording.loadFailed ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Review recent Activity"
@@ -865,8 +891,7 @@ function NewTransaction() {
                 value={sourceLabel || (accounts.isPending || profile.isPending ? 'Loading accounts…' : 'Choose an account')}
                 icon={isTransfer ? 'arrow-up-circle-outline' : 'wallet-outline'}
                 detail={accountHint(source)}
-                error={sourceUnavailable ? unavailableSourceMessage
-                  : attempted && !source ? 'Choose an account.' : undefined}
+                error={sourceUnavailable || attempted ? sourceError : undefined}
                 onPress={() => openPicker('account')}
                 disabled={busy || sourceOptions.length === 0}
                 buttonRef={accountTrigger}
@@ -885,9 +910,7 @@ function NewTransaction() {
                 value={destinationLabel || 'Choose a destination'}
                 icon="arrow-down-circle-outline"
                 detail={accountHint(destination)}
-                error={source && !destination && destinationId && !checking && !queryError
-                  ? 'This destination changed or is unavailable. Choose another.'
-                  : attempted && !destination ? 'Choose a destination account.' : undefined}
+                error={destinationUnavailable || attempted ? destinationError : undefined}
                 onPress={() => openPicker('destination')}
                 disabled={busy || transferDestinations.length === 0}
                 buttonRef={destinationTrigger}
@@ -922,7 +945,7 @@ function NewTransaction() {
               inputMode="decimal"
               keyboardType="decimal-pad"
               maxLength={24}
-              error={attempted && !validAmount ? 'Enter a positive amount with up to two decimal places.' : undefined}
+              error={attempted ? amountError : undefined}
             />
             {source && (amountDraft.cleared || wrongAmountCurrency) ? (
               <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-ink-600 dark:text-ink-300">
@@ -933,7 +956,7 @@ function NewTransaction() {
             <View className="gap-1">
               <BillDateInput label="Transaction date" value={date} today={today} min="1900-01-01" editable={!busy} compact={compactForm} onChange={(value) => {
                 if (!saving.current) setDateOverride(value);
-              }} error={attempted && !validDate ? 'Enter a calendar date in 1900 or later.' : undefined} />
+              }} error={attempted ? dateError : undefined} />
               {today && date !== today ? (
                 <Pressable
                   accessibilityRole="button"
@@ -957,7 +980,7 @@ function NewTransaction() {
               maxLength={200}
               placeholder={isTransfer ? 'Transfer' : isRefund ? 'Returned item' : kind === 'income' ? 'Paycheck' : 'Coffee'}
               description={recordingAudience}
-              error={attempted && !validDescription ? 'Enter a description.' : undefined}
+              error={attempted ? descriptionError : undefined}
             />
 
             {!isTransfer && !isRefund ? categoryField : null}
