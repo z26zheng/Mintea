@@ -37,6 +37,25 @@ Deno.test('requires the effective Sandbox environment and the explicit web platf
   }
 });
 
+Deno.test('a web phone profile cannot leave the tab through an explicit or legacy callback', () => {
+  assert.equal(
+    selectLinkCallback({ ...sandboxWeb, phoneProfile: true }),
+    null,
+  );
+  for (const platform of ['web', undefined]) {
+    assert.deepEqual(
+      selectLinkCallback({
+        ...sandboxWeb,
+        platform,
+        requestedRedirectUri: undefined,
+        webRedirectUri: callback,
+        phoneProfile: true,
+      }),
+      { plaid: {} },
+    );
+  }
+});
+
 Deno.test('requires the matching browser origin and dedicated callback setting', () => {
   for (
     const origin of [

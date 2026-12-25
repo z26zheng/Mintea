@@ -108,6 +108,7 @@ Deno.serve(
       platform: body.platform,
       environment: linkEnvironment,
       requestedRedirectUri: body.redirectUri,
+      phoneProfile: phoneNumber !== undefined,
       origin: req.headers.get('Origin'),
       sandboxWebRedirectUri: Deno.env.get('PLAID_SANDBOX_WEB_REDIRECT_URI'),
       webRedirectUri: Deno.env.get('PLAID_REDIRECT_URI'),
@@ -136,12 +137,14 @@ Deno.serve(
       throw new HttpError(502, 'Plaid did not return a link token');
     }
 
-    return json({
+    const reply = json({
       linkToken: response.link_token,
       expiration: response.expiration,
       ...(callback.acceptedRedirectUri
         ? { redirectUri: callback.acceptedRedirectUri }
         : {}),
     });
+    reply.headers.set('Cache-Control', 'private, no-store');
+    return reply;
   }),
 );

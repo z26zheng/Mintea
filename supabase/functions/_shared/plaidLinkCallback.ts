@@ -8,6 +8,7 @@ type LinkCallbackOptions = {
   platform: unknown;
   environment: PlaidEnvironment;
   requestedRedirectUri: unknown;
+  phoneProfile?: boolean;
   origin: string | null;
   sandboxWebRedirectUri?: string;
   webRedirectUri?: string;
@@ -26,6 +27,7 @@ export function selectLinkCallback({
   platform,
   environment,
   requestedRedirectUri,
+  phoneProfile,
   origin,
   sandboxWebRedirectUri,
   webRedirectUri,
@@ -36,6 +38,7 @@ export function selectLinkCallback({
   if (requestedRedirectUri !== undefined) {
     if (
       platform !== 'web' ||
+      phoneProfile ||
       environment !== 'sandbox' ||
       typeof requestedRedirectUri !== 'string' ||
       requestedRedirectUri !== sandboxWebRedirectUri ||
@@ -78,7 +81,9 @@ export function selectLinkCallback({
   }
 
   if (platform !== 'web' && platform !== undefined) return null;
-  if (!webRedirectUri) return { plaid: {} };
+  // A temporary phone choice must stay in this in-page web session. The
+  // return record never carries phone numbers across a bank redirect.
+  if (phoneProfile || !webRedirectUri) return { plaid: {} };
   // A stale legacy callback must not take a browser to a different deployment.
   // Omitting it lets the user continue with institutions that do not use OAuth.
   try {
