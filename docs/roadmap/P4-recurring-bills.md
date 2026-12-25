@@ -157,7 +157,17 @@ December spending. A possible payment stays in the forecast until it is
 confirmed or otherwise settled. Removing a reviewed match changes the
 subscription total and leaves the transaction intact.
 
-A price edit preserves previously confirmed charges. Renaming a detected
+When two or more exact charges could pay one renewal, open **Renewals
+with possible matches** in that card. Choose the due date to inspect the
+charges in Calendar. This also works for past due dates. **Return to posted
+spending** brings you back to the selected renewal. Checking a charge leaves
+it out of verified totals until just one eligible payment remains and you
+confirm it. A different-priced charge from the same merchant leaves that
+exact match available for review.
+
+A payment that posts after a price change still uses the price on its
+original due date. A late payment for the previous period does not suggest
+changing the price back. Renaming a detected
 subscription keeps its confirmed payment receipts and price history. A
 final payment can post after cancellation if both its original and any
 rescheduled due date precede the cutoff.
