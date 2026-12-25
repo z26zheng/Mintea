@@ -2546,6 +2546,65 @@ test('returning to move choices refreshes the review generation and only current
   assert.equal(screen.moves[0].requestId, 'issued-2');
 });
 
+test('an issued move review waits for refreshing accounts or preview before allowing the same move', async () => {
+  for (const resource of ['accounts', 'transaction-move-preview']) {
+    const issued = Promise.withResolvers();
+    const moveRead = { prepare: () => issued.promise };
+    const screen = transactionScreen({ moveTarget: true, moveRead });
+    screen.moveTargets[0].review_generation = 1;
+    const preparation = chooseMove(screen).onPress();
+    moveRead[resource] = { isFetching: true };
+    issued.resolve();
+    await preparation;
+
+    const checking = screen.render();
+    assert.ok(checking('Loading', 'Checking account details…'), resource);
+    assert.ok(checking('Text', ({ children }) => String(children) === 'To ,Wallet'), resource);
+    const pending = checking('Button', 'Move transaction');
+    assert.equal(pending.disabled, true, resource);
+    pending.onPress();
+    assert.deepEqual(screen.moves, [], resource);
+
+    screen.moveTargets[0] = { ...screen.moveTargets[0], review_generation: 2 };
+    delete moveRead[resource];
+    const confirm = screen.render()('Button', 'Move transaction');
+    assert.equal(confirm.disabled, false, resource);
+    confirm.onPress();
+    await screen.finishAction();
+    assert.equal(screen.preparations.length, 1, resource);
+    assert.deepEqual(screen.moves, [{ ...screen.preparations[0].selection, requestId: 'issued-1' }], resource);
+  }
+});
+
+test('an issued move cannot submit when the refresh finds a different destination or visibility', async () => {
+  const changes = [
+    ['accounts', (screen) => { screen.accountRows[1].visibility = 'family'; }],
+    ['transaction-move-preview', (screen) => {
+      screen.moveTargets[0] = { ...screen.moveTargets[0], destination_id: 'cash' };
+    }],
+  ];
+  for (const [resource, change] of changes) {
+    const issued = Promise.withResolvers();
+    const moveRead = { prepare: () => issued.promise };
+    const screen = transactionScreen({ moveTarget: true, moveRead });
+    const preparation = chooseMove(screen).onPress();
+    moveRead[resource] = { isFetching: true };
+    issued.resolve();
+    await preparation;
+    assert.ok(screen.render()('Loading', 'Checking account details…'), resource);
+
+    change(screen);
+    delete moveRead[resource];
+    const review = screen.render();
+    assert.ok(review('ErrorNotice', ({ message }) => message.includes('Review the move again')), resource);
+    const confirm = review('Button', 'Move transaction');
+    assert.equal(confirm.disabled, true, resource);
+    confirm.onPress();
+    assert.deepEqual(screen.moves, [], resource);
+    assert.equal(screen.preparations.length, 1, resource);
+  }
+});
+
 test('an obsolete, interrupted or timed-out move review cannot expose an actionable confirmation', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const change of ['reader', 'scope', 'accounts', 'transaction', 'blur', 'timeout', 'stale']) {
