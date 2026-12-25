@@ -18,7 +18,7 @@ test('moving a transaction passes the write deadline to the reviewed request', a
   const move = { id: entry.id, revision: entry.updated_at, requestId: 'original-request',
     target: { source_id: 'from', source_revision: 'old-source', destination_id: 'to', destination_revision: 'old-destination' } };
   const client = { rpc(name, args) {
-    assert.equal(name, 'move_manual_transaction');
+    assert.equal(name, 'move_manual_transaction_v2');
     assert.deepEqual(args, {
       p_id: entry.id, p_revision: entry.updated_at, p_request_id: move.requestId, p_source_id: 'from',
       p_source_revision: 'old-source', p_destination_id: 'to', p_destination_revision: 'old-destination',
@@ -47,7 +47,7 @@ test('move review requests a server ID for exactly the selected transaction and 
     } };
   } };
   assert.deepEqual(await prepareManualTransactionMove(client, selection, signal), { ...selection, requestId: 'issued-by-server' });
-  for (const review_generation of [undefined, null, '3', -1, 1.5, 2_147_483_648]) {
+  for (const review_generation of [undefined, null, '3', -1, 1.5, 2_147_483_647, 2_147_483_648]) {
     await assert.rejects(prepareManualTransactionMove(client,
       { ...selection, target: { ...selection.target, review_generation } }, signal), { code: '40001' });
   }

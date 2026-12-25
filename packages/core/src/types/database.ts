@@ -2122,6 +2122,10 @@ export type Database = {
       move_manual_transaction: {
         Args: { p_id: string; p_revision: string; p_source_id: string; p_source_revision: string;
           p_destination_id: string; p_destination_revision: string; p_request_id: string };
+        Returns: string;
+      };
+      move_manual_transaction_v2: {
+        Args: Database['public']['Functions']['move_manual_transaction']['Args'];
         Returns: string | null;
       };
       remove_manual_transaction_with_undo: {
