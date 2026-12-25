@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { buildImportRows, detectColumns } from '../packages/core/src/domain/csvImport.ts';
+import { spreadsheetCell } from '../packages/core/src/domain/csv.ts';
 import { parseOfxStatement } from '../packages/core/src/domain/ofxStatement.ts';
 import { readOfxText } from '../apps/mintea/lib/filePolicy.ts';
 
@@ -24,7 +25,7 @@ test('legacy bank statements decode Windows-1252 and remove account references b
   const result = parseOfxStatement(readOfxText(bytes), 20_000);
   assert.equal(result.currency, 'CAD');
   assert.equal(result.accountType, 'bank');
-  assert.deepEqual(result.grid[1], ['2026-12-23', 'Café', '-12.34', 'CAD', 'Acct [removed] routing [removed]']);
+  assert.deepEqual(result.grid[1], ['2026-12-23', 'Café', '-12.34', 'CAD', 'Café · Acct [removed] routing [removed]']);
   assert.doesNotMatch(JSON.stringify(result), /001122334|004455667788|fixture-1/);
 });
 
@@ -44,13 +45,54 @@ test('incomplete, multi-account, unsupported and contradictory statements fail a
     [statement().replace('</STMTTRN>', ''), /incomplete or malformed/],
     [credit.replace('</OFX>', ''), /incomplete or malformed/],
     [statement(bank + bank), /one account at a time/],
+    [credit.replace('</CCSTMTRS>', '</CCSTMTRS><STMTRS/>'), /one account at a time/],
     [statement().replace('CHECKING', 'CREDITLINE'), /unsupported/],
     [statement().replace('20261223160000', '20260230160000'), /incomplete or malformed/],
     [statement().replace('-12.34', '-12.341'), /incomplete or malformed/],
     [statement().replace('<CODE>0', '<CODE>15500'), /bank returned an error/],
     [statement().replace('<FITID>', '<CORRECTACTION>DELETE<FITID>'), /unsupported/],
+    [statement().replace('<TRNTYPE>DEBIT', '<TRNTYPE>PENDING'), /pending.*unsupported/],
+    [credit.replace('<TRNAMT>-12.75', '<TRNSTATUS>AUTHORIZED</TRNSTATUS><TRNAMT>-12.75'), /pending.*unsupported/],
+    [credit.replace('<TRNAMT>-12.75', '<PENDING>YES</PENDING><TRNAMT>-12.75'), /pending.*unsupported/],
+    [credit.replace('<TRNAMT>-12.75', '<STATUS>VOIDED</STATUS><TRNAMT>-12.75'), /pending.*unsupported/],
+    [credit.replace('<TRNAMT>-12.75', '<STATUS><CODE>0</CODE></STATUS><TRNAMT>-12.75'), /pending.*unsupported/],
+    [credit.replace('<BANKTRANLIST>', '<BANKTRANLISTP/> <BANKTRANLIST>'), /pending.*unsupported/],
+    [credit.replace('[-8:PST]', '[+99:PST]'), /incomplete or malformed/],
     [statement().replace('<OFX>', '<!DOCTYPE OFX><OFX>'), /incomplete or malformed/],
     [credit.replace('<NAME>', '<NAME xmlns="urn:fixture">'), /incomplete or malformed/],
   ]) assert.throws(() => parseOfxStatement(text, 20_000), message);
   assert.throws(() => parseOfxStatement(credit, 1), /shorter date range/);
+});
+
+test('valid posted flags, exact whole cents and literal formula-like text survive the review adapter', () => {
+  const text = credit.replace('<NAME>Garden &amp; Tea</NAME>', '<NAME>=2+3</NAME><PENDING>0</PENDING><TRNSTATUS>POSTED</TRNSTATUS>')
+    .replace('-12.75', '-90071992547409.91');
+  const { grid, lines, currency } = parseOfxStatement(text, 20_000);
+  const { rows, problems } = buildImportRows(grid, detectColumns(grid[0]), { lines, currency, dateOrder: 'iso',
+    amountSign: 'positive-inflow', amountFormat: 'decimal-point' });
+  assert.deepEqual(problems, []);
+  assert.equal(rows[0].amountCents, -Number.MAX_SAFE_INTEGER);
+  assert.equal(rows[0].description, '=2+3');
+  assert.equal(spreadsheetCell(rows[0].description), "'=2+3");
+  for (const amount of ['-90071992547409.92', '-12.75001', '-1,234.56', '1e2', '-0.00']) {
+    assert.throws(() => parseOfxStatement(credit.replace('-12.75', amount), 20_000), /incomplete or malformed/, amount);
+  }
+});
+
+test('declared encodings are honored and unknown or contradictory byte streams are rejected', () => {
+  const bytes = (text) => Uint8Array.from(text, (character) => character.charCodeAt(0));
+  const utf8 = (text) => new TextEncoder().encode(text);
+  const legacy = statement().replace('1252', 'CP1252').replace('Market', 'Caf\xe9 \x80');
+  assert.equal(parseOfxStatement(readOfxText(bytes(legacy)), 20_000).grid[1][1], 'Café €');
+  const latin1 = credit.replace('UTF-8', 'ISO-8859-1').replace('Garden &amp; Tea', 'Caf\xe9');
+  assert.equal(parseOfxStatement(readOfxText(bytes(latin1)), 20_000).grid[1][1], 'Café');
+  assert.equal(readOfxText(utf8(`\ufeff${credit}`)), credit);
+  const ascii = statement().replace('1252', 'NONE');
+  for (const encoded of [
+    bytes(statement().replace('1252', '1251')),
+    bytes(statement().replace('USASCII', 'UNICODE')),
+    utf8(`\ufeff${statement()}`),
+    utf8(ascii.replace('Market', 'Café')),
+    bytes(statement().replace('Market', 'Caf\x81')),
+  ]) assert.throws(() => readOfxText(encoded), /Could not read the OFX or QFX text/);
 });

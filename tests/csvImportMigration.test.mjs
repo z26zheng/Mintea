@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { buildImportRows, detectColumns, parseTransactionCsvFile } from '../packages/core/src/domain/csvImport.ts';
+import { parseOfxStatement } from '../packages/core/src/domain/ofxStatement.ts';
 import { prepareCsvImport } from '../packages/core/src/db/import.ts';
 import { release } from '../scripts/verify-production-readiness.mjs';
 
@@ -439,6 +440,39 @@ test('one posted transaction supplies one exact, authorization or same-day possi
   assert.deepEqual(interchangeable.exact_match_lines, [8]);
   assert.deepEqual(interchangeable.possible_match_lines, [7]);
   assert.deepEqual(interchangeable.new_lines, []);
+}));
+
+test('OFX keeps equal same-day charges distinct, defers a matching hold and does not repost reviewed lines on retry', () => withDb(async (db) => {
+  function bankRows(transactions) {
+    const elements = transactions.map(([fitId, merchant, amount]) => `<STMTTRN><FITID>${fitId}</FITID><NAME>${merchant}</NAME>` +
+      `<MEMO>PURCHASE</MEMO><DTPOSTED>20261220</DTPOSTED><TRNAMT>${amount}</TRNAMT></STMTTRN>`).join('');
+    const { grid, lines, currency } = parseOfxStatement(`<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>CAD</CURDEF>` +
+      `<BANKACCTFROM><ACCTID>fixture-statement</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM>` +
+      `<BANKTRANLIST>${elements}</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`, 20_000);
+    return buildImportRows(grid, detectColumns(grid[0]), { lines, currency, dateOrder: 'iso', amountSign: 'positive-inflow',
+      amountFormat: 'decimal-point' }).rows.map(({ line, date, description, originalDescription, amountCents }) =>
+      ({ line, date, description, original_description: originalDescription, amount_cents: amountCents }));
+  }
+
+  await asOwner(db);
+  const coffee = bankRows([['fictional-coffee', 'Coffee shop', '-27.81']]);
+  assert.equal((await applyV3(db, coffee, { approved: [2], possible: [], pending: [] })).inserted_count, 1);
+
+  const later = bankRows([['fictional-books-1', 'Book shop', '-27.81'], ['fictional-books-2', 'Book shop', '-27.81'],
+    ['fictional-pending-match', 'Later bank statement', '-13.00']]);
+  const preview = await applyV3(db, later);
+  assert.deepEqual(preview.exact_match_lines, []);
+  assert.deepEqual(preview.possible_match_lines, [2]);
+  assert.deepEqual(preview.new_lines, [3]);
+  assert.deepEqual(preview.pending_match_lines, [4]);
+
+  const approval = { approved: [2, 3], possible: [2], overrides: [2], pending: [4] };
+  assert.equal((await applyV3(db, later, approval)).inserted_count, 2);
+  const retry = await applyV3(db, later, approval);
+  assert.equal(retry.inserted_count, 0);
+  assert.deepEqual(retry.exact_match_lines, [2, 3]);
+  assert.deepEqual(retry.pending_match_lines, [4]);
+  assert.equal(retry.preview_changed, true);
 }));
 
 test('competing ordinary and categorized approvals share one posted-authorization review', () => withDb(async (db) => {

@@ -370,6 +370,20 @@ test('a malformed QFX never opens a preview or exposes the selected filename', a
   assert.deepEqual(view.requests, []);
 });
 
+test('a statement currency outside the whole-cent ledger allowlist cannot reach destination review', async () => {
+  const view = workflow();
+  view.choose({ format: 'ofx', name: 'statement.ofx', text: `<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>JPY</CURDEF>
+    <BANKACCTFROM><ACCTID>fixture-checking</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM><BANKTRANLIST>
+    <STMTTRN><DTPOSTED>20261223</DTPOSTED><TRNAMT>-120</TRNAMT><FITID>fixture-purchase</FITID><NAME>Tea shop</NAME></STMTTRN>
+    </BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>` });
+  await view.show().button('Choose statement file').onPress();
+  const blocked = view.show();
+  assert.match(blocked.error.message, /unsupported currency/);
+  assert.equal(blocked.singleAccount, undefined);
+  assert.equal(blocked.button('Preview import'), undefined);
+  assert.deepEqual(view.requests, []);
+});
+
 test('a failed profile refresh preserves CSV mapping and blocks actions until retry succeeds', async () => {
   const view = workflow();
   const initial = view.show();

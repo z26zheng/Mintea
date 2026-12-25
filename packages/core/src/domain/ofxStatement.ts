@@ -12,6 +12,9 @@ const aggregates = new Set([
   'BANKTRANLIST', 'STMTTRN', 'LEDGERBAL', 'AVAILBAL', 'CURRENCY', 'ORIGCURRENCY',
   'PAYEE', 'BANKACCTTO', 'CCACCTTO',
 ]);
+const singleStatementTags: Record<string, string> = {
+  STMTRS: 'statement', CCSTMTRS: 'statement', BANKACCTFROM: 'source', CCACCTFROM: 'source', BANKTRANLIST: 'transactions',
+};
 
 function documentStart(text: string) {
   const root = /<OFX\s*>/i.exec(text);
@@ -71,6 +74,7 @@ function readDocument(text: string, rowLimit: number) {
   let line = 1;
   let elements = 0;
   let transactions = 0;
+  const seenStatementTags = new Set<string>();
   function advance(end: number) {
     while (cursor < end) {
       const next = text.charCodeAt(cursor++);
@@ -108,6 +112,11 @@ function readDocument(text: string, rowLimit: number) {
     }
     if (++elements > 32 * rowLimit + 512 || stack.length >= 20) throw malformed();
     if (name === 'STMTTRN' && ++transactions > rowLimit) throw tooMany();
+    if (Object.hasOwn(singleStatementTags, name)) {
+      const kind = singleStatementTags[name]!;
+      if (seenStatementTags.has(kind)) throw multiple();
+      seenStatementTags.add(kind);
+    }
     const element: Element = { name, line: tagLine, value: '', children: [] };
     const parent = stack.at(-1);
     if (parent) {
@@ -141,13 +150,30 @@ function checkStatus(element: Element) {
   if (!/^0+$/.test(field(status, 'CODE'))) throw new Error('The bank returned an error in this statement. Download another export.');
 }
 
+const postedStatuses = new Set(['POSTED', 'SETTLED', 'COMPLETED', 'COMPLETE']);
+const unpostedTypes = new Set(['PENDING', 'AUTHORIZED', 'AUTHORISED', 'HOLD', 'PROCESSING', 'VOID', 'VOIDED',
+  'CANCELED', 'CANCELLED', 'DECLINED', 'FAILED', 'UNPOSTED', 'PREAUTHORIZED', 'PREAUTHORISED', 'REVERSED', 'REVERSAL']);
+
+function verifyPosted(transaction: Element) {
+  if (unpostedTypes.has(field(transaction, 'TRNTYPE').toUpperCase())) throw unsupported();
+  for (const name of ['TRNSTATUS', 'TXNSTATUS', 'TRANSACTIONSTATUS']) {
+    if (child(transaction, name) && !postedStatuses.has(field(transaction, name).toUpperCase())) throw unsupported();
+  }
+  for (const name of ['PENDING', 'ISPENDING', 'IS_PENDING']) {
+    if (child(transaction, name) && !['0', 'N', 'NO', 'FALSE'].includes(field(transaction, name).toUpperCase())) throw unsupported();
+  }
+  const status = child(transaction, 'STATUS');
+  if (status && !postedStatuses.has(status.value.toUpperCase())) throw unsupported();
+}
+
 function postedDate(value: string) {
-  const match = /^([1-9]\d{3})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})(?:\.\d{1,9})?(?:\[[+-]?\d{1,2}(?:\.\d{1,2})?(?::[A-Za-z0-9 +_-]{1,20})?\])?)?$/.exec(value);
+  const match = /^([1-9]\d{3})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})(?:\.\d{1,9})?(?:\[([+-]?\d{1,2}(?:\.\d{1,2})?)(?::[A-Za-z0-9 +_-]{1,20})?\])?)?$/.exec(value);
   if (!match) throw malformed();
-  const [, year, month, day, hour = '0', minute = '0', second = '0'] = match;
+  const [, year, month, day, hour = '0', minute = '0', second = '0', offset = '0'] = match;
   const date = `${year}-${month}-${day}`;
   const parsed = new Date(date);
-  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date || +hour > 23 || +minute > 59 || +second > 59) throw malformed();
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date ||
+      +hour > 23 || +minute > 59 || +second > 59 || Math.abs(Number(offset)) > 14) throw malformed();
   return date;
 }
 
@@ -191,16 +217,15 @@ export function parseOfxStatement(text: string, rowLimit: number) {
   if (!reply) throw malformed();
   checkStatus(reply);
   const statementName = accountType === 'bank' ? 'STMTRS' : 'CCSTMTRS';
-  if (reply.children.filter(({ name }) => name === statementName).length > 1) throw multiple();
   const statement = child(reply, statementName);
   if (!statement) throw malformed();
-  if (statement.children.filter(({ name }) => name === 'BANKACCTFROM' || name === 'CCACCTFROM').length > 1 ||
-      statement.children.filter(({ name }) => name === 'BANKTRANLIST').length > 1) throw multiple();
   const account = child(statement, accountType === 'bank' ? 'BANKACCTFROM' : 'CCACCTFROM');
   const list = child(statement, 'BANKTRANLIST');
   const currency = field(statement, 'CURDEF').toUpperCase();
   if (!account || !list || !field(account, 'ACCTID') || !/^[A-Z]{3}$/.test(currency)) throw malformed();
-  if (accountType === 'bank' && !['CHECKING', 'SAVINGS', 'MONEYMRKT', 'CD'].includes(field(account, 'ACCTTYPE'))) throw unsupported();
+  if (accountType === 'bank' && !['CHECKING', 'SAVINGS', 'MONEYMRKT', 'CD'].includes(field(account, 'ACCTTYPE'))) {
+    throw new Error('This bank account type is unsupported. Choose a checking, savings, money market, CD or credit card statement.');
+  }
   const redact = removeAccountReferences(account);
   const ids = new Set<string>();
   const grid = [['Date', 'Description', 'Amount', 'Currency', 'Original description']];
@@ -212,6 +237,7 @@ export function parseOfxStatement(text: string, rowLimit: number) {
       continue;
     }
     if (transaction.name !== 'STMTTRN') throw malformed();
+    verifyPosted(transaction);
     if (transaction.children.some(({ name }) => ['CORRECTFITID', 'CORRECTACTION', 'REVERSALFITID', 'CURRENCY'].includes(name))) throw unsupported();
     const id = field(transaction, 'FITID');
     const payee = child(transaction, 'PAYEE');
@@ -221,7 +247,12 @@ export function parseOfxStatement(text: string, rowLimit: number) {
     ids.add(id);
     const date = postedDate(field(transaction, 'DTPOSTED'));
     const amount = signedAmount(field(transaction, 'TRNAMT'));
-    grid.push([date, redact(name || memo), amount, currency, name && memo ? redact(memo) : '']);
+    const description = redact(name || memo);
+    const memoText = name && memo ? redact(memo) : '';
+    // The matcher prefers the original description. A generic bank memo
+    // must not erase the payee when comparing equal amounts on the same day.
+    const original = memoText && memoText !== description ? `${description} · ${memoText}` : '';
+    grid.push([date, description, amount, currency, original]);
     lines.push(Math.max(transaction.line, lines.at(-1)! + 1));
   }
   if (grid.length === 1) throw new Error('There are no posted transactions in this statement. Export a date range with activity.');
