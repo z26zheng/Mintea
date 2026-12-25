@@ -329,7 +329,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const plans = useQuery({ ...budgetPlansQuery(client, month, household), enabled: budgetVisible && !!household });
   const monthCap = useQuery({ ...budgetMonthCapQuery(client, household, month), enabled: budgetVisible && !!household });
   const targets = useQuery({ ...budgetIrregularTargetsQuery(client, household), enabled: budgetVisible && !!household });
-  const recurring = useRecurringBills();
+  const verifyBills = focused && online && (visible.includes('bills') || (details && !hasAccounts));
+  const recurring = useRecurringBills(false, undefined, true, verifyBills);
   const workspace = usePlanningWorkspace();
   const goalLocation = initialGoalLocation({
     syncLoading: workspace.sync.loading,
@@ -454,9 +455,18 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     },
   } : undefined;
   const activityFailed = unavailable || activityChanged || unavailableRead(recent) || unavailableRead(categories);
-  const bills = recurring.data?.upcoming ?? [];
-  const billAccessChanged = recurring.data && !recurring.data.truncated &&
-    !overviewBillScopeMatches(accounts, recurring.data.accounts, bills);
+  const billScope = recurring.verifiedScope;
+  const billWorkspace = recurring.data;
+  const billAccessChanged = (billScope && (billScope.userId !== profile.id || billScope.householdId !== household)) ||
+    (verified && recurring.historyStatus === 'ready' && billWorkspace &&
+      !overviewBillScopeMatches(accounts, billWorkspace.accounts, billWorkspace.upcoming));
+  const billOffline = !online || recurring.offline;
+  const billUnavailable = unavailable || billAccessChanged || billOffline || recurring.isError || recurring.historyStatus === 'unavailable';
+  const billChecking = !verifyBills || !verified || !billScope || billWorkspace?.today !== today || refreshing || recurring.isRefreshing ||
+    recurring.historyStatus !== 'ready' || recurring.hasSavedBillSchedules === undefined;
+  const billRead = billUnavailable ? 'unavailable' : recurring.historyStatus === 'partial' ? 'partial' : billChecking ? 'checking' : 'ready';
+  const verifiedBills = billRead === 'ready' ? billWorkspace : undefined;
+  const bills = verifiedBills?.upcoming ?? [];
   const periodError = unavailable || unavailableRead(period) || Boolean(period.data?.truncated);
   const displayedCards = overviewCardsForActivity(visible, periodError);
   const phoneOverview = width < 600 && displayedCards.length > 1;
@@ -492,8 +502,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const phoneReadableWidth = phoneActionWidth / toolbarScale;
   const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
   // An account-free review can still show independently tracked bills.
-  const billOnlyReview = details && !hasAccounts && !unavailable && !billAccessChanged && !recurring.isError &&
-    recurring.data?.tracked.some(({ plan }) => plan?.state === 'tracked' && plan.household_id === household && plan.user_id === profile.id &&
+  const billOnlyReview = details && !hasAccounts &&
+    verifiedBills?.tracked.some(({ plan }) => plan?.state === 'tracked' && plan.household_id === household && plan.user_id === profile.id &&
       !plan.account_id && !plan.card_account_id && !plan.source_payment_id && reportCurrencyCode(plan.currency));
   // A pending count stays one tap away. With no queue, the full weekly
   // label only fits alongside Add, privacy and Tools on wider phones.
@@ -624,17 +634,25 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         ) : null} />
     ),
     bills: (
-      <ComingUp entries={bills} today={recurring.data?.today ?? today}
+      <ComingUp entries={bills} today={today}
         hasTrackedBills={recurring.hasSavedBillSchedules}
         onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } })}
         onDay={(billDay) => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billDay } })}
         onAdd={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'add' } })}
-        fallback={unavailable || billAccessChanged ? <ErrorNotice message="Refresh to verify the upcoming bill schedule."
-          onRetry={() => { retry(); if (!unavailable) void recurring.refetch(); }} />
-          : recurring.isError ? <ErrorNotice message={recurring.offline ? 'Reconnect to check upcoming bills.' : 'Bill estimates couldn’t load.'} onRetry={() => recurring.refetch()} />
-          : recurring.isPending ? <BusyPanel /> : recurring.data?.truncated ? (
-            <Text className="p-5 text-sm text-ink-600 dark:text-ink-400">Some history is unavailable. Check Bills for partial estimates.</Text>
-          ) : null} />
+        fallback={billRead === 'unavailable' ? (
+          <ErrorNotice message={billOffline ? 'Reconnect to check upcoming bills.' : unavailable || billAccessChanged
+            ? 'Refresh to verify the upcoming bill schedule.' : 'Bill estimates couldn’t load.'}
+            onRetry={() => { if (unavailable || billAccessChanged) retry(); if (!unavailable) void recurring.refetch(); }} />
+        ) : billRead === 'partial' ? (
+          <Text className="p-5 text-sm text-ink-600 dark:text-ink-400">Some history is unavailable. Check Bills for partial estimates.</Text>
+        ) : billRead === 'checking' ? (
+          <View>
+            <Text role="status" aria-live="polite" accessibilityLiveRegion="polite" className="px-5 pt-2 text-sm text-ink-600 dark:text-ink-300">
+              Checking upcoming bills…
+            </Text>
+            <BusyPanel />
+          </View>
+        ) : null} />
     ),
     goal: (
       <Card className="overflow-hidden">
@@ -769,8 +787,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                     (monthlyBudgetAmounts.cap.status !== 'unplanned' || monthlyBudgetAmounts.total.status !== 'unplanned' ? 'unavailable'
                       : monthlyBudgetAmounts.irregularCents !== undefined ? 'irregular' : 'unplanned')}
                 cash={periodError ? 'unavailable' : period.isFetching || period.isPending ? 'checking' : monthly?.report ?? 'unavailable'}
-                bills={unavailable || billAccessChanged || recurring.isError || recurring.data?.truncated ? 'unavailable'
-                  : recurring.isPending || recurring.isRefreshing ? 'checking' : !recurring.data ? 'unavailable'
+                bills={billRead === 'unavailable' || billRead === 'partial' ? 'unavailable'
+                  : billRead === 'checking' ? 'checking'
                   : { tracked: bills.some(({ bill }) => !!bill.plan), estimated: bills.some(({ bill }) => !bill.plan) }} />
             ) : !visible.length ? (
               <Card className="gap-4 p-5">

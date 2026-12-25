@@ -1162,7 +1162,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const inline = loadOverview('../../lib/useInlineFocus.ts', { react, 'react-native': native },
     { document: { visibilityState: 'visible', activeElement: null, body: null } });
   const core = {
-    ...dates, ...reports, ...manualAccounts, BUDGET_CURRENCY, monthlyBudget, formatMoney,
+    ...dates, ...reports, ...manualAccounts, BUDGET_CURRENCY, monthlyBudget, formatMoney, addBillDays, recurringTotals,
     accountsQuery: query('accounts'), profileQuery: query('profile'), budgetMonthCapQuery: query('cap'),
     budgetPlansQuery: query('plans'), budgetIrregularTargetsQuery: query('targets'), categoriesQuery: query('categories'),
     transactionsQuery: (_client, options) => ({ queryKey: [options.needsReview ? 'review' : 'activity'] }),
@@ -1204,6 +1204,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let mountedBalanceTriggers = [];
   let hideDetails = false;
   let recurringBills = {};
+  let verifyBillHistory;
+  let checkingBillsForOverview;
+  let privateBillsStatus;
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read, onlineManager: { isOnline: () => online } },
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
@@ -1223,7 +1226,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       './bankConnectionLabels': {},
     }),
     '../../lib/useReportingDate': { useReportingDate: () => reportingDate },
-    '../../lib/recurringBills': { useRecurringBills: () => recurringBills },
+    '../../lib/recurringBills': { useRecurringBills: (_review, _comparison, verifyHistory, focused) => {
+      verifyBillHistory = verifyHistory;
+      checkingBillsForOverview = focused;
+      return recurringBills;
+    } },
     '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({ sync: { goals: [] }, localGoals: [] }) },
     '../../lib/choiceKeyboard': {}, '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },
     '../../components/overview/TrendControls': {}, '../../components/ui': ui,
@@ -1236,7 +1243,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       edit: () => { editCalls++; } }) },
     '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: privacyReady, hidden: hideDetails,
       setHidden: (next) => { hideDetails = next; privacyWrites.push(next); } }) },
-    '../../components/overview/PrivateOverview': { PrivateOverview: () => 'Details hidden' },
+    '../../components/overview/PrivateOverview': { PrivateOverview: ({ bills }) => {
+      privateBillsStatus = bills;
+      return 'Details hidden';
+    } },
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
     '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({
@@ -1262,7 +1272,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/MonthlyCards': monthly,
     '../../components/UncategorizedIncomeReview': incomeReview,
     '../../components/SpendingTransactions': { SpendingEvidenceAccounts: ({ accounts, children }) => { evidenceAccounts = accounts; return children; } },
-    '../../components/overview/Activity': { Activity: actualActivity.Activity, ComingUp: empty },
+    '../../components/overview/Activity': actualActivity,
     '../../components/AccountRefresh': { useAccountRefresh: () => ({ refreshing, refresh: () => { refreshCalls++; } }), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
   }, {
@@ -1290,7 +1300,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(render(), /data-placement/);
   width = 390;
   reads.accounts = successful([]);
-  recurringBills = { data: { accounts: [], tracked: [], upcoming: [] } };
+  recurringBills = { data: { accounts: [], tracked: [], upcoming: [], today: reportingDate },
+    verifiedScope: { userId: 'reader', householdId: 'home' }, historyStatus: 'ready', hasSavedBillSchedules: true };
   const first = render();
   assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Add your first account/);
   assert.match(first, /Add your first account.*Add manual account.*December budget.*Set your first monthly cap/);
@@ -1305,6 +1316,38 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   recurringBills.data.tracked = [{ plan: { ...unlinkedPlan, account_id: 'removed-account' } }];
   assert.doesNotMatch(render(), /Weekly review/);
   recurringBills.data.tracked = [{ plan: unlinkedPlan }];
+  await context.test('bill-only Weekly review waits for verified schedules and hides stale links in Tools', () => {
+    const ready = recurringBills;
+    fontScale = 2;
+    render();
+    assert.equal(verifyBillHistory, true);
+    assert.equal(checkingBillsForOverview, true);
+    actions.get('Tools')();
+    assert.match(render(), /Weekly review/);
+    for (const unresolved of [
+      { hasSavedBillSchedules: undefined }, { historyStatus: 'checking' }, { isRefreshing: true },
+      { historyStatus: 'partial' }, { historyStatus: 'unavailable' }, { offline: true },
+      { verifiedScope: { userId: 'reader', householdId: 'former-household' } },
+      { data: { ...ready.data, today: '2026-12-20' } },
+    ]) {
+      recurringBills = { ...ready, ...unresolved };
+      assert.doesNotMatch(render(), /Weekly review/);
+      assert.equal(actions.has('Weekly review'), false);
+      assert.equal(buttons.get('Tools').accessibilityHint, undefined);
+    }
+    recurringBills = ready;
+    dashboardFocused = false;
+    assert.doesNotMatch(render(), /Weekly review/);
+    assert.equal(checkingBillsForOverview, false);
+    dashboardFocused = true;
+    online = false;
+    assert.doesNotMatch(render(), /Weekly review/);
+    assert.equal(checkingBillsForOverview, false);
+    online = true;
+    assert.match(render(), /Weekly review/);
+    actions.get('Tools')();
+    fontScale = 1;
+  });
   for (const [phoneWidth, scale] of [[320, 1], [360, 1], [375, 1], [390, 1], [320, 2], [390, 2]]) {
     width = phoneWidth;
     fontScale = scale;
@@ -1439,6 +1482,62 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
 
   const purchase = { id: 'first', account_id: 'cash', household_id: 'home', date: '2026-12-21',
     currency: 'USD', amount_cents: -1_275, description: 'Groceries' };
+
+  await context.test('Upcoming bills withholds cached rows, totals and empty claims until the current day and scope are verified', () => {
+    const [source] = reads.accounts.data;
+    const entry = { date: '2026-12-24', amountCents: 1972,
+      bill: { id: 'utility', name: 'Utility bill', currency: 'USD', accountId: source.id, plan: {} } };
+    const ready = { data: { accounts: [source], tracked: [], upcoming: [entry], today: reportingDate },
+      verifiedScope: { userId: 'reader', householdId: 'home' }, historyStatus: 'ready', hasSavedBillSchedules: true };
+    recurringBills = ready;
+    assert.match(render(), /Upcoming bills.*Next 30 days.*19\.72.*Utility bill/);
+    for (const [unresolved, status] of [
+      [{ isRefreshing: true }, /Checking upcoming bills/],
+      [{ hasSavedBillSchedules: undefined }, /Checking upcoming bills/],
+      [{ historyStatus: 'checking', data: { ...ready.data, truncated: true } }, /Checking upcoming bills/],
+      [{ historyStatus: 'partial', isRefreshing: true }, /Some history is unavailable/],
+      [{ historyStatus: 'unavailable', isRefreshing: true }, /Bill estimates couldn’t load/],
+      [{ offline: true, historyStatus: 'partial' }, /Reconnect to check upcoming bills/],
+      [{ verifiedScope: { userId: 'previous-reader', householdId: 'home' } }, /Refresh to verify the upcoming bill schedule/],
+      [{ data: { ...ready.data, today: '2026-12-20' } }, /Checking upcoming bills/],
+      [{ data: { ...ready.data, accounts: [] } }, /Refresh to verify the upcoming bill schedule/],
+    ]) {
+      recurringBills = { ...ready, ...unresolved };
+      const rendered = render();
+      assert.match(rendered, status);
+      assert.doesNotMatch(rendered, /Utility bill|19\.72|Next 30 days|No tracked or estimated payments|Track a bill/);
+    }
+    recurringBills = ready;
+    const currentAccounts = reads.accounts;
+    reads.accounts = { ...currentAccounts, isFetching: true };
+    assert.match(render(), /Checking upcoming bills/);
+    assert.doesNotMatch(render(), /Utility bill|19\.72/);
+    reads.accounts = currentAccounts;
+    refreshing = true;
+    assert.match(render(), /Checking upcoming bills/);
+    assert.doesNotMatch(render(), /Utility bill|19\.72/);
+    refreshing = false;
+    online = false;
+    assert.match(render(), /Reconnect to check upcoming bills/);
+    assert.doesNotMatch(render(), /Utility bill|19\.72/);
+    online = true;
+    reportingDate = '2026-12-22';
+    assert.match(render(), /Checking upcoming bills/);
+    assert.doesNotMatch(render(), /Utility bill|19\.72/);
+    recurringBills = { ...ready, data: { ...ready.data, today: reportingDate, upcoming: [] }, hasSavedBillSchedules: undefined };
+    assert.match(render(), /Checking upcoming bills/);
+    assert.doesNotMatch(render(), /No tracked or estimated payments|Track a bill/);
+    hideDetails = true;
+    render();
+    assert.equal(privateBillsStatus, 'checking');
+    hideDetails = false;
+    recurringBills = { ...recurringBills, hasSavedBillSchedules: true };
+    assert.match(render(), /No tracked or estimated payments in the next 30 days/);
+    recurringBills = { ...recurringBills, hasSavedBillSchedules: false };
+    assert.match(render(), /Track a bill to see its next payment here/);
+    recurringBills = {};
+    reportingDate = '2026-12-21';
+  });
 
   await context.test('first-day desktop keeps recent activity beside balances before, during, and after a read', () => {
     const hero = () => render().match(/<section data-overview-row="side-by-side">(.*?)<\/section>/)?.[1];
