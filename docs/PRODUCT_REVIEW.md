@@ -24,6 +24,26 @@ development environment. Hosted release checks remain separate.
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
+### Getting back to a task, December 25
+
+The phone Overview used most of the first screen for one chart. The compact
+version keeps the total, change, dates, recorded points and carried values
+visible. **Explore chart** reveals the range and a table of values. The
+preview is used only when the data supports a meaningful comparison.
+
+In local WebKit with fictional balances, Recent activity started at 484,
+490 and 494 pixels from the top at widths of 320, 390 and 560 pixels.
+The check covered twelve widths through 1,440 pixels, keyboard expansion,
+retained focus and a dark appearance. Larger layouts retain the full chart.
+
+| How to reproduce | Local result |
+|---|---|
+| Start a monthly cap from Home, enter an amount and go Back | **Keep editing** preserved the amount. The subsequent save wrote the cap once. Changing carry-forward required a separate review and left the amount in place. |
+| Search in Activity, open Accounts, then open an account's Activity | The account view started with its own empty query. Closing it and the account returned to the original Activity filter. |
+| Open Profile twice from Activity | The visible return control and browser Back both restored the original search. The switch and sign-out actions remained available. |
+
+Physical-device verification and the matching hosted revision remain open.
+
 ### Finding a purchase, December 25
 
 A newly recorded purchase could appear below older purchases on the same
