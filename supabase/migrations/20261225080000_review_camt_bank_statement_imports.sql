@@ -1,3 +1,225 @@
+-- CAMT and other statement previews call this account-locked CSV matcher.
+-- With many identical debits, joining two ranked lists can compare every
+-- occurrence with every other occurrence. Group each bucket once and use
+-- the incoming occurrence number to index its ordered posting IDs.
+create or replace function public.import_reviewed_csv_transactions_v3(
+  p_account_id uuid, p_currency text, p_rows jsonb, p_approved_lines integer[] default null,
+  p_reviewed_possible_lines integer[] default null, p_override_lines integer[] default null,
+  p_reviewed_pending_lines integer[] default null
+)
+returns table (
+  new_lines integer[], exact_match_lines integer[], possible_match_lines integer[],
+  pending_match_lines integer[], pending_match_deadlines jsonb,
+  inserted_count integer, preview_changed boolean
+)
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  active_household uuid;
+  destination public.accounts%rowtype;
+  available_lines integer[];
+  exact_lines integer[];
+  possible_lines integer[];
+  pending_lines integer[];
+  pending_deadlines jsonb;
+  approved_lines integer[];
+  override_lines integer[] := coalesce(p_override_lines, '{}'::integer[]);
+  written integer;
+begin
+  -- Join and exit also lock this profile before moving accounts or memberships.
+  -- Hold it from preview through insertion so the active household cannot change.
+  select profile.household_id into active_household
+    from public.profiles profile
+   where profile.id = (select auth.uid())
+   for share;
+
+  -- Serialize imports to an account and re-read its current ledger after the
+  -- lock. RLS still applies to the account, existing rows, and inserted rows.
+  select account.* into destination
+    from public.accounts as account
+   where account.id = p_account_id and account.deleted_at is null
+     and account.household_id = active_household
+     and account.id in (select public.current_visible_account_ids())
+   for update;
+  if not found then
+    raise exception 'Destination account not found' using errcode = 'P0002';
+  end if;
+  if p_currency is distinct from destination.currency::text then
+    raise exception 'Account currency changed. Choose the account again.' using errcode = '22023';
+  end if;
+
+  if jsonb_typeof(p_rows) is distinct from 'array' then
+    raise exception 'CSV import rows must be a list' using errcode = '22023';
+  end if;
+  if jsonb_array_length(p_rows) > 20000 then
+    raise exception 'A CSV import can contain up to 20,000 transactions' using errcode = '22023';
+  end if;
+  if exists (
+    select 1 from jsonb_to_recordset(p_rows) as row(line integer, date date, description text, amount_cents numeric)
+    where row.line is null or row.line < 1 or row.date is null or not isfinite(row.date)
+      or nullif(btrim(row.description), '') is null or row.amount_cents is null or row.amount_cents = 0
+      or row.amount_cents <> trunc(row.amount_cents)
+      or row.amount_cents not between -9007199254740991 and 9007199254740991
+  ) or (
+    select count(distinct line) from jsonb_to_recordset(p_rows) as row(line integer)
+  ) <> jsonb_array_length(p_rows) then
+    raise exception 'CSV rows must have distinct row numbers, dates, descriptions, and whole-cent amounts' using errcode = '22023';
+  end if;
+
+  with incoming as materialized (
+    select row.line, row.date, row.amount_cents::bigint as cents,
+           lower(regexp_replace(btrim(coalesce(nullif(btrim(row.original_description), ''), row.description)), '\s+', ' ', 'g')) as description_key
+      from jsonb_to_recordset(p_rows) as row(line integer, date date, description text, original_description text, amount_cents numeric)
+  ), incoming_ranked as (
+    select incoming.*,
+           row_number() over (partition by date, cents, description_key order by line) as same_description_rank
+      from incoming
+  ), purchase_keys as materialized (
+    select distinct date, cents, description_key from incoming
+  ), posted as materialized (
+    select tx.id, tx.date, tx.amount_cents as cents,
+           case when tx.plaid_transaction_id is not null and tx.authorized_date <> tx.date then tx.authorized_date end as authorization_date,
+           lower(regexp_replace(btrim(coalesce(nullif(btrim(tx.original_description), ''), tx.description)), '\s+', ' ', 'g')) as description_key
+      from public.transactions as tx
+      cross join (select min(incoming.date) as first_date, max(incoming.date) as last_date from incoming) as span
+     where tx.account_id = p_account_id and tx.household_id = destination.household_id
+       and tx.currency = destination.currency and tx.parent_id is null and tx.deleted_at is null
+       and not tx.is_pending
+       and (tx.date between span.first_date and span.last_date
+         or (tx.plaid_transaction_id is not null and tx.authorized_date between span.first_date and span.last_date))
+  ), posting_groups as (
+    -- Prefer entries without an alternative authorization-date match.
+    select posted.date, posted.cents, posted.description_key,
+           array_agg(posted.id order by (alternative.date is not null), posted.id) as ids
+      from posted
+      left join purchase_keys as alternative
+        on alternative.date = posted.authorization_date and alternative.cents = posted.cents
+        and alternative.description_key = posted.description_key
+     group by posted.date, posted.cents, posted.description_key
+  ), exact_matches as materialized (
+    select candidate.line, posting_groups.ids[candidate.same_description_rank] as id
+      from incoming_ranked as candidate
+      join posting_groups using (date, cents, description_key)
+     where candidate.same_description_rank <= cardinality(posting_groups.ids)
+  ), unmatched_posted as materialized (
+    select posted.* from posted
+    where not exists (select 1 from exact_matches where exact_matches.id = posted.id)
+  ), unmatched as materialized (
+    select candidate.* from incoming as candidate
+    where not exists (select 1 from exact_matches where line = candidate.line)
+  ), pending_bank as materialized (
+    select tx.id, tx.date, tx.authorized_date, tx.amount_cents as cents,
+           case when tx.deleted_at is not null then tx.plaid_pending_removed_at + interval '168 hours' end as retry_after,
+           lower(regexp_replace(btrim(coalesce(nullif(btrim(tx.original_description), ''), tx.description)), '\s+', ' ', 'g')) as description_key
+      from public.transactions as tx
+     where tx.account_id = p_account_id and tx.household_id = destination.household_id
+       and tx.currency = destination.currency and tx.parent_id is null
+       and destination.plaid_item_id is not null and destination.plaid_account_id is not null
+       and tx.is_pending and tx.plaid_transaction_id is not null
+       and (
+         tx.deleted_at is null or (
+           tx.deleted_at = tx.plaid_pending_removed_at
+           and tx.plaid_pending_removed_at + interval '168 hours' > statement_timestamp()
+         )
+       )
+  ), ranked_pending_candidates as (
+    -- Holds may post on a different date or with a different amount or label.
+    -- Prefer matching amount and description, and keep every tied candidate
+    -- deferred when the statement alone cannot distinguish occurrences.
+    select candidate.line, hold.retry_after, dense_rank() over (
+      partition by hold.id
+      order by (candidate.cents = hold.cents and candidate.description_key = hold.description_key) desc
+    ) as match_rank
+      from unmatched as candidate
+      join pending_bank as hold on
+        (
+          (candidate.date = hold.date or candidate.date = hold.authorized_date)
+          and (candidate.cents = hold.cents
+            or (sign(candidate.cents) = sign(hold.cents) and candidate.description_key = hold.description_key))
+        ) or (
+          candidate.cents = hold.cents and candidate.description_key = hold.description_key
+          and (abs((candidate.date - date '2000-01-01')::bigint - (hold.date - date '2000-01-01')) <= 7
+            or abs((candidate.date - date '2000-01-01')::bigint - (hold.authorized_date - date '2000-01-01')) <= 7)
+        )
+  ), pending_matches as materialized (
+    select line, case when bool_and(retry_after is not null) then max(retry_after) end as retry_after
+    from ranked_pending_candidates where match_rank = 1 group by line
+  ), not_deferred as materialized (
+    select candidate.*, row_number() over (partition by date, cents, description_key order by line) as authorization_rank
+      from unmatched as candidate
+      where not exists (select 1 from pending_matches where pending_matches.line = candidate.line)
+  ), authorization_evidence as (
+    select authorization_date, cents, description_key, array_agg(id order by date, id) as ids
+      from unmatched_posted where authorization_date is not null
+      group by authorization_date, cents, description_key
+  ), authorization_matches as materialized (
+    select candidate.line, evidence.ids[candidate.authorization_rank] as id
+      from not_deferred as candidate
+      join authorization_evidence as evidence
+        on candidate.date = evidence.authorization_date and candidate.cents = evidence.cents
+        and candidate.description_key = evidence.description_key
+      where candidate.authorization_rank <= cardinality(evidence.ids)
+  ), available_posted_matches as (
+    -- A posted entry can supply evidence for only one CSV line, even when
+    -- both its posting date and its authorization date appear in the file.
+    select posted_entry.date, posted_entry.cents, count(*) as count
+      from unmatched_posted as posted_entry
+      where not exists (select 1 from authorization_matches where authorization_matches.id = posted_entry.id)
+      group by posted_entry.date, posted_entry.cents
+  ), unmatched_ranked as (
+    select candidate.*, row_number() over (partition by date, cents order by line) as same_amount_rank
+      from not_deferred as candidate
+      where not exists (select 1 from authorization_matches where authorization_matches.line = candidate.line)
+  ), possible_matches as materialized (
+    select line from authorization_matches
+    union all
+    select candidate.line
+      from unmatched_ranked as candidate
+      join available_posted_matches using (date, cents)
+      where candidate.same_amount_rank <= available_posted_matches.count
+  )
+  select
+    array(select candidate.line from unmatched_ranked as candidate
+          where not exists (select 1 from possible_matches where line = candidate.line) order by candidate.line),
+    array(select line from exact_matches order by line),
+    array(select line from possible_matches order by line),
+    array(select line from pending_matches order by line),
+    coalesce((select jsonb_object_agg(line, retry_after) from pending_matches where retry_after is not null), '{}'::jsonb)
+    into available_lines, exact_lines, possible_lines, pending_lines, pending_deadlines;
+
+  if p_approved_lines is null then
+    return query select available_lines, exact_lines, possible_lines, pending_lines, pending_deadlines, 0, false;
+    return;
+  end if;
+
+  -- Only reviewed possible matches can be overridden. A retry after a
+  -- successful write finds the imported original description as an exact match.
+  approved_lines := array(select distinct line from unnest(available_lines || override_lines) as row(line) order by line);
+  if p_approved_lines is distinct from approved_lines
+    or p_reviewed_pending_lines is distinct from pending_lines
+    or not (override_lines <@ possible_lines)
+    or (cardinality(override_lines) > 0 and p_reviewed_possible_lines is null)
+    or (p_reviewed_possible_lines is not null and p_reviewed_possible_lines is distinct from possible_lines)
+  then
+    return query select available_lines, exact_lines, possible_lines, pending_lines, pending_deadlines, 0, true;
+    return;
+  end if;
+
+  insert into public.transactions (
+    household_id, account_id, date, amount_cents, currency, description, original_description, is_hidden, needs_review
+  )
+  select destination.household_id, destination.id, row.date, row.amount_cents::bigint, destination.currency,
+         btrim(row.description), coalesce(nullif(btrim(row.original_description), ''), btrim(row.description)),
+         coalesce(row.hidden, false), true
+    from jsonb_to_recordset(p_rows) as row(line integer, date date, amount_cents numeric, description text, original_description text, hidden boolean)
+   join unnest(approved_lines) approved(line) using (line);
+  get diagnostics written = row_count;
+  return query select available_lines, exact_lines, possible_lines, pending_lines, pending_deadlines, written, false;
+end;
+$$;
+
 -- Accept CAMT only for depository accounts and check nearby postings on both
 -- linked and manual destinations. Keep the exact format in the receipt digest.
 create or replace function public.import_reviewed_bank_statement(
@@ -133,10 +355,11 @@ begin
     -- Also check the existing hold rules for exact posted matches, since v3
     -- skips those rows and CAMT allows readers to override the posted match.
     with incoming as (
-      select row.line, row.date, row.amount_cents, row.line = any(exact_lines) as exact_posting,
+      select row.line, row.date, row.amount_cents, exact.line is not null as exact_posting,
         lower(regexp_replace(btrim(coalesce(nullif(btrim(row.original_description), ''), row.description)), '\s+', ' ', 'g')) as original_key,
         mintea_statement_import.payee_key(row.description) as payee_key
       from jsonb_to_recordset(p_rows) as row(line integer, date date, description text, original_description text, amount_cents bigint)
+      left join unnest(exact_lines) exact(line) using (line)
     ), holds as (
       select tx.date, tx.authorized_date, tx.amount_cents,
         lower(regexp_replace(btrim(coalesce(nullif(btrim(tx.original_description), ''), tx.description)), '\s+', ' ', 'g')) as original_key,
@@ -183,9 +406,10 @@ begin
       from jsonb_to_recordset(p_rows) as row(line integer, date date, description text, original_description text, amount_cents bigint)
       left join unnest(pending_lines) pending(line) using (line)
       left join (select distinct line from unnest(settled) entry(line)) saved using (line)
-      where pending.line is null or row.line = any(exact_lines)
+      left join unnest(exact_lines) exact(line) using (line)
+      where pending.line is null or exact.line is not null
     ), wanted as materialized (
-      select i.line, i.date, i.amount_cents, signal.strength, signal.label
+      select i.line, i.date, i.amount_cents, i.reviewed, i.deferred, signal.strength, signal.label
       from incoming i
       cross join lateral (values
         (1, i.original_key), (2, i.payee_key),
@@ -213,9 +437,11 @@ begin
         and (tx.date between span.first_date and span.last_date
           or tx.date between greatest(span.first_date, date '1000-01-01') - 1 and least(span.last_date, date '9999-12-31') + 1
           or (tx.plaid_transaction_id is not null and tx.authorized_date between span.first_date and span.last_date))
-    ), edges as materialized (
-      select p.posting, key.*,
-        row_number() over (order by key.strength, key.date, key.amount_cents, key.label, p.posting)::integer as position
+    ), offered as materialized (
+      -- Expand each posting exactly once before joining statement labels.
+      -- Repeating the lateral payee normalization for every same-amount
+      -- key can be much more expensive than reading the ledger itself.
+      select p.posting, p.amount_cents, signal.strength, signal.date, signal.label
       from posted p
       cross join lateral (values
         (1, p.date, p.original_key), (2, p.date, p.payee_key),
@@ -226,34 +452,38 @@ begin
         (6, case when p.date between date '0999-12-31' and date '10000-01-01' then p.date + 1 end, p.payee_key),
         (7, p.date, '')
       ) signal(strength, date, label)
+      where signal.date is not null
+    ), edges as materialized (
+      select o.posting, key.*,
+        row_number() over (order by key.strength, key.date, key.amount_cents, key.label, o.posting)::integer as position,
+        count(*) over (partition by key.strength, key.date, key.amount_cents, key.label)::integer as size
+      from offered o
       join (select distinct strength, date, amount_cents, label from wanted) key
-        on key.strength = signal.strength and key.date = signal.date and key.label = signal.label
-          and key.amount_cents = p.amount_cents
+        using (strength, date, amount_cents, label)
     ), lists as materialized (
-      select strength, date, amount_cents, label, min(position) as first_edge, count(*)::integer as size
+      select strength, date, amount_cents, label, min(position) as first_edge
       from edges group by strength, date, amount_cents, label
     ), choices as (
-      select w.line, array[
+      select w.line, w.reviewed, w.deferred, array[
         max(first_edge) filter (where w.strength = 1),
         -- Keep a receipt on its original posting whenever that evidence
         -- survives. Moving it to a payee-only match can conceal a new row.
-        case when not i.reviewed or count(*) filter (where w.strength = 1) = 0
+        case when not w.reviewed or count(*) filter (where w.strength = 1) = 0
           then max(first_edge) filter (where w.strength = 2) end,
         max(first_edge) filter (where w.strength = 3), max(first_edge) filter (where w.strength = 4),
         max(first_edge) filter (where w.strength = 5), max(first_edge) filter (where w.strength = 6),
         max(first_edge) filter (where w.strength = 7)
       ] as starts
       from wanted w join lists using (strength, date, amount_cents, label)
-      join incoming i on i.line = w.line
-      group by w.line, i.reviewed
+      group by w.line, w.reviewed, w.deferred
     )
-    select array_agg(i.line order by i.reviewed desc, i.deferred desc, i.line),
-      array_agg(c.starts order by i.reviewed desc, i.deferred desc, i.line),
+    select array_agg(line order by reviewed desc, deferred desc, line),
+      array_agg(starts order by reviewed desc, deferred desc, line),
       (select array_agg(posting order by position) from edges),
-      (select array_agg(l.size order by e.position) from edges e left join lists l on l.first_edge = e.position),
+      (select array_agg(size order by position) from edges),
       (select count(*)::integer from posted)
     into statement_lines, line_keys, postings, list_sizes, posting_count
-    from choices c join incoming i using (line);
+    from choices;
 
     -- Admit weaker evidence one level at a time. A search may move an
     -- already paired line to another posting only if every earlier line
@@ -457,9 +687,9 @@ begin
 
   if cardinality(settled) > 0 then
     exact_lines := array(select distinct line from unnest(exact_lines || settled) entry(line) order by line);
-    available_lines := array(select line from unnest(available_lines) entry(line) where not (line = any(exact_lines)) order by line);
-    possible_lines := array(select line from unnest(possible_lines) entry(line) where not (line = any(exact_lines)) order by line);
-    pending_lines := array(select line from unnest(pending_lines) entry(line) where not (line = any(exact_lines)) order by line);
+    available_lines := array(select unnest(available_lines) as line except select unnest(exact_lines) order by line);
+    possible_lines := array(select unnest(possible_lines) as line except select unnest(exact_lines) order by line);
+    pending_lines := array(select unnest(pending_lines) as line except select unnest(exact_lines) order by line);
     pending_deadlines := pending_deadlines - settled::text[];
   end if;
   if previous.request_id is not null then
@@ -495,7 +725,7 @@ begin
   select destination.household_id, destination.id, row.date, row.amount_cents, destination.currency, btrim(row.description),
     coalesce(nullif(btrim(row.original_description), ''), btrim(row.description)), coalesce(row.hidden, false), true
   from jsonb_to_recordset(p_rows) as row(line integer, date date, amount_cents bigint, description text, original_description text, hidden boolean)
-  where row.line = any(expected_lines);
+  join unnest(expected_lines) approved(line) using (line);
   get diagnostics written = row_count;
   return query select available_lines, exact_lines, possible_lines, pending_lines, pending_deadlines, written, false, true;
 end

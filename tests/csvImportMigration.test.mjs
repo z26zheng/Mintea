@@ -981,6 +981,37 @@ test('CAMT requires an authenticated reviewed depository account in the statemen
   assert.deepEqual((await db.query('select request_id from mintea_statement_import.receipts')).rows, []);
 }));
 
+test('the grouped matcher preserves CSV decisions and earlier approvals across a statement upgrade', () => withDb(async db => {
+  // Some postings can cover an earlier authorization date. Leave enough
+  // identical ledger entries to cover both dates and a same-amount extra.
+  await db.query(`insert into transactions
+    (id, household_id, account_id, date, amount_cents, description, original_description, currency, plaid_transaction_id, authorized_date)
+    select gen_random_uuid(), $1, $2, '2026-12-22', -7600, 'Willow', 'Willow   ceramics', 'CAD',
+      'willow-' || n, case when n <= 111 then date '2026-12-19' end from generate_series(1,221) n`,
+    [household, account]);
+  const purchases = Array.from({ length: 228 }, (_, i) => ({
+    ...statementRow(40 + i * 3, -7600, 'Willow'), date: i < 110 ? '2026-12-22' : '2026-12-19',
+    original_description: ' WILLOW ceramics ',
+  }));
+  const input = [...rows, ...purchases, statementRow(740, 7600, 'Willow')];
+  await asOwner(db);
+  const before = await applyV3(db, input);
+  assert.ok(before.exact_match_lines.includes(40));
+  assert.equal(before.possible_match_lines.filter(line => line >= 40).length, 111);
+  assert.deepEqual(before.new_lines.filter(line => line >= 40), [...purchases.slice(221).map(row => row.line), 740]);
+  await db.exec('reset role');
+  await db.exec(await readFile(new URL(camtMigration, dir), 'utf8'));
+  await asOwner(db);
+  assert.deepEqual(await applyV3(db, input.toReversed()), before);
+  const saved = await applyV3(db, input, { approved: before.new_lines, possible: before.possible_match_lines,
+    overrides: [], pending: before.pending_match_lines });
+  assert.equal(saved.preview_changed, false);
+  assert.equal(saved.inserted_count, before.new_lines.length);
+  const repeat = await applyV3(db, input);
+  assert.deepEqual(repeat.new_lines, []);
+  assert.deepEqual(repeat.pending_match_lines, before.pending_match_lines);
+}, { beforeCamt: true }));
+
 test('CAMT and older formats keep distinct receipts and share posted overlap review across an upgrade', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
   const oldData = [statementRow(2, -2100, 'Transit pass')];

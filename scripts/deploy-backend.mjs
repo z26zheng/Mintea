@@ -134,16 +134,19 @@ export function confirmRevision(run, env) {
   }
 }
 
-// These migrations replace one function each without changing its signature.
-// Compare the stored bodies without invoking them as the deployment role.
-function migrationDigest(filename) {
+// Check each stored body without invoking it as the deployment role. Match
+// by name so reordering the two statement functions cannot swap their hashes.
+function migrationDigest(filename, name) {
   const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
-  const bodies = [...source.matchAll(/as \$\$([\s\S]*?)\$\$;/gi)];
-  if (bodies.length !== 1 || !bodies[0][1]) throw new Error('Expected exactly one function body in ' + filename);
-  return createHash('sha256').update(bodies[0][1].replaceAll('\r\n', '\n')).digest('hex');
+  const definitions = [...source.matchAll(/create or replace function public\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
+    .filter(([, candidate]) => candidate === name);
+  if (definitions.length !== 1 || !definitions[0][2]) throw new Error('Expected one body for ' + name + ' in ' + filename);
+  return createHash('sha256').update(definitions[0][2].replaceAll('\r\n', '\n')).digest('hex');
 }
-const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql');
-const statementDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql');
+const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql', 'ledger_matches_literal');
+const statementMigration = '20261225080000_review_camt_bank_statement_imports.sql';
+const statementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement');
+const csvDigest = migrationDigest(statementMigration, 'import_reviewed_csv_transactions_v3');
 
 // The release marker can exist even if an applied migration or RPC has drifted.
 export const releasedSchemaSql = `
@@ -207,6 +210,11 @@ export const releasedSchemaSql = `
       ) as csv(signature, extra_arguments)
       left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(csv.signature)
       where rpc.oid is null or rpc.prokind <> 'f' or rpc.prosecdef
+        or (rpc.proname = 'import_reviewed_csv_transactions_v3' and (
+          rpc.proisstrict or ('search_path=""' = any(rpc.proconfig)) is distinct from true
+          or rpc.provolatile <> 'v' or rpc.pronargdefaults <> 4 or not rpc.proretset
+          or rpc.prolang <> (select oid from pg_catalog.pg_language where lanname = 'plpgsql')
+          or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <> '${csvDigest}'))
         or rpc.proargnames[1:rpc.pronargs] is distinct from (array['p_account_id', 'p_currency', 'p_rows', 'p_approved_lines',
           'p_reviewed_possible_lines', 'p_override_lines', 'p_reviewed_pending_lines'] || csv.extra_arguments)
         or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
