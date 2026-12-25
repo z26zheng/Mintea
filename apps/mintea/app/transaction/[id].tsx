@@ -397,8 +397,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       const accessRevision = access?.revision ?? 0;
       const latest = await withQueryDeadline(signal,
         (request) => fetchTransactionEditorSnapshot(client, id, request), 'Could not check this transaction.');
-      // The original revision can still be visible while an interrupted move commits.
-      if (check && check.status !== 'sending' && check.status !== 'checking' &&
+      // A new revision can be an unrelated edit. Only the move receipt or a
+      // retirement can authorize a fresh read to release the account lock.
+      if (check && (check.status === 'confirmed' || check.status === 'recovered' || check.status === 'retired') &&
           !signal.aborted && currentMoveRecovery() === check &&
           editorScopeIsCurrent({ reader: check.reader, accessRevision }) &&
           latest.transaction.id === check.request.id && latest.transaction.household_id === check.householdId &&
@@ -1203,12 +1204,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         outcome = await withRequestDeadline((signal) => checkManualTransactionMove(client, check.request, signal),
           'Could not check the move.');
       } catch {
-        // A failed outcome check leaves the original request open. A fresh
-        // transaction read can still verify a later revision.
+        // Restore a distinct snapshot so a pending read cannot settle the
+        // request. Keep the original request ID available for another check.
+        moveRecoveryStore.replace(id, checking, { ...check });
+        return;
       }
-      // Only a retirement can settle the original revision. A committed move
-      // still needs a reread so the editor and Activity get the saved account.
-      const status = outcome === 'retired' ? 'retired' : 'unconfirmed';
+      // A recovered write still needs the Activity refresh normally performed
+      // by the mutation's success handler. A retirement can keep the old row.
+      const status = outcome === 'retired' ? 'retired' : outcome === 'moved' ? 'recovered' : 'unconfirmed';
       if (!moveRecoveryStore.replace(id, checking, { ...check, status })) return;
     }
     if (!isCurrentSession() || !editorAccessIsCurrent(accountAccess)) return;

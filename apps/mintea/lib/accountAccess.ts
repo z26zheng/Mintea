@@ -409,7 +409,7 @@ export type TransactionMoveRecovery = {
   accessRevision: number;
   householdId: string;
   request: ReviewedManualTransactionMove;
-  status: 'sending' | 'checking' | 'unconfirmed' | 'confirmed' | 'retired';
+  status: 'sending' | 'checking' | 'unconfirmed' | 'confirmed' | 'recovered' | 'retired';
   retrying: boolean;
 };
 
