@@ -42,10 +42,6 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
   const hasPlan = !!summary || total.status !== 'unplanned';
   const start = !hasPlan && irregularCents === undefined ? onStart : undefined;
   const open = start ?? onPress;
-  const Surface = open ? Pressable : View;
-  const action = open ? { onPress: open, accessibilityRole: 'button' as const,
-    accessibilityLabel: start ? `Set your first monthly cap for ${month}` : undefined,
-    accessibilityHint: start ? 'Opens the monthly cap editor in Budget' : navigationHint } : {};
   const remaining = summary?.remainingCents ?? total.remainingCents;
   const over = remaining < 0;
   const planned = summary?.limitCents ?? total.plannedCents;
@@ -57,13 +53,12 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
       : over ? 'Over planned limits' : 'Left in planned categories';
   const used = planned ? Math.max(0, (posted + reserved) / planned) : 0;
   const overview = variant === 'overview';
+  const heading = overview || open ? { accessibilityRole: 'header' as const, 'aria-level': 2 } : {};
   return (
-    <Surface {...action}
-      className={`min-w-0 grow justify-between gap-3 overflow-hidden rounded-[22px] bg-[#0A4937] dark:bg-[#104734] sm:p-6 ${overview ? 'p-5' : 'min-h-[160px] p-4'} ${
-        open ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300 hover:bg-[#0D503D] active:opacity-90' : ''}`}>
+    <View className={`relative min-w-0 grow justify-between gap-3 overflow-hidden rounded-[22px] bg-[#0A4937] dark:bg-[#104734] sm:p-6 ${overview ? 'p-5' : 'min-h-[160px] p-4'}`}>
       <LeafContours />
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="flex-1 text-lg font-semibold tracking-tight text-white">{month} budget</Text>
+        <Text {...heading} className="flex-1 text-lg font-semibold tracking-tight text-white">{month} budget</Text>
         {open ? <Ionicons name="arrow-forward" size={18} color="#B4FADA" accessible={false} aria-hidden /> : null}
       </View>
       {hasPlan ? (
@@ -100,7 +95,14 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
           </Text>
         </View>
       )}
-    </Surface>
+      {/* Keep the heading and figures outside the full-card button for heading navigation. */}
+      {open ? (
+        <Pressable onPress={open} accessibilityRole="button"
+          accessibilityLabel={start ? `Set your first monthly cap for ${month}` : `Open ${month} budget`}
+          accessibilityHint={start ? 'Opens the monthly cap editor in Budget' : navigationHint}
+          className="absolute inset-0 rounded-[22px] hover:bg-white/[0.03] active:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300" />
+      ) : null}
+    </View>
   );
 }
 

@@ -283,14 +283,6 @@ export function TrendPanel({
   const updateInHeading = Boolean(ongoingAction && !compactBalance && !inlineRanges &&
     (canPreview || windowWidth < 768 || (panelWidth > 0 && small)));
   const footerAction = updateInHeading ? undefined : ongoingAction;
-  const balanceButton = ongoingAction ? (
-    <Pressable ref={ongoingAction.trigger} accessibilityRole="button" onPress={ongoingAction.open}
-      className={`min-h-[44px] android:min-h-[48px] max-w-full self-start justify-center rounded-lg px-2 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
-      <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">
-        {ongoingAction.label}
-      </Text>
-    </Pressable>
-  ) : null;
   const accountLabel = !summary || currencies.length > 1 ? `View accounts in ${currency}` : 'View accounts';
   const totals = accountTotals ? [
     { label: 'Assets', cents: accountTotals.assetsCents },
@@ -308,6 +300,15 @@ export function TrendPanel({
   const nativeAmountStyle = Platform.OS === 'web' ? undefined : { fontSize, lineHeight: Math.ceil(fontSize * 1.25) };
   const inlineUpdate = footerAction && (!accountTotals || inlineActions);
   const inlineAccounts = accountTotals ? inlineActions : !small;
+  const centerBalanceAction = Platform.OS === 'web' && windowWidth >= 768 && Boolean(inlineUpdate);
+  const balanceButton = ongoingAction ? (
+    <Pressable ref={ongoingAction.trigger} accessibilityRole="button" onPress={ongoingAction.open}
+      className={`min-h-[44px] android:min-h-[48px] max-w-full ${centerBalanceAction ? 'self-center' : 'self-start'} justify-center rounded-lg px-2 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+      <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">
+        {ongoingAction.label}
+      </Text>
+    </Pressable>
+  ) : null;
   const plot = total === null ? null : (
     <FinancialChart key={`${scope}-${view}-${preview ? 'preview' : 'full'}`}
       series={series} label={definition.label} headlineCents={total} headlineLabel={latest

@@ -3040,11 +3040,13 @@ test('shared monthly cards expose navigation cues only when attached to a destin
   const actions = new Map();
   const { BudgetSnapshot, CashSnapshot } = loadRoute('components/overview/MonthlyCards.tsx', {
     'react-native': {
-      Pressable: ({ children, onPress, accessibilityHint, accessibilityRole }) => {
+      Pressable: ({ children, onPress, accessibilityHint, accessibilityLabel, accessibilityRole }) => {
         actions.set(accessibilityHint, onPress);
-        return createElement('button', { role: accessibilityRole, 'data-hint': accessibilityHint }, children);
+        return createElement('button', { role: accessibilityRole, 'data-hint': accessibilityHint, 'aria-label': accessibilityLabel }, children);
       },
-      View: ({ children, className }) => createElement('div', { className }, children), Text: pass,
+      View: ({ children, className }) => createElement('div', { className }, children),
+      Text: ({ children, accessibilityRole, 'aria-level': level }) =>
+        accessibilityRole === 'header' ? createElement('h' + level, null, children) : children,
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: ({ name }) => createElement('span', { 'data-icon': name }) },
     'react-native-svg': { __esModule: true, default: pass, Path: empty },
@@ -3060,6 +3062,9 @@ test('shared monthly cards expose navigation cues only when attached to a destin
     const linked = renderToStaticMarkup(createElement(Component, { ...props, onPress: () => presses.push(hint) }));
     assert.ok(linked.includes(`role="button" data-hint="${hint}"`));
     assert.match(linked, /data-icon="arrow-forward"/);
+    if (Component === BudgetSnapshot) {
+      assert.match(linked, /<h2>June budget<\/h2>.*\$868\.32.*<button [^>]*aria-label="Open June budget"><\/button>/);
+    }
     actions.get(hint)();
 
     const summary = renderToStaticMarkup(createElement(Component, props));
@@ -3473,7 +3478,7 @@ test('the sample report can review its unplanned purchase and return to the upda
 test('web overview describes the scheduled sample bills and acknowledges when all are paid', () => {
   const screen = webPreview('overview');
   const overview = screen.render();
-  assert.match(overview, /Next 30 days · Jun 20 – Jul 19.*USD1,935\.98.*4 tracked.*Next 3 of 4.*Radio WaveJun 22 · Scheduled/);
+  assert.match(overview, /Radio WaveJun 22 · Scheduled.*Showing 3 of 4.*30-day totals · Jun 20 – Jul 19.*USD1,935\.98.*4 tracked/);
   assert.doesNotMatch(overview, /estimated/i);
   screen.press('Check bills');
   screen.render();

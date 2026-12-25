@@ -1557,7 +1557,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     const ready = { data: { accounts: [source], tracked: [], upcoming: [entry], today: reportingDate },
       verifiedScope: { userId: 'reader', householdId: 'home' }, historyStatus: 'ready', hasSavedBillSchedules: true };
     recurringBills = ready;
-    assert.match(render(), /Upcoming bills.*Next 30 days.*19\.72.*Utility bill/);
+    assert.match(render(), /Upcoming bills.*Utility bill.*30-day totals.*19\.72/);
     for (const [unresolved, status] of [
       [{ isRefreshing: true }, /Checking upcoming bills/],
       [{ hasSavedBillSchedules: undefined }, /Checking upcoming bills/],
@@ -1572,7 +1572,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       recurringBills = { ...ready, ...unresolved };
       const rendered = render();
       assert.match(rendered, status);
-      assert.doesNotMatch(rendered, /Utility bill|19\.72|Next 30 days|No tracked or estimated payments|Track a bill/);
+      assert.doesNotMatch(rendered, /Utility bill|19\.72|30-day totals|No tracked or estimated payments|Track a bill/);
     }
     recurringBills = ready;
     const currentAccounts = reads.accounts;
@@ -2689,7 +2689,7 @@ test('a bill total needs the same active accounts, including the card and its pa
   assert.ok(overviewBillScopeMatches([cash, { ...card, is_hidden: true }], [cash], []));
 });
 
-test('the 30-day bill card pairs totals with currency codes, counts the full window and links to every bill', () => {
+test('the 30-day bill card shows the next payments before exact totals and full-window counts', () => {
   const actions = [];
   let cardWidth = 0;
   let fontScale = 1;
@@ -2720,21 +2720,23 @@ test('the 30-day bill card pairs totals with currency codes, counts the full win
   const props = { today: '2026-12-21', entries, onDay: (day) => visits.push(day), onPress: () => visits.push('agenda') };
   const render = (other = {}) => renderToStaticMarkup(createElement(ComingUp, { ...props, ...other }));
   const summary = render();
-  assert.match(summary, /See all.*Next 30 days · 2026-12-21 – 2027-01-19.*>EUR<\/span><span [^>]*>2\.00<\/span><\/div>.*>USD<\/span><span [^>]*>4\.01<\/span><\/div><\/div><span [^>]*>3 tracked · 1 estimated<\/span>.*Next 3 of 4.*Cash.*Light.*Music/);
+  assert.match(summary, /See all.*Cash.*scheduled 2026-12-21.*Light.*Music.*Showing 3 of 4.*30-day totals · 2026-12-21 – 2027-01-19/);
+  assert.match(summary, />EUR<\/span><span [^>]*>2\.00<\/span><\/div>.*>USD<\/span><span [^>]*>4\.01<\/span><\/div><\/div><span [^>]*>3 tracked · 1 estimated<\/span>/);
   assert.doesNotMatch(summary, /Holiday|6\.01/);
   actions[0]();
+  actions[1]();
   actions[2]();
-  assert.deepEqual(visits, ['agenda', '2026-12-22']);
+  assert.deepEqual(visits, ['agenda', '2026-12-21', '2026-12-22']);
   const withheld = render({ fallback: 'Refresh' });
   assert.match(withheld, /Refresh/);
-  assert.doesNotMatch(withheld, /USD|EUR|Cash|estimated|Next (30|3 of)/);
+  assert.doesNotMatch(withheld, /USD|EUR|Cash|estimated|30-day totals|Showing 3 of/);
   assert.match(render({ entries: [], hasTrackedBills: true }), /No tracked or estimated payments in the next 30 days/);
   const firstUse = render({ entries: [], hasTrackedBills: false, onAdd: () => visits.push('add') });
   assert.match(firstUse, /Track a bill to see its next payment here.*\+ Track a bill/);
   assert.doesNotMatch(firstUse, /No bills expected|No payments due/);
   actions.at(-1)();
   assert.equal(visits.pop(), 'add');
-  assert.doesNotMatch(render({ entries: [], hasTrackedBills: false, fallback: 'Unavailable' }), /Track a bill|30 days/);
+  assert.doesNotMatch(render({ entries: [], hasTrackedBills: false, fallback: 'Unavailable' }), /Track a bill|30-day totals/);
   assert.match(render({ entries: [{ ...entries[0], amountCents: Number.MAX_SAFE_INTEGER + 1 }] }), /EUR<\/span><span [^>]*>Out of range/);
 
   const rich = { ...entries[0], amountCents: Number.MAX_SAFE_INTEGER,
@@ -2747,10 +2749,12 @@ test('the 30-day bill card pairs totals with currency codes, counts the full win
   assert.match(render({ entries: [rich] }), /min-w-full flex-1.*maintenance.*90,071,992,547,409\.91/);
   const cad = { ...rich, bill: { ...rich.bill, id: 'cad', currency: 'CAD' }, amountCents: 123_456_789_017 };
   const usd = { ...rich, bill: { ...rich.bill, id: 'usd', currency: 'USD' } };
-  const compactTotals = render({ entries: [cad, usd] }).split(/<button aria-label="Community garden/)[0];
-  assert.match(compactTotals, /items-baseline justify-between gap-3"><span class="shrink-0[^>]*>CAD<\/span><span class="min-w-0 shrink[^>]*text-lg leading-6">1,234,567,890\.17<\/span><\/div>/);
-  assert.match(compactTotals, /items-baseline justify-between gap-3"><span class="shrink-0[^>]*>USD<\/span><span class="min-w-0 shrink[^>]*text-lg leading-6">90,071,992,547,409\.91<\/span><\/div>/);
-  assert.doesNotMatch(compactTotals, /\$|Next 3 of/);
+  const compact = render({ entries: [cad, usd] });
+  const compactTotals = compact.split('30-day totals')[1];
+  assert.match(compactTotals, />CAD<\/span><span [^>]*>1,234,567,890\.17<\/span>/);
+  assert.match(compactTotals, />USD<\/span><span [^>]*>90,071,992,547,409\.91<\/span>/);
+  assert.doesNotMatch(compact, /Showing 3 of/);
+  assert.doesNotMatch(compactTotals, /\$/);
   measure({ nativeEvent: { layout: { width: 344 } } });
   fontScale = 1.6;
   assert.match(render({ entries: [rich] }), /min-w-full flex-1/);
@@ -2965,6 +2969,7 @@ test('Overview shows one amount before and after the first balance date, with ra
 
 test('Overview keeps one balance update above the chart with several currencies or larger text', () => {
   const actions = new Map();
+  const actionStyles = new Map();
   const calls = [];
   let window = { width: 390, fontScale: 1 };
   let picker = null;
@@ -2975,13 +2980,15 @@ test('Overview keeps one balance update above the chart with several currencies 
   const react = createRequire(import.meta.url)('react');
   const modules = {
     'react-native': { Platform: { OS: 'web' }, Text: pass, useWindowDimensions: () => window,
-      View: ({ className, children, onLayout }) => {
+      View: ({ accessibilityRole, accessibilityLabel, className, children, onLayout, 'aria-level': level }) => {
         if (onLayout && className.startsWith('flex-row flex-wrap')) measureHeading = onLayout;
+        if (accessibilityRole === 'header') return createElement('h' + level, { 'aria-label': accessibilityLabel }, children);
         return createElement('div', { className }, children);
       },
-      Pressable: ({ accessibilityLabel, accessibilityHint, children, onPress }) => {
+      Pressable: ({ accessibilityLabel, accessibilityHint, className, children, onPress }) => {
         const label = accessibilityLabel ?? accessibilityHint ?? (Array.isArray(children) ? children[0] : children)?.props?.children;
         actions.set(label, onPress);
+        actionStyles.set(label, className);
         return createElement('button', { 'aria-label': accessibilityLabel }, children);
       },
     },
@@ -3007,6 +3014,7 @@ test('Overview keeps one balance update above the chart with several currencies 
   });
   const render = (currencies) => {
     actions.clear();
+    actionStyles.clear();
     slot = 0;
     return renderToStaticMarkup(createElement(TrendPanel, {
       data: [{ date: '2026-12-20', netCents: 1250 }, { date: '2026-12-21', netCents: 1300 }],
@@ -3019,6 +3027,7 @@ test('Overview keeps one balance update above the chart with several currencies 
 
   const multiple = render(['USD', 'CAD']);
   assert.match(multiple, /flex-wrap[^>]*>.*Chart options, Net worth.*Overview currency, CAD.*<button>Update balance<\/button>.*1M chart range.*data-chart="true".*View accounts in CAD/);
+  assert.match(multiple, /<h2 aria-label="Net worth"><button aria-label="Chart options, Net worth">Net worth<\/button><\/h2>/);
   assert.equal(multiple.match(/Update balance/g)?.length, 1);
   actions.get('Overview currency, CAD')();
   assert.match(render(['USD', 'CAD']), /Choose a currency.*All currencies in Accounts/);
@@ -3035,6 +3044,7 @@ test('Overview keeps one balance update above the chart with several currencies 
   window = { width: 320, fontScale: 1.8 };
   const largeText = render(['USD']);
   assert.match(largeText, /flex-wrap[^>]*>.*Chart options, Net worth.*<button>Update balance<\/button>.*data-chart="true".*View accounts/);
+  assert.match(actionStyles.get('Update balance'), /\bself-start\b/);
   assert.equal(largeText.match(/Update balance/g)?.length, 1);
   assert.doesNotMatch(largeText, /Overview currency/);
 
@@ -3047,11 +3057,13 @@ test('Overview keeps one balance update above the chart with several currencies 
   measureHeading({ nativeEvent: { layout: { width: 720 } } });
   const wide = render(['USD', 'CAD']);
   assert.match(wide, /data-chart="true".*View accounts in CAD.*<button>Update balance<\/button>/);
+  assert.match(actionStyles.get('Update balance'), /\bself-center\b/);
   assert.equal(wide.match(/Update balance/g)?.length, 1);
 
   window.fontScale = 2;
   const enlargedWide = render(['USD', 'CAD']);
   assert.match(enlargedWide, /Overview currency, CAD.*<button>Update balance<\/button>.*1M chart range.*data-chart="true".*View accounts in CAD/);
+  assert.match(actionStyles.get('Update balance'), /\bself-start\b/);
   assert.equal(enlargedWide.match(/Update balance/g)?.length, 1);
 });
 
