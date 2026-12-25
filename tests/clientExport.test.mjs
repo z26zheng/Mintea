@@ -318,6 +318,9 @@ test('web export requires linked, compiled layout utilities even when a stale st
     return checkWebStyles(folder);
   };
   assert.doesNotThrow(() => check(styleLink));
+  for (const rel of [' stylesheet ', '\tStyleSheet\n', 'preload stylesheet']) {
+    assert.doesNotThrow(() => check(styleLink.replace('stylesheet', rel)));
+  }
   for (const media of ['screen', ' ALL ', 'print, screen', '']) {
     assert.doesNotThrow(() => check(styleLink.replace('<link ', '<link media="' + media + '" ')));
   }
@@ -331,6 +334,7 @@ test('web export requires linked, compiled layout utilities even when a stale st
   assert.throws(() => check(styleLink + brokenLink), /missing compiled Mintea styles/);
   for (const markup of ['', '<!--' + styleLink + '-->', '<script>' + styleLink + '</script>',
     '<noscript>' + styleLink + '</noscript>', '<template>' + styleLink + '</template>',
+    styleLink.replace('stylesheet', 'alternate stylesheet'),
     styleLink.replace('stylesheet', 'preload'), styleLink.replace('<link ', '<link disabled '),
     styleLink.replace('<link ', '<link media="print" '), styleLink.replace('<link ', '<link MEDIA=print '),
     styleLink.replace('<link ', "<link media='screen and (min-width: 800px)' "),

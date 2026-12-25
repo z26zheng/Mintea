@@ -70,10 +70,17 @@ function productionWebConfig(env, storeWeb) {
 }
 
 function baselineStylesheet(attributes) {
-  if (attributes.get('rel')?.toLowerCase() !== 'stylesheet' || attributes.has('disabled')) return false;
+  const rel = linkRelations(attributes);
+  if (!rel.includes('stylesheet') || rel.includes('alternate') || attributes.has('disabled')) return false;
+  const type = attributes.get('type')?.trim().toLowerCase();
+  if (type && !publishedAssetTypes.style.mime.test(type)) return false;
   // Print and conditional links cannot establish the baseline layout.
   const media = attributes.get('media')?.toLowerCase();
   return !media || media.split(',').some((type) => /^(?:all|screen)$/.test(type.trim()));
+}
+
+function linkRelations(attributes) {
+  return attributes.get('rel')?.toLowerCase().split(/[\t\n\f\r ]+/) ?? [];
 }
 
 function executableScript(attributes) {
@@ -189,16 +196,18 @@ function* htmlElements(root, visibleOnly = false) {
   while (stack.length) {
     const node = stack.pop();
     if (!node.tagName) continue;
-    if (node.namespaceURI === 'http://www.w3.org/1999/xhtml') {
-      const tag = node.tagName;
-      const attributes = new Map(node.attrs.map(({ name, value }) => [name, value]));
-      // The generated fallback uses a style block and no inline styles.
-      // Do not infer visibility from arbitrary CSS at submission time.
-      if (tag === 'template' || (visibleOnly && (attributes.has('hidden') || attributes.has('inert') ||
-          attributes.has('style') || attributes.has('popover') || attributes.get('aria-hidden')?.toLowerCase() === 'true' ||
-          ((tag === 'dialog' || tag === 'details') && !attributes.has('open'))))) continue;
-      yield { node, tag, attributes };
-    }
+    const html = node.namespaceURI === 'http://www.w3.org/1999/xhtml';
+    const tag = node.tagName;
+    const attributes = new Map(node.attrs.map(({ name, value }) => [name, value]));
+    // The generated instructions are plain HTML with a style block. Exclude
+    // foreign subtrees (including nested foreignObject HTML), media fallback
+    // and containers whose visibility would require CSS or user interaction.
+    if (html && tag === 'template') continue;
+    if (visibleOnly && (!html || tag === 'audio' || tag === 'video' ||
+        attributes.has('hidden') || attributes.has('inert') || attributes.has('style') ||
+        attributes.has('popover') || attributes.get('aria-hidden')?.trim().toLowerCase() === 'true' ||
+        ((tag === 'dialog' || tag === 'details') && !attributes.has('open')))) continue;
+    if (html) yield { node, tag, attributes };
     for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push(node.childNodes[i]);
   }
 }
@@ -244,8 +253,7 @@ function checkPublicPage(html, route, { origin, contact }) {
   const canonical = [];
   let fallback;
   for (const { node, tag, attributes } of htmlElements(document, true)) {
-    if (tag === 'link' && node.parentNode.tagName === 'head' &&
-        attributes.get('rel')?.toLowerCase().split(/\s+/).includes('canonical')) {
+    if (tag === 'link' && node.parentNode.tagName === 'head' && linkRelations(attributes).includes('canonical')) {
       canonical.push(attributes.get('href'));
     }
     if (tag === 'noscript' && node.parentNode.tagName !== 'head' && contact && !fallback) {
@@ -291,9 +299,8 @@ function publishedAppEntries(html, pageUrl, path) {
     if (tag === 'base' && attributes.has('href')) {
       throw new Error(`The published ${path} page changes the base URL for app assets.`);
     }
-    const rel = attributes.get('rel')?.toLowerCase().split(/\s+/) ?? [];
+    const rel = linkRelations(attributes);
     const preload = rel.includes('preload') ? attributes.get('as')?.toLowerCase() : undefined;
-    const type = attributes.get('type')?.trim().toLowerCase();
     let kind;
     let active = false;
     if ((tag === 'script' && attributes.has('src')) || (tag === 'link' && (rel.includes('modulepreload') || preload === 'script'))) {
@@ -302,7 +309,7 @@ function publishedAppEntries(html, pageUrl, path) {
       hasScript ||= active;
     } else if (tag === 'link' && (rel.includes('stylesheet') || preload === 'style')) {
       kind = 'style';
-      active = baselineStylesheet(attributes) && (!type || publishedAssetTypes.style.mime.test(type));
+      active = baselineStylesheet(attributes);
       hasStylesheet ||= active;
     } else continue;
 

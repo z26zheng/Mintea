@@ -139,6 +139,8 @@ test('a preload or non-executing reference cannot stand in for an active script 
     ['rel="stylesheet"', 'rel="stylesheet" type="text/plain"'],
     ['rel="stylesheet"', 'rel="stylesheet" media="print"'],
     ['rel="stylesheet"', 'rel="stylesheet" disabled'],
+
+    ['rel="stylesheet"', 'rel="alternate stylesheet" title="Optional stylesheet"'],
   ]) {
     await assert.rejects(checkPublishedStorePages(settings, async (url) => {
       const { pathname } = new URL(url);
@@ -255,6 +257,10 @@ test('inert markup and quoted strings cannot supply canonical metadata, public c
       '<div popover>$&</div>',
       '<dialog>$&</dialog>',
       '<details>$&</details>',
+      '<audio>$&</audio>',
+      '<video>$&</video>',
+      '<svg style="display:none"><foreignObject>$&</foreignObject></svg>',
+      '<svg visibility="hidden"><foreignObject>$&</foreignObject></svg>',
     ]) {
       await assert.rejects(checkPublishedStorePages(settings, async (url) => {
         const { pathname } = new URL(url);
@@ -275,6 +281,17 @@ test('inert copies before the real metadata and fallback do not interfere with a
     return html(page.replace('<body>', '<body><noscript><style>body { height: auto }</style></noscript>' +
       '<script>const example = \'<noscript><main class="mintea-resource"></main></noscript>\';</script>'));
   });
+});
+
+test('a stylesheet relation is a token regardless of casing, surrounding whitespace or other tokens', async () => {
+  for (const rel of [' stylesheet ', '\nStyleSheet\t', 'preload\tstylesheet', 'stylesheet stylesheet']) {
+    await checkPublishedStorePages(settings, async (url) => {
+      const { pathname } = new URL(url);
+      if (!routes.includes(pathname)) return asset(pathname);
+      const page = markup(pathname);
+      return html(pathname === '/privacy' ? page.replace('rel="stylesheet"', 'rel="' + rel + '"') : page);
+    });
+  }
 });
 
 test('foreign script and stylesheet references cannot replace active HTML entries', async () => {
