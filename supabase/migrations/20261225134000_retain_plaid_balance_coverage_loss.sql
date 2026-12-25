@@ -9,6 +9,15 @@ alter table public.plaid_items
   add column cached_balance_error_code text
     check (cached_balance_error_code in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED'));
 
+-- Existing workers may have an issued observation still in flight.
+-- Carry forward only its latest unapplied claim. Completed observations
+-- already have an idempotent receipt and must not regain write authority.
+update public.plaid_items
+   set balance_health_started_at = balance_observation_started_at
+ where balance_observation_started_at is not null
+   and (last_balance_observation_at is null or last_balance_observation_at < balance_observation_started_at)
+   and status <> 'revoked' and disconnect_requested_at is null and not setup_pending;
+
 create or replace function public.begin_plaid_balance_observation(
   p_item_id uuid, p_household_id uuid, p_realtime boolean
 )
@@ -268,13 +277,14 @@ as $$
   select item.id, item.household_id, item.owner_user_id,
          item.plaid_institution_id, item.institution_name, item.institution_logo,
          case when item.owner_user_id = member.user_id then item.plaid_phone_number end,
-         case when item.status = 'good' and coverage.code is not null then 'error'::public.plaid_item_status
+         case when item.status = 'good' and (item.setup_pending or coverage.code is not null) then 'error'::public.plaid_item_status
               else item.status end,
          case when item.owner_user_id = member.user_id then
-           case when item.status = 'good' and coverage.code is not null then 'BALANCE_REFRESH_UNSUPPORTED'
+           case when item.status = 'good' and item.setup_pending then 'INITIAL_SETUP_PENDING'
+                when item.status = 'good' and coverage.code is not null then 'BALANCE_REFRESH_UNSUPPORTED'
                 else item.error_code end
          end,
-         case when item.owner_user_id = member.user_id and (item.status <> 'good' or coverage.code is null)
+         case when item.owner_user_id = member.user_id and (item.status <> 'good' or (not item.setup_pending and coverage.code is null))
               then item.error_message end,
          item.last_synced_at, item.last_balance_refreshed_at, item.consent_expires_at
     from public.plaid_items item

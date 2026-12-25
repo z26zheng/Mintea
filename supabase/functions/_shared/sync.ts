@@ -88,7 +88,7 @@ export async function syncTransactions(
   // The Item can wait behind other banks in a refresh. Check it again
   // immediately before dispatch and bind any negative result to this read.
   const { data: current, error: lookupError } = await admin.from('plaid_items')
-    .select('updated_at,transactions_cursor')
+    .select('updated_at,transactions_cursor,balance_health_started_at,balance_refresh_claimed_at')
     .eq('id', item.id).eq('household_id', item.householdId)
     .eq('setup_pending', false).is('disconnect_requested_at', null).neq('status', 'revoked').maybeSingle();
   if (lookupError || !current) throw new TransactionSyncError('dispatch', lookupError?.code ?? 'MTS02');
@@ -167,8 +167,12 @@ export async function syncTransactions(
           if (!(failure instanceof PlaidApiError) || !isPermanentPlaidCoverageError(failure.code)) throw failure;
           // /transactions/sync succeeded. A rejection during discovery
           // cannot establish that the whole transaction feed is unsupported.
+          // This rejection supersedes the older cached request only. The
+          // revision also protects any newer observation issued since dispatch.
+          const priorCached = current.balance_health_started_at !== current.balance_refresh_claimed_at
+            ? current.balance_health_started_at : null;
           const saved = await recordItemError(admin, item, failure, {
-            cursor: item.cursor, startedAt, revision: current.updated_at, balance: 'discovery',
+            cursor: item.cursor, startedAt, revision: current.updated_at, balance: 'discovery', priorCached,
           });
           throw new TransactionSyncError('account-discovery', saved ? failure.code : undefined);
         }
@@ -407,7 +411,7 @@ export async function recordItemError(
   error: unknown,
   guard: {
     cursor?: string | null; startedAt: string; balance?: 'cached' | 'realtime' | 'discovery';
-    revision?: string; ownerId?: string; setupPending?: boolean;
+    revision?: string; ownerId?: string; setupPending?: boolean; priorCached?: string | null;
   },
 ): Promise<boolean> {
   if (!(error instanceof PlaidApiError)) return false;
@@ -422,12 +426,13 @@ export async function recordItemError(
   // A balance denial belongs to the rejecting endpoint. A transaction
   // delta or consent repair must not be able to clear that observation.
   const observation = guard.balance === 'cached' || guard.balance === 'realtime';
+  const priorCached = guard.balance === 'discovery' ? guard.priorCached : null;
   const update = status === 'error' && guard.balance
     ? guard.balance === 'realtime' ? { realtime_balance_error_code: code } : { cached_balance_error_code: code }
     : { status, error_code: status === 'error' && guard.setupPending ? 'SETUP_ACCOUNTS_UNSUPPORTED' : code, error_message: null };
   let query = admin
     .from('plaid_items')
-    .update(observation ? { ...update, balance_health_started_at: null } : update)
+    .update(observation || priorCached ? { ...update, balance_health_started_at: null } : update)
     .eq('id', item.id)
     .eq('household_id', item.householdId)
     .is('disconnect_requested_at', null)
@@ -437,6 +442,7 @@ export async function recordItemError(
       ? query.eq('updated_at', guard.revision)
       : query.lte('updated_at', guard.startedAt);
   }
+  if (priorCached) query = query.eq('balance_health_started_at', priorCached);
   if (guard.ownerId !== undefined) query = query.eq('owner_user_id', guard.ownerId);
   if (guard.setupPending !== undefined) query = query.eq('setup_pending', guard.setupPending);
   if (observation) {

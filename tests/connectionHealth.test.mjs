@@ -95,6 +95,19 @@ test('expired consent does not override an explicit connection failure', () => {
   }
 });
 
+test('pending account setup recommends refresh while real expiry still requires renewal', () => {
+  const pending = item({ status: 'error', error_code: 'INITIAL_SETUP_PENDING', last_synced_at: null });
+  const health = assessConnection(pending, NOW);
+  assert.equal(health.label, 'Account setup pending');
+  assert.equal(health.action, null);
+  assert.match(health.detail, /Settings.*Refresh banks.*finish importing accounts/);
+  assert.doesNotMatch(health.detail, /reconnect/i);
+  assert.equal(assessConnection({ ...pending, consent_expires_at: NOW.toISOString() }, NOW).action, 'reconnect');
+  assert.equal(assessConnection({ ...pending, error_code: null }, NOW, false).label, 'Needs attention');
+  assert.doesNotMatch(assessConnection(pending, NOW, false).detail, /setup|refresh banks/i);
+  assert.equal(assessConnection(item(), NOW).label, 'Connected');
+});
+
 test('a Family member gets the warning without owner-only recovery advice or diagnostics', () => {
   for (const problem of [
     { status: 'error' },

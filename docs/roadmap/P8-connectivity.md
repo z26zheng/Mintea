@@ -64,6 +64,12 @@ Mintea keeps the connection and its history. A Family member can see when
 updates stop on a shared account. Only the connection owner sees the diagnostic
 and can manage the connection.
 
+**Account setup pending** means Mintea has the bank connection and is
+waiting for one or more accounts. Open **Settings → Banks → Refresh banks**.
+This can happen when a balance is missing. It is separate from waiting
+for transaction history. A request to renew access takes priority when
+the bank requires one.
+
 A permanent rejection during initial account setup or a reconnect can
 also lead to this option. Mintea checks the owner and saved connection
 version before recording the rejection. A reconnect response for a
