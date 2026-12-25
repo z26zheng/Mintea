@@ -130,11 +130,13 @@ For local web development with a hosted Supabase project, also set
 `EXPO_PUBLIC_MINTEA_WEB_ORIGIN=http://localhost:8081` in
 `apps/mintea/.env.local`. Use the exact origin shown in your browser,
 including its port. In the hosted project's **Authentication → URL
-Configuration**, add the matching redirect rule, for example
-`http://localhost:8081/**`. This covers the signup and OAuth callback
-and the password reset path with their query parameters. On the shared
-development project, ask a maintainer to verify that the rule already
-covers your origin. Keep the hosted **Site URL** at its published address.
+Configuration**, allow the exact loopback origin and required paths
+`/auth/callback` and `/reset-password` with the applicable `flow` and
+`attempt` values. The [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist)
+lists the URL shapes. On the shared development project, ask a maintainer
+to verify the matching routes. Keep the hosted **Site URL** at its published
+address. Set `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false` for an email-only
+web build.
 Check [email delivery](#transactional-email) for your test inbox. Restart Expo
 after changing the local settings, and open confirmation and recovery links
 in the same browser profile and origin that started the request.
@@ -465,10 +467,11 @@ like `/transactions` to survive a hard refresh.
 
 In Supabase → Authentication → URL Configuration, set the production **Site URL**
 and allow the deployed origin’s `/auth/callback` (signup confirmation and Google)
-and `/reset-password` (password recovery) routes. The existing origin `/**` rule
-also covers both routes and their query parameters. Add equivalent entries for
-authorized preview origins. Open the email link in the same browser profile or
-app installation where the request started, since Supabase stores the PKCE
+and `/reset-password` (password recovery) routes. Use the
+[Auth return allowlist](docs/RELEASE.md#auth-return-allowlist) for exact web
+origins, native returns, enabled email changes, and the generated query
+variants. Open the email link in the same browser profile or app
+installation where the request started, since Supabase stores the PKCE
 verifier there.
 
 For an approved custom domain, set `EXPO_PUBLIC_MINTEA_SITE_URL` in the web

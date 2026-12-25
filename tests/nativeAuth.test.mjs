@@ -15,6 +15,15 @@ test('native browser providers default off and iOS exposes Google and Apple toge
   assert.deepEqual(socialProviders('ios', { iosGoogleAndApple: true }), ['google', 'apple']);
 });
 
+test('Web Google supports explicit opt-out independently of native provider flags', () => {
+  const flags = { webGoogle: false, androidGoogle: true, iosGoogleAndApple: true };
+  assert.deepEqual(socialProviders('web', flags), []);
+  assert.deepEqual(socialProviders('web', { webGoogle: true }), ['google']);
+  assert.deepEqual(socialProviders('android', flags), ['google']);
+  assert.deepEqual(socialProviders('ios', flags), ['google', 'apple']);
+  assert.deepEqual(socialProviders('expo-go', flags), []);
+});
+
 test('native browser returns require the issued scheme, route, flow and one attempt', () => {
   const attempt = 'e573e40f-5241-4b8f-a2b7-98b39268dcd5';
   const callback = `${NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${attempt}`;

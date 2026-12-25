@@ -56,7 +56,7 @@ function authProvider(path, first, callback, {
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp, openBrowser, dismissBrowser,
-  initialPlaidReturn = null,
+  initialPlaidReturn = null, webGoogleSignIn,
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = sharedItems ?? new Map(stored);
@@ -321,6 +321,7 @@ function authProvider(path, first, callback, {
     EXPO_PUBLIC_SUPABASE_URL: emailChange ? 'http://127.0.0.1:54624' : 'https://example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture-public-key',
     EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE: emailChange ? 'true' : undefined,
     EXPO_PUBLIC_MINTEA_SITE_URL: siteUrl,
+    EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: webGoogleSignIn,
   } }, {
     crypto: { randomUUID }, navigator: { locks },
     fetch: async (url, options) => {
@@ -369,6 +370,22 @@ function authProvider(path, first, callback, {
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('Web Google opt-out blocks new authorizations without changing the default or native providers', async () => {
+  const disabled = authProvider('/sign-in', null, null, { webGoogleSignIn: 'false' });
+  assert.deepEqual(disabled.render().providers, []);
+  await assert.rejects(disabled.render().signInWithProvider('google'), /sign-in option is unavailable/);
+  assert.deepEqual(disabled.authorizations, []);
+  assert.deepEqual(disabled.redirects, []);
+
+  const defaultWeb = authProvider('/sign-in', null, null);
+  assert.deepEqual(defaultWeb.render().providers, ['google']);
+  const native = authProvider('/sign-in', null, null, {
+    platform: 'android', flags: { androidGoogle: true }, webGoogleSignIn: 'false',
+  });
+  assert.deepEqual(native.render().providers, ['google']);
+  await tick();
+});
 
 const noSecondFactor = { data: { currentLevel: 'aal1', nextLevel: 'aal1' }, error: null };
 const needsSecondFactor = { data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null };

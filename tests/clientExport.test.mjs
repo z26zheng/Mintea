@@ -48,7 +48,20 @@ test('a cached Expo transform cannot silently reuse different public build setti
     { ...local, EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true' }, { ...local, EXPO_NO_CLIENT_ENV_VARS: '1' },
     { ...local, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Fixture Company' },
     { ...local, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help@example.test' },
+    { ...local, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'false' },
   ]) assert.notEqual(cacheVersion(different), version);
+});
+
+test('the web Google switch rejects typos before generating a client', () => {
+  for (const value of [undefined, '', 'true', 'false']) {
+    assert.doesNotThrow(() => cacheVersion({ ...local, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: value }));
+    assert.doesNotThrow(() => checkProductionClientTarget({ ...production, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: value }));
+  }
+  for (const value of ['False', '0', ' false ', 'disabled']) {
+    const flag = { EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: value };
+    assert.throws(() => cacheVersion(flag), /MINTEA_WEB_GOOGLE_SIGN_IN to true or false/);
+    assert.throws(() => checkProductionClientTarget({ ...production, ...flag }), /MINTEA_WEB_GOOGLE_SIGN_IN to true or false/);
+  }
 });
 
 test('NativeWind transforms are reusable only within the same checkout and public environment', () => {

@@ -170,7 +170,10 @@ const RESTORE_WAIT_MS = 1_500;
 const ASSURANCE_WAIT_MS = 10_000;
 const PROVIDERS = socialProviders(
   Constants.executionEnvironment === 'storeClient' ? 'expo-go' : Platform.OS,
-  Constants.expoConfig?.extra?.nativeSignIn,
+  {
+    ...Constants.expoConfig?.extra?.nativeSignIn,
+    webGoogle: process.env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN !== 'false',
+  },
 );
 
 // All reads and writes that can authorize an exchange run in the auth queue.
