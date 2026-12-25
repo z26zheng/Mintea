@@ -5,6 +5,7 @@ import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { householdPlaidEnvironment, loadItemForCaller, requireCaller } from '../_shared/supabase.ts';
 import { isAlreadyDisconnected } from '../_shared/accountDeletion.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
+import { isExchangeStatusRequest, readExchangeStatus } from './status.ts';
 
 type Body = { publicToken?: unknown; phoneNumber?: unknown };
 type Claim = { phase: string; claim_id: string | null; saved_item_id: string | null; stored_environment: string };
@@ -27,7 +28,16 @@ async function revoke(accessToken: string, environment: ReturnType<typeof parseP
 
 Deno.serve(handler(async (req) => {
   const caller = await requireCaller(req);
-  const { publicToken, phoneNumber } = await readJson<Body | null>(req) ?? {};
+  const body = await readJson<Body | null>(req);
+  if (isExchangeStatusRequest(body)) {
+    if (req.method !== 'POST') throw new HttpError(405, 'Use POST.');
+    const environment = await householdPlaidEnvironment(caller);
+    const status = await readExchangeStatus(caller, environment);
+    const response = json({ status });
+    response.headers.set('Cache-Control', 'private, no-store');
+    return response;
+  }
+  const { publicToken, phoneNumber } = body ?? {};
   if (typeof publicToken !== 'string' || publicToken.length === 0 || publicToken.length > 1024) {
     throw new HttpError(400, 'Restart Plaid Link to connect this bank.');
   }

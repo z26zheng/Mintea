@@ -8,6 +8,7 @@ type LinkCallbackOptions = {
   platform: unknown;
   environment: PlaidEnvironment;
   requestedRedirectUri: unknown;
+  webRedirectMode?: unknown;
   phoneProfile?: boolean;
   origin: string | null;
   sandboxWebRedirectUri?: string;
@@ -20,6 +21,7 @@ type LinkCallbackOptions = {
 type LinkCallback = {
   plaid: { redirect_uri?: string; android_package_name?: string };
   acceptedRedirectUri?: string;
+  acceptedWebRedirectMode?: 'in-page' | 'sandbox-resume';
 };
 
 /** Returns null for an invalid platform, explicit callback, or iOS configuration. */
@@ -27,6 +29,7 @@ export function selectLinkCallback({
   platform,
   environment,
   requestedRedirectUri,
+  webRedirectMode,
   phoneProfile,
   origin,
   sandboxWebRedirectUri,
@@ -35,6 +38,19 @@ export function selectLinkCallback({
   appUrl,
   androidPackageName,
 }: LinkCallbackOptions): LinkCallback | null {
+  if (webRedirectMode !== undefined) {
+    if (platform !== 'web') return null;
+    // Current clients ask for in-page Link unless they can resume a verified
+    // Sandbox redirect. Legacy configuration must never override that choice.
+    if (webRedirectMode === 'in-page') {
+      return requestedRedirectUri === undefined
+        ? { plaid: {}, acceptedWebRedirectMode: webRedirectMode }
+        : null;
+    }
+    if (
+      webRedirectMode !== 'sandbox-resume' || requestedRedirectUri === undefined
+    ) return null;
+  }
   if (requestedRedirectUri !== undefined) {
     if (
       platform !== 'web' ||
@@ -57,6 +73,9 @@ export function selectLinkCallback({
     return {
       plaid: { redirect_uri: requestedRedirectUri },
       acceptedRedirectUri: requestedRedirectUri,
+      ...(webRedirectMode === 'sandbox-resume'
+        ? { acceptedWebRedirectMode: webRedirectMode }
+        : {}),
     };
   }
 
