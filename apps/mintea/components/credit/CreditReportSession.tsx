@@ -16,6 +16,7 @@ type Report = {
 type Action = 'status' | 'connect' | 'verify' | 'pull' | 'read' | 'pdf' | 'revoke';
 const sources = [{ id: 'TransUnion', name: 'TransUnion' }, { id: 'Equifax', name: 'Equifax' }] as const;
 const disclosure = '2026-12-22';
+const serverPhases: readonly CreditStatus['phase'][] = ['off', 'busy', 'verification', 'verified', 'requested', 'available', 'close'];
 
 function Summary({ report }: { report: Report }) {
   return (
@@ -84,8 +85,13 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     const response = await client.functions.invoke<{ status: CreditStatus }>('credit-report', {
       body: { viewer, action: 'status' }, signal,
     });
-    if (response.error || !response.data?.status) throw new Error('Unavailable');
-    return response.data.status;
+    const next = response.data?.status;
+    if (response.error || !next || !serverPhases.includes(next.phase) ||
+      (next.mode !== null && next.mode !== 'simulator' && next.mode !== 'spinwheel-sandbox') ||
+      (next.phase === 'off' ? !!next.id : next.mode === null || typeof next.id !== 'string' || !next.id)) {
+      throw new Error('Unavailable');
+    }
+    return next;
   }, [client, viewer]);
 
   const lostAccess = useCallback(() => {
@@ -93,7 +99,11 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     setCode('');
     setConsent(false);
     setNotice('');
-    setStatus(previous => previous?.id ? { ...previous, phase: 'unknown' } : null);
+    // Keep the verified test context for a status retry, even if a lost
+    // connection response has not given us an ID yet.
+    setStatus(previous => previous?.mode
+      ? { ...previous, phase: previous.phase === 'close' ? 'close' : 'unknown' }
+      : null);
     setError('Couldn’t check temporary report access. Refresh the session to try again.');
   }, []);
 
@@ -158,6 +168,14 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     if (!request) return;
     const { signal, current } = request;
     const fresh = () => current() && !!status && accessDeadline(status) > Date.now();
+    const confirmRemoval = (next: CreditStatus) => {
+      if (action !== 'revoke') return false;
+      setExpanded(false);
+      setSource(null);
+      if (next.phase !== 'off') return false;
+      setNotice('Report access revoked and the temporary connection removed.');
+      return true;
+    };
     const timeout = setTimeout(() => {
       if (!current()) return;
       request.cancel();
@@ -203,11 +221,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       if (fetched && sameReport(status, next, Date.now()) && fetched.bureau === next.bureau &&
           fetched.model === 'VANTAGE_SCORE_4_0') setReport(fetched);
       if (progress && next.id === status?.id && next.phase === 'requested') setNotice(progressMessage(progress));
-      if (action === 'revoke') {
-        setExpanded(false);
-        setSource(null);
-        if (next.phase === 'off') setNotice('Report access revoked and the temporary connection removed.');
-      }
+      confirmRemoval(next);
     } catch {
       if (!current()) return;
       const next = await read(signal).catch(() => null);
@@ -215,6 +229,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       if (!next) { lostAccess(); return; }
       setStatus(next);
       setNow(Date.now());
+      if (confirmRemoval(next)) return;
       setError(action === 'verify' ? 'Verification failed. Check the code and its expiry.'
         : action === 'revoke' && next.phase === 'close' ? 'Access stopped. Provider cleanup is still pending.'
         : action === 'revoke' ? 'Cleanup is unconfirmed. Refresh the session and retry if needed.'
@@ -227,14 +242,13 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     }
   };
 
-  if (status && !status.mode && !notice) return null;
-  if (!status && !error && !busy) return null;
+  if (!status?.mode && !notice) return null;
   const sample = status?.mode === 'simulator';
   const active = status?.id && !expired;
   const waiting = !!status?.nextPull && Date.parse(status.nextPull) > now;
   return (
     <Card className="gap-3 p-4 sm:p-5">
-      <Section ref={heading}>{sample ? 'Local report simulation' : status?.mode ? 'Credit report testing' : 'Temporary report access'}</Section>
+      <Section ref={heading}>{sample ? 'Local report simulation' : 'Credit report testing'}</Section>
       {status?.mode ? <Text className={detail}>{sample
         ? 'Only fictional data is used. No text or report request leaves this test server.'
         : 'Spinwheel Sandbox uses a fictional credit file. It cannot check your personal credit.'}</Text> : null}

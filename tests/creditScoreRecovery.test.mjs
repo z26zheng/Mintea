@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as creditAccess from '../apps/mintea/lib/creditAccess.ts';
 import * as journalDomain from '../packages/core/src/domain/creditJournal.ts';
 
 const original = { id: 'score-1', revision: 1, score: 700, asOf: '2026-12-01', bureau: 'Experian', model: 'FICO_SCORE_8' };
@@ -195,6 +196,134 @@ test('an uncertain clear checks for the current saved date without clearing it t
   assert.equal(screen.query('Button', 'Clear date'), undefined);
   await screen.press('Done');
   assert.ok(screen.query('Button', 'Add Equifax review date'));
+});
+
+async function testReportWorkspace(responses) {
+  const states = [];
+  const effects = [];
+  const requests = [];
+  let mounting = true;
+  let stateIndex = 0;
+  const node = (type, props) => ({ type, props });
+  const client = { functions: { async invoke(name, { body }) {
+    assert.equal(name, 'credit-report');
+    requests.push(body);
+    assert.ok(responses.length, 'unexpected test report request');
+    return responses.shift();
+  } } };
+  const { CreditReportSession } = load('../apps/mintea/components/credit/CreditReportSession.tsx', {
+    react: {
+      useState(value) {
+        const index = stateIndex++;
+        if (!(index in states)) states[index] = typeof value === 'function' ? value() : value;
+        return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+      },
+      useRef: value => ({ current: value }),
+      useCallback: callback => callback,
+      useEffect(effect) { if (mounting) effects.push(effect); },
+      useLayoutEffect() {},
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable' },
+    '@mintea/core': { formatFullDate: date => date },
+    '../../lib/auth': { useAuth: () => ({ client, isCurrentSession: () => true }) },
+    '../../lib/creditAccess': creditAccess,
+    '../../lib/receiptFile': {},
+    '../ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon', Field: 'Field' },
+    './CreditParts': { CreditOptions: 'CreditOptions', OfficialLink: 'OfficialLink', Section: 'Section' },
+  });
+  function render() {
+    stateIndex = 0;
+    return CreditReportSession({ viewer: 'test-reader', reveal() {} });
+  }
+  assert.equal(render(), null);
+  mounting = false;
+  effects.forEach(effect => effect());
+  await new Promise(setImmediate);
+  return {
+    render, requests,
+    async press(type, label) {
+      const control = findProps(render(), element => element.type === type &&
+        (element.props.label === label || element.props.accessibilityRole === label));
+      assert.ok(control, label);
+      assert.notEqual(control.disabled, true, label);
+      control.onPress();
+      await new Promise(setImmediate);
+    },
+    query(type, label) {
+      return findProps(render(), element => element.type === type &&
+        [element.props.label, element.props.children].includes(label));
+    },
+  };
+}
+
+const reportMode = { phase: 'off', mode: 'simulator' };
+const lostReply = { error: new Error('Fictional request interrupted') };
+const reportStatus = status => ({ data: { status } });
+
+test('the test-report card stays hidden until the reader has verified test access', async () => {
+  for (const initialStatus of [
+    lostReply, reportStatus({ phase: 'off', mode: null }), reportStatus({ phase: 'off', mode: 'unexpected' }),
+    reportStatus({ mode: 'simulator' }), reportStatus({ phase: 'close', mode: 'simulator' }),
+  ]) {
+    const screen = await testReportWorkspace([initialStatus]);
+    assert.equal(screen.render(), null);
+    assert.deepEqual(screen.requests, [{ viewer: 'test-reader', action: 'status' }]);
+  }
+});
+
+test('after a lost connect response a verified tester can check status without requesting another test report', async () => {
+  const verify = { phase: 'verification', mode: 'simulator', id: 'fictional-session',
+    expiresAt: '2099-01-01T00:15:00Z', challengeUntil: '2099-01-01T00:05:00Z' };
+  const screen = await testReportWorkspace([reportStatus(reportMode), lostReply, lostReply, reportStatus(verify)]);
+  await screen.press('Button', 'Review test access');
+  screen.query('CreditOptions', 'Test bureau').change('Equifax');
+  await screen.press('Pressable', 'checkbox');
+  await screen.press('Button', 'Start simulation');
+  assert.equal(screen.query('Button', 'Start simulation'), undefined);
+  assert.ok(screen.query('Button', 'Refresh session status'));
+  await screen.press('Button', 'Refresh session status');
+  assert.ok(screen.query('Field', 'Six-digit test code'));
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'connect', 'status', 'status']);
+});
+
+test('a failed cleanup check keeps withdrawal available and a lost reply can still confirm removal', async () => {
+  const close = { phase: 'close', mode: 'spinwheel-sandbox', id: 'fictional-session' };
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const screen = await testReportWorkspace([
+    reportStatus(close), lostReply, lostReply, pending, reportStatus({ phase: 'off', mode: null }),
+  ]);
+  await screen.press('Button', 'Finish cleanup');
+  assert.ok(screen.query('Button', 'Finish cleanup'));
+  assert.ok(screen.query('Button', 'Refresh session status'));
+  assert.equal(screen.query('Button', 'Read existing test report'), undefined);
+  await screen.press('Button', 'Finish cleanup');
+  assert.equal(screen.query('Button', 'Finish cleanup').loading, true);
+  assert.equal(screen.query('Button', 'Refresh session status').disabled, true);
+  finish(lostReply);
+  await new Promise(setImmediate);
+  assert.equal(screen.query('Button', 'Finish cleanup'), undefined);
+  assert.ok(screen.query('Text', 'Report access revoked and the temporary connection removed.'));
+  assert.deepEqual(screen.requests.map(({ action, id }) => [action, id ?? null]), [
+    ['status', null], ['revoke', close.id], ['status', null], ['revoke', close.id], ['status', null],
+  ]);
+});
+
+test('a verified test file is hidden after a failed status refresh while withdrawal remains available', async () => {
+  const running = { phase: 'available', mode: 'simulator', id: 'fictional-session',
+    bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+  const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24', factors: [] };
+  const ready = reportStatus(running);
+  const screen = await testReportWorkspace([ready, { data: { report } }, ready, lostReply, lostReply]);
+  await screen.press('Button', 'Read existing test report');
+  const heading = findProps(screen.render(), element => element.type === 'Text' && element.props['aria-level'] === 3);
+  assert.ok(heading);
+  await screen.press('Button', 'Refresh session status');
+  assert.equal(findProps(screen.render(), element => element.type === 'Text' && element.props['aria-level'] === 3), undefined);
+  assert.equal(screen.query('Button', 'Read existing test report'), undefined);
+  assert.ok(screen.query('Button', 'Revoke and close test access'));
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'status', 'status']);
 });
 
 async function exportWorkspace() {
