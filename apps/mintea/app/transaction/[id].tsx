@@ -69,6 +69,7 @@ const DIRECTIONS: { value: Direction; label: string }[] = [
   { value: 'out', label: 'Money out' }, { value: 'in', label: 'Money in / refund' },
 ];
 type Baseline = TransactionEditorSnapshot;
+type MoveTarget = ReviewedManualTransactionMove['target'];
 
 function readableSavedAccount(accounts: readonly AccountRow[] | undefined, transaction: Baseline['transaction'], viewer: string | undefined) {
   if (!viewer || !transaction.household_id || transaction.deleted_at) return undefined;
@@ -77,7 +78,7 @@ function readableSavedAccount(accounts: readonly AccountRow[] | undefined, trans
 }
 
 function moveAccountsMatch(accounts: readonly AccountRow[] | undefined, transaction: Baseline['transaction'],
-  target: ReviewedManualTransactionMove['target'], viewer: string | undefined) {
+  target: MoveTarget, viewer: string | undefined) {
   function matches(id: string, revision: string) {
     return accounts?.some((account) => account.id === id && account.updated_at === revision &&
       account.owner_user_id === viewer && account.household_id === transaction.household_id &&
@@ -87,6 +88,11 @@ function moveAccountsMatch(accounts: readonly AccountRow[] | undefined, transact
   }
   return Boolean(viewer && transaction.account_id === target.source_id &&
     matches(target.source_id, target.source_revision) && matches(target.destination_id, target.destination_revision));
+}
+
+function sameMoveTarget(target: MoveTarget, reviewed: MoveTarget) {
+  return target.source_id === reviewed.source_id && target.source_revision === reviewed.source_revision &&
+    target.destination_id === reviewed.destination_id && target.destination_revision === reviewed.destination_revision;
 }
 
 type Draft = {
@@ -515,8 +521,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     staleTime: 0,
     gcTime: 0,
   });
+  const movePreviewKey = ['transaction-move-preview', session?.user.id, id, form?.baseline.transaction.updated_at] as const;
   const moveTargets = useQuery({
-    queryKey: ['transaction-move-preview', session?.user.id, id, form?.baseline.transaction.updated_at],
+    queryKey: movePreviewKey,
     queryFn: ({ signal }) => withQueryDeadline(signal,
       (request) => fetchManualTransactionMoveTargets(client, form!.baseline.transaction, request), 'Could not check eligible accounts.'),
     enabled: dialog === 'move' && Boolean(form),
@@ -1925,21 +1932,29 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     && !account.is_hidden && account.type !== 'real_estate' && account.type !== 'investment'
     && !current.is_pending && !current.is_hidden && !current.plaid_transaction_id
     && !current.parent_id && !current.has_splits && !current.transfer_pair_id;
-  const moveReviewReady = moveTargets.isSuccess && !moveTargets.isPaused && !moveTargets.isFetching &&
+  const moveReviewReady = moveTargets.isSuccess && !moveTargets.isPaused && !moveTargets.isFetching && !moveTargets.isPlaceholderData &&
     accounts.isSuccess && !accounts.isPaused && !accounts.isFetching && !accounts.isPlaceholderData;
   const availableMoveTargets = moveReviewReady
     ? (moveTargets.data ?? []).flatMap((target) => {
-      const destination = accounts.data?.find((entry) => entry.id === target.destination_id
-        && entry.updated_at === target.destination_revision);
-      return target.source_id === account?.id && target.source_revision === account.updated_at && destination
+      const destination = accounts.data?.find((entry) => entry.id === target.destination_id);
+      return destination && moveAccountsMatch(accounts.data, current, target, session?.user.id)
         ? [{ target, label: accountChoiceLabel(destination, accountQualifiers) }] : [];
     }) : [];
   const moveReadFailed = moveTargets.isError || accounts.isError;
   const moveListChanged = moveReviewReady && availableMoveTargets.length !== moveTargets.data.length;
-  async function prepareMove(target: ReviewedManualTransactionMove['target'], label: string) {
+  function moveSelectionStatus(target: MoveTarget) {
+    const preview = queryClient.getQueryState<MoveTarget[]>(movePreviewKey);
+    const accountRows = queryClient.getQueryState<AccountRow[]>(accountQuery.queryKey);
+    if (preview?.status !== 'success' || preview.fetchStatus !== 'idle' ||
+        accountRows?.status !== 'success' || accountRows.fetchStatus !== 'idle') return 'unavailable';
+    return preview.data?.some((choice) => sameMoveTarget(choice, target)) &&
+      moveAccountsMatch(accountRows.data, current, target, session?.user.id) ? 'ready' : 'stale';
+  }
+
+  async function prepareMove(target: MoveTarget, label: string) {
     if (liveMoveReview.current !== 'choosing' || pendingMoveReview.current || !form || latestForm.current !== form ||
         !accountName || !moveReviewReady || staleSnapshot || dirty || !isCurrentSession() ||
-        !editorAccessIsCurrent(accountAccess) || !canCommit(form.baseline)) return;
+        !editorAccessIsCurrent(accountAccess) || moveSelectionStatus(target) !== 'ready' || !canCommit(form.baseline)) return;
     const controller = new AbortController();
     pendingMoveReview.current = controller;
     setPreparingMove(true);
@@ -1954,11 +1969,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         (signal) => prepareManualTransactionMove(client, { id, revision: current.updated_at, target }, signal),
         'Could not check this move.', 15_000, controller);
       if (!stillChoosing()) return;
-      if (latestForm.current !== form || !canCommit(form.baseline) ||
-          !moveAccountsMatch(queryClient.getQueryData(accountQuery.queryKey), current, target, session?.user.id)) {
+      const selection = moveSelectionStatus(target);
+      if (latestForm.current !== form || !canCommit(form.baseline) || selection === 'stale') {
         setMovePreparationError('stale');
         return;
       }
+      if (selection === 'unavailable') return;
       const decision = { ...accountAccess, source: accountName, destination: label, request };
       liveMoveReview.current = decision;
       setMoveDecision(decision);
@@ -1990,10 +2006,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     ['40001', '42501', '22023'].includes(moveErrorCode ?? '') ||
     (moveDecision && moveReviewReady && (moveDecision.source !== accountName ||
       !availableMoveTargets.some(({ target, label }) => label === moveDecision.destination
-        && target.source_id === moveDecision.request.target.source_id
-        && target.source_revision === moveDecision.request.target.source_revision
-        && target.destination_id === moveDecision.request.target.destination_id
-        && target.destination_revision === moveDecision.request.target.destination_revision))));
+        && sameMoveTarget(target, moveDecision.request.target)))));
   const pairedAccount = accounts.data?.find((entry) => entry.id === pairedRecord?.account_id);
   const pairMatchesBaseline = original.manually_recorded_pair && original.counterpart_updated_at && !staleSnapshot &&
     transaction.isSuccess && !transaction.isPaused && !transaction.isFetching &&
@@ -2577,8 +2590,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                 {updateBlocked && !moveNeedsReview ? <ErrorNotice message={updateBlocked} /> : null}
                 <Button label={move.error && !moveNeedsReview ? 'Retry move' : 'Move transaction'} loading={move.isPending}
                   disabled={dirty || moveNeedsReview || !moveReviewReady} onPress={() => {
-                    if (liveMoveReview.current !== moveDecision || !editorAccessIsCurrent(moveDecision) || moveNeedsReview ||
-                        dirty || !moveReviewReady || !form || latestForm.current !== form || !canCommit(form.baseline)) return;
+                    if (liveMoveReview.current !== moveDecision || !isCurrentSession() || !editorAccessIsCurrent(moveDecision) ||
+                        moveNeedsReview || dirty || !moveReviewReady || !form || latestForm.current !== form ||
+                        moveSelectionStatus(moveDecision.request.target) !== 'ready' || !canCommit(form.baseline)) return;
                     sendMove({ request: moveDecision.request, reader: sessionScope, accessRevision: access?.revision ?? 0,
                       householdId: current.household_id, status: 'sending', retrying: false }, null);
                   }} />
