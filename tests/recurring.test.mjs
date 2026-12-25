@@ -1048,6 +1048,15 @@ test('bill windows keep effective dates, cards, and estimates together without c
     scheduled('2027-01-19', 20),
     scheduled('2027-01-20', 40),
   ];
+  const flagged = rows.map((event, index) => [3, 7, 8].includes(index)
+    ? { ...event, hasPossibleScheduleOverlap: true, bill: { currency: 'USD', plan: null } }
+    : event);
+  assert.deepEqual(upcomingBillWindow(flagged, '2026-12-21', 7).totals, [
+    { currency: 'CAD', amountCents: 349 }, { currency: 'USD', amountCents: 165 },
+  ]);
+  assert.deepEqual(upcomingBillWindow(flagged, '2026-12-21', 14).totals, [
+    { currency: 'CAD', amountCents: 349 }, { currency: 'USD', amountCents: 390, possibleOverlapCents: 225 },
+  ]);
   const week = upcomingBillWindow(rows, '2026-12-21', 7);
   assert.equal(week.end, '2026-12-27');
   assert.equal(week.trackedCount, 2);

@@ -567,14 +567,14 @@ test('phone quick actions give the review queue priority and keep full accessibl
   };
   for (const width of [288, 358, 528]) {
     const html = render(width, 1);
-    assert.match(html, /Add transactionReview 3\+Privacy Options/);
+    assert.match(html, /Add transaction3\+ to reviewPrivacy Options/);
     const row = rows.find(({ accessibilityLabel }) => accessibilityLabel === 'Quick actions');
     assert.match(row.className, /flex-row flex-wrap.*gap-1.5/);
     assert.equal(row.children.length, 3);
     const controls = [...buttons.values()];
-    assert.deepEqual([...buttons.keys()], ['Add transaction', 'Review 3+ transactions']);
+    assert.deepEqual([...buttons.keys()], ['Add transaction', '3+ to review in Activity']);
     assert.ok(buttons.get('Add transaction').className.includes(width >= 380 ? 'web:!min-w-[7rem]' : 'web:!min-w-[5.5rem]'));
-    assert.ok(buttons.get('Review 3+ transactions').className.includes('web:!min-w-[3.75rem]'));
+    assert.ok(buttons.get('3+ to review in Activity').className.includes('web:!min-w-[4.75rem]'));
     assert.ok(buttons.get('Add transaction').children[1].props.className.includes('web:!leading-5'));
     assert.ok(controls.every(({ className }) =>
       /min-h-\[44px\] min-w-\[44px\].*android:min-h-\[48px\] android:min-w-\[48px\].*active:bg-/.test(className)));
@@ -594,6 +594,12 @@ test('phone quick actions give the review queue priority and keep full accessibl
   assert.equal(invoked.at(-1), 'weekly');
   assert.match(render(288, 2, { review: null, weeklyInTools: true, firstTransaction: true }), /AddPrivacy Options/);
   assert.deepEqual([...buttons.keys()], ['Add your first transaction']);
+
+  assert.match(render(288, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add3\+ to reviewBills Privacy Options/);
+  assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add transaction3\+ to reviewBills Privacy Options/);
+  assert.match(buttons.get('Add transaction').className, /web:!min-w-\[7\.25rem\]/);
+  assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options', review: null }), /AddWeekly reviewBills Privacy Options/);
+  assert.match(render(288, 2, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add\[queue icon\]3\+Bills Privacy Options/);
 });
 
 test('Overview and Accounts include file import on first use and remember each opener', () => {
@@ -1434,7 +1440,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.match(review.props.className, /min-h-11/);
     assert.match(group.props.className, /shrink-0 flex-row/);
     assert.equal(group.props.accessibilityLabel, 'Overview controls');
-    const [privacy, options] = group.props.children;
+    const [privacy, options] = group.props.children.filter(Boolean);
     assert.equal(privacy.props.label, 'Hide overview details');
     assert.equal(options.props.accessibilityLabel, 'Tools');
     assert.equal(options.props.children[0].props.children, 'Tools');
@@ -1604,6 +1610,48 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.match(render(), /Track a bill to see its next payment here/);
     recurringBills = {};
     reportingDate = '2026-12-21';
+  });
+
+  await context.test('phone Bills shortcut stays available during reads and follows section and privacy preferences', () => {
+    const layout = overviewCards;
+    const savedWidth = width;
+    const savedScale = fontScale;
+    for (const viewport of [320, 390]) {
+      width = viewport;
+      for (const scale of [1, 2]) {
+        fontScale = scale;
+        const markup = render();
+        assert.match(markup, /Bills.*Hide overview details.*Tools.*Recent activity.*Upcoming bills/);
+        assert.equal(checkingBillsForOverview, true);
+        assert.match(buttons.get('Bills').className, /min-h-\[44px\] min-w-\[44px\] android:min-h-\[48px\]/);
+        actions.get('Bills')();
+        assert.deepEqual(routes.pop(), { pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } });
+      }
+    }
+    online = false;
+    assert.match(render(), /Bills.*Upcoming bills.*Reconnect to check upcoming bills/);
+    assert.equal(actions.has('Bills'), true);
+    assert.equal(checkingBillsForOverview, false);
+    online = true;
+
+    overviewCards = { ...layout, hidden: [...layout.hidden, 'bills'] };
+    assert.doesNotMatch(render(), /Upcoming bills/);
+    assert.equal(actions.has('Bills'), false);
+    assert.equal(checkingBillsForOverview, false);
+    overviewCards = { ...layout, hidden: [...layout.hidden, 'activity'] };
+    assert.doesNotMatch(render(), /Recent activity/);
+    assert.equal(actions.has('Bills'), true);
+
+    overviewCards = layout;
+    hideDetails = true;
+    assert.match(render(), /Show overview details/);
+    assert.equal(actions.has('Bills'), false);
+    hideDetails = false;
+    width = 1100;
+    assert.match(render(), /Upcoming bills/);
+    assert.equal(actions.has('Bills'), false);
+    width = savedWidth;
+    fontScale = savedScale;
   });
 
   await context.test('first-day desktop keeps recent activity beside balances before, during, and after a read', () => {
@@ -1800,7 +1848,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     const emptyRead = successful({ pages: [{ transactions: [], nextPage: null }] });
     reads.accounts = successful([linked]);
     reads.activity = emptyRead;
-    assert.match(render(), /Add transaction.*Weekly review.*Recent activity.*No bank activity yet.*Let any bank sync finish before importing the same dates.*Import statement/);
+    assert.match(render(), /AddWeekly reviewBills.*Recent activity.*No bank activity yet.*Let any bank sync finish before importing the same dates.*Import statement/);
+    assert.equal(actions.has('Add transaction'), true);
     assert.equal(buttons.get('Import statement').variant, 'ghost');
     assert.ok(buttons.get('Import statement').describedBy);
     assert.equal(buttons.get('Import statement').disabled, false);
@@ -1865,8 +1914,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(posted, /Review uncategorized inflows/);
   await context.test('390px exposes Weekly review without displacing the queue, privacy or Tools', () => {
     const verifiedEmptyQueue = reads.review;
-    assert.match(render(), /Add transactionWeekly review.*Hide overview details.*Tools/);
-    assert.equal(buttons.get('Add transaction').style.minWidth, 120);
+    assert.match(render(), /AddWeekly reviewBills.*Hide overview details.*Tools/);
+    assert.equal(buttons.get('Add transaction').children[1].props.children, 'Add');
     assert.equal(buttons.get('Weekly review').style.minWidth, 112);
     assert.match(buttons.get('Weekly review').className, /min-h-\[44px\].*focus-visible:ring-2/);
     assert.match(buttons.get('Tools').className, /min-h-\[44px\] min-w-\[48px\]/);
@@ -1886,7 +1935,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
 
     reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
     const withQueue = render();
-    assert.match(withQueue, /Add transactionReview 1.*Hide overview details.*Tools.*Recent activity.*Weekly review/);
+    assert.match(withQueue, /Add transaction1 to reviewBills.*Hide overview details.*Tools.*Recent activity.*Weekly review/);
     assert.equal(buttons.get('Tools').accessibilityHint, undefined);
     assert.equal(open.fallback().name, 'Tools');
     const activityOpener = setFocus('Weekly review');
@@ -1924,14 +1973,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   width = 320;
   reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
   const small = render();
-  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add transactionReview 1.*Hide overview details.*Tools/s);
+  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add1 to reviewBills.*Hide overview details.*Tools/s);
   assert.match(small, /Recent activity.*Weekly review/);
   assert.doesNotMatch(small, /Edit overview|Refresh overview/);
   assert.equal(buttons.get('Tools')['aria-describedby'], undefined);
   overviewCards = { ...overviewCards, hidden: [...overviewCards.hidden, 'activity'] };
   assert.doesNotMatch(render(), /Weekly review|Recent activity/);
-  assert.equal(buttons.get('Review 1 transaction').accessibilityHint, 'Opens transactions marked for review');
-  actions.get('Review 1 transaction')();
+  assert.equal(buttons.get('1 to review in Activity').accessibilityHint, 'Opens transactions marked for review');
+  actions.get('1 to review in Activity')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
   assert.equal(buttons.get('Tools').accessibilityState.expanded, false);
   const descriptionId = buttons.get('Tools')['aria-describedby'];
@@ -1969,7 +2018,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(render(), /Weekly review|Edit overview|Refresh overview/);
   assert.equal(focused.at(-1), 'Tools');
   fontScale = 2;
-  assert.match(render(), /Search icon<\/button>.*Profile<\/a>.*Add1.*Hide overview details.*Tools/s);
+  assert.match(render(), /Search icon<\/button>.*Profile<\/a>.*Add1Bills.*Hide overview details.*Tools/s);
   assert.equal(buttons.get('1 transaction to review').accessibilityHint, 'Opens transactions marked for review');
   fontScale = 1;
   actions.get('Hide overview details')();
@@ -2741,7 +2790,13 @@ test('the 30-day bill card shows the next payments before exact totals and full-
   const summary = render();
   assert.match(summary, /See all.*Cash.*scheduled 2026-12-21.*Light.*Music.*Showing 3 of 4.*30-day totals · 2026-12-21 – 2027-01-19/);
   assert.match(summary, />EUR<\/span><span [^>]*>2\.00<\/span><\/div>.*>USD<\/span><span [^>]*>4\.01<\/span><\/div><\/div><span [^>]*>3 tracked · 1 estimated<\/span>/);
-  assert.doesNotMatch(summary, /Holiday|6\.01/);
+  assert.doesNotMatch(summary, /Holiday|6\.01|may duplicate/);
+  const withOverlap = entries.map((event, i) => i === 3 ? { ...event, hasPossibleScheduleOverlap: true } : event);
+  const ambiguous = render({ entries: withOverlap });
+  assert.match(ambiguous, /Showing 3 of 4.*EUR.*2\.00.*USD.*4\.01.*Includes \$0\.01 in estimates that may duplicate tracked bills\./);
+  assert.doesNotMatch(ambiguous, /Holiday/);
+  assert.equal(ambiguous.match(/may duplicate/g)?.length, 1);
+  assert.doesNotMatch(render({ entries: withOverlap, fallback: 'Refresh' }), /may duplicate|0\.01/);
   actions[0]();
   actions[1]();
   actions[2]();

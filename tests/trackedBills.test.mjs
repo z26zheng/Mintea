@@ -344,10 +344,12 @@ test('an ambiguous estimate stays visible and cannot take priority over a second
   assert.deepEqual(bothEstimates.upcoming.filter(({ hasPossibleScheduleOverlap }) => hasPossibleScheduleOverlap)
     .map(({ bill }) => bill.id), [estimate.id, second.id]);
   assert.equal(bothEstimates.replacedEstimates.size, 0);
+  assert.deepEqual(bothEstimates.totals, [{ currency: 'USD', amountCents: 4500, possibleOverlapCents: 3000 }]);
 
   const another = { ...tracked, id: 'another-plan', anchor_date: '2026-12-24' };
   const bothPlans = workspace({ plans: [tracked, another], detected: [estimate] });
   assert.equal(bothPlans.upcoming.length, 3);
+  assert.deepEqual(bothPlans.totals, [{ currency: 'USD', amountCents: 4500, possibleOverlapCents: 1500 }]);
   assert.equal(bothPlans.upcoming.find(({ bill }) => bill.id === estimate.id).hasPossibleScheduleOverlap, true);
 
   const deliberatelyTracked = plan({
