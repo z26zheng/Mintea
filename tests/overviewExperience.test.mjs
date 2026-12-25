@@ -626,6 +626,7 @@ test('Overview and Accounts include file import on first use and remember each o
     layout({ nativeEvent: { layout: { width: contentWidth } } });
     fontScale = scale;
     const welcome = render();
+    assert.equal(welcome.includes('Start with a balance or import your transactions.'), contentWidth / scale < 320);
     assert.equal(welcome.includes('Balance illustration'), isWide);
     assert.equal(compactBank, isWide);
     assert.equal(manualStyle, isWide ? 'self-start' : undefined);

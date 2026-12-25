@@ -60,7 +60,9 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
   const open = useRouteModal();
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  const illustrated = width / Math.max(1, fontScale) >= 720;
+  const readableWidth = width / Math.max(1, fontScale);
+  const illustrated = readableWidth >= 720;
+  const compact = readableWidth < 320;
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
   const csv = useRef<View>(null);
@@ -70,15 +72,16 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
   return (
     <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} className="gap-2">
       <Card className={`overflow-hidden ${illustrated ? 'flex-row items-stretch' : ''}`}>
-        <View className={`min-w-0 ${illustrated ? 'flex-[1.2] justify-center gap-5 p-8' : 'gap-4 p-4 sm:p-6'}`}>
+        <View className={`min-w-0 ${illustrated ? 'flex-[1.2] justify-center gap-5 p-8' : compact ? 'gap-3 p-4' : 'gap-4 p-4 sm:p-6'}`}>
           <View className="gap-2">
             <Text ref={headingRef} tabIndex={headingRef && Platform.OS === 'web' ? -1 : undefined}
               accessibilityRole="header" aria-level={2}
-              className={`font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${illustrated ? 'text-[43px] leading-[47px] tracking-[-1.4px]' : 'text-3xl tracking-tight'}`}>
+              className={`font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${illustrated ? 'text-[43px] leading-[47px] tracking-[-1.4px]'
+                : compact ? 'text-2xl tracking-tight' : 'text-3xl tracking-tight'}`}>
               {firstAccount ? 'Add your first account' : 'Add an account'}
             </Text>
             <Text className="max-w-md text-base text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
-              Enter a balance or bring your transaction history from a bank or another app.
+              {compact ? 'Start with a balance or import your transactions.' : 'Enter a balance or bring your transaction history from a bank or another app.'}
             </Text>
           </View>
           {recoveryAction}
