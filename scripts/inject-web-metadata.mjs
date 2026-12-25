@@ -157,13 +157,21 @@ function contactSection(route) {
 }
 
 const fallbackStyle = `<style>
-      .mintea-resource { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem; font: 1rem/1.55 system-ui, sans-serif; color: #172d24; }
-      .mintea-resource nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
-      .mintea-resource a { color: #0a674a; overflow-wrap: anywhere; }
+      /* The interactive app scrolls inside #root. Without JavaScript the
+         browser owns scrolling, including on long privacy pages. */
+      html, body { height: auto; min-height: 100%; overflow: visible; background: #f6f9f6; color-scheme: light; }
+      #root { display: none; }
+      .mintea-resource { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; font: 1rem/1.55 system-ui, sans-serif; color: #172d24; overflow-wrap: anywhere; }
+      .mintea-resource h1 { font-size: clamp(2rem, 6vw, 3rem); letter-spacing: -.045em; font-weight: 650; line-height: 1.1; }
+      .mintea-resource p, .mintea-resource nav { margin-top: 1rem; }
+      .mintea-resource nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+      .mintea-resource nav a { display: flex; align-items: center; min-height: 44px; }
+      .mintea-resource a { color: #0a674a; text-decoration: underline; text-underline-offset: .18em; font-weight: 550; }
       .mintea-resource a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-      .mintea-resource h2 { margin-top: 1.8rem; font-size: 1.25rem; }
+      .mintea-resource h2 { margin-top: 1.8rem; font-size: 1.25rem; line-height: 1.3; font-weight: 600; }
+      .mintea-resource #about { scroll-margin-top: 2rem; }
       @media (prefers-color-scheme: dark) {
-        body { background: #0d1411; }
+        html, body { background: #0d1411; color-scheme: dark; }
         .mintea-resource { color: #edfaf3; }
         .mintea-resource a { color: #9ceac8; }
       }
@@ -177,6 +185,9 @@ function homeFallback() {
         <h1 id="about-title">About Mintea</h1>
         <p data-mintea-publisher-contact>Mintea is operated by ${escapeHtml(contact.publisher)}.</p>
         <p>Mintea is a free personal finance app for tracking balances and spending, creating budgets, and planning for bills and savings. You can enter balances and transactions yourself. Connecting a bank is optional.</p>
+        <h2>Support and account information</h2>
+        <p><a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
+        <p>${escapeHtml(publicContactSafety)}</p>
         <nav aria-label="Mintea resources">
           <a href="/help">Help center</a><a href="/privacy">Privacy and data</a><a href="/delete-account">Delete your Mintea account</a>
         </nav>
@@ -205,11 +216,13 @@ function resourceFallback(route, page) {
 // accurate metadata and readable content when JavaScript is disabled.
 const resourceDir = path.join(path.dirname(indexPath), 'static/resources');
 await mkdir(resourceDir, { recursive: true });
-const home = normalizeMetadata(html, pageMetadata(landingSiteTitle, description, siteUrl));
+// Leave Expo's script warning on routes without standalone content.
+const publicHtml = html.replace(/<noscript>\s*You need to enable JavaScript to run this app\.\s*<\/noscript>/, '');
 const about = homeFallback();
+const home = normalizeMetadata(about ? publicHtml : html, pageMetadata(landingSiteTitle, description, siteUrl));
 await writeFile(path.join(resourceDir, 'home.html'), about ? home.replace('<div id="root">', (root) => `${about}\n    ${root}`) : home);
 await Promise.all(Object.entries(publicResources).map(([route, page]) => {
   const metadata = pageMetadata(`${page.title} · Mintea`, page.description, new URL(route, siteUrl).href);
-  const resource = normalizeMetadata(html, metadata).replace('<div id="root">', `${resourceFallback(route, page)}\n    <div id="root">`);
+  const resource = normalizeMetadata(publicHtml, metadata).replace('<div id="root">', `${resourceFallback(route, page)}\n    <div id="root">`);
   return writeFile(path.join(resourceDir, `${route}.html`), resource);
 }));

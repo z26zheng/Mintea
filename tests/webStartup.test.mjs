@@ -172,7 +172,8 @@ test('static public pages use escaped build-time publisher details and a blank s
   const cwd = mkdtempSync(join(tmpdir(), 'mintea-contact-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, 'dist'));
-  writeFileSync(join(cwd, 'dist/index.html'), '<html><head></head><body><div id="root"></div></body></html>');
+  const warning = 'You need to enable JavaScript to run this app.';
+  writeFileSync(join(cwd, 'dist/index.html'), `<html><head></head><body><noscript>${warning}</noscript><div id="root"></div></body></html>`);
   writeFileSync(join(cwd, '.env.production.local'), "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME=Local Fixture\nEXPO_PUBLIC_MINTEA_SUPPORT_EMAIL=local@example.test\n");
   const configured = {
     ...contactEnv,
@@ -197,6 +198,13 @@ test('static public pages use escaped build-time publisher details and a blank s
   assert.match(home, /href="\/help">Help center<\/a><a href="\/privacy">Privacy and data<\/a><a href="\/delete-account">Delete your Mintea account<\/a>/);
   const shell = readFileSync(join(cwd, 'dist/index.html'), 'utf8');
   assert.doesNotMatch(shell, /rel="canonical"|og:url|id="about"/);
+  assert.ok(shell.includes(warning));
+  assert.ok(home.includes('Keep passwords, verification codes and financial details out of email.'));
+  for (const slug of ['home', ...pages.map(([route]) => route)]) {
+    assert.ok(!resource(slug).includes(warning));
+    assert.ok(resource(slug).includes('href="mailto:help%2Bmintea@publisher.example.test"'));
+    assert.match(resource(slug), /html, body \{ height: auto; min-height: 100%; overflow: visible;/);
+  }
   assert.match(shell, /<meta property="og:image" content="https:\/\/mintea\.example\.com\/og\.png"/);
   for (const [slug, route] of [['home', '/'], ['help', '/help'], ['privacy', '/privacy'], ['delete-account', '/delete-account']]) {
     const html = resource(slug);
