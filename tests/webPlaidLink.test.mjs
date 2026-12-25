@@ -316,11 +316,16 @@ test('iOS Link stays closed when its callback echo is absent, unverified, or com
       { iosRedirectUri: plaidIosLink ?? null, redirectUri: null },
       { iosRedirectUri: plaidIosLink ?? null, webRedirectMode: 'in-page' },
     ]) {
-      const { hook, updates } = connectFixture({ platform: 'ios', plaidIosLink,
-        createLinkToken: async () => ({ linkToken: 'synthetic-ios-link', ...fields }) });
-      assert.equal(await hook.begin({ itemId: 'original-bank' }), null, JSON.stringify(fields));
-      assert.equal(updates.includes('awaiting-user'), false);
-      assert.deepEqual(updates.at(-1), { message: 'Plaid Link could not open. Try again.' });
+      for (const itemId of [undefined, 'original-bank']) {
+        const { hook, updates } = connectFixture({ platform: 'ios', plaidIosLink,
+          createLinkToken: async () => ({ linkToken: 'synthetic-ios-link', ...fields }) });
+        assert.equal(await hook.begin({ itemId }), null, JSON.stringify(fields));
+        assert.equal(updates.includes('awaiting-user'), false);
+        // A mismatched return says nothing about whether the bank is supported.
+        assert.deepEqual(updates.at(-1), {
+          message: 'Plaid Link could not open. Try again.', recommendStatementImport: false,
+        });
+      }
     }
   }
 });
