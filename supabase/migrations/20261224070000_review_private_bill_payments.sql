@@ -195,7 +195,8 @@ as $$
             where category.id = observed.category_id and category.household_id = other.household_id
               and category_group.household_id = other.household_id and category_group.type = 'expense'
           ))
-          and not exists (select 1 from reviewed where reviewed.payment_id = observed.id)
+          -- Reviewed debits still identify the payee for their own schedule.
+          and not exists (select 1 from reviewed where reviewed.payment_id = observed.id and reviewed.bill_id <> other.id)
       ) as keys
     ) linked
     cross join lateral (
@@ -269,10 +270,10 @@ begin
     update public.reviewed_bill_payment_matches match set retired_at = clock_timestamp()
       where match.bill_id = old.id and match.retired_at is null and (
         (old.user_id, old.household_id, old.account_id, old.card_account_id, old.currency, old.state,
-          old.cadence, old.anchor_date, old.month_anchor_day, old.classification, old.name)
+          old.cadence, old.anchor_date, old.month_anchor_day, old.classification, old.name, old.source_payment_id)
         is distinct from
         (new.user_id, new.household_id, new.account_id, new.card_account_id, new.currency, new.state,
-          new.cadence, new.anchor_date, new.month_anchor_day, new.classification, new.name)
+          new.cadence, new.anchor_date, new.month_anchor_day, new.classification, new.name, new.source_payment_id)
         or (old.cancellation_effective_date is distinct from new.cancellation_effective_date
           and new.cancellation_effective_date <= greatest(match.nominal_date, (
             select occurrence.moved_date from public.recurring_bill_occurrences occurrence

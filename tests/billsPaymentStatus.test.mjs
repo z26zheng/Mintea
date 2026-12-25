@@ -13,7 +13,7 @@ import * as dialogStack from '../apps/mintea/lib/billDialogStack.ts';
 import * as calendar from '../apps/mintea/components/billCalendarView.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as subscriptions from '../apps/mintea/components/subscriptionSavingsComparison.ts';
-import { focusReturnedControl, routePressOpener } from '../apps/mintea/lib/modalRouteFocus.ts';
+import { createModalRouteFocus, focusReturnedControl, routePressOpener } from '../apps/mintea/lib/modalRouteFocus.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
 const file = new URL('../apps/mintea/app/(tabs)/bills.tsx', import.meta.url);
@@ -96,7 +96,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   width = 393, fontScale = 1, platform = 'android', storage = billDevice(), random, storageWait, saveTextFile } = {}) {
   const slots = [];
   const data = { today, defaultCurrency: 'USD', bills, events, tracked: bills, upcoming: events, accounts: [],
-    overdue: [], overdueEstimates: [], suggestions: [], hidden: [], movedDates: [] };
+    overdue: [], overdueEstimates: [], suggestions: [], hidden: [], movedDates: [], occurrenceMarks: [] };
   let cursor;
   let effects;
   let focused = initialFocus;
@@ -302,6 +302,84 @@ test('partial history permits only existing verified payment removals and hides 
   const checking = ui.render().find('BillPaymentDialog');
   assert.equal(checking.visible, true);
   assert.equal(checking.refreshing, true);
+});
+
+test('opening a payment choice in Activity closes the review and Back focuses the Bills heading', () => {
+  const account = { id: 'debit', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
+  const item = { ...bill, accountId: account.id, plan: { ...plan, account_id: account.id, user_id: 'reader', household_id: 'home' } };
+  const event = { bill: item, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: 3200 };
+  const ui = workspace({ historyStatus: 'ready', platform: 'web', bills: [item], events: [event] });
+  ui.data.accounts = [account];
+  ui.data.reviewedPaymentMatches = [];
+  const page = ui.render();
+  const heading = ui.control();
+  page.find('Text', 'Bills').ref.current = heading;
+  page.find('BillEvents').paymentReview.open(event);
+  ui.render().find('BillPaymentDialog').onInspect('posted-payment');
+  assert.equal(ui.render().find('BillPaymentDialog'), undefined);
+  assert.equal(ui.guideOpens.length, 1);
+  const transition = ui.guideOpens[0];
+  assert.deepEqual(transition.href, { pathname: '/transaction/[id]', params: { id: 'posted-payment' } });
+  assert.equal(transition.opener, null);
+  assert.equal(transition.fallback(), heading);
+
+  const tracker = createModalRouteFocus();
+  const tabs = { name: '(tabs)', key: 'tabs', state: { index: 0, routes: [{ name: 'bills', key: 'bills' }] } };
+  const source = { index: 0, routes: [tabs] };
+  const transaction = { name: 'transaction/[id]', key: 'transaction', params: transition.href.params };
+  tracker.arm(source, 'bills', '/bills', { name: transaction.name, id: transaction.params.id }, transition);
+  tracker.observe({ index: 1, routes: [tabs, transaction] });
+  tracker.observe(source);
+  assert.equal(tracker.matches(source, '/bills'), true);
+  assert.equal(focusReturnedControl(tracker.pending().focus, ui.document), 'focused');
+  assert.deepEqual(ui.focusEvents, [[heading, 'focus']]);
+});
+
+test('Manage can remove a recurring payment older than Calendar without adding a calendar event', () => {
+  const account = { id: 'debit', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
+  const schedule = { ...plan, cadence: 'monthly', anchor_date: '2025-06-23', account_id: account.id, user_id: 'reader', household_id: 'home' };
+  const item = { ...bill, accountId: account.id, plan: schedule };
+  const moved = { bill_id: schedule.id, nominal_date: '2025-11-23', moved_date: '2025-12-04', status: 'expected', updated_at: 'move-revision' };
+  const old = { bill_id: schedule.id, nominal_date: moved.nominal_date, payment_id: 'old-charge', payment_date: '2025-12-05',
+    amount_cents: 3200, plan_revision: schedule.updated_at, occurrence_revision: moved.updated_at, payment_revision: 'old-payment-revision',
+    review_token: 'old-proof', payment_description: 'Phone' };
+  const stale = { ...old, nominal_date: '2025-10-23', occurrence_revision: 'missing-revision', payment_id: 'stale-charge' };
+  const recent = { ...old, nominal_date: '2026-11-23', payment_date: '2026-11-23', payment_id: 'recent-charge', occurrence_revision: null };
+  const posted = { bill: item, date: recent.payment_date, nominalDate: recent.nominal_date, status: 'posted', amountCents: 3200,
+    paymentId: recent.payment_id, reviewedPaymentMatch: recent };
+  const next = { bill: item, date: plan.anchor_date, nominalDate: plan.anchor_date, status: 'expected', amountCents: 3200 };
+  const ui = workspace({ historyStatus: 'partial', bills: [item], events: [posted, next] });
+  ui.data.accounts = [account];
+  ui.data.reviewedPaymentMatches = [old, stale, recent];
+  ui.data.occurrenceMarks = [moved];
+  ui.render().find('Pressable', 'Calendar').onPress();
+  const calendar = ui.render().find('BillCalendar');
+  assert.deepEqual(calendar.events, [{ date: next.date, status: next.status, tracked: true }]);
+  calendar.onMonth('2025-12-01');
+  assert.deepEqual(ui.render().find('BillCalendar').events, []);
+  ui.render().find('Pressable', 'Manage').onPress();
+  const manage = ui.render().find('BillScheduleRows').paymentReview;
+  const [calendarPayment, olderPayment] = manage.dates.get(item.id);
+  assert.equal(calendarPayment, posted);
+  assert.deepEqual(olderPayment, { bill: item, date: old.payment_date, nominalDate: old.nominal_date, status: 'posted',
+    amountCents: old.amount_cents, paymentId: old.payment_id, reviewedPaymentMatch: old, override: moved });
+  assert.equal(manage.dates.get(item.id).length, 2);
+  manage.open(olderPayment);
+  const review = ui.render().find('BillPaymentDialog');
+  assert.equal(review.event, olderPayment);
+  assert.deepEqual(review.latest, olderPayment);
+  assert.equal(review.visible, true);
+  assert.equal(review.partialHistory, true);
+  const matchesBeforeRemoval = ui.data.reviewedPaymentMatches;
+  ui.data.reviewedPaymentMatches = [stale, recent];
+  review.onDone('Match removed. The posted payment is unchanged.', null);
+  const after = ui.render();
+  assert.match(after.text, /Match removed/);
+  assert.equal(after.find('BillPaymentDialog'), undefined);
+  assert.deepEqual(after.find('BillScheduleRows').paymentReview.dates.get(item.id), [posted]);
+  assert.equal(after.find('Button', 'Review payment'), undefined);
+  assert.deepEqual(ui.data.events, [posted, next]);
+  assert.deepEqual(matchesBeforeRemoval, [old, stale, recent]);
 });
 
 test('Manage restores the reviewed occurrence after confirmation and offers its posting date on the calendar', () => {
