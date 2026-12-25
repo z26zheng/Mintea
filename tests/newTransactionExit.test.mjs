@@ -1933,7 +1933,7 @@ test('large text uses one column and native form insets keep content reachable',
   const screen = draftScreen('ios', { width: 1194, fontScale: 1.5 });
   const get = screen.render();
   assert.doesNotMatch(get('Card').className, /flex-\[1.25\]/);
-  assert.deepEqual(get('View').style, { paddingLeft: 20, paddingRight: 10 });
+  assert.deepEqual(get('View').style, { paddingLeft: 20 });
   assert.equal(get('ScrollView').contentContainerStyle.paddingBottom, 66);
   assert.equal(get('ScrollView').automaticallyAdjustKeyboardInsets, true);
   assert.equal(get('ScrollView').keyboardDismissMode, 'interactive');
@@ -1953,7 +1953,7 @@ test('Android focus scrolling uses a viewport above system navigation for the in
   for (const bottomInset of [48, 24, 0]) {
     const screen = draftScreen('android', { link: 'checking', width: 320, fontScale: 1.5, bottomInset });
     const get = fillRecording(screen);
-    assert.deepEqual(get('View').style, { paddingLeft: 20, paddingRight: 10, paddingBottom: bottomInset });
+    assert.deepEqual(get('View').style, { paddingLeft: 20, paddingBottom: bottomInset });
     const scroll = get('ScrollView');
     assert.equal(scroll.contentContainerStyle, undefined);
     assert.equal(scroll.keyboardShouldPersistTaps, 'handled');
