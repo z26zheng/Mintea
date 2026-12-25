@@ -113,7 +113,9 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
   const { colors } = useTheme();
   const overview = variant === 'overview';
   const bars = report.countedTransactions ? cashFlowBars(report) : [];
-  const showBaseline = bars.some(({ width }) => width !== null && width > 0);
+  const visibleBars = bars.filter(({ width }) => width !== null && width > 0).length;
+  const showBaseline = visibleBars >= (overview ? 2 : 1);
+  const compactFlow = overview && bars.length > 0 && !showBaseline && bars.every(({ width }) => width !== null);
   const validNet = Number.isSafeInteger(report.netCents);
   const explainRate = overview && !savingsInReview && savingsRateNeedsContext(report);
   const rate = savingsInReview || explainRate ? null : displayableSavingsRate(report);
@@ -139,7 +141,7 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
   );
   return (
     <Card className="min-w-0 grow overflow-hidden">
-      <View className="grow justify-between gap-4 p-4 sm:p-6">
+      <View className={`grow justify-between p-4 ${compactFlow ? 'gap-2 sm:p-5' : 'gap-4 sm:p-6'}`}>
         <View className="gap-2">
           <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <Text accessibilityRole="header" aria-level={2}
@@ -158,12 +160,14 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
         </View>
         {report.countedTransactions ? (
           <>
-            <View className={`relative ${overview ? 'gap-3.5' : 'gap-3'}`}>
+            <View className={compactFlow
+              ? 'flex-row flex-wrap gap-x-4 gap-y-1.5 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-950'
+              : `relative ${overview ? 'gap-3.5' : 'gap-3'}`}>
               {showBaseline ? <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
                 className="absolute inset-y-0 left-0 w-px bg-ink-300 dark:bg-ink-600" /> : null}
               {bars.map(({ kind, label, amount, width }) => (
-                <View key={kind} className="gap-1.5">
-                  <View className={`flex-row flex-wrap items-center justify-between gap-1 ${showBaseline ? 'pl-2' : ''}`}>
+                <View key={kind} className={compactFlow ? 'min-w-0 max-w-full grow basis-[6.5rem]' : 'gap-1.5'}>
+                  <View className={compactFlow ? 'gap-0.5' : `flex-row flex-wrap items-center justify-between gap-1 ${showBaseline ? 'pl-2' : ''}`}>
                     <Text className="max-w-full text-sm text-ink-600 dark:text-ink-400">
                       {amount < 0 ? label : overview ? `Net ${label.toLowerCase()}` : label}
                     </Text>
@@ -173,7 +177,7 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
                       </Text>
                     ) : <Money size="sm" cents={amount} currency={currency} />}
                   </View>
-                  {width !== null && width > 0 ? (
+                  {showBaseline && width !== null && width > 0 ? (
                     <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
                       className={`h-2 rounded-r-full ${kind === 'income' ? (amount < 0 ? 'bg-negative dark:bg-red-400' : 'bg-mint-600 dark:bg-mint-400')
                         : amount < 0 ? 'bg-sky-600 dark:bg-sky-300' : 'bg-[#7A89DE] dark:bg-[#9BAAF9]'}`}
@@ -183,7 +187,7 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
               ))}
             </View>
             {overview ? (
-              <View className="flex-row flex-wrap items-center justify-between gap-1 border-t border-ink-100 pt-3 dark:border-ink-800">
+              <View className={`flex-row flex-wrap items-center justify-between gap-1 ${compactFlow ? '' : 'border-t border-ink-100 pt-3 dark:border-ink-800'}`}>
                 <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">{savings ? 'Savings rate' : 'Posted entries'}</Text>
                 <Text className="max-w-full text-base font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
                   {savings ?? report.countedTransactions.toLocaleString()}

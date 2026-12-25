@@ -168,6 +168,12 @@ test('Weekly review keeps a quiet week compact and remembers the exact evidence 
   let screen = render();
   assert.ok(screen('WeeklyFlow'));
   assert.ok(screen('UpcomingBills'));
+  review.currency.chosen = 'CAD';
+  screen = render();
+  screen('WeeklyFlow').openReport();
+  assert.deepEqual(routeActions.pop(), { pathname: '/(tabs)/reports', params: {
+    currency: 'CAD', reportStart: dates.current.start, reportEnd: dates.current.end,
+  } });
   screen('UpcomingBills').openBills({ date: '2026-12-23', nominalDate: '2026-12-22', bill: { plan: { id: 'streaming' } } });
   assert.deepEqual(routeActions.pop(), { pathname: '/(tabs)/bills', params: {
     fromOverview: 'calendar', billDay: '2026-12-23', billPlanId: 'streaming', billNominalDate: '2026-12-22',
@@ -185,6 +191,44 @@ test('Weekly review keeps a quiet week compact and remembers the exact evidence 
   assert.deepEqual(remembered, [['earlier-entry', 'duplicates']]);
   assert.deepEqual(routeActions, [{ pathname: '/transaction/[id]', params: { id: 'earlier-id' } }]);
   assert.equal(findEvidence('earlier-entry'), control);
+});
+
+test('Weekly review puts the Reports action beside the current dates and keeps prior retry separate', () => {
+  const node = (type, props) => ({ type, props });
+  const { WeeklyFlow, reviewDateLabel } = load('WeeklyReviewCards.tsx', {
+    react: {}, 'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    '@mintea/core': { formatFullDate: (value) => value, formatShortDate: (value) => value.slice(5),
+      formatMoney: (cents, { currency }) => `${currency} ${(cents / 100).toFixed(2)}` },
+    '../../lib/theme': {}, '../overview/MonthlyCards': { LeafContours: 'LeafContours' },
+    '../SpendingTransactions': {}, '../ui': { DecorativeIcon: 'DecorativeIcon' },
+  });
+  const invoked = [];
+  const current = { netCents: -1260, inflowCents: 0, outflowCents: 1260, entries: [{}] };
+  const previous = { netCents: 7100, inflowCents: 7100, outflowCents: 0, entries: [{}] };
+  const render = (comparison) => elements(WeeklyFlow({ model: { current, previous: comparison === 'ready' ? previous : null,
+    compare: comparison === 'ready' }, currency: 'CAD', currentRange: dates.current, previousRange: dates.previous, comparison,
+    retryComparison: () => invoked.push('prior'), openReport: () => invoked.push('report') }));
+  const reportLabel = 'Open latest 7 days in Reports';
+  for (const comparison of ['ready', 'unavailable']) {
+    const nodes = render(comparison);
+    const buttons = nodes.filter(({ type }) => type === 'Pressable');
+    assert.equal(buttons.length, comparison === 'ready' ? 1 : 2);
+    const action = buttons[0];
+    assert.equal(action.props.children[0].props.children, reportLabel);
+    assert.match(action.props.className, /min-h-\[44px\].*focus-visible:ring-2/);
+    const actionRow = nodes.find(({ props }) => Array.isArray(props.children) && props.children.includes(action));
+    assert.deepEqual(actionRow.props.children[0].props.children, [reviewDateLabel(dates.current), ' · ', 'CAD']);
+    const prior = nodes.find(({ props }) => Array.isArray(props.children) && props.children[0] === 'Prior 7 days · ');
+    assert.deepEqual(prior.props.children, ['Prior 7 days · ', reviewDateLabel(dates.previous)]);
+    assert.ok(nodes.indexOf(action) < nodes.indexOf(prior));
+    action.props.onPress();
+    if (buttons[1]) {
+      assert.equal(buttons[1].props.children.props.children, 'Retry prior activity');
+      buttons[1].props.onPress();
+    }
+  }
+  assert.deepEqual(invoked, ['report', 'report', 'prior']);
 });
 
 test('weekly bills labels unsettled charges separately and opens the chosen occurrence', () => {
