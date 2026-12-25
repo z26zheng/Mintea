@@ -2536,6 +2536,10 @@ export type Database = {
         Args: Database['public']['Functions']['read_ledger_transaction_page_v2']['Args'] & { p_before_created_at?: string };
         Returns: TransactionRow[];
       };
+      activity_recorded_at: {
+        Args: { p_entry: TransactionRow };
+        Returns: string;
+      };
       transaction_category_suggestion: {
         Args: { p_transaction_id: string; p_expected_updated_at: string };
         Returns: { category_id: string; correction_count: number }[];

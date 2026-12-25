@@ -261,8 +261,8 @@ async function checkReviewedBillPayments({ client, readers, householdId, account
   console.log('Passed competing private bill payment choices, read-only verification after a lost reply, unmatching, and Family visibility checks.');
 }
 
-async function checkActivityPaging({ client, owner, member, outsider, service, account, householdId, otherHousehold, signal }) {
-  const { fetchTransactionsPage } = await import(new URL('db/transactions.ts', core));
+async function checkActivityPaging({ client, owner, member, outsider, service, account, category, expense, householdId, otherHousehold, signal }) {
+  const { fetchTransaction, fetchTransactionsPage } = await import(new URL('db/transactions.ts', core));
   const { fetchActivitySavedSearches, saveActivitySavedSearch } = await import(new URL('db/activitySavedSearch.ts', core));
   const shared = await account(owner, householdId, 'Family Activity paging fixture', 'family');
   const reserve = await account(owner, householdId, 'Private Activity paging fixture', 'private');
@@ -312,7 +312,10 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
       const actual = result.transactions.map(({ id, date, created_at }) => ({ id, date, created_at }));
       assert.deepEqual(actual, cursors, `${label}, page ${page + 1}`);
       const full = cursors.length === pageSize;
-      assert.deepEqual(result.nextCursor, full ? cursors.at(-1) : null, `${label}, cursor after page ${page + 1}`);
+      const final = cursors.at(-1);
+      assert.deepEqual(result.nextCursor, full ? {
+        id: final.id, date: final.date, activity_recorded_at: final.created_at,
+      } : null, `${label}, cursor after page ${page + 1}`);
       assert.equal(result.nextPage, full ? page + 1 : null, `${label}, continuation after page ${page + 1}`);
       if (!full) break;
       after = result.nextCursor;
@@ -380,6 +383,52 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
   await checkPages(request(owner, { savedActivitySearch: { ...savedFilter.savedActivitySearch, revision: revised } }),
     [hiddenRow], 'Hidden saved Activity search after a revision change');
   console.log('Passed Activity paging by date, full recorded time and UUID through table, filtered and saved-search reads, including visibility and legacy cursors.');
+
+  const splitDate = '2025-12-31';
+  const splitScope = { accountIds: [shared.id], startDate: splitDate, endDate: splitDate };
+  const splitCategory = (await category('Fictional Activity split category')).id;
+  const earlier = await expense(owner, shared, 'Fictional earlier purchase', splitCategory, splitDate);
+  const later = await expense(owner, shared, 'Fictional later purchase', splitCategory, splitDate);
+  const parent = await fetchTransaction(member, earlier.transaction_id, signal);
+  const splitFilters = { ...splitScope, categoryIds: [splitCategory] };
+  const splitName = 'Fictional split paging search';
+  const splitRevision = await saveActivitySavedSearch(owner, householdId, splitName, {
+    ...settings, ...splitFilters, query: '',
+  });
+  const searches = await fetchActivitySavedSearches(owner, householdId, signal);
+  const splitSearch = searches.find(({ revision }) => revision === splitRevision);
+  assert.ok(splitSearch);
+  const splitPages = [request(owner, splitFilters), request(owner, {
+    savedActivitySearch: { householdId, id: splitSearch.id, revision: splitRevision },
+  })];
+  const starts = await Promise.all(splitPages.map((readPage) => readPage({ pageSize: 1 })));
+  for (const start of starts) {
+    assert.deepEqual(start.transactions.map(({ id }) => id), [later.transaction_id]);
+    assert.ok(start.nextCursor);
+  }
+  const parts = resultData(await member.rpc('save_transaction_split_edit', {
+    p_transaction_id: parent.id, p_expected_updated_at: parent.updated_at, p_expected_children: [],
+    p_parts: [
+      { amount_cents: -600, category_id: splitCategory, description: 'Fictional first allocation' },
+      { amount_cents: -634, category_id: splitCategory, description: 'Fictional second allocation' },
+    ],
+  }).abortSignal(signal)).toSorted((left, right) => right.id.localeCompare(left.id));
+  assert.equal(parts.length, 2);
+  const unfiltered = await request(owner, splitScope)();
+  assert.deepEqual(unfiltered.transactions.map(({ id }) => id), [later.transaction_id, earlier.transaction_id]);
+  for (const [index, readPage] of splitPages.entries()) {
+    let after = starts[index].nextCursor;
+    for (const part of parts) {
+      const next = await readPage({ pageSize: 1, after });
+      assert.deepEqual(next.transactions.map(({ id, created_at }) => ({ id, created_at })),
+        [{ id: part.id, created_at: part.created_at }]);
+      assert.notEqual(part.created_at, parent.created_at);
+      assert.deepEqual(next.nextCursor, { id: part.id, date: splitDate, activity_recorded_at: parent.created_at });
+      after = next.nextCursor;
+    }
+    assert.deepEqual((await readPage({ pageSize: 1, after })).transactions, []);
+  }
+  console.log('Passed filtered and saved Activity continuations after another Family member splits an earlier same-day purchase.');
 }
 
 async function checkLedger({ client, readers, memberAgain, service }, signal) {
@@ -730,7 +779,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     assert.deepEqual(changed.map(({ account_id, visibility }) => [account_id, visibility]), [[accountId, 'family']]);
   };
   await checkReviewedBillPayments({ client, readers, householdId, account, expense, shareAccount, signal });
-  await checkActivityPaging({ client, owner, member, outsider, service, account, householdId, otherHousehold, signal });
+  await checkActivityPaging({ client, owner, member, outsider, service, account, category, expense, householdId, otherHousehold, signal });
 }
 
 if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {

@@ -46,7 +46,8 @@ async function fixture(db) {
       assert.equal(original.length, 1);
       await db.exec(sql);
       assert.deepEqual(await legacy(), original, 'preserve existing invoker and grants independently of v2');
-    } else if (path === '20261224080000_order_activity_by_recorded_time.sql') {
+    } else if (path === '20261224080000_order_activity_by_recorded_time.sql' ||
+        path === '20261224090000_preserve_purchase_time_for_splits.sql') {
       const legacy = async () => (await db.query(`select pg_get_functiondef(oid) as body, proacl::text as grants
         from pg_proc where pronamespace='public'::regnamespace and proname in
           ('read_ledger_transaction_page','read_ledger_transaction_page_v2','read_saved_activity_transaction_page')
@@ -114,7 +115,8 @@ test('split-aware ledger pages match report allocations and preserve original re
       const rpc = chronological ? 'read_ledger_transaction_page_v3'
         : Object.hasOwn(filters, 'p_currency') ? 'read_ledger_transaction_page_v2' : 'read_ledger_transaction_page';
       return (await db.query(`select id,parent_id,created_at::text,updated_at::text,amount_cents::int,is_hidden,needs_review
-        from ${rpc}(${sql})`, Object.values(args))).rows;
+        ${chronological ? ', activity_recorded_at(entry)::text as recorded_at' : ''}
+        from ${rpc}(${sql}) entry`, Object.values(args))).rows;
     });
     const ids = (rows) => rows.map(({ id }) => id);
 
@@ -181,7 +183,7 @@ test('split-aware ledger pages match report allocations and preserve original re
     });
 
     await t.test('chronological paging orders eligible allocations and exact amounts before slicing', async () => {
-      await db.exec('begin');
+      await db.exec("begin; set local timezone = 'UTC'");
       try {
         const tiedPurchase = uuid(15);
         await db.query(`update transactions set currency='CAD' where id=any($1::uuid[])`,
@@ -189,30 +191,42 @@ test('split-aware ledger pages match report allocations and preserve original re
         await db.query(`insert into transactions(id,household_id,account_id,date,created_at,description,amount_cents,currency)
           values ($1,$2,$3,$4,'2026-12-21T12:00:00.123456Z','Recorded purchase',-600,'CAD')`,
         [tiedPurchase, home, shared, date]);
-        await db.query(`update transactions set amount_cents=-600, created_at='2026-12-21T12:00:00.123456Z'
+        await db.query(`update transactions set amount_cents=-600, created_at='2026-12-21T13:00:00.123456Z'
           where id=any($1::uuid[])`, [[secondFood, standalone]]);
-        await db.query("update transactions set created_at='2026-12-21T12:00:00.123457Z' where id=$1", [foodPart]);
+        await db.query("update transactions set created_at='2026-12-21T13:00:00.123457Z' where id=$1", [foodPart]);
+        await db.query("update transactions set created_at='2026-12-21T12:00:00.123457Z' where id=$1", [root]);
+        await db.query("update transactions set created_at='2026-12-21T12:00:00.123456Z' where id=$1", [secondRoot]);
         await db.query(`insert into transaction_tags(household_id,transaction_id,tag_id)
           values ($1,$2,$4),($1,$3,$4)`, [home, tiedPurchase, secondFood, originalTag]);
 
         const filters = { p_currency: 'CAD', p_tag_ids: [originalTag], p_account_ids: [shared],
           p_min_cents: 600, p_max_cents: 600, p_direction: 'expense', p_limit: 1 };
         const chronological = (cursor = {}) => page({ ...filters, ...cursor }, member, true);
-        const cursorAfter = ({ id, created_at }) => ({ p_before_date: date, p_before_created_at: created_at, p_before_id: id });
+        const cursorAfter = ({ id, recorded_at }) => ({ p_before_date: date, p_before_created_at: recorded_at, p_before_id: id });
         const [first] = await chronological();
         assert.equal(first.id, foodPart);
         assert.equal(first.parent_id, root);
-        assert.match(first.created_at, /\.123457/);
+        assert.match(first.created_at, /13:00:00\.123457/);
+        assert.match(first.recorded_at, /12:00:00\.123457/);
         const [second] = await chronological(cursorAfter(first));
         assert.equal(second.id, secondFood);
         const [third] = await chronological(cursorAfter(second));
         assert.equal(third.id, tiedPurchase);
-        assert.equal(third.created_at, second.created_at);
+        assert.notEqual(third.created_at, second.created_at);
+        assert.equal(third.recorded_at, second.recorded_at);
         assert.deepEqual(await chronological(cursorAfter(third)), []);
         assert.deepEqual(await chronological({ p_before_date: date, p_before_id: first.id }), []);
         assert.deepEqual(ids(await page(filters)), [secondFood]);
         assert.deepEqual(ids(await page({ ...filters, p_before_date: date, p_before_id: secondFood })), [foodPart]);
         assert.deepEqual(ids(await page({ p_search: '%_*' }, member, true)).toSorted(), [standalone, root].toSorted());
+        await asUser(db, member, async () => {
+          for (const forgedParent of [secondRoot, privateRoot, removedRoot]) {
+            const { rows: [forged] } = await db.query(`select activity_recorded_at(jsonb_populate_record(
+              null::transactions, to_jsonb(child) || jsonb_build_object('parent_id', $2::uuid)))::text as recorded_at,
+              child.created_at::text from transactions child where child.id=$1`, [foodPart, forgedParent]);
+            assert.equal(forged.recorded_at, forged.created_at);
+          }
+        });
       } finally {
         await db.exec('rollback');
       }
