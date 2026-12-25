@@ -39,6 +39,34 @@ test('translates a Plaid error code into something actionable', () => {
   assert.equal(health.action, 'reconnect');
 });
 
+test('an unsupported bank connection offers statement import', () => {
+  const health = assessConnection(item({ status: 'error', error_code: 'ITEM_NOT_SUPPORTED' }), NOW);
+  assert.deepEqual(health, {
+    severity: 'critical',
+    label: 'Unsupported',
+    detail: 'Your bank no longer supports syncing through this connection.',
+    action: 'import-statement',
+  });
+});
+
+test('a Family member gets the warning without owner-only recovery advice or diagnostics', () => {
+  for (const problem of [
+    { status: 'error' },
+    { status: 'error', error_code: 'ITEM_NOT_SUPPORTED' },
+    { status: 'login_required', error_message: 'Owner diagnostic' },
+    { status: 'pending_expiration' },
+    { consent_expires_at: '2026-07-30T12:00:00Z' },
+    { consent_expires_at: '2026-07-25T12:00:00Z' },
+  ]) {
+    const health = assessConnection(item(problem), NOW, false);
+    assert.equal(health.action, null);
+    assert.doesNotMatch(health.detail, /owner diagnostic|reconnect|unsupported|sign in|statement/iu);
+    assert.match(health.detail, /updates/);
+    assert.ok(['critical', 'warning'].includes(health.severity));
+  }
+  assert.deepEqual(assessConnection(item(), NOW, false), assessConnection(item(), NOW));
+});
+
 test('falls back to the bank message rather than swallowing an unknown code', () => {
   const health = assessConnection(
     item({

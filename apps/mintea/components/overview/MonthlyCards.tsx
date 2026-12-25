@@ -108,9 +108,9 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
   incomeReview?: ReactNode;
 }) {
   const { colors } = useTheme();
-  const Surface = onPress ? Pressable : View;
-  const action = onPress ? { onPress, accessibilityRole: 'button' as const, accessibilityHint: navigationHint } : {};
   const overview = variant === 'overview';
+  const bars = report.countedTransactions ? cashFlowBars(report) : [];
+  const showBaseline = bars.some(({ width }) => width !== null && width > 0);
   const validNet = Number.isSafeInteger(report.netCents);
   const explainRate = overview && !savingsInReview && savingsRateNeedsContext(report);
   const rate = savingsInReview || explainRate ? null : displayableSavingsRate(report);
@@ -136,20 +136,31 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
   );
   return (
     <Card className="min-w-0 grow overflow-hidden">
-      <Surface {...action}
-        className={`grow justify-between gap-4 rounded-[22px] p-4 sm:p-6 ${onPress
-          ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 hover:bg-ink-50 active:bg-ink-100 dark:focus-visible:ring-mint-300 dark:hover:bg-ink-800' : ''}`}>
-        <View className="flex-row items-center justify-between gap-2">
-          <Text className="flex-1 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{month} cash flow</Text>
-          {onPress ? <Ionicons name="arrow-forward" size={20} color={colors.textMuted} accessible={false} aria-hidden /> : null}
+      <View className="grow justify-between gap-4 p-4 sm:p-6">
+        <View className="gap-2">
+          <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <Text accessibilityRole="header" aria-level={2}
+              className="min-w-0 max-w-full basis-28 grow text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+              {month} cash flow
+            </Text>
+            {onPress ? (
+              <Pressable accessibilityRole="button" accessibilityHint={navigationHint} onPress={onPress}
+                className="min-h-[44px] min-w-[44px] max-w-full flex-row items-center justify-end gap-1.5 rounded-lg px-2 py-1 hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:hover:bg-ink-800 dark:active:bg-ink-700 dark:focus-visible:ring-mint-300 android:min-h-[48px] android:min-w-[48px]">
+                <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">View report</Text>
+                <Ionicons name="arrow-forward" size={16} color={colors.accent} accessible={false} aria-hidden />
+              </Pressable>
+            ) : null}
+          </View>
+          {overview && report.countedTransactions ? net : null}
         </View>
         {report.countedTransactions ? (
           <>
-            {overview ? net : null}
-            <View className={overview ? 'gap-3.5' : 'gap-3'}>
-              {cashFlowBars(report).map(({ kind, label, amount, width }) => (
+            <View className={`relative ${overview ? 'gap-3.5' : 'gap-3'}`}>
+              {showBaseline ? <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+                className="absolute inset-y-0 left-0 w-px bg-ink-300 dark:bg-ink-600" /> : null}
+              {bars.map(({ kind, label, amount, width }) => (
                 <View key={kind} className="gap-1.5">
-                  <View className="flex-row flex-wrap items-center justify-between gap-1">
+                  <View className={`flex-row flex-wrap items-center justify-between gap-1 ${showBaseline ? 'pl-2' : ''}`}>
                     <Text className="max-w-full text-sm text-ink-600 dark:text-ink-400">
                       {amount < 0 ? label : overview ? `Net ${label.toLowerCase()}` : label}
                     </Text>
@@ -159,13 +170,12 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
                       </Text>
                     ) : <Money size="sm" cents={amount} currency={currency} />}
                   </View>
-                  {width === null ? null : (
-                    <View aria-hidden className="h-[7px] overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
-                      <View className={`h-full rounded-full ${kind === 'income' ? (amount < 0 ? 'bg-negative dark:bg-red-400' : 'bg-mint-600 dark:bg-mint-400')
+                  {width !== null && width > 0 ? (
+                    <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+                      className={`h-2 rounded-r-full ${kind === 'income' ? (amount < 0 ? 'bg-negative dark:bg-red-400' : 'bg-mint-600 dark:bg-mint-400')
                         : amount < 0 ? 'bg-sky-600 dark:bg-sky-300' : 'bg-[#7A89DE] dark:bg-[#9BAAF9]'}`}
-                        style={{ width: `${width}%` }} />
-                    </View>
-                  )}
+                      style={{ width: `${width}%` }} />
+                  ) : null}
                 </View>
               ))}
             </View>
@@ -184,7 +194,7 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Posted income and expenses appear here.</Text>
           </View>
         ) : <Text className="py-5 text-sm leading-5 text-ink-500 dark:text-ink-400">No posted income or spending yet. Pending charges and transfers stay out of these totals.</Text>}
-      </Surface>
+      </View>
       {report.countedTransactions > 0 && explainRate ? <SavingsRateDetails period={report} range={range} currency={currency} /> : null}
       {incomeReview}
     </Card>

@@ -93,19 +93,30 @@ export function createPlaidWebReturn(
     throw invalid();
   }
 
+  // Capture only the opaque ID synchronously. The token stays in tab storage
+  // until this exact setup wins the cross-tab claim.
+  function readPlaidWebAttemptId(): string | null {
+    try {
+      return storedAttempt(readBrowser().sessionStorage.getItem(tabKey))?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async function claimPlaidWebAttempt(
-    scope: PlaidReturnScope, isCurrent: () => boolean = () => true,
+    scope: PlaidReturnScope, isCurrent: () => boolean = () => true, expectedId = readPlaidWebAttemptId(),
   ): Promise<PlaidWebAttempt | null> {
     let claimed: PlaidWebAttempt | null = null;
     try {
       const browser = readBrowser();
-      if (!isScope(scope) || scope.origin !== browser.location.origin) return null;
+      if (!expectedId || !isScope(scope) || scope.origin !== browser.location.origin) return null;
       const current = { userId: scope.userId, householdId: scope.householdId, sessionId: scope.sessionId, origin: scope.origin };
       const accepted = await lock(() => {
         if (!isCurrent()) return false;
         const { sessionStorage, localStorage } = browser;
         const attempt = storedAttempt(sessionStorage.getItem(tabKey));
-        const ownsClaim = attempt !== null && localStorage.getItem(claimKey) === attempt.id;
+        if (attempt?.id !== expectedId) return false;
+        const ownsClaim = localStorage.getItem(claimKey) === attempt.id;
         if (ownsClaim) localStorage.removeItem(claimKey);
         sessionStorage.removeItem(tabKey);
         const currentTime = now();
@@ -139,7 +150,9 @@ export function createPlaidWebReturn(
     } catch { /* Browser storage failure must not block sign-out. */ }
   }
 
-  return { savePlaidWebAttempt, claimPlaidWebAttempt, clearPlaidWebAttempt };
+  return { savePlaidWebAttempt, readPlaidWebAttemptId, claimPlaidWebAttempt, clearPlaidWebAttempt };
 }
 
-export const { savePlaidWebAttempt, claimPlaidWebAttempt, clearPlaidWebAttempt } = createPlaidWebReturn();
+export const {
+  savePlaidWebAttempt, readPlaidWebAttemptId, claimPlaidWebAttempt, clearPlaidWebAttempt,
+} = createPlaidWebReturn();

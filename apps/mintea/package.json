@@ -12,7 +12,7 @@
     "web": "expo start --web",
     "prebuild:web": "node ../../scripts/prepare-receipt-viewer.mjs",
     "build:web": "expo export --platform web",
-    "postbuild:web": "node --experimental-strip-types ../../scripts/inject-web-metadata.mjs",
+    "postbuild:web": "node --experimental-strip-types ../../scripts/inject-web-metadata.mjs && node ../../scripts/check-client-export.mjs web-styles dist",
     "prebuild": "expo prebuild",
     "typecheck": "tsc --noEmit"
   },

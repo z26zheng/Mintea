@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkClientExport } from '../scripts/check-client-export.mjs';
+import { writeWebStyles } from './webStylesFixture.mjs';
 import { checkPublishedIosAssociation } from '../scripts/plaid-ios-association.mjs';
 import { plaidIosCallbackPath } from '../apps/mintea/lib/plaidWebCallback.ts';
 
@@ -29,7 +30,7 @@ test('postexport produces one exact association only for an opted-in website and
   const scripts = '_expo/static/js/web';
   mkdirSync(join(dist, scripts), { recursive: true });
   writeFileSync(join(dist, 'index.html'),
-    '<html><head></head><body><div id="root"></div><script src="/_expo/static/js/web/entry.js"></script></body></html>');
+    '<html><head>' + writeWebStyles(dist) + '</head><body><div id="root"></div><script src="/_expo/static/js/web/entry.js"></script></body></html>');
   writeFileSync(join(dist, scripts, 'entry.js'), JSON.stringify(Object.values(site)));
   const injector = fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url));
   const build = (env) => execFileSync(process.execPath, ['--experimental-strip-types', injector], {

@@ -80,8 +80,11 @@ function invitationError(error: unknown): string | undefined {
   if (code === '40001') return 'Your join review changed. Check the invitation again before joining.';
 }
 
-function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, invalidLink }: {
+type FamilyHandoff = NonNullable<ReturnType<typeof useAuth>['familySwitch']>;
+
+function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, invalidLink, confirmReplacement }: {
   initialToken: string; switchReview: boolean; pastedHandoff: boolean; invalidLink: boolean;
+  confirmReplacement: (invitation: FamilyHandoff) => void;
 }) {
   const client = useClient();
   const router = useRouter();
@@ -257,7 +260,9 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
     setError(null);
     setLeaving(true);
     try {
-      await switchFamilyAccount({ token: validToken, pasted, from: original }, isCurrent);
+      const invitation = { token: validToken, pasted, from: original };
+      if (invalidLink) confirmReplacement(invitation);
+      await switchFamilyAccount(invitation, isCurrent);
     } finally {
       submitting.current = false;
       setLeaving(false);
@@ -432,12 +437,24 @@ function InvitationGate() {
   const incoming = from ?? (switchReview ? normalizeInviteToken(familySwitch?.token) : null) ?? '';
   // A second invitation can reuse the same Expo route. Remount the review
   // before it can be submitted, without putting the invitation in a React key.
-  const [source, setSource] = useState({ incoming, invalidLink, sessionScope, revision: 0 });
-  if (source.incoming !== incoming || source.invalidLink !== invalidLink || source.sessionScope !== sessionScope) {
-    setSource({ incoming, invalidLink, sessionScope, revision: source.revision + 1 });
+  const invalidSource = invalidLink ? JSON.stringify([token, fragment, resume]) : null;
+  const [source, setSource] = useState({
+    incoming, invalidSource, sessionScope, revision: 0, replacement: null as FamilyHandoff | null,
+  });
+  const newLink = source.incoming !== incoming || source.invalidSource !== invalidSource;
+  if (newLink || source.sessionScope !== sessionScope) {
+    setSource({
+      incoming, invalidSource, sessionScope, revision: source.revision + 1,
+      replacement: newLink || session ? null : source.replacement,
+    });
     return null;
   }
   if (isLoading) return <Loading />;
+  // Only a successful local sign-out publishes this exact in-memory object.
+  // A different malformed link must never inherit another route's invitation.
+  if (!session && invalidLink && source.replacement && familySwitch === source.replacement) {
+    return <Redirect href={familySwitchDestination('/(auth)/sign-in')} />;
+  }
   const switching = switchReview || (familySwitch && familySwitch.from === from);
   if ((invalidLink && mfaStatus !== 'ready') || (!session && (invalidLink || (!incoming && !switching)))) {
     return <EnterInvitationLink invalidLink={invalidLink} />;
@@ -460,5 +477,6 @@ function InvitationGate() {
   }
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
   return <AcceptFamilyInvitation key={`${session.user.id}:${source.revision}`} initialToken={incoming} switchReview={switchReview} invalidLink={invalidLink}
+    confirmReplacement={(replacement) => setSource({ ...source, replacement })}
     pastedHandoff={Boolean(switchReview && familySwitch?.pasted && incoming === familySwitch.token)} />;
 }

@@ -29,7 +29,7 @@ const offlineDisconnect = new Error('Connect to the internet before disconnectin
 const unconfirmedDisconnect = 'Could not confirm this disconnection. Check its current status before trying again.';
 
 function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef,
-  refreshing, verifiedStatus, refreshStatus }: {
+  refreshing, verifiedStatus, refreshStatus, fallback }: {
   expanded: boolean;
   onToggle: () => void;
   busy: boolean;
@@ -44,8 +44,10 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   refreshing: boolean;
   verifiedStatus: boolean;
   refreshStatus: () => Promise<void>;
+  fallback: () => unknown;
 }) {
   const { client, session, sessionScope } = useAuth();
+  const openModal = useRouteModal();
   const queries = useQueryClient();
   const [action, setAction] = useState<'phone' | 'disconnect' | null>(null);
   const [checking, setChecking] = useState(false);
@@ -59,8 +61,8 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   }, [sessionScope, item.id, item.household_id, item.owner_user_id]);
   const uncertaintyKey = ['unconfirmed-bank-disconnect', item.owner_user_id, item.household_id, item.id] as const;
   const { data: needsCheck } = useQuery({ queryKey: uncertaintyKey, queryFn: () => false, enabled: false, gcTime: Infinity });
-  const health = assessConnection(item, new Date());
   const owner = session?.user.id === item.owner_user_id;
+  const health = assessConnection(item, new Date(), owner);
   const snapshot = {
     id: item.id, household_id: item.household_id, owner_user_id: item.owner_user_id, plaid_phone_number: item.plaid_phone_number,
   };
@@ -231,9 +233,18 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
               </View>
               <Button label={draft ? 'Resume phone draft' : 'Edit phone'} variant="ghost" onPress={() => setAction('phone')} />
             </View>
+            {health.action === 'import-statement' ? (
+              <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+                Choose the matching existing account and review the transactions before importing.
+              </Text>
+            ) : null}
             <View className="flex-row flex-wrap items-center justify-end gap-2">
               {health.action === 'reconnect' ? (
                 <LinkAccountButton label="Reconnect" itemId={item.id} onLinked={() => queries.invalidateQueries()} />
+              ) : null}
+              {health.action === 'import-statement' ? (
+                <Button label="Import statements" variant="secondary" disabled={busy || refreshing || !verifiedStatus}
+                  onPress={(event) => openModal('/import', event.currentTarget, fallback)} />
               ) : null}
               <Button label="Disconnect" variant="secondary" disabled={disconnectBusy} onPress={() => setAction('disconnect')} />
             </View>
@@ -365,6 +376,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                   refreshing={items.isFetching || progress.isFetching}
                   verifiedStatus={verifiedStatus}
                   refreshStatus={refreshStatus}
+                  fallback={() => connectionsHeading.current}
                   targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
                   phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft, expected) => onPhoneDraft(item.id, draft, expected)}
                   onToggle={() => {

@@ -19,8 +19,8 @@ export type ConnectionHealth = {
   label: string;
   /** One sentence on what is wrong, in the user's terms. */
   detail: string;
-  /** Present when the user can fix it by re-authenticating with the bank. */
-  action: 'reconnect' | null;
+  /** Recovery option, if one is available. */
+  action: 'reconnect' | 'import-statement' | null;
 };
 
 /** Past this, a connection that reports success is still not trustworthy. */
@@ -55,8 +55,6 @@ const ERROR_COPY: Record<string, string> = {
     'Your bank asked for more information than was provided. Reconnect to finish.',
   USER_PERMISSION_REVOKED:
     'Access was revoked at the bank. Reconnect to restore it.',
-  ITEM_NOT_SUPPORTED:
-    'Your bank no longer supports this connection. Reconnecting may not help.',
 };
 
 /** Which statuses the user can resolve by re-authenticating. */
@@ -67,14 +65,37 @@ const RECONNECTABLE = new Set([
   'error',
 ]);
 
+export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
+  return item.status !== 'good' && item.error_code === 'ITEM_NOT_SUPPORTED';
+}
+
 export function assessConnection(
   item: Pick<
     PlaidItemRow,
     'status' | 'error_code' | 'error_message' | 'last_synced_at' | 'consent_expires_at'
   >,
   now: Date,
+  canManage = true,
 ): ConnectionHealth {
-  const reconnect = RECONNECTABLE.has(item.status) ? ('reconnect' as const) : null;
+  // A shared account exposes the connection status but can omit the reason.
+  // Avoid prescribing a reconnect that only the owner could attempt.
+  if (!canManage && item.status !== 'good') {
+    const expiring = item.status === 'pending_expiration';
+    return {
+      severity: expiring ? 'warning' : 'critical',
+      label: expiring ? 'Expiring soon' : 'Needs attention',
+      detail: expiring ? 'Access to bank updates is expiring soon.' : 'This bank stopped sharing updates.',
+      action: null,
+    };
+  }
+  if (isUnsupportedBankConnection(item)) {
+    return {
+      severity: 'critical',
+      label: 'Unsupported',
+      detail: 'Your bank no longer supports syncing through this connection.',
+      action: 'import-statement',
+    };
+  }
 
   if (item.status !== 'good') {
     const copy =
@@ -93,7 +114,7 @@ export function assessConnection(
               ? 'Revoked'
               : 'Error',
       detail: copy,
-      action: reconnect,
+      action: RECONNECTABLE.has(item.status) ? 'reconnect' : null,
     };
   }
 
@@ -107,9 +128,9 @@ export function assessConnection(
       return {
         severity: 'critical',
         label: 'Access expired',
-        detail:
-          'Your bank has withdrawn access. Reconnect to start updating again.',
-        action: 'reconnect',
+        detail: canManage ? 'Your bank has withdrawn access. Reconnect to start updating again.'
+          : 'Access to bank updates has expired.',
+        action: canManage ? 'reconnect' : null,
       };
     }
 
@@ -117,10 +138,10 @@ export function assessConnection(
       return {
         severity: 'warning',
         label: 'Expiring soon',
-        detail: `Your bank withdraws access in ${days} day${
+        detail: canManage ? `Your bank withdraws access in ${days} day${
           days === 1 ? '' : 's'
-        }. Reconnect to avoid a gap.`,
-        action: 'reconnect',
+        }. Reconnect to avoid a gap.` : 'Access to bank updates is expiring soon.',
+        action: canManage ? 'reconnect' : null,
       };
     }
   }

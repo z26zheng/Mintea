@@ -134,8 +134,9 @@ Credit review dates are owner-only rows and stale writes require a fresh
 review. [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md)
 
 The release gate requires schema contract `20261225060000` and the matching
-Edge revision. The populated upgrade at `e421222e` reached 232 migrations.
-All 61 local API scenarios passed. Hosted verification, provider checks and
+Edge revision. The populated upgrade at `b9a94b69` reached 233 migrations.
+All 61 local API scenarios passed. The release checks caught 99 altered
+database configurations. Hosted verification, provider checks and
 signed store review remain pending.
 [Database verification](PRODUCT_REVIEW.md#current-release-candidate) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 

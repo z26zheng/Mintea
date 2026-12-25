@@ -10,9 +10,47 @@ import { configuredMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 export { checkProductionClientTarget };
 
+// A successful Metro export can still have raw Tailwind directives and no
+// layout utilities. Check the CSS the browser loads, including offline demos.
+function webStyleEntries(html) {
+  const markup = html.replace(/<!--[\s\S]*?-->|<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  const files = [];
+  for (const [tag] of markup.matchAll(/<link(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>/gi)) {
+    const attributes = new Map();
+    for (const [, name, double, single, bare] of tag.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+      const key = name.toLowerCase();
+      if (!attributes.has(key)) attributes.set(key, (double ?? single ?? bare ?? '').trim());
+    }
+    if (attributes.get('rel')?.toLowerCase() !== 'stylesheet' || attributes.has('disabled')) continue;
+    // Baseline utilities must work on phones and desktops in either theme.
+    // Print and conditional links cannot establish that guarantee.
+    const media = attributes.get('media')?.toLowerCase();
+    if (media && !media.split(',').some((type) => /^(?:all|screen)$/.test(type.trim()))) continue;
+    const file = attributes.get('href')?.match(/^\/?(_expo\/static\/css\/[\w.+-]+\.css)$/)?.[1];
+    if (file && !file.includes('..')) files.push(file);
+  }
+  return files;
+}
+
+export function checkWebStyles(directory, html = readFileSync(join(directory, 'index.html'), 'utf8')) {
+  const files = webStyleEntries(html);
+  let css;
+  try {
+    css = files.map((file) => readFileSync(join(directory, file), 'utf8')).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  } catch {
+    throw new Error('The web export is missing a linked stylesheet.');
+  }
+  if (/@tailwind\b/i.test(css) || !/\.flex-row\s*\{[^}]*\bflex-direction:\s*row\b/.test(css) ||
+      !/\.items-center\s*\{[^}]*\balign-items:\s*center\b/.test(css) ||
+      !/\.rounded-full\s*\{[^}]*\bborder-radius:/.test(css)) {
+    throw new Error('The web export is missing compiled Mintea styles. Rebuild with a fresh Metro cache.');
+  }
+  return files;
+}
+
 export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error('Usage: node scripts/check-client-export.mjs <web|ios|android|production-web|store-web> <export-directory> or production-target, store-target, or store-contact');
+    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|store-web> <export-directory> or production-target, store-target, or store-contact');
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -21,11 +59,12 @@ export function checkClientExport(platform, directory, env, { productionWeb = fa
   const store = storeWeb ? checkStorePublicConfig(env) : null;
   // Check only the entry files this export actually loads. A previous output
   // left next to them must never make a different build pass.
-  let files;
+  let files, styles;
   if (platform === 'web') {
     if (productionWeb || storeWeb) checkIosAssociation(directory, env);
     const html = readFileSync(join(directory, 'index.html'), 'utf8');
     files = webEntries(html);
+    styles = checkWebStyles(directory, html);
   } else {
     const metadata = JSON.parse(readFileSync(join(directory, 'metadata.json'), 'utf8'));
     const file = metadata.fileMetadata?.[platform]?.bundle;
@@ -43,7 +82,7 @@ export function checkClientExport(platform, directory, env, { productionWeb = fa
     throw new Error('The client is missing the configured Mintea website. Rebuild with the intended public origin.');
   }
   if (platform === 'web' && (storeWeb || (productionWeb && site))) {
-    checkWebPages(directory, env, files, entries, store);
+    checkWebPages(directory, env, files, styles, entries, store);
   }
 }
 
@@ -60,7 +99,7 @@ function hasWebValue(entries, expected) {
   return entries.some((entry) => entry.includes(double) || entry.includes(single));
 }
 
-function checkWebPages(directory, env, files, entries, store) {
+function checkWebPages(directory, env, files, styles, entries, store) {
   const contact = store?.contact;
   const origin = store?.origin ?? configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL);
   if (contact && (!hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) ||
@@ -80,7 +119,7 @@ function checkWebPages(directory, env, files, entries, store) {
     if (canonical.length !== 1 || canonical[0] !== '<link rel="canonical" href="' + origin + path + '" />') {
       throw new Error('The ' + path + ' page has an unexpected canonical URL. Rebuild with the intended website.');
     }
-    if (webEntries(html).join('\n') !== files.join('\n')) {
+    if (webEntries(html).join('\n') !== files.join('\n') || webStyleEntries(html).join('\n') !== styles.join('\n')) {
       throw new Error('The ' + path + ' page does not load the expected web client.');
     }
     if (!contact) continue;
@@ -110,7 +149,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [, , mode, directory] = process.argv;
   try {
     const productionWeb = mode === 'production-web' || mode === 'store-web';
-    if (mode === 'store-target') {
+    if (mode === 'web-styles' && directory) {
+      checkWebStyles(directory);
+      console.log('Verified the compiled styles linked from the web export.');
+    } else if (mode === 'store-target') {
       checkProductionClientTarget(process.env, { store: true });
       console.log('Verified the production Supabase target, custom site origin, and public publisher contact.');
     } else if (mode === 'production-target') {

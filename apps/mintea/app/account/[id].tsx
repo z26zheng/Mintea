@@ -16,6 +16,7 @@ import {
   isManualAccountCurrency,
   manualAccountAmountInput,
   manualActivityAccounts,
+  needsReconnect,
   profileQuery,
   reviewAccountEdits,
   reviewManualCardLimit,
@@ -445,12 +446,11 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
     );
   }
 
-  const broken =
-    account.institution?.status === 'login_required' ||
-    account.institution?.status === 'error' ||
-    account.institution?.status === 'revoked';
+  const unsupported = account.institution?.unsupported;
+  const broken = needsReconnect(account);
   const shortcutsLocked = settingsBusy || editing;
   const canRecordActivity = session && manualActivityAccounts([account], account.household_id, session.user.id).eligible.length > 0;
+  const canImportStatement = unsupported && ownsAccount && canRecordActivity;
   const switchFailed = Boolean(switchChange && toggle.isError);
   // Disabling a focused HTML checkbox blurs it. Keep both web switches in the
   // tab order during their own write and conflict recovery. changeSwitch still
@@ -548,27 +548,38 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
           ) : null}
         </AccountSummary>
 
-        {broken ? (
+        {unsupported || broken ? (
           <Card className="p-4 mb-4 border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40">
             <Text className="text-sm font-semibold text-amber-800 dark:text-amber-200">
               This connection needs attention
             </Text>
             <Text className="text-sm text-amber-700 dark:text-amber-300 mt-1 mb-3">
-              {account.institution?.errorMessage ??
-                'Your bank needs you to sign in again before we can sync.'}
+              {unsupported ? 'Your bank no longer supports syncing through this connection.'
+                : account.institution?.errorMessage ?? (ownsAccount
+                  ? 'Your bank needs you to sign in again before we can sync.' : 'This bank stopped sharing updates.')}
             </Text>
-            {account.plaid_item_id && ownsAccount ? (
+            {canImportStatement ? (
+              <View className="gap-2">
+                <Text className="text-sm text-amber-700 dark:text-amber-300">
+                  Choose the matching existing account and review the transactions before importing.
+                </Text>
+                <Button label="Import statements" variant="secondary" disabled={shortcutsLocked}
+                  onPress={(event) => openModal('/import', event.currentTarget, () => heading.current)} />
+              </View>
+            ) : null}
+            {broken && account.plaid_item_id && ownsAccount ? (
               <LinkAccountButton
                 label="Reconnect"
                 itemId={account.plaid_item_id}
                 variant="secondary"
                 onLinked={() => queryClient.invalidateQueries()}
               />
-            ) : (
+            ) : null}
+            {!ownsAccount ? (
               <Text className="text-xs text-amber-700 dark:text-amber-300">
-                The connection owner must reconnect this institution.
+                Only the connection owner can manage it.
               </Text>
-            )}
+            ) : null}
           </Card>
         ) : null}
 
