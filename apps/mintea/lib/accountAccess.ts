@@ -1,4 +1,4 @@
-import type { CategoryRow, ManualCaptureKind, MinteaClient } from '@mintea/core';
+import type { CategoryRow, ManualCaptureKind, MinteaClient, ReviewedManualTransactionMove } from '@mintea/core';
 import type { QueryClient } from '@tanstack/react-query';
 import type { SignInStatus } from './authFlow';
 import type { CsvAccountSetup } from './csvImportChecklist';
@@ -402,6 +402,36 @@ type AccountOutcomeTarget = {
 
 export type AccountAccessReceipt = AccountOutcomeTarget & { sessionScope: object };
 export type AccountRecordingReceipt = AccountAccessReceipt;
+
+export type TransactionMoveRecovery = {
+  reader: object;
+  accessRevision: number;
+  householdId: string;
+  request: ReviewedManualTransactionMove;
+  status: 'sending' | 'unconfirmed' | 'confirmed';
+  retrying: boolean;
+};
+
+/** An access scope can have multiple open editors for the same transaction. */
+export function createTransactionMoveRecovery() {
+  const pending = new Map<string, TransactionMoveRecovery>();
+  const listeners = new Set<() => void>();
+  const read = (id: string) => pending.get(id) ?? null;
+  return {
+    read,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    replace(id: string, expected: TransactionMoveRecovery | null, next: TransactionMoveRecovery | null) {
+      if (read(id) !== expected) return false;
+      if (next) pending.set(id, next);
+      else pending.delete(id);
+      for (const listener of listeners) listener();
+      return true;
+    },
+  };
+}
 
 type StatementSetupScope = Omit<AccountAccessReceipt, 'accountId'> & { originatingRoute: string };
 export type StatementDestinationSuggestion = StatementSetupScope & { accountId: string; destinationIdentity: string };

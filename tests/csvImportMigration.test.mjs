@@ -16,6 +16,7 @@ const overlapMigrations = [
 const activeHouseholdMigration = '20261221052000_scope_csv_imports_to_active_household.sql';
 const camtMigration = '20261225080000_review_camt_bank_statement_imports.sql';
 const manualOccurrencesMigration = '20261225152000_match_manual_statement_occurrences.sql';
+const reassignmentMigration = '20261225161000_reassign_manual_statement_matches.sql';
 const id = (n) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, other, household, otherHousehold, account, privateAccount, item, parent] =
   Array.from({ length: 8 }, (_, index) => id(index + 1));
@@ -27,7 +28,7 @@ const rows = [
   statementRow(6, -700, 'Different manual charge'), statementRow(7, -800, 'Preserve hidden', true),
 ];
 
-async function withDb(run, { staged = false, beforeCamt = false, beforeManualOccurrences = false } = {}) {
+async function withDb(run, { staged = false, beforeCamt = false, beforeManualOccurrences = false, beforeReassignment = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -45,6 +46,7 @@ async function withDb(run, { staged = false, beforeCamt = false, beforeManualOcc
       if (staged && (overlapMigrations.includes(file) || file >= activeHouseholdMigration)) continue;
       if (beforeCamt && file >= camtMigration) continue;
       if (beforeManualOccurrences && file >= manualOccurrencesMigration) continue;
+      if (beforeReassignment && file >= reassignmentMigration) continue;
       let sql = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -1440,6 +1442,97 @@ test('manual OFX and QFX reserve same-day evidence before looking nearby', () =>
     assert.deepEqual(preview.pending_match_lines, []);
   }
 }));
+
+test('manual OFX and QFX can reassign equally strong same-day matches to cover a nearby purchase', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,original_description,currency)
+    values ($3,$1,$2,'2026-12-20',-900,'Café','Café','CAD'),
+      ($4,$1,$2,'2026-12-20',-900,'Zoo','Zoo','CAD'),
+      ($5,$1,$2,'2026-12-20',-1000,'Café','Café morning','CAD'),
+      ($6,$1,$2,'2026-12-20',-1000,'Café','Café evening','CAD'),
+      ($7,$1,$2,'2026-12-20',-1100,'Café','Bank memo','CAD'),
+      ($8,$1,$2,'2026-12-20',-1100,'Zoo','Bank memo','CAD'),
+      ($9,$1,$2,'2026-12-20',-1200,'Café','Café','CAD'),
+      ($10,$1,$2,'2026-12-20',-1200,'Zoo','Zoo','CAD'),
+      ($11,$1,$2,'2026-12-20',-1300,'Café','Café memo','CAD'),
+      ($12,$1,$2,'2026-12-20',-1300,'Zoo','Zoo memo','CAD')`,
+  [household, statementDestination, ...Array.from({ length: 10 }, (_, index) => id(980 + index))]);
+  const tomorrow = (row) => ({ ...row, date: '2026-12-21' });
+  const data = [
+    statementRow(2, -900, 'Other merchant'), tomorrow(statementRow(3, -900, 'Café')),
+    { ...statementRow(4, -1000, 'Café'), original_description: 'Other memo' },
+    tomorrow({ ...statementRow(5, -1000, 'Other label'), original_description: 'Café morning' }),
+    { ...statementRow(6, -1100, 'Other label'), original_description: 'Bank memo' }, tomorrow(statementRow(7, -1100, 'Café')),
+    // The spare Zoo posting must never displace a stronger same-day match.
+    statementRow(8, -1200, 'Café'), tomorrow(statementRow(9, -1200, 'Café')),
+    // The first nearby line can use either memo or payee evidence. The
+    // second can only use the memo and should move the first to its payee.
+    tomorrow({ ...statementRow(10, -1300, 'Zoo'), original_description: 'Café memo' }),
+    tomorrow({ ...statementRow(11, -1300, 'Other payee'), original_description: 'Café memo' }),
+  ];
+  await asOwner(db);
+  for (const format of ['ofx', 'qfx']) {
+    const result = await applyBankStatement(db, format === 'qfx' ? data.toReversed() : data, { format });
+    assert.deepEqual(result.possible_match_lines, [2, 3, 4, 5, 6, 7, 8, 10, 11]);
+    assert.deepEqual(result.new_lines, [9]);
+    assert.deepEqual(result.exact_match_lines, []);
+    assert.deepEqual(result.pending_match_lines, []);
+  }
+}));
+
+test('repeated manual statement rows can move a full group of same-day matches once per posting', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const count = 256;
+  const postings = Array.from({ length: count * 2 }, (_, index) => id(2000 + index));
+  await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,currency)
+    select posting.id, $1, $2, '2026-12-20', -900, case when posting.number <= $4 then 'Café' else 'Zoo' end, 'CAD'
+    from unnest($3::uuid[]) with ordinality posting(id, number)`, [household, statementDestination, postings, count]);
+  const rows = postings.map((_, index) => index < count
+    ? statementRow(index + 2, -900, 'Other merchant')
+    : { ...statementRow(index + 2, -900, 'Café'), date: '2026-12-21' });
+  const spareLine = 2_147_483_647;
+  rows.push({ ...statementRow(spareLine, -900, 'Café'), date: '2026-12-21' });
+  await asOwner(db);
+  const preview = await applyBankStatement(db, rows, { format: 'ofx' });
+  assert.deepEqual(preview.possible_match_lines, rows.slice(0, -1).map(({ line }) => line));
+  assert.deepEqual(preview.new_lines, [spareLine]);
+}));
+
+test('manual statement reassignment invalidates stale approvals and replays receipts across the upgrade', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,currency)
+    values ($3,$1,$2,'2026-12-20',-900,'Café','CAD'),
+      ($4,$1,$2,'2026-12-20',-900,'Zoo','CAD'),
+      ($5,$1,$2,'2026-12-19',-1500,'Tea shop','CAD')`,
+  [household, statementDestination, id(980), id(981), id(982)]);
+  const data = [statementRow(2, -900, 'Other merchant'), { ...statementRow(3, -900, 'Café'), date: '2026-12-21' }];
+  const stale = { format: 'qfx', requestId: id(971), approved: [3], possible: [2], overrides: [], pending: [] };
+  const savedLines = [2, 3, 4].map((line) => statementRow(line, -1500, 'Tea shop'));
+  const saved = { format: 'qfx', requestId: id(972), approved: [3, 4], possible: [2], overrides: [], pending: [] };
+  await asOwner(db);
+  assert.deepEqual((await applyBankStatement(db, data, { ...stale, approved: null })).new_lines, [3]);
+  assert.equal((await applyBankStatement(db, savedLines, saved)).inserted_count, 2);
+
+  await db.exec('reset role');
+  await db.exec(await readFile(new URL(reassignmentMigration, dir), 'utf8'));
+  assert.equal((await db.query('select mintea_release_version() as version')).rows[0].version, '20261225161000');
+  await asOwner(db);
+  const rejected = await applyBankStatement(db, data, stale);
+  assert.equal(rejected.preview_changed, true);
+  assert.equal(rejected.statement_saved, false);
+  assert.equal(rejected.inserted_count, 0);
+  assert.deepEqual(rejected.possible_match_lines, [2, 3]);
+  assert.deepEqual(rejected.new_lines, []);
+
+  const replay = await applyBankStatement(db, savedLines, saved);
+  assert.equal(replay.statement_saved, true);
+  assert.equal(replay.preview_changed, false);
+  assert.equal(replay.inserted_count, 2);
+  assert.deepEqual(replay.exact_match_lines, [3, 4]);
+  assert.deepEqual(replay.possible_match_lines, [2]);
+  assert.deepEqual(replay.new_lines, []);
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1', [statementDestination])).rows[0].count, 5);
+}, { beforeReassignment: true }));
 
 test('manual statement occurrence upgrade preserves receipts and rejects prior approval sets', () => withDb(async (db) => {
   await setupBankStatementAccount(db);

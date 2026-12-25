@@ -176,12 +176,24 @@ the import, export and archive headers stay visible over long reviews.
 
 ## Review a bank statement
 
-Open **Activity → Import → Choose statement file** on web, iOS or Android.
+Open **Import transactions** from Activity, then choose **Choose
+statement file** on web, iOS or Android. On narrow phones the import
+action is under **Actions**.
 Mintea’s file import is free. Choose a CSV export, an OFX, QFX or
 QuickBooks Web Connect (`.qbo`) bank or card statement, or a CAMT.053
 bank statement. The account picker shows only destinations that match
 the file’s account type and currency. If the list is empty, choose
-**Add manual account** or select another file. A changed account needs
+**Add manual account** or select another file.
+
+When the file identifies a supported account type and currency, the
+account form starts with those details. Select **Review type and currency**
+to check them. **Use statement details** corrects an incompatible choice
+and keeps the name and balance you entered. Use the amount owed for
+a card debt or select **Credit balance** for a card in credit. The
+suggestion stays in memory for the current sign-in, household and
+access level. The account form URL contains no statement details.
+
+After saving, choose the new account in Import. A changed account needs
 a fresh selection. Confirm the source and destination, then choose
 **Preview import**. Confirmation includes every row
 marked new. For each possible match, decide whether it represents a separate
@@ -211,7 +223,12 @@ file has two identical coffee purchases on the next day and Activity has
 one matching purchase, only one line is a possible match. Check the other
 line under new purchases. Preview again if a prior review has changed.
 A confirmed receipt still identifies rows you already imported.
-[Statement import contract](../../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql) · [Matching rules](../../supabase/migrations/20261225152000_match_manual_statement_occurrences.sql)
+
+If two stores charged you the same amount on Monday and one of those
+charges appears on Tuesday’s statement, the Monday match can move to
+an equally good alternative. This keeps both charges available for review.
+Mintea keeps the stronger same-day match when the two differ in quality.
+[Statement import contract](../../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql) · [Matching rules](../../supabase/migrations/20261225161000_reassign_manual_statement_matches.sql)
 
 ### CAMT.053 bank files
 

@@ -38,8 +38,10 @@ removed, **Review removed accounts** opens the recovery dialog.
 
 **Why can’t I choose my account?** For a bank or card statement, Mintea
 shows accounts with the right currency and account type. If none match,
-add a manual account or choose a different file. Review the destination
-again when changing files. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-statement)
+choose **Add manual account**. Check the suggested type and currency,
+name the account and enter its opening balance. Back in Import, select
+the new account and confirm the destination. Changing files requires
+a new confirmation. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-statement)
 
 **Can I check my statement while entering a credit score?** On the web,
 switch tabs briefly and come back within two minutes. Mintea checks
@@ -100,7 +102,10 @@ saved list before another attempt. If you recognize a
 [saved authorization](roadmap/P8-connectivity.md#finish-a-saved-authorization)
 and the connection is missing, finish it and use **Refresh banks** to import
 accounts and activity. A connection can still appear later. Use **Continue
-to connect a different bank** only for a different institution.
+to connect a different bank** only for a different institution. An
+unconfirmed connection hides alternative setup actions to reduce the
+chance of a duplicate. You can still reach **More → Your data → Import
+statements**. Check the latest sync before importing overlapping dates.
 
 An expired [web Sandbox return](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
 can offer a blank statement import after a scoped check finds no exchange.
@@ -172,7 +177,7 @@ after changes to sign-in, navigation or saved drafts.
 | Try the sample | Cash flow shows spending after refunds by category. **Review unplanned purchase** opens the same charge from Budget and Cash flow. Returning to the sample Overview keeps sample edits. | Check Back and exit on a short phone. Categorize a charge and check that its category changes while total spending stays the same. |
 | Check a private PDF | Open **Receipts** to preview a saved PDF. On web, change pages, zoom or choose **Show text** when available. Downloading or sharing is a separate action. | Change accounts during loading. Check Back, a failed page retry and a scanned receipt without text. |
 | Return on a new phone | **Used Google on the web?** lets an existing reader set a Mintea password in an email-only build. **Resend confirmation** is available from sign-in. | Use the same verified email and check the household ID after sign-in. Open an older link, then the latest one. |
-| Review the first week | **Weekly review** is available from an empty Overview. A named bill in Cash flow opens the matching due date. **Open Family** helps when nobody can share a goal yet. | Change a due date from a second session. Check the message and return path. Leave a goal draft open when a reader leaves. |
+| Review the first week | Before adding an account or tracking a bill, find **Weekly review** in Overview search or under **More → Money**. A named bill in Cash flow opens the matching due date. **Open Family** helps when nobody can share a goal yet. | Change a due date from a second session. Check the message and return path. Leave a goal draft open when a reader leaves. |
 | Reconcile a card | Compare the amount owed with posted activity. Confirm an unchanged manual balance for today. | Check a payment, refund and credit. A comparison must never change the saved balance. |
 | Remove a recorded transfer | **Actions → Remove transfer** names both accounts before permanent removal. **View other entry** opens the paired side. | Cancel, retry a lost response and check removal against a simultaneous bill edit. [Review rules](roadmap/P1-smart-transactions.md#remove-a-recorded-transfer) |
 | Recover a saved sign-in | Retry the connection or choose **Forget this sign-in** from the locked screen. After a failed account-access check, **Switch account** and **Sign out** stay available during Retry while financial details are hidden. | Interrupt a refresh, try the exit and cancel, then release the old response. Reload and check that only the current household appears. |
@@ -223,11 +228,12 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
-The December 25 local upgrade at `90888765` reached contract
-`20261225152000` after 241 migrations. The fixture kept seven accounts,
+The December 25 local upgrade at `e097c099` reached contract
+`20261225161000` after 242 migrations. The fixture kept seven accounts,
 303 transactions and 2,708 balance observations. All 61 API scenarios
 passed. The release gate rejected 58 changes to balance coverage and
-23 changes to the statement contract. Separate simulations exercised credit, bills and savings.
+26 changes to the statement contract. Separate simulations exercised
+credit, bills and savings.
 An earlier check at `74314a17` also verified 15 authenticated bank callbacks.
 
 The [custom site](https://mintea-ai.app/) serves the earlier production
@@ -299,7 +305,7 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
-| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261225152000`, [Activity paging](roadmap/P1-smart-transactions.md#find-a-purchase), [private bill payment evidence](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), [reviewed transaction edits](roadmap/P1-smart-transactions.md), [contribution receipts and corrections](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
+| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261225161000`, [Activity paging](roadmap/P1-smart-transactions.md#find-a-purchase), [private bill payment evidence](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), [reviewed transaction edits](roadmap/P1-smart-transactions.md), [contribution receipts and corrections](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
 | Incomplete bank balances | Run a paid refresh with a valid zero, a missing amount, a currency mismatch and an omitted account. Check one new observation and the original count on replay. Refresh during the cooldown, then after it. [Balance checks](RELEASE.md#partial-balance-refreshes) |
 | Interrupted bank authorization | Rehearse the four-worker drain on an upgraded installation, including a retry before the fence is applied. Confirm that legacy receipts are held and that a stale scope, expired review or retired Item blocks attachment. Drop a successful finish reply and check the saved connection before refreshing. [Release checks](RELEASE.md#saved-bank-authorization-checks) |
 | Statement and credit upgrade | Verify the owner, type, currency and sharing scope on each reviewed statement confirmation. Drop a successful reply and check the same request. Try requesting a SimpleFIN preview from another member’s session. Add, edit and clear one bureau review date while keeping the other bureaus intact. Try a stale date edit and a second household member. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md) |

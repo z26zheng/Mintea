@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import plistlib
 import runpy
 from types import SimpleNamespace
 import unittest
@@ -63,8 +64,8 @@ def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE,
     )
 
 
-def ios_info(identifier=IPHONE):
-    return {
+def ios_info(identifier=IPHONE, *, widget=False):
+    info = {
         "CFBundleIdentifier": identifier, "CFBundleShortVersionString": APP["version"], "CFBundleVersion": BUILD,
         "DTPlatformName": "iphoneos", "CFBundleSupportedPlatforms": ["iPhoneOS"],
         "DTXcode": "2600", "DTSDKName": "iphoneos26.0",
@@ -76,6 +77,12 @@ def ios_info(identifier=IPHONE):
             "UISceneConfigurationName": "Default Configuration", "UISceneDelegateClassName": "EXExpoAppSceneDelegate",
         }]}},
     }
+    if widget:
+        for key in list(info):
+            if key.endswith("UsageDescription") or key == "UIApplicationSceneManifest":
+                del info[key]
+        info["NSExtension"] = {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}
+    return info
 
 
 def ios_profile(identifier=IPHONE):
@@ -262,9 +269,7 @@ class TestStoreBuild(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
                 check({**ios_info(), **changes}, IPHONE, BUILD, False)
-        widget = {**{key: value for key, value in ios_info(f"{IPHONE}.widgets").items()
-                     if not key.endswith("UsageDescription") and key != "UIApplicationSceneManifest"},
-                  "NSExtension": {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}}
+        widget = ios_info(f"{IPHONE}.widgets", widget=True)
         check(widget, f"{IPHONE}.widgets", BUILD, True)
         with self.assertRaisesRegex(SystemExit, "iOS build number"):
             check({**widget, "CFBundleVersion": "1"}, f"{IPHONE}.widgets", BUILD, True)
@@ -301,6 +306,38 @@ class TestStoreBuild(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
                 check({**entitlements, **changes}, TEAM, IPHONE, False)
+
+    def test_ios_product_reads_xml_entitlements_for_app_and_widget(self):
+        check = script["check_ios_product"]
+        for name, identifier, widget in (("Mintea.app", IPHONE, False),
+                                         ("MinteaWidget.appex", f"{IPHONE}.widgets", True)):
+            with self.subTest(name=name), TemporaryDirectory() as directory:
+                product = Path(directory) / name
+                product.mkdir()
+                info = {**ios_info(identifier, widget=widget), "CFBundleExecutable": product.stem}
+                (product / "Info.plist").write_bytes(plistlib.dumps(info))
+                entitlements = {"application-identifier": f"{TEAM}.{identifier}",
+                                "com.apple.developer.team-identifier": TEAM}
+                profile = ios_profile(identifier)
+
+                def run(command, _):
+                    if command[:2] == ["codesign", "--verify"]:
+                        return SimpleNamespace()
+                    if command[:2] == ["codesign", "--display"]:
+                        prefix = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--extract-certificates="))
+                        Path(prefix + "0").write_bytes(profile["DeveloperCertificates"][0])
+                        # Current codesign defaults to abstract text unless XML is requested.
+                        output = plistlib.dumps(entitlements) if "--xml" in command else b"[Dict]\n"
+                        return SimpleNamespace(stdout=output, stderr=b"Authority=Apple Distribution: Fixture\n")
+                    if command[:2] == ["security", "cms"]:
+                        return SimpleNamespace(stdout=plistlib.dumps(profile))
+                    self.fail(f"Unexpected verification command: {command[:2]}")
+
+                with patch.dict(os.environ, {"EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "false"}), patch.dict(check.__globals__, {
+                    "run": run,
+                    "check_ios_executable": lambda path: self.assertEqual(path, product / product.stem),
+                }):
+                    check(product, identifier, BUILD, TEAM, widget=widget)
 
     def test_ios_plaid_expected_link_uses_the_shared_config_and_approved_signing_team(self):
         check = script["expected_ios_plaid_link"]
@@ -415,12 +452,7 @@ class TestStoreBuild(unittest.TestCase):
     def test_ios_info_requires_supported_xcode_and_device_sdk_for_app_and_widget(self):
         check = script["check_ios_info"]
         for widget in (False, True):
-            bundle_info = ios_info(f"{IPHONE}.widgets" if widget else IPHONE)
-            if widget:
-                for field in list(bundle_info):
-                    if field.endswith("UsageDescription"):
-                        del bundle_info[field]
-                bundle_info["NSExtension"] = {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}
+            bundle_info = ios_info(f"{IPHONE}.widgets" if widget else IPHONE, widget=widget)
             for xcode, sdk in (("2600", "iphoneos26.0"), ("2700", "iphoneos27.0.1")):
                 check({**bundle_info, "DTXcode": xcode, "DTSDKName": sdk},
                       bundle_info["CFBundleIdentifier"], BUILD, widget)
