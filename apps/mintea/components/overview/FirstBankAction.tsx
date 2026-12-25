@@ -25,6 +25,10 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
   const viewer = session?.user.id;
   const changed = connections.data?.some((item) => item.household_id !== householdId);
 
+  // A saved-list refresh (or an existing bank) does not settle a lost Link reply.
+  if (review && !savingConnection) {
+    return <LinkAccountButton label="Connect a bank with Plaid" variant="secondary" fitContent={fitContent} />;
+  }
   if (connections.isPaused || connections.isError || changed) {
     return (
       <View className="gap-2">
