@@ -245,7 +245,9 @@ migrations and the exact build revision on the schema and Edge Functions.
    [Plaid balance refresh coverage](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql).
    Verify `20261225084000`, then apply the
    [balance coverage protection](../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql).
-   Verify `20261225134000` and a cleared deployment revision before deploying
+   Verify `20261225134000`, then apply the
+   [interrupted move check](../supabase/migrations/20261225141500_check_manual_transaction_move.sql).
+   Verify `20261225141500` and a cleared deployment revision before deploying
    workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with
    the [release probe](../scripts/deploy-backend.mjs). The probe also

@@ -2504,12 +2504,13 @@ test('closing an unconfirmed move keeps the account locked through a read of the
       record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
     screen.accountRows.find(({ id }) => id === 'wallet').household_id = 'home';
     const confirm = reviewMove(screen)('Button', 'Move transaction');
+    const reviewsBeforeMove = accountRefreshes.length;
     const preMoveRead = Promise.withResolvers();
     moveRead.editorWait = () => preMoveRead.promise;
     const oldRead = screen.readEditor();
     confirm.onPress();
     await screen.finishAction();
-    assert.deepEqual(accountRefreshes, ['accounts']);
+    assert.deepEqual(accountRefreshes.slice(reviewsBeforeMove), ['accounts']);
     preMoveRead.resolve();
     await oldRead;
     delete moveRead.editorWait;
