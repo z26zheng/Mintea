@@ -11,7 +11,8 @@ const settings = {
   EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: support,
   EXPO_PUBLIC_SUPABASE_ANON_KEY: 'private-fixture-value',
 };
-const routes = ['/', '/help', '/privacy', '/delete-account'];
+const deletionReviewPath = '/security/delete-account';
+const routes = ['/', '/help', '/privacy', '/delete-account', deletionReviewPath];
 const entryScript = '/_expo/static/js/web/release.js';
 const entryStyle = '/_expo/static/css/release.css';
 
@@ -32,7 +33,8 @@ function markup(path, {
     : `<main class="mintea-resource" data-mintea-resource="${path.slice(1)}">
         <section data-mintea-publisher-contact><p>Published by ${byline}</p>${contact}</section>
         ${path === '/delete-account' ? deletionReviewLink : ''}</main>`;
-  const content = shell ? `<!-- <noscript>${fallback}</noscript> -->` : `<noscript>${fallback}</noscript>`;
+  const content = path === deletionReviewPath ? '' : shell
+    ? `<!-- <noscript>${fallback}</noscript> -->` : `<noscript>${fallback}</noscript>`;
   return `<html><head><link rel="canonical" href="${canonical}" />
     <link rel="stylesheet" href="${style}" />${extraHead}</head>
     <body>${content}<div id="root"></div><script src="${script}"></script></body></html>`;
@@ -48,7 +50,7 @@ function asset(path) {
     : new Response('globalThis.mintea = {};', { headers: { 'content-type': 'application/javascript' } });
 }
 
-test('checks all four public pages and each distinct app asset on the configured HTTPS origin with no authentication', async () => {
+test('checks the public pages, deletion review shell and app assets on the configured HTTPS origin without authentication', async () => {
   const seen = [];
   const lazyScript = '/_expo/static/js/web/module.js';
   const lazyStyle = '/_expo/static/css/print.css';
@@ -225,6 +227,26 @@ test('rejects stale shells, incorrect publisher contact, canonical URLs, and sta
       return html(markup(pathname, pathname === path ? override : {}));
     }), (error) => reason.test(error.message) && !/unexpected-private|private-fixture-value|stale\.js/.test(error.message),
     `reject ${path} with ${Object.keys(override).join(', ')}`);
+  }
+});
+
+test('rejects a deletion review URL that does not serve the signed-out Mintea client', async () => {
+  for (const [response, reason] of [
+    [() => new Response('unavailable', { status: 404 }), /must return HTTP 200 HTML/],
+    [() => new Response('sign-in required', { status: 401 }), /must return HTTP 200 HTML/],
+    [() => Response.redirect(origin + '/sign-in'), /must return HTTP 200 HTML/],
+    [() => Response.redirect('https://outside.example.com/private-route'), /must return HTTP 200 HTML/],
+    [() => Response.json({ error: 'unavailable' }), /must return HTTP 200 HTML/],
+    [() => html('<div id="root"></div>'), /does not load the same web client/],
+    [() => html(markup(deletionReviewPath, { script: '/_expo/static/js/web/stale.js' })), /does not load the same web client/],
+    [() => html(markup(deletionReviewPath).replace('<div id="root"></div>', '<template><div id="root"></div></template>')), /app root/],
+  ]) {
+    await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+      const { pathname } = new URL(url);
+      if (pathname === deletionReviewPath) return response();
+      return routes.includes(pathname) ? html(markup(pathname)) : asset(pathname);
+    }), (error) => error.message.includes(deletionReviewPath) && reason.test(error.message) &&
+      !/outside\.example\.com|private-route|stale\.js/.test(error.message));
   }
 });
 
