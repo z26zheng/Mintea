@@ -285,6 +285,10 @@ test('the public pages and deletion review have one reachable Expo mount point w
       '<details>' + mount + '</details>',
       '<div inert>' + mount + '</div>',
       '<object data="/logo.svg">' + mount + '</object>',
+      '<datalist>' + mount + '</datalist>',
+      '<canvas>' + mount + '</canvas>',
+      '<progress>' + mount + '</progress>',
+      '<meter>' + mount + '</meter>',
     ]) {
       await assert.rejects(verify(path, invalid), (error) => error.message.includes(path) && /web app root/.test(error.message));
     }
@@ -319,6 +323,9 @@ test('inert markup and quoted strings cannot supply canonical metadata, public c
       '<audio>$&</audio>',
       '<video>$&</video>',
       '<object data="/logo.svg">$&</object>',
+      '<datalist>$&</datalist>',
+      '<progress>$&</progress>',
+      '<meter>$&</meter>',
       '<svg style="display:none"><foreignObject>$&</foreignObject></svg>',
       '<svg visibility="hidden"><foreignObject>$&</foreignObject></svg>',
     ]) {
@@ -331,6 +338,14 @@ test('inert markup and quoted strings cannot supply canonical metadata, public c
       'ignore ' + target + ' inside ' + wrapper);
     }
   }
+});
+
+test('canvas fallback may contain public instructions when scripting is disabled', async () => {
+  await checkPublishedStorePages(settings, async (url) => {
+    const { pathname } = new URL(url);
+    if (!routes.includes(pathname)) return asset(pathname);
+    return html(markup(pathname).replace(/<noscript>[\s\S]*?<\/noscript>/, '<canvas>$&</canvas>'));
+  });
 });
 
 test('inert copies before the real metadata and fallback do not interfere with a valid page', async () => {
