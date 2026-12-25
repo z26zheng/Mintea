@@ -11,6 +11,7 @@ import {
   isCardStatementPlan,
   type BillCadence,
   type IsoDate,
+  type RecurringTotal,
   type BillEvent,
   type BillWindowDays,
   type SubscriptionPriceChange,
@@ -74,10 +75,10 @@ const BUTTON_FOCUS = `${INSET_FOCUS} focus-visible:ring-mint-500`;
 const SUBTLE_TEXT = 'text-sm text-ink-600 dark:text-ink-400';
 
 /** Preserve the complete amount at large text sizes and on small screens. */
-export function BillTotals({ totals }: { totals: { currency: string; amountCents: number }[] }) {
+export function BillTotals({ totals }: { totals: RecurringTotal[] }) {
   return (
     <View className="flex-row flex-wrap items-end gap-x-7 gap-y-3">
-      {totals.map(({ currency, amountCents }) => {
+      {totals.map(({ currency, amountCents, possibleOverlapCents }) => {
         const amount = Number.isSafeInteger(amountCents) ? formatMoney(amountCents, { currency }) : 'Out of range';
         return (
           <View key={currency} className="min-w-0 max-w-full gap-0.5">
@@ -87,6 +88,13 @@ export function BillTotals({ totals }: { totals: { currency: string; amountCents
                 ? 'text-xl leading-7 sm:text-3xl' : 'text-[32px] leading-[38px] sm:text-[40px] sm:leading-[46px]'}`}>
               {amount}
             </Text>
+            {possibleOverlapCents !== undefined ? (
+              <Text className="max-w-full text-sm leading-5 text-amber-100 web:[overflow-wrap:anywhere]">
+                {Number.isSafeInteger(possibleOverlapCents)
+                  ? `Includes ${formatMoney(possibleOverlapCents, { currency })} in estimates that may duplicate tracked bills.`
+                  : 'Some estimates may duplicate tracked bills.'}
+              </Text>
+            ) : null}
           </View>
         );
       })}
@@ -101,7 +109,7 @@ const BILL_HISTORY_MESSAGES = {
 };
 
 export function BillSummary({ totals, start, end, count, trackedCount, needsSetup, days, historyStatus, onDays, onRetry, headingRef }: {
-  totals: { currency: string; amountCents: number }[];
+  totals: RecurringTotal[];
   start: IsoDate;
   end: IsoDate;
   count: number;

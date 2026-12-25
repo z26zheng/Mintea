@@ -2790,7 +2790,13 @@ test('the 30-day bill card shows the next payments before exact totals and full-
   const summary = render();
   assert.match(summary, /See all.*Cash.*scheduled 2026-12-21.*Light.*Music.*Showing 3 of 4.*30-day totals · 2026-12-21 – 2027-01-19/);
   assert.match(summary, />EUR<\/span><span [^>]*>2\.00<\/span><\/div>.*>USD<\/span><span [^>]*>4\.01<\/span><\/div><\/div><span [^>]*>3 tracked · 1 estimated<\/span>/);
-  assert.doesNotMatch(summary, /Holiday|6\.01/);
+  assert.doesNotMatch(summary, /Holiday|6\.01|may duplicate/);
+  const withOverlap = entries.map((event, i) => i === 3 ? { ...event, hasPossibleScheduleOverlap: true } : event);
+  const ambiguous = render({ entries: withOverlap });
+  assert.match(ambiguous, /Showing 3 of 4.*EUR.*2\.00.*USD.*4\.01.*Includes \$0\.01 in estimates that may duplicate tracked bills\./);
+  assert.doesNotMatch(ambiguous, /Holiday/);
+  assert.equal(ambiguous.match(/may duplicate/g)?.length, 1);
+  assert.doesNotMatch(render({ entries: withOverlap, fallback: 'Refresh' }), /may duplicate|0\.01/);
   actions[0]();
   actions[1]();
   actions[2]();
