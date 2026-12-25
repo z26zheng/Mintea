@@ -298,10 +298,13 @@ and Family members with access to a shared destination can see its saved rows.
 Before importing, Mintea compares the selected rows with posted activity
 in your other active, visible bank and credit card accounts. A possible match
 has the same posting date, currency, signed amount and bank description.
-Counts appear separately for each account. Review the destination and
-acknowledge possible matches before continuing. Changing your selection
-requires a fresh check. If the check fails or the matches change, review
-again. No import starts from the failed check.
+Open an account under **Possible matches in your other accounts** to review
+the selected statement rows that match. Each row shows its line number,
+posting date, description with account references masked, and signed amount
+with currency. Use **Next** to review additional rows or accounts. Verify the
+destination, then separately confirm whether to import your selected rows.
+Changing your selection requires a fresh check. If the check fails or the
+matches change, review again. No import starts from the failed check.
 
 This comparison uses the accounts you own and checks up to 10,000 entries
 in the selected date span. It runs again just before saving. Activity in

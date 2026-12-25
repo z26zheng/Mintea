@@ -67,6 +67,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   let sessionScope = {};
   let previousRoute = 'activity';
   let workflowKey;
+  let matchDetailsKey;
   let pending = false;
   let failed = false;
   let recoverSourcePicker;
@@ -377,6 +378,16 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       }
       const nodes = elements(typeof route?.type === 'function' ? route.type(route.props) : route);
       effects.forEach((effect) => effect());
+      const details = nodes.find(({ type }) => type.name === 'SimplefinMatchDetails');
+      if (details?.key !== matchDetailsKey) {
+        slots.length = cursor;
+        matchDetailsKey = details?.key;
+      }
+      const matchNodes = details ? elements(details.type(details.props)) : [];
+      for (const pages of matchNodes.filter(({ type }) => type.name === 'SimplefinMatchPages')) {
+        matchNodes.push(...elements(pages.type(pages.props)));
+      }
+      nodes.push(...matchNodes);
       const preview = nodes.find(({ type }) => type.name === 'ImportPreview');
       const checkboxes = nodes.filter(({ type, props }) => type === 'Pressable' && props.accessibilityRole === 'checkbox' &&
         props['aria-checked'] !== undefined);
@@ -398,6 +409,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         columnMapping: nodes.find(({ type }) => type === 'CsvColumnMapping')?.props,
         sameDestination: sameDestination?.props,
         simplefinMatches: simplefinMatches?.props,
+        matchDisclosure: (label) => matchNodes.find(({ type, props }) => type === 'Pressable' &&
+          props.accessibilityLabel.includes(label))?.props,
+        matchPageButton: (label) => matchNodes.find(({ type, props }) => type === 'Button' && props.accessibilityLabel === label)?.props,
+        matchText: matchNodes.flatMap(({ type, props }) => type === 'Text' && typeof props.children === 'string' ? [props.children] : []).join(' '),
         singleAccount: checkboxes.find((node) => node !== sameDestination && node !== simplefinMatches)?.props,
         checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
         categories: nodes.find(({ type }) => type === 'CsvImportCategories')?.props,
@@ -626,6 +641,12 @@ test('SimpleFIN checks only selected lines and asks again when the selection cha
   await view.runSimplefinMatchCheck();
   const first = view.show();
   assert.match(first.text, /Linked checking · 1 match/);
+  assert.equal(first.matchDisclosure('Linked checking')['aria-expanded'], false);
+  first.matchDisclosure('Linked checking').onPress();
+  const expanded = view.show();
+  assert.equal(expanded.matchDisclosure('Linked checking')['aria-expanded'], true);
+  assert.match(expanded.matchText, /Coffee Line 2 · 2026-12-12 USD -1\.49/);
+  assert.doesNotMatch(expanded.matchText, /Books|Travel|Games/);
   assert.equal(first.simplefinMatches['aria-checked'], false);
   first.button('Import 1 transaction').onPress();
   assert.equal(view.requests.length, 1);
@@ -633,10 +654,12 @@ test('SimpleFIN checks only selected lines and asks again when the selection cha
   const beforeRefresh = view.show();
   view.accountRead.isFetching = true;
   assert.equal(view.show().simplefinMatches, undefined);
+  assert.equal(view.show().matchText, '');
   beforeRefresh.button('Import 1 transaction').onPress();
   assert.equal(view.requests.length, 1);
   view.accountRead.isFetching = false;
   const refreshed = view.show();
+  assert.equal(refreshed.matchDisclosure('Linked checking')['aria-expanded'], false);
   assert.equal(refreshed.simplefinMatches['aria-checked'], false);
   refreshed.simplefinMatches.onPress();
   const approved = view.show();
@@ -649,6 +672,10 @@ test('SimpleFIN checks only selected lines and asks again when the selection cha
   await view.runSimplefinMatchCheck();
   const second = view.show();
   assert.match(second.text, /Linked checking · 2 matches/);
+  assert.equal(second.matchDisclosure('Linked checking')['aria-expanded'], false);
+  second.matchDisclosure('Linked checking').onPress();
+  assert.match(view.show().matchText, /Coffee .*Books Line 3 · 2026-12-12 USD -1\.49/);
+  assert.doesNotMatch(view.show().matchText, /Travel|Games/);
   assert.equal(second.simplefinMatches['aria-checked'], false);
   assert.equal(second.button('Import 2 transactions').disabled, true);
   assert.deepEqual(reads, [[ready.line], [ready.line, possible.line]]);
@@ -656,6 +683,96 @@ test('SimpleFIN checks only selected lines and asks again when the selection cha
   second.accountPicker.onSelect(alternate);
   assert.equal(view.show().simplefinMatches, undefined);
   assert.equal(view.show().preview, undefined);
+});
+
+test('SimpleFIN pages matching accounts and masked selected rows without changing the import approval', async () => {
+  const matching = Array.from({ length: 9 }, (_, index) => ({
+    ...linkedSimplefinMatch, id: `matched-${index}`, name: `Fixture match account ${index + 1}`,
+  }));
+  const view = workflow([account, ...matching], statement, { width: 320, fontScale: 1.4 });
+  view.trackSimplefinMatches();
+  const source = { ...bridgeAccount('Coffee'), transactions: Array.from({ length: 10 }, (_, index) => ({
+    date: '2026-12-12', amountCents: index === 9 ? 215 : -149,
+    description: index === 0 ? 'Fixture charge 1234 5678 9012 3456' : `Fixture receipt ${index + 1}`,
+  })) };
+  view.backend.simplefinMatches = async (_client, input) => matching.map(({ id }, index) => ({
+    accountId: id, lines: index === 0 ? input.rows.map(({ line }) => line) : [input.rows.at(-1).line],
+    description: 'Raw ledger text from outside the preview',
+  }));
+  view.backend.import = (_client, input, approval) => simplefinApprovalResult(input, approval);
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account);
+  view.show().control('full-text').onChange('full-text');
+  view.show().button('Preview import').onPress();
+  await view.runRequest();
+  view.show();
+  await view.runSimplefinMatchCheck();
+
+  const collapsed = view.show();
+  assert.match(collapsed.matchText, /1–8 of 9 matching accounts/);
+  assert.doesNotMatch(collapsed.matchText, /Fixture charge|Fixture receipt|Fixture match account 9/);
+  collapsed.matchDisclosure('Fixture match account 1 ·').onPress();
+  const first = view.show();
+  assert.match(first.matchText, /Fixture charge •••• 3456 Line 2 · 2026-12-12 USD -1\.49/);
+  assert.match(first.matchText, /1–8 of 10 matching rows/);
+  assert.doesNotMatch(first.matchText, /Fixture receipt 9|1234 5678 9012|Raw ledger text/);
+  assert.equal(first.matchPageButton('Previous matching rows').disabled, true);
+  first.matchPageButton('Next matching rows').onPress();
+
+  const second = view.show();
+  assert.match(second.matchText, /Fixture receipt 9 Line 10 · 2026-12-12 USD -1\.49/);
+  assert.match(second.matchText, /Fixture receipt 10 Line 11 · 2026-12-12 USD \+2\.15/);
+  assert.match(second.matchText, /9–10 of 10 matching rows/);
+  assert.doesNotMatch(second.matchText, /Fixture charge|Fixture receipt 8/);
+  assert.equal(second.matchPageButton('Next matching rows').disabled, true);
+  second.matchPageButton('Next matching accounts').onPress();
+
+  const lastAccount = view.show();
+  assert.match(lastAccount.matchText, /9 of 9 matching accounts/);
+  assert.doesNotMatch(lastAccount.matchText, /Fixture receipt|Fixture match account 1/);
+  lastAccount.matchDisclosure('Fixture match account 9').onPress();
+  const lastExpanded = view.show();
+  assert.match(lastExpanded.matchText, /Fixture receipt 10 Line 11 · 2026-12-12 USD \+2\.15/);
+  assert.doesNotMatch(lastExpanded.matchText, /Fixture receipt 9|Fixture charge/);
+  assert.equal(lastExpanded.simplefinMatches['aria-checked'], false);
+  assert.equal(lastExpanded.button('Import 10 transactions').disabled, true);
+  assert.equal(view.requests.length, 1);
+
+  view.accountRead.data = view.accountRead.data.map((row) => row.id === matching[8].id
+    ? { ...row, name: 'Replacement checking 5555 6666 7777 8888' } : row);
+  const renamed = view.show();
+  assert.match(renamed.matchText, /1–8 of 9 matching accounts/);
+  assert.doesNotMatch(renamed.matchText, /Fixture receipt 10|Fixture match account 9/);
+  renamed.matchPageButton('Next matching accounts').onPress();
+  const updated = view.show();
+  assert.match(updated.matchText, /Replacement checking •••• 8888 · 1 match/);
+  assert.doesNotMatch(updated.matchText, /5555 6666 7777|Fixture match account 9/);
+  assert.equal(updated.matchDisclosure('Replacement checking')['aria-expanded'], false);
+
+  view.accountRead.data = view.accountRead.data.map((row) => row.id === matching[8].id ? { ...row, is_hidden: true } : row);
+  const stale = view.show();
+  assert.equal(stale.matchText, '');
+  assert.equal(stale.simplefinMatches, undefined);
+  assert.match(stale.error.message, /Could not check for matches/);
+});
+
+test('SimpleFIN rejects a cross-account result containing a line outside the selected review', async () => {
+  const view = workflow([account, linkedSimplefinMatch]);
+  view.trackSimplefinMatches();
+  const source = { ...bridgeAccount('Coffee'), transactions: [bridgeAccount('Coffee').transactions[0], bridgeAccount('Unselected text').transactions[0]] };
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  const { rows } = view.requests.at(-1).input;
+  await view.complete({ plan: { toImport: [rows[0]], possibleMatches: [rows[1]], duplicates: [], pendingMatches: [], rows },
+    imported: 0, changed: false });
+  view.backend.simplefinMatches = async () => [{ accountId: linkedSimplefinMatch.id, lines: rows.map(({ line }) => line) }];
+  view.show();
+  await view.runSimplefinMatchCheck();
+  const rejected = view.show();
+  assert.equal(rejected.matchText, '');
+  assert.equal(rejected.simplefinMatches, undefined);
+  assert.match(rejected.error.message, /Could not check for matches/);
+  assert.equal(rejected.button('Import 1 transaction').disabled, true);
 });
 
 test('SimpleFIN never displays an unverified matching account', async () => {
