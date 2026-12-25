@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { collectPlaidTransactionDelta } from '../supabase/functions/_shared/plaidTransactionDelta.ts';
 import { plaidTransactionCurrency } from '../supabase/functions/_shared/plaidTransactionCurrency.ts';
 import { readPlaidConsent } from '../supabase/functions/_shared/plaidConsent.ts';
-import { plaidAccountRefreshNotice, plaidConnectionRefreshFeedback, syncIssueNotice } from '../packages/core/src/domain/plaidSync.ts';
+import { plaidAccountRefreshFeedback, plaidConnectionRefreshFeedback, syncIssueNotice } from '../packages/core/src/domain/plaidSync.ts';
 
 const corePrefix = new URL('../packages/core/src/', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -109,30 +109,51 @@ test('foreground feedback distinguishes partial progress without displaying prov
   assert.doesNotMatch(syncIssueNotice({ errors: ['internal sample'] }).message, /internal sample/);
 });
 
-test('a cooldown-only retry retains the balance warning for the same refresh scope', () => {
-  const partial = { connectionsAttempted: 2, balanceRefreshes: 2, balanceRefreshesPartial: 1 };
-  const previous = { connectionsAttempted: 2, notice: plaidAccountRefreshNotice(partial) };
-  const skipped = { connectionsAttempted: 2, balanceRefreshes: 0, balanceRefreshesSkipped: 2 };
-  const warning = plaidAccountRefreshNotice(skipped, previous);
-  assert.equal(warning.kind, 'balances');
-  assert.equal(warning.severity, 'warning');
-  assert.match(warning.message, /last recorded amounts.*cooldown/);
-  assert.deepEqual(plaidAccountRefreshNotice(skipped, { ...previous, notice: warning }), warning);
-  assert.equal(plaidAccountRefreshNotice(skipped).severity, 'info');
-  assert.equal(plaidAccountRefreshNotice({ ...skipped, connectionsAttempted: 1, balanceRefreshesSkipped: 1 }, previous).severity, 'info');
-  assert.equal(plaidAccountRefreshNotice({ ...skipped, balanceRefreshes: 1, balanceRefreshesSkipped: 1 }, previous).severity, 'info');
-  assert.equal(plaidAccountRefreshNotice({ connectionsAttempted: 2, balanceRefreshes: 2 }, previous), null);
-  assert.equal(plaidAccountRefreshNotice({ ...skipped, reconnectRequired: 1 }, previous).kind, 'connections');
+test('transaction failures keep incomplete balances outstanding through repeated skipped refreshes', () => {
+  const partial = { connectionsAttempted: 2, transactionsSynced: 1, transactionsFailed: 1,
+    balanceRefreshes: 1, balanceRefreshesPartial: 1 };
+  const previous = plaidAccountRefreshFeedback(partial);
+  assert.equal(previous.notice.kind, 'transactions');
+  assert.match(previous.notice.message, /Some balances also could not update/);
+  assert.equal(previous.balancesUnresolved, true);
+
+  const skipped = { connectionsAttempted: 2, transactionsSynced: 2, balanceRefreshes: 0,
+    balanceRefreshesSkipped: 2, balanceRefreshCooldownSeconds: 3600 };
+  const warning = plaidAccountRefreshFeedback(skipped, previous);
+  assert.equal(warning.balancesUnresolved, true);
+  assert.deepEqual(warning.notice, { kind: 'balances', severity: 'warning', action: null,
+    message: 'Some balances may still show their last recorded amounts. Mintea can refresh each bank’s balances once per hour.' });
+  assert.deepEqual(plaidAccountRefreshFeedback(skipped, warning), warning);
+  const mixed = plaidAccountRefreshFeedback({ ...skipped, balanceRefreshes: 1, balanceRefreshesSkipped: 1 }, warning);
+  assert.deepEqual(mixed, warning);
+
+  const needsReconnect = plaidAccountRefreshFeedback({ ...skipped, reconnectRequired: 1 }, warning);
+  assert.equal(needsReconnect.notice.kind, 'connections');
+  assert.equal(needsReconnect.balancesUnresolved, true);
+  assert.deepEqual(plaidAccountRefreshFeedback(skipped, needsReconnect), warning);
+
+  const complete = plaidAccountRefreshFeedback({ connectionsAttempted: 2, balanceRefreshes: 2 }, warning);
+  assert.equal(complete.notice, null);
+  assert.equal(complete.balancesUnresolved, false);
+  assert.equal(plaidAccountRefreshFeedback(skipped, complete).notice.severity, 'info');
+  const changedScope = plaidAccountRefreshFeedback({ ...skipped, connectionsAttempted: 1, balanceRefreshesSkipped: 1 }, warning);
+  assert.equal(changedScope.notice.severity, 'info');
+  assert.equal(changedScope.balancesUnresolved, false);
+  assert.match(plaidAccountRefreshFeedback({ ...skipped, balanceRefreshCooldownSeconds: undefined }).notice.message, /Try refreshing later/);
 });
 
 test('a single-bank retry retains saved balance guidance until a new outcome arrives', () => {
-  const previous = syncIssueNotice({ balanceRefreshesWithoutData: 1 });
-  const skipped = { balanceRefreshes: 0, balanceRefreshesSkipped: 1 };
-  const warning = plaidConnectionRefreshFeedback(skipped, { previous, afterReconnect: false }).notice;
-  assert.equal(warning.kind, 'balances');
-  assert.equal(warning.severity, 'warning');
-  assert.match(warning.message, /last recorded amounts.*cooldown/);
-  assert.equal(plaidConnectionRefreshFeedback({ balanceRefreshes: 1 }, {
+  const options = { afterReconnect: true };
+  const previous = plaidConnectionRefreshFeedback({ connectionsAttempted: 1, reconnectVerified: true,
+    transactionsFailed: 1, balanceRefreshesWithoutData: 1 }, options);
+  assert.equal(previous.notice.kind, 'transactions');
+  assert.equal(previous.afterReconnect, false);
+  const skipped = { connectionsAttempted: 1, balanceRefreshes: 0, balanceRefreshesSkipped: 1 };
+  const warning = plaidConnectionRefreshFeedback(skipped, { previous, afterReconnect: previous.afterReconnect });
+  assert.equal(warning.notice.severity, 'warning');
+  assert.match(warning.notice.message, /last recorded amounts.*Try refreshing later/);
+  assert.deepEqual(plaidConnectionRefreshFeedback(skipped, { previous: warning, afterReconnect: false }), warning);
+  assert.equal(plaidConnectionRefreshFeedback({ connectionsAttempted: 1, balanceRefreshes: 1 }, {
     previous: warning, afterReconnect: false,
   }).notice, null);
 });

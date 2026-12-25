@@ -18,6 +18,7 @@ import {
   syncPlaidItem,
   type ExchangeResponse,
   type LinkTokenOptions,
+  type PlaidBalanceRefreshState,
   type PlaidLinkPlatform,
   type PlaidExchangeStatus,
   type PlaidSyncNotice,
@@ -44,7 +45,8 @@ export type ConnectStatus =
   | 'done'
   | 'error';
 
-type ConnectionFeedback = {
+type ConnectionFeedback = PlaidBalanceRefreshState & {
+  sessionScope: object;
   itemId: string;
   notice: PlaidSyncNotice;
   linked: boolean;
@@ -213,7 +215,7 @@ async function invalidateBankData(queryClient: QueryClient) {
 async function refreshConnection(
   client: ReturnType<typeof useAuth>['client'],
   itemId: string,
-  previous?: PlaidSyncNotice,
+  previous?: PlaidBalanceRefreshState,
   transactionsOnly = false,
   afterReconnect = false,
   accessToken?: string,
@@ -226,6 +228,8 @@ async function refreshConnection(
   } catch {
     return {
       afterReconnect,
+      balancesUnresolved: previous?.balancesUnresolved ?? false,
+      connectionsAttempted: previous?.connectionsAttempted,
       notice: {
         kind: 'transactions', severity: 'warning', action: 'refresh',
         message: 'Transaction history could not refresh. Try again without reopening Plaid Link.',
@@ -234,9 +238,9 @@ async function refreshConnection(
   }
 }
 
-/** Per-user, per-household feedback survives navigation after a successful Link. */
+/** Feedback survives navigation in the same login and household after Link. */
 export function usePlaidConnectionFeedback() {
-  const { client, userId, householdId, scopeReady } = usePlaidScope();
+  const { client, userId, householdId, scopeReady, sessionScope, isCurrentSession } = usePlaidScope();
   const queryClient = useQueryClient();
   const queryKey = feedbackKey(userId, householdId);
   const mutationKey = ['retry-plaid-connection', userId, householdId];
@@ -245,28 +249,32 @@ export function usePlaidConnectionFeedback() {
     queryFn: () => Promise.resolve<ConnectionFeedback | null>(null),
     initialData: null,
     enabled: false,
+    structuralSharing: false, // Feedback compares the login scope by identity.
   });
   const retry = useMutation({
     mutationKey,
     mutationFn: async (current: ConnectionFeedback) => ({
       current,
-      ...await refreshConnection(client, current.itemId, current.notice, false, current.afterReconnect),
+      ...await refreshConnection(client, current.itemId, current, false, current.afterReconnect),
     }),
-    onSuccess: async ({ current, notice, afterReconnect }) => {
+    onSuccess: async ({ current, notice, ...result }) => {
+      if (!isCurrentSession()) return;
       queryClient.setQueryData<ConnectionFeedback | null>(queryKey, (existing) =>
-        existing === current ? (notice ? { ...current, notice, afterReconnect } : null) : existing,
+        existing === current ? (notice ? { ...current, ...result, notice } : null) : existing,
       );
       await invalidateBankData(queryClient);
     },
   });
   const isPending = useIsMutating({ mutationKey }) > 0;
+  const current = scopeReady && feedback.data?.sessionScope === sessionScope ? feedback.data : null;
   return {
-    feedback: scopeReady ? feedback.data : null,
+    feedback: current,
     isPending,
-    dismiss: () => queryClient.setQueryData(queryKey, null),
+    dismiss: () => queryClient.setQueryData<ConnectionFeedback | null>(queryKey,
+      (existing) => existing === current ? null : existing),
     retry: () => {
-      if (scopeReady && feedback.data && !queryClient.isMutating({ mutationKey })) {
-        retry.mutate(feedback.data);
+      if (current && isCurrentSession() && !queryClient.isMutating({ mutationKey })) {
+        retry.mutate(current);
       }
     },
   };
@@ -481,7 +489,10 @@ export function usePlaidConnect() {
     }
     // Link setup already obtained cached amounts. Reserve billable, real-time
     // balances for an explicit refresh instead of pulling them a second time.
-    const { notice: progress, afterReconnect } = await refreshConnection(client, result.itemId, undefined, true, Boolean(options.itemId), accessToken);
+    const queryKey = feedbackKey(userId, householdId);
+    const prior = options.itemId ? queryClient.getQueryData<ConnectionFeedback | null>(queryKey) : null;
+    const previous = prior?.sessionScope === sessionScope && prior.itemId === result.itemId ? prior : undefined;
+    const { notice: progress, ...balanceState } = await refreshConnection(client, result.itemId, previous, true, Boolean(options.itemId), accessToken);
     if (!isCurrentSession()) {
       if (attempt) exchange?.settle(attempt, 'saved');
       setStatus('idle');
@@ -492,10 +503,10 @@ export function usePlaidConnect() {
       : progress;
     setNotice(issue);
     queryClient.setQueryData<ConnectionFeedback | null>(
-      feedbackKey(userId, householdId),
+      queryKey,
       (current) => issue
-        ? { itemId: result.itemId, notice: issue, linked: !options.itemId, afterReconnect }
-        : current?.itemId === result.itemId ? null : current,
+        ? { ...balanceState, sessionScope, itemId: result.itemId, notice: issue, linked: !options.itemId }
+        : current?.sessionScope === sessionScope && current.itemId === result.itemId ? null : current,
     );
     await invalidateBankData(queryClient);
     if (!isCurrentSession()) {
@@ -506,7 +517,7 @@ export function usePlaidConnect() {
     if (attempt) exchange?.settle(attempt);
     setStatus('done');
     return result;
-  }, [client, exchange, householdId, isCurrentSession, queryClient, userId]);
+  }, [client, exchange, householdId, isCurrentSession, queryClient, sessionScope, userId]);
 
   const isBusy = status === 'creating-token' || status === 'awaiting-user' ||
     status === 'exchanging' || status === 'syncing';

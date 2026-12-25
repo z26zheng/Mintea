@@ -1,12 +1,12 @@
 import { useRouter } from 'expo-router';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Pressable, Text, View } from 'react-native';
-import { plaidAccountRefreshNotice, syncPlaidItem, type PlaidSyncNotice } from '@mintea/core';
+import { plaidAccountRefreshFeedback, syncPlaidItem, type PlaidBalanceRefreshState, type PlaidSyncNotice } from '@mintea/core';
 import { useAuth } from '../lib/auth';
 
 const refreshKey = ['refresh-finances'] as const;
-type RefreshFeedbackResult = { notice: PlaidSyncNotice | null; connectionsAttempted?: number };
-type RefreshAttempt = { sessionScope: object; householdId: string | null | undefined; previous?: RefreshFeedbackResult };
+type RefreshFeedbackResult = PlaidBalanceRefreshState & { notice: PlaidSyncNotice | null };
+type RefreshAttempt = { sessionScope: object; householdId: string | null | undefined; previous?: PlaidBalanceRefreshState };
 
 /** Manual-only households can simply refresh Mintea, without calling a bank. */
 export function useAccountRefresh(hasConnections: boolean, householdId: string | null | undefined) {
@@ -16,12 +16,16 @@ export function useAccountRefresh(hasConnections: boolean, householdId: string |
   const mutation = useMutation({
     mutationKey: refreshKey,
     mutationFn: async ({ previous }: RefreshAttempt): Promise<RefreshFeedbackResult> => {
-      if (!hasConnections) return { notice: null };
-      const result = await syncPlaidItem(client);
-      return {
-        notice: plaidAccountRefreshNotice(result, previous),
-        connectionsAttempted: result.connectionsAttempted,
-      };
+      if (!hasConnections) return { notice: null, balancesUnresolved: false };
+      try {
+        return plaidAccountRefreshFeedback(await syncPlaidItem(client), previous);
+      } catch {
+        return {
+          balancesUnresolved: previous?.balancesUnresolved ?? false,
+          connectionsAttempted: previous?.connectionsAttempted,
+          notice: { kind: 'connections', severity: 'warning', message: 'Couldn’t refresh bank activity. Saved balances may be out of date.', action: 'refresh' },
+        };
+      }
     },
     // Other connections may have succeeded even after a partial failure.
     onSettled: () => queries.invalidateQueries(),
@@ -32,9 +36,7 @@ export function useAccountRefresh(hasConnections: boolean, householdId: string |
       mutation.mutate({ sessionScope, householdId, previous: sameScope && householdId ? mutation.data : undefined });
     }
   };
-  const notice: PlaidSyncNotice | null = !sameScope ? null : mutation.isError
-    ? { kind: 'connections', severity: 'warning', message: 'Couldn’t refresh bank activity. Saved balances may be out of date.', action: 'refresh' }
-    : mutation.data?.notice ?? null;
+  const notice = sameScope ? mutation.data?.notice ?? null : null;
   return { refreshing: count > 0, refresh, notice, dismiss: mutation.reset };
 }
 
