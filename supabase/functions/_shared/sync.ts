@@ -20,6 +20,7 @@ import {
 } from './plaid.ts';
 import { collectPlaidTransactionDelta } from './plaidTransactionDelta.ts';
 import { plaidTransactionCurrency } from './plaidTransactionCurrency.ts';
+import { isPermanentPlaidCoverageError } from './plaidConsent.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 import type { SupabaseClient } from './supabase.ts';
 import { buildCategoryLookup, resolveCategoryId } from './categoryMap.ts';
@@ -69,7 +70,7 @@ export type BalanceRefreshResult = {
 const PAGE_SIZE = 500;
 
 class TransactionSyncError extends Error {
-  constructor(readonly stage: 'accounts' | 'categories' | 'account-discovery' | 'currency' | 'commit', readonly code?: string) {
+  constructor(readonly stage: 'dispatch' | 'accounts' | 'categories' | 'account-discovery' | 'currency' | 'commit', readonly code?: string) {
     super(stage);
   }
 }
@@ -84,6 +85,17 @@ export async function syncTransactions(
     plaidEnvironment: PlaidEnvironment;
   },
 ): Promise<TransactionSyncResult> {
+  // The Item can wait behind other banks in a refresh. Check it again
+  // immediately before dispatch and bind any negative result to this read.
+  const { data: current, error: lookupError } = await admin.from('plaid_items')
+    .select('updated_at,transactions_cursor')
+    .eq('id', item.id).eq('household_id', item.householdId)
+    .eq('setup_pending', false).is('disconnect_requested_at', null).neq('status', 'revoked').maybeSingle();
+  if (lookupError || !current) throw new TransactionSyncError('dispatch', lookupError?.code ?? 'MTS02');
+  if (current.transactions_cursor !== item.cursor) {
+    return { applied: false, added: 0, modified: 0, removed: 0, accountsImported: 0,
+      historyPending: false, superseded: true, reviewRequired: false };
+  }
   const startedAt = new Date().toISOString();
   try {
     const delta = await collectPlaidTransactionDelta(
@@ -229,7 +241,7 @@ export async function syncTransactions(
       reviewRequired: data.review_required,
     };
   } catch (error) {
-    await recordItemError(admin, item, error, { cursor: item.cursor, startedAt });
+    await recordItemError(admin, item, error, { cursor: item.cursor, startedAt, revision: current.updated_at });
     throw error;
   }
 }
@@ -253,7 +265,7 @@ export async function syncCachedBalances(
     const accounts = await loadBalancesFromPlaid(item, '/accounts/get');
     return (await persistBalances(admin, item, accounts, startedAt, false)).accounts_updated;
   } catch (error) {
-    await recordItemError(admin, item, error, { startedAt, balance: true });
+    await recordItemError(admin, item, error, { startedAt, balance: 'cached' });
     throw error;
   }
 }
@@ -299,7 +311,7 @@ export async function refreshRealtimeBalancesIfDue(
   } catch (error) {
     // Releasing the claim also advances the Item's updated_at. Record the
     // provider error first so our own release cannot invalidate the guard.
-    await recordItemError(admin, item, error, { startedAt, balance: true });
+    await recordItemError(admin, item, error, { startedAt, balance: 'realtime' });
 
     // Only an explicit provider rejection confirms the request did not
     // complete. A timeout, lost response, or database failure keeps the claim.
@@ -382,25 +394,41 @@ export async function recordItemError(
   admin: SupabaseClient,
   item: { id: string; householdId: string },
   error: unknown,
-  guard: { cursor?: string | null; startedAt: string; balance?: boolean },
-): Promise<void> {
-  if (!(error instanceof PlaidApiError)) return;
+  guard: {
+    cursor?: string | null; startedAt: string; balance?: 'cached' | 'realtime';
+    revision?: string; ownerId?: string; setupPending?: boolean;
+  },
+): Promise<boolean> {
+  if (!(error instanceof PlaidApiError)) return false;
   const code = error.code;
   const status = code === 'ITEM_LOGIN_REQUIRED' || code === 'INVALID_CREDENTIALS' || code === 'ITEM_LOCKED'
     ? 'login_required'
     : code === 'ITEM_NOT_FOUND' || code === 'ACCESS_NOT_GRANTED' || code === 'USER_PERMISSION_REVOKED'
       ? 'revoked'
-      : code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED' ? 'error' : null;
-  if (!status) return;
+      : isPermanentPlaidCoverageError(code) ? 'error' : null;
+  if (!status) return false;
 
+  // A balance denial belongs to the rejecting endpoint. A transaction
+  // delta or consent repair must not be able to clear that observation.
+  const update = status === 'error' && guard.balance
+    ? guard.balance === 'realtime' ? { realtime_balance_error_code: code } : { cached_balance_error_code: code }
+    : { status, error_code: code, error_message: null };
   let query = admin
     .from('plaid_items')
-    .update({ status, error_code: code, error_message: null })
+    .update(update)
     .eq('id', item.id)
     .eq('household_id', item.householdId)
     .is('disconnect_requested_at', null)
-    .lte('updated_at', guard.startedAt);
-  if (guard.balance) query = query.eq('balance_observation_started_at', guard.startedAt);
+    .neq('status', 'revoked');
+  query = guard.revision !== undefined
+    ? query.eq('updated_at', guard.revision)
+    : query.lte('updated_at', guard.startedAt);
+  if (guard.ownerId !== undefined) query = query.eq('owner_user_id', guard.ownerId);
+  if (guard.setupPending !== undefined) query = query.eq('setup_pending', guard.setupPending);
+  if (guard.balance) {
+    query = query.eq('balance_observation_started_at', guard.startedAt);
+    if (guard.balance === 'realtime') query = query.eq('balance_refresh_claimed_at', guard.startedAt);
+  }
   if (guard.cursor !== undefined) {
     query = guard.cursor === null
       ? query.is('transactions_cursor', null)
@@ -408,10 +436,12 @@ export async function recordItemError(
   }
 
   try {
-    const { error: saveError } = await query;
+    const { data, error: saveError } = await query.select('id').maybeSingle();
     if (saveError) console.warn('Could not update connection health', { code: saveError.code });
+    return !saveError && data?.id === item.id;
   } catch {
     console.warn('Could not update connection health');
+    return false;
   }
 }
 

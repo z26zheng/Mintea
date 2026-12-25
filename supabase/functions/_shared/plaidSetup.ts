@@ -1,7 +1,9 @@
-import { isAssetAccount, mapAccountType, plaid, toCents, type InstitutionResponse, type PlaidAccount } from './plaid.ts';
+import { isAssetAccount, mapAccountType, plaid, PlaidApiError, toCents, type InstitutionResponse, type PlaidAccount } from './plaid.ts';
+import { isPermanentPlaidCoverageError } from './plaidConsent.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 import { HttpError } from './http.ts';
 import type { SupabaseClient } from './supabase.ts';
+import { recordItemError } from './sync.ts';
 
 export type LinkedAccounts = {
   accounts_linked: number;
@@ -20,7 +22,7 @@ export async function finishPlaidSetup(
   admin: SupabaseClient,
   item: { id: string; householdId: string; ownerId: string; accessToken: string; plaidEnvironment: PlaidEnvironment },
 ): Promise<LinkedAccounts> {
-  const { data: current, error } = await admin.from('plaid_items').select('setup_pending,institution_name')
+  const { data: current, error } = await admin.from('plaid_items').select('setup_pending,institution_name,updated_at')
     .eq('id', item.id).eq('household_id', item.householdId).eq('owner_user_id', item.ownerId)
     .is('disconnect_requested_at', null).neq('status', 'revoked').maybeSingle();
   if (error || !current) throw new HttpError(409, 'This bank connection is no longer available for setup.');
@@ -32,9 +34,20 @@ export async function finishPlaidSetup(
   };
 
   if (current.setup_pending) {
-    const { accounts } = await plaid<{ accounts: PlaidAccount[] }>(
-      '/accounts/get', { access_token: item.accessToken }, item.plaidEnvironment,
-    );
+    const startedAt = new Date().toISOString();
+    let accounts: PlaidAccount[];
+    try {
+      ({ accounts } = await plaid<{ accounts: PlaidAccount[] }>(
+        '/accounts/get', { access_token: item.accessToken }, item.plaidEnvironment,
+      ));
+    } catch (failure) {
+      if (failure instanceof PlaidApiError && isPermanentPlaidCoverageError(failure.code)) {
+        await recordItemError(admin, item, failure, {
+          startedAt, ownerId: item.ownerId, revision: current.updated_at, setupPending: true,
+        });
+      }
+      throw failure;
+    }
     args.p_accounts = accounts.map((account, index) => {
       const asset = isAssetAccount(account.type);
       const amount = cents(account.balances.current);
