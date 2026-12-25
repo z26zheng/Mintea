@@ -19,11 +19,11 @@ export function receiptFormat(bytes: Uint8Array, announced?: string): ReceiptCon
   return type;
 }
 
-export function checkFileSize(size: number, limit: number, kind: 'csv' | 'receipt') {
+export function checkFileSize(size: number, limit: number, kind: 'csv' | 'receipt' | 'statement') {
   if (!Number.isSafeInteger(size) || size < 1) throw new Error('Choose a file with content.');
   if (size > limit) throw new Error(kind === 'csv'
     ? 'Choose a CSV file up to 10 MB or split it into smaller files.'
-    : 'Receipt files can be up to 5 MB.');
+    : kind === 'statement' ? 'Choose a statement file up to 10 MB or export a shorter date range.' : 'Receipt files can be up to 5 MB.');
 }
 
 export function checkedCsv(name: string, text: string): string {
@@ -31,6 +31,61 @@ export function checkedCsv(name: string, text: string): string {
     throw new Error('Choose a readable UTF-8 CSV file with a header row.');
   }
   return text.replace(/^\uFEFF/, '');
+}
+
+export function statementFileFormat(name: string) {
+  const extension = name.split('.').at(-1)?.toLowerCase();
+  if (!name.includes('.') || (extension !== 'csv' && extension !== 'ofx' && extension !== 'qfx')) {
+    throw new Error('Choose a CSV, OFX or QFX bank statement file.');
+  }
+  return extension;
+}
+
+const windows1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
+
+function ofxEncoding(label: string | undefined) {
+  if (!label) return undefined;
+  if (['ascii', 'us-ascii', 'usascii'].includes(label)) return 'ascii';
+  if (['utf-8', 'utf8', '65001'].includes(label)) return 'utf-8';
+  if (['1252', 'cp1252', 'windows-1252'].includes(label)) return 'windows-1252';
+  if (['latin1', 'iso-8859-1', '28591'].includes(label)) return 'iso-8859-1';
+  return null;
+}
+
+export function readOfxText(bytes: Uint8Array) {
+  const error = () => new Error('Could not read the OFX or QFX text. Download a UTF-8, Windows-1252 or CSV export.');
+  const prefix = String.fromCharCode(...bytes.subarray(0, 1024)).split(/<OFX\s*>/i)[0]!;
+  const charsetLabel = /^CHARSET:[^\S\r\n]*([^\s]+)/im.exec(prefix)?.[1]?.toLowerCase();
+  const legacyLabel = /^ENCODING:[^\S\r\n]*([^\s]+)/im.exec(prefix)?.[1]?.toLowerCase();
+  const charset = charsetLabel === 'none' ? undefined : ofxEncoding(charsetLabel);
+  const legacy = legacyLabel === 'unicode' ? 'utf-8' : ofxEncoding(legacyLabel);
+  const xml = ofxEncoding(/<\?xml\s+[^?]*\bencoding\s*=\s*["']([A-Za-z0-9._-]+)["']/i.exec(prefix)?.[1]?.toLowerCase());
+  // OFX 1.x uses USASCII as the envelope for legacy code pages. A more
+  // specific CHARSET is authoritative there, as in USASCII with CHARSET 1252.
+  if (charset === null || legacy === null || xml === null ||
+      (charset && legacy && legacy !== 'ascii' && legacy !== charset) ||
+      (xml && (charset || legacy))) throw error();
+  const encoding = xml ?? charset ?? legacy ?? 'utf-8';
+  const utf8Bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  if (utf8Bom && encoding !== 'utf-8') throw error();
+  if (encoding === 'windows-1252' || encoding === 'iso-8859-1') {
+    const chunks: string[] = [];
+    for (let start = 0; start < bytes.length; start += 8192) {
+      chunks.push(Array.from(bytes.subarray(start, start + 8192), (byte) =>
+        byte >= 128 && byte < 160 && encoding !== 'iso-8859-1' ? windows1252[byte - 128]! : String.fromCharCode(byte)).join(''));
+    }
+    const text = chunks.join('');
+    if (/[\u0000\u0080-\u009f]/.test(text)) throw error();
+    return text;
+  }
+  if (encoding === 'ascii' && bytes.some((byte) => byte > 0x7f)) throw error();
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (text.includes('\0') || text.includes('\uFFFD')) throw error();
+    return text;
+  } catch {
+    throw error();
+  }
 }
 
 const formats = {

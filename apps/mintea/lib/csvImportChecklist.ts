@@ -32,11 +32,16 @@ export type CsvImportOutcome = {
 export type CsvSourceProgress = { destination: CsvImportDestination; outcome?: CsvImportOutcome };
 
 export type CsvStatementFormat = { dateOrder?: DateOrder; amountSign?: AmountSign; amountFormat?: CsvAmountFormat };
+export type StatementSource = ReturnType<typeof parseTransactionCsvFile> & {
+  name: string;
+  revision: number;
+  bankStatement?: { format: 'ofx' | 'qfx'; accountType: 'bank' | 'credit-card'; currency: string };
+};
 
 // Local parsing choices and the per-source checklist can survive Add account.
 // Never carry a posting plan, selected destination or approval into a new scope.
 export type CsvAccountSetup = {
-  source: ReturnType<typeof parseTransactionCsvFile> & { name: string; revision: number };
+  source: StatementSource;
   columns: ColumnMapping;
   showColumns: boolean;
   sourceValue: string | undefined;
