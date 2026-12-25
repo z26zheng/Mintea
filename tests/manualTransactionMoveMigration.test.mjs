@@ -33,8 +33,11 @@ const reviewArgs = (tx, target) => [
 ];
 const prepare = (db, tx, target, actor = owner) => asUser(db, actor, async () =>
   (await rows(db, 'select prepare_manual_transaction_move($1,$2,$3,$4,$5,$6,$7) as id', [...reviewArgs(tx, target), target.review_generation]))[0].id);
-const move = (db, tx, target, requestId, actor = owner) => asUser(db, actor, async () =>
+const legacyMove = (db, tx, target, requestId, actor = owner) => asUser(db, actor, async () =>
   (await rows(db, 'select move_manual_transaction($1,$2,$3,$4,$5,$6,$7) as id', [...reviewArgs(tx, target), requestId]))[0].id);
+const move = (db, tx, target, requestId, actor = owner) => asUser(db, actor, async () =>
+  (await rows(db, 'select move_manual_transaction_v2($1,$2,$3,$4,$5,$6,$7) as id', [...reviewArgs(tx, target), requestId]))[0].id);
+const updateRequired = { code: '22023', message: /Update Mintea or reload this page/ };
 
 const checkMove = (db, tx, target, requestId, actor = owner) => asUser(db, actor, async () =>
   (await rows(db, 'select check_manual_transaction_move($1,$2,$3,$4,$5,$6,$7) as outcome',
@@ -170,6 +173,27 @@ test('expired authorizations retire through check and write, with a bounded pend
   assert.deepEqual(await entry(db, tx.id), tx);
 }));
 
+test('the legacy endpoint cannot consume or retire a current review, even with an issued ID', () => scenario(async (db) => {
+  await manualAccount(db);
+  const tx = await entry(db, await capture(db));
+  const [target] = await preview(db, tx);
+  const issued = await prepare(db, tx, target);
+  assert.ok(issued);
+  const current = await pending(db, tx);
+  for (const requestId of [randomUUID(), issued]) {
+    await assert.rejects(legacyMove(db, tx, target, requestId), updateRequired);
+    assert.deepEqual(await pending(db, tx), current);
+    assert.deepEqual(await entry(db, tx.id), tx);
+  }
+  await rows(db, "update manual_transaction_requests set pending_move_expires_at = now() - interval '1 second' where transaction_id = $1", [tx.id]);
+  const expired = await pending(db, tx);
+  await assert.rejects(legacyMove(db, tx, target, issued), updateRequired);
+  assert.deepEqual(await pending(db, tx), expired);
+  assert.equal(await move(db, tx, target, issued), null);
+  assert.equal((await pending(db, tx)).review, null);
+  assert.deepEqual(await entry(db, tx.id), tx);
+}));
+
 test('upgrade keeps committed move receipts and rejects legacy pending and retired IDs', () => scenario(async (db, install) => {
   const wallet = await manualAccount(db);
   const moved = await entry(db, await capture(db));
@@ -179,7 +203,8 @@ test('upgrade keeps committed move receipts and rejects legacy pending and retir
   const committed = randomUUID();
   const unconfirmed = randomUUID();
   const retired = randomUUID();
-  assert.equal(await move(db, moved, target, committed), moved.id);
+  assert.equal(await legacyMove(db, moved, target, committed), moved.id);
+  const saved = await entry(db, moved.id);
   assert.equal(await checkMove(db, waiting, waitingTarget, unconfirmed), 'unconfirmed');
   await rows(db, 'insert into retired_manual_transaction_moves (transaction_id, request_id) values ($1,$2)', [waiting.id, retired]);
   await rows(db, 'update mintea_deploy.backend set revision = $1 where singleton', ['a'.repeat(40)]);
@@ -193,10 +218,16 @@ test('upgrade keeps committed move receipts and rejects legacy pending and retir
   });
   assert.equal(checkedMoveUpgrade, true);
   assert.deepEqual(await release(), [{ contract: currentRelease, revision: null }]);
+  assert.equal(await legacyMove(db, moved, target, committed), moved.id);
+  assert.deepEqual(await entry(db, moved.id), saved);
+  await assert.rejects(legacyMove(db, moved, target, randomUUID()), updateRequired);
+  await assert.rejects(legacyMove(db, moved, target, committed, member), updateRequired);
+  await assert.rejects(legacyMove(db, moved, { ...target, destination_revision: '2022-01-01' }, committed), updateRequired);
   assert.equal(await checkMove(db, moved, target, committed), 'moved');
   assert.equal(await move(db, moved, target, committed), moved.id);
   assert.equal((await entry(db, moved.id)).account_id, wallet);
   for (const requestId of [unconfirmed, retired]) {
+    await assert.rejects(legacyMove(db, waiting, waitingTarget, requestId), updateRequired);
     assert.equal(await checkMove(db, waiting, waitingTarget, requestId), 'retired');
     assert.equal(await move(db, waiting, waitingTarget, requestId), null);
   }
