@@ -21,12 +21,21 @@ const ready = {
 };
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
-  resolveOutcome, readRequest, prepareSave, openShare } = {}) {
+  resolveOutcome, readRequest, prepareSave, openShare, configured = true } = {}) {
   const state = [];
   const refs = [];
   const layouts = [];
   const blur = new Set();
   const appChanges = new Set();
+  const browserWindow = new EventTarget();
+  const browserDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const fileHandoff = {};
+  const handoffSource = readFileSync(new URL('../lib/fileHandoff.ts', directory), 'utf8');
+  const fileHandoffJs = ts.transpileModule(handoffSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  new Function('require', 'exports', 'window', 'document', fileHandoffJs)(name => {
+    assert.equal(name, './requestDeadline');
+    return { withRequestDeadline };
+  }, fileHandoff, browserWindow, browserDocument);
   const appState = { currentState: 'active', addEventListener(event, listener) {
     assert.equal(event, 'change');
     appChanges.add(listener);
@@ -100,8 +109,13 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
         return readRequest?.(id, signal);
       },
     },
-    '../lib/auth': { useAuth: () => ({ client: {}, session: viewer.session, queryViewer: 'private-user',
-      sessionScope: viewer.scope, isCurrentSession: () => viewer.current }) },
+    '../lib/auth': { useAuth: () => {
+      assert.ok(configured, 'The demo has no AuthProvider');
+      return { client: {}, session: viewer.session, queryViewer: 'private-user',
+        sessionScope: viewer.scope, isCurrentSession: () => viewer.current };
+    } },
+    '../lib/fileHandoff': fileHandoff,
+    '../lib/supabase': { isSupabaseConfigured: configured },
     '../lib/requestDeadline': { withRequestDeadline },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
@@ -123,10 +137,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', 'setInterval', outputText)((name) => {
+  new Function('require', 'exports', 'setInterval', 'document', outputText)((name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports, (...args) => setInterval(...args).unref());
+  }, exports, (...args) => setInterval(...args).unref(), browserDocument);
 
   function render(component, props) {
     index = 0;
@@ -155,6 +169,9 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   return { render, calls, viewer, blur: () => {
     viewer.focused = false;
     blur.forEach(listener => listener());
+  }, browserBlur() { browserWindow.dispatchEvent(new Event('blur')); }, changeVisibility(state) {
+    browserDocument.visibilityState = state;
+    browserDocument.dispatchEvent(new Event('visibilitychange'));
   }, appChanges, changeAppState(state) {
     appState.currentState = state;
     appChanges.forEach(listener => listener(state));
@@ -366,6 +383,59 @@ test('a signed-out reader can still save the public request template', async () 
   render().get('Button', 'Save request file').onPress();
   await flush();
   assert.deepEqual(fixture.calls.saves, [['mintea-lower-price-request.txt', concierge.assistedBillRequestFile('negotiate'), 'text/plain']]);
+});
+
+test('public Help templates open and save without AuthProvider on web and native', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const [kind, filename] of [['cancel', 'mintea-cancellation-request.txt'], ['negotiate', 'mintea-lower-price-request.txt']]) {
+      const fixture = harness('BillPrivateRequest', { platform, configured: false });
+      const render = () => fixture.render('BillPrivateRequest', { kind });
+      render().get('Pressable', 'button').onPress();
+      assert.ok(render().text.includes(concierge.assistedBillRequest(kind)));
+      render().get('Button', 'Save request file').onPress();
+      await flush();
+      assert.deepEqual(fixture.calls.saves, [[filename, concierge.assistedBillRequestFile(kind), 'text/plain']]);
+      fixture.unmount();
+    }
+  }
+});
+
+test('a browser blur or brief hide cancels a pending bill file without canceling a fresh handoff', async () => {
+  for (const event of ['blur', 'visibilitychange']) {
+    const preparation = Promise.withResolvers();
+    const completion = Promise.withResolvers();
+    const handoffs = [];
+    const fixture = harness('BillPrivateRequest', { prepareSave: options => {
+      handoffs.push(options);
+      if (handoffs.length === 1) return preparation.promise;
+    }, openShare: () => completion.promise });
+    const interrupt = () => {
+      if (event === 'blur') fixture.browserBlur();
+      else {
+        fixture.changeVisibility('hidden');
+        fixture.changeVisibility('visible');
+      }
+    };
+    const render = () => fixture.render('BillPrivateRequest', { kind: 'cancel' });
+    render().get('Pressable', 'button').onPress();
+    render().get('Button', 'Save request file').onPress();
+    assert.equal(handoffs[0].signal.aborted, false);
+    interrupt();
+    assert.equal(handoffs[0].signal.aborted, true);
+    assert.equal(fixture.viewer.focused, true);
+    preparation.resolve();
+    await flush();
+    assert.deepEqual(fixture.calls.saves, []);
+
+    render().get('Button', 'Save request file').onPress();
+    await flush();
+    assert.equal(fixture.calls.saves.length, 1);
+    interrupt();
+    fixture.unmount();
+    assert.equal(handoffs[1].signal.aborted, false);
+    completion.resolve();
+    await flush();
+  }
 });
 
 test('a signed-out native bill share retires on backgrounding and a fresh attempt survives the chooser', async () => {

@@ -5,14 +5,27 @@ import { assistedBillEvidenceGuide, assistedBillRequest, assistedBillRequestFile
 
 import { useAuth } from '../lib/auth';
 import { copyBillRequest } from '../lib/copyBillRequest';
+import { watchBrowserFileHandoff } from '../lib/fileHandoff';
 import { saveTextFile } from '../lib/saveFile';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { Button, ErrorNotice } from './ui';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
-export function BillPrivateRequest({ kind, fullWidth = false }: { kind: AssistedBillKind; fullWidth?: boolean }) {
-  const navigation = useNavigation();
+type RequestProps = { kind: AssistedBillKind; fullWidth?: boolean };
+
+export function BillPrivateRequest(props: RequestProps) {
+  return isSupabaseConfigured ? <SessionBillPrivateRequest {...props} /> : <BillPrivateRequestTemplate {...props} />;
+}
+
+function SessionBillPrivateRequest(props: RequestProps) {
   const { session, sessionScope, isCurrentSession } = useAuth();
+  return <BillPrivateRequestTemplate {...props} sessionScope={sessionScope} isCurrentSession={session ? isCurrentSession : undefined} />;
+}
+
+function BillPrivateRequestTemplate({ kind, fullWidth = false, sessionScope, isCurrentSession }:
+  RequestProps & { sessionScope?: object; isCurrentSession?: () => boolean }) {
+  const navigation = useNavigation();
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -39,13 +52,15 @@ export function BillPrivateRequest({ kind, fullWidth = false }: { kind: Assisted
   async function exportRequest(action: 'copy' | 'save') {
     const file = action === 'save' ? new AbortController() : null;
     const canContinue = () => active.current && (!file || (!file.signal.aborted && navigation.isFocused() &&
-      scope.current === sessionScope && (!session || isCurrentSession())));
+      scope.current === sessionScope && (isCurrentSession?.() ?? true) &&
+      (Platform.OS !== 'web' || (typeof document !== 'undefined' && document.visibilityState === 'visible'))));
     if (writing.current || !canContinue()) return;
     writing.current = true;
     pendingFile.current = file;
     setSaving(true);
     setError('');
     setFeedback('');
+    const stopWatchingBrowser = file && Platform.OS === 'web' ? watchBrowserFileHandoff(file) : undefined;
     try {
       if (!file) {
         await copyBillRequest(assistedBillRequest(kind));
@@ -54,6 +69,7 @@ export function BillPrivateRequest({ kind, fullWidth = false }: { kind: Assisted
         const filename = kind === 'cancel' ? 'mintea-cancellation-request.txt' : 'mintea-lower-price-request.txt';
         const started = await saveTextFile(filename, assistedBillRequestFile(kind), 'text/plain', canContinue, undefined, {
           signal: file.signal, timeoutMs: 15_000, onHandoff() {
+            stopWatchingBrowser?.();
             if (pendingFile.current === file) pendingFile.current = null;
           },
         });
@@ -62,6 +78,7 @@ export function BillPrivateRequest({ kind, fullWidth = false }: { kind: Assisted
     } catch {
       if (canContinue()) setError(action === 'copy' ? 'Clipboard unavailable. Select the request text to copy it.' : 'Could not prepare the file. You can still copy the request.');
     } finally {
+      stopWatchingBrowser?.();
       pendingFile.current = null;
       writing.current = false;
       if (active.current) setSaving(false);
