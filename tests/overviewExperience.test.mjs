@@ -40,6 +40,7 @@ function loadOverview(file, modules, globals = {}) {
   const require = createRequire(import.meta.url);
   const exports = {};
   if (file === 'TrendPanel.tsx') {
+    modules['../accounts/FittedAccountBalance'] ??= { FittedAccountBalance: modules['../ui'].Money };
     modules['../../lib/useMotionAllowed'] = loadMotionHook({ react: require('react'), ...modules });
     modules['../../lib/overviewLayout'] = overviewLayout;
     modules['./MonthlyCards'] ??= { LeafContours: ({ quiet }) => quiet ? '[quiet leaf]' : null };
@@ -1362,6 +1363,19 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.match(render(), /ToolsWeekly reviewEdit overviewRefresh overview/);
   actions.get('Tools')();
   assert.doesNotMatch(opened, /Add your first account|Review removed accounts|Show account setup/);
+  // Landscape still needs phone controls when the reader enlarges text.
+  width = 660;
+  fontScale = 2;
+  measureContent({ nativeEvent: { layout: { width: 548 } } });
+  const landscape = render();
+  assert.match(landscape, /Profile<\/a>.*Add.*Hide overview details.*Tools/);
+  assert.doesNotMatch(landscape, /Weekly review/);
+  assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
+  assert.equal(buttons.has('Add your first transaction'), true);
+  width = 390;
+  fontScale = 1;
+  measureContent({ nativeEvent: { layout: { width: 0 } } });
+  render();
   assert.equal(calls.get('recent-manual-account-removals'), false);
   actions.get('View accounts in selected currency')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/accounts', params: { currency: 'USD', fromOverview: '1' } });
@@ -2208,7 +2222,13 @@ test('the 30-day bill card pairs totals with currency codes, counts the full win
   const withheld = render({ fallback: 'Refresh' });
   assert.match(withheld, /Refresh/);
   assert.doesNotMatch(withheld, /USD|EUR|Cash|estimated|Next (30|3 of)/);
-  assert.match(render({ entries: [] }), /No bills expected/);
+  assert.match(render({ entries: [], hasTrackedBills: true }), /No tracked or estimated payments in the next 30 days/);
+  const firstUse = render({ entries: [], hasTrackedBills: false, onAdd: () => visits.push('add') });
+  assert.match(firstUse, /Track a bill to see its next payment here.*\+ Track a bill/);
+  assert.doesNotMatch(firstUse, /No bills expected|No payments due/);
+  actions.at(-1)();
+  assert.equal(visits.pop(), 'add');
+  assert.doesNotMatch(render({ entries: [], hasTrackedBills: false, fallback: 'Unavailable' }), /Track a bill|30 days/);
   assert.match(render({ entries: [{ ...entries[0], amountCents: Number.MAX_SAFE_INTEGER + 1 }] }), /EUR<\/span><span [^>]*>Out of range/);
 
   const rich = { ...entries[0], amountCents: Number.MAX_SAFE_INTEGER,

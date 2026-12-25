@@ -20,6 +20,7 @@ import {
 import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { Card, ErrorNotice, Money } from '../ui';
+import { FittedAccountBalance } from '../accounts/FittedAccountBalance';
 import { FinancialChart, balancePointStatus } from '../FinancialChart';
 import { TrendControls, type TrendDisplay } from './TrendControls';
 import { LeafContours } from './MonthlyCards';
@@ -347,7 +348,7 @@ export function TrendPanel({
         <View accessibilityLiveRegion="polite" className="gap-2 px-4 py-4">
           {summary ? <>
             <Text className="text-sm text-ink-600 dark:text-ink-300">Last loaded net worth</Text>
-            <Money cents={summary.netCents} currency={currency} size="xl" />
+            <FittedAccountBalance cents={summary.netCents} currency={currency} />
           </> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Refresh Overview to check the trend and source balances.</Text>
         </View>
@@ -360,8 +361,7 @@ export function TrendPanel({
           <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
             {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
           </Text>
-          <Money cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} size="xl"
-            className="tracking-[-1px] sm:!text-[2.625rem] sm:!leading-[3.25rem]" />
+          <FittedAccountBalance cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} />
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {partialSingleBalance ? `History covers ${partialSingleBalance.coverage.coveredAccounts} of ${partialSingleBalance.coverage.eligibleAccounts} accounts on ${formatFullDate(partialSingleBalance.date)}.`
               : singleBalance ? 'A second balance date starts the trend.'
@@ -383,7 +383,7 @@ export function TrendPanel({
         </Text>
       ) : total === null ? (
         <View className="gap-2 px-4 py-5">
-          {metric === 'netWorth' && summary && !unverifiedNotice ? <Money cents={summary.netCents} currency={currency} size="xl" /> : null}
+          {metric === 'netWorth' && summary && !unverifiedNotice ? <FittedAccountBalance cents={summary.netCents} currency={currency} /> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice ?? definition.emptyMessage}</Text>
         </View>
       ) : preview ? null : controlledPlot}

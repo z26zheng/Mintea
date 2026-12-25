@@ -12,7 +12,7 @@ import {
   accountsQuery, ACTIVITY_SETUP_HELP, BUDGET_CURRENCY, breakdownByCategory, budgetMonthCapQuery,
   budgetIrregularTargetsQuery, budgetPlansQuery, monthlyBudget,
   buildGroupTypeByCategoryId, canConfirmManualAccountBalance, categoriesQuery, estimateSavingsGoal, fetchEarliestFinancialActivityDate,
-  fetchFinancialChartSeries, fetchReportPeriod, formatCompactDate, formatFullDate, formatMoney, formatMonthLabel,
+  fetchFinancialChartSeries, fetchReportPeriod, formatCompactDate, formatFullDate, formatMoney, formatMonthLabel, formatShortDate,
   formatMonthName, hydrateTransactions,
   isBudgetCategory, isManualAccountCurrency, manualActivityAccounts, profileQuery, queryKeys, reportCurrencyCode,
   resolveRange, savingsGoalForProjection, summarizeNetWorth, summarizeReportActivity, summarizeUncategorizedInflows,
@@ -480,8 +480,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const monthlyBudgetAmounts = monthly?.budget;
   const showActions = details && hasAccounts;
   const inlineActions = !shortcuts && headerWidth >= 880;
-  const phoneToolbar = Boolean(shortcuts && width < 600);
-  const phoneActionWidth = Math.max(0, Math.min(actionWidth, width - 32 * (Platform.OS === 'web' ? toolbarScale : 1)));
+  // A landscape phone with large text still needs the compact actions.
+  // Keep the gutters and the icon-only privacy target independent of rem.
+  const phoneToolbar = Boolean(shortcuts && width / toolbarScale < 600);
+  const condensed = phoneToolbar && width / toolbarScale < 245;
+  const phoneActionWidth = Math.max(0, Math.min(actionWidth, width - 32 * (Platform.OS === 'web' && !condensed ? toolbarScale : 1)));
   const phoneReadableWidth = phoneActionWidth / toolbarScale;
   const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
   // An account-free review can still show independently tracked bills.
@@ -497,9 +500,9 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const privacyButton = (
     <IconButton nativeID="overview-privacy-control" ref={(node) => { privacyControl.current = node; returnPrivacyFocus(node); }}
       label={details ? 'Hide overview details' : 'Show overview details'}
-      className={phoneToolbar ? details
+      className={phoneToolbar ? `web:!h-[44px] web:!w-[44px] ${details
         ? '!border-transparent !bg-transparent hover:!bg-ink-100 active:!bg-ink-200 dark:hover:!bg-ink-900 dark:active:!bg-ink-800'
-        : '!border-transparent !bg-mint-100 active:!bg-mint-200 dark:!bg-mint-900 dark:active:!bg-mint-800' : controlTarget}
+        : '!border-transparent !bg-mint-100 active:!bg-mint-200 dark:!bg-mint-900 dark:active:!bg-mint-800'}` : controlTarget}
       name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
       disabled={!privacy.ready} onPress={() => {
         if (shortcuts && hasAccounts) privacyFocus.request('privacy');
@@ -517,7 +520,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         className={`min-h-[44px] min-w-[48px] android:min-h-[48px] max-w-full flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-1 ${focus} ${optionsOpen
           ? 'bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800'
           : 'bg-ink-100/75 hover:bg-ink-100 active:bg-ink-200 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800'}`}>
-        <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] text-ink-700 dark:text-ink-100 web:[overflow-wrap:anywhere]">{overviewToolsLabel}</Text>
+        <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] web:!leading-5 text-ink-700 dark:text-ink-100 web:[overflow-wrap:anywhere]">{overviewToolsLabel}</Text>
         {phoneReadableWidth >= 320 ? <Ionicons name={optionsOpen ? 'chevron-up' : 'chevron-down'} size={14}
           color={colors.textMuted} accessible={false} aria-hidden /> : null}
       </Pressable>
@@ -618,6 +621,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     ),
     bills: (
       <ComingUp entries={bills} today={recurring.data?.today ?? today}
+        hasTrackedBills={recurring.hasSavedBillSchedules}
         onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } })}
         onDay={(billDay) => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billDay } })}
         onAdd={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'add' } })}
@@ -672,18 +676,19 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
-        <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
-          <View className={shortcuts ? `${compactPageRow} pt-4 pb-2` : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
-            <View className={shortcuts ? 'min-w-0 max-w-full grow' : 'min-w-[112px] max-w-full flex-1'}>
+        <View ref={scrollContent} collapsable={false} className={`w-full max-w-[1272px] self-center ${condensed ? 'px-[16px]' : 'px-4 sm:px-7 lg:px-9'}`}>
+          <View className={condensed ? 'gap-[6px] py-[8px]' : shortcuts ? `${compactPageRow} pt-4 pb-2` : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
+            <View className={condensed ? 'min-w-0 max-w-full flex-row flex-wrap items-baseline justify-between gap-x-[8px]' : shortcuts ? 'min-w-0 max-w-full grow' : 'min-w-[112px] max-w-full flex-1'}>
               <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
-                accessibilityRole="header" aria-level={1} className={shortcuts ? compactPageTitle : 'font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 text-3xl sm:text-[36px] sm:leading-[44px]'}>Overview</Text>
-              <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${shortcuts ? '' : 'mt-1'}`}>{headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
+                accessibilityRole="header" aria-level={1} className={condensed ? 'min-w-0 max-w-full text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
+                  : shortcuts ? compactPageTitle : 'font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 text-3xl sm:text-[36px] sm:leading-[44px]'}>Overview</Text>
+              <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${shortcuts ? '' : 'mt-1'}`}>{condensed ? formatShortDate(today) : headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
             </View>
             {showActions && inlineActions ? actions : null}
             {shortcuts ?? controls}
           </View>
           {shortcuts ? (
-            <View className="gap-2 pb-3 sm:pb-5" {...(phoneToolbar && optionsOpen ? inlineEscape(() => {
+            <View className={condensed ? 'gap-[6px] pb-[8px]' : 'gap-2 pb-3 sm:pb-5'} {...(phoneToolbar && optionsOpen ? inlineEscape(() => {
               optionsFocus.request('options');
               setOptionsOpen(false);
             }) : {})}>
