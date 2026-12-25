@@ -8,6 +8,7 @@ import { assertPublicClient, checkProductionClientTarget, checkStorePublicConfig
 import { createRequire } from 'node:module';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
 import { configuredPlaidIosLink, PLAID_IOS_CALLBACK_PATH } from './plaid-ios-link.cjs';
+import appConfig from '../apps/mintea/app.json' with { type: 'json' };
 import { validatePublicSupportContact } from '../apps/mintea/lib/publicSupportContact.js';
 import { configuredMinteaOrigin, httpsSiteOrigin, legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
@@ -324,7 +325,9 @@ function checkPublicPageMetadata(document, path, title) {
     .map((node) => new Map(node.attrs.map(({ name, value }) => [name, value])));
   const marker = (entry, attr) => entry.get(attr)?.trim().toLowerCase();
   for (const [attr, key, expected] of [
-    ['property', 'og:site_name', 'Mintea'],
+    ['name', 'application-name', appConfig.expo.name],
+    ['name', 'apple-mobile-web-app-title', appConfig.expo.name],
+    ['property', 'og:site_name', appConfig.expo.name],
     ['property', 'og:title', title],
     ['name', 'twitter:title', title],
   ]) {
@@ -643,7 +646,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else if (mode === 'store-site' && (directory === undefined || directory === '--ios-bank-return')) {
       const iosBankReturn = directory === '--ios-bank-return';
       await checkPublishedStorePages(env, fetch, { iosBankReturn });
-      console.log('Verified public page titles and sharing metadata, deletion review, sign-in and recovery returns, privacy headers and the published client settings.');
+      console.log('Verified public page titles, app names and sharing metadata, deletion review, sign-in and recovery returns, privacy headers and the published client settings.');
       if (iosBankReturn) console.log('Verified the iOS bank browser return.');
     } else {
       if (productionWeb) checkProductionClientTarget(env);

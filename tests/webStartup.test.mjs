@@ -86,6 +86,7 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
   const alt = 'Mintea — Your whole financial life, in focus.';
   const expected = {
     description,
+    'application-name': 'Mintea', 'apple-mobile-web-app-title': 'Mintea',
     'og:type': 'website', 'og:site_name': 'Mintea', 'og:title': title, 'og:description': description,
     'og:image': `${url}og.png`, 'og:image:width': '1200', 'og:image:height': '630', 'og:image:alt': alt,
     'twitter:card': 'summary_large_image', 'twitter:title': title, 'twitter:description': description,
@@ -101,6 +102,8 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
       <title data-expo="1">stale Expo title</title>
       <META content='stale > description' NAME = 'Description'>
       <meta content='stale OG title' property='og:title' />
+      <META NAME='APPLICATION-NAME' CONTENT='stale browser app name' />
+      <meta property=apple-mobile-web-app-title content=stale>
       <meta name=twitter:card content=stale>
       <link href='https://stale.example.com/' rel='CANONICAL'>
       <meta property='og:url' content='https://stale.example.com/' />
@@ -108,6 +111,8 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
     { open: '<head>', close: '</head>', tags: `
       <title>stale\nmultiline title</title><TITLE>stale second title</TITLE>
       <meta name="description" content="stale first description" /><meta property=description content=stale>
+      <meta name="application-name" content="stale app name" /><meta name="application-name" content="stale duplicate" />
+      <meta name="apple-mobile-web-app-title" content="stale Apple app name" />
       <meta property="og:title" content="stale title" /><meta name="og:title" content="stale duplicate" />
       <meta content="stale secure image" property="og:image:secure_url" />
       <meta content="stale Twitter image" property="twitter:image" />
@@ -121,7 +126,7 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
     const head = output.slice(output.indexOf(open), output.lastIndexOf(close));
     assert.doesNotMatch(head, /stale/);
     assert.deepEqual(head.match(/<title>[^<]*<\/title>/gi), [`<title>${title}</title>`]);
-    const fields = [...head.matchAll(/<meta (?:name|property)="(description|(?:og|twitter):[^"]+)" content="([^"]*)" \/>/g)];
+    const fields = [...head.matchAll(/<meta (?:name|property)="(description|application-name|apple-mobile-web-app-title|(?:og|twitter):[^"]+)" content="([^"]*)" \/>/g)];
     assert.equal(fields.length, Object.keys(expected).length);
     assert.deepEqual(Object.fromEntries(fields.map(([, key, value]) => [key, value])), expected);
     assert.ok(head.includes(base));
@@ -161,6 +166,8 @@ test('production public URLs get independent metadata and readable content witho
     assert.ok(html.includes(`<title>${title} · Mintea</title>`));
     assert.ok(html.includes(`<meta property="og:title" content="${title} · Mintea" />`));
     assert.ok(html.includes(`<meta name="twitter:title" content="${title} · Mintea" />`));
+    assert.match(html, /<meta name="application-name" content="Mintea" \/>/);
+    assert.match(html, /<meta name="apple-mobile-web-app-title" content="Mintea" \/>/);
     assert.ok(html.includes(`<meta property="og:url" content="https://mintea-seven.vercel.app/${slug}" />`));
     assert.ok(html.includes(`<link rel="canonical" href="https://mintea-seven.vercel.app/${slug}" />`));
     assert.ok(html.includes(`<h1>${heading}</h1>`));

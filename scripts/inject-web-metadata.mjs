@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import expoEnv from '@expo/env';
+import appConfig from '../apps/mintea/app.json' with { type: 'json' };
 import { creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
 import { escapeHtml } from './web-html.mjs';
 import { writeIosAssociation } from './plaid-ios-association.mjs';
@@ -30,11 +31,14 @@ function pageMetadata(pageTitle, pageDescription, url = null) {
   const description = escapeHtml(pageDescription);
   const pageUrl = url ? `\n    <meta property="og:url" content="${escapeHtml(url)}" />` : '';
   const canonical = url && !offlinePreview ? `\n    <link rel="canonical" href="${escapeHtml(url)}" />` : '';
+  const appName = escapeHtml(appConfig.expo.name);
   return `
     <title>${title}</title>${canonical}
     <meta name="description" content="${description}" />
+    <meta name="application-name" content="${appName}" />
+    <meta name="apple-mobile-web-app-title" content="${appName}" />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Mintea" />
+    <meta property="og:site_name" content="${appName}" />
     <meta property="og:title" content="${title}" />
     <meta property="og:description" content="${description}" />${pageUrl}
     <meta property="og:image" content="${socialImage}" />
@@ -56,7 +60,9 @@ function isPageMetadata(tag) {
   for (const [, name, doubleQuoted, singleQuoted, bare] of attributes) {
     const value = (doubleQuoted ?? singleQuoted ?? bare ?? '').trim().toLowerCase();
     if (link && /^rel$/i.test(name) && value.split(/\s+/).includes('canonical')) return true;
-    if (!link && /^(name|property)$/i.test(name) && (value === 'description' || value.startsWith('og:') || value.startsWith('twitter:'))) return true;
+    if (!link && /^(name|property)$/i.test(name) &&
+        (value === 'description' || value === 'application-name' || value === 'apple-mobile-web-app-title' ||
+          value.startsWith('og:') || value.startsWith('twitter:'))) return true;
   }
   return false;
 }
