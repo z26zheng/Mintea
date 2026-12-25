@@ -70,7 +70,9 @@ export function TrendPanel({
   allowPreview?: boolean;
 }) {
   const { colors } = useTheme();
-  const { fontScale, width: windowWidth } = useWindowDimensions();
+  const { fontScale: deviceScale, width: windowWidth } = useWindowDimensions();
+  const [webTextScale, setWebTextScale] = useState(1);
+  const fontScale = Math.max(1, deviceScale, webTextScale);
   const [localDisplay, setLocalDisplay] = useState(DEFAULT_TREND_DISPLAY);
   const { metric, chart } = display ?? localDisplay;
   const noBalanceScope = summary === null && metric !== 'cashFlow';
@@ -293,7 +295,7 @@ export function TrendPanel({
     <FinancialChart key={`${scope}-${view}-${preview ? 'preview' : 'full'}`}
       series={series} label={definition.label} headlineCents={total} headlineLabel={latest
         ? `${unverifiedNotice ? `Verified ${definition.label.toLowerCase()}` : definition.periodLabel}, ${formatFullDate(latest.date)}` : definition.periodLabel}
-      chartType={chart} granularity={granularity} currency={currency} featured comparison={comparison}
+      chartType={chart} granularity={granularity} currency={currency} featured webTextScale={webTextScale} comparison={comparison}
       overviewPreview={preview} onExplorePreview={preview ? openPreview : undefined} height={preview ? 76 : plotHeight}
       takeTransition={canTransition && series.length > 1 ? takeTransition : undefined} includeZero={metric === 'cashFlow'} />
   );
@@ -302,6 +304,12 @@ export function TrendPanel({
 
   return (
     <Card className="grow overflow-hidden px-1 pt-2 sm:px-2 sm:pt-3">
+      {/* Browser text zoom resizes rem units independently of the window.
+          Observe one rem without affecting card layout or focus. */}
+      {Platform.OS === 'web' ? (
+        <View aria-hidden pointerEvents="none" className="absolute h-px w-4 opacity-0"
+          onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+      ) : null}
       <TrendControls balanceAction={updateInHeading ? balanceButton : null} display={{ metric, chart }} onWidth={setPanelWidth} ranges={inlineRanges ? selector : null}
         onDisplay={(next) => { changeView(next, preset); setDisplay(next); }}
         currency={currency} currencies={currencies} onCurrency={(next) => {

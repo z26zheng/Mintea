@@ -50,23 +50,25 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
     const shownAdd = compact ? needsAccount ? 'Add account' : 'Add'
       : firstTransaction && readableWidth < 320 ? 'Add transaction' : addLabel;
     const touch = 'min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-1';
-    const text = `${label} text-sm leading-[17px]`;
+    // Web font preferences can enlarge rem units while RN's fontScale
+    // stays at 1. Let the controls wrap before splitting a word.
+    const text = `${label} text-sm leading-[17px] web:!leading-5`;
     return (
       <View className="min-w-0 max-w-full gap-1.5">
         <View accessibilityLabel="Quick actions" className="max-w-full flex-row flex-wrap items-stretch gap-1.5">
           <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={addLabel} onPress={add}
-            className={`${touch} max-w-[192px] ${compact ? 'grow' : 'flex-[1.15]'} bg-mint-600 hover:bg-mint-700 active:bg-mint-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
+            className={`${touch} max-w-[192px] web:!max-w-[12rem] ${compact ? 'grow' : showIcons ? 'flex-[1.15] web:!min-w-[7rem]' : 'flex-[1.15] web:!min-w-[5.5rem]'} bg-mint-600 hover:bg-mint-700 active:bg-mint-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
             {showIcons ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
             <Text className={`${text} text-white`}>{shownAdd}</Text>
           </Pressable>
           {hasReview ? <Pressable accessibilityRole="button" accessibilityLabel={queueLabel}
             accessibilityHint="Opens transactions marked for review" onPress={queue}
-            className={`${touch} max-w-[148px] ${compact ? 'grow' : 'flex-1'} bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900 dark:active:bg-mint-900 ${focus}`}>
+            className={`${touch} max-w-[148px] ${compact ? 'grow' : 'flex-1 web:!min-w-[3.75rem]'} bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900 dark:active:bg-mint-900 ${focus}`}>
             {compact ? <Ionicons name="file-tray-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
             <Text className={`${text} text-mint-900 dark:text-mint-100`}>{compact ? visibleCount : compactQueueLabel}</Text>
           </Pressable> : !weeklyInTools ? (
             <Pressable accessibilityRole="button" accessibilityLabel={weeklyReviewLabel} onPress={weekly}
-              className={`${touch} max-w-[148px] flex-1 border border-ink-200 bg-white hover:bg-ink-50 active:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
+              className={`${touch} max-w-[148px] web:!max-w-[10rem] flex-1 ${showIcons ? 'web:!min-w-[5.5rem]' : 'web:!min-w-[4rem]'} border border-ink-200 bg-white hover:bg-ink-50 active:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
               {showIcons ? <Ionicons name="calendar-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
               <Text className={`${text} text-ink-900 dark:text-ink-50`}>{weeklyReviewLabel}</Text>
             </Pressable>

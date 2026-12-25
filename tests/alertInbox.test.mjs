@@ -5,8 +5,11 @@ import ts from 'typescript';
 import { MutationObserver, QueryClient } from '@tanstack/react-query';
 
 import { parseBudgetReminderTarget } from '../packages/core/src/domain/budget.ts';
-import { countUnreadNotifications, isBudgetReminderKind } from '../packages/core/src/domain/notifications.ts';
+import { assessConnection } from '../packages/core/src/domain/connectionHealth.ts';
+import * as notificationDomain from '../packages/core/src/domain/notifications.ts';
 import { buildAlertInbox, inboxDueDate, inboxFocusAfterAction, inboxFocusTarget } from '../packages/core/src/domain/notificationInbox.ts';
+
+const { countUnreadNotifications, isBudgetReminderKind } = notificationDomain;
 
 function notice(key, kind, severity, properties = {}) {
   return {
@@ -89,11 +92,50 @@ test('focus follows a moved alert to its disclosure and chooses a surviving cont
   assert.equal(inboxFocusAfterAction(before, [], expanded, changed.key), undefined);
 });
 
+const { outputText: notificationStore } = ts.transpileModule(
+  readFileSync(new URL('../packages/core/src/db/notifications.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
+);
+
+test('a shared unsupported bank produces a statement import alert only for its owner in the active household', async () => {
+  let reader = { id: 'owner', household_id: 'home' };
+  const unsupported = { id: 'current-bank', owner_user_id: 'owner', household_id: 'home', institution_name: 'Fictional Bank',
+    status: 'error', error_code: 'ITEM_NOT_SUPPORTED' };
+  const items = [unsupported, { ...unsupported, id: 'other-home-bank', owner_user_id: 'member', household_id: 'other-home' }];
+  const tables = {
+    notification_preferences: [{ notification_kind: 'duplicate-accounts', in_app_enabled: false }],
+    notification_states: [], notifications: [],
+  };
+  const client = {
+    from(table) {
+      assert.ok(Object.hasOwn(tables, table));
+      const query = { select: () => query, eq: () => query, is: () => query, order: () => query,
+        then: (resolve) => resolve({ data: tables[table] }) };
+      return query;
+    },
+    async rpc(name) {
+      assert.equal(name, 'current_account_alert_details');
+      return { data: [] };
+    },
+  };
+  const modules = {
+    './session': { fetchProfile: async () => reader },
+    './client': { unwrap: ({ data }) => data },
+    './accounts': { fetchPlaidItems: async () => items },
+    '../domain/notifications': notificationDomain,
+    '../domain/connectionHealth': { assessConnection },
+  };
+  const result = {};
+  new Function('require', 'exports', notificationStore)((module) => modules[module] ?? {}, result);
+  const ownAlerts = await result.fetchInAppNotifications(client);
+  assert.equal(ownAlerts.length, 1);
+  assert.match(ownAlerts[0].title, /Fictional Bank/);
+  assert.equal(ownAlerts[0].href, '/import');
+  reader = { id: 'member', household_id: 'home' };
+  assert.deepEqual(await result.fetchInAppNotifications(client), []);
+});
+
 test('notification actions refuse to write into a new household after their original workspace changes', async () => {
-  const { outputText } = ts.transpileModule(
-    readFileSync(new URL('../packages/core/src/db/notifications.ts', import.meta.url), 'utf8'),
-    { compilerOptions: { module: ts.ModuleKind.CommonJS } },
-  );
   const reader = { id: 'reader', household_id: 'new-home' };
   const writes = [];
   const result = {};
@@ -105,7 +147,7 @@ test('notification actions refuse to write into a new household after their orig
     } }),
   };
   const modules = { './session': { fetchProfile: async () => reader }, './client': { unwrap: (row) => row } };
-  new Function('require', 'exports', outputText)((module) => modules[module] ?? {}, result);
+  new Function('require', 'exports', notificationStore)((module) => modules[module] ?? {}, result);
   const now = new Date('2026-12-21T18:00:00Z');
   const key = 'condition:bill-due:2026-12-22';
   const oldScope = { userId: reader.id, householdId: 'old-home' };
