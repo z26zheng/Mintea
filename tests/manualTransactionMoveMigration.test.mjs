@@ -25,39 +25,145 @@ const accountRevision = async (db, id) => (await rows(db, 'select updated_at::te
 const preview = (db, tx, actor = owner) => asUser(db, actor, () => rows(db,
   'select source_id, source_revision::text, destination_id, destination_revision::text from preview_manual_transaction_move($1,$2)',
   [tx.id, tx.revision]));
-const move = (db, tx, target, requestId, actor = owner) => asUser(db, actor, () => rows(db,
-  'select move_manual_transaction($1,$2,$3,$4,$5,$6,$7) as id',
-  [tx.id, tx.revision, target.source_id, target.source_revision, target.destination_id, target.destination_revision, requestId]));
+const reviewArgs = (tx, target) => [
+  tx.id, tx.revision, target.source_id, target.source_revision, target.destination_id, target.destination_revision,
+];
+const prepare = (db, tx, target, actor = owner) => asUser(db, actor, async () =>
+  (await rows(db, 'select prepare_manual_transaction_move($1,$2,$3,$4,$5,$6) as id', reviewArgs(tx, target)))[0].id);
+const move = (db, tx, target, requestId, actor = owner) => asUser(db, actor, async () =>
+  (await rows(db, 'select move_manual_transaction($1,$2,$3,$4,$5,$6,$7) as id', [...reviewArgs(tx, target), requestId]))[0].id);
 
 const checkMove = (db, tx, target, requestId, actor = owner) => asUser(db, actor, async () =>
   (await rows(db, 'select check_manual_transaction_move($1,$2,$3,$4,$5,$6,$7) as outcome',
-    [tx.id, tx.revision, target.source_id, target.source_revision, target.destination_id, target.destination_revision, requestId]))[0].outcome);
+    [...reviewArgs(tx, target), requestId]))[0].outcome);
+const pending = async (db, tx) => (await rows(db, `select pending_move_review as review, pending_move_expires_at as expires
+  from manual_transaction_requests where transaction_id = $1`, [tx.id]))[0];
 
 test('a server check fences a stale request and reports the original committed request after a rename', () => scenario(async (db) => {
   const wallet = await manualAccount(db);
   const tx = await entry(db, await capture(db));
   const [target] = await preview(db, tx);
-  const interrupted = randomUUID();
+  const interrupted = await prepare(db, tx, target);
+  assert.ok(interrupted);
 
   assert.equal(await checkMove(db, tx, target, interrupted), 'unconfirmed');
   assert.deepEqual(await entry(db, tx.id), tx);
   await rows(db, "update accounts set name = 'Renamed wallet' where id = $1", [wallet]);
-  await assert.rejects(checkMove(db, tx, target, interrupted, member), { code: '40001' });
-  await assert.rejects(checkMove(db, tx, target, interrupted, outsider), { code: '40001' });
+  assert.equal(await checkMove(db, tx, target, interrupted, member), 'retired');
+  assert.equal(await checkMove(db, tx, target, interrupted, outsider), 'retired');
+  assert.equal((await pending(db, tx)).review[0], interrupted);
   assert.equal(await checkMove(db, tx, target, interrupted), 'retired');
   assert.equal(await checkMove(db, tx, target, interrupted), 'retired');
   assert.deepEqual(await entry(db, tx.id), tx);
 
   const [revised] = await preview(db, tx);
   assert.notEqual(revised.destination_revision, target.destination_revision);
-  await assert.rejects(move(db, tx, target, interrupted), { code: '40001' });
-  await assert.rejects(move(db, tx, revised, interrupted), { code: '40001' });
-  const committed = randomUUID();
-  assert.deepEqual(await move(db, tx, revised, committed), [{ id: tx.id }]);
+  assert.equal(await move(db, tx, target, interrupted), null);
+  assert.equal(await move(db, tx, revised, interrupted), null);
+  const committed = await prepare(db, tx, revised);
+  assert.ok(committed);
+  assert.equal(await move(db, tx, revised, committed), tx.id);
   await rows(db, "update accounts set name = 'Renamed source' where id = $1", [card]);
   assert.equal(await checkMove(db, tx, revised, committed), 'moved');
   assert.equal((await entry(db, tx.id)).account_id, wallet);
 }));
+
+test('a duplicate retires only the matching authorization and removing it does not revive that move', () => scenario(async (db) => {
+  const wallet = await manualAccount(db);
+  const alternate = await manualAccount(db, { name: 'Cash box' });
+  const tx = await entry(db, await capture(db));
+  const choices = await preview(db, tx);
+  const target = choices.find(({ destination_id }) => destination_id === wallet);
+  const other = choices.find(({ destination_id }) => destination_id === alternate);
+  const superseded = await prepare(db, tx, other);
+  const priorReview = await prepare(db, tx, target);
+  const issued = await prepare(db, tx, target);
+  assert.ok(superseded);
+  assert.ok(priorReview);
+  assert.ok(issued);
+  const slot = await pending(db, tx);
+  assert.equal(slot.review[0], issued);
+  assert.notEqual(issued, superseded);
+  assert.notEqual(issued, priorReview);
+  assert.equal(await move(db, tx, target, randomUUID()), null);
+  assert.equal(await move(db, tx, target, priorReview), null);
+  assert.equal(await move(db, tx, other, superseded), null);
+  assert.equal(await move(db, tx, other, issued), null);
+  assert.equal(await checkMove(db, tx, other, issued), 'retired');
+  assert.deepEqual(await pending(db, tx), slot);
+
+  const duplicate = await capture(db, randomUUID(), wallet);
+  assert.equal(await move(db, tx, target, issued), null);
+  assert.deepEqual(await pending(db, tx), { review: null, expires: null });
+  assert.deepEqual(await entry(db, tx.id), tx);
+  await rows(db, 'update transactions set deleted_at = clock_timestamp() where id = $1', [duplicate]);
+  assert.deepEqual((await preview(db, tx)).find(({ destination_id }) => destination_id === wallet), target);
+  assert.equal(await checkMove(db, tx, target, issued), 'retired');
+  assert.equal(await move(db, tx, target, issued), null);
+
+  const replacement = await prepare(db, tx, target);
+  assert.ok(replacement);
+  assert.notEqual(replacement, issued);
+  assert.equal(await move(db, tx, target, replacement), tx.id);
+}));
+
+test('expired authorizations retire through check and write, with a bounded pending receipt', () => scenario(async (db) => {
+  await manualAccount(db);
+  const tx = await entry(db, await capture(db));
+  const [target] = await preview(db, tx);
+  const [start] = await rows(db, 'select clock_timestamp() as now');
+  let issue = await prepare(db, tx, target);
+  let slot = await pending(db, tx);
+  const [end] = await rows(db, 'select clock_timestamp() as now');
+  assert.ok(slot.expires - start.now >= 600_000);
+  assert.ok(slot.expires - end.now <= 600_000);
+  for (const action of ['check', 'move']) {
+    await rows(db, `update manual_transaction_requests set pending_move_expires_at = clock_timestamp() - interval '1 second'
+      where transaction_id = $1`, [tx.id]);
+    if (action === 'check') assert.equal(await checkMove(db, tx, target, issue), 'retired');
+    else assert.equal(await move(db, tx, target, issue), null);
+    assert.deepEqual(await pending(db, tx), { review: null, expires: null });
+    const expired = issue;
+    issue = await prepare(db, tx, target);
+    assert.notEqual(issue, expired);
+    slot = await pending(db, tx);
+    assert.equal(await move(db, tx, target, expired), null);
+    assert.deepEqual(await pending(db, tx), slot);
+  }
+  assert.deepEqual(await entry(db, tx.id), tx);
+  assert.equal(await checkMove(db, tx, target, issue), 'unconfirmed');
+  await rows(db, 'update household_members set membership_token = gen_random_uuid() where user_id = $1 and household_id = $2', [owner, home]);
+  assert.equal(await checkMove(db, tx, target, issue), 'retired');
+  assert.equal(await move(db, tx, target, issue), null);
+  assert.deepEqual(await entry(db, tx.id), tx);
+}));
+
+test('upgrade keeps committed move receipts and rejects legacy pending and retired IDs', () => scenario(async (db, install) => {
+  const wallet = await manualAccount(db);
+  const moved = await entry(db, await capture(db));
+  const waiting = await entry(db, await capture(db, randomUUID(), card, [], null, 'Fictional café'));
+  const [target] = await preview(db, moved);
+  const [waitingTarget] = await preview(db, waiting);
+  const committed = randomUUID();
+  const unconfirmed = randomUUID();
+  const retired = randomUUID();
+  assert.equal(await move(db, moved, target, committed), moved.id);
+  assert.equal(await checkMove(db, waiting, waitingTarget, unconfirmed), 'unconfirmed');
+  await rows(db, 'insert into retired_manual_transaction_moves (transaction_id, request_id) values ($1,$2)', [waiting.id, retired]);
+  await rows(db, 'update mintea_deploy.backend set revision = $1 where singleton', ['a'.repeat(40)]);
+
+  await install();
+  assert.deepEqual(await rows(db, 'select contract, revision from mintea_deploy.backend'), [{ contract: '20261225141500', revision: null }]);
+  assert.equal(await checkMove(db, moved, target, committed), 'moved');
+  assert.equal(await move(db, moved, target, committed), moved.id);
+  assert.equal((await entry(db, moved.id)).account_id, wallet);
+  for (const requestId of [unconfirmed, retired]) {
+    assert.equal(await checkMove(db, waiting, waitingTarget, requestId), 'retired');
+    assert.equal(await move(db, waiting, waitingTarget, requestId), null);
+  }
+  assert.deepEqual(await entry(db, waiting.id), waiting);
+  assert.equal((await rows(db, "select to_regclass('public.retired_manual_transaction_moves') as name"))[0].name, null);
+}, { deferFrom: '20261225143000_bound_manual_transaction_moves.sql' }));
 
 test('a reviewed move preserves receipt access, tags and capture retry while changing only account activity', () => scenario(async (db) => {
   const wallet = await manualAccount(db);
@@ -83,8 +189,9 @@ test('a reviewed move preserves receipt access, tags and capture retry while cha
   const [target] = await preview(db, original);
   assert.equal(target.source_id, card);
   assert.equal(target.destination_id, wallet);
-  const moveRequest = randomUUID();
-  assert.deepEqual(await move(db, original, target, moveRequest), [{ id }]);
+  const moveRequest = await prepare(db, original, target);
+  assert.ok(moveRequest);
+  assert.equal(await move(db, original, target, moveRequest), id);
   const moved = await entry(db, id);
   assert.notEqual(moved.revision, original.revision);
   assert.notEqual(moved.merchant_id, original.merchant_id);
@@ -101,13 +208,16 @@ test('a reviewed move preserves receipt access, tags and capture retry while cha
   assert.equal(await capture(db, captureRequest, card, [tag.id]), id);
   await assert.rejects(capture(db, captureRequest, wallet, [tag.id]), { code: '23505' });
 
-  assert.deepEqual(await move(db, original, target, moveRequest), [{ id }]);
+  assert.equal(await move(db, original, target, moveRequest), id);
+  assert.deepEqual(await pending(db, original), { review: null, expires: null });
   assert.deepEqual(await entry(db, id), moved);
   const [reverse] = await preview(db, moved);
   assert.equal(reverse.destination_id, card);
-  await move(db, moved, reverse, randomUUID());
+  const reverseRequest = await prepare(db, moved, reverse);
+  assert.ok(reverseRequest);
+  assert.equal(await move(db, moved, reverse, reverseRequest), id);
   assert.equal((await entry(db, id)).account_id, card);
-  await assert.rejects(move(db, original, target, moveRequest), { code: '40001' });
+  assert.equal(await move(db, original, target, moveRequest), null);
 }));
 
 test('a move rejects cross-family and private account access and rechecks revisions and duplicate activity', () => scenario(async (db) => {
@@ -124,23 +234,30 @@ test('a move rejects cross-family and private account access and rechecks revisi
   assert.deepEqual(await preview(db, tx, member), []);
   assert.deepEqual(await preview(db, tx, outsider), []);
   for (const actor of [member, outsider]) {
-    await assert.rejects(move(db, tx, target, randomUUID(), actor), { code: '40001' });
+    assert.equal(await prepare(db, tx, target, actor), null);
+    assert.equal(await move(db, tx, target, randomUUID(), actor), null);
   }
   for (const account of [linked, cash, otherOwner, foreign, shared, usd]) {
-    await assert.rejects(move(db, tx, { ...target, destination_id: account,
-      destination_revision: await accountRevision(db, account) }, randomUUID()), { code: '40001' });
+    assert.equal(await prepare(db, tx, { ...target, destination_id: account,
+      destination_revision: await accountRevision(db, account) }), null);
   }
+  const issued = await prepare(db, tx, target);
+  assert.ok(issued);
   await rows(db, "update accounts set name='Renamed wallet' where id=$1", [wallet]);
-  await assert.rejects(move(db, tx, target, randomUUID()), { code: '40001' });
+  assert.equal(await move(db, tx, target, issued), null);
   const [revised] = await preview(db, tx);
+  const revisedId = await prepare(db, tx, revised);
+  assert.ok(revisedId);
   await rows(db, "update transactions set notes='Updated after preview' where id=$1", [id]);
-  await assert.rejects(move(db, tx, revised, randomUUID()), { code: '40001' });
+  assert.equal(await move(db, tx, revised, revisedId), null);
 
   const changed = await entry(db, id);
   const [reviewedBeforeDuplicate] = await preview(db, changed);
+  const lastId = await prepare(db, changed, reviewedBeforeDuplicate);
+  assert.ok(lastId);
   await capture(db, randomUUID(), wallet);
   assert.deepEqual(await preview(db, changed), []);
-  await assert.rejects(move(db, changed, reviewedBeforeDuplicate, randomUUID()), { code: '40001' });
+  assert.equal(await move(db, changed, reviewedBeforeDuplicate, lastId), null);
   assert.equal((await entry(db, id)).account_id, card);
 }));
 
@@ -149,11 +266,13 @@ test('moves exclude split, transfer, linked bill and legacy entries and require 
   const id = await capture(db);
   const tx = await entry(db, id);
   const [target] = await preview(db, tx);
+  const issued = await prepare(db, tx, target);
+  assert.ok(issued);
   await rows(db, `insert into recurring_bill_plans(household_id,user_id,account_id,name,
     amount_cents,currency,cadence,anchor_date,source_payment_id,evidence_ids)
     values ($1,$2,$3,'Fictional bill',2100,'CAD','monthly','2026-12-20',$4,array[$4::uuid])`, [home, owner, card, id]);
   assert.deepEqual(await preview(db, tx), []);
-  await assert.rejects(move(db, tx, target, randomUUID()), { code: '40001' });
+  assert.equal(await move(db, tx, target, issued), null);
 
   const transfer = await entry(db, await capture(db, randomUUID(), card, [], wallet));
   assert.deepEqual(await preview(db, transfer), []);
@@ -167,7 +286,9 @@ test('moves exclude split, transfer, linked bill and legacy entries and require 
 
   const eligible = await entry(db, await capture(db, randomUUID(), card, [], null, 'Fictional café'));
   const [review] = await preview(db, eligible);
-  await move(db, eligible, review, randomUUID());
+  const moveRequest = await prepare(db, eligible, review);
+  assert.ok(moveRequest);
+  assert.equal(await move(db, eligible, review, moveRequest), eligible.id);
   const relocated = await entry(db, eligible.id);
   await asUser(db, owner, async () => {
     const [{ revision }] = await rows(db, 'select preview_manual_transaction_removal_undo($1,$2)::text as revision',
@@ -183,6 +304,7 @@ test('moves exclude split, transfer, linked bill and legacy entries and require 
   const [back] = await preview(db, restored);
   await rows(db, "insert into auth.mfa_factors(user_id,status) values ($1,'verified')", [owner]);
   assert.deepEqual(await preview(db, restored), []);
+  await assert.rejects(prepare(db, restored, back), { code: '42501' });
   await assert.rejects(move(db, restored, back, randomUUID()), { code: '42501' });
   await db.exec('set role anon');
   try {
