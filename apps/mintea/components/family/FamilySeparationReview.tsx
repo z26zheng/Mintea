@@ -34,7 +34,7 @@ function InventorySection({ heading, entries, fallback }: {
   );
 }
 
-function InventoryDetails({ data, onSharing }: { data: Inventory; onSharing: () => void }) {
+function InventoryDetails({ data, bankReview, onSharing }: { data: Inventory; bankReview: boolean; onSharing: () => void }) {
   const router = useRouter();
   const availableAccounts = data.active_accounts + data.hidden_accounts;
   const hasActivity = Boolean(data.receipt_records || data.manual_activity_records || data.owned_transfer_entries);
@@ -42,7 +42,8 @@ function InventoryDetails({ data, onSharing }: { data: Inventory; onSharing: () 
     || data.tag_plans || data.investment_sales || data.irregular_funding_checks || hasActivity);
   return (
     <>
-      <InventorySection heading="Accounts and banking" fallback="No accounts or bank connections of your own were found." entries={[
+      <InventorySection heading="Accounts and banking" fallback={bankReview
+        ? 'Check the outstanding bank work above.' : 'No accounts or bank connections of your own were found.'} entries={[
         ['Active accounts', data.active_accounts], ['Hidden accounts', data.hidden_accounts],
         ['Removed accounts', data.removed_accounts], ['Merged accounts', data.merged_accounts],
         ['Accounts set to Family', data.family_accounts], ['Bank connections', data.bank_connections],
@@ -105,7 +106,7 @@ const blockerMessages: Record<FamilyExitBlocker, string> = {
   owner: 'Self-service departure is available to non-owner members. Owners need help reviewing ownership and household continuity.',
   continuity: 'The Family needs an owner who will remain. Review the current roles under People.',
   accounts: 'Accounts and related history need a supported move, including hidden, merged or removed accounts. Review them in Accounts or export a copy for your records.',
-  banks: 'A bank connection or setup still belongs to this Family. Review the connection in Settings → Banks.',
+  banks: 'You have a bank connection or unfinished setup in this Family. Check Bank connections. Contact Mintea support if setup stays unresolved or you can’t find it there.',
   personal_records: 'Private plans or saved views are tied to this Family. Open their sections below to review what needs to move.',
   activity_records: 'Your saved activity, receipts, corrections or historical review records need a supported move. Open Activity and export or review the relevant records.',
   shared_work: 'Family reports, goals, assignments or historical contributions still depend on your membership. Review the shared items below with the Family owner.',
@@ -132,6 +133,7 @@ export function FamilySeparationReview({ client, readerId, householdId, checking
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
+  const router = useRouter();
   const { colors } = useTheme();
   const review = useQuery({
     queryKey: ['family', 'separation-review', readerId, householdId],
@@ -149,6 +151,7 @@ export function FamilySeparationReview({ client, readerId, householdId, checking
     refetchOnWindowFocus: false,
   });
   const visible = expanded && !checking && !review.isFetching && !review.isError && !review.isPaused && review.data;
+  const bankReview = visible ? visible.exit.blockers.includes('banks') : false;
 
   async function leave() {
     if (!confirmation?.revision || submitting.current || checking) return;
@@ -208,8 +211,14 @@ export function FamilySeparationReview({ client, readerId, householdId, checking
                     }} />
                   </>
                 )}
+                {bankReview ? <View className="flex-row flex-wrap gap-2">
+                  <Button label="Open Bank connections" variant="secondary"
+                    onPress={() => router.push({ pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } })} />
+                  <Button label="Open Mintea support" variant="ghost" onPress={() => router.push('/help')} />
+                  <Button label="Check again" variant="ghost" onPress={checkAgain} />
+                </View> : null}
               </View>
-              <InventoryDetails data={visible.inventory} onSharing={() => { onExpandedChange(false); onSharing(); }} />
+              <InventoryDetails data={visible.inventory} bankReview={bankReview} onSharing={() => { onExpandedChange(false); onSharing(); }} />
             </>
           ) : null}
         </View>

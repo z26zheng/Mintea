@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225080000` after all 234
+The current candidate requires contract `20261225081000` after all 235
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -14,10 +14,12 @@ migrations and the exact build revision on the schema and Edge Functions.
   Confirm the hosted project's recovery point and how to restore it. Keep
   existing bank connections and credentials out of test fixtures.
 - Check how far the hosted project has progressed and how it got there.
-  If a manual database push created the deployment table, confirm that
-  the old workers were paused and drained before treating it as a retry.
-  The table alone cannot prove this. A legacy Plaid sync can use the
-  retired household-wide merchant key against account-scoped records.
+  If a manual database push created the deployment table or applied the
+  authorization fence, confirm that the applicable worker drain actually
+  ran. A migration marker alone cannot prove it. A legacy Plaid sync can
+  use the retired household-wide merchant key against account-scoped
+  records. An unfenced worker may already have obtained a credential for
+  provider removal.
 - Check that the deployment token can link the intended project, read the
   migration history, use the linked SQL API and deploy functions. The
   pinned CLI reads email notification templates relative to `supabase/`.
@@ -38,10 +40,11 @@ migrations and the exact build revision on the schema and Edge Functions.
   there, but the backend upgrade can continue in GitHub Actions. Confirm
   both targets and the restore procedure before merging. After a timeout,
   compare the served version with the merged commit before retrying.
-- Allow for a maintenance window. Bank actions, property lookups, alerts
-  and account deletion will be temporarily unavailable. Keep notification
-  delivery in log-only mode and native push off. Tell active testers to
-  finish edits before the window and reopen Mintea after it.
+- Allow for a maintenance window. Bank setup, disconnection and account
+  deletion pause during the authorization cutover. The original schema
+  upgrade also pauses bank sync, property lookups and alerts. Keep
+  notification delivery in log-only mode and native push off. Tell active
+  testers to finish edits before the window and reopen Mintea after it.
 
 ## What runs on main
 
@@ -50,22 +53,29 @@ migrations and the exact build revision on the schema and Edge Functions.
    entry points and tests. PRs also check both native bundles and generated
    project settings.
 2. [Backend deployment](../scripts/deploy-backend.mjs) links the pinned
-   project, runs a dry run and reads the schema state. A new project and a
-   project that completed this upgrade skip the one-time maintenance steps.
+   project, runs a dry run and reads the schema state. On an upgraded
+   database, it clears the recorded revision before starting maintenance
+   or applying migrations.
    The check rejects a conflicting pre-request hook, including a database
    override that would disable the MFA hook by setting it to a blank value.
    After migration, the hook must exist and be configured on the gateway
    role. Retries check the same requirement.
-3. On an existing pre-upgrade project, the original eleven Edge endpoints
-   temporarily serve a retryable 503. The gateway keeps its JWT policies.
-   No webhook is acknowledged during the pause. After the last endpoint
-   reports maintenance in every region listed by the installed Supabase
-   SDK, the job waits seven minutes, past the documented
-   [400-second maximum worker lifetime](https://supabase.com/docs/guides/functions/limits).
-   It checks the endpoints again before changing the database. A response
+3. The maintenance endpoints return a retryable 503 and keep their gateway
+   JWT policies. The endpoints to pause depend on the starting schema.
+
+   | Starting state | Before applying migrations |
+   |---|---|
+   | Populated original installation without `mintea_deploy.backend` | Pause the original eleven Edge endpoints, including the Plaid webhook, then apply the legacy write guard after the drain. |
+   | Upgraded installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. Skip applying the legacy write guard. |
+   | Fresh empty installation or retry with the authorization fence already in place | Proceed to the remaining migration and verification steps without a drain. |
+
+   For either drain, wait until every paused endpoint reports maintenance
+   in every region listed by the installed Supabase SDK. Wait 420 seconds,
+   past the [400-second worker lifetime](https://supabase.com/docs/guides/functions/limits),
+   and check the same endpoints again before changing the database. A response
    served from another region fails the check.
-4. [A temporary write guard](../scripts/release/hold-writes.sql) blocks old
-   client and service writes to the existing application tables, including
+4. The original installation's [temporary write guard](../scripts/release/hold-writes.sql)
+   blocks old client and service writes to the existing application tables, including
    writes through security-definer functions. A blocked write returns
    `PT503`. The migration session remains able to write. This prevents a
    worker using household-wide merchant matching or old removal behavior
@@ -223,7 +233,9 @@ migrations and the exact build revision on the schema and Edge Functions.
    [Activity word search](../supabase/migrations/20261225060000_find_activity_by_words.sql).
    Verify `20261225060000`, then apply
    [reviewed CAMT statements](../supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql).
-   Verify `20261225080000` and a cleared deployment revision before deploying
+   Verify `20261225080000`, then apply the
+   [bank authorization fence](../supabase/migrations/20261225081000_fence_plaid_exchange_cleanup.sql).
+   Verify `20261225081000` and a cleared deployment revision before deploying
    workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with
    the [release probe](../scripts/deploy-backend.mjs). The probe also
@@ -298,6 +310,8 @@ migrations and the exact build revision on the schema and Edge Functions.
    and service-only connection RPC. It verifies the private credit journal
    and its authenticated review date functions. The statement gate checks
    the caller-rights import RPC and its reader-scoped receipt storage.
+   The authorization gate checks receipt storage, worker permissions,
+   retirement fences and the guards for unresolved exchanges.
    A missing or failed check stops the job before worker promotion.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. Email
@@ -327,7 +341,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261225080000@<full commit SHA>` for the exact build.
+   `20261225081000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -337,19 +351,57 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
-The populated PostgreSQL 17 rehearsal for `76e12f62` reached 234 migrations
+The earlier populated PostgreSQL 17 rehearsal for `76e12f62` reached 234 migrations
 through `20261225080000`. It retained seven accounts, 303 transactions,
 2,708 balance observations and the sum of balances. All 61 local API
 scenarios passed, along with simulated credit, bills, savings, SimpleFIN
 and bank callback checks. All 101 altered configurations were rejected.
-Verify the exact release commit,
-hosted redirects, approved provider access and signed devices separately.
+At `1fa200ca`, the local rehearsal advanced the same populated fixture
+through migrations 19, 209, 234 and 235. The last upgrade preserved those
+counts. It held the open legacy receipt for reconciliation. All 61 local
+API scenarios and 15 authenticated callbacks passed. The release checks
+also rejected 48 changes to the Plaid authorization contract. The exercise
+used a simulated provider. Repeat the cutover checks below on the exact
+release commit and verify the hosted worker drain, redirects, approved
+provider access and signed devices separately.
 [Candidate verification record](PRODUCT_REVIEW.md#current-release-candidate)
 
 Web builds check the stylesheets linked from the exported HTML. If the
 layout utilities are missing, repeat the export with a clean Metro cache.
 Treat literal `@tailwind` directives in the shipped CSS as a build failure.
 Verify a phone and desktop layout before promotion.
+
+### Saved bank authorization checks
+
+Use a disposable populated database and a simulated Plaid provider. Run
+these checks on the exact candidate.
+
+- Start with an upgraded database and interrupt the cutover before the
+  fence migration. Verify that the retry clears the revision, pauses the
+  same four workers and waits the full 420 seconds after regional
+  maintenance is confirmed. Verify that a retry after the fence proceeds
+  to schema and worker verification without another drain.
+- Upgrade with an open legacy receipt. Verify that it is held for operator
+  reconciliation and cannot be attached or revoked automatically. Exercise
+  an unknown exchange outcome, a confirmed provider removal and a local
+  Item retirement. Confirm that late responses cannot attach a retired Item,
+  that local retirement alone leaves provider revocation unconfirmed and
+  that unresolved work can block account deletion or a Family transition.
+- Stage a single eligible grant. Check status and the saved connection list
+  before opening the preview. Change the login, household, membership, Plaid
+  environment, writable role or required MFA assurance before confirming.
+  Verify that each stale scope blocks attachment. Also test a changed saved
+  connection list, a competing attempt, an expired preview and a grant
+  older than 24 hours.
+- Discard a successful **Finish saved authorization** reply. Use **Check
+  bank connections** to find exactly one saved Item. Verify that confirmation
+  never calls Plaid again or imports accounts. Use **Refresh banks** and
+  verify that it imports accounts and activity for that Item.
+- Verify the cold and expired web return with the scoped status check. Only
+  a current `none` result should enable plain `/import`. Exercise pending,
+  uncertain, legacy and unavailable results. Check that the return ignores
+  replies after a change of login, household or Link attempt.
+  [PR #126](https://github.com/z26zheng/Mintea/pull/126)
 
 ### Earlier rehearsals
 
@@ -801,6 +853,9 @@ use and expires after at most 15 minutes. An expired or malformed return
 opens recovery without starting a new connection. A different phone number
 continues to use the in-page flow.
 
+Rehearse the scoped import fallback and recovery together before
+publication. [Saved authorization checks](#saved-bank-authorization-checks)
+
 Deploy the token and exchange workers before enabling the updated
 clients. The web client specifies `webRedirectMode` as `in-page` or
 `sandbox-resume`. Verify the returned mode. A preexisting callback
@@ -883,18 +938,23 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
 - **Before maintenance**, fix the failed preflight. No cutover has begun.
 - **After maintenance starts**, check which functions report the maintenance
   header and which migrations have run. Fix the cause and rerun the main
-  deployment on the reviewed commit. The drain repeats on a populated
-  database until the private deployment table exists. The guard can be
-  applied twice before that point. Migrations resume from
-  the recorded history. Keep the hold in place while versions are mixed.
-  Do not mark unapplied migrations as complete or deploy the old bank writer
-  after a schema change.
-- **From `20261221046000` onward**, a retry clears any recorded revision,
-  resumes remaining migrations and rechecks the schema without another
-  drain. If an interim upgrade still has the guard, leave it in place
-  until the compatibility cutover runs. A failed function rollout leaves the
-  revision empty. If the backend passed but promotion timed out,
-  rebuild the same approved web revision against it. Confirm the served
+  deployment on the reviewed commit. A populated installation without
+  `mintea_deploy.backend` repeats the eleven-worker drain and reapplies the
+  guard. An upgraded installation without the authorization fence clears
+  the revision and repeats the four-worker drain. A fresh installation or
+  an already-fenced retry proceeds without a drain. Migrations resume
+  from the recorded history. Record only completed migrations. Leave any
+  interim write guard in place until the compatibility migration removes it.
+- **After the authorization fence**, keep the fenced schema and deploy
+  matching workers. Leave the revision empty until their regional checks pass.
+  Reconcile potentially dispatched removals when the original drain is
+  uncertain. Old workers may already hold the provider credential. Never
+  restore an unfenced worker. Confirm provider evidence before resolving a
+  held receipt. A local Item deletion fences later attachment and leaves
+  provider revocation unconfirmed. Unknown outcomes retain their evidence.
+  Escrow revocation requires operator review and has no scheduled cleanup.
+- **After worker verification**, if publication timed out,
+  rebuild the same approved web revision. Confirm the served
   client uses the correct project before asking people to reload. Reopen
   old reviews, especially duplicate account merges. A stale confirmation
   must fail.
@@ -904,7 +964,6 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   [mobile matrix](IOS_ANDROID_PLAN.md). A successful preflight does not
   verify a provider connection, a delivered notification or a device login.
 
-For a future incompatible release, plan the transition separately. The
-one-time drain handles the original schema only. Publish a new version
-marker in an appended migration and corresponding Edge and web checks
-when changing their contract.
+For a future incompatible release, plan which workers need to drain.
+Publish a new version marker in an appended migration and corresponding
+Edge and web checks when changing their contract.

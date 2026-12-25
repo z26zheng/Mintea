@@ -6,7 +6,7 @@ import { plaidItemsQuery } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
 import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
-import { usePlaidExchangeReview } from '../../lib/usePlaidConnect';
+import { plaidExchangeReviewBusy, usePlaidExchangeReview } from '../../lib/usePlaidConnect';
 import { LinkAccountButton } from '../PlaidLink';
 import { PlaidConnectionSaving } from '../PlaidLinkFailure';
 import { Button } from '../ui';
@@ -20,7 +20,7 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
   const router = useRouter();
   const connections = useQuery({ ...plaidItemsQuery(client), refetchOnMount: 'always' });
   const { review } = usePlaidExchangeReview();
-  const savingConnection = review?.phase === 'exchanging';
+  const savingConnection = plaidExchangeReviewBusy(review);
   const availableSetup = savingConnection ? <PlaidConnectionSaving /> : setupActions;
   const viewer = session?.user.id;
   const changed = connections.data?.some((item) => item.household_id !== householdId);

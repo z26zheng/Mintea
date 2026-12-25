@@ -375,6 +375,18 @@ Open Balance history from an account to see its dated snapshots and recent
 trend. The owner of a manual account can add a snapshot or correct a balance
 on a past date. To update the current balance, use the account editor.
 
+Choose **Export balance history CSV** under **Dated snapshots** to save
+all available readings for that account. The file includes dates, amounts
+and known currencies. It omits names and account identifiers. A blank
+currency means the original reading has no verified denomination. A
+debt appears as a positive amount owed, with overpayments shown as
+negative. Mintea checks the full history again before releasing the file.
+
+When importing an export, remove today's reading, separate currencies and
+confirm missing denominations against your records. Divide long histories
+into files of up to 500 dates each. Only supported historical balances can
+be imported into a manual account.
+
 The owner can preview a balance-history CSV in the selected account.
 Use three columns named `Date`, `Balance`, and `Currency`. Include one
 snapshot per date, using `YYYY-MM-DD` and the account currency on every row.

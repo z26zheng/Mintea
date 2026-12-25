@@ -123,6 +123,48 @@ export async function fetchPlaidExchangeStatus(
   throw new Error('Could not check the latest bank connection.');
 }
 
+export type SavedPlaidAuthorization = Readonly<{
+  selector: string;
+  stagedAt: string;
+  expiresAt: string;
+}>;
+
+function utcTimestamp(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(value)) return false;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === value.slice(0, 19);
+}
+
+const savedAuthorizationSelector = /^[0-9a-f]{64}$/;
+const connectionUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+export async function reviewSavedPlaidAuthorization(client: MinteaClient, accessToken: string, signal: RequestSignal):
+  Promise<SavedPlaidAuthorization | null> {
+  const unavailable = () => new Error('Could not check the saved authorization.');
+  const { data, error } = await client.functions.invoke<unknown>('plaid-exchange', {
+    body: { action: 'review-saved' }, headers: authorization(accessToken), signal,
+  }).catch(() => { throw unavailable(); });
+  if (error || !data || typeof data !== 'object' || Object.keys(data).length !== 1 || !('review' in data)) throw unavailable();
+  const { review } = data;
+  if (review === null) return null;
+  if (!review || typeof review !== 'object' || Object.keys(review).length !== 3 ||
+      !('selector' in review) || typeof review.selector !== 'string' || !savedAuthorizationSelector.test(review.selector) ||
+      !('stagedAt' in review) || !utcTimestamp(review.stagedAt) || !('expiresAt' in review) || !utcTimestamp(review.expiresAt) ||
+      Date.parse(review.expiresAt) <= Date.parse(review.stagedAt)) throw unavailable();
+  return { selector: review.selector, stagedAt: review.stagedAt, expiresAt: review.expiresAt };
+}
+
+export async function finishSavedPlaidAuthorization(client: MinteaClient, selector: string, accessToken: string, signal: RequestSignal) {
+  const unconfirmed = () => new Error('Could not confirm the saved authorization.');
+  if (!savedAuthorizationSelector.test(selector)) throw unconfirmed();
+  const { data, error } = await client.functions.invoke<unknown>('plaid-exchange', {
+    body: { action: 'finish-saved', selector }, headers: authorization(accessToken), signal,
+  }).catch(() => { throw unconfirmed(); });
+  if (error || !data || typeof data !== 'object' || Object.keys(data).length !== 1 ||
+      !('itemId' in data) || typeof data.itemId !== 'string' || !connectionUuid.test(data.itemId)) throw unconfirmed();
+  return data.itemId;
+}
+
 /**
  * Pulls new transactions and refreshes real-time balances when the server-side
  * cooldown permits it. Omit `itemId` to sync every Item.

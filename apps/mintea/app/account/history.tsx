@@ -26,6 +26,7 @@ import {
   type CsvNumberChoice,
 } from '@mintea/core';
 
+import { BalanceHistoryExport } from '../../components/accounts/BalanceHistoryExport';
 import { BalanceHistorySummary } from '../../components/accounts/BalanceHistorySummary';
 import {
   BalanceImportReview, initialBalanceReviewControls, type BalanceReviewControls, type CsvPreview,
@@ -145,6 +146,9 @@ function AccountHistory({ account, accountList, viewerId, startAdd, accountError
   const unchangedNew = !!sameDate && sameDate.currency === account.currency && entered === sameDate.balanceCents * direction;
 
   const canEdit = canManage && !accountError && Boolean(today) && history.isSuccess && !history.isPaused && !history.isFetching;
+  const exportVerified = focused && profile.data?.id === viewerId && profile.data.household_id === account.household_id &&
+    [accountList, history, profile].every((query) =>
+      query.isSuccess && query.isFetchedAfterMount && !query.isPaused && !query.isFetching && !query.isPlaceholderData);
   const csvContext = useRef({ today, canEdit, snapshots });
   useLayoutEffect(() => { csvContext.current = { today, canEdit, snapshots }; }, [today, canEdit, snapshots]);
   const save = useMutation({
@@ -436,6 +440,8 @@ function AccountHistory({ account, accountList, viewerId, startAdd, accountError
         <Card className="gap-2 p-4">
           <Text ref={snapshotsHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
             className="text-base font-semibold text-ink-900 dark:text-ink-50">Dated snapshots</Text>
+          <BalanceHistoryExport account={account} viewerId={viewerId} snapshots={snapshots} verified={exportVerified && !busy}
+            refresh={() => { retryAccount(); void profile.refetch(); void history.refetch(); }} />
           {snapshots.length === 0 ? (
             <Text className="text-sm text-ink-600 dark:text-ink-400">Recorded balances appear here by date.</Text>
           ) : snapshots.slice(0, listLimit).map((row) => (

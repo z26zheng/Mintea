@@ -10,7 +10,7 @@ const preview = {
 test('only an explicit confirmation of a complete, permitted preview can start deletion', () => {
   assert.equal(canConfirmDeletion(preview, 'DELETE'), true);
   for (const text of ['delete', ' Delete ', '', 'DELETE ']) assert.equal(canConfirmDeletion(preview, text), false);
-  for (const blockedReason of ['shared-owned-history', 'last-owner', 'another-deletion', 'inconsistent-ownership', 'credit-session', 'savings-pending']) {
+  for (const blockedReason of ['shared-owned-history', 'last-owner', 'another-deletion', 'inconsistent-ownership', 'credit-session', 'savings-pending', 'bank-review', 'household-review']) {
     assert.equal(canConfirmDeletion({ ...preview, blockedReason }, 'DELETE'), false);
   }
   for (const invalid of [undefined, {}, { ...preview, outcome: null }, { ...preview, connections: -1 },

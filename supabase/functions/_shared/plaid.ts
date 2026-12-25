@@ -69,6 +69,7 @@ export type PlaidErrorBody = {
   error_code?: string;
   error_message?: string;
   display_message?: string | null;
+  request_id?: string;
 };
 
 export class PlaidApiError extends Error {
@@ -96,27 +97,40 @@ export async function plaid<T>(
   environment: PlaidEnvironment,
   signal?: AbortSignal,
 ): Promise<T> {
+  return preparePlaidRequest<T>(path, body, environment)(signal);
+}
+
+/** Prepare credentials, destination, and request body before claiming work. */
+export function preparePlaidRequest<T>(
+  path: string,
+  body: Record<string, unknown>,
+  environment: PlaidEnvironment,
+): (signal?: AbortSignal) => Promise<T> {
   const env = parsePlaidEnvironment(environment);
-
-  const response = await fetch(`${plaidHost(env)}${path}`, {
-    method: 'POST',
-    signal,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      // Shared across environments; only the secret differs.
-      client_id: requireEnv('PLAID_CLIENT_ID'),
-      secret: plaidSecret(env),
-      ...body,
-    }),
+  const url = `${plaidHost(env)}${path}`;
+  const payload = JSON.stringify({
+    ...body,
+    // Shared across environments; only the secret differs.
+    client_id: requireEnv('PLAID_CLIENT_ID'),
+    secret: plaidSecret(env),
   });
+  return async (signal) => {
+    const response = await fetch(url, {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json' }, body: payload,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new PlaidApiError(response.status, result as PlaidErrorBody);
+    return result as T;
+  };
+}
 
-  const payload = await response.json();
-
-  if (!response.ok) {
-    throw new PlaidApiError(response.status, payload as PlaidErrorBody);
-  }
-
-  return payload as T;
+export async function removePlaidAuthorization(
+  accessToken: string, environment: PlaidEnvironment, signal?: AbortSignal,
+  request = plaid<{ removed?: boolean }>,
+): Promise<void> {
+  const outcome = await request('/item/remove', { access_token: accessToken }, environment, signal);
+  if (outcome?.removed !== true) throw new Error('Plaid did not confirm item removal.');
 }
 
 // ------------------------------------------------------------ response types

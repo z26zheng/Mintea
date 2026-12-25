@@ -9,12 +9,16 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
+import { plaidExchangeGuard } from './release/plaid-exchange.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevision, waitForRelease } from './verify-production-readiness.mjs';
 
 // The maximum documented hosted worker lifetime is 400 seconds. Start the
 // drain clock after the last endpoint has switched, then confirm it again.
 // https://supabase.com/docs/guides/functions/limits
 const drainMs = 420000;
+// Before retiring the unfenced exchange protocol on an existing installation,
+// stop new authorizations and every worker that may release the same Item.
+export const bankCutoverFunctions = ['plaid-link-token', 'plaid-exchange', 'plaid-remove', 'delete-account'];
 
 function cli(args, capture = false) {
   return execFileSync('supabase', args, {
@@ -42,6 +46,9 @@ export function readUpgradeState(run) {
     )
     select to_regclass('public.accounts') is not null as populated,
       to_regclass('mintea_deploy.backend') is not null as upgraded,
+      to_regclass('mintea_plaid_escrow.removed_items') is not null
+        and to_regprocedure('public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text)') is not null
+        and to_regprocedure('public.close_plaid_exchange(uuid,text,uuid,boolean)') is null as exchange_fenced,
       exists (select from gateway) and not exists (
         select from hooks
         where setting <> 'pgrst.db_pre_request=public.enforce_financial_mfa'
@@ -51,7 +58,7 @@ export function readUpgradeState(run) {
         select from hooks where setrole <> 0 and setting = 'pgrst.db_pre_request=public.enforce_financial_mfa'
       ) as protected
   `);
-  if (rows.length !== 1 || ['populated', 'upgraded', 'compatible', 'protected'].some((key) => typeof rows[0]?.[key] !== 'boolean')) {
+  if (rows.length !== 1 || ['populated', 'upgraded', 'compatible', 'protected', 'exchange_fenced'].some((key) => typeof rows[0]?.[key] !== 'boolean')) {
     throw new Error('Could not verify the linked database state.');
   }
   if (!rows[0].compatible || (rows[0].upgraded && !rows[0].protected)) {
@@ -60,7 +67,7 @@ export function readUpgradeState(run) {
   return rows[0];
 }
 
-function deployWorkers(run, deploy, version) {
+function deployWorkers(run, deploy, version, pauseNames) {
   const dir = mkdtempSync(join(tmpdir(), 'mintea-upgrade-'));
   try {
     // Retain all JWT validation settings. Never copy a developer environment
@@ -83,12 +90,12 @@ function deployWorkers(run, deploy, version) {
       run([...deploy, '--workdir', dir]);
       return;
     }
-    for (const name of legacyFunctions) {
+    for (const name of pauseNames) {
       const entry = join(base, 'functions', name);
       mkdirSync(entry, { recursive: true });
       copyFileSync('scripts/release/maintenance.ts', join(entry, 'index.ts'));
     }
-    run([...deploy, '--workdir', dir, ...legacyFunctions]);
+    run([...deploy, '--workdir', dir, ...pauseNames]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -555,7 +562,8 @@ export const releasedSchemaSql = `
           and policy.polname = 'statement_receipts_reader' and policy.polcmd = 'r')
         and exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid
           and policy.polname = 'statement_receipts_insert' and policy.polcmd = 'a')
-    ) as statement_import_guard
+    ) as statement_import_guard,
+    (${plaidExchangeGuard}) as plaid_exchange_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -566,21 +574,26 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   // Catch credentials, template errors and migration drift before any downtime.
   run(['db', 'push', '--linked', '--dry-run', '--yes']);
   const state = readUpgradeState(run);
-  if (state.populated && !state.upgraded) {
-    console.log('Pausing legacy Edge handlers for the one-time account migration.');
-    deployWorkers(run, deploy);
-    const paused = () => check(legacyFunctions, 'updating-' + release);
+  // Invalidate the public deployment before maintenance. Retrying an
+  // interrupted drain pauses the same workers for a full lifetime again.
+  if (state.upgraded) invalidateRevision(run);
+  const initial = state.populated && !state.upgraded;
+  const exchange = state.upgraded && !state.exchange_fenced;
+  if (initial || exchange) {
+    const names = initial ? legacyFunctions : bankCutoverFunctions;
+    console.log(initial ? 'Pausing legacy Edge handlers for the one-time account migration.'
+      : 'Pausing bank connection and removal handlers before replacing the authorization protocol.');
+    deployWorkers(run, deploy, null, names);
+    const paused = () => check(names, 'updating-' + release);
     await waitForRelease(paused, 9, wait);
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
     if (!await paused()) throw new Error('A legacy Edge handler changed during the drain. This attempt did not apply any migrations.');
-    run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
+    if (initial) run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
   }
-  // Prevent an older Vercel build from promoting while the schema and workers
-  // are being replaced. The initial migration starts with an empty revision.
-  if (state.upgraded) invalidateRevision(run);
   run(['db', 'push', '--linked', '--yes']);
-  if (!readUpgradeState(run).upgraded) throw new Error('The release migration did not finish.');
+  const migrated = readUpgradeState(run);
+  if (!migrated.upgraded || !migrated.exchange_fenced) throw new Error('The release migration did not finish.');
   const schema = linkedQueryRows(run, releasedSchemaSql);
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
       || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
@@ -615,6 +628,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].statement_import_guard !== true) {
     throw new Error('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');
+  }
+  if (schema[0].plaid_exchange_guard !== true) {
+    throw new Error('Could not verify the bank authorization migration, worker access and cleanup controls. Keep maintenance in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);

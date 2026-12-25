@@ -35,6 +35,7 @@ function deletionScreen({ resume, initial = preview } = {}) {
   const cache = new QueryClient();
   const requests = [];
   const finishes = [];
+  const destinations = [];
   const replies = [];
   let sessionScope = {};
   let session = { user: { id: 'reader', email: 'test@example.test' }, access_token: 'first-login' };
@@ -78,7 +79,7 @@ function deletionScreen({ resume, initial = preview } = {}) {
     'react-native': { ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'expo-router': {
       useIsFocused: () => true, useLocalSearchParams: () => ({ resume }),
-      useRouter: () => ({ replace: (location) => finishes.push(['replace', location]) }),
+      useRouter: () => ({ replace: (location) => finishes.push(['replace', location]), push: (location) => destinations.push(location) }),
     },
     '@tanstack/react-query': {
       onlineManager,
@@ -136,7 +137,7 @@ function deletionScreen({ resume, initial = preview } = {}) {
       (typeof match === 'function' ? match(item.props) : !match || item.props.label === match))?.props;
   }
   return {
-    cache, requests, finishes, replies, render, setPreview(next) { currentPreview = next; },
+    cache, requests, finishes, replies, destinations, render, setPreview(next) { currentPreview = next; },
     setDeleteReply(next) { deleteReply = next; },
     read: () => read,
     refresh: () => refresh(),
@@ -149,6 +150,26 @@ function deletionScreen({ resume, initial = preview } = {}) {
     get writes() { return requests.filter(({ body }) => body.confirm); },
   };
 }
+
+test('an unfinished bank review provides owner-only navigation without starting deletion', async () => {
+  for (const blockedReason of ['bank-review', 'household-review']) {
+    const screen = deletionScreen({ initial: { ...preview, blockedReason } });
+    screen.render();
+    await screen.read();
+    const find = screen.render();
+    assert.equal(find('Field', 'Type DELETE to confirm'), undefined);
+    const bank = find('Button', 'Open Bank connections');
+    assert.equal(Boolean(bank), blockedReason === 'bank-review');
+    bank?.onPress();
+    find('Button', 'Open Mintea support').onPress();
+    find('Button', 'Check again').onPress();
+    await screen.read();
+    assert.deepEqual(screen.destinations, bank
+      ? [{ pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, '/help']
+      : ['/help']);
+    assert.deepEqual(screen.writes, []);
+  }
+});
 
 test('typing DELETE sends only the exact reviewed revision under the original credential', async () => {
   const screen = deletionScreen();

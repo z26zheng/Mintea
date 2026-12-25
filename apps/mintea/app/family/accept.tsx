@@ -31,7 +31,7 @@ const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const heading = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 const blockerMessages: Record<FamilyJoinBlocker, string> = {
   financial_activity: 'Your current family has accounts or transaction history, including removed accounts.',
-  bank_connections: 'Your current family has a bank connection or a connection still being set up.',
+  bank_connections: 'Your current family has a bank connection or a setup to review. Check Bank connections. Contact Mintea support if setup stays unresolved or you can’t find it there.',
   transaction_settings: 'Your current family has transaction rules, merchants, or tags.',
   budget_plans: 'Your current family has saved category budgets, monthly caps, or irregular targets.',
   tag_plans: 'Your current family has plans for existing tags.',
@@ -338,6 +338,11 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
                       <View className="gap-2 rounded-xl bg-amber-50 p-3 dark:bg-amber-950/40">
                         <Text accessibilityRole="header" aria-level={4} className={heading}>Your current family stays in place</Text>
                         {review.blockers.map((blocker) => <Text key={blocker} className={detail}>{blockerMessages[blocker]}</Text>)}
+                        {review.blockers.includes('bank_connections') ? <Button label="Open Bank connections" variant="secondary" disabled={busy}
+                          onPress={() => router.push({ pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } })} /> : null}
+                        {review.blockers.includes('bank_connections') || review.blockers.includes('retained_records') ? (
+                          <Button label="Open Mintea support" variant="ghost" disabled={busy} onPress={() => router.push('/help')} />
+                        ) : null}
                         {review.orphan_tag_months.length ? (
                           <Text className={detail}>
                             Affected months include {review.orphan_tag_months.map(formatMonthLabel).join(', ')}.

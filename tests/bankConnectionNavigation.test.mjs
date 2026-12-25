@@ -97,7 +97,8 @@ function bankPanel() {
     './settingsDrafts': {}, './DisconnectBank': {}, './PlaidActivityReviews': { PlaidActivityReviews: 'ActivityReviews' },
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'ConnectionFeedback' },
     '../PlaidLink': {}, '../PlaidLinkFailure': { statementAccountGuidance: 'Choose the matching account.' }, '../ConnectionHealth': {},
-    '../../lib/usePlaidConnect': { usePlaidExchangeReview: () => ({ review: null }) },
+    '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: () => false, usePlaidExchangeReview: () => ({ review: null }) },
+    './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
   };
   const loaded = {};
   new Function('exports', 'require', outputText)(loaded, (name) => {

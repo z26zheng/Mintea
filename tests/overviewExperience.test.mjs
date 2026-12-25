@@ -684,7 +684,8 @@ test('first-account setup keeps manual and budget actions available while bank a
     'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'self' } } }) },
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
-    '../../lib/usePlaidConnect': { usePlaidExchangeReview: () => ({ review: exchangeReview }) },
+    '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
+      usePlaidExchangeReview: () => ({ review: exchangeReview }) },
     '../PlaidLink': { LinkAccountButton: ({ label, beforeLink, description, statementHelp }) => createElement('div', null,
       beforeLink, exchangeReview ? 'Review the interrupted link' : label, description, statementHelp ? 'Can’t find your bank?' : null) }, '../ui': ui,
     '../PlaidLinkFailure': { PlaidConnectionSaving: () => createElement('p', { 'aria-live': 'polite' }, 'Saving your bank connection…') },
@@ -727,20 +728,22 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import statements.*Credit center shortcut/);
   assert.doesNotMatch(render({ data: [], isSuccess: true }), /Skip for now/);
 
-  exchangeReview = { phase: 'exchanging' };
-  for (const [bankRead, stillAvailable] of [
-    [{ data: [], isSuccess: true, isFetching: true }, 'Open Budget'],
-    [{ isError: true }, 'Retry bank connections'],
-    [{ isPaused: true }, 'Retry bank connections'],
-    [{ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true }, 'Review bank connections'],
-    [{ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }, 'Retry bank connections'],
-  ]) {
-    const saving = render(bankRead);
-    assert.match(saving, /aria-live="polite">Saving your bank connection…/);
-    assert.doesNotMatch(saving, /Add manual account|Import statements|You can continue without linking a bank/);
-    assert.equal(actions.has('Add manual account'), false);
-    assert.equal(actions.has('Import statements'), false);
-    assert.equal(actions.has(stillAvailable), true);
+  for (const phase of ['exchanging', 'recovering']) {
+    exchangeReview = { phase };
+    for (const [bankRead, stillAvailable] of [
+      [{ data: [], isSuccess: true, isFetching: true }, 'Open Budget'],
+      [{ isError: true }, 'Retry bank connections'],
+      [{ isPaused: true }, 'Retry bank connections'],
+      [{ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true }, 'Review bank connections'],
+      [{ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }, 'Retry bank connections'],
+    ]) {
+      const saving = render(bankRead);
+      assert.match(saving, /aria-live="polite">Saving your bank connection…/);
+      assert.doesNotMatch(saving, /Add manual account|Import statements|You can continue without linking a bank/);
+      assert.equal(actions.has('Add manual account'), false);
+      assert.equal(actions.has('Import statements'), false);
+      assert.equal(actions.has(stillAvailable), true);
+    }
   }
   for (const phase of ['pending', 'unconfirmed', 'saved']) {
     exchangeReview = { phase };

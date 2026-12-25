@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Keyboard, Platform, Pressable, Text, View } from 'react-native';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { AppState, Keyboard, Platform, Pressable, Text, View } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigation, useRouter } from 'expo-router';
 import {
@@ -16,6 +16,7 @@ import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen } from '../..
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
+import { watchBrowserFileHandoff } from '../../lib/fileHandoff';
 import { canSaveFiles, saveTextFile } from '../../lib/saveFile';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
@@ -95,10 +96,23 @@ function Export() {
   const activeRead = useRef<AbortController | null>(null);
   const fileHandoff = useRef<AbortSignal | null>(null);
   const mounted = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; activeRead.current?.abort(); };
-  }, []);
+    const retire = () => {
+      const pending = activeRead.current;
+      if (pending && fileHandoff.current !== pending.signal) pending.abort();
+    };
+    const stop = navigation.addListener('blur', retire);
+    const appState = Platform.OS === 'web' ? null : AppState.addEventListener('change', (state) => {
+      if (state !== 'active') retire();
+    });
+    return () => {
+      mounted.current = false;
+      retire();
+      stop();
+      appState?.remove();
+    };
+  }, [navigation]);
   const account = accountChoices?.find(({ id }) => id === accountId);
   const accountScope = account ? `${accountChoiceLabel(account, accountQualifiers)} · ${account.currency}` : undefined;
   const custom = dataSet === 'transactions' && period === 'custom';
@@ -109,12 +123,12 @@ function Export() {
   function startRead() {
     const controller = new AbortController();
     activeRead.current = controller;
-    return controller.signal;
+    return controller;
   }
 
   function finishRead(signal: AbortSignal) {
     if (activeRead.current?.signal !== signal) return;
-    activeRead.current.abort();
+    if (fileHandoff.current !== signal) activeRead.current.abort();
     activeRead.current = null;
     if (fileHandoff.current === signal) {
       fileHandoff.current = null;
@@ -165,14 +179,20 @@ function Export() {
     gcTime: 0,
   });
   const save = useMutation({
+    networkMode: 'always',
     meta: { shareChanges: false },
-    mutationFn: async ({ prepared, signal }: { prepared: PreparedExport; signal: AbortSignal }) => {
+    mutationFn: async ({ prepared, signal, stopWatchingBrowser }: {
+      prepared: PreparedExport; signal: AbortSignal; stopWatchingBrowser?: () => void;
+    }) => {
+      let retired = false;
       const isCurrent = () => {
+        if (retired) return false;
         const access = monitor?.getSnapshot();
-        return mounted.current && activeRead.current?.signal === signal && !signal.aborted && navigation.isFocused() && isCurrentSession() &&
+        retired = !(mounted.current && activeRead.current?.signal === signal && !signal.aborted && navigation.isFocused() && isCurrentSession() &&
           prepared.reader.id === reader.current.id && prepared.reader.sessionScope === reader.current.sessionScope &&
           prepared.reader.accessRevision === reader.current.accessRevision &&
-          (!access || (access.status === 'ready' && access.revision === accessRevision));
+          (!access || (access.status === 'ready' && access.revision === accessRevision)));
+        return !retired;
       };
       if (!prepared.reader.id || prepared.reader.id !== reader.current.id || prepared.reader.sessionScope !== reader.current.sessionScope) {
         throw new Error('Sign-in changed. Prepare the CSV again.');
@@ -201,11 +221,19 @@ function Export() {
           ]);
         }
       }, { signal, timeoutMs: 30_000, onHandoff() {
+        stopWatchingBrowser?.();
         fileHandoff.current = signal;
         setHandingOff(true);
-      } });
+      } }).catch((error) => {
+        if (signal.aborted) return false;
+        throw error;
+      });
     },
-    onSettled: (_result, _error, { signal }) => finishRead(signal),
+    onSettled: (result, _error, { signal, stopWatchingBrowser }) => {
+      stopWatchingBrowser?.();
+      if (result === false && mounted.current && activeRead.current?.signal === signal) setDownloadCanceled(true);
+      finishRead(signal);
+    },
     gcTime: 0,
   });
   const busy = prepare.isPending || save.isPending;
@@ -229,13 +257,15 @@ function Export() {
     save.reset();
     setDownloadCanceled(false);
     setLoaded(0);
-    prepare.mutate(startRead());
+    prepare.mutate(startRead().signal);
   }
 
   function download() {
     if (activeRead.current || !preview) return;
     setDownloadCanceled(false);
-    save.mutate({ prepared: preview, signal: startRead() });
+    const controller = startRead();
+    const stopWatchingBrowser = Platform.OS === 'web' ? watchBrowserFileHandoff(controller) : undefined;
+    save.mutate({ prepared: preview, signal: controller.signal, stopWatchingBrowser });
   }
 
   function cancelDownload(signal: AbortSignal) {
