@@ -2111,6 +2111,10 @@ export type Database = {
         Args: { p_id: string; p_revision: string };
         Returns: { source_id: string; source_revision: string; destination_id: string; destination_revision: string }[];
       };
+      prepare_manual_transaction_move: {
+        Args: Omit<Database['public']['Functions']['move_manual_transaction']['Args'], 'p_request_id'>;
+        Returns: string | null;
+      };
       check_manual_transaction_move: {
         Args: Database['public']['Functions']['move_manual_transaction']['Args'];
         Returns: 'moved' | 'retired' | 'unconfirmed';
@@ -2118,7 +2122,7 @@ export type Database = {
       move_manual_transaction: {
         Args: { p_id: string; p_revision: string; p_source_id: string; p_source_revision: string;
           p_destination_id: string; p_destination_revision: string; p_request_id: string };
-        Returns: string;
+        Returns: string | null;
       };
       remove_manual_transaction_with_undo: {
         Args: { p_id: string; p_revision: string; p_account_revision: string; p_request_id: string };

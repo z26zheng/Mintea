@@ -21,7 +21,7 @@ and JSON exports are included in the development branch.
 ## What the development candidate includes
 
 The current development candidate requires schema contract `20261225161000`
-after 243 migrations and the matching Edge revision before publication.
+after 244 migrations and the matching Edge revision before publication.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
