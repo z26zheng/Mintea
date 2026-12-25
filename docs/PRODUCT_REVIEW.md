@@ -28,6 +28,32 @@ The rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Public web, store and account deletion | Help, Privacy and the deletion request path are implemented. The company section appears when publisher name and support email are configured. The client and outbound email support an approved site origin. | Verify the domain, redirects, mail links, public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
+### Custom domain, sign-in and recovery, December 25
+
+At `66f8a417`, two local WebKit scenarios passed at 320 × 568. The default
+web build showed **Continue with Google** alongside email sign-in. The
+email-only build showed **Previously used Google?** and opened **Set a Mintea
+password** with the entered email and cleared the sign-in password. The
+browser made the simulated recovery request only after **Send reset link**. The
+request used the initiating origin and the expected recovery parameters and
+PKCE challenge. **Back to sign in** returned to an empty password field.
+Both builds fit the viewport and signed in with a local email identity.
+
+The earlier `b3400a14` run passed 374 focused tests. The Vercel and client
+configuration recheck passed 42. The prebuilt verification fixture compared
+the configured origins, publisher and mailbox with the compiled client and
+public pages. It checked the iOS association and rejected conflicts or
+incomplete publisher details. A personal custom domain passed with both
+contact settings unset. The route tests checked the privacy headers for
+sign-in, recovery, Family and legacy Home returns. [Release procedure](RELEASE.md#custom-public-domain)
+
+The WebKit run exercised the form and a simulated recovery request. Hosted
+Google exchange, delivery and redemption of sign-in mail, redirects on both
+production origins, and deployed headers still need release verification.
+The legacy production build remains the reference until the custom-domain
+rollout and matching backend are verified. Store signing and provider
+approvals remain separate. [Auth return allowlist](RELEASE.md#auth-return-allowlist)
+
 ### Credit, bill requests and account switching, December 25
 
 At `f802319a`, both workspace type checks, 311 focused tests and eight

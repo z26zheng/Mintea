@@ -29,8 +29,9 @@ migrations and the exact build revision on the schema and Edge Functions.
   its target and match the approved revision. Use a publishable key or a legacy
   anonymous key for this project. Metro rejects user sessions, privileged
   keys and incomplete client configuration before it bundles any platform.
-  A GitHub-driven prebuilt deployment
-  also needs those values in GitHub. Check [the deployment settings](../README.md#deployment).
+  A GitHub-driven prebuilt deployment also needs those values in GitHub.
+  When both environments supply a checked setting, their values must match
+  exactly. [Deployment settings](../README.md#deployment)
 - Verify access to rebuild the same approved commit in Vercel. With Git
   integration, Vercel and the backend deployment run independently.
   A failed frontend configuration check in Vercel will stop promotion
@@ -305,9 +306,26 @@ migrations and the exact build revision on the schema and Edge Functions.
    after every region passes does the job record the full Git SHA in
    `mintea_deploy.backend`. Clients can read the version RPC. The deployment
    record stays outside the public API.
-6. Both Vercel paths verify the project and the compiled web entry. The
-   [readiness probe](../scripts/verify-production-readiness.mjs) checks the
-   anonymous version RPC before and after 15 Edge preflights, including
+6. After `vercel pull --environment=production` and `vercel build --prod`,
+   GitHub verifies the compiled artifact before checking backend readiness.
+
+   ```sh
+   node scripts/check-client-export.mjs production-web .vercel/output/static --vercel-env
+   ```
+
+   The verifier parses `.vercel/.env.production.local` as data and uses only
+   allowlisted public build settings. It reports conflicting settings by name
+   and keeps their values and unrelated secrets out of the output. It checks
+   the configured website and web return origins in the compiled client. For
+   Home, Help, Privacy and Delete account, it verifies canonical URLs, linked
+   assets and any configured publisher and mailbox. It checks the exact Apple
+   association when the iOS bank return is enabled and rejects a leftover
+   association when it is disabled. The Vercel build also runs the verifier
+   with its own build environment. Hosted redirects, headers and association
+   delivery require separate checks. [Export verification](../scripts/check-client-export.mjs)
+
+   The readiness probe checks the anonymous version RPC before and after
+   15 Edge preflights, including
    `simplefin-connect`. Each result must equal
    `20261225080000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
@@ -315,7 +333,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    no bank operations or household queries. An early Git build can wait
    for the backend. It stops accepting results after 35 minutes, including
    request time.
-   A failed probe leaves the last production web version in place.
+   A failed probe leaves the last production web version in place. [Readiness probe](../scripts/verify-production-readiness.mjs)
 
 ## Rehearsal and verification
 
@@ -561,13 +579,22 @@ scheduled operations and enabled services separately.
 
 ## Custom public domain
 
+Keep `https://mintea-seven.vercel.app` serving the existing production build
+and earlier links while the custom-domain release is pending. A working HTTPS
+alias alone leaves the canonical host, Supabase redirects, outbound mail and
+publisher content to be verified during rollout.
+
 1. Attach the approved domain to the existing Vercel production project and
    verify DNS and TLS. Set `EXPO_PUBLIC_MINTEA_SITE_URL` in Vercel Production
-   to the exact HTTPS origin without a path, port or query. The prebuilt deploy
-   pulls the Vercel production environment. Set the same origin in EAS for
-   native builds that should generate invitations for the new host. Set
-   `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`
-   together for the company section. [Web settings](../apps/mintea/.env.example) · [Prebuilt deploy](../.github/workflows/ci.yml)
+   to the exact HTTPS origin without a path, port or query. Set the same
+   origin in EAS for native builds that should generate invitations for the
+   new host. For a separate authorized web deployment, set
+   `EXPO_PUBLIC_MINTEA_WEB_ORIGIN` to its exact HTTPS origin. This setting
+   allows browser returns for that deployment. The published site setting
+   still controls its canonical URLs. To publish a contact section, supply
+   both `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and
+   `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`. A personal website can leave both
+   unset, including when it uses a custom domain. [Web settings](../apps/mintea/.env.example) · [Prebuilt deploy](../.github/workflows/ci.yml)
 2. In hosted Supabase, open **Authentication → URL Configuration** and set
    **Site URL** to the new origin after confirming the new redirects work.
    Use the [Auth return allowlist](#auth-return-allowlist) for the current
@@ -606,6 +633,14 @@ by scheme, host and port before it checks additional rules. Its public
 implementation also accepts loopback IPs and relaxes the port check for a
 loopback Site URL. Use the app's exact loopback origin even there.
 [Supabase redirect documentation](https://supabase.com/docs/guides/auth/redirect-urls) · [Auth URL matching](https://github.com/supabase/auth/blob/513f51435e080d9c41b2844ff1ed007a2b198192/internal/utilities/request.go#L94-L138) · [Auth glob compilation](https://github.com/supabase/auth/blob/513f51435e080d9c41b2844ff1ed007a2b198192/internal/conf/configuration.go#L1285-L1294)
+
+The browser returns to the same origin that started the request. Mintea
+accepts the published origin, the legacy Vercel origin or an exact explicitly
+configured web origin. A loopback page can return to its own origin when the
+Auth project also runs on loopback or the build explicitly allows that
+loopback origin. Mintea rejects a request from any other origin before it
+submits a return URL. Keep the PKCE completion in the initiating browser and
+on its original origin during the transition. [Browser return policy](../apps/mintea/lib/siteUrl.js)
 
 For each approved web origin, replace `https://mintea.example.com` with the exact
 origin. The first three lines cover signup, confirmation resend and both
@@ -657,14 +692,22 @@ out of production.
 
 At Google or Apple, use the Supabase project's exact HTTPS
 `/auth/v1/callback` as the provider return. Mintea app returns belong in the
-Supabase allowlist. Family invitations and Plaid use their own routes. For an
-email-only web deployment, set `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false`
-and rebuild. Google remains available on web when the setting is unset.
+Supabase allowlist. Family invitations and Plaid use their own routes.
+
+Google appears in a configured web build when
+`EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN` is unset, empty or `true`. Set it to
+`false` and rebuild for email-only web sign-in. A reader who previously used
+Google can choose **Previously used Google?**, enter their existing verified
+email and select **Send reset link**. Opening the link in the initiating
+browser uses the standard recovery flow to set a Mintea password for the
+existing account. Confirm live provider and mail behavior separately.
 Android and iOS use their independent provider switches.
 
-Check that the deployed sign-in and email return pages serve
-`Cache-Control: no-store` and `Referrer-Policy: no-referrer`, including a
-legacy Home return with a code or error description when supported.
+Check that the deployed `/auth/callback`, `/auth/email-change`,
+`/reset-password`, `/family/accept`, `/sign-in` and `/verify-mfa` responses
+serve `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Check the
+same headers on a legacy Home return containing `code`, `error`, `error_code`
+or `error_description`. Ordinary Home requests keep their existing policy.
 [Web auth returns](../apps/mintea/lib/authFlow.ts) · [Native sign-in](STORE_BUILDS.md#native-provider-sign-in) · [Vercel headers](../vercel.json)
 
 ## Bank connection returns
