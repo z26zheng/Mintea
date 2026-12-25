@@ -188,10 +188,13 @@ closing cash. A same-day bill can clear before the deposit arrives.
 - **Start an eligible ledger.** Add a manual balance, link a bank, or open
   Budget without an account. A property can be added from the manual
   account form. If the visible accounts cannot take manual transactions,
-  Overview and Activity route entry to account setup. CSV import also
-  offers an eligible account path. After a manual account's ledger is
-  confirmed empty, Overview offers **Add your first transaction** and CSV
-  import. A manual account starts private. To share it, review the current
+  Overview and Activity route entry to account setup. Statement import also
+  offers an eligible account path. With one verified empty ledger, Recent
+  activity explains why an opening balance is separate or when to wait for
+  bank sync. **Import statement** appears for eligible accounts. Closing the
+  importer returns focus to that button or to Recent activity after the first
+  entry arrives. A manual ledger also offers **Add your first transaction**.
+  A manual account starts private. To share it, review the current
   Family audience and confirm before saving. An open transaction draft keeps
   its chosen account and asks you to review again if access changes.
   An opening balance is a balance observation. Recorded zeroes remain visible.

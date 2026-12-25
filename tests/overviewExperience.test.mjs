@@ -1324,7 +1324,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   function render() {
     slot = 0;
     actions.clear();
-    const priorImportRef = buttons.get('Import transactions')?.ref;
+    const priorImportRef = (buttons.get('Import statement') ?? buttons.get('Import transactions'))?.ref;
     if (priorImportRef) priorImportRef.current = null;
     buttons.clear();
     descriptions.clear();
@@ -1490,9 +1490,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     visibility: 'private', is_manual: true, current_balance_cents: 0 })]);
   const opened = render();
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
-  assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity.*No transactions yet.*Opening balances are tracked separately.*Import transactions/);
-  assert.equal(buttons.get('Import transactions').variant, 'ghost');
-  assert.equal(buttons.get('Import transactions').describedBy, undefined);
+  assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity.*No activity yet.*Opening balances are tracked separately.*Import statement/);
+  assert.equal(buttons.get('Import statement').variant, 'ghost');
+  assert.equal(buttons.get('Import statement').describedBy, undefined);
   assert.equal(actions.has('Weekly review'), false);
   assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
   actions.get('Tools')();
@@ -1593,11 +1593,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     width = 1280;
     render();
     measureContent({ nativeEvent: { layout: { width: 972 } } });
-    assert.match(hero(), /Balance chart.*Recent activity.*No transactions yet.*Import transactions.*December budget/);
+    assert.match(hero(), /Balance chart.*Recent activity.*No activity yet.*Import statement.*December budget/);
     assert.doesNotMatch(hero(), /December cash flow|See all/);
     reads.activity = { isPending: true };
     assert.match(hero(), /Balance chart.*Recent activity.*Checking recent activity.*December budget/);
-    assert.doesNotMatch(hero(), /No transactions yet|Import transactions|See all/);
+    assert.doesNotMatch(hero(), /No activity yet|Import (?:transactions|statement)|See all/);
     reads.activity = successful({ pages: [{ transactions: [purchase], nextPage: null }] });
     assert.match(hero(), /Balance chart.*Recent activity.*See all.*Groceries.*-\$12\.75.*December budget/);
     assert.doesNotMatch(hero(), /December cash flow|Checking recent activity/);
@@ -1694,20 +1694,20 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     const emptyRead = successful({ pages: [{ transactions: [], nextPage: null }] });
     reads.accounts = successful([linked]);
     reads.activity = emptyRead;
-    assert.match(render(), /Add transaction.*Weekly review.*Recent activity.*No bank transactions yet.*Let any bank sync finish before importing the same dates.*Import transactions/);
-    assert.equal(buttons.get('Import transactions').variant, 'ghost');
-    assert.ok(buttons.get('Import transactions').describedBy);
-    assert.equal(buttons.get('Import transactions').disabled, false);
-    actions.get('Import transactions')();
+    assert.match(render(), /Add transaction.*Weekly review.*Recent activity.*No bank activity yet.*Let any bank sync finish before importing the same dates.*Import statement/);
+    assert.equal(buttons.get('Import statement').variant, 'ghost');
+    assert.ok(buttons.get('Import statement').describedBy);
+    assert.equal(buttons.get('Import statement').disabled, false);
+    actions.get('Import statement')();
     assert.equal(routes.pop(), '/import');
     const returnFocus = routeFocus.pop();
-    assert.equal(returnFocus.opener.name, 'Import transactions');
+    assert.equal(returnFocus.opener.name, 'Import statement');
     assert.equal(returnFocus.fallback(), returnFocus.opener);
     refreshing = true;
-    assert.match(render(), /No bank transactions yet.*Let any bank sync finish before importing the same dates.*Import transactions/);
-    assert.equal(buttons.get('Import transactions').disabled, true);
+    assert.match(render(), /No bank activity yet.*Let any bank sync finish before importing the same dates.*Import statement/);
+    assert.equal(buttons.get('Import statement').disabled, true);
     assert.equal(returnFocus.fallback().name, 'Recent activity');
-    actions.get('Import transactions')();
+    actions.get('Import statement')();
     assert.equal(routes.includes('/import'), false);
     reads.accounts = successful([manual, linked]);
     assert.match(render(), /Wait for any bank sync to finish before importing the same dates.*existing account.*review possible duplicates.*Import transactions/);
@@ -1719,35 +1719,35 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     reads.activity = { ...emptyRead, isFetching: true };
     const revalidating = render();
     assert.match(revalidating, /Checking recent activity/);
-    assert.doesNotMatch(revalidating, /No bank transactions yet|Import transactions/);
+    assert.doesNotMatch(revalidating, /No bank activity yet|Import (?:transactions|statement)/);
     reads.activity = successful({ pages: [{ transactions: [{ ...purchase, account_id: linked.id }], nextPage: null }] });
     assert.match(render(), /Recent activity.*See all.*Groceries/);
     assert.equal(returnFocus.fallback().name, 'Recent activity');
 
     reads.activity = emptyRead;
     hideDetails = true;
-    assert.doesNotMatch(render(), /No bank transactions yet|Import transactions/);
+    assert.doesNotMatch(render(), /No bank activity yet|Import (?:transactions|statement)/);
     hideDetails = false;
     overviewCards = { ...overviewCards, hidden: [...overviewCards.hidden, 'activity'] };
-    assert.doesNotMatch(render(), /Recent activity|Import transactions/);
+    assert.doesNotMatch(render(), /Recent activity|Import (?:transactions|statement)/);
     assert.equal(calls.get('activity'), false);
     overviewCards = overviewLayout.DEFAULT_OVERVIEW;
 
     reads.accounts = successful([{ ...linked, owner_user_id: 'partner', visibility: 'family' }]);
     const sharedLedger = render();
-    assert.match(sharedLedger, /No bank transactions yet.*Bank activity appears here after it syncs/);
-    assert.doesNotMatch(sharedLedger, /Import transactions/);
+    assert.match(sharedLedger, /No bank activity yet.*Bank activity appears here after it syncs/);
+    assert.doesNotMatch(sharedLedger, /Import (?:transactions|statement)/);
 
     for (const unusable of [
       { ...linked, currency: 'JPY' }, { ...linked, is_hidden: true }, { ...linked, type: 'investment' },
       { ...linked, household_id: 'different-home' },
     ]) {
       reads.accounts = successful([unusable]);
-      assert.doesNotMatch(render(), /Import transactions|Let any bank sync finish/);
+      assert.doesNotMatch(render(), /Import (?:transactions|statement)|Let any bank sync finish/);
     }
     reads.accounts = successful([linked]);
     reads.activity = { ...emptyRead, isPlaceholderData: true };
-    assert.doesNotMatch(render(), /No bank transactions yet|Import transactions/);
+    assert.doesNotMatch(render(), /No bank activity yet|Import (?:transactions|statement)/);
     reads.accounts = previousAccounts;
     reads.activity = previousActivity;
   });
@@ -2432,8 +2432,8 @@ test('the recent activity card omits See all when it has no entries to open', ()
     '../ui': { Card: pass, Money: empty },
   });
   const props = { today: '2026-12-21', onRow: (...target) => opened.push(target) };
-  const noRows = renderToStaticMarkup(createElement(Activity, { ...props, rows: [], fallback: 'No transactions yet' }));
-  assert.match(noRows, /Recent activity.*No transactions yet/);
+  const noRows = renderToStaticMarkup(createElement(Activity, { ...props, rows: [], fallback: 'No activity yet' }));
+  assert.match(noRows, /Recent activity.*No activity yet/);
   assert.doesNotMatch(noRows, /See all/);
   const withRows = renderToStaticMarkup(createElement(Activity, { ...props, onAll: () => {}, rows: [
     { id: 'groceries', name: 'Groceries', category: 'Food', amountCents: -1000, currency: 'USD', date: props.today },

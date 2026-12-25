@@ -144,12 +144,12 @@
   font-size: clamp(3.875rem, 7.12vw, 7.25rem);
   font-weight: 650;
   line-height: 1;
-  letter-spacing: -.058em;
+  letter-spacing: -.041em;
   margin-left: -.046em;
 }
 .mt-hero h1 em { font-style: normal; color: var(--green); }
 @media (min-width: 841px) {
-  .mt-hero h1 { word-spacing: .035em; }
+  .mt-hero h1 { word-spacing: .06em; }
 }
 .mt-intro p {
   margin-top: clamp(24px, 2.4vw, 40px);
@@ -734,7 +734,7 @@
   .mt-account .mt-pill svg { display: none; }
   .mt-hero { grid-template-columns: minmax(0, 1fr); gap: 36px; padding-block: 44px 54px; }
   .mt-intro { width: 100%; }
-  .mt-hero h1 { font-size: clamp(50px, 14.38vw, 88px); line-height: .99; letter-spacing: -.044em; }
+  .mt-hero h1 { font-size: clamp(50px, 14.38vw, 88px); line-height: 1; letter-spacing: -.033em; word-spacing: .04em; }
   .mt-intro p { font-size: max(clamp(17px, 4.48vw, 22px), calc(9px + .5rem)); margin-top: 16px; line-height: 1.38; }
   .mt-actions { margin-top: 24px; gap: 21px; }
   .mt-actions .mt-plain { font-size: calc(8px + .4375rem); gap: 7px; }
