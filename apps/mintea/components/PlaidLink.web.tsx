@@ -40,12 +40,12 @@ export function LinkAccountButton({
   const failure = !isBusy && phase === 'idle' ? (itemId ? localError : error) : null;
   const needsConnectionReview = !itemId && Boolean(failure && reviewConnections);
   const savingConnection = !itemId && exchangePending;
-  const preferImport = Boolean(failure && recommendStatementImport && (itemId || alternatives?.importCsv) &&
-    !savingConnection && !needsConnectionReview);
+  const offerSimplefin = Boolean(failure && recommendStatementImport && !savingConnection && !needsConnectionReview);
+  const preferImport = offerSimplefin && Boolean(itemId || alternatives?.importCsv);
   const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview && !preferImport;
   const failurePanel = failure && (!itemId || preferImport) ? <PlaidLinkFailure message={failure} alternatives={savingConnection ? undefined : alternatives}
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
-    preferImport={preferImport} /> : null;
+    preferImport={preferImport} offerSimplefin={offerSimplefin} /> : null;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
       {preferImport ? failurePanel : null}

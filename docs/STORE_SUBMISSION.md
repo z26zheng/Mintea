@@ -81,9 +81,10 @@ text. It also requests `/`, `/help`, `/privacy` and `/delete-account` from the
 approved site without signing in. Each URL must serve HTML directly over
 HTTPS, declare its own canonical URL, and show the configured publisher and
 support mailbox with JavaScript disabled. Each page must have its own Mintea
-tab title, matching Open Graph and Twitter titles, and **Mintea** as the
-Open Graph site name. The pages must point to the same web client, and the
-deletion page must link to the private browser review.
+tab title, with matching Open Graph and Twitter titles. The Open Graph
+site name and both web shortcut names (`application-name` and
+`apple-mobile-web-app-title`) must be **Mintea**. The pages must point to
+the same web client, and the deletion page must link to the private browser review.
 The browser deletion review and the five account return destinations
 must serve the same app as Home, including a usable app root. The check
 visits each signup, Google sign-in, password reset and email change
@@ -264,19 +265,29 @@ existing guides, recovery steps and public general-issues link available.
 Before entering the store URLs, verify the signed-out pages with JavaScript
 enabled and disabled, check the native guides, and confirm the release owner
 receives and can respond to messages sent to the published address.
-An inbound forwarding rule can deliver verification and support mail to an
-existing inbox. Before publishing, test an external delivery, then check the
-visible sender and reply address on a response. A forwarding rule alone
-does not provide an outbound mailbox.
+If support mail forwards to an existing inbox, configure a separate outbound
+sender for the public role address. Test delivery from outside the domain
+and confirm the response uses that role address for both From and Reply-To.
+
+### Sign-in and email display names
+
+- Set the OAuth consent screen app name to **Mintea** for Google and any
+  enabled Apple sign-in flow. Preview the name presented on the actual release
+  sign-in paths.
+- Set the sender display name to **Mintea** for Supabase Auth SMTP, Resend
+  product email (`EMAIL_FROM`), and support replies. Check the visible
+  sender, reply address, and link destination in controlled messages before
+  sending to users. Use the approved public origin for new links.
 
 ## Publisher setup and remaining gates
 
 ### Verify the organization record
 
-Use the exact legal name on the current formation record, including its
-entity suffix and any registered name change. Keep **Mintea** as the app
-name in both stores. A registered LLC can be eligible for organization
-enrollment. The stores verify the entity and its representative’s authority.
+Independently confirm the exact legal name, including its entity suffix, against
+the current formation record and each store’s verified organization record.
+Use the confirmed name for the Apple seller, Google Play public developer
+and public web publisher. Use **Mintea** for both app listings. The stores
+verify the entity and its representative’s authority.
 
 1. Ask the authorized representative to confirm the formation jurisdiction,
    legal name, and current headquarters or business address. Check the

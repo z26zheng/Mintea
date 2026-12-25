@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useRouter, type Href } from 'expo-router';
 import { Text, View } from 'react-native';
 
-import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnectionNavigation';
+import { bankConnectionIntent, bankConnectionsHref, simplefinAccessLabel, simplefinImportHref } from '../lib/bankConnectionNavigation';
 import { useRouteModal } from '../lib/routeModal';
 import { Button } from './ui';
 
@@ -29,15 +29,17 @@ export function PlaidStatementHelp() {
           <Text className={detail}>{statementAccountGuidance}</Text>
           <Button label="Import a statement" variant="secondary"
             onPress={(event) => open('/import', event.currentTarget, () => trigger.current)} />
+          <Button label={simplefinAccessLabel} variant="ghost"
+            onPress={(event) => open(simplefinImportHref, event.currentTarget, () => trigger.current)} />
         </View>
       ) : null}
     </View>
   );
 }
 
-export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport }: {
+export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport, offerSimplefin }: {
   message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; differentBank?: boolean;
-  showAlternativeActions?: boolean; preferImport?: boolean;
+  showAlternativeActions?: boolean; preferImport?: boolean; offerSimplefin?: boolean;
 }) {
   const open = useRouteModal();
   const router = useRouter();
@@ -76,6 +78,8 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
           {alternatives ? <Button label="Add manual account" variant="secondary"
             onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} /> : null}
           {!preferImport ? importAction : null}
+          {offerSimplefin ? <Button label={simplefinAccessLabel} variant="ghost"
+            onPress={(event) => open(simplefinImportHref, event.currentTarget, () => heading.current)} /> : null}
         </>
       ) : null}
     </View>

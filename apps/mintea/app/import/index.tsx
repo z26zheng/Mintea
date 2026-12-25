@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from 'react';
 import { AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { useIsFocused, useNavigation, useRoute, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -165,6 +165,8 @@ function reviewSimplefinMatches(matches: SimplefinMatches, accounts: readonly Ac
 
 function Import() {
   const { client, session, sessionScope } = useAuth();
+  const { source } = useLocalSearchParams<{ source?: string | string[] }>();
+  const openSimplefinOnArrival = useRef(source === 'simplefin');
   const profile = useQuery({ ...profileQuery(client), enabled: !!session });
   const today = useReportingDate(profile.data?.timezone ?? 'UTC');
   const readerId = session?.user.id;
@@ -173,6 +175,7 @@ function Import() {
   const dismiss = useDismiss('/(tabs)/settings');
   const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0, cleared: false }));
   if (scene.scope !== sessionScope) {
+    openSimplefinOnArrival.current = false;
     setScene({ scope: sessionScope, revision: scene.revision + 1, cleared: false });
     return null;
   }
@@ -186,14 +189,16 @@ function Import() {
   );
   return <ImportWorkflow key={JSON.stringify([readerId, householdId, scene.revision])} client={client} readerId={readerId}
     householdId={householdId} sessionScope={sessionScope}
+    openSimplefinOnArrival={openSimplefinOnArrival}
     cleared={scene.cleared} retirePreview={(interrupted) => setScene((current) => current === scene
       ? { scope: sessionScope, revision: scene.revision + 1, cleared: interrupted } : current)}
     profileUnavailable={profileUnavailable} retryProfile={() => profile.refetch()} today={today} />;
 }
 
-function ImportWorkflow({ client, readerId, householdId, sessionScope, today, profileUnavailable, retryProfile, cleared, retirePreview }: {
+function ImportWorkflow({ client, readerId, householdId, sessionScope, today, profileUnavailable, retryProfile, cleared, retirePreview, openSimplefinOnArrival }: {
   client: MinteaClient; readerId: string; householdId: string; sessionScope: object;
   today: string; profileUnavailable: boolean; retryProfile: () => void;
+  openSimplefinOnArrival: RefObject<boolean>;
   cleared: boolean; retirePreview: (interrupted: boolean) => void;
 }) {
   const router = useRouter();
@@ -214,6 +219,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const resumed = savedSetup?.sessionScope === sessionScope ? savedSetup : undefined;
   const [resumeFocus, setResumeFocus] = useState(Boolean(resumed));
   const [source, setSource] = useState<StatementSource | null>(resumed?.source ?? null);
+  useLayoutEffect(() => {
+    if (source) openSimplefinOnArrival.current = false;
+  }, [source, openSimplefinOnArrival]);
   const [bridge, setBridge] = useState<BridgePreview | null>(null);
   const liveBridge = useRef<SimplefinSnapshot | null>(null);
   const coveredBridge = useRef(false);
@@ -1009,6 +1017,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   async function chooseFile() {
     if (activeRequest.current || pendingSourceChange.current || bridgeBusy || bridge || !isCurrentSession()) return;
+    openSimplefinOnArrival.current = false;
     activeRequest.current = true;
     const attempt = currentReview.current;
     const opener = focus.captureOrigin();
@@ -1229,6 +1238,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   </View>
                   {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
                   {!source ? <SimplefinConnection disabled={exitBusy || profileUnavailable || !!exit.confirmation}
+                    openOnArrival={openSimplefinOnArrival}
                     destinations={bridgeDestinationState}
                     isAccessCurrent={bridgeAccessIsCurrent}
                     onAddDestination={accountEditorBlocked ? undefined : (opener, preview) =>

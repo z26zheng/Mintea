@@ -100,7 +100,7 @@ function harness(invoke, acceptsChoice = () => true) {
   const ui = { focus: true, profile: { id: ownerId, household_id: householdId }, scope: {},
     platform: 'ios', nativeSimplefin: true,
     destinations: { state: 'ready', currencies: ['USD', 'EUR'] },
-    buttons: new Map(), accessibleButtons: new Map(), notices: [], text: [], busy: [], chosen: [] };
+    buttons: new Map(), accessibleButtons: new Map(), notices: [], text: [], busy: [], chosen: [], focusRequests: [] };
   const effects = new Map();
   const callbacks = {};
   const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
@@ -121,7 +121,7 @@ function harness(invoke, acceptsChoice = () => true) {
     const slots = effects.get(instance) ?? [];
     effects.set(instance, slots);
     const slot = cursor++;
-    if (!depsEqual(slots[slot]?.deps, deps)) {
+    if (!deps || !depsEqual(slots[slot]?.deps, deps)) {
       effectsToRun.push(() => {
         slots[slot]?.cleanup?.();
         slots[slot] = { deps, cleanup: setup() };
@@ -162,6 +162,9 @@ function harness(invoke, acceptsChoice = () => true) {
     '../lib/auth': { useAuth: () => ({
       client, session: { user: { id: ownerId } }, sessionScope: ui.scope, queryViewer: ownerId,
       mfaStatus: 'ready', isCurrentSession: () => true,
+    }) },
+    '../lib/useInlineFocus': { useInlineFocus: () => ({
+      request: (target) => ui.focusRequests.push(target), target: () => undefined, cancel() {},
     }) },
     '../lib/simplefin': adapter,
     '../lib/requestDeadline': { withQueryDeadline },
@@ -214,7 +217,7 @@ function harness(invoke, acceptsChoice = () => true) {
         ui.chosenSnapshot = snapshot;
         return true;
       }, onBusyChange: (busy) => ui.busy.push(busy), destinations: ui.destinations,
-      isAccessCurrent: () => ui.accessCurrent !== false, onAddDestination: ui.onAddDestination }));
+      isAccessCurrent: () => ui.accessCurrent !== false, onAddDestination: ui.onAddDestination, openOnArrival: ui.openOnArrival }));
     for (const [key, component] of state) {
       if (seen.has(key)) continue;
       for (const entry of effects.get(component) ?? []) entry?.cleanup?.();
@@ -232,6 +235,38 @@ function harness(invoke, acceptsChoice = () => true) {
   const settle = async () => { await new Promise((resolve) => setImmediate(resolve)); render(); };
   return { ui, press, render, settle, callbacks, blurWindow: () => window.dispatchEvent(new Event('blur')) };
 }
+
+test('a bank setup shortcut opens the status panel once after access verification', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const actions = [];
+    const app = harness(async (_name, { body }) => {
+      actions.push(body.action);
+      return ok({ ...status, connectionId: null });
+    });
+    const openOnArrival = { current: true };
+    Object.assign(app.ui, { platform, nativeSimplefin: false, openOnArrival, accessCurrent: false });
+    app.render();
+    await app.settle();
+    assert.deepEqual(actions, []);
+    assert.equal(openOnArrival.current, true);
+
+    app.ui.accessCurrent = true;
+    app.render();
+    app.render();
+    await app.settle();
+    assert.equal(openOnArrival.current, false);
+    assert.deepEqual(actions, ['status']);
+    assert.equal(app.ui.buttons.has('Connect SimpleFIN'), platform === 'web');
+    assert.equal(app.ui.buttons.has('Preview transactions'), false);
+    if (platform === 'web') assert.match(app.ui.text.join(' '), /separate paid service/);
+    app.press('Close SimpleFIN');
+    app.render();
+    await app.settle();
+    assert.deepEqual(actions, ['status']);
+    assert.deepEqual(app.ui.focusRequests, ['heading', 'trigger']);
+    assert.equal(app.ui.buttons.has(platform === 'web' ? 'Open SimpleFIN' : 'Manage SimpleFIN connection'), true);
+  }
+});
 
 test('default-closed iOS and Android show connection management without setup or preview', async () => {
   for (const platform of ['ios', 'android']) for (const nativeSimplefin of [undefined, false, 'true']) {

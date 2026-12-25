@@ -47,10 +47,10 @@ const { parseCamtStatement } = loadModule('packages/core/src/domain/camtStatemen
 const { simplefinAccountLabel } = loadModule('apps/mintea/components/SimplefinConnection.tsx', {
   'react/jsx-runtime': {}, react: {}, 'react-native': {}, '@tanstack/react-query': {}, 'expo-router': {}, '@mintea/core': {},
   'expo-constants': { __esModule: true, default: {} },
-  '../lib/auth': {}, '../lib/simplefin': {}, '../lib/requestDeadline': {}, './PublicResources': {}, './ui': {},
+  '../lib/auth': {}, '../lib/simplefin': {}, '../lib/requestDeadline': {}, '../lib/useInlineFocus': {}, './PublicResources': {}, './ui': {},
 });
 
-function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web') {
+function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web', importSource) {
   const slots = [];
   const receipt = createAccountFormReceipt();
   const scope = () => accountAccessFingerprint('reader', [{ user_id: 'reader', household_id: 'home', role: 'owner' }],
@@ -174,6 +174,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       } },
     },
     'expo-router': {
+      useLocalSearchParams: () => ({ source: importSource }),
       useRouter: () => ({ dismissTo: (target) => { depart(['dismissTo', target]); destinations.push(target); } }),
       useNavigation: () => navigation,
       usePathname: () => '/import',
@@ -434,6 +435,26 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     },
   };
 }
+
+test('the bank setup shortcut can open SimpleFIN and an ordinary file choice retires the shortcut', async () => {
+  assert.equal(workflow().show().bridge.openOnArrival.current, false);
+  assert.equal(workflow(undefined, undefined, undefined, 'web', ['simplefin']).show().bridge.openOnArrival.current, false);
+
+  const view = workflow(undefined, undefined, undefined, 'web', 'simplefin');
+  const first = view.show();
+  assert.equal(first.bridge.openOnArrival.current, true);
+  await first.button('Choose statement file').onPress();
+  assert.equal(first.bridge.openOnArrival.current, false);
+  assert.ok(view.show().columnMapping);
+  assert.deepEqual(view.requests, []);
+
+  const switched = workflow(undefined, undefined, undefined, 'web', 'simplefin');
+  const opened = switched.show().bridge;
+  switched.replaceReader('another-reader');
+  switched.show();
+  assert.equal(opened.openOnArrival.current, false);
+  assert.equal(switched.show().bridge.openOnArrival.current, false);
+});
 
 test('Import hands SimpleFIN only verified eligible destinations and fences a late account choice', () => {
   const view = workflow([account]);

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, View } from 'react-native';
-import { useIsFocused, useRouter } from 'expo-router';
+import { useIsFocused, useRouter, type Href } from 'expo-router';
 
-import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnectionNavigation';
+import { bankConnectionIntent, bankConnectionsHref, simplefinAccessLabel, simplefinImportHref } from '../lib/bankConnectionNavigation';
 import { clearPlaidWebAttempt } from '../lib/plaidWebReturn';
 import { takeInitialPlaidWebReturn } from '../lib/plaidWebStartup';
 import { usePlaidExchangeReview } from '../lib/usePlaidConnect';
@@ -74,9 +74,9 @@ export function PlaidBankReturn() {
   const preferImport = canImport && recommendStatementImport;
   const reviewAction = <Button label="Review bank connections" variant={preferImport ? 'secondary' : 'primary'}
     disabled={finishing || checkingReturn} onPress={connections} />;
-  function importStatement() {
+  function openImport(href: Href) {
     if (canImport && isCurrentSession() && getStartRevision() === attemptRevision && store?.getRevision() === reviewRevision) {
-      router.replace('/import');
+      router.replace(href);
     }
   }
   const message = finishing ? 'Checking the result with your bank…'
@@ -109,7 +109,8 @@ export function PlaidBankReturn() {
                 {preferImport ? 'Choose the matching existing account and review the transactions before importing.'
                   : 'Check for a saved connection first. If you import a statement, choose the matching existing account and review the transactions.'}
               </Text>
-              <Button label="Import statements" variant={preferImport ? 'primary' : 'secondary'} onPress={importStatement} />
+              <Button label="Import statements" variant={preferImport ? 'primary' : 'secondary'} onPress={() => openImport('/import')} />
+              {preferImport ? <Button label={simplefinAccessLabel} variant="ghost" onPress={() => openImport(simplefinImportHref)} /> : null}
               {preferImport ? reviewAction : null}
             </>
           ) : null}

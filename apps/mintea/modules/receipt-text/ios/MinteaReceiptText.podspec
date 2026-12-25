@@ -2,7 +2,7 @@ Pod::Spec.new do |s|
   s.name           = 'MinteaReceiptText'
   s.version        = '1.0.0'
   s.summary        = 'Local receipt text recognition for Mintea'
-  s.homepage       = 'https://mintea.app'
+  s.homepage       = 'https://mintea-ai.app/'
   s.license        = { :type => 'Proprietary' }
   s.author         = 'Mintea'
   s.source         = { :git => '' }

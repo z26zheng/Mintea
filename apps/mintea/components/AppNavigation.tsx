@@ -291,9 +291,9 @@ export function AppNavigation({ current }: { current?: string }) {
     const badge = count > 0 && (dest === inbox || (isCompact && dest === more));
     const label = rail ? dest.short ?? dest.label : dest.label;
     const color = active ? (isDark ? '#A3EFC7' : '#006342') : colors.textMuted;
-    const webLabelSize = isCompact && narrowPhone ? 'text-[0.625rem]' : isCompact || rail ? 'text-[0.6875rem]'
+    const webLabelSize = isCompact && !narrowPhone ? 'text-xs' : isCompact || rail ? 'text-[0.6875rem]'
       : footerHelp ? 'text-[0.8125rem]' : 'text-[0.9375rem]';
-    const nativeLabelSize = isCompact ? (narrowPhone ? 10 : 11) : rail ? 11 : footerHelp ? 13 : 15;
+    const nativeLabelSize = isCompact ? (narrowPhone ? 11 : 12) : rail ? 11 : footerHelp ? 13 : 15;
     const tabBasis = wrapTabs ? (threeColumns && phone.indexOf(dest) < 3 ? 'basis-[33%]' : 'basis-1/2')
       : narrowPhone ? 'basis-[3.1875rem]' : 'basis-[3.5625rem]';
     const tabFlex = web ? `grow shrink-0 gap-[2px] px-[2px] py-[4px] ${tabBasis}`

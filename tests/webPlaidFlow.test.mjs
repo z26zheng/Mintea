@@ -7,7 +7,7 @@ import { MutationObserver, QueryClient, QueryObserver } from '@tanstack/react-qu
 import ts from 'typescript';
 
 import { localSessionId } from '../apps/mintea/lib/authSession.ts';
-import { bankConnectionsHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
+import { bankConnectionsHref, simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import * as callback from '../apps/mintea/lib/plaidWebCallback.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { createWebPlaidLauncher } from '../apps/mintea/lib/webPlaidLink.ts';
@@ -115,7 +115,8 @@ function returnFixture() {
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Text: 'Text', View: 'View' },
     'expo-router': { useIsFocused: () => true, useRouter: () => ({ replace: (route) => routes.push(route) }) },
-    '../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: () => { clearIntent++; } } },
+    '../lib/bankConnectionNavigation': { bankConnectionsHref, simplefinAccessLabel, simplefinImportHref,
+      bankConnectionIntent: { clear: () => { clearIntent++; } } },
     '../lib/plaidWebReturn': { clearPlaidWebAttempt: () => assert.fail('Return cleanup belongs to the resumed flow') },
     '../lib/plaidWebStartup': { takeInitialPlaidWebReturn: () => receivedRedirectUri },
     '../lib/usePlaidConnect': { usePlaidExchangeReview: () => scope },
@@ -187,9 +188,9 @@ test('an expired browser return offers generic import only after its scoped chec
   assert.equal(checks.length, 1);
 });
 
-test('a known unsupported bank return prefers Import only after checking for a saved connection', async () => {
+test('a known unsupported bank return offers statement and SimpleFIN import only after checking for a saved connection', async () => {
   for (const outcome of ['none', 'uncertain']) {
-    const { expire, flow, checks, render, routes } = returnFixture();
+    const { expire, flow, checks, render, routes, beginAttempt } = returnFixture();
     expire();
     flow.error = 'Plaid can’t sync this bank. You can import a statement from your bank.';
     flow.recommendStatementImport = true;
@@ -198,10 +199,15 @@ test('a known unsupported bank return prefers Import only after checking for a s
     await flush();
     const { actions } = render();
     if (outcome === 'none') {
-      assert.deepEqual([...actions.keys()], [importLabel, reviewLabel]);
+      assert.deepEqual([...actions.keys()], [importLabel, simplefinAccessLabel, reviewLabel]);
       assert.equal(actions.get(importLabel).variant, 'primary');
       actions.get(importLabel).onPress();
-      assert.deepEqual(routes, ['/import']);
+      const bridgeAction = actions.get(simplefinAccessLabel);
+      bridgeAction.onPress();
+      assert.deepEqual(routes, ['/import', simplefinImportHref]);
+      beginAttempt();
+      bridgeAction.onPress();
+      assert.deepEqual(routes, ['/import', simplefinImportHref]);
     } else {
       assert.deepEqual([...actions.keys()], [reviewLabel]);
       assert.equal(actions.get(reviewLabel).variant, 'primary');

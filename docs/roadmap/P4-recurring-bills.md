@@ -47,7 +47,11 @@ text sizes the controls wrap so each label remains visible.
   the due date preserves an existing paid or skipped mark. A matched
   payment can appear on its actual posting day. The series is unchanged.
 - **Check what's due.** Upcoming totals unpaid charges over 7, 14, or 30 days
-  by currency. The calendar distinguishes estimates, tracked due dates,
+  by currency. If an estimate could duplicate a tracked bill, Upcoming and
+  Overview show how much of that currency’s total may overlap. The estimate
+  stays visible even when the match is uncertain. The 30-day warning covers
+  the entire list, including items below the first three rows on Overview.
+  The calendar distinguishes estimates, tracked due dates,
   posted or paid items, and skipped dates. **Today** follows the household
   reporting date. A date you picked remains tied to that calendar day.
   On web, arrow keys move by days or weeks and Page Up or Down changes months.

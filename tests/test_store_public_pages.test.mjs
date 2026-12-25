@@ -69,6 +69,8 @@ function markup(path, {
     ? `<!-- <noscript>${fallback}</noscript> -->` : `<noscript>${fallback}</noscript>`;
   const title = pageTitles[path];
   const metadata = title ? `<title>${title}</title>
+    <meta name="application-name" content="Mintea">
+    <meta name="apple-mobile-web-app-title" content="Mintea">
     <meta property="og:site_name" content="Mintea">
     <meta property="og:title" content="${title}">
     <meta name="twitter:title" content="${title}">` : '';
@@ -505,12 +507,15 @@ test('rejects stale shells, incorrect publisher contact, canonical URLs, and sta
   }
 });
 
-test('rejects missing, conflicting, duplicated, or stale public titles and site name', async () => {
+test('rejects missing, conflicting, duplicated, or stale public titles and app names', async () => {
   const cases = [
     ['/', /<title>[^<]*<\/title>/, 'tab title', '<title>unexpected-private-title</title>'],
     ['/help', /<meta property="og:title"[^>]*>/, 'og:title', '<meta property="og:title" content="Privacy policy · Mintea">'],
     ['/privacy', /<meta name="twitter:title"[^>]*>/, 'twitter:title', '<meta name="twitter:title" content="unexpected-private-title">'],
     ['/delete-account', /<meta property="og:site_name"[^>]*>/, 'og:site_name', '<meta property="og:site_name" content="Mintea Publishing">'],
+    ['/', /<meta name="application-name"[^>]*>/, 'application-name', '<meta name="application-name" content="unexpected-private-title">'],
+    ['/help', /<meta name="apple-mobile-web-app-title"[^>]*>/, 'apple-mobile-web-app-title',
+      '<meta name="apple-mobile-web-app-title" content="unexpected-private-title">'],
   ];
   for (const [path, search, field, stale] of cases) {
     const original = markup(path);

@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
-const appName = JSON.parse(readFileSync(new URL('../apps/mintea/app.json', import.meta.url), 'utf8')).expo?.name;
+const { expo } = JSON.parse(readFileSync(new URL('../apps/mintea/app.json', import.meta.url), 'utf8'));
+const appName = expo?.name;
 assert(appName === 'Mintea', 'Check the public app name in the Expo config.');
+assert((expo.web?.name ?? appName) === appName, 'The Expo web app name must match the public app name.');
 
 const listings = [
   {

@@ -422,6 +422,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const reports = () => router.navigate({ pathname: '/(tabs)/reports', params: { currency, fromOverview: '1' } });
   const cashFlowReport = () => router.navigate({ pathname: '/(tabs)/reports', params: { currency, reportStart: range.start, reportEnd: range.end } });
   const budget = () => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
+  const openBills = () => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } });
   const entryAccounts = manualActivityAccounts(accounts, household, profile.id);
   const setup = verified ? entryAccounts.setup : null;
   const add = () => open(setup ? { pathname: '/account/new', params: { recordActivity: '1' } } : '/transaction/new',
@@ -560,6 +561,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const condensed = phoneToolbar && (shortLandscape || width / textScale < 245);
   const phoneActionWidth = Math.max(0, Math.min(actionWidth, width - 32 * (Platform.OS === 'web' && !condensed ? textScale : 1)));
   const phoneReadableWidth = phoneActionWidth / textScale;
+  const billsShortcut = phoneToolbar && details && prefs.ready && visible.includes('bills');
   const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
   // An account-free review can still show independently tracked bills.
   const billOnlyReview = details && !hasAccounts &&
@@ -592,6 +594,13 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   );
   const settingsControls = phoneToolbar ? (
     <View role="group" accessibilityLabel="Overview controls" className="max-w-full shrink-0 flex-row flex-wrap items-center gap-1">
+      {billsShortcut ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Bills" onPress={openBills}
+          className={`min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] max-w-full flex-row items-center justify-center gap-1 rounded-xl border border-ink-200 bg-white px-1.5 py-1 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
+          {phoneReadableWidth >= 414 ? <Ionicons name="calendar-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
+          <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] text-ink-800 dark:text-ink-100 web:!leading-5">Bills</Text>
+        </Pressable>
+      ) : null}
       {privacyButton}
       <Pressable ref={(node) => { optionsTrigger.current = node; returnOptionsFocus(node); }}
         accessibilityRole="button" accessibilityLabel={overviewToolsLabel}
@@ -603,7 +612,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           ? 'bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800'
           : 'bg-ink-100/75 hover:bg-ink-100 active:bg-ink-200 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800'}`}>
         <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] web:!leading-5 text-ink-700 dark:text-ink-100 web:[overflow-wrap:anywhere]">{overviewToolsLabel}</Text>
-        {phoneReadableWidth >= 320 && !compactWeeklyRow ? <Ionicons name={optionsOpen ? 'chevron-up' : 'chevron-down'} size={14}
+        {phoneReadableWidth >= (billsShortcut ? 380 : 320) && !compactWeeklyRow ? <Ionicons name={optionsOpen ? 'chevron-up' : 'chevron-down'} size={14}
           color={colors.textMuted} accessible={false} aria-hidden /> : null}
       </Pressable>
       {Platform.OS === 'web' && toolsDescription ? (
@@ -632,7 +641,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   );
   const actions = (
     <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={textScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
-      controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar} weeklyInTools={weeklyInTools}
+      controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar} weeklyInTools={weeklyInTools} billsShortcut={billsShortcut}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget,
         () => (phoneToolbar ? optionsTrigger.current : null) ?? addAction.current)}
       review={reviewAction} queue={reviewQueue}
@@ -733,7 +742,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     bills: (
       <ComingUp entries={bills} today={today}
         hasTrackedBills={recurring.hasSavedBillSchedules}
-        onPress={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } })}
+        onPress={openBills}
         onDay={(billDay) => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'calendar', billDay } })}
         onAdd={() => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'add' } })}
         fallback={billRead === 'unavailable' ? (
