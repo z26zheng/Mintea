@@ -85,9 +85,10 @@ function Position({ row, totalCents, initiallyOpen, onEdit, onHistory, onLots }:
 }
 
 export function PortfolioAccount({
-  item, positions, currency, totalCents, own, filtered, expandedPosition, onAdd, onEdit, onHistory, onLots, onScope,
+  item, accountLabel, positions, currency, totalCents, own, filtered, expandedPosition, onAdd, onEdit, onHistory, onLots, onScope,
 }: {
   item: Portfolio['coverage'][number];
+  accountLabel: string;
   positions: ValuedHolding[];
   currency: string;
   totalCents: number;
@@ -119,7 +120,7 @@ export function PortfolioAccount({
   }
 
   const accountName = (
-    <Text accessibilityRole="header" aria-level={3} numberOfLines={2} className="text-lg font-semibold text-ink-900 dark:text-ink-50">{item.account.name}</Text>
+    <Text accessibilityRole="header" aria-level={3} className="text-lg font-semibold text-ink-900 dark:text-ink-50">{accountLabel}</Text>
   );
 
   return (
@@ -127,7 +128,7 @@ export function PortfolioAccount({
       <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-5">
         <View className="min-w-[170px] flex-1">
           {onScope ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={`View holdings in ${item.account.name}`} onPress={onScope}
+            <Pressable accessibilityRole="button" accessibilityLabel={`View holdings in ${accountLabel}`} onPress={onScope}
               className={`min-h-10 flex-row items-center gap-2 self-start rounded-lg pr-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
               {accountName}
               <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />

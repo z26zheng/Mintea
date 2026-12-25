@@ -3,13 +3,16 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import * as model from '../packages/core/src/domain/investmentReturn.ts';
+import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { addBillDays } from '../packages/core/src/domain/recurring.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 
 const today = '2026-12-21';
 const opening = '2026-11-20';
 const closing = '2026-12-20';
-const account = (id, name, currency = 'USD') => ({ id, name, currency, household_id: 'household' });
+const account = (id, name, currency = 'USD') => ({
+  id, name, currency, household_id: 'household', owner_user_id: 'viewer', type: 'investment', is_manual: true,
+});
 const accounts = [account('a', 'Brokerage'), account('b', 'Retirement'), account('c', 'College')];
 const snapshot = (start, end, flows = []) => ({ snapshots: [
   { date: opening, balanceCents: start, currency: 'USD' }, { date: closing, balanceCents: end, currency: 'USD' },
@@ -46,6 +49,7 @@ function fixture(t, available = accounts) {
         return journals[selected.id];
       } },
     '../../lib/requestDeadline': { withQueryDeadline: (signal, read) => read(signal) },
+    '../../lib/accountDisambiguation': accountDisambiguation,
     '../budget/BudgetDialog': { BudgetDialog: 'Dialog' },
     '../DateInput': { DateInput: 'DateInput' },
     '../ui': { Button: 'Button', DecorativeIcon: 'Icon', Money: 'Money' },
@@ -54,7 +58,8 @@ function fixture(t, available = accounts) {
   const exports = {};
   new Function('require', 'exports', outputText)((name) => modules[name], exports);
   t.after(() => cleanup?.());
-  const props = { accounts: available, client: {}, currency: 'USD', today, close: () => { active = false; }, isCurrentSession: () => active };
+  const qualifiers = accountDisambiguation.distinguishAccounts(available, new Map(), { viewerId: 'viewer', householdId: 'household' });
+  const props = { accounts: available, qualifiers, client: {}, currency: 'USD', today, close: () => { active = false; }, isCurrentSession: () => active };
   function render() {
     index = 0;
     const nodes = [];
@@ -105,6 +110,35 @@ test('reads only the two selected accounts and compares reviewed returns at iden
   screen.render().date('Closing date').onChange('2026-12-19');
   assert.match(screen.render().text, /no usable USD balance on 2026-12-19/);
   assert.doesNotMatch(screen.render().text, /15.00%|10.00%/);
+});
+
+test('same-name accounts keep their visible and accessible labels through review and results', async (t) => {
+  for (const masks of [true, false]) {
+    const same = [
+      { ...account('b', 'Brokerage'), mask: masks ? '6789' : null },
+      { ...account('a', 'Brokerage'), mask: masks ? '1234' : null },
+      account('c', 'Other'),
+    ];
+    const screen = fixture(t, same);
+    const labels = masks
+      ? ['Brokerage · Ending in 6789', 'Brokerage · Ending in 1234']
+      : ['Brokerage · Account 2', 'Brokerage · Account 1'];
+    for (const label of labels) {
+      const option = screen.render().checkbox(label);
+      assert.equal(option?.accessibilityLabel, label);
+      option.onPress();
+    }
+    assert.deepEqual(screen.reads, []);
+    await screen.press('Check recorded balances');
+    assert.deepEqual(screen.reads.map(({ id }) => id), ['b', 'a']);
+    for (const label of labels) assert.equal(screen.render().text.split(label).length, 3);
+    screen.render().checkbox('I verified').onPress();
+    await screen.press('Compare returns');
+    const results = screen.render().text.split('Account returns').at(-1);
+    assert.ok(results.includes(labels[0]) && results.includes(labels[1]));
+    assert.match(results.slice(results.indexOf(labels[0]), results.indexOf(labels[1])), /10\.00%/);
+    assert.match(results.slice(results.indexOf(labels[1])), /15\.00%/);
+  }
 });
 
 test('changed evidence requires renewed review and missing flow-day balances stay visibly unavailable', async (t) => {

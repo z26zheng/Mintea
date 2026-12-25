@@ -45,6 +45,7 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
         return [state[index], (next) => { state[index] = typeof next === 'function' ? next(state[index]) : next; }];
       },
       useRef(initial) { const index = slot++; return state[index] ??= { current: initial }; },
+      useCallback: (callback) => callback,
       useMemo: (compute) => compute(),
       useEffect(effect, deps) {
         const index = slot++;

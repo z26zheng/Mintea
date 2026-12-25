@@ -10,7 +10,7 @@ import { decimalFormAmount } from '../apps/mintea/lib/formKeyboard.ts';
 
 const start = '2026-11-20';
 const end = '2026-12-20';
-const props = { client: {}, account: { id: 'account', name: 'Brokerage', household_id: 'home', currency: 'USD',
+const props = { client: {}, accountLabel: 'Brokerage', account: { id: 'account', name: 'Brokerage', household_id: 'home', currency: 'USD',
   visibility: 'private', owner_user_id: 'reader' }, viewer: 'reader', today: '2026-12-21', visible: true, close() {} };
 const balance = (date, balanceCents) => ({ date, balanceCents, currency: 'USD' });
 const snapshot = (close = 121_000, flows = []) => ({ snapshots: [balance(end, close), balance(start, 100_000)], flows });
