@@ -208,10 +208,11 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
-The December 25 local upgrade at `aea1251c` reached contract
+The December 25 local upgrade at `76b6f402` reached contract
 `20261225134000` after 240 migrations. The fixture kept seven accounts,
 303 transactions and 2,708 balance observations. All 61 API scenarios
-passed. Separate simulations exercised credit, bills and savings.
+passed, and the release gate rejected 58 changes to the balance coverage
+contract. Separate simulations exercised credit, bills and savings.
 An earlier check at `74314a17` also verified 15 authenticated bank callbacks.
 
 The [custom site](https://mintea-ai.app/) serves the earlier production

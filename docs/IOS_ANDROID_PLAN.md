@@ -18,7 +18,8 @@ testing before distribution. [Candidate verification](PRODUCT_REVIEW.md#current-
 
 At `aea1251c` all 21 Expo Doctor checks, generated project checks and
 both offline bundle validations passed with synthetic configuration.
-These checks cover the exported clients. Store signing, enrollment,
+The iOS Release simulator app also passed local signature verification.
+Its bundle used the loopback test service. Store signing, enrollment,
 hosted release validation and hardware verification remain open.
 
 ### Daily tasks to verify on both platforms
