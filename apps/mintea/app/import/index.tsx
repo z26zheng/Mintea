@@ -21,7 +21,9 @@ import { CsvImportChecklist } from '../../components/CsvImportChecklist';
 import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
 import { CsvSourceAccountPicker } from '../../components/CsvSourceAccountPicker';
 import { RequireAuth } from '../../components/RequireAuth';
-import { SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel, type SimplefinDestinations } from '../../components/SimplefinConnection';
+import {
+  SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel, type SimplefinDestinationPreview, type SimplefinDestinations,
+} from '../../components/SimplefinConnection';
 import type { SimplefinPreviewAccount, SimplefinSnapshot } from '../../lib/simplefin';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useDraftExit } from '../../components/useDraftExit';
@@ -75,6 +77,9 @@ function SectionHeading({ title, detail, level = 2, headingRef }: {
   );
 }
 
+type DestinationSuggestion = Pick<StatementDestinationSuggestion, 'accountId' | 'destinationIdentity' | 'revision' | 'sessionScope'> & {
+  repeat?: true;
+};
 type DescriptionChoice = 'skip-rows' | 'full-text';
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; verification?: string | undefined };
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number };
@@ -177,7 +182,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const coveredBridge = useRef(false);
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const [accountChoice, setAccountChoice] = useState<AccountRow | null>(null);
-  const [accountSuggestion, setAccountSuggestion] = useState<StatementDestinationSuggestion>();
+  const [accountSuggestion, setAccountSuggestion] = useState<DestinationSuggestion>();
   useEffect(() => {
     if (!focused || profileUnavailable || !scope || !isCurrentSession()) return;
     const stack = navigation.getState();
@@ -387,18 +392,20 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const sourceNumber = selectedSource?.accountNumber;
   const sourceConfirmed = sourceAccounts ? Boolean(selectedSource && !selectedSource.ambiguous) : confirmedSource;
   const columnError = source ? importColumnProblem(columns, header) : null;
-  const originatingAccount = accountSuggestion && focused && !bridge && !selected && !profileUnavailable &&
+  const suggestedDestination = accountSuggestion && scope && focused && !bridge && !selected && !profileUnavailable &&
+    (!accountSuggestion.repeat || !multiSource) &&
     accountSuggestion.revision === revision && accountSuggestion.sessionScope === sessionScope &&
     accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData
     ? destinationAccounts.find((account) => account.id === accountSuggestion.accountId &&
-      account.owner_user_id === readerId && csvImportDestinationIdentity(account) === accountSuggestion.destinationIdentity) : undefined;
+      (accountSuggestion.repeat || account.owner_user_id === readerId) &&
+      csvImportDestinationIdentity(account) === accountSuggestion.destinationIdentity) : undefined;
   const suggestedAccount = useMemo(() => {
-    if (!originatingAccount || !source || bankStatement) return originatingAccount;
+    if (!suggestedDestination || !source || bankStatement) return suggestedDestination;
     if (columnError) return undefined;
     const matches = csvMatchesSuggestedCurrency(source.grid, columns, detected.currency ?? columns.currency,
-      sourceAccounts, selectedSource, originatingAccount.currency);
-    return matches ? originatingAccount : undefined;
-  }, [originatingAccount, source, bankStatement, columnError, columns, detected.currency, sourceAccounts, selectedSource]);
+      sourceAccounts, selectedSource, suggestedDestination.currency);
+    return matches ? suggestedDestination : undefined;
+  }, [suggestedDestination, source, bankStatement, columnError, columns, detected.currency, sourceAccounts, selectedSource]);
   const liveSuggestedAccount = useRef<AccountRow | undefined>(undefined);
   useLayoutEffect(() => {
     liveSuggestedAccount.current = suggestedAccount;
@@ -690,17 +697,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     stageSourceChange({ ...sourceChange, phase: 'confirming' });
   }, [exit.confirmation, exit.confirmReset, focused, sourceChange]);
 
-  function addManualAccount(opener: unknown = manualAccountTrigger.current) {
-    if (activeRequest.current || accountEditorBlocked || bridge || !navigation.isFocused() || !isCurrentSession()) return;
+  function addManualAccount(opener: unknown = manualAccountTrigger.current, preview?: SimplefinDestinationPreview) {
+    if (activeRequest.current || accountEditorBlocked || bridge || !navigation.isFocused() || !isCurrentSession()) return false;
     const access = monitor.getSnapshot();
-    if (!scope || access.status !== 'ready' || access.revision !== revision) return;
+    if (!scope || access.status !== 'ready' || access.revision !== revision) return false;
+    if (preview) {
+      const { account, snapshot } = preview;
+      const latest = latestBridgeDestinations.current;
+      if (source || latest.state !== 'ready' || latest.currencies.includes(account.currency) ||
+          !snapshot.accounts.includes(account) || !isManualAccountCurrency(account.currency) ||
+          !account.transactions.length || account.transactions.length > CSV_IMPORT_ROW_LIMIT) return false;
+    }
     receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
       source, columns, showColumns, sourceValue, confirmedSingleAccount, formats, mappings, sessionScope,
     } : null);
-    if (fileStatement) {
+    const destinationCurrency = fileStatement?.currency ?? preview?.account.currency;
+    if (destinationCurrency) {
       statementDestination.accountCreation.remember({
-        type: statementAccountType, currency: fileStatement.currency, originatingRoute: routeKey,
-        viewer: readerId, householdId, revision, sessionScope,
+        ...(fileStatement ? { type: statementAccountType } : {}),
+        currency: destinationCurrency, originatingRoute: routeKey, viewer: readerId, householdId, revision, sessionScope,
       });
     } else {
       statementDestination.accountCreation.clear(routeKey);
@@ -708,8 +723,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (Platform.OS !== 'web') Keyboard.dismiss();
     // Keep the editor restricted even if the private one-shot hint expires
     // before the account route mounts. The route carries only the origin flag.
-    openModal(fileStatement ? { pathname: '/account/new', params: { fromStatement: '1' } } : '/account/new',
+    openModal(destinationCurrency ? { pathname: '/account/new', params: { fromStatement: '1' } } : '/account/new',
       opener, () => destinationTrigger.current ?? manualAccountTrigger.current);
+    return true;
   }
 
   function recordMapping(sourceKey: string | undefined, destination: CsvImportDestination, outcome?: CsvImportOutcome) {
@@ -883,14 +899,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }
 
   async function chooseFile() {
-    if (activeRequest.current || pendingSourceChange.current || bridgeBusy || bridge) return;
+    if (activeRequest.current || pendingSourceChange.current || bridgeBusy || bridge || !isCurrentSession()) return;
     activeRequest.current = true;
     const attempt = currentReview.current;
     const opener = focus.captureOrigin();
     setChoosingFile(true);
     try {
       const picked = await pickStatementFile();
-      if (currentReview.current !== attempt) return;
+      if (currentReview.current !== attempt || !isCurrentSession()) return;
       if (!picked) {
         focus.request('picker', opener);
         return;
@@ -904,7 +920,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       } else file = parseTransactionCsvFile(picked.text);
       if (file.grid.length < 2) throw new Error('The file needs a header and at least one transaction.');
       exit.confirmReset(() => {
-        if (currentReview.current !== attempt) return;
+        if (currentReview.current !== attempt || !isCurrentSession()) return;
         const matched = detectColumns(file.grid[0]!);
         receipt.clearStatement();
         statementRequest.current = null;
@@ -913,6 +929,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         setColumns(matched);
         setShowColumns(!!importColumnProblem(matched, file.grid[0]));
         if (source) setAccountChoice(null);
+        const previous = done?.scope.destination;
+        if (previous) {
+          setAccountSuggestion({
+            accountId: previous.id, destinationIdentity: previous.identity, sessionScope, revision, repeat: true,
+          });
+        } else {
+          setAccountSuggestion((current) => current?.repeat ? undefined : current);
+        }
         setSourceValue(undefined);
         setConfirmedSingleAccount(false);
         setMappings(new Map());
@@ -922,7 +946,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         focus.request('file', opener);
       });
     } catch (caught) {
-      if (currentReview.current !== attempt) return;
+      if (currentReview.current !== attempt || !isCurrentSession()) return;
       const message = caught instanceof Error ? caught.message : 'Could not open the statement file.';
       if (source && !done) {
         // A failed replacement must never leave the old file one tap from posting.
@@ -1090,9 +1114,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   {!source ? <SimplefinConnection disabled={exitBusy || profileUnavailable || !!exit.confirmation}
                     destinations={bridgeDestinationState}
                     isAccessCurrent={bridgeAccessIsCurrent}
-                    onAddDestination={accountEditorBlocked ? undefined : (opener) => {
-                      if (bridgeAccessIsCurrent()) addManualAccount(opener);
-                    }}
+                    onAddDestination={accountEditorBlocked ? undefined : (opener, preview) =>
+                      bridgeAccessIsCurrent() && addManualAccount(opener, preview)}
                     onBusyChange={setBridgeBusy} onChoose={chooseBridgeAccount} /> : null}
                 </Card>
                 <Card className="min-w-0 gap-4 p-5 lg:flex-1">
@@ -1134,7 +1157,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   {reusableDestination ? <Button label={`Use previous destination: ${accountChoiceLabel(reusableDestination, accountQualifiers)}`} variant="ghost"
                     disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination)} /> : null}
                   {suggestedAccount ? (
-                    <Button label={`Use ${accountChoiceLabel(suggestedAccount, accountQualifiers)}`} variant="secondary" disabled={busy}
+                    <Button label={`Use ${accountChoiceLabel(suggestedAccount, accountQualifiers)}${accountSuggestion?.repeat ? ' again' : ''}`}
+                      variant="secondary" disabled={busy}
                       onPress={() => {
                         const current = monitor.getSnapshot();
                         if (!busy && navigation.isFocused() && isCurrentSession() && current.status === 'ready' &&

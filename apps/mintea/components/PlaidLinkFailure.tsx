@@ -35,12 +35,20 @@ export function PlaidStatementHelp() {
   );
 }
 
-export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true }: {
-  message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; differentBank?: boolean; showAlternativeActions?: boolean;
+export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport }: {
+  message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; differentBank?: boolean;
+  showAlternativeActions?: boolean; preferImport?: boolean;
 }) {
   const open = useRouteModal();
   const router = useRouter();
   const heading = useRef<Text>(null);
+  const importAction = preferImport || alternatives?.importCsv ? (
+    <View className="gap-2">
+      <Text className={detail}>{statementAccountGuidance}</Text>
+      <Button label="Import statements" variant={preferImport ? 'primary' : 'ghost'}
+        onPress={(event) => open('/import', event.currentTarget, () => heading.current)} />
+    </View>
+  ) : null;
   return (
     <View className="mt-2 min-w-0 gap-3 rounded-2xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950/60 sm:p-4">
       <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-1">
@@ -62,17 +70,13 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
             : 'You can continue without a bank connection.'}
         </Text>
       ) : null}
-      {!reviewConnections && alternatives && showAlternativeActions ? (
-        <View className="gap-2">
-          <Button label="Add manual account" variant="secondary"
-            onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} />
-          {alternatives.importCsv ? (
-            <View className="gap-2">
-              <Text className={detail}>{statementAccountGuidance}</Text>
-              <Button label="Import statements" variant="ghost" onPress={(event) => open('/import', event.currentTarget, () => heading.current)} />
-            </View>
-          ) : null}
-        </View>
+      {!reviewConnections && showAlternativeActions ? (
+        <>
+          {preferImport ? importAction : null}
+          {alternatives ? <Button label="Add manual account" variant="secondary"
+            onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} /> : null}
+          {!preferImport ? importAction : null}
+        </>
       ) : null}
     </View>
   );

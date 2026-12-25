@@ -133,7 +133,8 @@ test('web provider exits distinguish sign-in, unsupported banks, outages and can
   ]) {
     const active = attempt(code ?? 'canceled');
     let message;
-    active.fail = (failure) => { message = failure; };
+    let recommendImport;
+    active.fail = (failure, recommend) => { message = failure; recommendImport = recommend; };
     assert.ok(launcher.start(active));
     await flush();
     handlers.at(-1).onLoad();
@@ -143,6 +144,7 @@ test('web provider exits distinguish sign-in, unsupported banks, outages and can
     await flush();
     if (copy) {
       assert.match(message, copy);
+      assert.equal(recommendImport, code === 'ITEM_NOT_SUPPORTED');
       assert.doesNotMatch(message, /private|[A-Z]+_/i);
     } else {
       assert.equal(message, undefined);

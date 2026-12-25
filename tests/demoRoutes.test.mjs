@@ -1310,6 +1310,22 @@ test('storage failure keeps Retry, local troubleshooting, and token-free Help av
   }
 });
 
+test('native startup recovery covers the workspace and explains a bounded retry', async () => {
+  const screen = savedSignInScreen('ios', {
+    startingUp: true, canForget: false, forget: unexpected,
+    retry: async () => { throw new Error('device read did not settle'); },
+  });
+  const waiting = screen.render();
+  assert.match(waiting, /Mintea is taking longer to open.*Unlock your device.*Help with sign-in/);
+  assert.doesNotMatch(waiting, /Private balance|Forget this sign-in/);
+  screen.buttons.get('Try again').onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  const stalled = screen.render();
+  assert.match(stalled, /Unlock it and reopen Mintea if this continues/);
+  assert.doesNotMatch(stalled, /Private balance|device read did not settle/);
+  assert.equal(screen.buttons.get('Try again').loading, false);
+});
+
 test('sign-in restoration Help renders at 320px while signed out and returns through the existing route', () => {
   const actions = [];
   let hasBack = true;

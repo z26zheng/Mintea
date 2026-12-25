@@ -745,6 +745,43 @@ test('a card statement starts compact and can review or restore the matching typ
     [{ type: 'credit', currency: 'CAD', balanceCents: 2523 }]);
 });
 
+test('a SimpleFIN destination inherits only currency and requires a bank or card choice', () => {
+  const entry = accountEntry('web', { previousRoute: 'import', fromStatement: '1', width: 320 });
+  entry.statementDestination.accountCreation.remember({
+    originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope,
+    currency: 'CAD',
+  });
+  entry.render();
+  const form = entry.render();
+  assert.equal(form('ModalHeader').title, 'Add SimpleFIN destination');
+  assert.equal(form('Cash or bank')['aria-checked'], false);
+  assert.equal(form('Credit card')['aria-checked'], false);
+  assert.equal(form('Investment'), undefined);
+  assert.equal(form('Account name').value, '');
+  assert.equal(form('Balance held (CAD)').value, '');
+  assert.equal(form('Balance held (CAD)').editable, false);
+  form('Account name').onChangeText('Travel card');
+  assert.equal(entry.render()('Add account').disabled, true);
+
+  form('Credit card').onPress();
+  let selected = entry.render();
+  assert.equal(selected('Amount owed (CAD)').value, '');
+  selected('Amount owed (CAD)').onChangeText('15.75');
+  selected('ManualCurrencyPicker').onSelect('USD');
+  selected = entry.render();
+  assert.equal(selected('Amount owed (USD)').value, '');
+  assert.equal(selected('Add account').disabled, true);
+  selected('Add account').onPress();
+  assert.deepEqual(entry.writes, []);
+  selected('Use preview currency').onPress();
+  selected = entry.render();
+  assert.equal(selected('Credit card')['aria-checked'], true);
+  assert.equal(selected('Amount owed (CAD)').value, '15.75');
+  selected('Add account').onPress();
+  assert.deepEqual(entry.writes.map(({ type, currency, balanceCents }) => ({ type, currency, balanceCents })),
+    [{ type: 'credit', currency: 'CAD', balanceCents: 1575 }]);
+});
+
 test('a same-revision return unlocks a verified statement form on its first render', () => {
   const entry = accountEntry('web', { previousRoute: 'import', fromStatement: '1', width: 320 });
   entry.statementDestination.accountCreation.remember({
@@ -1731,6 +1768,39 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   };
 }
 
+test('owned manual bank and card details open Import with a verified in-memory destination', () => {
+  for (const type of ['depository', 'credit']) {
+    const statementDestination = createStatementDestinationSetup();
+    let accessRevision = 4;
+    const editor = manualCardEditor('viewer', { type, is_asset: type === 'depository' }, 'web', [], undefined, { importAccess: {
+      managed: true, revision: 4, statementDestination, monitor: { getSnapshot: () => ({ status: 'ready', revision: accessRevision }) },
+    } });
+    const shortcut = editor.render()('Import statements');
+    assert.equal(shortcut.disabled, false);
+    shortcut.onPress();
+    assert.deepEqual(editor.opened, ['/import']);
+    const suggestion = statementDestination.take('account-detail', 'viewer', 'home', 4, editor.viewer.sessionScope);
+    assert.equal(suggestion?.accountId, 'card');
+    assert.equal(JSON.parse(suggestion.destinationIdentity)[5], type);
+
+    accessRevision++;
+    shortcut.onPress();
+    assert.deepEqual(editor.opened, ['/import', '/import']);
+    assert.equal(statementDestination.take('account-detail', 'viewer', 'home', 4, editor.viewer.sessionScope), undefined);
+    editor.retireSession();
+    shortcut.onPress();
+    assert.equal(editor.opened.length, 2);
+  }
+
+  for (const [owner, initial] of [
+    ['someone-else', {}], ['viewer', { is_hidden: true }], ['viewer', { type: 'investment' }],
+    ['viewer', { deleted_at: '2026-12-23' }], ['viewer', { merged_into_account_id: 'merged' }],
+    ['viewer', { currency: 'JPY' }], ['viewer', { is_manual: false }],
+  ]) {
+    assert.equal(manualCardEditor(owner, initial, 'web').render()('Import statements'), undefined);
+  }
+});
+
 test('account details send an unsupported connection to import and keep sign-in recovery for other errors', () => {
   const { attachInstitutions } = load('../../packages/core/src/db/accounts.ts', {
     '../domain/connectionHealth': { isBalanceRefreshUnsupported, isPlaidSetupPending, isUnsupportedBankConnection },
@@ -1858,7 +1928,8 @@ test('native account detail restores its opening shortcut or heading when a chil
       const shortcut = editor.render()(label);
       shortcut.ref.current = {};
       shortcut.onPress();
-      assert.deepEqual(editor.opened, [{ pathname: `/account/${route}`, params: { id: 'card' } }]);
+      const destination = route === 'import' ? '/import' : { pathname: `/account/${route}`, params: { id: 'card' } };
+      assert.deepEqual(editor.opened, [destination]);
       paint();
       assert.deepEqual(editor.nativeFocusEvents, []);
       editor.setFocused(false);

@@ -36,10 +36,10 @@ class StoreSubmissionTest(unittest.TestCase):
         self.directory = Path(directory.name)
         self.calls = []
 
-    def package(self, platform, embedded=PROJECT, extra=None):
+    def package(self, platform, embedded=PROJECT, extra=None, app_name="Mintea"):
         file = self.directory / ("mintea.aab" if platform == "android" else "mintea.ipa")
         with ZipFile(file, "w") as archive:
-            archive.writestr(ENTRIES[platform], json.dumps({"extra": {"eas": {"projectId": embedded}, **(extra or {})}}))
+            archive.writestr(ENTRIES[platform], json.dumps({"name": app_name, "extra": {"eas": {"projectId": embedded}, **(extra or {})}}))
         return file
 
     def verify(self, platform, artifact, *, project=PROJECT, revision=REVISION, run=None, bundletool=True, env=None):
@@ -67,6 +67,32 @@ class StoreSubmissionTest(unittest.TestCase):
                 self.assertEqual(listings, ["node", "scripts/check-store-listings.mjs"])
                 self.assertEqual(site, STORE_SITE_CHECK)
                 self.assertEqual(backend[-1], REVISION)
+
+    def test_app_name_and_verified_publisher_are_independent_on_both_platforms(self):
+        public = "Orchard Gardens LLC"
+        for platform in ENTRIES:
+            with self.subTest(platform=platform):
+                self.calls.clear()
+                for name in (public, "Mintea Preview", None):
+                    with self.assertRaisesRegex(ValueError, "embedded Expo app name"):
+                        self.verify(platform, self.package(platform, app_name=name))
+                artifact = self.package(platform)
+                for actual in ("Orchard Garden LLC", "Mintea", None, ""):
+                    with self.assertRaisesRegex(ValueError, "verified legal name") as error:
+                        self.verify(platform, artifact, env={"MINTEA_VERIFIED_PUBLISHER_NAME": public,
+                                                            "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": actual})
+                    self.assertNotIn(public, str(error.exception))
+                for empty in ("", "   ", " " + public):
+                    with self.assertRaisesRegex(ValueError, "verified legal name"):
+                        self.verify(platform, artifact, env={"MINTEA_VERIFIED_PUBLISHER_NAME": empty,
+                                                            "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": empty})
+                self.assertEqual(self.calls, [])
+                self.verify(platform, artifact, env={"MINTEA_VERIFIED_PUBLISHER_NAME": public,
+                                                     "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": public})
+                self.assertEqual(len(self.calls), 4)
+                for _, child_env in self.calls:
+                    self.assertNotIn("MINTEA_VERIFIED_PUBLISHER_NAME", child_env)
+                    self.assertEqual(child_env["EXPO_PUBLIC_MINTEA_PUBLISHER_NAME"], public)
 
     def test_fails_before_running_subprocesses_with_invalid_approval_or_archive(self):
         for platform in ENTRIES:

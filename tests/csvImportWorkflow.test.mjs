@@ -424,6 +424,32 @@ test('SimpleFIN uses the existing manual account editor without requesting a pre
   assert.deepEqual(view.requests, []);
 });
 
+test('SimpleFIN adds a mismatched destination with only a scoped currency hint', () => {
+  const view = workflow([account]);
+  const accountPreview = { name: 'Private preview name', currency: 'CAD', balanceCents: 12345,
+    transactions: [{ date: '2026-12-20', amountCents: -120, description: 'Private preview purchase' }] };
+  const snapshot = { accounts: [accountPreview] };
+  const setup = view.show().bridge.onAddDestination;
+  const opener = {};
+  assert.equal(setup(opener, { account: accountPreview, snapshot: { accounts: [] } }), false);
+  view.setAccessStatus('checking');
+  assert.equal(setup(opener, { account: accountPreview, snapshot }), false);
+  view.setAccessStatus('ready');
+  view.accountRead.isFetching = true;
+  view.show();
+  assert.equal(setup(opener, { account: accountPreview, snapshot }), false);
+  view.accountRead.isFetching = false;
+  view.show();
+  assert.deepEqual(view.modalOpeners, []);
+  assert.equal(setup(opener, { account: accountPreview, snapshot }), true);
+  assert.deepEqual(view.modalOpeners[0].href, { pathname: '/account/new', params: { fromStatement: '1' } });
+  assert.equal(view.modalOpeners[0].opener, opener);
+  const hint = view.takeAccountSuggestion();
+  assert.equal(hint.currency, 'CAD');
+  assert.deepEqual(Object.keys(hint).sort(), ['currency', 'householdId', 'originatingRoute', 'revision', 'sessionScope', 'viewer']);
+  assert.deepEqual(view.requests, []);
+});
+
 test('SimpleFIN previews select only matching member-owned manual accounts and require review before posting', async () => {
   const family = { ...account, id: 'family', visibility: 'family' };
   const other = { ...family, id: 'other', owner_user_id: 'partner' };
@@ -1170,13 +1196,44 @@ test('a statement continuation stays with the reviewed file and destination', as
   await view.complete({ plan, imported: 0, changed: false });
   view.show().button('Import 1 transaction').onPress();
   await view.complete({ plan, imported: 1, changed: false });
+  const oldApproval = view.requests.at(-1);
   view.choose(file);
   await view.show().button('Import another file').onPress();
-  const replaced = previewFor(other);
+  view.accountRead.isFetching = true;
+  const offeredLabel = 'Use Other checking again';
+  assert.equal(view.show().button(offeredLabel), undefined);
+  view.accountRead.isFetching = false;
+  const replacement = view.show();
+  assert.equal(replacement.accountPicker.selectedId, null);
+  assert.equal(replacement.button('Preview import'), undefined);
+  const usePrevious = replacement.button(offeredLabel);
+  assert.ok(usePrevious);
+  view.setAccessStatus('checking');
+  usePrevious.onPress();
+  assert.equal(view.show().accountPicker.selectedId, null);
+  view.setAccessStatus('ready');
+  usePrevious.onPress();
+  const selected = view.show();
+  assert.equal(selected.accountPicker.selectedId, other.id);
+  assert.equal(selected.button(offeredLabel), undefined);
+  assert.equal(selected.singleAccount['aria-checked'], false);
+  assert.equal(selected.button('Import 1 transaction'), undefined);
+  assert.equal(view.requests.at(-1), oldApproval);
+
+  selected.singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  const freshPreview = view.requests.at(-1);
+  const replaced = freshPreview.input;
+  assert.equal(freshPreview.approval, undefined);
   assert.deepEqual(replaced.rows, switched.rows);
   assert.equal(replaced.accountId, switched.accountId);
   assert.equal(replaced.bankStatement.previousRequestId, undefined);
   assert.notEqual(replaced.bankStatement.requestId, switched.bankStatement.requestId);
+
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  assert.equal(view.requests.at(-1).input, replaced);
+  assert.deepEqual(view.requests.at(-1).approval.approved, [ready.line]);
 });
 
 test('a malformed QFX never opens a preview or exposes the selected filename', async () => {
@@ -2470,15 +2527,18 @@ test('a posted source discloses unfinished destination mapping and guards receip
 
 test('a replacement file clears other-source drafts only after discard and drops the old receipt', async () => {
   const { view, draft } = await postOtherSource('web');
+  const receiptTitle = 'Imported 1 transaction';
+  const receiptDetail = view.show().section(receiptTitle).detail;
   view.choose(null);
   await view.show().button('Import another file').onPress();
   assert.equal(view.show().confirmation, undefined);
-  assert.ok(view.show().button('Done'));
+  assert.equal(view.show().section(receiptTitle).detail, receiptDetail);
 
   view.choose({ name: 'replacement.csv', text: statement });
   await view.show().button('Import another file').onPress();
   assert.equal(view.show().confirmation.title, 'Discard changes?');
   view.show().button('Keep editing').onPress();
+  assert.equal(view.show().section(receiptTitle).detail, receiptDetail);
   assert.equal(view.show().checklist.mappings.get(draft.value).destination.id, account.id);
   await view.show().button('Import another file').onPress();
   view.show().button('Discard changes').onPress();
@@ -2488,6 +2548,41 @@ test('a replacement file clears other-source drafts only after discard and drops
   assert.equal(replacement.checklist, undefined);
   assert.equal(replacement.button('Done'), undefined);
   assert.equal(view.guarded, false);
+});
+
+test('receipt destination reuse checks replacement compatibility and account identity', async () => {
+  const label = `Use ${card.name} again`;
+  for (const [picked, offered] of [
+    [{ name: 'matching.csv', text: 'Date,Description,Amount (USD)\n2026-12-19,Market,-15.00' }, true],
+    [{ name: 'other-currency.csv', text: 'Date,Description,Amount (CAD)\n2026-12-19,Market,-15.00' }, false],
+    [{ name: 'multi-source.csv', text: twoSources }, false],
+    [{ name: 'bank.qbo', format: 'qbo', text: webConnectBank().replace('<CURDEF>CAD', '<CURDEF>USD') }, false],
+  ]) {
+    const { view } = await postOtherSource('web');
+    view.choose(picked);
+    await view.show().button('Import another file').onPress();
+    view.show().button('Discard changes').onPress();
+    view.show();
+    const replacement = view.show();
+    assert.equal(replacement.accountPicker.selectedId, null);
+    assert.equal(Boolean(replacement.button(label)), offered);
+    assert.equal(view.requests.length, 2);
+    if (!offered) continue;
+
+    view.accountRead.data = [account, { ...card, is_hidden: true }];
+    assert.equal(view.show().button(label), undefined);
+    replacement.button(label).onPress();
+    assert.equal(view.show().accountPicker.selectedId, null);
+
+    view.accountRead.data = [account, card];
+    const formerlyAllowed = view.show().button(label);
+    assert.ok(formerlyAllowed);
+    view.replaceReader('another-reader');
+    formerlyAllowed.onPress();
+    view.show();
+    assert.equal(view.show().button(label), undefined);
+    assert.equal(view.requests.length, 2);
+  }
 });
 
 test('an unfinished statement format survives another source posting and is ready to review again', async () => {

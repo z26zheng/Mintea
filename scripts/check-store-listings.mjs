@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
+const appName = JSON.parse(readFileSync(new URL('../apps/mintea/app.json', import.meta.url), 'utf8')).expo?.name;
+assert(appName === 'Mintea', 'Check the public app name in the Expo config.');
+
 const listings = [
   {
     name: 'Apple',
@@ -35,6 +38,7 @@ for (const listing of listings) {
     assert(!fields.has(heading), `${listing.name} has duplicate copy for ${heading}.`);
     fields.set(heading, copy);
   }
+  assert(fields.get('App name') === appName, `${listing.name} must use the same public app name as the Expo config.`);
   for (const [field, limit, unit = 'characters'] of listing.limits) {
     const copy = fields.get(field);
     assert(copy?.trim(), `${listing.name} is missing copy for ${field}.`);

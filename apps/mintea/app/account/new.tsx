@@ -53,6 +53,7 @@ const accountTypes: Array<{
   { key: 'debt', type: 'other', isAsset: false, name: 'Other debt', icon: 'receipt-outline' },
 ];
 const cash = accountTypes[0]!;
+const bridgeAccountTypes = accountTypes.filter(({ type }) => type === 'depository' || type === 'credit');
 type BalanceDraft = { amount: string; touched: boolean; direction: 'usual' | 'reverse' };
 type AccountAttempt = {
   input: CreateManualAccountInput;
@@ -158,10 +159,13 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const canUseCurrency = Boolean(currency && isManualAccountCurrency(currency));
   const initialKind = accountTypes.find((option) => option.type === statement?.type) ?? cash;
   const kind = selectedKind ?? initialKind;
-  const statementMismatch = Boolean(statement && (currency !== statement.currency || kind.type !== statement.type));
+  const bridgeDestination = Boolean(statement && !statement.type);
+  const needsDestinationType = bridgeDestination && !selectedKind;
+  const balanceReady = canUseCurrency && !needsDestinationType;
+  const statementMismatch = Boolean(statement && (currency !== statement.currency || (statement.type && kind.type !== statement.type)));
   const statementSelection = `${currency} ${kind.type === 'depository' ? 'bank account' : kind.name.toLowerCase()}`;
   const liveStatement = useRef<{ suggestion: StatementAccountSuggestion; matches: boolean } | null>(null);
-  liveStatement.current = statementSuggestion ? { suggestion: statementSuggestion, matches: Boolean(statement && !statementMismatch) } : null;
+  liveStatement.current = statementSuggestion ? { suggestion: statementSuggestion, matches: Boolean(statement && !statementMismatch && !needsDestinationType) } : null;
   function statementIsCurrent(suggestion: StatementAccountSuggestion | undefined) {
     return Boolean(suggestion && liveStatement.current?.suggestion === suggestion && isCurrentSession() &&
       currentSessionScope.current === suggestion.sessionScope && liveCreation.current?.key === `${suggestion.viewer}.${suggestion.householdId}` &&
@@ -320,7 +324,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   // React reconnects layout effects after revealing a hidden screen. Render
   // from the verified scope now, and keep live refs for event and async guards.
   const statementUnavailable = statementCreation && (!statement || !focused || !statementAccess);
-  const saveBlocked = !creationScope || statementUnavailable || statementMismatch ||
+  const saveBlocked = !creationScope || statementUnavailable || statementMismatch || needsDestinationType ||
     waitsForRecovery || needsCheck || forgetting || inactiveConflict || (earlierAttempt && !earlier);
   const inputsLocked = create.isPending || Boolean(saveIssue) || completed;
   const exit = useDraftExit({
@@ -418,7 +422,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   }
 
   function updateBalance(change: Partial<BalanceDraft>) {
-    if (!currency || attempt.current || completed) return;
+    if (!currency || needsDestinationType || attempt.current || completed) return;
     // A household preference change must not reassign an amount or direction to another currency.
     if (change.amount?.trim() || change.direction) setSelectedCurrency(currency);
     setBalanceDrafts((drafts) => ({
@@ -428,10 +432,10 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   }
 
   function changeKind(option: typeof kind) {
-    if (option.key === kind.key || attempt.current || completed) return;
+    if ((option.key === kind.key && !needsDestinationType) || attempt.current || completed) return;
     if (liveStatement.current && !statementIsCurrent(statement)) return;
     setSelectedKind(option);
-    if (statement || option.isAsset === kind.isAsset) return;
+    if (statement?.type || option.isAsset === kind.isAsset) return;
     // An overdraft and a credit describe different balances when switching between assets and debts.
     setBalanceDrafts((drafts) => Object.fromEntries(Object.entries(drafts).map(([code, draft]) =>
       [code, draft && { ...draft, direction: 'usual' as const }])));
@@ -445,7 +449,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   function restoreStatementDetails() {
     if (inputsLocked || attempt.current || !statementIsCurrent(statement)) return;
     statementFocus.request('save');
-    setSelectedKind(null);
+    if (!bridgeDestination) setSelectedKind(null);
     setSelectedCurrency(null);
     setReviewStatement(false);
   }
@@ -690,11 +694,12 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
         <View accessibilityRole="radiogroup" accessibilityLabel="Account type"
           onLayout={(event) => setTypeWidth(event.nativeEvent.layout.width)}
           {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})} className="flex-row flex-wrap gap-2">
-          {accountTypes.map((option) => {
-            const selected = option.key === kind.key;
+          {(bridgeDestination ? bridgeAccountTypes : accountTypes).map((option) => {
+            const selected = option.key === kind.key && !needsDestinationType;
+            const tabbable = selected || (needsDestinationType && option === cash);
             return (
               <Pressable key={option.key} accessibilityRole="radio" accessibilityLabel={option.name}
-                tabIndex={Platform.OS === 'web' ? (selected && !formInputsLocked ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: formInputsLocked }}
+                tabIndex={Platform.OS === 'web' ? (tabbable && !formInputsLocked ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: formInputsLocked }}
                 disabled={formInputsLocked} onPress={() => changeKind(option)}
                 style={{ flexBasis: columns === 3 ? '30%' : columns === 2 ? '45%' : '100%' }}
                 className={`min-w-0 grow gap-2 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 ${columns === 1 ? 'min-h-12 flex-row items-center' : 'min-h-20 justify-center'} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-950'}`}>
@@ -722,13 +727,14 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   );
   const nameField = <Field ref={nameInput} label="Account name" value={name} onChangeText={setName} onBlur={() => setNameTouched(true)}
     compact={Boolean(statement)} editable={!formInputsLocked}
-    placeholder={statement ? statement.type === 'credit' ? 'Travel card' : 'Checking account' : 'Emergency fund'}
+    placeholder={statement ? kind.type === 'credit' ? 'Travel card' : 'Checking account' : 'Emergency fund'}
     returnKeyType="next" submitBehavior="submit"
     onSubmitEditing={() => { setNameTouched(true); if (name.trim()) balanceInput.current?.focus(); }}
     error={nameTouched && !name.trim() ? 'Enter an account name.' : undefined} />;
   return (
     <Screen maxWidth="5xl">
-      <ModalHeader title={statement ? 'Add account from statement' : 'Add manual account'} closeDisabled={create.isPending}
+      <ModalHeader title={bridgeDestination ? 'Add SimpleFIN destination' : statement ? 'Add account from statement' : 'Add manual account'}
+        closeDisabled={create.isPending}
         onClose={() => { if (!saving.current) exit.close(); }} />
       {exit.confirmation}
       <ScrollView ref={saveFocus.scroll} contentContainerClassName={statement ? 'gap-[12px] p-[12px] pb-16 sm:p-4' : 'gap-3 p-4 pb-16'} keyboardShouldPersistTaps="handled"
@@ -759,7 +765,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
               <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
                 onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
             ) : null}
-            {statement ? (
+            {statement?.type ? (
               <Pressable ref={statementFocus.target('details')} accessibilityRole="button"
                 accessibilityLabel={`Review type and currency, ${statementSelection}`} accessibilityState={{ expanded: reviewStatement, disabled: formInputsLocked }}
                 aria-expanded={reviewStatement} aria-controls={reviewStatement ? statementDetailsId : undefined} disabled={formInputsLocked}
@@ -778,9 +784,9 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
                 </View>
                 <Ionicons name={reviewStatement ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} aria-hidden />
               </Pressable>
-            ) : nameField}
-            {!statement || reviewStatement ? (
-              <View nativeID={statement ? statementDetailsId : undefined} {...(statement ? inlineEscape(closeStatementDetails) : {})}
+            ) : !statement ? nameField : null}
+            {!statement?.type || reviewStatement ? (
+              <View nativeID={statement?.type ? statementDetailsId : undefined} {...(statement?.type ? inlineEscape(closeStatementDetails) : {})}
                 className="gap-5">
                 {accountDetails}
               </View>
@@ -789,12 +795,12 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Opening balance</Text>
               <SegmentedControl options={[{ label: usualLabel, value: 'usual' }, { label: reverseLabel, value: 'reverse' }]}
-                value={direction} compact={Boolean(statement)} disabled={formInputsLocked || !canUseCurrency}
-                onChange={(value) => { if (!saving.current && !completed && canUseCurrency && direction !== value) updateBalance({ direction: value }); }} />
+                value={direction} compact={Boolean(statement)} disabled={formInputsLocked || !balanceReady}
+                onChange={(value) => { if (!saving.current && !completed && balanceReady && direction !== value) updateBalance({ direction: value }); }} />
               <Field ref={balanceInput} label={`${direction === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
                 value={balance} onChangeText={(amount) => updateBalance({ amount })} onBlur={() => updateBalance({ touched: true })} placeholder="0.00"
                 returnKeyType="next" submitBehavior="submit" onSubmitEditing={reviewVisibility}
-                inputMode="decimal" keyboardType="decimal-pad" compact={Boolean(statement)} editable={!formInputsLocked && canUseCurrency}
+                inputMode="decimal" keyboardType="decimal-pad" compact={Boolean(statement)} editable={!formInputsLocked && balanceReady}
                 error={balanceTouched && !balanceValid ? 'Enter 0 or a positive amount with up to two decimal places.' : undefined}
                 description={canUseCurrency ? !balance.trim() && otherBalanceEntered
                   ? 'Amounts entered in other currencies are kept in this draft.' : 'Enter 0 if you’re starting with an empty account.' : undefined} />
@@ -827,9 +833,10 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
             {statement && statementMismatch ? (
               <View className="items-start gap-[6px] rounded-xl border border-amber-200 bg-amber-50 p-[12px] dark:border-amber-900 dark:bg-amber-950">
                 <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-amber-950 dark:text-amber-200">
-                  {`This statement requires a ${statement.type === 'credit' ? 'credit card' : 'bank account'} in ${statement.currency}.`}
+                  {bridgeDestination ? `This SimpleFIN destination requires ${statement.currency}.`
+                    : `This statement requires a ${statement.type === 'credit' ? 'credit card' : 'bank account'} in ${statement.currency}.`}
                 </Text>
-                <Button label="Use statement details" variant="secondary" disabled={formInputsLocked} onPress={restoreStatementDetails}
+                <Button label={bridgeDestination ? 'Use preview currency' : 'Use statement details'} variant="secondary" disabled={formInputsLocked} onPress={restoreStatementDetails}
                   className="!px-[12px] !py-[6px] web:!min-h-[44px]" />
               </View>
             ) : null}

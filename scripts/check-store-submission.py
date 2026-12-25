@@ -41,7 +41,19 @@ def verify_eas_project(artifact, platform, project_id):
         raise ValueError("The upload file is missing a readable EAS project binding.") from None
     if embedded != project_id:
         raise ValueError("The upload file does not match the approved EAS project.")
+    if config.get("name") != "Mintea":
+        raise ValueError("The embedded Expo app name must match the Mintea store listings.")
     return extra
+
+
+def check_publisher(env):
+    # Compare an independent console record when supplied. The listing, public
+    # site and signed bundle checks alone would all accept the same typo.
+    verified = env.get("MINTEA_VERIFIED_PUBLISHER_NAME")
+    if verified is None:
+        return
+    if not verified.strip() or verified != verified.strip() or verified != env.get("EXPO_PUBLIC_MINTEA_PUBLISHER_NAME"):
+        raise ValueError("The public publisher must exactly match the verified legal name from the store account.")
 
 
 def artifact_digest(artifact):
@@ -73,6 +85,9 @@ def check_submission(args, env, run=run_check):
     if args.platform == "android" and not args.bundletool:
         raise ValueError("Supply the bundletool all-in-one JAR with --bundletool.")
 
+    check_publisher(env)
+    # This local comparison needs no extra setting in Expo, the site or the probes.
+    env = {key: value for key, value in env.items() if key != "MINTEA_VERIFIED_PUBLISHER_NAME"}
     digest = artifact_digest(artifact)
     extra = verify_eas_project(artifact, args.platform, env.get("MINTEA_EAS_PROJECT_ID", ""))
     ios_bank_return = args.platform == "ios" and "plaidIosLink" in extra

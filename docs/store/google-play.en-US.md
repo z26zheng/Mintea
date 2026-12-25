@@ -4,6 +4,20 @@ Initial phone and tablet listing. Choose **Finance**, free distribution and
 **Contains ads: No** for the audited candidate. Confirm the final artifact and
 vendor settings support that declaration. [Store listing fields](https://support.google.com/googleplay/android-developer/answer/9859152?hl=en) · [App content declarations](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
 
+## Organization, developer name and contacts
+
+- Use the verified organization's exact legal name and address in the
+  linked organization payments profile. Confirm both against its D&B
+  record before verifying the Play Console Organization account.
+- Use **Mintea** for the app name and where Play allows a public developer
+  display name. Preview the developer profile to confirm the legal and
+  contact information Play will display.
+- Use a work contact for account verification and the approved public
+  support contact in the listing. Supply fictional reviewer credentials
+  only in the secure **App access** fields.
+
+[Publisher setup](../STORE_SUBMISSION.md#publisher-setup-and-remaining-gates) · [Google account types](https://support.google.com/googleplay/android-developer/answer/13634885?hl=en) · [Google Console requirements](https://support.google.com/googleplay/android-developer/answer/10788890?hl=en)
+
 ## App name
 
 ```text

@@ -55,7 +55,7 @@ export function LinkAccountButton({
   const monitor = access?.monitor;
   const accessRevision = access?.revision;
   useEffect(() => plaid.resume(), [access, lock]);
-  const { error, localError, reviewConnections, exchangePending, differentBank, canLinkNewBank, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect();
+  const { error, localError, reviewConnections, exchangePending, recommendStatementImport, differentBank, canLinkNewBank, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect();
   const phase = useSyncExternalStore(plaid.subscribe, plaid.getSnapshot, plaid.getSnapshot);
   const [showRecovery, setShowRecovery] = useState(false);
 
@@ -99,9 +99,9 @@ export function LinkAccountButton({
         if (result && !signedOut) onLinked?.();
       },
       reset,
-      fail: (message) => {
+      fail: (message, recommendImport) => {
         if (!isCurrentSession() || presentation() === 'cancel') reset();
-        else failToOpen(message);
+        else failToOpen(message, recommendImport);
       },
       settled: () => { subscription.unsubscribe(); setShowRecovery(false); },
     });
@@ -112,12 +112,18 @@ export function LinkAccountButton({
   const message = phase === 'restart' ? PLAID_RESTART_REQUIRED : failure;
   const needsConnectionReview = !itemId && Boolean(message && reviewConnections);
   const savingConnection = !itemId && exchangePending;
-  const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview;
+  const preferImport = Boolean(failure && recommendStatementImport && (itemId || alternatives?.importCsv) &&
+    !savingConnection && !needsConnectionReview);
+  const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview && !preferImport;
+  const failurePanel = message && (!itemId || preferImport) ? <PlaidLinkFailure message={message} alternatives={savingConnection ? undefined : alternatives}
+    reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
+    preferImport={preferImport} /> : null;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
+      {preferImport ? failurePanel : null}
       {!needsConnectionReview || differentBank ? <Button
         label={!itemId && differentBank ? 'Connect a different bank' : label}
-        variant={variant}
+        variant={preferImport ? 'secondary' : variant}
         loading={isBusy}
         disabled={disabled || phase === 'restart' || savingConnection}
         className={fitContent ? 'self-start' : undefined}
@@ -126,9 +132,8 @@ export function LinkAccountButton({
       {showRecovery && (phase === 'preparing' || phase === 'open') ? (
         <Button label="Cancel bank connection attempt" variant="ghost" onPress={() => { setShowRecovery(false); plaid.cancel(); }} />
       ) : null}
-      {message && itemId ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{message}</Text> : null}
-      {message && !itemId ? <PlaidLinkFailure message={message} alternatives={savingConnection ? undefined : alternatives}
-        reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions} /> : null}
+      {message && itemId && !preferImport ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{message}</Text> : null}
+      {!preferImport ? failurePanel : null}
       {savingConnection ? <PlaidConnectionSaving /> : null}
       {!message && !savingConnection && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}
       {statementHelp && !itemId && !message && !isBusy && !exchangePending && phase === 'idle' ? <PlaidStatementHelp /> : null}

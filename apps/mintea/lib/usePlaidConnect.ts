@@ -314,7 +314,7 @@ export function usePlaidConnect() {
   const setupRevision = useRef(0);
   const setupReview = useRef<PlaidExchangeReview | null>(null);
   const [status, setStatus] = useState<ConnectStatus>('idle');
-  const [failure, setFailure] = useState<{ message: string } | null>(null);
+  const [failure, setFailure] = useState<{ message: string; recommendStatementImport?: boolean } | null>(null);
   const [notice, setNotice] = useState<PlaidSyncNotice | null>(null);
   const readActiveToken = useActivePlaidToken(scope);
 
@@ -326,11 +326,11 @@ export function usePlaidConnect() {
     setNotice(null);
   }, []);
 
-  const failToOpen = useCallback((message = openConnectionCopy) => {
+  const failToOpen = useCallback((message = openConnectionCopy, recommendStatementImport = false) => {
     setupRevision.current++;
     setupReview.current = null;
     setStatus('error');
-    setFailure({ message });
+    setFailure({ message, recommendStatementImport });
   }, []);
 
   const begin = useCallback(async (options: BeginOptions = {}, authorize?: Authorize) => {
@@ -528,6 +528,7 @@ export function usePlaidConnect() {
     : review?.phase === 'saved' ? 'The bank connection was saved. Review Bank connections and retry sync there.'
       : failure?.message ?? null;
   return { error, localError: failure?.message ?? null, reviewConnections, exchangePending: plaidExchangeReviewBusy(review),
+    recommendStatementImport: !review && Boolean(failure?.recommendStatementImport),
     differentBank: Boolean(review?.differentBank), canLinkNewBank: () => {
       const pending = exchange?.read();
       return !pending || Boolean(pending.differentBank);

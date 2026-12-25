@@ -409,6 +409,21 @@ test('denied browser storage never falls back to an uncoordinated delete or disp
   assert.equal(writes, 0);
 });
 
+test('a native sign-in accepts a minimal AbortSignal and skips a canceled queued command', async () => {
+  const run = createAuthCommandQueue();
+  const signal = { aborted: false };
+  const first = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const pending = run(() => { started.resolve(); return first.promise; }, signal);
+  await started.promise;
+  const waiting = run(() => assert.fail('canceled command ran'), signal);
+  signal.aborted = true;
+  first.resolve('ok');
+  assert.equal(await pending, 'ok');
+  await assert.rejects(waiting, { name: 'AbortError' });
+  assert.equal(await run(async () => 'another reader', { aborted: false }), 'another reader');
+});
+
 test('a queued auth command waits for a running exchange and proceeds after it rejects', async () => {
   const run = createAuthCommandQueue();
   const exchange = Promise.withResolvers();
