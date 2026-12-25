@@ -32,6 +32,7 @@ type ReviewActions = {
 const reasonLabels: Record<SubscriptionReviewReason, string> = {
   'later-charge': 'Check charges after cancellation',
   'possible-overlap': 'Check overlapping schedules',
+  'unusual-charge': 'Check an unusually high charge',
   'price-change': 'Review a changed amount',
   'possible-payment': 'Check a possible payment',
   flagged: 'Renewal flagged for review',
@@ -400,6 +401,7 @@ export function SubscriptionReview({
               disabled={busy} onPress={() => actions.onRecordCancellation(bill)} />
           ) : null;
           const laterCharges = completeHistory ? bill.possibleChargesAfterCancellation : undefined;
+          const unusualCharge = completeHistory ? bill.possibleUnusualCharge : undefined;
           const latestPayment = completeHistory ? bill.payments[0] : undefined;
           const proposed = priceChange?.payment;
           const reviewingAmount = priceChange !== undefined && priceChange.key === confirmAmount;
@@ -459,16 +461,31 @@ export function SubscriptionReview({
                         {laterCharges.count === 1 ? 'Possible charge after cancellation' : 'Possible charges after cancellation'}
                       </Text>
                       <Text className={subdued}>Check against your final bill or cancellation confirmation.</Text>
-                      {laterCharges.payments.map((payment) => (
-                        <Button key={payment.id} label={`Open ${formatMoney(payment.amountCents, { currency: bill.currency })} charge from ${formatFullDate(payment.date)}`}
-                          variant="secondary" onPress={() => actions.onOpenPayment(payment.id)} />
-                      ))}
+                      {laterCharges.payments.map((payment) => {
+                        const sameDateAndAmount = laterCharges.payments.filter(({ date, amountCents }) =>
+                          date === payment.date && amountCents === payment.amountCents);
+                        const position = sameDateAndAmount.length > 1
+                          ? ` (${sameDateAndAmount.indexOf(payment) + 1} of ${sameDateAndAmount.length})` : '';
+                        return <Button key={payment.id} label={`Open ${formatMoney(payment.amountCents, { currency: bill.currency })} charge from ${formatFullDate(payment.date)}${position}`}
+                          variant="secondary" onPress={() => actions.onOpenPayment(payment.id)} />;
+                      })}
                       {bill.accountName || laterCharges.count > laterCharges.payments.length ? (
                         <Text className={subdued}>{[
                           bill.accountName,
                           laterCharges.count > laterCharges.payments.length ? `Showing the latest ${laterCharges.payments.length} of ${laterCharges.count}` : '',
                         ].filter(Boolean).join(' · ')}</Text>
                       ) : null}
+                    </View>
+                  ) : null}
+                  {unusualCharge ? (
+                    <View className="items-start gap-2 rounded-xl border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-900">
+                      <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Unusually high charge</Text>
+                      <Text className={subdued}>
+                        A {formatMoney(unusualCharge.amountCents, { currency: bill.currency })} charge on {formatFullDate(unusualCharge.date)} may be for this subscription.
+                        {' '}The scheduled amount is {formatMoney(unusualCharge.scheduledAmountCents, { currency: bill.currency })}. Check the charge with your provider.
+                      </Text>
+                      <Button label="Open unusually high charge" variant="secondary" disabled={busy}
+                        onPress={() => actions.onOpenPayment(unusualCharge.id)} />
                     </View>
                   ) : null}
                   {overlap ? (
