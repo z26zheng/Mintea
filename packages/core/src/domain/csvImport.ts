@@ -233,12 +233,26 @@ function minteaExportText(raw: string) {
   return raw.startsWith("'") ? raw.slice(1) : raw;
 }
 
+function isDetailedRocketStatement(headings: readonly string[]) {
+  return ['original date', 'account type', 'account number', 'name', 'description'].every((heading) => headings.includes(heading));
+}
+
+function rocketIdentityConflict(headings: readonly string[]) {
+  const fields = [
+    { label: 'account number', aliases: ACCOUNT_NUMBER_HEADERS },
+    { label: 'account name', aliases: ACCOUNT_NAME_HEADERS },
+    { label: 'institution', aliases: INSTITUTION_HEADERS },
+  ];
+  return fields.find(({ aliases }) => headings.filter((heading) => aliases.includes(heading)).length > 1)?.label;
+}
+
 /** Detailed exports can include a custom name, a merchant name and the bank's text. */
 function statementNames(headers: readonly string[]) {
   const name = headers.indexOf('name');
   const custom = headers.indexOf('custom name');
   const bank = headers.indexOf('description');
-  if (name === -1 || bank === -1 || !headers.includes('account name') || !headers.includes('institution name') ||
+  const hasStandardAccountHeadings = headers.includes('account name') && headers.includes('institution name');
+  if (name === -1 || bank === -1 || (!hasStandardAccountHeadings && !isDetailedRocketStatement(headers)) ||
       (custom === -1 && !headers.includes('original date'))) return null;
   return { display: custom === -1 ? name : custom, name, bank };
 }
@@ -362,15 +376,14 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
   const institutionColumn = headings.findIndex((name) => INSTITUTION_HEADERS.includes(name));
   const protectedIdentifier = detected.accountId === column;
   const rocketNumberColumn = headings.indexOf('account number');
-  const rocketNameColumn = headings.indexOf('account name');
-  const rocketInstitutionColumn = headings.indexOf('institution name');
-  const requiresRocketAccountDetails = !protectedIdentifier && rocketNumberColumn !== -1 &&
-    headings.includes('original date') && headings.includes('account type') && Boolean(statementNames(headings));
+  const requiresRocketAccountDetails = !protectedIdentifier && isDetailedRocketStatement(headings);
+  const conflictingRocketHeaders = requiresRocketAccountDetails && rocketIdentityConflict(headings);
   const readSource = (cells: readonly string[]) => cells.length === header.length && cells[column]?.trim() ? cells[column] : undefined;
   function rocketAccountDetails(cells: readonly string[]) {
+    if (conflictingRocketHeaders) return undefined;
     const number = cells[rocketNumberColumn];
-    const name = cells[rocketNameColumn]?.trim();
-    const institution = cells[rocketInstitutionColumn]?.trim();
+    const name = cells[nameColumn]?.trim();
+    const institution = cells[institutionColumn]?.trim();
     return number?.trim() && name && institution ? [number, name, institution] : undefined;
   }
   function sourceValue(cells: readonly string[]) {
@@ -442,6 +455,10 @@ export function importColumnProblem(mapping: ColumnMapping, header?: string[]): 
       if (names.filter((name) => HEADER_HINTS[role].includes(name)).length > 1) {
         return `This file has multiple ${label} columns. Keep one verified ${label} column before importing.`;
       }
+    }
+    if (isDetailedRocketStatement(names) && !names.some((name) => HEADER_HINTS.accountId.includes(name))) {
+      const conflict = rocketIdentityConflict(names);
+      if (conflict) return `This file has multiple ${conflict} columns. Keep one verified ${conflict} column before importing.`;
     }
     if (isMinteaTransactionExport(header)) {
       for (const column of MINTEA_LEDGER_HEADERS) {
