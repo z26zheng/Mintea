@@ -1,19 +1,33 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, View } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
 
 import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnectionNavigation';
 import { clearPlaidWebAttempt } from '../lib/plaidWebReturn';
 import { takeInitialPlaidWebReturn } from '../lib/plaidWebStartup';
+import { usePlaidExchangeReview } from '../lib/usePlaidConnect';
 import { useWebPlaidFlow } from '../lib/useWebPlaidFlow';
 import { Button, Card, Screen } from './ui';
+
+const noSubscription = () => () => {};
+const noRevision = () => 0;
+type ReturnCheck = {
+  store: NonNullable<ReturnType<typeof usePlaidExchangeReview>['store']>;
+  attemptRevision: number;
+  reviewRevision: number;
+  status: 'clear' | 'unavailable';
+};
 
 export function PlaidBankReturn() {
   const router = useRouter();
   const focused = useIsFocused();
-  const { start, phase, error, reviewConnections, exchangePending, connectionSaved, cancel, activeHere, loadingHousehold, householdId } = useWebPlaidFlow();
+  const { start, phase, error, reviewConnections, exchangePending, connectionSaved, cancel, activeHere,
+    loadingHousehold, householdId, attemptRevision, getStartRevision } = useWebPlaidFlow();
+  const { store, checkStatus, isCurrentSession } = usePlaidExchangeReview();
+  const reviewRevision = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getRevision ?? noRevision, noRevision);
   const consumed = useRef(false);
   const [checked, setChecked] = useState(false);
+  const [returnCheck, setReturnCheck] = useState<ReturnCheck | null>(null);
   function connections() {
     bankConnectionIntent.clear();
     router.replace(bankConnectionsHref);
@@ -34,12 +48,40 @@ export function PlaidBankReturn() {
   // A newly linked account can remount this screen during the final refresh.
   const finishing = phase === 'finishing' || exchangePending;
   const resuming = activeHere && (phase === 'preparing' || phase === 'open');
-  const canImport = checked && Boolean(householdId) && !loadingHousehold && phase === 'idle' && !exchangePending && !reviewConnections && !connectionSaved;
+  const needsCheck = focused && checked && Boolean(householdId) && !loadingHousehold && phase === 'idle' &&
+    !exchangePending && !reviewConnections && !connectionSaved;
+  const status = returnCheck && returnCheck.store === store && returnCheck.attemptRevision === attemptRevision &&
+    returnCheck.reviewRevision === reviewRevision ? returnCheck.status : undefined;
+  useEffect(() => {
+    if (!needsCheck || status || !store || store.read() || !isCurrentSession()) return;
+    let active = true;
+    const current = () => active && isCurrentSession() && getStartRevision() === attemptRevision && store.getRevision() === reviewRevision;
+    const unavailable = () => {
+      if (current()) setReturnCheck({ store, attemptRevision, reviewRevision, status: 'unavailable' });
+    };
+    void checkStatus().then((outcome) => {
+      if (!current()) return;
+      if (outcome === 'none') setReturnCheck({ store, attemptRevision, reviewRevision, status: 'clear' });
+      else if (outcome === 'legacy') unavailable();
+      else store.observe(null, outcome);
+    }, unavailable);
+    return () => { active = false; };
+  }, [needsCheck, status, store, checkStatus, isCurrentSession, getStartRevision, attemptRevision, reviewRevision]);
+
+  const checkingReturn = !checked || (needsCheck && Boolean(store) && !status);
+  const requiresReview = reviewConnections || (needsCheck && (!store || status === 'unavailable'));
+  const canImport = needsCheck && status === 'clear' && Boolean(store);
+  function importStatement() {
+    if (canImport && isCurrentSession() && getStartRevision() === attemptRevision && store?.getRevision() === reviewRevision) {
+      router.replace('/import');
+    }
+  }
   const message = finishing ? 'Checking the result with your bank…'
     : resuming ? 'Continue in Plaid to finish connecting your bank.'
-    : !checked ? 'Checking your bank connection…'
+    : checkingReturn ? 'Checking your bank connection…'
     : connectionSaved ? 'Bank connection saved. Review its accounts and sync status.'
-    : error ?? 'This bank connection link is no longer active.';
+    : error ?? (requiresReview ? 'Could not confirm whether this bank connection was saved.'
+      : 'This bank connection link is no longer active.');
   return (
     <Screen scroll>
       <View className="mx-auto w-full max-w-lg px-4 py-12">
@@ -53,9 +95,9 @@ export function PlaidBankReturn() {
           {resuming ? (
             <Button variant="secondary" label="Cancel bank connection attempt" onPress={cancel} />
           ) : (
-            <Button label="Review bank connections" disabled={finishing} onPress={connections} />
+            <Button label="Review bank connections" disabled={finishing || checkingReturn} onPress={connections} />
           )}
-          {reviewConnections && phase === 'idle' ? (
+          {requiresReview && phase === 'idle' ? (
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
               Check for a saved connection before adding or importing the same account.
             </Text>
@@ -65,7 +107,7 @@ export function PlaidBankReturn() {
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                 Check for a saved connection first. If you import a statement, choose the matching existing account and review the transactions.
               </Text>
-              <Button label="Import statements" variant="secondary" onPress={() => router.replace('/import')} />
+              <Button label="Import statements" variant="secondary" onPress={importStatement} />
             </>
           ) : null}
         </Card>
