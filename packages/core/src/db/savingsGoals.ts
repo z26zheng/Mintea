@@ -371,22 +371,24 @@ export async function readSavingsContributionPlan(client: MinteaClient, scope: S
 }
 
 export async function saveSavingsContributionPlan(
-  client: MinteaClient, scope: SavingsPlanScope, plan: SavingsContributionPlanInput | null,
+  client: MinteaClient, scope: SavingsPlanScope, plan: SavingsContributionPlanInput | null, signal?: RequestSignal,
 ) {
-  const { error } = await client.rpc('save_savings_contribution_plan', {
+  const query = client.rpc('save_savings_contribution_plan', {
     ...savingsPlanScope(scope), p_cadence: plan?.cadence ?? null, p_amount_cents: plan?.amountCents ?? null,
     p_first_due_on: plan?.firstDueOn ?? null,
   });
+  const { error } = await (signal ? query.abortSignal(signal) : query);
   if (error) unwrap({ data: null, error });
 }
 
 export async function resolveSavingsContributionOccurrence(
-  client: MinteaClient, scope: SavingsPlanScope, occurrence: SavingsContributionOccurrence,
+  client: MinteaClient, scope: SavingsPlanScope, occurrence: SavingsContributionOccurrence, signal?: RequestSignal,
 ) {
-  return unwrap(await client.rpc('resolve_savings_contribution_plan_occurrence', {
+  const query = client.rpc('resolve_savings_contribution_plan_occurrence', {
     ...savingsPlanScope(scope), p_plan_id: occurrence.planId, p_due_on: occurrence.dueOn,
     p_amount_cents: occurrence.amountCents, p_record: occurrence.record,
-  }));
+  });
+  return unwrap(await (signal ? query.abortSignal(signal) : query));
 }
 
 export const savingsTransferEvidenceKey = (userId?: string, householdId?: string, goalId?: string) =>
