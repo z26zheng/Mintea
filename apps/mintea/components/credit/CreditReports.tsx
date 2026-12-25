@@ -9,6 +9,7 @@ import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Button, Card, DecorativeIcon } from '../ui';
+import { CreditCheckInCalendar } from './CreditCheckInCalendar';
 import { CreditRefreshNotice, detail, emphasis, OfficialLink, ring, Section, type CreditRefresh } from './CreditParts';
 
 type ReviewDraft = { bureau: CreditBureau; original: string | null; date: string | null; revision: number };
@@ -129,6 +130,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
         })}
       </View>
 
+      {journal && !dialog ? <CreditCheckInCalendar viewer={journal.userId} today={journal.today} paused={busy || !!refreshNeeded} /> : null}
       <View className="gap-1 rounded-2xl bg-ink-50 p-3.5 dark:bg-ink-800">
         <Text className={emphasis}>See something unfamiliar?</Text>
         <Text className={detail}>Contact the company and dispute errors with each bureau that lists them. A freeze is free and must be placed separately at each bureau.</Text>

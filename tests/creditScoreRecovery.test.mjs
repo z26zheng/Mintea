@@ -118,6 +118,7 @@ function reportWorkspace() {
     '../DateInput': { DateInput: 'DateInput' },
     '../DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
     '../ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon' },
+    './CreditCheckInCalendar': { CreditCheckInCalendar: 'CreditCheckInCalendar' },
     './CreditParts': { CreditRefreshNotice: 'CreditRefreshNotice', OfficialLink: 'OfficialLink', Section: 'Section' },
   });
   const { getCreditJournal, changeCreditJournal } = load('../packages/core/src/db/creditJournal.ts', {
@@ -193,6 +194,19 @@ test('an uncertain clear checks for the current saved date without clearing it t
   assert.equal(screen.query('Button', 'Clear date'), undefined);
   await screen.press('Done');
   assert.ok(screen.query('Button', 'Add Equifax review date'));
+});
+
+test('the report calendar action receives only the reader, reporting day and paused state', async () => {
+  const screen = reportWorkspace();
+  const reminder = () => screen.query('CreditCheckInCalendar', undefined);
+  assert.deepEqual(reminder(), { viewer: initial.userId, today: initial.today, paused: false });
+  screen.props.refreshNeeded = { pending: false, retry() {} };
+  assert.equal(reminder().paused, true);
+  screen.props.refreshNeeded = null;
+  await screen.press('Edit Equifax review date');
+  assert.equal(reminder(), undefined);
+  screen.props.journal = null;
+  assert.equal(reminder(), undefined);
 });
 
 async function testReportWorkspace(responses) {
