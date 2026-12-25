@@ -203,10 +203,12 @@ changes cannot be reconstructed from the current amount alone.
 With complete payment history, **Bills → Subscriptions → Review** can
 show the most recent eligible charge above twice the scheduled amount.
 The posted debit must match the account, currency, and payee and fall
-near an open due date at the current price. It must be newer than the
-subscription's recorded payments. Split debits and payments already used
-as evidence are ineligible. Competing schedules or more than one possible
-payment near the date can withhold the cue.
+near a due date at the current price. A debit can settle its own tracked
+occurrence and still prompt a review. For example, a linked $40 payment
+on a $15 plan leaves the future price at $15. The debit must be newer
+than any other recorded payment for the plan. Split debits, payments
+attributed to a different detected schedule, and competing claims are
+ineligible. More than one possible payment can withhold the cue.
 
 Compare the posted and scheduled amounts and choose **Open unusually
 high charge** to inspect the original transaction. This is a read-only

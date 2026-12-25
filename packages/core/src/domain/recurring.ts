@@ -1204,7 +1204,15 @@ export function buildRecurringWorkspace({
     });
     return [plan.id, evidence] as const;
   }));
-  const recordedPaymentIds = new Set([...historyByPlan.values()].flatMap((evidence) => evidence.map(({ id }) => id)));
+  const recordedPaymentOwners = new Map<string, Set<string>>();
+  function recordPaymentOwner(id: string, planId: string) {
+    const owners = recordedPaymentOwners.get(id) ?? new Set<string>();
+    owners.add(planId);
+    recordedPaymentOwners.set(id, owners);
+  }
+  for (const [planId, evidence] of historyByPlan) {
+    for (const { id } of evidence) recordPaymentOwner(id, planId);
+  }
 
   const tracked = plans.map<VisibleBill>((plan) => {
     const observed = detectedByPlan.get(plan.id);
@@ -1241,6 +1249,7 @@ export function buildRecurringWorkspace({
     ...bill, accountName: activeAccounts.get(bill.accountId)!.name, plan: null,
     payments: bill.payments.filter(({ id }) => !reviewedPlanByPayment.has(id)),
   }));
+  const unmatchedEstimatePaymentIds = new Set(unmatchedEstimates.flatMap(({ payments }) => payments.map(({ id }) => id)));
   const suggestions = unmatchedEstimates.filter(({ nextDate }) => nextDate >= today);
   const visibleTracked = tracked.filter(({ plan }) => plan?.state === 'tracked');
   const possibleMatches = new Map<BillEvent, LedgerBillPayment[]>();
@@ -1250,7 +1259,7 @@ export function buildRecurringWorkspace({
   const cancellationClaims = new Map<string, Set<string>>();
   const unusualCandidates = new Map<BillEvent, LedgerBillPayment>();
   const unusualClaims = new Map<string, number>();
-  const activeClaims = new Set<string>();
+  const activeClaims = new Map<string, number>();
   const claimed = new Map<string, number>();
   const events: BillEvent[] = [];
   for (const bill of visibleTracked) {
@@ -1293,7 +1302,7 @@ export function buildRecurringWorkspace({
         if (payment && nominalDate === plan.anchor_date && payment.plan_revision === plan.updated_at &&
             payment.occurrence_revision === (override?.updated_at ?? null)) {
           event.paymentId = payment.payment_id;
-          recordedPaymentIds.add(payment.payment_id);
+          recordPaymentOwner(payment.payment_id, plan.id);
           if (event.status === 'expected') event.status = 'posted';
           bill.payments.push({ id: payment.payment_id, date: payment.payment_date, amountCents: plan.amount_cents });
         }
@@ -1327,7 +1336,8 @@ export function buildRecurringWorkspace({
       );
       const matches = nearby.filter((payment) => linkedIds.has(payment.id) || matchesAmount(payment));
       const unusual = canReviewCharge && event.status === 'expected' ? nearby.filter((payment) =>
-        !payment.splitParent && payment.date <= today && samePayee(payment) && payment.amountCents / 2 > expectedAmount,
+        !payment.splitParent && payment.date <= today && !unmatchedEstimatePaymentIds.has(payment.id) &&
+        (linkedIds.has(payment.id) || samePayee(payment)) && payment.amountCents / 2 > expectedAmount,
       ) : [];
       if (cancellationDate && (date >= cancellationDate || nominalDate >= cancellationDate) && event.status === 'expected') {
         const laterCharges = canReviewCharge ? matches.filter((payment) => payment.date >= cancellationDate && payment.date <= today &&
@@ -1352,10 +1362,11 @@ export function buildRecurringWorkspace({
       ) : matches;
       const settling = manualSubscription ? eligible.filter(({ amountCents }) => amountCents === expectedAmount) : eligible;
       // An extra plausible charge may belong to this schedule even when a different debit settles it.
-      for (const { id } of eligible) activeClaims.add(id);
+      for (const { id } of eligible) activeClaims.set(id, (activeClaims.get(id) ?? 0) + 1);
       for (const { id } of unusual) unusualClaims.set(id, (unusualClaims.get(id) ?? 0) + 1);
       const [extreme, alternative] = unusual;
-      if (extreme && !alternative && !eligible.length && !historicalPrice &&
+      const linkedMatch = extreme && linkedIds.has(extreme.id) && eligible.length === 1 && settling[0]?.id === extreme.id;
+      if (extreme && !alternative && (!eligible.length || linkedMatch) && !historicalPrice &&
           (!cancellationDate || (cancellationDate > today && extreme.date < cancellationDate))) unusualCandidates.set(event, extreme);
       possibleMatches.set(event, settling);
       for (const match of settling) claimed.set(match.id, (claimed.get(match.id) ?? 0) + 1);
@@ -1368,7 +1379,7 @@ export function buildRecurringWorkspace({
 
   const laterPayments = new Map<VisibleBill, Map<string, BillPayment>>();
   for (const { bill, payment } of cancellationCandidates) {
-    if (recordedPaymentIds.has(payment.id) || activeClaims.has(payment.id) || cancellationClaims.get(payment.id)?.size !== 1) continue;
+    if (recordedPaymentOwners.has(payment.id) || activeClaims.has(payment.id) || cancellationClaims.get(payment.id)?.size !== 1) continue;
     const entries = laterPayments.get(bill) ?? new Map<string, BillPayment>();
     entries.set(payment.id, payment);
     laterPayments.set(bill, entries);
@@ -1421,9 +1432,14 @@ export function buildRecurringWorkspace({
   }
 
   for (const [event, { id, date, amountCents }] of unusualCandidates) {
-    if (recordedPaymentIds.has(id) || activeClaims.has(id) || cancellationClaims.has(id) || unusualClaims.get(id) !== 1 ||
-        event.bill.payments.some((payment) => payment.date >= date) || date <= (event.bill.possibleUnusualCharge?.date ?? '')) continue;
-    event.bill.possibleUnusualCharge = { id, date, amountCents, scheduledAmountCents: event.amountCents };
+    const postedForBill = event.status === 'posted' && event.paymentId === id;
+    const recordedOwners = recordedPaymentOwners.get(id);
+    if (recordedOwners && !(postedForBill && recordedOwners.size === 1 && recordedOwners.has(event.bill.id))) continue;
+    if ((activeClaims.get(id) ?? 0) > Number(postedForBill) || cancellationClaims.has(id) || unusualClaims.get(id) !== 1 ||
+        event.bill.payments.some((payment) => payment.date >= date && !(postedForBill && payment.id === id)) ||
+        date <= (event.bill.possibleUnusualCharge?.date ?? '')) continue;
+    const scheduledAmountCents = occurrenceMatchAmount(event.bill.plan!, event.nominalDate);
+    event.bill.possibleUnusualCharge = { id, date, amountCents, scheduledAmountCents };
   }
 
   for (const bill of visibleTracked) {
