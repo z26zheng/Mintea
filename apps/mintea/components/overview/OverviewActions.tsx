@@ -50,14 +50,17 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
     const compact = readableWidth < compactPhoneOverviewWidth;
     const inlineWeekly = !hasReview && !weeklyInTools && readableWidth >= phoneWeeklyReviewMinWidth && readableWidth < 380;
     const shortAdd = compact || (billsShortcut && (inlineWeekly || (hasReview && readableWidth < 352)));
-    const showIcons = billsShortcut ? readableWidth >= 414 : readableWidth >= 380 || (!hasReview && weeklyInTools && readableWidth >= 260);
+    const showIcons = billsShortcut ? readableWidth >= 460 : readableWidth >= 380 || (!hasReview && weeklyInTools && readableWidth >= 260);
     const shownAdd = shortAdd ? needsAccount ? 'Add account' : 'Add'
       : firstTransaction && readableWidth < 320 ? 'Add transaction' : addLabel;
     const addSizing = shortAdd || (!hasReview && weeklyInTools) ? 'grow'
       : showIcons ? 'flex-[1.15] web:!min-w-[7rem]'
       : billsShortcut && hasReview ? 'flex-[1.15] web:!min-w-[7.25rem]'
       : hasReview && !billsShortcut && readableWidth < 320 ? 'flex-[1.65] web:!min-w-[5.5rem]' : 'flex-[1.15] web:!min-w-[5.5rem]';
-    const touch = 'min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-1';
+    // Reserve space for the Bills shortcut without squeezing the text
+    // or shrinking the touch targets on either mobile platform.
+    const queueSizing = compact ? 'grow' : billsShortcut ? 'flex-1 web:!min-w-[5rem]' : 'flex-1 web:!min-w-[4.75rem]';
+    const touch = `min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] flex-row items-center justify-center gap-1 rounded-xl py-1 ${billsShortcut ? 'px-1' : 'px-1.5'}`;
     // Web font preferences can enlarge rem units while RN's fontScale
     // stays at 1. Let the controls wrap before splitting a word.
     const text = `${label} text-sm leading-[17px] web:!leading-5`;
@@ -72,7 +75,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
           </Pressable>
           {hasReview ? <Pressable key="review-queue" accessibilityRole="button" accessibilityLabel={compact ? queueLabel : `${compactQueueLabel} in Activity`}
             accessibilityHint="Opens transactions marked for review" onPress={queue}
-            className={`${touch} max-w-[148px] ${compact ? 'grow' : 'flex-1 web:!min-w-[4.75rem]'} bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900 dark:active:bg-mint-900 ${focus}`}>
+            className={`${touch} max-w-[148px] ${queueSizing} bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900 dark:active:bg-mint-900 ${focus}`}>
             {compact ? <Ionicons name="file-tray-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
             <Text className={`${text} text-mint-900 dark:text-mint-100`}>{compact ? visibleCount : compactQueueLabel}</Text>
           </Pressable> : !weeklyInTools ? (

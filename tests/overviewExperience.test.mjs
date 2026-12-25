@@ -598,6 +598,14 @@ test('phone quick actions give the review queue priority and keep full accessibl
   assert.match(render(288, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add3\+ to reviewBills Privacy Options/);
   assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add transaction3\+ to reviewBills Privacy Options/);
   assert.match(buttons.get('Add transaction').className, /web:!min-w-\[7\.25rem\]/);
+  for (const width of [288, 352, 358, 414, 459]) {
+    render(width, 1, { billsShortcut: true, controls: 'Bills Privacy Options', review: { count: 1, more: false } });
+    assert.ok(buttons.get('1 to review in Activity').className.includes('web:!min-w-[5rem]'));
+    assert.ok([...buttons.values()].every(({ className }) => /\bpx-1 /.test(className) && className.includes('min-h-[44px]')));
+    assert.equal(buttons.get('Add transaction').children[0], null);
+  }
+  render(460, 1, { billsShortcut: true, controls: 'Bills Privacy Options' });
+  assert.equal(buttons.get('Add transaction').children[0].props.name, 'add');
   assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options', review: null }), /AddWeekly reviewBills Privacy Options/);
   assert.match(render(288, 2, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add\[queue icon\]3\+Bills Privacy Options/);
 });
