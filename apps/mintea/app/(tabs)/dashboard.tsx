@@ -44,7 +44,7 @@ import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyPro
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
-import { OverviewActions, weeklyReviewLabel } from '../../components/overview/OverviewActions';
+import { compactPhoneOverviewWidth, OverviewActions, weeklyReviewLabel } from '../../components/overview/OverviewActions';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../../components/overview/overviewReadScope';
 import { BalanceChanges } from '../../components/overview/BalanceChanges';
 import { AccountBalances, TopSpending } from '../../components/overview/OverviewDetails';
@@ -161,6 +161,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const privacy = useOverviewPrivacy(profile.id);
   const privacyFocus = useInlineFocus();
   const optionsFocus = useInlineFocus<'options'>();
+  const optionsTrigger = useRef<View>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const setupFocus = useInlineFocus<'setup' | 'resume'>();
   const [skipSetup, setSkipSetup] = useState(false);
@@ -473,12 +474,16 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const inlineActions = !shortcuts && headerWidth >= 880;
   const phoneToolbar = Boolean(shortcuts && width < 600);
   const phoneActionWidth = Math.min(actionWidth, width - 32);
+  const phoneReadableWidth = phoneActionWidth / Math.max(1, fontScale);
   const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
   // An account-free review can still show independently tracked bills.
   const billOnlyReview = details && !hasAccounts && !unavailable && !billAccessChanged && !recurring.isError &&
     recurring.data?.tracked.some(({ plan }) => plan?.state === 'tracked' && plan.household_id === household && plan.user_id === profile.id &&
       !plan.account_id && !plan.card_account_id && !plan.source_payment_id && reportCurrencyCode(plan.currency));
+  const weeklyInTools = phoneToolbar && (showActions ? Boolean(reviewAction) || phoneReadableWidth < compactPhoneOverviewWidth
+    : Boolean(billOnlyReview) && phoneReadableWidth < 210);
   const returnPrivacyFocus = privacyFocus.target('privacy');
+  const returnOptionsFocus = optionsFocus.target('options');
   const privacyButton = (
     <IconButton nativeID="overview-privacy-control" ref={(node) => { privacyControl.current = node; returnPrivacyFocus(node); }}
       label={details ? 'Hide overview details' : 'Show overview details'}
@@ -492,15 +497,19 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       }} />
   );
   const settingsControls = phoneToolbar ? (
-    <View role="group" accessibilityLabel="Overview controls" className="max-w-full shrink-0 flex-row flex-wrap items-center gap-0.5">
+    <View role="group" accessibilityLabel="Overview controls" className="max-w-full shrink-0 flex-row flex-wrap items-center gap-1">
       {privacyButton}
-      <Pressable ref={optionsFocus.target('options')} accessibilityRole="button" accessibilityLabel={overviewToolsLabel}
+      <Pressable ref={(node) => { optionsTrigger.current = node; returnOptionsFocus(node); }}
+        accessibilityRole="button" accessibilityLabel={overviewToolsLabel}
+        accessibilityHint={weeklyInTools ? 'Includes Weekly review' : undefined}
         accessibilityState={{ expanded: optionsOpen }} aria-expanded={optionsOpen} aria-controls={optionsOpen ? 'overview-options' : undefined}
         onPress={() => setOptionsOpen(!optionsOpen)}
-        className={`min-h-[44px] min-w-[48px] android:min-h-[48px] max-w-full items-center justify-center rounded-xl px-0.5 py-1 ${focus} ${optionsOpen
+        className={`min-h-[44px] min-w-[48px] android:min-h-[48px] max-w-full flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-1 ${focus} ${optionsOpen
           ? 'bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800'
-          : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-900 dark:active:bg-ink-800'}`}>
+          : 'bg-ink-100/75 hover:bg-ink-100 active:bg-ink-200 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800'}`}>
         <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] text-ink-700 dark:text-ink-100 web:[overflow-wrap:anywhere]">{overviewToolsLabel}</Text>
+        {phoneReadableWidth >= 320 ? <Ionicons name={optionsOpen ? 'chevron-up' : 'chevron-down'} size={14}
+          color={colors.textMuted} accessible={false} aria-hidden /> : null}
       </Pressable>
     </View>
   ) : (
@@ -511,11 +520,12 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       <IconButton label={refreshing ? 'Refreshing' : 'Refresh overview'} className={controlTarget} name="refresh-outline" onPress={refresh} disabled={refreshing} />
     </View>
   );
+  const directBillReview = billOnlyReview && !weeklyInTools;
   const controls = (
-    <View className={`max-w-full flex-row flex-wrap items-center ${shortcuts && billOnlyReview ? 'justify-between gap-[4px]'
+    <View className={`max-w-full flex-row flex-wrap items-center ${shortcuts && directBillReview ? 'justify-between gap-[4px]'
       : phoneToolbar ? 'ml-auto shrink-0 justify-end'
       : shortcuts ? 'justify-end gap-[4px]' : 'gap-1 sm:gap-2'}`}>
-      {billOnlyReview ? (
+      {directBillReview ? (
         <Button label={weeklyReviewLabel} variant="secondary" className="min-h-11 px-3 py-2"
           onPress={(event) => open('/review', event.currentTarget, () => overviewHeading.current)} />
       ) : null}
@@ -524,7 +534,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   );
   const actions = (
     <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
-      controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar}
+      controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar} weeklyInTools={weeklyInTools}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget, () => addAction.current)}
       review={reviewAction} queue={reviewQueue}
       issue={!unavailable && reviewFailed ? (reviewChanged ? 'Account access changed.' : 'Review count unavailable.') : null}
@@ -671,6 +681,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               {phoneToolbar && optionsOpen ? (
                 <View nativeID="overview-options" role="group" accessibilityLabel="Overview tools"
                   className="flex-row flex-wrap items-center justify-end gap-1 rounded-xl border border-ink-200 bg-white px-1 dark:border-ink-800 dark:bg-ink-900">
+                  {weeklyInTools ? <Button label={weeklyReviewLabel} variant="ghost" className="!px-3" onPress={() => {
+                    setOptionsOpen(false);
+                    open(billOnlyReview ? '/review' : { pathname: '/review', params: { currency } },
+                      optionsTrigger.current, () => optionsTrigger.current ?? overviewHeading.current);
+                  }} /> : null}
                   <Button ref={prefs.trigger} label="Edit overview" variant="ghost" className="!px-3" disabled={!prefs.ready} onPress={prefs.edit} />
                   <Button label={refreshing ? 'Refreshing overview…' : 'Refresh overview'} variant="ghost" className="!px-3"
                     disabled={refreshing} onPress={refresh} />
