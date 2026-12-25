@@ -17,7 +17,8 @@ import { formatMoney } from '../packages/core/src/domain/money.ts';
 
 function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavailable = false, receiptScan = false,
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
-  moveTarget = false, moveError, moveCommitted = false, moveRead = {}, bank = {}, categoryGroups = [], treeStatus = {}, platform = 'ios', activityEdit,
+  legacyRemovalError, legacyRemovalCommitted = true,
+  moveTarget = false, moveError, moveRetryError, moveCommitted = false, moveRead = {}, bank = {}, categoryGroups = [], treeStatus = {}, platform = 'ios', activityEdit,
   insets = { top: 0, right: 0, bottom: 0, left: 0 }, pair = {}, context = {}, qualifiers = new Map(), manualDescription = {},
   saveCheck = {}, width = 390, fontScale = 1 } = {}) {
   const slots = [];
@@ -42,6 +43,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const dismissed = [];
   const keyboardDismissed = [];
   const focusedControls = [];
+  const webControls = new Map();
+  const webDocument = { body: {}, getElementById: (key) => webControls.get(key) };
+  webDocument.activeElement = webDocument.body;
+  let elapsed = 0;
   const blurListeners = new Set();
   const mutations = [];
   let pendingAction;
@@ -89,6 +94,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     destination_id: 'wallet', destination_revision: 'destination-revision' }] : [];
   let latest = initial;
   let committedMove;
+  let delayedMove;
   let editorQuery;
   let lastEditorRead;
   const editorResult = () => ({
@@ -267,7 +273,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
           description: input.description, original_description: input.description } };
         if (manualDescription.lostResponse && descriptionWrites.length === 1) throw new Error('Private transport error');
       },
-      applyReviewedTransactionAction: async (_client, id) => { removals.push({ id }); unavailable = true; },
+      applyReviewedTransactionAction: async (_client, id) => {
+        removals.push({ id });
+        if (legacyRemovalError) throw legacyRemovalError;
+        if (legacyRemovalCommitted) unavailable = true;
+        if (loseRemovalResponse) throw new Error('Connection lost');
+      },
       removeReviewedManualTransfer: async (_client, id, request) => {
         transferRemovals.push({ id, ...request });
         unavailable = true;
@@ -290,8 +301,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
           updated_at: 'moved-revision' } };
         if (moves.length === 1 && moveError) {
           if (moveCommitted) committedMove = moved;
+          else delayedMove = moved;
           throw moveError;
         }
+        if (moveRetryError) throw moveRetryError;
         committedMove = moved;
         return request.id;
       },
@@ -334,12 +347,19 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     fileName: readerFocus.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
   }).outputText;
   const evidence = {};
+  modules['./modalRouteFocus'] = { focusReturnedControl({ opener, fallback }) {
+    const element = opener ?? fallback();
+    if (!element || webDocument.activeElement !== webDocument.body) return 'skip';
+    focusedControls.push(element);
+    webDocument.activeElement = element;
+    return 'focused';
+  } };
   const resolve = (id) => modules[id] ?? components;
   const startTimer = (callback) => { timers.add(callback); return callback; };
   const stopTimer = (callback) => timers.delete(callback);
   const nextFrame = (callback) => { callback(); return 1; };
-  new Function('require', 'exports', 'setTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', focusSource)(
-    resolve, evidence, startTimer, nextFrame, () => {},
+  new Function('require', 'exports', 'setTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', 'performance', focusSource)(
+    resolve, evidence, startTimer, nextFrame, () => {}, webDocument, { now: () => elapsed },
   );
   modules['../../lib/useEvidenceFocus'] = evidence;
   const file = new URL('../apps/mintea/app/transaction/[id].tsx', import.meta.url);
@@ -371,10 +391,17 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     dismissed,
     keyboardDismissed,
     focusedControls,
+    webControls,
+    advanceClock(milliseconds) { elapsed += milliseconds; },
     accountRows,
     finishAction: () => pendingAction,
     finishEditorRead: () => lastEditorRead,
     readEditor: () => editorResult().refetch(),
+    commitLostMove() {
+      assert.ok(delayedMove);
+      committedMove = delayedMove;
+      delayedMove = undefined;
+    },
     setFocused(value) {
       if (focused && !value) [...blurListeners].forEach((listener) => listener());
       focused = value;
@@ -1917,6 +1944,34 @@ test('web return waits for a refresh before focusing the account action', () => 
   assert.equal(fallback(), opener);
 });
 
+test('Back waits beyond the route focus deadline without moving focus to a previous session', () => {
+  for (const query of ['editor', 'accounts']) for (const changedReader of [false, true]) {
+    const moveRead = { [query]: {} };
+    const screen = transactionScreen({ platform: 'web', record: { household_id: 'home' },
+      bank: { account: { household_id: 'home' } }, moveRead });
+    const button = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
+    screen.render();
+    const original = button(screen.render());
+    original.onPress({ currentTarget: {} });
+    screen.setFocused(false);
+    screen.render();
+    moveRead[query].isFetching = true;
+    screen.setFocused(true);
+    assert.equal(button(screen.render()).disabled, true);
+    screen.advanceClock(1_200);
+    screen.expireTimers();
+    assert.deepEqual(screen.focusedControls, []);
+
+    const remounted = {};
+    screen.webControls.set(original.nativeID, remounted);
+    if (changedReader) screen.setSessionCurrent(false);
+    moveRead[query].isFetching = false;
+    screen.render();
+    screen.render();
+    assert.deepEqual(screen.focusedControls, changedReader ? [] : [remounted]);
+  }
+});
+
 test('saved bank transfer legs name the current account before the counterpart loads', () => {
   for (const [transferId, amount, label] of [
     ['bank-counterpart', -1200, 'View sending account'], ['bank-counterpart', 1200, 'View receiving account'],
@@ -2400,7 +2455,7 @@ test('an unconfirmed move retries the same request and a stale move requires rev
   assert.equal(stale.moves.length, 1);
 });
 
-test('closing an unconfirmed move blocks the account until a fresh read verifies the saved destination', async () => {
+test('closing an unconfirmed move keeps the account locked through a read of the original revision', async () => {
   for (const moveCommitted of [true, false]) {
     const moveRead = {};
     const screen = transactionScreen({ moveTarget: true, moveCommitted, moveRead, moveError: new Error('Lost response'),
@@ -2426,13 +2481,79 @@ test('closing an unconfirmed move blocks the account until a fresh read verifies
     assert.deepEqual(screen.opened, []);
 
     moveRead.editorFailure = false;
-    lock('ErrorNotice', ({ message }) => message.includes('verify its account after the move')).onRetry();
+    lock('Button', 'Check saved transaction').onPress();
     await screen.finishEditorRead();
+    assert.equal(screen.moves.length, 1);
+    if (!moveCommitted) {
+      const original = screen.render();
+      assert.equal(screen.currentRecord().updated_at, 'reviewed-revision');
+      assert.equal(account(original).disabled, true);
+      assert.equal(original('Button', 'Move to another account').disabled, true);
+      original('Button', 'Move to another account').onPress();
+      assert.equal(screen.render()('LedgerActionDialog'), undefined);
+      assert.equal(original('Button', 'Retry move').disabled, false);
+      screen.commitLostMove();
+      original('Button', 'Check saved transaction').onPress();
+      await screen.finishEditorRead();
+    }
     screen.render();
     const confirmed = account(screen.render());
     assert.equal(confirmed.disabled, false);
     confirmed.onPress({ currentTarget: {} });
-    assert.deepEqual(screen.opened.at(-1)[0], { pathname: '/account/[id]', params: { id: moveCommitted ? 'wallet' : 'checking' } });
+    assert.deepEqual(screen.opened.at(-1)[0], { pathname: '/account/[id]', params: { id: 'wallet' } });
+    assert.equal(screen.moves.length, 1);
+  }
+});
+
+test('retrying from a closed move review uses the original request and keeps a rejected retry locked until checked', async () => {
+  for (const moveRetryError of [undefined, Object.assign(new Error('Revision changed'), { code: '40001' })]) {
+    const screen = transactionScreen({ moveTarget: true, moveError: new Error('Lost response'), moveRetryError,
+      record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
+    screen.accountRows.find(({ id }) => id === 'wallet').household_id = 'home';
+    reviewMove(screen)('Button', 'Move transaction').onPress();
+    await screen.finishAction();
+    screen.render()('Button', 'Close move review').onPress();
+    await screen.finishEditorRead();
+    assert.equal(screen.moves.length, 1);
+    screen.render()('Button', 'Retry move').onPress();
+    await screen.finishAction();
+    assert.equal(screen.moves.length, 2);
+    assert.deepEqual(screen.moves[1], screen.moves[0]);
+    if (moveRetryError) {
+      const rejected = screen.render();
+      assert.equal(rejected('Button', 'Retry move'), undefined);
+      assert.equal(rejected('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,')).disabled, true);
+      rejected('Button', 'Check saved transaction').onPress();
+      await screen.finishEditorRead();
+    }
+    const checked = screen.render();
+    assert.equal(checked('Button', 'Check saved transaction'), undefined);
+    assert.equal(checked('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,')).disabled, false);
+    assert.equal(screen.currentRecord().account_id, moveRetryError ? 'checking' : 'wallet');
+  }
+});
+
+test('an interrupted move cannot retry from a stale draft or a replaced access revision', async () => {
+  for (const change of ['draft', 'access']) {
+    const screen = transactionScreen({ moveTarget: true, moveError: new Error('Lost response') });
+    reviewMove(screen)('Button', 'Move transaction').onPress();
+    await screen.finishAction();
+    screen.render()('Button', 'Close move review').onPress();
+    await screen.finishEditorRead();
+    screen.render()('SegmentedControl').onChange('details');
+    const clean = screen.render();
+    const retry = clean('Button', 'Retry move');
+    assert.equal(retry.disabled, false);
+    if (change === 'draft') {
+      clean('Field', 'Description').onChangeText('Unsaved edit');
+      const edited = screen.render();
+      assert.equal(edited('Button', 'Retry move').disabled, true);
+      assert.equal(edited('Field', 'Description').value, 'Unsaved edit');
+    } else {
+      screen.setEditAccess({ revision: 4 });
+    }
+    retry.onPress();
+    assert.equal(screen.moves.length, 1);
   }
 });
 
@@ -2541,6 +2662,37 @@ test('an unsupported transaction uses legacy reviewed removal and dismisses with
   assert.equal(get('Button', 'Undo removal'), undefined);
   assert.deepEqual(screen.removals, [{ id: 'transaction' }]);
   assert.deepEqual(screen.dismissed, [true]);
+});
+
+test('a lost non-Undo removal reply refreshes Activity and lets the reader check the ledger without resubmitting', async () => {
+  for (const legacyRemovalCommitted of [true, false]) {
+    const bank = {};
+    const screen = transactionScreen({ loseRemovalResponse: true, legacyRemovalCommitted, bank, activityEdit: 'activity-origin',
+      record: { plaid_transaction_id: 'posted-purchase', household_id: 'home' } });
+    await confirmRemoval(screen);
+    const get = screen.render();
+    assert.equal(get('ModalHeader').title, 'Removal unconfirmed');
+    assert.ok(get('Text', ({ children }) => /Return to Activity to check/.test(String(children))));
+    assert.equal(get('Button', 'Check removal'), undefined);
+    assert.equal(get('Button', 'Undo removal'), undefined);
+    assert.equal(bank.invalidations, 1);
+    assert.deepEqual(screen.editRemovals, []);
+    assert.deepEqual(screen.dismissed, []);
+    get('Button', 'Done').onPress();
+    assert.deepEqual(screen.dismissed, [true]);
+    assert.deepEqual(screen.removals, [{ id: 'transaction' }]);
+  }
+});
+
+test('a definitive non-Undo removal rejection stays in the review', async () => {
+  const bank = {};
+  const screen = transactionScreen({ bank, legacyRemovalError: Object.assign(new Error('Transaction changed'), { code: '40001' }) });
+  await confirmRemoval(screen);
+  const get = screen.render();
+  assert.equal(get('LedgerActionDialog').title, 'Remove this transaction?');
+  assert.ok(get('ErrorNotice', ({ message }) => message === 'Transaction changed').onRetry);
+  assert.equal(bank.invalidations, undefined);
+  assert.deepEqual(screen.dismissed, []);
 });
 
 function openDescriptionReplacement(screen) {
