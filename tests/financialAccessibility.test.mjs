@@ -108,12 +108,16 @@ test('shared actions allow a specific spoken name while retaining the short visi
 test('shared buttons, fields, modal close and retries keep native minimum targets', () => {
   for (const [os, size] of [['ios', 44], ['android', 48]]) {
     const fields = [];
+    const controls = [];
     const loaded = loadComponent('ui.tsx', { 'react-native': {
       ...reactNative, Platform: { OS: os }, TextInput: (props) => { fields.push(props); return null; },
+      useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+      Pressable: (props) => { controls.push(props); return null; },
     } });
     renderToStaticMarkup(createElement(loaded.Field, { placeholder: 'Balance' }));
+    renderToStaticMarkup(createElement(loaded.ModalHeader, { title: 'Edit balance', onClose() {} }));
     const targets = [loaded.Button({ label: 'Save', onPress() {} }).props, fields[0],
-      loaded.ModalHeader({ title: 'Edit balance', onClose() {} }).props.children[0].props,
+      controls.find(({ accessibilityLabel }) => accessibilityLabel === 'Close Edit balance'),
       loaded.ErrorNotice({ message: 'Could not save', onRetry() {} }).props.children[1].props];
     for (const target of targets) assert.ok(target.className.split(' ').includes(`${os}:min-h-[${size}px]`));
   }

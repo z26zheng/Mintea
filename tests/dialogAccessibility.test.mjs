@@ -144,6 +144,76 @@ test('transaction forms keep Close, title and submit in order as browser and And
   assert.equal(nativeRecord.props.children.props.disabled, true);
 });
 
+test('shared modal headers keep Close and the title together when a long action reflows', () => {
+  const platform = { OS: 'web' };
+  const direction = { isRTL: false };
+  const dimensions = { width: 1280, fontScale: 1 };
+  const states = [];
+  let slot = 0;
+  const { ModalHeader } = load('components/ui.tsx', {
+    react: { useState: (initial) => {
+      const index = slot++;
+      states[index] ??= initial;
+      return [states[index], (value) => { states[index] = value; }];
+    } },
+    'react-native': { Animated: { View: 'animated' }, I18nManager: direction, Platform: platform, Pressable: 'button',
+      Text: 'text', View: 'view', useWindowDimensions: () => dimensions },
+    'react-native-safe-area-context': {}, '@expo/vector-icons/Ionicons': {}, '@mintea/core': {},
+    nativewind: { cssInterop: (component) => component }, '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/segmentStyles': {}, '../lib/useMotionAllowed': {}, '../lib/formKeyboard': {},
+  });
+  const close = () => {};
+  const save = () => {};
+  const titleRef = { current: null };
+  const label = 'Save these account changes';
+  const action = { label, onPress: save };
+  function render(overrides = {}) {
+    slot = 0;
+    return ModalHeader({ title: 'Edit account', titleRef, subtitle: 'Fictional checking', onClose: close, action, ...overrides });
+  }
+  const desktop = render();
+  const [probe, , desktopAction] = desktop.props.children;
+  assert.match(desktop.props.className, /flex-row items-center/);
+  assert.match(desktopAction.props.className, /max-w-\[40%\]/);
+  probe.props.onLayout({ nativeEvent: { layout: { width: 32 } } });
+
+  for (const width of [320, 390]) {
+    desktop.props.onLayout({ nativeEvent: { layout: { width } } });
+    const compact = render();
+    const [, titleRow, longAction] = compact.props.children;
+    const [closeButton, titleGroup] = titleRow.props.children;
+    const [title, subtitle] = titleGroup.props.children;
+    assert.doesNotMatch(compact.props.className, /flex-row/);
+    assert.match(titleRow.props.className, /flex-row.*w-full/);
+    assert.match(closeButton.props.className, /h-\[44px\] w-\[44px\]/);
+    assert.equal(closeButton.props.accessibilityLabel, 'Close Edit account');
+    assert.equal(closeButton.props.onPress, close);
+    assert.equal(title.props['aria-level'], 1);
+    assert.equal(title.props.tabIndex, -1);
+    assert.equal(title.props.ref, titleRef);
+    assert.equal(subtitle.props.children, 'Fictional checking');
+    assert.match(longAction.props.className, /max-w-full self-end/);
+    assert.equal(longAction.type, desktopAction.type);
+    assert.equal(longAction.props.accessibilityLabel, label);
+    assert.equal(longAction.props.onPress, save);
+    assert.equal(longAction.props.children.props.numberOfLines, undefined);
+  }
+
+  states.length = 0;
+  platform.OS = 'android';
+  direction.isRTL = true;
+  Object.assign(dimensions, { width: 390, fontScale: 2 });
+  const [nativeProbe, nativeTitle, nativeAction] = render({ backLabel: 'Back to Accounts', action: { ...action, disabled: true } }).props.children;
+  const [nativeBack] = nativeTitle.props.children;
+  assert.equal(nativeProbe, null);
+  assert.equal(nativeBack.props.accessibilityLabel, 'Back to Accounts');
+  assert.equal(nativeBack.props.children.props.name, 'arrow-forward');
+  assert.match(nativeBack.props.className, /android:min-h-\[48px\]/);
+  assert.match(nativeAction.props.className, /max-w-full self-end/);
+  assert.equal(nativeAction.props.accessibilityState.disabled, true);
+  assert.equal(render({ action: undefined }).props.children[2], null);
+});
+
 test('a picker backdrop stays pointer-dismissable without taking keyboard or initial trap focus', () => {
   const Platform = { OS: 'web' };
   const { PickerBackdrop } = load('components/PickerModal.tsx', {

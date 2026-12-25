@@ -10,12 +10,14 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
+  I18nManager,
   Platform,
   Pressable,
   ScrollView,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type GestureResponderEvent,
   type TextInputProps,
 } from 'react-native';
@@ -622,10 +624,7 @@ export function Divider() {
   return <View className="h-px bg-ink-200 dark:bg-ink-800 ml-4" />;
 }
 
-/**
- * Header for modal routes. Uses a text button rather than a platform back
- * chevron so it reads correctly as a sheet on native and as a dialog on web.
- */
+/** Keep the close control and title together when the action needs a second row. */
 export function ModalHeader({
   title,
   titleRef,
@@ -646,39 +645,48 @@ export function ModalHeader({
   action?: { label: string; onPress: () => void; disabled?: boolean };
 }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const [headerWidth, setHeaderWidth] = useState(0);
+  const [webTextScale, setWebTextScale] = useState(1);
+  const compact = (headerWidth || width) / Math.max(1, fontScale, webTextScale) < 320;
+  const stacked = compact && Boolean(action);
+  const backIcon = I18nManager?.isRTL ? 'arrow-forward' : 'arrow-back';
 
   return (
-    <View className="min-h-16 shrink-0 flex-row items-center gap-3 border-b border-ink-200/90 bg-white/95 px-4 py-2.5 dark:border-ink-800 dark:bg-ink-900/95">
-      <Pressable
-        onPress={onClose}
-        disabled={closeDisabled}
-        accessibilityState={{ disabled: closeDisabled }}
-        accessibilityRole="button"
-        accessibilityLabel={backLabel ?? `Close ${title}`}
-        className={`h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${closeDisabled ? "opacity-50" : ""}`}
-      >
-        <DecorativeIcon name={backLabel ? "arrow-back" : "close"} size={21} color={colors.textMuted} />
-      </Pressable>
-
-      <View className="min-w-0 flex-1">
-        <Text
-          ref={titleRef}
-          tabIndex={titleRef ? -1 : undefined}
-          accessibilityRole="header"
-          aria-level={headingLevel}
-          className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]"
+    <View onLayout={({ nativeEvent }) => setHeaderWidth(nativeEvent.layout.width)}
+      className={`shrink-0 border-b border-ink-200/90 bg-white/95 dark:border-ink-800 dark:bg-ink-900/95
+        ${compact ? 'gap-[8px] px-[12px] py-[6px]' : 'min-h-[64px] gap-[12px] px-[16px] py-[10px]'}
+        ${stacked ? '' : 'flex-row items-center'}`}>
+      {Platform.OS === 'web' ? (
+        <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+          onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+      ) : null}
+      <View className={`min-w-0 flex-row items-center ${compact ? 'gap-[8px]' : 'gap-[12px]'} ${stacked ? 'w-full' : 'flex-1'}`}>
+        <Pressable
+          onPress={onClose}
+          disabled={closeDisabled}
+          accessibilityState={{ disabled: closeDisabled }}
+          accessibilityRole="button"
+          accessibilityLabel={backLabel ?? `Close ${title}`}
+          className={`h-[44px] w-[44px] ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${closeDisabled ? 'opacity-50' : ''}`}
         >
-          {title}
-        </Text>
-        {subtitle ? (
+          <DecorativeIcon name={backLabel ? backIcon : 'close'} size={21} color={colors.textMuted} />
+        </Pressable>
+        <View className="min-w-0 flex-1">
           <Text
-            className="mt-0.5 text-xs text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]"
+            ref={titleRef}
+            tabIndex={titleRef ? -1 : undefined}
+            accessibilityRole="header"
+            aria-level={headingLevel}
+            className="text-base font-semibold text-ink-900 dark:text-ink-50 web:!leading-[1.25] web:[overflow-wrap:anywhere]"
           >
-            {subtitle}
+            {title}
           </Text>
-        ) : null}
+          {subtitle ? <Text className="mt-[2px] text-xs text-ink-600 dark:text-ink-400 web:!leading-[1.25] web:[overflow-wrap:anywhere]">
+            {subtitle}
+          </Text> : null}
+        </View>
       </View>
-
       {action ? (
         <Pressable
           onPress={action.onPress}
@@ -686,14 +694,15 @@ export function ModalHeader({
           accessibilityRole="button"
           accessibilityLabel={action.label}
           accessibilityState={{ disabled: action.disabled }}
-          className={`min-h-11 min-w-11 ios:min-h-[44px] android:min-h-[48px] max-w-[40%] shrink-0 items-center justify-center rounded-xl px-2.5 py-2 sm:px-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+          className={`min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] shrink-0 items-center justify-center rounded-xl px-[12px] py-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500
+            ${stacked ? 'max-w-full self-end' : 'max-w-[40%]'} ${
             action.disabled
               ? 'bg-ink-100 dark:bg-ink-800'
               : 'bg-mint-600 shadow-sm shadow-mint-950/15 hover:bg-mint-700 active:bg-mint-800'
           }`}
         >
           <Text
-            className={`min-w-0 text-center text-sm font-semibold web:[overflow-wrap:anywhere] ${
+            className={`min-w-0 max-w-full shrink text-center text-sm font-semibold web:!leading-[1.25] web:[overflow-wrap:anywhere] ${
               action.disabled
                 ? 'text-ink-500 dark:text-ink-400'
                 : 'text-white'
