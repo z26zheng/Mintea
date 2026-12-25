@@ -42,7 +42,7 @@ function load(path) {
 modules['../lib/useInlineFocus'] = load('lib/useInlineFocus.ts');
 const components = load('components/RecurringBills.tsx');
 
-function summary({ trackedCount = 1, count = 2, needsSetup = false, historyStatus, days = 14 }) {
+function summary({ trackedCount = 1, count = 2, needsSetup = false, historyStatus, days = 14, totals }) {
   const selections = [];
   const buttons = [];
   let retry;
@@ -60,7 +60,7 @@ function summary({ trackedCount = 1, count = 2, needsSetup = false, historyStatu
   }
   const text = visit(components.BillSummary({
     historyStatus, days, count, trackedCount, needsSetup, start: '2026-12-21', end: '2027-01-03',
-    totals: count ? [{ currency: 'USD', amountCents: 4200 }] : [], onDays: (value) => selections.push(value), onRetry: () => { retries++; },
+    totals: totals ?? (count ? [{ currency: 'USD', amountCents: 4200 }] : []), onDays: (value) => selections.push(value), onRetry: () => { retries++; },
   }));
   return { text, buttons, selections, region, retry, get retries() { return retries; } };
 }
@@ -76,6 +76,21 @@ test('the due summary shows amounts and a verified empty state with complete his
   const setup = summary({ historyStatus: 'ready', count: 0, trackedCount: 0, needsSetup: true });
   assert.match(setup.text, /Track billsNo bills tracked yetAdd a bill to see when your next payment is due/);
   assert.equal(setup.buttons.length, 0);
+});
+
+test('the overlap subtotal stays beside the affected currency and follows history verification', () => {
+  const totals = [
+    { currency: 'EUR', amountCents: 6000 },
+    { currency: 'USD', amountCents: 9900, possibleOverlapCents: 1200 },
+  ];
+  const { text } = summary({ historyStatus: 'ready', count: 3, totals });
+  assert.match(text, /EUR.*60\.00USD\$99\.00Includes \$12\.00 in estimates that may duplicate tracked bills\./);
+  assert.equal(text.match(/may duplicate/g)?.length, 1);
+  for (const historyStatus of ['checking', 'partial', 'unavailable']) {
+    assert.doesNotMatch(summary({ historyStatus, totals }).text, /12\.00|99\.00|duplicate/);
+  }
+  const overflow = [{ currency: 'EUR', amountCents: 2 ** 53, possibleOverlapCents: 2 ** 53 }];
+  assert.match(summary({ historyStatus: 'ready', totals: overflow }).text, /Out of rangeSome estimates may duplicate tracked bills\./);
 });
 
 test('unverified history keeps date windows usable and labels visible tracked reminders without a due total', () => {

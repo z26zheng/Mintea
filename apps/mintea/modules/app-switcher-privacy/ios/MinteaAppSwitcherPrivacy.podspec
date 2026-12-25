@@ -2,7 +2,7 @@ Pod::Spec.new do |s|
   s.name           = 'MinteaAppSwitcherPrivacy'
   s.version        = '1.0.0'
   s.summary        = 'App switcher privacy for Mintea'
-  s.homepage       = 'https://mintea.app'
+  s.homepage       = 'https://mintea-ai.app/'
   s.license        = { :type => 'Proprietary' }
   s.author         = 'Mintea'
   s.source         = { :git => '' }

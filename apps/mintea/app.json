@@ -35,7 +35,6 @@
       "bundler": "metro",
       "output": "single",
       "favicon": "./assets/favicon.png",
-      "name": "Mintea — Free budgeting and personal finance",
       "description": "Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.",
       "themeColor": "#07110e"
     },

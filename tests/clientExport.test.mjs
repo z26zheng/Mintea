@@ -483,6 +483,8 @@ test('the outer Vercel verification uses only allowlisted production settings an
     [/<meta property="og:title"[^>]*>/, '$&$&', 'og:title'],
     [/<meta name="twitter:title"[^>]*>/, '', 'twitter:title'],
     [/<meta property="og:site_name"[^>]*>/, '<meta property="og:site_name" content="unexpected-private-site">', 'og:site_name'],
+    [/<meta name="application-name"[^>]*>/, '<meta name="application-name" content="unexpected-private-site">', 'application-name'],
+    [/<meta name="apple-mobile-web-app-title"[^>]*>/, '$&$&', 'apple-mobile-web-app-title'],
   ]) {
     assert.match(exportedPrivacy, tag);
     writeFileSync(privacyPage, exportedPrivacy.replace(tag, replacement));
@@ -550,6 +552,7 @@ test('Vercel checks production and builds previews offline even with production 
     `);
     writeFileSync(join(bin, 'npm'), '#!/bin/sh\nnode scripts/fake-web-build.mjs "$@"\n', { mode: 0o755 });
     mkdirSync(join(cwd, 'apps/mintea/lib'), { recursive: true });
+    copyFileSync(new URL('../apps/mintea/app.json', import.meta.url), join(cwd, 'apps/mintea/app.json'));
     copyFileSync(new URL('../apps/mintea/lib/siteUrl.js', import.meta.url), join(cwd, 'apps/mintea/lib/siteUrl.js'));
     copyFileSync(new URL('../apps/mintea/lib/publicSupportContact.js', import.meta.url), join(cwd, 'apps/mintea/lib/publicSupportContact.js'));
     writeFileSync(join(cwd, 'apps/mintea/.env.local'), Object.entries(production).map(([key, value]) => `${key}=${value}`).join('\n'));
@@ -592,6 +595,7 @@ test('Vercel checks production and builds previews offline even with production 
           const home = route === 'home';
           const url = new URL(process.env.EXPO_PUBLIC_MINTEA_SITE_URL).origin + '/' + (home ? '' : route);
           const header = '<head><link rel="canonical" href="' + url + '" /><title>' + title + '</title>' +
+            '<meta name="application-name" content="Mintea"><meta name="apple-mobile-web-app-title" content="Mintea">' +
             '<meta property="og:site_name" content="Mintea"><meta property="og:title" content="' + title + '">' +
             '<meta name="twitter:title" content="' + title + '"></head>';
           const about = '<main class="mintea-resource"><section id="about">' +
