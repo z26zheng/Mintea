@@ -930,6 +930,22 @@ continues to use the in-page flow.
 Rehearse the scoped import fallback and recovery together before
 publication. [Saved authorization checks](#saved-bank-authorization-checks)
 
+Use fictional provider responses to check a rejected bank sign-in, an
+unaccepted verification, a temporary outage and an exit without an error on
+web and native. Confirm reader-facing messages omit provider details and a
+late callback stays tied to the original sign-in and route. Make the saved
+bank list unavailable with a verified household and no outstanding exchange.
+**Import statements** should open with the destination unselected.
+
+Rehearse both `ITEM_NOT_SUPPORTED` and `INSTITUTION_NO_LONGER_SUPPORTED`
+on an already saved Item. Confirm a current transaction sync can record the
+error and the owner sees statement import. For a balance-only failure, check
+that the guarded health update reaches the Item and that a definite rejection
+releases the balance claim. Check stale and disconnected Items separately.
+The operator snapshot counts recorded coverage loss from saved production
+Items and cannot measure unsuccessful searches inside Link.
+[Worker fixture](../supabase/functions/plaid-sync/health_test.ts) · [Operator snapshot](INSTITUTION_RELIABILITY.md)
+
 Deploy the token and exchange workers before enabling the updated
 clients. The web client specifies `webRedirectMode` as `in-page` or
 `sandbox-resume`. Verify the returned mode. A preexisting callback
