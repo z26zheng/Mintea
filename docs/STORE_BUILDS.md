@@ -150,6 +150,33 @@ picker and on-device scan, and the release permission prompts. Complete the
 store data and app privacy forms for its enabled features. See
 [Android receipt scanning](ANDROID_RECEIPTS.md#privacy-and-play-data-safety).
 
+## Financial features on the signed candidate
+
+Check these flows in the exact signed build with approved fictional records.
+Include the configuration and results in the submission record.
+
+- From signed-out **Help**, open **Where can I get a free U.S. credit
+  report?**, follow the public link and return to the app. In an authorized
+  review account, open **Credit center**, add fictional scores from two
+  supported sources, switch histories and correct a score. Save a past
+  bureau review date, edit and clear it. Verify the private export and confirm
+  a second Family reader sees only their own journal. Use **Check latest**
+  after interrupting a save to check the currently saved date. Confirm that report verification and identity entry remain on the
+  official site. [Credit center review paths](CREDIT_CENTER.md)
+- Use a supported fictional OFX or QFX file and verify the preview, destination,
+  duplicate review and confirmed import without a bank or provider connection.
+  Check the exact build and backend for SimpleFIN availability. For an enabled
+  build, verify the existing-account setup, read-only preview, confirmed
+  import, clear on exit and removal of the saved credential. Use an approved
+  synthetic setup. Complete the payments and privacy review before enabling
+  the paid third-party path in a distributed build.
+  [Store submission](STORE_SUBMISSION.md#optional-simplefin-bridge) · [Privacy worksheet](store/privacy-worksheet.md)
+- Verify ordinary production accounts cannot access Spinwheel or Dwolla test
+  flows. Do not use actual credit files, identity documents or real bank
+  credentials for store review. Verify the paid-provider state, release
+  declarations, and screenshot copy against the exact build and backend.
+  [Store submission and review access](STORE_SUBMISSION.md#review-access)
+
 [profiles]: https://docs.expo.dev/eas/json/
 [extensions]: https://docs.expo.dev/build-reference/app-extensions/
 [environments]: https://docs.expo.dev/eas/environment-variables/
