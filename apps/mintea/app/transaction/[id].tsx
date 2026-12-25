@@ -1696,21 +1696,32 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const retryDestination = moveCheck && retryMoveReady
     ? accounts.data?.find(({ id }) => id === moveCheck.request.target.destination_id) : undefined;
   const moveRecovery = moveCheck ? (
-    <View className="items-start gap-2">
-      {retrySource && retryDestination ? <>
-        <Text className="text-sm text-ink-700 dark:text-ink-300">From {accountChoiceLabel(retrySource, accountQualifiers)}</Text>
-        <Text className="text-sm text-ink-700 dark:text-ink-300">To {accountChoiceLabel(retryDestination, accountQualifiers)}</Text>
-      </> : null}
-      <ErrorNotice message={moveCheck.status === 'unconfirmed'
-        ? retryMoveReady
-          ? 'We couldn’t confirm the move. Check the saved transaction, or retry the original move to the same account.'
-          : 'We couldn’t confirm the move. Check the saved transaction before making changes.'
-        : moveCheck.status === 'sending' ? 'Waiting for the move to finish.'
-          : 'Check the saved transaction to verify its account after the move.'} />
+    <View role="group" accessibilityLabel="Transaction move" className="min-w-0 gap-3 rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-900">
+      <Text accessibilityLiveRegion="polite" aria-live="polite"
+        className="text-base font-semibold leading-6 text-ink-950 dark:text-ink-50">
+        {moveCheck.status === 'unconfirmed' ? 'We couldn’t confirm the move.'
+          : moveCheck.status === 'sending' ? 'Waiting for the move to finish…'
+          : moveCheck.status === 'checking' ? 'Checking the saved transaction…'
+          : moveCheck.status === 'retired' ? 'This move didn’t go through.'
+          : 'Move confirmed.'}
+      </Text>
+      {retrySource && retryDestination ? (
+        <View className="min-w-0 gap-1">
+          <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300 web:[overflow-wrap:anywhere]">From {accountChoiceLabel(retrySource, accountQualifiers)}</Text>
+          <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300 web:[overflow-wrap:anywhere]">To {accountChoiceLabel(retryDestination, accountQualifiers)}</Text>
+        </View>
+      ) : null}
+      {moveCheck.status !== 'sending' && moveCheck.status !== 'checking' ? (
+        <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
+          {!online ? 'Reconnect to check which account has this transaction.'
+            : retryMoveReady ? 'Check the saved transaction first. Retrying uses the same account and request.'
+            : 'Check which account has this transaction before making changes.'}
+        </Text>
+      ) : null}
       <View className="flex-row flex-wrap gap-2">
-        <Button label="Check saved transaction" variant="secondary" disabled={!online || pending || moveCheck.status === 'sending'}
+        <Button label="Check saved transaction" variant="primary" className="grow" disabled={!online || pending || moveCheck.status === 'sending'}
           loading={transaction.isFetching || moveCheck.status === 'checking'} onPress={() => checkMovedAccount(true)} />
-        {moveCheck.status === 'unconfirmed' ? <Button label="Retry move" loading={move.isPending}
+        {moveCheck.status === 'unconfirmed' ? <Button label="Retry move" variant="secondary" className="grow" loading={move.isPending}
           disabled={!retryMoveReady} onPress={() => retryMove(moveCheck)} /> : null}
       </View>
     </View>
