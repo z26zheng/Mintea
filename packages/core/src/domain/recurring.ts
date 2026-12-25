@@ -406,6 +406,7 @@ export type BillEvent = RecurringOccurrence<VisibleBill> & {
   override?: BillOccurrenceRow;
   reviewedPaymentMatch?: ReviewedBillPaymentMatch;
   reviewableDetectedPayment?: BillPayment;
+  hasAmbiguousDetectedPayments?: boolean;
   hasPossibleMatch?: boolean;
   hasPossibleScheduleOverlap?: boolean;
   possiblePayments?: BillPayment[];
@@ -1302,7 +1303,7 @@ export function buildRecurringWorkspace({
   const visibleTracked = tracked.filter(({ plan }) => plan?.state === 'tracked');
   const possibleMatches = new Map<BillEvent, LedgerBillPayment[]>();
   const detectedRenewalCandidates = new Map<BillEvent, LedgerBillPayment[]>();
-  const detectedRenewalClaims = new Map<string, number>();
+  const excludedDetectedPrices = new Map<VisibleBill, Set<string>>();
   const priceCandidates = new Map<BillEvent, LedgerBillPayment[]>();
   const priceClaims = new Map<string, number>();
   const cancellationCandidates: { bill: VisibleBill; payment: LedgerBillPayment }[] = [];
@@ -1310,7 +1311,7 @@ export function buildRecurringWorkspace({
   const unusualCandidates = new Map<BillEvent, LedgerBillPayment>();
   const unusualClaims = new Map<string, number>();
   const activeClaims = new Map<string, number>();
-  const claimed = new Map<string, number>();
+  const claimed = new Map<string, BillEvent[]>();
   const events: BillEvent[] = [];
   for (const bill of visibleTracked) {
     const plan = bill.plan!;
@@ -1422,10 +1423,7 @@ export function buildRecurringWorkspace({
           Math.abs(dayNumber(payment.date) - dayNumber(date)) <= 7 &&
           (linkedPayees.has(payment.payee) || priorRenewals.some((prior) => prior.nominalDate < nominalDate &&
             prior.payment.date < payment.date && prior.payment.payee === payment.payee)));
-        if (candidates.length) {
-          detectedRenewalCandidates.set(event, candidates);
-          for (const { id } of candidates) detectedRenewalClaims.set(id, (detectedRenewalClaims.get(id) ?? 0) + 1);
-        }
+        if (candidates.length) detectedRenewalCandidates.set(event, candidates);
       }
       const historicalPrice = manualSubscription && newestPriceBoundary && nominalDate < newestPriceBoundary;
       const eligible = manualSubscription ? matches.filter((payment) =>
@@ -1441,7 +1439,11 @@ export function buildRecurringWorkspace({
       if (extreme && !alternative && (!eligible.length || linkedMatch) && !historicalPrice &&
           (!cancellationDate || (cancellationDate > today && extreme.date < cancellationDate))) unusualCandidates.set(event, extreme);
       possibleMatches.set(event, settling);
-      for (const match of settling) claimed.set(match.id, (claimed.get(match.id) ?? 0) + 1);
+      for (const { id } of settling) {
+        const claims = claimed.get(id) ?? [];
+        claims.push(event);
+        claimed.set(id, claims);
+      }
       if (event.status === 'expected' && !settling.length && eligible.length) {
         priceCandidates.set(event, eligible);
         for (const match of eligible) priceClaims.set(match.id, (priceClaims.get(match.id) ?? 0) + 1);
@@ -1461,11 +1463,47 @@ export function buildRecurringWorkspace({
     bill.possibleChargesAfterCancellation = { payments: payments.slice(0, CANCELLATION_REVIEW_LIMIT), count: payments.length };
   }
 
+  const detectedRenewalClaims = new Map<string, number>();
+  for (const [event, candidates] of detectedRenewalCandidates) {
+    const tolerance = paymentTolerance(event.bill.cadence);
+    // A normal weekly charge can also fall in the wider window of an adjacent week.
+    const nearby = candidates.filter(({ id, date }) => Math.abs(dayNumber(date) - dayNumber(event.date)) <= tolerance ||
+      !claimed.get(id)?.some((claim) => claim !== event && claim.bill.id === event.bill.id));
+    detectedRenewalCandidates.set(event, nearby);
+    for (const { id } of nearby) detectedRenewalClaims.set(id, (detectedRenewalClaims.get(id) ?? 0) + 1);
+  }
+
   for (const event of events) {
-    const matches = possibleMatches.get(event) ?? [];
+    let matches = possibleMatches.get(event) ?? [];
+    const renewals = detectedRenewalCandidates.get(event) ?? [];
+    const [renewal, alternative] = renewals;
+    if (renewal) {
+      const excludedPrices = excludedDetectedPrices.get(event.bill) ?? new Set<string>();
+      for (const { id, amountCents } of matches) {
+        if (amountCents !== renewal.amountCents) excludedPrices.add(id);
+      }
+      const priceBoundary = event.bill.plan?.subscription_price_history?.at(-1)?.before;
+      if (priceBoundary && event.nominalDate < priceBoundary) {
+        for (const { id } of renewals) excludedPrices.add(id);
+      }
+      excludedDetectedPrices.set(event.bill, excludedPrices);
+      const competingClaim = claimed.get(renewal.id)?.some((claim) => claim !== event) ||
+        cancellationClaims.has(renewal.id) || detectedRenewalClaims.get(renewal.id) !== 1;
+      if (!alternative && !competingClaim) {
+        const { id, date, amountCents } = renewal;
+        event.reviewableDetectedPayment = { id, date, amountCents };
+      }
+      if (!event.reviewableDetectedPayment || !matches.some(({ id }) => id === renewal.id)) {
+        if (renewals.some(({ id }) => id !== renewal.id)) event.hasAmbiguousDetectedPayments = true;
+        event.hasPossibleMatch = true;
+        event.possiblePayments = renewals.map(({ id, date, amountCents }) => ({ id, date, amountCents }));
+        continue;
+      }
+      matches = [renewal];
+    }
     const payment = matches[0];
     if (!payment) continue;
-    if (matches.length !== 1 || claimed.get(payment.id) !== 1) {
+    if (matches.length !== 1 || claimed.get(payment.id)?.length !== 1) {
       event.hasPossibleMatch = true;
       event.possiblePayments = matches.map(({ id, date, amountCents }) => ({ id, date, amountCents }));
       continue;
@@ -1486,21 +1524,8 @@ export function buildRecurringWorkspace({
     }
   }
 
-  for (const [event, [payment, alternative]] of detectedRenewalCandidates) {
-    if (!payment || alternative) continue;
-    const settlesThisDate = event.paymentId === payment.id;
-    if (settlesThisDate || (!event.paymentId && !event.hasPossibleMatch && !claimed.has(payment.id) &&
-        !cancellationClaims.has(payment.id) && detectedRenewalClaims.get(payment.id) === 1)) {
-      const { id, date, amountCents } = payment;
-      event.reviewableDetectedPayment = { id, date, amountCents };
-      if (!settlesThisDate) {
-        event.hasPossibleMatch = true;
-        event.possiblePayments = [event.reviewableDetectedPayment];
-      }
-    }
-  }
-
   for (const [event, candidates] of priceCandidates) {
+    if (detectedRenewalCandidates.get(event)?.length) continue;
     const changes = candidates.filter(({ id }) => !claimed.has(id));
     if (!changes.length) continue;
     event.hasPossibleMatch = true;
@@ -1550,14 +1575,16 @@ export function buildRecurringWorkspace({
     bill.postedSubscriptionCharges?.sort((a, b) => b.nominalDate.localeCompare(a.nominalDate));
     const latest = bill.payments[0];
     const priceBoundary = plan.subscription_price_history?.at(-1)?.before;
+    const latestCharge = bill.postedSubscriptionCharges?.find(({ id }) => id === latest?.id);
+    const excludedDetectedPrice = latest && !latestCharge && excludedDetectedPrices.get(bill)?.has(latest.id);
     // Saved seed payments and confirmed receipts describe earlier prices.
     // A payment on the date of an edit has no ordering within that day.
     const historicalDetectedPrice = latest && isDetectedSubscription(plan) &&
       (plan.evidence_ids.includes(latest.id) || reviewedPlanByPayment.has(latest.id) ||
-        (priceBoundary && latest.date <= priceBoundary));
+        (priceBoundary && (latest.date <= priceBoundary || (latestCharge && latestCharge.nominalDate < priceBoundary))));
     const changeThreshold = bill.plan?.classification === 'subscription'
       ? 1 : Math.max(50, Math.round(bill.estimatedAmountCents * 0.08));
-    if (latest && !isManualSubscription(plan) && !historicalDetectedPrice &&
+    if (latest && !isManualSubscription(plan) && !historicalDetectedPrice && !excludedDetectedPrice &&
         Math.abs(latest.amountCents - bill.estimatedAmountCents) >= changeThreshold) {
       bill.amountChange = { previousCents: bill.estimatedAmountCents, latestCents: latest.amountCents };
     }

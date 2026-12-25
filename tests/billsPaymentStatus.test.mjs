@@ -317,6 +317,60 @@ test('a private posted-payment review is available from Upcoming and Manage and 
   assert.doesNotMatch(ui.render().text, /Original household/);
 });
 
+test('an ambiguous past renewal opens the exact moved calendar date and returns to posted spending only in its verified scope', () => {
+  const account = { id: 'debit', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
+  const subscription = { ...plan, name: 'Music', classification: 'subscription', cadence: 'monthly', account_id: account.id,
+    user_id: 'reader', household_id: 'home', anchor_date: '2026-12-10', source_payment_id: 'original', evidence_ids: ['original'] };
+  const moved = { bill_id: subscription.id, nominal_date: subscription.anchor_date, moved_date: '2026-12-18',
+    status: 'expected', ignored_payment_ids: [], updated_at: 'move' };
+  const charge = (id, date) => ({ id, date, amountCents: 3200, accountId: account.id, currency: 'USD', payee: 'music' });
+  const build = (funding) => recurringBills.buildRecurringWorkspace({ today, accounts: [funding], plans: [subscription],
+    overrides: [moved], detected: [], ledger: [charge('original', '2026-11-10'), charge('early', '2026-12-12'), charge('near', '2026-12-17')] });
+  const model = build(account);
+  const event = model.events.find(({ nominalDate }) => nominalDate === subscription.anchor_date);
+  assert.equal(event.hasAmbiguousDetectedPayments, true);
+  assert.equal(build({ ...account, visibility: 'family' }).events.find(({ nominalDate }) =>
+    nominalDate === subscription.anchor_date).hasAmbiguousDetectedPayments, undefined);
+  const ui = workspace({ historyStatus: 'ready', bills: model.bills, events: model.events });
+  ui.data.accounts = [account];
+  ui.render().find('Pressable', 'Subscriptions').onPress();
+  assert.equal(ui.render().find('SubscriptionReview').ambiguousRenewalReview, undefined);
+  ui.result.subscriptionSavingsReady = true;
+  assert.equal(ui.render().find('SubscriptionReview').ambiguousRenewalReview, undefined);
+  ui.data.reviewedPaymentMatches = [];
+  const choices = ui.render().find('SubscriptionReview').ambiguousRenewalReview;
+  assert.deepEqual(choices.events, [event]);
+
+  ui.result.historyStatus = 'partial';
+  assert.equal(ui.render().find('SubscriptionReview').ambiguousRenewalReview, undefined);
+  choices.open(event);
+  assert.equal(ui.render().find('Pressable', 'Subscriptions').accessibilityState.selected, true);
+  ui.result.historyStatus = 'ready';
+  ui.render().find('SubscriptionReview').ambiguousRenewalReview.open(event);
+  const calendar = ui.render();
+  assert.equal(calendar.find('BillCalendar').selected, moved.moved_date);
+  assert.equal(calendar.find('BillEvents').initialExpanded, event);
+  assert.equal(calendar.find('BillEvents').paymentReview.dates.get(subscription.id), undefined);
+  const heading = ui.control();
+  calendar.find('Text', 'December 18, 2026').ref.current = heading;
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents.at(-1), [heading, 'focus']);
+  ui.result.historyStatus = 'partial';
+  const staleCalendar = ui.render();
+  assert.equal(staleCalendar.find('BillEvents').initialExpanded, undefined);
+  assert.equal(staleCalendar.find('BillEvents').events[0].possiblePayments, undefined);
+  ui.result.historyStatus = 'ready';
+  ui.render().find('Button', 'Return to posted spending').onPress();
+  assert.deepEqual(ui.render().find('SubscriptionReview').initialAmbiguousRenewal, {
+    billId: subscription.id, date: moved.moved_date, nominalDate: moved.nominal_date,
+  });
+  ui.result.reviewScope = 'other.other-home';
+  ui.result.verifiedScope = { userId: 'other', householdId: 'other-home' };
+  const other = ui.render().find('SubscriptionReview');
+  assert.equal(other.ambiguousRenewalReview, undefined);
+  assert.equal(other.initialAmbiguousRenewal, undefined);
+});
+
 test('partial history permits only existing verified payment removals and hides new choices', () => {
   const account = { id: 'debit', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
   const item = { ...bill, accountId: account.id, plan: { ...plan, account_id: account.id, user_id: 'reader', household_id: 'home' } };

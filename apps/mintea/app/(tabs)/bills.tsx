@@ -69,7 +69,7 @@ import { DialogFocusReturn } from '../../components/DialogFocusReturn';
 import { BillSavingsDialog, type BillSavingsDraft } from '../../components/BillSavingsDialog';
 import { billOverviewIntent, billScheduleDraftStatus, fallsBeforeCancellation, overviewCalendarDay, selectedBillCalendarDay } from '../../components/billCalendarView';
 import { MissedBillReview, billReviewKey } from '../../components/MissedBillReview';
-import { SubscriptionReview } from '../../components/SubscriptionReview';
+import { SubscriptionReview, type AmbiguousRenewalTarget } from '../../components/SubscriptionReview';
 import { subscriptionReviewQueue } from '../../components/subscriptionSavingsComparison';
 import { Button, Card, DecorativeIcon, ErrorNotice, Field, IconButton, Loading } from '../../components/ui';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
@@ -92,7 +92,8 @@ const GROUPS = [
 ] as const;
 type BillGroup = (typeof GROUPS)[number]['value'];
 type BillMode = (typeof MODES)[number]['value'];
-type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; nominalDate: string } };
+type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; nominalDate: string };
+  ambiguousRenewal?: AmbiguousRenewalTarget };
 type SubscriptionVisit = SubscriptionTarget | { scope: string; activeVisit: number };
 type PaymentTarget = { scope: string; billId: string; nominalDate: string };
 type PaymentFeedback = { message: string; target: PaymentTarget } &
@@ -321,6 +322,14 @@ export default function Bills() {
     ? subscriptionReviewAgenda(data.bills, data.events, data.today, completeHistory, reviewedAnnual, reviewedPrices) : null,
   [data, mode, completeHistory, reviewedAnnual, reviewedPrices]);
   const verified = focused && completeHistory && recurring.subscriptionSavingsReady ? recurring.verifiedScope : undefined;
+  const ambiguousRenewals = useMemo(() => verified && data?.reviewedPaymentMatches
+    ? data.events.filter(({ bill, hasAmbiguousDetectedPayments, reviewedPaymentMatch, status }) =>
+      hasAmbiguousDetectedPayments && status === 'expected' && !reviewedPaymentMatch &&
+      bill.plan?.user_id === verified.userId && bill.plan.household_id === verified.householdId)
+      .sort((a, b) => b.date.localeCompare(a.date) || a.bill.name.localeCompare(b.bill.name) || a.nominalDate.localeCompare(b.nominalDate))
+    : [], [data, verified]);
+  const currentAmbiguousRenewals = useRef(ambiguousRenewals);
+  currentAmbiguousRenewals.current = ambiguousRenewals;
   const reviewedDuplicates = duplicateReviews?.scope === reviewScope ? duplicateReviews.keys : undefined;
   const queue = useMemo(() => subscriptionReviewQueue(subscriptionAgenda, verified, reviewedDuplicates),
     [subscriptionAgenda, verified, reviewedDuplicates]);
@@ -515,8 +524,15 @@ export default function Bills() {
   const needsBillSetup = Boolean(summaryHistoryStatus === 'ready' && recurring.hasSavedBillSchedules === false && data &&
     !data.tracked.length && !data.hidden.length && !data.suggestions.length && !data.upcoming.length && !overdueEstimates.length);
   const monthEnd = data ? addBillDays(addBillMonths(month, 1), -1) : '';
-  const calendarEvents = data?.events.filter(({ date }) => date >= month && date <= monthEnd) ?? [];
+  const calendarEvents = data?.events.filter(({ date }) => date >= month && date <= monthEnd)
+    .map((event) => event.hasAmbiguousDetectedPayments && !ambiguousRenewals.includes(event)
+      ? { ...event, hasAmbiguousDetectedPayments: undefined, hasPossibleMatch: undefined, possiblePayments: undefined }
+      : event) ?? [];
   const selectedEvents = activeDay ? calendarEvents.filter(({ date }) => date === activeDay) : calendarEvents;
+  const calendarRenewal = mode === 'calendar' && returnSubscription?.scope === reviewScope
+    ? returnSubscription.ambiguousRenewal : undefined;
+  const ambiguousCalendarEvent = calendarRenewal && ambiguousRenewals.find(({ bill, date, nominalDate }) =>
+    bill.id === calendarRenewal.billId && date === calendarRenewal.date && date === activeDay && nominalDate === calendarRenewal.nominalDate);
   const showCalendar = mode === 'calendar' || (sideBySide && mode === 'upcoming');
   const alertTarget = alertLink?.target;
   const alertEvent = data && alertTarget?.date && activeDay === alertTarget.date
@@ -1181,10 +1197,20 @@ export default function Bills() {
     onOpenTransaction: (id) => router.push(`/transaction/${id}` as Href),
   };
 
-  function showRenewalDate(bill: VisibleBill, date: string, nominalDate?: string) {
+  function inspectAmbiguousRenewal(event: BillEvent) {
+    if (!ready || changing.current || paymentScope.current.attempt || billReader.current !== reviewScope || !isCurrentSession()) return;
+    const current = currentAmbiguousRenewals.current.find(({ bill, date, nominalDate, override }) =>
+      bill.id === event.bill.id && bill.plan?.updated_at === event.bill.plan?.updated_at && date === event.date &&
+      nominalDate === event.nominalDate && override?.updated_at === event.override?.updated_at);
+    if (current) showRenewalDate(current.bill, current.date, current.nominalDate, 'posted-spending');
+  }
+
+  function showRenewalDate(bill: VisibleBill, date: string, nominalDate?: string, source?: 'posted-spending') {
     if (!data?.events.some((event) => event.bill.id === bill.id && event.date === date && event.status === 'expected' &&
         (!nominalDate || event.nominalDate === nominalDate))) return;
-    setReturnSubscription({ id: bill.id, scope: reviewScope, charge: nominalDate ? { date, nominalDate } : undefined });
+    setReturnSubscription(source === 'posted-spending' && nominalDate
+      ? { id: bill.id, scope: reviewScope, ambiguousRenewal: { billId: bill.id, date, nominalDate } }
+      : { id: bill.id, scope: reviewScope, charge: nominalDate ? { date, nominalDate } : undefined });
     setCalendarPayment(null);
     setMonthChoice(date.slice(0, 7) + '-01');
     setSelectedDay(date);
@@ -1436,6 +1462,8 @@ export default function Bills() {
                   agenda={subscriptionAgenda} today={data.today} busy={recurring.isSaving}
                   spendingHistory={recurring.subscriptionHistory}
                   paymentReview={actions.paymentReview}
+                  ambiguousRenewalReview={ambiguousRenewals.length ? { events: ambiguousRenewals, open: inspectAmbiguousRenewal } : undefined}
+                  initialAmbiguousRenewal={selectedSubscription?.ambiguousRenewal}
                   browseActive={activeSubscriptionVisit !== undefined}
                   headingRef={subscriptionsHeading}
                   cancellationGuide={billGuideAction('cancel')}
@@ -1447,7 +1475,8 @@ export default function Bills() {
                       keys: new Set([...(previous?.scope === reviewScope ? previous.keys : []), key]) }));
                   }}
                   savingsScope={recurring.verifiedScope} savingsReady={recurring.subscriptionSavingsReady} savingsFocused={focused}
-                  completeHistory={completeHistory} initialExpanded={selectedSubscription?.id} initialCharge={selectedSubscription?.charge}
+                  completeHistory={completeHistory} initialExpanded={selectedSubscription?.ambiguousRenewal ? undefined : selectedSubscription?.id}
+                  initialCharge={selectedSubscription?.charge}
                   onShowRenewalDate={showRenewalDate}
                   canRestoreAnnual={Boolean(reviewedAnnual?.size)}
                   onRestorePrices={() => { setPriceReviews(null); setFeedback(null); }}
@@ -1697,7 +1726,8 @@ export default function Bills() {
                               </View>
                               {mode === 'calendar' && returnSubscription?.scope === reviewScope && data.tracked.some(({ id, plan }) =>
                                 id === returnSubscription.id && plan?.classification === 'subscription')
-                                ? <Button className="mb-2 ml-4 self-start" label={returnSubscription.charge ? 'Return to monthly charges' : 'Return to subscription'} variant="ghost" onPress={() => {
+                                ? <Button className="mb-2 ml-4 self-start" label={calendarRenewal ? 'Return to posted spending'
+                                  : returnSubscription.charge ? 'Return to monthly charges' : 'Return to subscription'} variant="ghost" onPress={() => {
                                   if (calendarPhase === 'checking') cancelCalendar();
                                   setRequestedSubscription(returnSubscription);
                                   setReturnSubscription(null);
@@ -1708,9 +1738,10 @@ export default function Bills() {
                                   : paymentLink.previousMode === 'manage' ? 'Return to Manage' : 'Return to Upcoming'} variant="ghost"
                                 onPress={returnFromPayment}
                                 disabled={calendarPhase === 'saving'} /> : null}
-                              {selectedEvents.length ? <BillEvents key={paymentLink?.review}
+                              {selectedEvents.length ? <BillEvents key={paymentLink?.review ?? (ambiguousCalendarEvent
+                                ? `${ambiguousCalendarEvent.bill.id}/${ambiguousCalendarEvent.nominalDate}` : undefined)}
                                 initialExpanded={alertLink ? alertEvent : selectedPayment ? selectedEvents.find((event) =>
-                                  event.bill.id === selectedPayment.billId && event.nominalDate === selectedPayment.nominalDate) : undefined}
+                                  event.bill.id === selectedPayment.billId && event.nominalDate === selectedPayment.nominalDate) : ambiguousCalendarEvent}
                                 events={selectedEvents} today={data.today} completeHistory={completeHistory}
                                 hideDateHeading={Boolean(activeDay)} {...actions}
                                 focusTarget={calendarFocusTarget}

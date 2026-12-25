@@ -16,6 +16,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
+from xml.parsers.expat import ExpatError
 from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -340,6 +341,29 @@ def check_ios_info(info, identifier, build_number, widget):
             "The Mintea deep-link scheme is missing on iOS.")
 
 
+def check_ios_localized_names(app):
+    # The main bundle can override Info.plist with its own InfoPlist.strings.
+    # Extensions and frameworks have their own bundles and names.
+    paths = sorted(app.glob("*.lproj/InfoPlist.strings"))
+    base_strings = app / "InfoPlist.strings"
+    if base_strings.is_file():
+        paths.insert(0, base_strings)
+    for path in paths:
+        source = path.relative_to(app)
+        data = path.read_bytes()
+        try:
+            names = plistlib.loads(data)
+        except (plistlib.InvalidFileException, ExpatError):
+            # plutil also understands legacy OpenStep .strings, including UTF-16.
+            converted = run(["plutil", "-convert", "xml1", "-o", "-", "--", str(path)],
+                            f"Could not read the iOS app localization {source}.")
+            names = plistlib.loads(converted.stdout)
+        require(isinstance(names, dict), f"Expected an iOS app localization dictionary in {source}.")
+        for key in ("CFBundleDisplayName", "CFBundleName"):
+            require(names.get(key, APP_NAME) == APP_NAME,
+                    f"The localized iOS app name must match Mintea ({source}, {key}).")
+
+
 def check_ios_entitlements(entitlements, team, identifier, push, *, plaid_domain=None):
     app_id = f"{team}.{identifier}"
     require(entitlements.get("application-identifier") == app_id
@@ -406,6 +430,8 @@ def check_ios_product(product, identifier, build_number, team, widget=False, *, 
     check_ios_info(info, identifier, build_number, widget)
     run(["codesign", "--verify", "--deep", "--strict", "-R", "anchor apple generic", str(product)],
         "The iOS signature must verify with Apple signing authority.")
+    if not widget:
+        check_ios_localized_names(product)
     executable = info.get("CFBundleExecutable", "")
     require(isinstance(executable, str) and executable not in {"", ".", ".."} and "/" not in executable,
             "Could not identify the signed iOS executable.")
