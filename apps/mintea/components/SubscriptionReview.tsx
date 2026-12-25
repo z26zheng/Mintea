@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import {
-  ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatCompactDate, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths,
-  canRecordBillCancellation, type AccountRow, type BillEvent, type SubscriptionReviewReason, type VisibleBill, type subscriptionReviewAgenda,
+  ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatCompactDate, formatExactMoney, formatFullDate, formatMoney,
+  formatMonthLabel, formatShortDate, subscriptionCalendarMonths, canRecordBillCancellation, type AccountRow, type BillEvent,
+  type SubscriptionReviewReason, type SubscriptionSpendingHistory, type VisibleBill, type subscriptionReviewAgenda,
 } from '@mintea/core';
 
 import { useTheme } from '../lib/theme';
@@ -39,12 +40,86 @@ const reasonLabels: Record<SubscriptionReviewReason, string> = {
 const subdued = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 
+export function SubscriptionSpendingReview({ history, busy, onOpenPayment }: {
+  history: SubscriptionSpendingHistory; busy: boolean; onOpenPayment: (id: string) => void;
+}) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  const [selectedMonth, setSelectedMonth] = useState<string>();
+  const [expanded, setExpanded] = useState<string>();
+  const index = Math.max(0, history.months.findIndex(({ month }) => month === selectedMonth));
+  const month = history.months[index];
+  function showMonth(next: number) {
+    setSelectedMonth(history.months[next]?.month);
+    setExpanded(undefined);
+  }
+
+  return (
+    <Card className="overflow-hidden">
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
+        onPress={() => { setOpen(!open); setExpanded(undefined); }}
+        className={`min-h-14 flex-row items-center gap-3 px-4 py-3 hover:bg-ink-50 dark:hover:bg-ink-800 sm:px-5 ${focus}`}>
+        <IconBadge name="receipt-outline" size={38} />
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">Posted subscription spending</Text>
+          <Text className={subdued}>Review verified payments by month.</Text>
+        </View>
+        <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textMuted} />
+      </Pressable>
+      {open ? <View className="gap-3 border-t border-ink-100 p-4 dark:border-ink-800 sm:px-5">
+        <Text className={subdued}>Only posted payments linked to your saved subscriptions are shown. Other payments may be missing.</Text>
+        {history.incomplete ? <Text className={subdued}>Some saved payment evidence is unavailable. The totals may be incomplete.</Text> : null}
+        {history.ambiguous ? <Text className={subdued}>Payments with conflicting subscription links were left out.</Text> : null}
+        {!month ? <Text className={subdued}>No verified posted subscription payments to show.</Text> : <>
+          <Text accessibilityRole="header" aria-level={3} accessibilityLiveRegion="polite"
+            className="text-base font-semibold text-ink-900 dark:text-ink-50">{formatMonthLabel(month.month)}</Text>
+          {history.months.length > 1 ? <View className="flex-row flex-wrap gap-2">
+            <Button label="Earlier month" variant="secondary" disabled={index + 1 >= history.months.length} onPress={() => showMonth(index + 1)} />
+            <Button label="Later month" variant="secondary" disabled={index === 0} onPress={() => showMonth(index - 1)} />
+          </View> : null}
+          {month.currencies.map(({ currency, amountCents, subscriptions }) => <View key={currency} className="gap-2">
+            <Text accessibilityRole="header" aria-level={4} className="font-semibold text-ink-900 dark:text-ink-50">
+              {currency} · {formatExactMoney(amountCents, currency)}
+            </Text>
+            {subscriptions.map((subscription) => {
+              const showPayments = expanded === subscription.id;
+              const count = subscription.payments.length;
+              return <View key={subscription.id} className="gap-1 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
+                <Text className="font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                  {subscription.name}{subscription.ended ? ' · Ended' : ''}
+                </Text>
+                <Text className={subdued}>{formatExactMoney(subscription.amountCents, currency)} · {count} posted {count === 1 ? 'payment' : 'payments'}</Text>
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: showPayments }} aria-expanded={showPayments}
+                  accessibilityLabel={`${showPayments ? 'Hide' : 'Show'} posted payments for ${subscription.name}`}
+                  onPress={() => setExpanded(showPayments ? undefined : subscription.id)}
+                  className={`min-h-11 justify-center rounded-lg ${focus}`}>
+                  <Text className="font-semibold text-mint-800 dark:text-mint-300">{showPayments ? 'Hide payments' : 'Show payments'}</Text>
+                </Pressable>
+                {showPayments ? subscription.payments.map(({ id, date, amountCents: cents }) => {
+                  const label = `${formatFullDate(date)} · ${formatExactMoney(cents, currency)}`;
+                  return <Pressable key={id} accessibilityRole="button" disabled={busy} accessibilityState={{ disabled: busy }}
+                    accessibilityLabel={`Open ${subscription.name} payment, ${label} ${currency}`}
+                    onPress={() => { if (!busy) onOpenPayment(id); }}
+                    className={`min-h-11 justify-center rounded-lg pl-2 ${focus}`}>
+                    <Text className="text-sm font-medium text-mint-800 dark:text-mint-300">{label}</Text>
+                  </Pressable>;
+                }) : null}
+              </View>;
+            })}
+          </View>)}
+        </>}
+      </View> : null}
+    </Card>
+  );
+}
+
 export function SubscriptionReview({
   agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, browseActive, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
-  accounts, queue, onDismissDuplicate, onRestoreDuplicates, savingsScope, savingsReady = false, savingsFocused = false, headingRef,
+  accounts, queue, onDismissDuplicate, onRestoreDuplicates, savingsScope, savingsReady = false, savingsFocused = false, headingRef, spendingHistory,
   onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, cancellationGuide, ...actions
 }: { agenda: Agenda; today: string; busy: boolean; completeHistory: boolean; initialExpanded?: string;
   browseActive?: boolean;
+  spendingHistory?: SubscriptionSpendingHistory | undefined;
   headingRef?: RefObject<Text | null>;
   cancellationGuide?: ReactNode;
   estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void };
@@ -208,6 +283,7 @@ export function SubscriptionReview({
         </View>
       ) : null}
 
+      {spendingHistory ? <SubscriptionSpendingReview history={spendingHistory} busy={busy} onOpenPayment={actions.onOpenPayment} /> : null}
       {repeats}
     </>
   );

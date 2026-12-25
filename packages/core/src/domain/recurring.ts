@@ -892,6 +892,130 @@ function occurrenceMatchAmount(plan: BillPlanRow, nominalDate: IsoDate): number 
   return period?.amount_cents ?? plan.amount_cents;
 }
 
+type SubscriptionSpending = { id: string; name: string; ended: boolean; amountCents: bigint; payments: BillPayment[] };
+type SubscriptionCurrencySpending = { currency: string; amountCents: bigint; subscriptions: SubscriptionSpending[] };
+export type SubscriptionSpendingHistory = {
+  months: { month: string; currencies: SubscriptionCurrencySpending[] }[];
+  incomplete: boolean;
+  ambiguous: boolean;
+};
+
+/** Deliberately separate recorded evidence from inferred calendar matches and scheduled amounts. */
+export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentMatches, ledger, accounts, scope, today, truncated }: {
+  plans: readonly BillPlanRow[];
+  overrides: readonly BillOccurrenceRow[];
+  reviewedPaymentMatches?: readonly ReviewedBillPaymentMatch[] | undefined;
+  ledger: readonly LedgerBillPayment[];
+  accounts: readonly AccountRow[];
+  scope: { userId: string; householdId: string };
+  today: IsoDate;
+  truncated: boolean;
+}): SubscriptionSpendingHistory {
+  const visible = new Map(accounts.filter((account) => isActiveBillAccount(account) && account.household_id === scope.householdId &&
+    (account.visibility === 'family' || account.owner_user_id === scope.userId)).map((account) => [account.id, account]));
+  const active = new Map(plans.filter((plan) => plan.state === 'tracked' && plan.user_id === scope.userId &&
+    plan.household_id === scope.householdId && plan.account_id && visible.has(plan.account_id) && !plan.card_account_id &&
+    /^[A-Z]{3}$/.test(plan.currency)).map((plan) => [plan.id, plan]));
+  const marks = new Map(overrides.map((mark) => [`${mark.bill_id}/${mark.nominal_date}`, mark]));
+  const ignored = new Map<string, Set<string>>();
+  for (const mark of overrides) {
+    const ids = ignored.get(mark.bill_id) ?? new Set<string>();
+    for (const id of mark.ignored_payment_ids) ids.add(id);
+    ignored.set(mark.bill_id, ids);
+  }
+  const payments = new Map(ledger.map((payment) => [payment.id, payment]));
+  type Claim = { plan: BillPlanRow; payment: BillPayment };
+  const reviewed = new Map<string, Claim | null>();
+  const saved = new Map<string, Claim | null>();
+  const subscriptionClaims = new Set<string>();
+  let incomplete = truncated || (!reviewedPaymentMatches && [...active.values()].some((plan) =>
+    isManualSubscription(plan) && isReviewedBillPaymentAccount(plan, visible.get(plan.account_id!))));
+
+  function include(claims: Map<string, Claim | null>, plan: BillPlanRow, { id, date, amountCents }: BillPayment) {
+    if (plan.classification === 'subscription') subscriptionClaims.add(id);
+    const previous = claims.get(id);
+    if (previous === undefined) claims.set(id, { plan, payment: { id, date, amountCents } });
+    else if (previous && (previous.plan.id !== plan.id || previous.payment.date !== date || previous.payment.amountCents !== amountCents)) {
+      claims.set(id, null);
+    }
+  }
+
+  function isPosted({ id, date, amountCents }: BillPayment) {
+    const day = dayNumber(date);
+    return Boolean(id) && Number.isFinite(day) && addBillDays(date, 0) === date && date <= today &&
+      Number.isSafeInteger(amountCents) && amountCents > 0;
+  }
+
+  for (const match of reviewedPaymentMatches ?? []) {
+    const plan = active.get(match.bill_id);
+    if (!plan) continue;
+    const { nominal_date: nominal, payment_id: id, payment_date: date, amount_cents: amountCents } = match;
+    const payment = { id, date, amountCents };
+    const mark = marks.get(`${plan.id}/${nominal}`);
+    const due = mark?.moved_date ?? nominal;
+    const live = payments.get(id);
+    if (!isReviewedBillPaymentAccount(plan, visible.get(plan.account_id!)) || match.plan_revision !== plan.updated_at ||
+        (mark?.updated_at ?? null) !== match.occurrence_revision || (mark && mark.status !== 'expected') ||
+        mark?.ignored_payment_ids.includes(id) || !isPosted(payment) ||
+        (plan.cancellation_effective_date && (nominal >= plan.cancellation_effective_date || due >= plan.cancellation_effective_date)) ||
+        !(Math.abs(dayNumber(date) - dayNumber(due)) <= 7) || !billScheduleDates(plan, { start: nominal, end: nominal }).length ||
+        occurrenceMatchAmount(plan, nominal) !== amountCents || (live &&
+          (live.accountId !== plan.account_id || live.date !== date || live.amountCents !== amountCents || !isInBillCurrency(live, plan.currency)))) {
+      if (plan.classification === 'subscription') incomplete = true;
+      continue;
+    }
+    include(reviewed, plan, payment);
+  }
+
+  for (const plan of active.values()) {
+    const ids = new Set(plan.evidence_ids);
+    if (plan.source_payment_id) ids.add(plan.source_payment_id);
+    for (const id of ids) {
+      if (ignored.get(plan.id)?.has(id) || reviewed.has(id)) continue;
+      const payment = payments.get(id);
+      if (!payment || payment.splitParent || payment.accountId !== plan.account_id || !isInBillCurrency(payment, plan.currency) ||
+          !isPosted(payment) || (plan.cancellation_effective_date && payment.date >= plan.cancellation_effective_date)) {
+        if (plan.classification === 'subscription') incomplete = true;
+        continue;
+      }
+      include(saved, plan, payment);
+    }
+  }
+
+  const grouped = new Map<string, Map<string, Map<string, SubscriptionSpending>>>();
+  let ambiguous = false;
+  for (const [id, claim] of [...reviewed, ...saved]) {
+    if (!claim) {
+      if (subscriptionClaims.has(id)) ambiguous = true;
+      continue;
+    }
+    const { plan, payment } = claim;
+    if (plan.classification !== 'subscription') continue;
+    const month = payment.date.slice(0, 7);
+    const currencies = grouped.get(month) ?? new Map<string, Map<string, SubscriptionSpending>>();
+    const subscriptions = currencies.get(plan.currency) ?? new Map<string, SubscriptionSpending>();
+    const entry = subscriptions.get(plan.id) ?? {
+      id: plan.id, name: plan.name, ended: Boolean(plan.cancellation_effective_date && plan.cancellation_effective_date <= today),
+      amountCents: 0n, payments: [],
+    };
+    entry.payments.push(payment);
+    entry.amountCents += BigInt(payment.amountCents);
+    subscriptions.set(plan.id, entry);
+    currencies.set(plan.currency, subscriptions);
+    grouped.set(month, currencies);
+  }
+
+  const months = [...grouped.keys()].sort((a, b) => b.localeCompare(a)).map((month) => ({
+    month,
+    currencies: [...grouped.get(month)!].sort(([a], [b]) => a.localeCompare(b)).map(([currency, entries]) => {
+      const subscriptions = [...entries.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      for (const entry of subscriptions) entry.payments.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+      return { currency, subscriptions, amountCents: subscriptions.reduce((sum, entry) => sum + entry.amountCents, 0n) };
+    }),
+  }));
+  return { months, incomplete, ambiguous };
+}
+
 function matchesPlanSchedule(plan: BillPlanRow, recording: RecurringBill): boolean {
   if ((plan.source_payment_id && !plan.cancellation_effective_date) || !plan.account_id ||
       plan.account_id !== recording.accountId || plan.currency !== recording.currency || plan.cadence !== recording.cadence ||

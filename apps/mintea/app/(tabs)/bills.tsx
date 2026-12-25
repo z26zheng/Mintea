@@ -209,7 +209,7 @@ export default function Bills() {
   const overdueEstimatesHeading = useRef<Text>(null);
   const changing = useRef(false);
   const comparison = opened?.layers.map(({ dialog }) => dialog).find((entry) => entry.kind === 'compare-prices');
-  const recurring = useRecurringBills(mode === 'upcoming' && focused, focused ? comparison : undefined, true, focused);
+  const recurring = useRecurringBills(mode === 'upcoming' && focused, focused ? comparison : undefined, true, focused, mode === 'subscriptions');
   const refetchTracking = recurring.refetchTracking;
   const [group, setGroup] = useState<BillGroup>('tracked');
   const [manageSearch, setManageSearch] = useState<{ scope: string; value: string } | null>(null);
@@ -1395,6 +1395,7 @@ export default function Bills() {
               {mode === 'subscriptions' && subscriptionAgenda ? (
                 <SubscriptionReview key={`${reviewScope}:${selectedSubscription?.id ?? ''}:${activeSubscriptionVisit ?? ''}`}
                   agenda={subscriptionAgenda} today={data.today} busy={recurring.isSaving}
+                  spendingHistory={recurring.subscriptionHistory}
                   browseActive={activeSubscriptionVisit !== undefined}
                   headingRef={subscriptionsHeading}
                   cancellationGuide={billGuideAction('cancel')}
@@ -1429,7 +1430,7 @@ export default function Bills() {
                   onExplore={() => { setGroup('tracked'); setMode('manage'); }}
                   onEdit={actions.onEdit}
                   onComparePrices={actions.onComparePrices}
-                  onOpenPayment={actions.onOpenTransaction}
+                  onOpenPayment={(id) => { if (focused && isCurrentSession()) actions.onOpenTransaction(id); }}
                   onUseAmount={(bill, amount) => updateSubscription(bill, { amount_cents: amount }, 'Scheduled amount updated.')}
                   onSetReview={(bill, enabled) => updateSubscription(bill,
                     { review_renewal: enabled, reviewed_renewal_date: null },
