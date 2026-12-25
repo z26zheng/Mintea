@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkPublishedStorePages } from '../scripts/check-client-export.mjs';
+import project from '../scripts/production-supabase.json' with { type: 'json' };
 
 const origin = 'https://mintea.example.com';
 const support = 'support@mintea.example.com';
@@ -9,10 +10,25 @@ const settings = {
   EXPO_PUBLIC_MINTEA_SITE_URL: origin,
   EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: publisher,
   EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: support,
-  EXPO_PUBLIC_SUPABASE_ANON_KEY: 'private-fixture-value',
+  EXPO_PUBLIC_SUPABASE_URL: 'https://' + project.projectRef + '.supabase.co',
+  EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_syntheticFixture',
 };
 const deletionReviewPath = '/security/delete-account';
-const routes = ['/', '/help', '/privacy', '/delete-account', deletionReviewPath];
+const attempt = '00000000-0000-4000-8000-000000000000';
+const destinations = [
+  '/auth/callback?flow=signup&attempt=mail.' + attempt,
+  '/auth/callback?flow=oauth&attempt=' + attempt,
+  '/reset-password?flow=recovery&attempt=mail.' + attempt,
+  '/reset-password?flow=recovery&attempt=signed-in.' + attempt,
+  '/auth/email-change',
+];
+const returns = destinations.flatMap((path) => [
+  path,
+  path + (path.includes('?') ? '&' : '?') + 'code=mintea-static-check',
+  path + (path.includes('?') ? '&' : '?') + 'error=access_denied',
+]);
+const information = ['/', '/help', '/privacy', '/delete-account'];
+const routes = [...information, deletionReviewPath, ...returns.map((path) => path.split('?')[0])];
 const entryScript = '/_expo/static/js/web/release.js';
 const entryStyle = '/_expo/static/css/release.css';
 
@@ -33,21 +49,25 @@ function markup(path, {
     : `<main class="mintea-resource" data-mintea-resource="${path.slice(1)}">
         <section data-mintea-publisher-contact><p>Published by ${byline}</p>${contact}</section>
         ${path === '/delete-account' ? deletionReviewLink : ''}</main>`;
-  const content = path === deletionReviewPath ? '' : shell
+  const content = !information.includes(path) ? '' : shell
     ? `<!-- <noscript>${fallback}</noscript> -->` : `<noscript>${fallback}</noscript>`;
   return `<html><head><link rel="canonical" href="${canonical}" />
     <link rel="stylesheet" href="${style}" />${extraHead}</head>
     <body>${content}<div id="root"></div><script src="${script}"></script></body></html>`;
 }
 
-function html(content) {
-  return new Response(content, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+function html(content, headers = {}) {
+  return new Response(content, { headers: {
+    'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store',
+    'referrer-policy': 'no-referrer', ...headers,
+  } });
 }
 
-function asset(path) {
+const scriptBody = (values = settings) => 'globalThis.mintea = ' + JSON.stringify(values) + ';';
+function asset(path, values = settings) {
   return path.endsWith('.css')
     ? new Response('.flex-row { display: flex }', { headers: { 'content-type': 'text/css; charset=UTF-8' } })
-    : new Response('globalThis.mintea = {};', { headers: { 'content-type': 'application/javascript' } });
+    : new Response(scriptBody(values), { headers: { 'content-type': 'application/javascript' } });
 }
 
 test('checks the public pages, deletion review shell and app assets on the configured HTTPS origin without authentication', async () => {
@@ -59,7 +79,8 @@ test('checks the public pages, deletion review shell and app assets on the confi
     const { origin: site, pathname, search, hash } = new URL(url);
     const page = routes.includes(pathname);
     assert.equal(site, origin);
-    assert.equal(search + hash, '');
+    assert.equal(hash, '');
+    assert.equal(pathname + search, [...information, deletionReviewPath, ...returns, entryStyle, lazyScript, entryScript, lazyStyle][seen.length]);
     assert.equal(options.redirect, page ? 'error' : 'manual');
     assert.equal(options.cache, 'no-store');
     assert.equal(options.credentials, 'omit');
@@ -87,14 +108,15 @@ test('checks the public pages, deletion review shell and app assets on the confi
 
 test('uses a configured personal publisher, approved alternate origin, and encoded mailbox', async () => {
   const personalOrigin = 'https://family.example.com';
-  await checkPublishedStorePages({
-    EXPO_PUBLIC_MINTEA_SITE_URL: personalOrigin + '/',
+  const personal = {
+    ...settings, EXPO_PUBLIC_MINTEA_SITE_URL: personalOrigin.toUpperCase() + '/',
     EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: "Ziyou & Family's Budget",
     EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'support+mintea@family.example.com',
-  }, async (url) => {
+  };
+  await checkPublishedStorePages(personal, async (url) => {
     const { origin: site, pathname } = new URL(url);
     assert.equal(site, personalOrigin);
-    if (!routes.includes(pathname)) return asset(pathname);
+    if (!routes.includes(pathname)) return asset(pathname, personal);
     return html(markup(pathname, {
       canonical: personalOrigin + pathname,
       byline: 'Ziyou &amp; Family&#39;s Budget',
@@ -102,6 +124,50 @@ test('uses a configured personal publisher, approved alternate origin, and encod
       mailbox: 'mailto:support%2Bmintea@family.example.com',
     }));
   });
+});
+
+test('checks the iOS bank browser return only on request, even when the team is configured', async () => {
+  const env = { ...settings, MINTEA_PLAID_IOS_TEAM_ID: 'ABCD123456' };
+  const bankReturns = [];
+  const request = async (url, options) => {
+    const { origin: site, pathname, search } = new URL(url);
+    assert.equal(site, origin);
+    if (pathname === '/link/ios') {
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.cache, 'no-store');
+      assert.equal(options.referrerPolicy, 'no-referrer');
+      assert.deepEqual(options.headers, { Accept: 'text/html' });
+      bankReturns.push(pathname + search);
+      return html(markup(pathname));
+    }
+    return routes.includes(pathname) ? html(markup(pathname)) : asset(pathname);
+  };
+  await checkPublishedStorePages(env, request);
+  assert.deepEqual(bankReturns, []);
+  await checkPublishedStorePages(env, request, { iosBankReturn: true });
+  assert.deepEqual(bankReturns, ['/link/ios?oauth_state_id=mintea-static-check']);
+  await assert.rejects(checkPublishedStorePages(settings, async () => assert.fail('Unexpected request'), { iosBankReturn: true }),
+    /Set the approved iOS Plaid team/);
+});
+
+test('rejects a broken or unprotected iOS bank browser return', async () => {
+  const env = { ...settings, MINTEA_PLAID_IOS_TEAM_ID: 'ABCD123456' };
+  const path = '/link/ios';
+  for (const [response, reason] of [
+    [() => new Response('sensitive-fixture', { status: 404 }), /HTTP 200 HTML/],
+    [() => Response.redirect(origin + '/?oauth_state_id=sensitive-fixture'), /HTTP 200 HTML/],
+    [() => html(markup(path), { 'cache-control': 'public, max-age=300' }), /Cache-Control no-store/],
+    [() => html(markup(path), { 'referrer-policy': 'origin' }), /Referrer-Policy no-referrer/],
+    [() => html(markup(path, { script: '/_expo/static/js/web/older.js' })), /same web client/],
+    [() => html(markup(path).replace('id="root"', 'id="missing"')), /web app root/],
+  ]) {
+    await assert.rejects(checkPublishedStorePages(env, async (url) => {
+      const { pathname } = new URL(url);
+      return pathname === path ? response() : html(markup(pathname));
+    }, { iosBankReturn: true }), (error) => error.message.includes(path) && reason.test(error.message) &&
+      !/oauth_state_id|static-check|sensitive-fixture|older\.js/.test(error.message));
+  }
 });
 
 test('rejects unsafe or malformed app references before requesting any app asset', async () => {
@@ -191,7 +257,7 @@ test('reports missing assets, fallback HTML, content type mismatches and redirec
   }
 });
 
-test('caps the distinct assets to probe and reads only the start of an asset', async () => {
+test('caps the distinct assets to probe and reads only the start of a preload', async () => {
   const extraHead = Array.from({ length: 25 }, (_, index) => `<link rel="modulepreload" href="/_expo/static/js/web/chunk-${index}.js">`).join('');
   const seen = [];
   await assert.rejects(checkPublishedStorePages(settings, async (url) => {
@@ -208,9 +274,117 @@ test('caps the distinct assets to probe and reads only the start of an asset', a
   });
   await checkPublishedStorePages(settings, async (url) => {
     const { pathname } = new URL(url);
+    const preload = '/_expo/static/js/web/preload.js';
+    if (routes.includes(pathname)) return html(markup(pathname, { extraHead: '<link rel="modulepreload" href="' + preload + '">' }));
+    return pathname === preload ? new Response(script, { headers: { 'content-type': 'text/javascript' } }) : asset(pathname);
+  });
+  assert.ok(cancelled);
+});
+
+test('each sign-in and recovery return needs private headers and the same working shell', async () => {
+  for (const path of returns) {
+    for (const [response, reason] of [
+      [() => new Response('sensitive-fixture', { status: 404 }), /HTTP 200 HTML/],
+      [() => Response.redirect('https://redirect.example.com/sensitive-fixture'), /HTTP 200 HTML/],
+      [() => html(markup(path), { 'cache-control': 'private, no-cache' }), /no-store/],
+      [() => html(markup(path), { 'cache-control': 'no-store-extra' }), /no-store/],
+      [() => html(markup(path), { 'cache-control': 'public, private="a, no-store, b"' }), /no-store/],
+      [() => html(markup(path), { 'referrer-policy': 'no-referrer-when-downgrade' }), /no-referrer/],
+      [() => html(markup(path, { script: '/_expo/static/js/web/older.js' })), /same web client/],
+      [() => html(markup(path).replace('id="root"', 'id="missing"')), /web app root/],
+    ]) {
+      await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+        const { pathname, search } = new URL(url);
+        if (pathname + search === path) return response();
+        return routes.includes(pathname) ? html(markup(pathname)) : asset(pathname);
+      }), (error) => error.message.includes(path.split('?')[0]) && reason.test(error.message) &&
+        !/sensitive-fixture|redirect\.example\.com|attempt=|00000000|older\.js|code=|error=|mintea-static-check/.test(error.message));
+    }
+  }
+});
+
+test('explicit resource blocks fail without leaking policy values or return parameters', async () => {
+  const probe = (policy) => checkPublishedStorePages(settings, async (url) => {
+    const { pathname, searchParams } = new URL(url);
+    if (!routes.includes(pathname)) return asset(pathname);
+    return html(markup(pathname), searchParams.has('code') ? { 'content-security-policy': policy } : {});
+  });
+  for (const policy of [
+    "script-src 'none'", "default-src 'none'; script-src 'self'", "default-src 'self'; STYLE-src-elem 'none'",
+    "style-src 'self'; script-src", "default-src 'self', sandbox allow-forms",
+    "script-src-elem 'none'; script-src 'self'; report-uri /sensitive-fixture",
+  ]) {
+    await assert.rejects(probe(policy), (error) => /Content-Security-Policy/.test(error.message) &&
+      !/sensitive-fixture|attempt=|code=|mintea-static-check/.test(error.message));
+  }
+  await probe("default-src 'none'; style-src 'self'; script-src-elem 'self'; sandbox allow-scripts");
+  await probe("script-src 'self'; script-src 'none'");
+});
+
+test('missing or mismatched public backend settings fail before a site request', async () => {
+  for (const override of [
+    { EXPO_PUBLIC_SUPABASE_URL: 'https://another.example.com' },
+    { EXPO_PUBLIC_SUPABASE_ANON_KEY: '' },
+    { EXPO_PUBLIC_SUPABASE_ANON_KEY: 'invalidFixture' },
+  ]) {
+    let contacts = 0;
+    await assert.rejects(checkPublishedStorePages({ ...settings, ...override }, async () => { contacts++; }),
+      (error) => !/another\.example\.com|invalidFixture|syntheticFixture/.test(error.message));
+    assert.equal(contacts, 0);
+  }
+});
+
+test('the active entry must carry the correct project, public key, website and contact', async () => {
+  const preload = '/_expo/static/js/web/unused.js';
+  const verify = (source) => checkPublishedStorePages(settings, async (url) => {
+    const { pathname } = new URL(url);
+    if (routes.includes(pathname)) return html(markup(pathname, {
+      extraHead: '<link rel="modulepreload" href="' + preload + '">' +
+        '<link rel="preload" as="script" href="' + entryScript + '">',
+    }));
+    // The unexecuted preload has a complete configuration in every case.
+    if (pathname !== entryScript) return asset(pathname);
+    return new Response(source, { headers: { 'content-type': 'text/javascript' } });
+  });
+  for (const [source, reason] of [
+    ['globalThis.mintea = {};', /public Supabase/],
+    [scriptBody({ ...settings, EXPO_PUBLIC_SUPABASE_URL: settings.EXPO_PUBLIC_SUPABASE_URL + '.example.org' }), /public Supabase/],
+    [scriptBody({ ...settings, EXPO_PUBLIC_SUPABASE_ANON_KEY: settings.EXPO_PUBLIC_SUPABASE_ANON_KEY + 'invalid' }), /public Supabase/],
+    [scriptBody({ ...settings, EXPO_PUBLIC_MINTEA_SITE_URL: undefined }), /site, publisher/],
+    [scriptBody({ ...settings, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'stale publisher' }), /site, publisher/],
+    [scriptBody({ ...settings, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'support@wrong.example.com' }), /site, publisher/],
+  ]) {
+    await assert.rejects(verify(source), (error) => reason.test(error.message) &&
+      !/syntheticFixture|wrong\.example\.com|example\.org|stale publisher/.test(error.message));
+  }
+  const complete = 'let initialized = true;\n'.repeat(100) + scriptBody({
+    ...settings, EXPO_PUBLIC_SUPABASE_URL: settings.EXPO_PUBLIC_SUPABASE_URL + '/',
+  });
+  await verify(new ReadableStream({
+    start(controller) {
+      const bytes = new TextEncoder().encode(complete);
+      const middle = complete.indexOf('syntheticFixture') + 3;
+      controller.enqueue(bytes.slice(0, middle));
+      controller.enqueue(bytes.slice(middle));
+      controller.close();
+    },
+  }));
+});
+
+test('aborts an oversized executed bundle even when the server omits its length', async () => {
+  let cancelled = false;
+  const script = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(scriptBody()));
+      controller.enqueue(new Uint8Array(24 * 1024 * 1024));
+    },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+    const { pathname } = new URL(url);
     if (routes.includes(pathname)) return html(markup(pathname));
     return pathname === entryScript ? new Response(script, { headers: { 'content-type': 'text/javascript' } }) : asset(pathname);
-  });
+  }), /JavaScript reference.*could not be read/);
   assert.ok(cancelled);
 });
 
@@ -222,7 +396,7 @@ test('rejects a missing contact and an unusable website before requests', async 
   ]) {
     let requests = 0;
     await assert.rejects(checkPublishedStorePages({ ...settings, ...overrides }, async () => { requests++; }),
-      (error) => /EXPO_PUBLIC_MINTEA_/.test(error.message) && !/hidden|private-fixture-value/.test(error.message));
+      (error) => /EXPO_PUBLIC_MINTEA_/.test(error.message) && !/hidden|syntheticFixture/.test(error.message));
     assert.equal(requests, 0);
   }
 });
@@ -240,7 +414,7 @@ test('rejects stale shells, incorrect publisher contact, canonical URLs, and sta
     await assert.rejects(checkPublishedStorePages(settings, async (url) => {
       const { pathname } = new URL(url);
       return html(markup(pathname, pathname === path ? override : {}));
-    }), (error) => reason.test(error.message) && !/unexpected-private|private-fixture-value|stale\.js/.test(error.message),
+    }), (error) => reason.test(error.message) && !/unexpected-private|syntheticFixture|stale\.js/.test(error.message),
     `reject ${path} with ${Object.keys(override).join(', ')}`);
   }
 });
@@ -395,7 +569,7 @@ test('recognizes HTML JavaScript types on entry elements and asset responses', a
     await checkPublishedStorePages(settings, async (url) => {
       const { pathname } = new URL(url);
       if (pathname === entryScript) {
-        return new Response('globalThis.mintea = {};', { headers: { 'content-type': type + '; charset=utf-8' } });
+        return new Response(scriptBody(), { headers: { 'content-type': type + '; charset=utf-8' } });
       }
       if (!routes.includes(pathname)) return asset(pathname);
       const page = markup(pathname);
@@ -426,6 +600,6 @@ test('rejects redirects, non-HTML responses, and request failures without echoin
       const { pathname } = new URL(url);
       return pathname === '/help' ? invalid() : html(markup(pathname));
     }), (error) => /published \/help page must return HTTP 200 HTML directly/.test(error.message) &&
-      !/unexpected-private-data|external\.example\.com|private-fixture-value/.test(error.message));
+      !/unexpected-private-data|external\.example\.com|syntheticFixture/.test(error.message));
   }
 });

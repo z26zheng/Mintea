@@ -22,6 +22,8 @@ const savingsPlanRelease = '20261225082000';
 const scopedGoalRelease = '20261225083000';
 const balanceCoverageRelease = '20261225084000';
 const coverageLossRelease = '20261225134000';
+const occurrenceRelease = '20261225152000';
+const assignmentMigration = 'supabase/migrations/20261225161000_reassign_manual_statement_matches.sql';
 const occurrenceMigration = 'supabase/migrations/20261225152000_match_manual_statement_occurrences.sql';
 const maintenanceVersion = 'updating-' + exchangeRelease;
 const balanceCoverageMigration = 'supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql';
@@ -227,6 +229,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
       }
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225134000'"));
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225152000'"));
+      assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225161000'"));
       return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? coverageLossRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
@@ -546,7 +549,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= coverageLossRelease ? coverageLossRelease
+        const expected = step >= occurrenceRelease ? occurrenceRelease
+          : step >= coverageLossRelease ? coverageLossRelease
           : step >= balanceCoverageRelease ? balanceCoverageRelease
           : step >= scopedGoalRelease ? scopedGoalRelease
           : step >= savingsPlanRelease ? savingsPlanRelease
@@ -645,8 +649,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           }
           assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
         }
-        if (step === coverageLossRelease) {
-          const marker = readFileSync(occurrenceMigration, 'utf8');
+        if (step === occurrenceRelease || step === coverageLossRelease) {
+          const marker = readFileSync(step === occurrenceRelease ? assignmentMigration : occurrenceMigration, 'utf8');
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           const [previous] = await rows(db, releasedSchemaSql);
           assert.equal(previous.contract, step + '@' + revision);
@@ -654,7 +658,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.statement_import_guard, false);
           await db.exec('begin');
           try {
-            await db.query('update mintea_deploy.backend set contract = $1', [balanceCoverageRelease]);
+            await db.query('update mintea_deploy.backend set contract = $1',
+              [step === occurrenceRelease ? coverageLossRelease : balanceCoverageRelease]);
             await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
           } finally {
             await db.exec('rollback');
@@ -1377,18 +1382,21 @@ $$;
         await db.exec('rollback');
       }
     }
-    const matcher = readFileSync(occurrenceMigration, 'utf8').split('do $release$')[0];
+    const matcher = readFileSync(assignmentMigration, 'utf8').split('do $release$')[0];
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${statementRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${release}'`,
       `delete from supabase_migrations.schema_migrations where version = '20261225080000'`,
       `alter function ${statementRpc} strict`,
+      `delete from supabase_migrations.schema_migrations where version = '${occurrenceRelease}'`,
+      readFileSync(occurrenceMigration, 'utf8').split('do $release$')[0],
       readFileSync(camtMigration, 'utf8').split('do $release$')[0],
       matcher.replace("'qfx', 'camt'", "'qfx'"),
       matcher.replace("destination.type <> 'depository'", 'false'),
       matcher.replace("manual_account and p_format in ('ofx', 'qfx')", 'false'),
-      matcher.replace('where used.id = tx.id', 'where false'),
-      matcher.replace('not match_manual_occurrences or signal.strength in (5, 6)', 'true'),
+      matcher.replace('coalesce(same_day_strength[current_line], strength)', 'strength'),
+      matcher.replace('not match_manual_occurrences or signal.strength not in (4, 7)', 'true'),
+      matcher.replace('when match_manual_occurrences then 1 else 2 end', 'when match_manual_occurrences then 2 else 2 end'),
       'alter table mintea_statement_import.receipts disable row level security',
       'grant update (inserted_lines) on mintea_statement_import.receipts to authenticated',
       'drop policy statement_receipts_insert on mintea_statement_import.receipts',

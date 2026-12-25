@@ -48,22 +48,38 @@ approved site without signing in. Each URL must serve HTML directly over
 HTTPS, declare its own canonical URL, and show the configured publisher and
 support mailbox with JavaScript disabled. The pages must point to the same
 web client, and the deletion page must link to the private browser review.
+The browser deletion review and the five account return destinations
+must serve the same app as Home, including a usable app root. The check
+visits each signup, Google sign-in, password reset and email change
+destination as submitted and with fixed sample success and error parameters.
+It uses no real account, session, token or verification code. Every return
+requires `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+An explicit policy blocking all app scripts or styles fails the check.
+
 The check requests each distinct linked Expo script and stylesheet once
 from the same origin. It rejects redirects, missing files, unexpected
-content types and HTML fallbacks. It checks the start of each response.
-Use the browser to verify the full bundles and any code loaded on demand.
+content types and HTML fallbacks. It checks the beginning of stylesheets
+and inactive preloads. It reads the active entry scripts in full, up to
+24 MiB total after decompression, and looks for the configured Supabase
+project and public key, site, publisher and support address. Use a browser
+to verify startup, lazy loading, sign-in and the actual provider returns.
+These static requests do not execute the scripts or verify the allowlist.
 
-Use the same public site and publisher settings as the signed build. For a
-standalone check after the website deploy, run
+Use the same public Supabase, site and publisher settings as the signed
+build. For a standalone check after the website deploy, run
 `node scripts/check-client-export.mjs store-site`. Open the pages in a browser
 to verify the interactive flow. Confirm the publisher receives and can answer
 support mail.
 
 For an IPA with the iOS Plaid return enabled, supply the build's
 `MINTEA_PLAID_IOS_TEAM_ID` and `EXPO_PUBLIC_MINTEA_SITE_URL`. The check
-fetches the website's published Apple association and verifies the team,
-app and exact `/link/ios` path. Confirm Apple CDN propagation and test the
-return on a signed installation separately. [iOS bank return](STORE_BUILDS.md#ios-bank-return)
+uses a fictional OAuth state to verify that `/link/ios` opens the same
+web client with caching and referrer sharing disabled. To test this page
+alone with the other public routes, run
+`node scripts/check-client-export.mjs store-site --ios-bank-return`.
+A separate Apple association check verifies the team, app and exact
+`/link/ios` path. Confirm Apple CDN propagation and test the return on a
+signed installation separately. [iOS bank return](STORE_BUILDS.md#ios-bank-return)
 
 The check uses the build's public Supabase settings to verify the approved
 schema and Edge Function revision in production. It prints the SHA-256 of
@@ -171,9 +187,11 @@ declarations.
 The production project serves `https://mintea-ai.app` and keeps the original
 Vercel host available for existing sign-in links. The domain passed HTTPS
 checks on December 25. The public site still served the previous client.
-All five checked routes returned HTML. The four listing pages lacked
-their canonical links and support contact. Test messages reached both
-named email addresses through forwarding. Verify outbound support
+The four listing pages and deletion review returned HTML. The listing
+pages lacked their canonical links and support contact. All 15 checks of the five account
+return destinations served HTML but failed the privacy header check,
+including the sample success and error variants. Test messages reached
+both named email addresses through forwarding. Verify outbound support
 replies from the business domain separately.
 Verify each candidate URL signed out after the [custom domain rollout](RELEASE.md#custom-public-domain)
 before using it in either console.

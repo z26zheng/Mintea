@@ -153,7 +153,7 @@ function migrationDigest(filename, name) {
   return createHash('sha256').update(definitions[0][2].replaceAll('\r\n', '\n')).digest('hex');
 }
 const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql', 'ledger_matches_literal');
-const statementDigest = migrationDigest('20261225152000_match_manual_statement_occurrences.sql', 'import_reviewed_bank_statement');
+const statementDigest = migrationDigest('20261225161000_reassign_manual_statement_matches.sql', 'import_reviewed_bank_statement');
 const csvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3');
 const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
 const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_contributions.sql', 'save_savings_contribution_plan');
@@ -612,6 +612,8 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261225080000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225152000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225161000'
     ) and exists (
       select 1 from pg_catalog.pg_proc rpc
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
