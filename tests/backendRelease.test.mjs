@@ -1551,6 +1551,7 @@ $$;
         `grant execute on function ${moveSettle} to ${role}`,
       ]),
       ...[moveCheck, moveWrite].flatMap((rpc) => [
+        `alter function ${rpc} owner to authenticated`,
         `revoke execute on function ${rpc} from authenticated`,
         `grant execute on function ${rpc} to authenticated with grant option`,
         `grant execute on function ${rpc} to service_role`,

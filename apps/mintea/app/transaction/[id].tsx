@@ -394,14 +394,17 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     queryFn: async ({ signal }) => {
       // A read already in flight when a move finishes cannot verify its result.
       const check = currentMoveRecovery();
+      const accessRevision = access?.revision ?? 0;
       const latest = await withQueryDeadline(signal,
         (request) => fetchTransactionEditorSnapshot(client, id, request), 'Could not check this transaction.');
       // The original revision can still be visible while an interrupted move commits.
       if (check && check.status !== 'sending' && check.status !== 'checking' &&
           !signal.aborted && currentMoveRecovery() === check &&
+          editorScopeIsCurrent({ reader: check.reader, accessRevision }) &&
           latest.transaction.id === check.request.id && latest.transaction.household_id === check.householdId &&
           (check.status === 'retired' || latest.transaction.updated_at !== check.request.revision)) {
-        if (moveRecoveryStore?.replace(id, check, null) && check.status !== 'confirmed' &&
+        if (moveRecoveryStore?.replace(id, check, null) &&
+            (check.status !== 'confirmed' || check.accessRevision !== accessRevision) &&
             latest.transaction.account_id !== check.request.target.source_id) {
           // Activity uses transaction filter objects. Keep this editor read in flight.
           void queryClient.invalidateQueries({ queryKey: ['transactions'], predicate: ({ queryKey }) =>
@@ -1191,7 +1194,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         !readOnline() || pendingOperation.current || reloadingRef.current || transaction.isFetching ||
         queryClient.getQueryState(editorKey)?.fetchStatus === 'fetching') return;
 
-    if (checkOutcome && check.status === 'unconfirmed') {
+    const verifyOutcome = checkOutcome && check.status === 'unconfirmed';
+    if (verifyOutcome) {
       const checking = { ...check, status: 'checking' } as const;
       if (!moveRecoveryStore?.replace(id, check, checking)) return;
       let outcome;
@@ -1208,6 +1212,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       if (!moveRecoveryStore.replace(id, checking, { ...check, status })) return;
     }
     if (!isCurrentSession() || !editorAccessIsCurrent(accountAccess)) return;
+    if (verifyOutcome) {
+      // A refresh that started during the outcome check cannot settle the
+      // recorded result. Cancel that read even if the query has no cached data.
+      await queryClient.cancelQueries({ queryKey: editorKey, exact: true });
+      if (!isCurrentSession() || !editorAccessIsCurrent(accountAccess)) return;
+    }
     // Refresh account labels and availability alongside the transaction before
     // re-enabling an action that depends on both reads.
     await Promise.all([transaction.refetch({ cancelRefetch: false }), checkOutcome && accounts.refetch()]);
