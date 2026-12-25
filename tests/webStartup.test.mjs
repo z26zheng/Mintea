@@ -270,7 +270,9 @@ test('store web proof checks the publisher and blank email link on each final pu
   const output = check('store-web');
   assert.equal(output.status, 0, output.stderr);
   assert.match(output.stdout, /Verified the publisher and support link/);
+  assert.equal(check('production-web').status, 0);
   assert.equal(check('store-web', { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '' }).status, 1);
+  assert.equal(check('production-web', { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '' }).status, 1);
   for (const site of ['', 'https://mintea-seven.vercel.app']) {
     const rejected = check('store-web', { EXPO_PUBLIC_MINTEA_SITE_URL: site });
     assert.equal(rejected.status, 1);
@@ -302,7 +304,7 @@ test('store web proof checks the publisher and blank email link on each final pu
       readFileSync(resource(route === 'help' ? 'privacy' : 'help'), 'utf8'),
     ]) {
       writeFileSync(file, broken);
-      const rejected = check('production-web', { MINTEA_STORE_BUILD: '1' });
+      const rejected = check('production-web');
       assert.equal(rejected.status, 1);
       assert.ok(rejected.stderr.includes(`${path} page`), rejected.stderr);
       assert.doesNotMatch(rejected.stdout + rejected.stderr, /Société|publisher\.example\.test|Previous Publisher/);
@@ -312,7 +314,7 @@ test('store web proof checks the publisher and blank email link on each final pu
     assert.equal(missing.status, 1);
     assert.ok(missing.stderr.includes(`${path} page`), missing.stderr);
     assert.equal(check('production-web').status, 1);
-    assert.equal(check('production-web', { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '', EXPO_PUBLIC_MINTEA_SITE_URL: '' }).status, 0);
+    assert.equal(check('production-web', { EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: '', EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '', EXPO_PUBLIC_MINTEA_SITE_URL: '' }).status, 0);
     writeFileSync(file, original);
   }
   assert.equal(check('production-web', { MINTEA_STORE_BUILD: '1' }).status, 0);
