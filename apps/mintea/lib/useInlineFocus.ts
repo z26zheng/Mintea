@@ -6,6 +6,7 @@ type Key = string | number;
 
 type EscapeEvent = {
   key: string; defaultPrevented?: boolean; isComposing?: boolean; nativeEvent?: { isComposing?: boolean };
+  currentTarget?: Node | null; target?: Node | null;
   preventDefault(): void; stopPropagation(): void;
 };
 
@@ -14,6 +15,9 @@ export function inlineEscape(close: () => void) {
   if (Platform.OS !== 'web') return {};
   function capture(event: EscapeEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.nativeEvent?.isComposing) return false;
+    // React propagates key events from a modal portal through its logical
+    // parents. Leave those events for the dialog and keep its opener mounted.
+    if (event.currentTarget && event.target && !event.currentTarget.contains(event.target)) return false;
     event.preventDefault();
     event.stopPropagation();
     return true;
