@@ -98,7 +98,7 @@ export function ManualPlaidComparison({ accounts, scope, timeZone, ready, refres
     }
     const controller = new AbortController();
     const current = () => activeView.current === view && request.current === controller && isCurrentSession();
-    const selection = { manual, linked };
+    const selection = { manual, linked, itemId };
     request.current = controller;
     setOutcome(undefined);
     setBusy(true);
@@ -110,7 +110,7 @@ export function ManualPlaidComparison({ accounts, scope, timeZone, ready, refres
             fetchProfile(client, signal), client.from('accounts').select('*').in('id', [selection.manual.id, selection.linked.id])
               .eq('owner_user_id', scope.readerId).eq('household_id', scope.householdId)
               .eq('visibility', selection.manual.visibility).is('deleted_at', null).abortSignal(signal),
-            client.from('plaid_items').select('last_synced_at,consent_expires_at').eq('id', itemId)
+            client.from('plaid_items').select('last_synced_at,consent_expires_at').eq('id', selection.itemId)
               .eq('owner_user_id', scope.readerId).eq('household_id', scope.householdId)
               .eq('status', 'good').is('setup_pending', false).is('disconnect_requested_at', null).abortSignal(signal),
           ]);
@@ -120,7 +120,7 @@ export function ManualPlaidComparison({ accounts, scope, timeZone, ready, refres
           if (signal.aborted || !current() || profile.id !== scope.readerId || profile.household_id !== scope.householdId ||
               profile.timezone !== timeZone || !manualNow || !linkedNow || !canCompareManualPlaidAccounts(manualNow, linkedNow, scope) ||
               manualNow.updated_at !== selection.manual.updated_at || linkedNow.updated_at !== selection.linked.updated_at ||
-              linkedNow.plaid_item_id !== itemId || linkedNow.plaid_account_id !== selection.linked.plaid_account_id) throw new Error('Account scope changed.');
+              linkedNow.plaid_item_id !== selection.itemId || linkedNow.plaid_account_id !== selection.linked.plaid_account_id) throw new Error('Account scope changed.');
           const [connection] = unwrap(connectionResult);
           return Boolean(connection && connection.last_synced_at === selection.linked.institution?.lastSyncedAt &&
             (connection.consent_expires_at === null || Date.parse(connection.consent_expires_at) > Date.now()));
