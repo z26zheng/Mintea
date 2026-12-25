@@ -2549,6 +2549,7 @@ test('closing an unconfirmed move keeps the account locked through a read of the
       const original = screen.render();
       assert.equal(screen.currentRecord().updated_at, 'reviewed-revision');
       assert.equal(account(original).disabled, true);
+      assert.equal(original('TransactionSplitEditor').disabled, true);
       assert.equal(original('Button', 'Move to another account').disabled, true);
       original('Button', 'Move to another account').onPress();
       assert.equal(screen.render()('LedgerActionDialog'), undefined);
@@ -2558,7 +2559,9 @@ test('closing an unconfirmed move keeps the account locked through a read of the
       await screen.finishEditorRead();
     }
     screen.render();
-    const confirmed = account(screen.render());
+    const settled = screen.render();
+    assert.equal(settled('TransactionSplitEditor').disabled, false);
+    const confirmed = account(settled);
     assert.equal(confirmed.disabled, false);
     confirmed.onPress({ currentTarget: {} });
     assert.deepEqual(screen.opened.at(-1)[0], { pathname: '/account/[id]', params: { id: 'wallet' } });
