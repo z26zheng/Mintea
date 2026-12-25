@@ -1,7 +1,7 @@
 // This is an export safety check. Authentication and JWT signature validation
 // remain the responsibility of Supabase. Never echo a rejected value.
 const productionSupabase = require('./production-supabase.json');
-const { configuredMinteaOrigin } = require('../apps/mintea/lib/siteUrl.js');
+const { configuredMinteaOrigin, legacyMinteaOrigin } = require('../apps/mintea/lib/siteUrl.js');
 
 function isStoreBuild(env) {
   return env.EAS_BUILD_PROFILE === 'production' || env.MINTEA_STORE_BUILD === '1';
@@ -19,6 +19,15 @@ function checkStoreSupportContact(env) {
   return contact;
 }
 
+function checkStorePublicConfig(env) {
+  const contact = checkStoreSupportContact(env);
+  const origin = configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL);
+  if (!origin || origin === legacyMinteaOrigin) {
+    throw new Error('Set EXPO_PUBLIC_MINTEA_SITE_URL to the approved custom HTTPS site origin for store release.');
+  }
+  return { origin, contact };
+}
+
 function checkIosStoreSignIn(env, settings) {
   // Store config can be evaluated before EAS supplies a platform, and local
   // exports can omit it. The iOS provider switch belongs to non-store builds.
@@ -27,7 +36,7 @@ function checkIosStoreSignIn(env, settings) {
   }
 }
 
-function checkProductionClientTarget(env) {
+function checkProductionClientTarget(env, { store = isStoreBuild(env) } = {}) {
   const { EXPO_PUBLIC_SUPABASE_URL: url, EXPO_PUBLIC_SUPABASE_ANON_KEY: key } = env;
   if (!url || !key?.trim() || key !== key.trim()) throw new Error('Supply both public client values for production.');
 
@@ -36,6 +45,7 @@ function checkProductionClientTarget(env) {
     throw new Error('The production client URL must be the HTTPS root of the Supabase project targeted for deployment.');
   }
   assertPublicClient(env, productionSupabase.projectRef);
+  if (store) checkStorePublicConfig(env);
 }
 
 function assertPublicClient(env, requiredProject) {
@@ -99,4 +109,4 @@ function nativeSignInConfig(env) {
   return { androidGoogle: android === 'true', iosGoogleAndApple: ios === 'true' };
 }
 
-module.exports = { assertPublicClient, checkIosStoreSignIn, checkProductionClientTarget, checkStoreSupportContact, isStoreBuild, nativeSignInConfig };
+module.exports = { assertPublicClient, checkIosStoreSignIn, checkProductionClientTarget, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild, nativeSignInConfig };

@@ -21,7 +21,7 @@ import { CsvImportChecklist } from '../../components/CsvImportChecklist';
 import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
 import { CsvSourceAccountPicker } from '../../components/CsvSourceAccountPicker';
 import { RequireAuth } from '../../components/RequireAuth';
-import { SimplefinConnection, SimplefinStatementActions } from '../../components/SimplefinConnection';
+import { SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel } from '../../components/SimplefinConnection';
 import type { SimplefinPreviewAccount, SimplefinSnapshot } from '../../lib/simplefin';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useDraftExit } from '../../components/useDraftExit';
@@ -826,6 +826,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     });
   }
 
+  const bridgeLabel = bridge ? simplefinAccountLabel(bridge.account, bridge.snapshot) : undefined;
+  const reviewSourceName = bridgeLabel ?? sourceName;
   const bridgeActions = bridge ? (
     <SimplefinStatementActions key={source?.revision} snapshot={bridge.snapshot} account={bridge.account}
       currencies={bridgeCurrencies} disabled={busy || exitBusy || !!exit.confirmation}
@@ -904,10 +906,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <IconBadge name={bridge ? 'link-outline' : 'document-text-outline'} size={38} />
                     <View className="min-w-0 flex-1">
                       <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
-                        detail={bridge ? `${bridge.account.name} · ${bridge.account.currency} · ${bridge.account.transactions.length} posted`
-                          : bankStatement ? `${bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
+                        detail={bridgeLabel ?? (bankStatement ? `${bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
                           : source ? maskCsvAccountText(source.name, sourceNumber)
-                            : 'Choose a CSV, OFX or QFX export from your bank or card issuer.'} />
+                            : 'Choose a CSV, OFX or QFX export from your bank or card issuer.')} />
                     </View>
                   </View>
                   {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
@@ -1075,7 +1076,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 <Card className="gap-4 p-5">
                   <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response') : undefined}
                     detail={plan && selected
-                    ? `${sourceName ? `${sourceName} → ` : 'Destination: '}${selectedLabel} · ${selected.currency}.`
+                    ? `${reviewSourceName ? `${reviewSourceName} → ` : 'Destination: '}${selectedLabel} · ${selected.currency}.`
                     : 'Preview checks your selected account for existing matches before you import.'} />
                   {activeReview?.verification ? (
                     <Text accessibilityLiveRegion="polite" aria-live="polite"

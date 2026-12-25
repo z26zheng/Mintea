@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { guideResults, guides, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
-import { getPublicSupportContact } from '../apps/mintea/lib/publicResources.ts';
+import { deletionSections, getPublicSupportContact, publicContactCopy } from '../apps/mintea/lib/publicResources.ts';
 import { searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
 import { searchWorkspaceCommands, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
@@ -139,6 +139,31 @@ test('public disclosures describe private scores, device-only receipt scans, and
   assert.match(text('device'), /temporary workspace.*secure storage.*Synced goals are stored online/);
   assert.match(text('bill-requests'), /time-limited.*confirm cancellation or accept a quote yourself/);
   assert.match(text('test-transfers'), /synthetic accounts.*Dwolla Sandbox.*No real funds move/);
+});
+
+test('privacy search explains optional property providers and the SimpleFIN preview lifecycle', () => {
+  const property = guideTopic('privacy', 'property-services');
+  for (const query of ['Photon', 'Census Geocoder', 'RentCast']) {
+    assert.equal(guideResults('privacy', query)[0], property);
+  }
+  const propertyText = property.paragraphs.join(' ');
+  assert.match(propertyText, /sends what you typed to Photon.*no usable match.*same search to the U\.S\. Census Geocoder/);
+  assert.match(propertyText, /RentCast estimate.*address and any property type, bedroom count, bathroom count and square footage.*monthly estimates.*turn off monthly estimates/);
+  const simplefin = guideTopic('privacy', 'simplefin-data');
+  assert.equal(guideResults('privacy', 'SimpleFIN Bridge')[0], simplefin);
+  const simplefinText = simplefin.paragraphs.join(' ');
+  assert.match(simplefinText, /one-time setup token.*read-only access.*credential encrypted/);
+  assert.match(simplefinText, /preview temporarily.*leave Import or switch apps.*saved to the selected Mintea account/);
+  assert.match(simplefinText, /remove the saved credential from Mintea.*Revoke access separately in SimpleFIN/);
+});
+
+test('public account deletion explains support for lockouts and records that may remain', () => {
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /public Delete account page in a browser.*can’t sign in or finish.*private support contact/);
+  const retention = guideTopic('privacy', 'retention');
+  assert.equal(guideResults('privacy', 'retention')[0], retention);
+  assert.match(retention.paragraphs.join(' '), /Service logs and backups may retain information.*Copies you downloaded or shared/);
+  assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /service logs, backups or records held by providers.*outside Mintea/);
+  assert.match(publicContactCopy['delete-account'].description, /private help with your deletion request if you can’t sign in/);
 });
 
 test('guide topics and task links are allowlisted and never execute a change', () => {

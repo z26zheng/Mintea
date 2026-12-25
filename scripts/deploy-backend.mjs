@@ -485,6 +485,18 @@ export const releasedSchemaSql = `
         and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
           and other.proname = rpc.proname and other.oid <> rpc.oid)
     ) and exists (
+      select 1 from pg_catalog.pg_proc normalizer
+      where normalizer.oid = to_regprocedure('mintea_statement_import.payee_key(text)')
+        and normalizer.prokind = 'f' and normalizer.provolatile = 'i' and normalizer.proisstrict
+        and normalizer.prorettype = 'text'::regtype and not normalizer.proretset and not normalizer.prosecdef
+        and normalizer.pronargdefaults = 0 and normalizer.provariadic = 0
+        and ('search_path=""' = any(normalizer.proconfig)) is true
+        and has_function_privilege('authenticated', normalizer.oid, 'EXECUTE')
+        and not has_function_privilege('anon', normalizer.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', normalizer.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = normalizer.pronamespace
+          and other.proname = normalizer.proname and other.oid <> normalizer.oid)
+    ) and exists (
       select 1 from pg_catalog.pg_class relation
       where relation.oid = to_regclass('mintea_statement_import.receipts') and relation.relkind = 'r' and relation.relrowsecurity
         and has_schema_privilege('authenticated', relation.relnamespace, 'USAGE')

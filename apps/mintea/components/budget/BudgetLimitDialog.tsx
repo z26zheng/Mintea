@@ -21,7 +21,7 @@ export function hasBudgetAmountDraft(draft: string, amount: number | null, saved
 export function DraftReviewDialog({ dirty, busy = false, close, removal, removalOnly = false, children, focusTarget, focusTargetId, title,
   visible: requestedVisible = true, dismissOnBackdrop = true, discardMessage = 'Your unsaved budget changes will be cleared.', ...dialog }:
   Pick<ComponentProps<typeof BudgetDialog>, 'title' | 'subtitle' | 'headingLevel' | 'close' | 'busy' | 'focusTarget' |
-    'focusTargetId' | 'visible' | 'onDismiss' | 'dismissOnBackdrop'> & {
+    'focusTargetId' | 'visible' | 'onDismiss' | 'dismissOnBackdrop' | 'refocusOnTitleChange'> & {
     dirty: boolean;
     discardMessage?: string;
     removal?: Removal | undefined;

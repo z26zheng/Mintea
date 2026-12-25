@@ -379,6 +379,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
       plans: scopedPlans, overrides: schedules.data?.overrides ?? [],
       statementPayments: schedules.data?.statementPayments,
       reviewedPaymentMatches: schedules.data?.reviewedPaymentMatches,
+      paymentRevisions: bills.isError || bills.isPaused ? undefined : bills.data?.paymentRevisions,
       accounts: accountRows, detected, overdueEstimates, ledger: [...paymentById.values()],
       today,
     });

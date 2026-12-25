@@ -3,21 +3,22 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assertPublicClient, checkProductionClientTarget, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
+import { assertPublicClient, checkProductionClientTarget, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
 import { escapeHtml } from './web-html.mjs';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
-import { configuredMinteaOrigin, legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
+import { configuredMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 export { checkProductionClientTarget };
 
 export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error('Usage: node scripts/check-client-export.mjs <web|ios|android|production-web|store-web> <export-directory> or production-target or store-contact');
+    throw new Error('Usage: node scripts/check-client-export.mjs <web|ios|android|production-web|store-web> <export-directory> or production-target, store-target, or store-contact');
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) throw new Error('Supply both public client values from the intended build environment.');
   assertPublicClient(env);
+  const store = storeWeb ? checkStorePublicConfig(env) : null;
   // Check only the entry files this export actually loads. A previous output
   // left next to them must never make a different build pass.
   let files;
@@ -42,7 +43,7 @@ export function checkClientExport(platform, directory, env, { productionWeb = fa
     throw new Error('The client is missing the configured Mintea website. Rebuild with the intended public origin.');
   }
   if (platform === 'web' && (storeWeb || (productionWeb && site))) {
-    checkWebPages(directory, env, files, entries, storeWeb);
+    checkWebPages(directory, env, files, entries, store);
   }
 }
 
@@ -59,9 +60,9 @@ function hasWebValue(entries, expected) {
   return entries.some((entry) => entry.includes(double) || entry.includes(single));
 }
 
-function checkWebPages(directory, env, files, entries, storeWeb) {
-  const contact = storeWeb ? checkStoreSupportContact(env) : null;
-  const origin = configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL) ?? legacyMinteaOrigin;
+function checkWebPages(directory, env, files, entries, store) {
+  const contact = store?.contact;
+  const origin = store?.origin ?? configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL);
   if (contact && (!hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) ||
       !hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL))) {
     throw new Error('The running web app is missing the configured publisher or support email. Rebuild the client.');
@@ -109,13 +110,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [, , mode, directory] = process.argv;
   try {
     const productionWeb = mode === 'production-web' || mode === 'store-web';
-    if (mode === 'production-target' || productionWeb) checkProductionClientTarget(process.env);
-    if (mode === 'production-target') {
+    if (mode === 'store-target') {
+      checkProductionClientTarget(process.env, { store: true });
+      console.log('Verified the production Supabase target, custom site origin, and public publisher contact.');
+    } else if (mode === 'production-target') {
+      checkProductionClientTarget(process.env);
       console.log('Verified the production client targets the Supabase deployment project.');
     } else if (mode === 'store-contact') {
       checkStoreSupportContact(process.env);
       console.log('Verified the configured publisher name and support email.');
     } else {
+      if (productionWeb) checkProductionClientTarget(process.env);
       const platform = productionWeb ? 'web' : mode;
       const storeWeb = mode === 'store-web' || (productionWeb && isStoreBuild(process.env));
       checkClientExport(platform, directory, process.env, { productionWeb, storeWeb });

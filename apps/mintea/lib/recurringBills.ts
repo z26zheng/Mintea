@@ -178,7 +178,7 @@ export function useRecurringBills(
     ]);
     const { events } = buildRecurringWorkspace({
       ...latestTracking, today, accounts: latestHistory.accounts, ledger: latestHistory.payments, detected: latestHistory.bills,
-      overdueEstimates: latestHistory.overdueEstimates,
+      overdueEstimates: latestHistory.overdueEstimates, paymentRevisions: latestHistory.paymentRevisions,
     });
     const latest = billsToReview(events, today, latestEvidence, latestHistory.accounts).bills.find((item) =>
       item.bill.id === event.bill.id && item.nominalDate === event.nominalDate);
@@ -239,7 +239,7 @@ export function useRecurringBills(
     if (latestHistory.truncated) throw new Error('Complete payment history is needed to confirm this charge.');
     return buildRecurringWorkspace({
       ...latestTracking, today, accounts: latestHistory.accounts, ledger: latestHistory.payments, detected: latestHistory.bills,
-      overdueEstimates: latestHistory.overdueEstimates,
+      overdueEstimates: latestHistory.overdueEstimates, paymentRevisions: latestHistory.paymentRevisions,
     });
   }
 
@@ -376,6 +376,7 @@ export function useRecurringBills(
       detected: currentHistory?.bills ?? [],
       overdueEstimates: currentHistory?.overdueEstimates,
       ledger: currentHistory?.payments ?? [],
+      paymentRevisions: currentHistory?.paymentRevisions,
       accounts: currentHistory?.accounts ?? [],
       ...tracking.data,
       today,
@@ -383,7 +384,7 @@ export function useRecurringBills(
     return {
       ...workspace,
       // A capped history can still show and remove an exact server-confirmed match.
-      reviewedPaymentMatches: currentHistory ? tracking.data.reviewedPaymentMatches : undefined,
+      reviewedPaymentMatches: currentHistory ? workspace.reviewedPaymentMatches : undefined,
       occurrenceMarks: tracking.data.overrides,
       movedDates: currentHistory ? movedBillDatesOutsideCalendar(workspace.tracked, tracking.data.overrides, today) : [],
       today,
@@ -400,9 +401,9 @@ export function useRecurringBills(
   const trackingReady = tracking.isSuccess && tracking.fetchStatus === 'idle' &&
     queryClient.getQueryState(query.queryKey)?.isInvalidated === false && !profile.isFetching && !update.isPending;
   const subscriptionHistory = useMemo(() => includeSubscriptionHistory && focused && hasScope && trackingReady && tracking.data && currentHistory
-    ? subscriptionSpendingHistory({ ...tracking.data, scope: { userId, householdId }, today,
+    ? subscriptionSpendingHistory({ ...tracking.data, reviewedPaymentMatches: data?.reviewedPaymentMatches, scope: { userId, householdId }, today,
       ledger: currentHistory.payments, accounts: currentHistory.accounts, truncated: currentHistory.truncated })
-    : undefined, [includeSubscriptionHistory, focused, hasScope, trackingReady, tracking.data, currentHistory, userId, householdId, today]);
+    : undefined, [includeSubscriptionHistory, focused, hasScope, trackingReady, tracking.data, data, currentHistory, userId, householdId, today]);
 
   function prepareCalendar(signal: AbortSignal) {
     if (!hasScope) throw new Error('Your household could not load. Refresh and try again.');
@@ -425,6 +426,7 @@ export function useRecurringBills(
       reminders: (calendarToday, accounts, tracking, matched) => {
         const { events } = buildRecurringWorkspace({
           ...tracking, accounts, today: calendarToday, detected: matched.bills, ledger: matched.payments,
+          paymentRevisions: matched.paymentRevisions,
         });
         return calendarReminders(events, calendarToday, addBillMonths(calendarToday, 12));
       },

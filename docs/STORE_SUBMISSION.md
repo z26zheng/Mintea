@@ -97,16 +97,18 @@ declarations.
 
 ## Public URLs
 
-Use the actual production host. The existing application references
-`https://mintea-seven.vercel.app`. These are candidate routes, to verify while
-signed out on the public deployment before entering URLs in either console.
+The production project serves `https://mintea-ai.app` and keeps the original
+Vercel host available for existing sign-in links. The domain passed HTTPS
+checks on December 25. The public site still served the previous client.
+Verify each candidate URL signed out after the [custom domain rollout](RELEASE.md#custom-public-domain)
+before using it in either console.
 
 | Field | Candidate URL | Acceptance check |
 | --- | --- | --- |
-| Apple Support URL and optional Play website | `https://mintea-seven.vercel.app/help` | Public Mintea support page with a working publisher contact method and any legally required postal or phone contact. A search-only help page or link to public issues alone is insufficient for private account support. |
-| Apple marketing URL and optional Play website | `https://mintea-seven.vercel.app/` | Functional Mintea home page that accurately describes the release. |
-| Apple and Play privacy policy | `https://mintea-seven.vercel.app/privacy` | Public, accessible Mintea privacy policy with publisher and privacy contact, data flows and provider roles, sharing, security, retention, and deletion. Verify in-app access. Google requires an active public non-PDF URL. |
-| Play account deletion URL | `https://mintea-seven.vercel.app/delete-account` | Public Mintea page with a prominent, working web route to request deletion without reinstalling the app. Verify identity as needed. A link back to a download or a help article alone is insufficient. |
+| Apple Support URL and optional Play website | `https://mintea-ai.app/help` | Public Mintea support page with a working publisher contact method and any legally required postal or phone contact. A search-only help page or link to public issues alone is insufficient for private account support. |
+| Apple marketing URL and optional Play website | `https://mintea-ai.app/` | Functional Mintea home page that accurately describes the release. |
+| Apple and Play privacy policy | `https://mintea-ai.app/privacy` | Public, accessible Mintea privacy policy with publisher and privacy contact, data flows and provider roles, sharing, security, retention, and deletion. Verify in-app access. Google requires an active public non-PDF URL. |
+| Play account deletion URL | `https://mintea-ai.app/delete-account` | Public Mintea page with a prominent, working web route to request deletion without reinstalling the app. Verify identity as needed. A link back to a download or a help article alone is insufficient. |
 
 The in-app path is **Settings → Access → Review account deletion**. Verify
 the web request leads to a usable browser flow even when the app is uninstalled,
@@ -133,6 +135,10 @@ existing guides, recovery steps and public general-issues link available.
 Before entering the store URLs, verify the signed-out pages with JavaScript
 enabled and disabled, check the native guides, and confirm the release owner
 receives and can respond to messages sent to the published address.
+An inbound forwarding rule can deliver verification and support mail to an
+existing inbox. Before publishing, test an external delivery, then check the
+visible sender and reply address on a response. A forwarding rule alone
+does not provide an outbound mailbox.
 
 ## Publisher setup and remaining gates
 

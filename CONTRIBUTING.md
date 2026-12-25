@@ -64,10 +64,12 @@ flow. Remove the worktree after the branch is no longer needed.
    npm run typecheck && npm test && npm run web
    ```
 
-   All three should pass on a clean checkout. The welcome screen and demo
-   work without a backend. If only the demo is available, check that
-   `apps/mintea/.env.local` defines both public Supabase values. Restart
-   Expo after changing the file.
+   The welcome screen and demo work without a backend. For local signup,
+   password recovery or Google sign-in against hosted Supabase, follow the
+   [local web setup](README.md#4-point-the-app-at-it). Verify both public
+   Supabase values, the exact loopback `EXPO_PUBLIC_MINTEA_WEB_ORIGIN`, and
+   the matching redirect rule on the hosted project. Restart Expo after
+   changing `apps/mintea/.env.local`.
 
 ## Test accounts
 

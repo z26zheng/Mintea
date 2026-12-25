@@ -9,7 +9,7 @@ import { focusBudgetDialogTarget } from './budgetDialogFocus';
 
 export function BudgetDialog({
   title, subtitle, close, busy = false, dismissOnBackdrop = false, children, footer, focusTarget, focusTargetId, focusKey,
-  visible: requestedVisible = true, onDismiss, headingLevel = 2,
+  visible: requestedVisible = true, onDismiss, headingLevel = 2, refocusOnTitleChange = true,
 }: {
   title: string;
   subtitle?: string;
@@ -24,6 +24,7 @@ export function BudgetDialog({
   visible?: boolean | undefined;
   onDismiss?: (() => void) | undefined;
   headingLevel?: 2 | 3;
+  refocusOnTitleChange?: boolean;
 }) {
   const calendarReady = useHouseholdCalendarReady();
   const { height, fontScale } = useWindowDimensions();
@@ -36,6 +37,7 @@ export function BudgetDialog({
   const scroll = useRef<ScrollView>(null);
   const [presentation, setPresentation] = useState(0);
   const didShow = useCallback(() => setPresentation((count) => count + 1), []);
+  const focusTitle = refocusOnTitleChange ? title : undefined;
 
   useEffect(() => {
     if (!visible || !presentation) return;
@@ -72,7 +74,7 @@ export function BudgetDialog({
       cancelAnimationFrame(frame);
       if (retry !== undefined) cancelAnimationFrame(retry);
     };
-  }, [compactFooter, focusKey, focusTarget, focusTargetId, headingId, panelId, presentation, title, visible]);
+  }, [compactFooter, focusKey, focusTarget, focusTargetId, focusTitle, headingId, panelId, presentation, visible]);
 
   const headingText = <Text ref={heading} nativeID={headingId} tabIndex={-1} accessibilityRole="header" aria-level={headingLevel}
     className="max-w-full text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>;

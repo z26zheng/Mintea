@@ -816,6 +816,42 @@ test('adjacent-day statements flag punctuation variants without merging unrelate
   assert.equal(preview.inserted_count, 0);
 }));
 
+test('same-day statement matches use the payee before the order of equal-amount rows', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await asOwner(db);
+  const original = { ...statementRow(2, -500, 'Coffee'), original_description: 'Coffee · Card payment' };
+  const other = [
+    statementRow(3, -625, 'Acme-Market'),
+    statementRow(4, -750, 'Unrecognized bank label'),
+  ];
+  const initial = await applyBankStatement(db, [original, ...other], {
+    format: 'ofx', approved: [2, 3, 4], possible: [], overrides: [], pending: [],
+  });
+  assert.equal(initial.inserted_count, 3);
+
+  const request = { requestId: id(981) };
+  const data = [
+    statementRow(2, -500, 'Bakery'),
+    statementRow(3, -500, 'Coffee'),
+    statementRow(4, -500, 'Coffee'),
+    statementRow(5, -625, 'Corner shop'),
+    statementRow(6, -625, 'ACME MARKET'),
+    statementRow(7, -750, 'Different statement label'),
+  ];
+  const preview = await applyBankStatement(db, data, request);
+  assert.deepEqual(preview.possible_match_lines, [3, 6, 7]);
+  assert.deepEqual(preview.new_lines, [2, 4, 5]);
+  assert.deepEqual(preview.exact_match_lines, []);
+
+  const approval = { ...request, approved: [2, 4, 5], possible: [3, 6, 7], overrides: [], pending: [] };
+  assert.equal((await applyBankStatement(db, data, approval)).inserted_count, 3);
+  const recovered = await applyBankStatement(db, data, request);
+  assert.equal(recovered.statement_saved, true);
+  assert.deepEqual(recovered.exact_match_lines, [2, 4, 5]);
+  assert.deepEqual(recovered.possible_match_lines, [3, 6, 7]);
+  assert.deepEqual(recovered.new_lines, []);
+}));
+
 test('manual statements review adjacent-day duplicates and same-day lookalikes, with exact Mintea request recovery', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
   await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,original_description,currency)

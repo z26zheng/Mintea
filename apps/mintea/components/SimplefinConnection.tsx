@@ -20,10 +20,22 @@ type SimplefinConnectionProps = {
 };
 
 type OpenPanel = { session: object; ownerId: string; controller: AbortController; revision: number };
+type ForgetReview = { connectionId: string };
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const balanceHeading = 'text-base font-semibold text-ink-900 dark:text-ink-50';
 const bridge = 'https://bridge.simplefin.org/';
+
+export function simplefinAccountLabel(account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) {
+  const { name, currency, transactions } = account;
+  const count = transactions.length;
+  const label = `${name} · ${currency} · ${count} posted ${count === 1 ? 'transaction' : 'transactions'}`;
+  // The position belongs to the full snapshot, even when some accounts are
+  // hidden from the list of eligible alternatives.
+  const needsPosition = snapshot.accounts.some((other) => other !== account &&
+    other.name === name && other.currency === currency && other.transactions.length === count);
+  return needsPosition ? `${label} · Account ${snapshot.accounts.indexOf(account) + 1}` : label;
+}
 
 export function SimplefinStatementActions({ snapshot, account, currencies, disabled, onChange, onClear }: {
   snapshot: SimplefinSnapshot; account: SimplefinPreviewAccount; currencies: readonly string[]; disabled: boolean;
@@ -40,8 +52,8 @@ export function SimplefinStatementActions({ snapshot, account, currencies, disab
         <Text className={detail}>SimpleFIN reported a problem. Some transactions or accounts may be missing.</Text> : null}
       {alternatives.length ? <Button label={expanded ? 'Hide other accounts' : 'Review another SimpleFIN account'}
         variant="secondary" disabled={disabled} onPress={() => setExpanded(!expanded)} /> : null}
-      {expanded ? alternatives.map((candidate, index) => (
-        <Button key={index} label={`${candidate.name} · ${candidate.currency} · ${candidate.transactions.length} posted`}
+      {expanded ? alternatives.map((candidate) => (
+        <Button key={snapshot.accounts.indexOf(candidate)} label={simplefinAccountLabel(candidate, snapshot)}
           variant="secondary" disabled={disabled} onPress={() => onChange(candidate)} />
       )) : null}
       <Button label="Clear SimpleFIN preview" variant="ghost" disabled={disabled} onPress={onClear} />
@@ -152,22 +164,39 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
   const [result, setResult] = useState<SimplefinResult | null>(null);
   const [token, setToken] = useState('');
   const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null);
-  const [confirmForget, setConfirmForget] = useState(false);
+  const [forgetReview, setForgetReview] = useState<ForgetReview | null>(null);
   const [busy, setBusy] = useState<SimplefinAction['action'] | null>(null);
   const [clock, setClock] = useState(Date.now);
   const working = useRef(false);
-  const current = useRef({ isCurrent, disabled, onBusyChange });
-  current.current = { isCurrent, disabled, onBusyChange };
+  const activeForget = useRef<ForgetReview | null>(null);
+  const current = useRef({ isCurrent, disabled, onBusyChange, result });
+  current.current = { isCurrent, disabled, onBusyChange, result };
+
+  function canAct() {
+    return !working.current && !current.current.disabled && !signal.aborted && current.current.isCurrent();
+  }
+
+  function showForgetReview(review: ForgetReview | null) {
+    activeForget.current = review;
+    setForgetReview(review);
+  }
+
+  function canUseSnapshot(snapshot: SimplefinSnapshot) {
+    return canAct() && !activeForget.current && snapshot === current.current.result?.snapshot;
+  }
 
   async function run(request: SimplefinAction) {
-    if (working.current || current.current.disabled || signal.aborted || !current.current.isCurrent()) return;
+    if (!canAct()) return;
+    if ((request.action === 'read' || request.action === 'forget') &&
+        request.connectionId !== current.current.result?.connectionId) return;
+    if (request.action !== 'forget' && activeForget.current) return;
     working.current = true;
     setBusy(request.action);
     current.current.onBusyChange?.(true);
     setNotice(null);
     if (request.action === 'claim') setToken('');
     if (request.action !== 'status') setResult((previous) => previous && { ...previous, snapshot: null });
-    setConfirmForget(false);
+    showForgetReview(null);
     try {
       const answer = await requestSimplefin(client, scope, request, signal);
       if (!signal.aborted && current.current.isCurrent()) {
@@ -179,8 +208,13 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
       }
     } catch (error) {
       if (!signal.aborted && current.current.isCurrent()) {
-        if (error instanceof SimplefinClientError && error.checkStatus) setResult(null);
-        setNotice({ error: true, message: error instanceof SimplefinClientError ? error.message : 'Could not check your SimpleFIN connection.' });
+        if (request.action === 'forget') {
+          setResult(null);
+          setNotice({ error: true, message: 'Could not confirm that Mintea forgot the connection. Check the connection before continuing.' });
+        } else {
+          if (error instanceof SimplefinClientError && error.checkStatus) setResult(null);
+          setNotice({ error: true, message: error instanceof SimplefinClientError ? error.message : 'Could not check your SimpleFIN connection.' });
+        }
       }
     } finally {
       if (working.current) {
@@ -243,23 +277,26 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
             : 'Preview 30 days of posted transactions. Each attempt uses the hourly refresh, even if interrupted. You can still import files.'}</Text>
           {destinationCurrencies?.length === 0 ? <Text className={detail}>Add a manual bank or card account of your own before previewing.</Text> : null}
           {!waiting || !snapshot ? <Button label={snapshot ? 'Refresh preview' : 'Preview transactions'} variant="secondary"
-            disabled={stopped || waiting || confirmForget || destinationCurrencies?.length === 0} loading={busy === 'read'}
+            disabled={stopped || waiting || Boolean(forgetReview) || destinationCurrencies?.length === 0} loading={busy === 'read'}
             onPress={() => void run({ action: 'read', connectionId })} /> : null}
           {waiting ? <Text className={detail}>Refresh available {new Date(refreshTime).toLocaleString()}.</Text> : null}
         </View> : null}
-        {confirmForget ? <View className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
+        {forgetReview ? <View className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
           <Text accessibilityRole="header" aria-level={4} className={balanceHeading}>Forget this connection?</Text>
           <Text className={detail}>Mintea will remove its saved access. Revoke the token in SimpleFIN to stop access at the provider.</Text>
           {Platform.OS === 'web' ? <PublicResourceLink href={bridge} label="Manage access in SimpleFIN" /> : null}
           <View className="flex-row flex-wrap gap-2">
-            <Button label="Keep connection" variant="secondary" disabled={stopped} onPress={() => setConfirmForget(false)} />
+            <Button label="Keep connection" variant="secondary" disabled={stopped}
+              onPress={() => { if (activeForget.current === forgetReview) showForgetReview(null); }} />
             <Button label="Forget connection" variant="danger" disabled={stopped}
-              onPress={() => void run({ action: 'forget', connectionId })} />
+              onPress={() => {
+                if (activeForget.current === forgetReview) void run({ action: 'forget', connectionId: forgetReview.connectionId });
+              }} />
           </View>
         </View> : <Button label="Forget SimpleFIN connection" variant="ghost" disabled={stopped}
           loading={busy === 'forget'} onPress={() => {
-            setResult((previous) => previous && { ...previous, snapshot: null });
-            setConfirmForget(true);
+            if (!canAct() || activeForget.current || current.current.result?.connectionId !== connectionId) return;
+            showForgetReview({ connectionId });
           }} />}
       </> : null}
       {snapshot ? <View className="gap-2" accessibilityLiveRegion="polite">
@@ -269,23 +306,29 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
         </Text> : null}
         {snapshot.accounts.length === 0 ? <Text className={detail}>{snapshot.warnings.includes('unsupported_currency')
           ? 'This preview has no accounts in currencies Mintea can import.' : 'SimpleFIN returned no accounts for this preview.'}</Text> : null}
-        {snapshot.accounts.map((account, index) => <View key={index}
-          className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
-          <Text className={balanceHeading}>{account.name}</Text>
-          <Text className={detail}>{formatExactMoney(account.balanceCents, account.currency)} {account.currency} balance as of {formatFullDate(account.balanceDate)}</Text>
-          {account.availableBalanceCents !== null && account.availableBalanceCents !== account.balanceCents ? <Text className={detail}>
-            {formatExactMoney(account.availableBalanceCents, account.currency)} available on that date
-          </Text> : null}
-          <Text className={detail}>{account.transactions.length} posted {account.transactions.length === 1 ? 'transaction' : 'transactions'}</Text>
-          {account.transactions.length > CSV_IMPORT_ROW_LIMIT
-            ? <Text className={detail}>This account has too many transactions for one preview. Import a statement file for a shorter date range.</Text>
-            : destinationCurrencies && !destinationCurrencies.includes(account.currency)
-            ? <Text className={detail}>No eligible manual bank or card account in {account.currency}.</Text>
-            : <Button label="Review this account" variant="secondary" disabled={stopped || !account.transactions.length}
-              onPress={() => { if (!working.current && !current.current.disabled && current.current.isCurrent()) onChoose(account, snapshot); }} />}
-        </View>)}
-        <Button label="Clear preview" variant="ghost" disabled={stopped}
-          onPress={() => setResult((previous) => previous && { ...previous, snapshot: null })} />
+        {snapshot.accounts.map((account, index) => {
+          const label = simplefinAccountLabel(account, snapshot);
+          return (
+            <View key={index} className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
+              <Text className={balanceHeading}>{label}</Text>
+              <Text className={detail}>{formatExactMoney(account.balanceCents, account.currency)} {account.currency} balance as of {formatFullDate(account.balanceDate)}</Text>
+              {account.availableBalanceCents !== null && account.availableBalanceCents !== account.balanceCents ? <Text className={detail}>
+                {formatExactMoney(account.availableBalanceCents, account.currency)} available on that date
+              </Text> : null}
+              {account.transactions.length > CSV_IMPORT_ROW_LIMIT
+                ? <Text className={detail}>This account has too many transactions for one preview. Import a statement file for a shorter date range.</Text>
+                : destinationCurrencies && !destinationCurrencies.includes(account.currency)
+                ? <Text className={detail}>No eligible manual bank or card account in {account.currency}.</Text>
+                : <Button label="Review this account" accessibilityLabel={`Review ${label}`} variant="secondary"
+                  disabled={stopped || !!forgetReview || !account.transactions.length}
+                  onPress={() => { if (canUseSnapshot(snapshot)) onChoose(account, snapshot); }} />}
+            </View>
+          );
+        })}
+        <Button label="Clear preview" variant="ghost" disabled={stopped || !!forgetReview}
+          onPress={() => {
+            if (canUseSnapshot(snapshot)) setResult((previous) => previous && { ...previous, snapshot: null });
+          }} />
       </View> : null}
     </View>
   );

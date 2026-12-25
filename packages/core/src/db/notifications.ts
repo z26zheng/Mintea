@@ -195,7 +195,7 @@ async function findBillReminderCandidates(client: MinteaClient, profile: Profile
   const accountIds = [...new Set(due.flatMap(({ bill }) => bill.accountId && !bill.plan.card_account_id ? [bill.accountId] : []))];
   const history = accountIds.length ? await fetchRecurringHistory(client, scope, accountIds) : null;
   const workspace = history && !history.truncated
-    ? buildRecurringWorkspace({ ...snapshots, detected: history.bills, ledger: history.payments })
+    ? buildRecurringWorkspace({ ...snapshots, detected: history.bills, ledger: history.payments, paymentRevisions: history.paymentRevisions })
     : scheduled;
   const candidates = upcomingBillReminderEvents(workspace.events, today, end)
     .filter(({ bill }) => !bill.accountId || bill.plan.card_account_id || !history?.truncated);

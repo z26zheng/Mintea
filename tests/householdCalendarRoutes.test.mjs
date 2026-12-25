@@ -23,9 +23,11 @@ const pass = ({ children }) => children;
 const empty = () => null;
 const noop = () => {};
 const query = (name) => (...args) => ({ queryKey: [name, ...args] });
+const sameDeps = (left, right) => left.length === right.length && left.every((dep, i) => Object.is(dep, right[i]));
 
-function screen(name, limitStore) {
+function screen(name, limitStore, platform = 'web') {
   let online = true;
+  let focused = true;
   let width = 800;
   let observedInstant = instant;
   let params = { section: 'cashflow' };
@@ -55,22 +57,53 @@ function screen(name, limitStore) {
   const reminders = [];
   const state = [];
   const effects = [];
+  const layouts = new Map();
+  const nextLayouts = new Map();
   const limitControls = new Map();
+  const focusEvents = [];
+  const document = { body: {}, activeElement: null, visibilityState: 'visible' };
+  let mountedControls = new Map();
+  let nextControls = new Map();
+  document.activeElement = document.body;
   let slot;
   const currentProfile = () => ({ error: null, refetch: noop, dataUpdatedAt: 1, ...profile });
+  function recordControl(label, props) {
+    limitControls.set(label, props);
+    if (!limitStore) return;
+    const node = mountedControls.get(label)?.node ?? {
+      label,
+      focus() {
+        document.activeElement = node;
+        focusEvents.push(label);
+      },
+    };
+    nextControls.set(label, { node, ref: props.ref });
+  }
   const ui = {
     Screen: ({ header, children }) => React.createElement(React.Fragment, null, header, children),
     PageHeader: ({ title, action }) => React.createElement('header', null, title, action),
     Loading: ({ label }) => label, ErrorNotice: ({ message }) => message,
-    Card: pass, Button: (props) => { limitControls.set(props.label, props); return null; },
-    Field: (props) => { limitControls.set(props.label, props); return null; },
+    Card: pass, Button: (props) => { recordControl(props.label, props); return null; },
+    Field: (props) => { recordControl(props.label, props); return null; },
     IconButton: empty, IconBadge: empty, DecorativeIcon: empty, EmptyState: empty, Money: empty, SegmentedControl: empty, Skeleton: empty,
   };
   const module = {
     '../../lib/authFlow': { budgetMonthFromLink },
     ...(limitStore ? { react: {
       ...React,
+      useCallback(callback, deps) {
+        const index = slot++;
+        const previous = state[index];
+        if (previous && sameDeps(previous.deps, deps)) return previous.callback;
+        state[index] = { callback, deps };
+        return callback;
+      },
       useEffect(effect) { effects.push(effect); },
+      useLayoutEffect(effect, deps) { nextLayouts.set(slot++, { effect, deps }); },
+      useRef(initial) {
+        const index = slot++;
+        return state[index] ??= { current: initial };
+      },
       useState(initial) {
         const index = slot++;
         if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
@@ -86,13 +119,23 @@ function screen(name, limitStore) {
         return runtime.jsxs(type, props, key);
       },
     },
-    'react-native': { Text: pass, View: pass, ScrollView: pass, Platform: { OS: 'web' }, Pressable: (props) => {
-      if (props.accessibilityLabel === 'Cash flow' && props.ref) props.ref.current = cashFlowTab;
-      return props.children;
-    } },
+    'react-native': {
+      Text: (props) => {
+        if (props.accessibilityRole === 'header' && props.tabIndex === -1 && typeof props.ref === 'function') {
+          recordControl('carry-forward review', props);
+        }
+        return props.children;
+      },
+      View: pass, ScrollView: pass, Platform: { OS: platform },
+      AccessibilityInfo: { sendAccessibilityEvent: (node, event) => { focusEvents.push([node.label, event]); } },
+      Pressable: (props) => {
+        if (props.accessibilityLabel === 'Cash flow' && props.ref) props.ref.current = cashFlowTab;
+        return props.children;
+      },
+    },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    'expo-router': { useIsFocused: () => true, usePathname: () => `/${name}`, useFocusEffect: (effect) => { focusEffects.push(effect); },
+    'expo-router': { useIsFocused: () => focused, usePathname: () => `/${name}`, useFocusEffect: (effect) => { focusEffects.push(effect); },
       useRouter: () => navigation, useLocalSearchParams: () => params, useNavigation: () => navigation },
     '@tanstack/react-query': {
       onlineManager: { subscribe: () => noop, isOnline: () => online },
@@ -173,7 +216,10 @@ function screen(name, limitStore) {
     '../../components/budget/BudgetSpendingRow': {
       BudgetSpendingRow: (props) => { limitControls.set(props.label, props); return null; },
     },
-    '../../components/budget/BudgetDialog': { BudgetDialog: (props) => { limitControls.set('dialog', props); return props.children; } },
+    '../../components/budget/BudgetDialog': { BudgetDialog: (props) => {
+      limitControls.set('dialog', props);
+      return props.visible === false ? null : props.children;
+    } },
     '../../components/budget/BudgetCapEditor': { BudgetCapEditor: (props) => { limitControls.set('cap editor', props); return 'Set an overall spending cap'; } },
     '../../components/Switch': { Switch: empty },
     '../../components/DialogFocusReturn': { DialogFocusReturn: empty },
@@ -200,12 +246,12 @@ function screen(name, limitStore) {
       },
     },
   };
-  function load(file, resolve) {
-    const source = readFileSync(new URL(`../apps/mintea/${file}.tsx`, import.meta.url), 'utf8');
+  function load(file, resolve, extension = 'tsx') {
+    const source = readFileSync(new URL(`../apps/mintea/${file}.${extension}`, import.meta.url), 'utf8');
     const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
     const exports = {};
     new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', outputText)(
-      resolve, exports, (callback) => { frames.set(++frameId, callback); return frameId; }, (id) => frames.delete(id), {},
+      resolve, exports, (callback) => { frames.set(++frameId, callback); return frameId; }, (id) => frames.delete(id), document,
     );
     return exports;
   }
@@ -230,6 +276,9 @@ function screen(name, limitStore) {
   module['../../lib/householdCalendar'] = load('lib/householdCalendar', (key) =>
     key === 'react' ? instrumentedReact : key === 'react/jsx-runtime' ? instrumentedRuntime
       : key === '../components/ui' ? ui : require(key));
+  if (name === 'budget') {
+    module['../../lib/useInlineFocus'] = load('lib/useInlineFocus', (key) => module[key] ?? require(key), 'ts');
+  }
   if (name === 'budget' && limitStore) {
     module['../../components/budget/BudgetLimitDialog'] = load('components/budget/BudgetLimitDialog', (key) =>
       key === './BudgetDialog' ? module['../../components/budget/BudgetDialog']
@@ -240,14 +289,17 @@ function screen(name, limitStore) {
   const exports = load(`app/(tabs)/${name}`, (key) => module[key] ?? (key.startsWith('.') ? {} : require(key)));
   return {
     activities, dates, queries, queryOptions, spending, plans, planMounts, purchasePreviews, purchaseReveals, siblingKeys, limitControls,
-    paramChanges, reminders, planReturns, focusedControls, cashFlowTab,
+    paramChanges, reminders, planReturns, focusedControls, cashFlowTab, focusEvents,
     focus() { return focusEffects.map((effect) => effect()).filter(Boolean); },
+    focusControl(label) { mountedControls.get(label).node.focus(); },
+    activeControl() { return document.activeElement.label; },
     flushFrames() { for (const callback of frames.values()) callback(); frames.clear(); },
     setParams(value) { params = value; },
     setInstant(value) { observedInstant = new Date(value); },
     setBudgetResults(results) { budgetResults = results; },
     setPlanningWorkspace(workspace) { planningWorkspace = workspace; },
     setOnline(value) { online = value; },
+    setFocused(value) { focused = value; },
     setWidth(value) { width = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
       slot = 0;
@@ -256,6 +308,26 @@ function screen(name, limitStore) {
       profile = nextProfile;
       viewer = nextViewer;
       const html = renderToStaticMarkup(React.createElement(exports.default));
+      for (const [label, { node, ref }] of mountedControls) {
+        if (!nextControls.has(label) && document.activeElement === node) document.activeElement = document.body;
+        if (typeof ref === 'function') ref(null);
+      }
+      mountedControls = nextControls;
+      nextControls = new Map();
+      for (const { node, ref } of mountedControls.values()) {
+        if (typeof ref === 'function') ref(node);
+      }
+      for (const [index, previous] of layouts) {
+        const next = nextLayouts.get(index);
+        if (next && sameDeps(previous.deps, next.deps)) {
+          nextLayouts.delete(index);
+        } else {
+          previous.cleanup?.();
+          layouts.delete(index);
+        }
+      }
+      for (const [index, { effect, deps }] of nextLayouts) layouts.set(index, { deps, cleanup: effect() });
+      nextLayouts.clear();
       for (const effect of effects.splice(0)) effect();
       return html;
     },
@@ -499,7 +571,7 @@ test('current Budget reads reverify even a fresh cache after reconnect or scene 
   client.clear();
 });
 
-function sharedLimitFixture({ newLimit = false } = {}) {
+function sharedLimitFixture({ newLimit = false, platform = 'web' } = {}) {
   const month = '2026-11-01';
   const category = { id: 'groceries', name: 'Groceries', system_key: null, exclude_from_budget: false,
     household_id: reader.household_id, rollover_enabled: false, updated_at: 'original-category' };
@@ -515,6 +587,7 @@ function sharedLimitFixture({ newLimit = false } = {}) {
   const categoryTree = (item) => [{ id: 'food', name: 'Food', household_id: reader.household_id, type: 'expense', categories: [item] }];
   let readError = false;
   let loseCarryReply = false;
+  let heldCarryReply;
   const results = {
     plans: { data: newLimit ? [] : [plan] },
     budget: { data: new Map() },
@@ -545,6 +618,7 @@ function sharedLimitFixture({ newLimit = false } = {}) {
       carryWrites.push({ id, patch, revision });
       if (revision !== currentCategory.updated_at) throw changed();
       currentCategory = { ...currentCategory, ...patch, updated_at: 'saved-category' };
+      if (heldCarryReply) await heldCarryReply;
       if (loseCarryReply) throw new Error('Lost response');
       return currentCategory;
     },
@@ -552,7 +626,7 @@ function sharedLimitFixture({ newLimit = false } = {}) {
       writes.push({ id, revision });
       if (revision !== current?.updated_at) throw changed();
     },
-  });
+  }, platform);
   const control = (label) => view.limitControls.get(label);
   const render = () => view.render({ isSuccess: true, data: reader });
   view.setBudgetResults(results);
@@ -569,6 +643,7 @@ function sharedLimitFixture({ newLimit = false } = {}) {
     changePlan(value) { current = value; },
     changeCategory(patch) { currentCategory = { ...currentCategory, ...patch }; },
     failReads(value) { readError = value; },
+    holdCarryReply(promise) { heldCarryReply = promise; },
     loseCarryReply() { loseCarryReply = true; },
   };
 }
@@ -612,20 +687,26 @@ test('Budget keeps a historical limit draft and requires a fresh revision after 
   ]);
 });
 
-test('leaving a carry-forward review does not change a category or save an abandoned new limit', () => {
-  const { control, render, writes, carryWrites } = sharedLimitFixture({ newLimit: true });
+test('opening and closing a carry-forward review moves keyboard focus and keeps the new limit draft', () => {
+  const { control, render, writes, carryWrites, view } = sharedLimitFixture({ newLimit: true });
   control('Monthly limit (USD)').onChangeText('25.50');
   render();
+  view.focusControl('Review carry-forward');
   control('Review carry-forward').onPress();
   assert.match(render(), /Turn on carry-forward for Groceries/);
+  assert.equal(view.activeControl(), 'carry-forward review');
+  assert.equal(control('carry-forward review').tabIndex, -1);
+  assert.equal(control('carry-forward review').accessibilityRole, 'header');
   assert.equal(control('Save limit').disabled, true);
   control('Monthly limit (USD)').onSubmitEditing();
   assert.deepEqual(writes, []);
   assert.deepEqual(carryWrites, []);
   const staleConfirmation = control('Save carry-forward preference').onPress;
+  view.focusControl('Close preference review');
   control('Close preference review').onPress();
   staleConfirmation();
   render();
+  assert.equal(view.activeControl(), 'Review carry-forward');
   assert.equal(control('Monthly limit (USD)').value, '25.50');
   assert.match(render(), /Carry-forward is off/);
 
@@ -641,16 +722,18 @@ test('leaving a carry-forward review does not change a category or save an aband
 });
 
 test('confirming carry-forward saves only the reviewed category preference and keeps the limit draft', async () => {
-  const { control, render, writes, carryWrites, invalidations } = sharedLimitFixture();
+  const { control, render, writes, carryWrites, invalidations, view } = sharedLimitFixture();
   control('Monthly limit (USD)').onChangeText('19.17');
   render();
   control('Review carry-forward').onPress();
   render();
+  view.focusControl('Save carry-forward preference');
   const confirm = control('Save carry-forward preference').onPress;
   confirm();
   confirm();
   await setImmediate();
   assert.match(render(), /Carry-forward is on/);
+  assert.equal(view.activeControl(), 'Review carry-forward');
   assert.equal(control('Monthly limit (USD)').value, '19.17');
   assert.deepEqual(carryWrites, [{ id: 'groceries', patch: { rollover_enabled: true }, revision: 'original-category' }]);
   assert.deepEqual(invalidations, [['categories']]);
@@ -663,20 +746,91 @@ test('confirming carry-forward saves only the reviewed category preference and k
 
 test('a lost carry-forward reply can be checked without repeating the category write', async () => {
   const fixture = sharedLimitFixture();
-  const { control, render, writes, carryWrites, reads } = fixture;
+  const { control, render, writes, carryWrites, reads, view } = fixture;
   fixture.loseCarryReply();
+  control('Review carry-forward').onPress();
+  render();
+  view.focusControl('Save carry-forward preference');
+  control('Save carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Could not confirm the preference/);
+  assert.equal(view.activeControl(), 'carry-forward review');
+  assert.equal(control('Save carry-forward preference'), undefined);
+  view.focusControl('Check carry-forward preference');
+  control('Check carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Carry-forward is on/);
+  assert.equal(view.activeControl(), 'Review carry-forward');
+  assert.deepEqual(reads, [['categories', 'tree']]);
+  assert.equal(carryWrites.length, 1);
+  assert.deepEqual(writes, []);
+});
+
+test('native carry-forward review announces the prompt and returns accessibility focus to its opener', async () => {
+  const { control, render, view } = sharedLimitFixture({ platform: 'ios' });
+  control('Review carry-forward').onPress();
+  render();
+  assert.equal(control('carry-forward review').accessible, true);
+  control('Close preference review').onPress();
+  render();
   control('Review carry-forward').onPress();
   render();
   control('Save carry-forward preference').onPress();
   await setImmediate();
-  assert.match(render(), /Could not confirm the preference/);
-  assert.equal(control('Save carry-forward preference'), undefined);
-  control('Check carry-forward preference').onPress();
+  render();
+  assert.deepEqual(view.focusEvents, [
+    ['carry-forward review', 'focus'], ['Review carry-forward', 'focus'],
+    ['carry-forward review', 'focus'], ['Review carry-forward', 'focus'],
+  ]);
+});
+
+test('a late carry-forward response leaves focus in the limit field if the user moved there', async () => {
+  for (const loseReply of [false, true]) {
+    const { control, render, view, holdCarryReply, loseCarryReply } = sharedLimitFixture();
+    const reply = Promise.withResolvers();
+    holdCarryReply(reply.promise);
+    if (loseReply) loseCarryReply();
+    control('Review carry-forward').onPress();
+    render();
+    view.focusControl('Save carry-forward preference');
+    control('Save carry-forward preference').onPress();
+    render();
+    view.focusControl('Monthly limit (USD)');
+    reply.resolve();
+    await setImmediate();
+    assert.match(render(), loseReply ? /Could not confirm the preference/ : /Carry-forward is on/);
+    assert.equal(view.activeControl(), 'Monthly limit (USD)');
+  }
+});
+
+test('a carry-forward response cannot restore focus after the Budget tab was left', async () => {
+  const { control, render, view, holdCarryReply } = sharedLimitFixture({ platform: 'ios' });
+  const reply = Promise.withResolvers();
+  holdCarryReply(reply.promise);
+  control('Review carry-forward').onPress();
+  render();
+  control('Save carry-forward preference').onPress();
+  render();
+  view.setFocused(false);
+  render();
+  view.setFocused(true);
+  render();
+  reply.resolve();
   await setImmediate();
   assert.match(render(), /Carry-forward is on/);
-  assert.deepEqual(reads, [['categories', 'tree']]);
-  assert.equal(carryWrites.length, 1);
-  assert.deepEqual(writes, []);
+  assert.deepEqual(view.focusEvents, [['carry-forward review', 'focus']]);
+});
+
+test('an unmounted carry-forward review ignores its old confirmation callback', async () => {
+  const { control, render, view, carryWrites } = sharedLimitFixture({ platform: 'ios' });
+  control('Review carry-forward').onPress();
+  render();
+  const confirm = control('Save carry-forward preference').onPress;
+  assert.match(view.render(), /Checking your household calendar/);
+  confirm();
+  await setImmediate();
+  assert.deepEqual(carryWrites, []);
+  assert.deepEqual(view.focusEvents, [['carry-forward review', 'focus']]);
 });
 
 test('a shared category update stops a stale preference save and keeps the limit draft', async () => {
@@ -695,6 +849,7 @@ test('a shared category update stops a stale preference save and keeps the limit
   await setImmediate();
   assert.match(render(), /Carry-forward is on/);
   assert.equal(control('dialog').title, 'Food and groceries limit');
+  assert.equal(control('dialog').refocusOnTitleChange, false);
   assert.equal(control('Monthly limit (USD)').value, '31.42');
   assert.deepEqual(writes, []);
 

@@ -63,6 +63,10 @@ or ambiguous corrections. Keep the same review open after an interrupted
 submission and choose **Check for imported rows**. The reviewed destination,
 reader and request ID bind the preview to the confirmation. A renamed
 account, changed readers or a different file calls for a fresh review.
+A statement and a provider can disagree on the posting day. On a manual
+account, Mintea offers a review when the dates are one day apart, the
+signed amount and currency match, and the payee words agree even if the
+punctuation differs. Check the reference number before keeping both.
 [Statement import contract](../../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql)
 
 ## Preview through SimpleFIN Bridge
@@ -86,7 +90,9 @@ Use **Check connection** after an interrupted setup. When the result remains
 unconfirmed, revoke the previous authorization in Bridge before creating a
 new token. **Forget SimpleFIN connection** removes Mintea’s saved access.
 Manage revocation at Bridge. Closing the workspace, changing sign-in or
-backgrounding the app retires the selected preview. Scheduled refresh and
+backgrounding the app retires the selected preview. A source with more than
+20,000 posted rows cannot be imported in one review. Use a shorter statement
+for it or choose another eligible account from the same preview. Scheduled refresh and
 automatic ledger writes remain outside this integration.
 [Bridge developer guide](https://beta-bridge.simplefin.org/info/developers) · [SimpleFIN protocol](https://www.simplefin.org/protocol.html)
 

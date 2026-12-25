@@ -120,10 +120,9 @@ def check_store_contact_strings(strings, env):
     require(all(value and hermes_string(value) in strings for value in values),
             "The entry bundle is missing the expected publisher name and support email.")
     # Metro inlines the original spelling, including any trailing slash.
-    # The production-target preflight has already validated the origin.
+    # The store-target preflight has already validated the origin.
     site = env.get("EXPO_PUBLIC_MINTEA_SITE_URL")
-    if site:
-        require(hermes_string(site) in strings, "The entry bundle is missing the configured Mintea website.")
+    require(site and hermes_string(site) in strings, "The entry bundle is missing the configured Mintea website.")
 
 
 def check_bundle(data, url, key):
@@ -379,10 +378,8 @@ def main():
     parser.add_argument("--build-number", required=True, help="Expected EAS build number or Android versionCode")
     parser.add_argument("--bundletool", type=Path, help="Path to the all-in-one Android bundletool JAR")
     args = parser.parse_args()
-    run(["node", str(SCRIPTS / "check-client-export.mjs"), "production-target"],
-        "Supply the intended production public Supabase configuration.")
-    run(["node", str(SCRIPTS / "check-client-export.mjs"), "store-contact"],
-        "Supply the valid public publisher name and support email used in the store build.")
+    run(["node", str(SCRIPTS / "check-client-export.mjs"), "store-target"],
+        "Supply the production public Supabase configuration, custom site origin, and publisher contact used in the store build.")
     url, key = (os.environ[name] for name in ("EXPO_PUBLIC_SUPABASE_URL", "EXPO_PUBLIC_SUPABASE_ANON_KEY"))
     if args.platform == "android":
         check_android(args.artifact, args.bundletool, args.build_number, url, key)

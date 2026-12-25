@@ -120,12 +120,24 @@ cp apps/mintea/.env.example apps/mintea/.env.local
 ```
 
 Fill in `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` from
-**Project Settings → API**. Both are public by design — the anon key grants nothing
-without a signed-in session, because every table is behind RLS.
+**Project Settings → API**. Both are public client settings. Row-level
+security controls access to personal records.
 
-Without these public values, `npm run web` still opens the welcome screen
-and interactive demo. Only fictional records are available. Restart Expo
-after configuring both values to use sign-in and your own household.
+For local web development with a hosted Supabase project, also set
+`EXPO_PUBLIC_MINTEA_WEB_ORIGIN=http://localhost:8081` in
+`apps/mintea/.env.local`. Use the exact origin shown in your browser,
+including its port. In the hosted project's **Authentication → URL
+Configuration**, add the matching redirect rule, for example
+`http://localhost:8081/**`. This covers the signup and OAuth callback
+and the password reset path with their query parameters. On the shared
+development project, ask a maintainer to verify that the rule already
+covers your origin. Keep the hosted **Site URL** at its published address.
+Check [email delivery](#transactional-email) for your test inbox. Restart Expo
+after changing the local settings, and open confirmation and recovery links
+in the same browser profile and origin that started the request.
+
+Without the public Supabase settings, `npm run web` opens the welcome screen
+and an interactive demo with fictional records.
 
 ### 5. Deploy the Edge Functions
 

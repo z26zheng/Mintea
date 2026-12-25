@@ -544,7 +544,8 @@ scheduled operations and enabled services separately.
    `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`
    together for the company section. [Web settings](../apps/mintea/.env.example) · [Prebuilt deploy](../.github/workflows/ci.yml)
 2. In hosted Supabase, open **Authentication → URL Configuration** and set
-   **Site URL** to the new origin. Allow `/auth/callback` there for signup and
+   **Site URL** to the new origin after confirming the new redirects work.
+   Keep `/` for clients that return directly to Home. Allow `/auth/callback` for signup and
    Google, `/reset-password` for recovery and `/auth/email-change` when enabling
    verified email changes. Verify callbacks with `flow` and `attempt` query
    parameters. A rule such as `https://<approved-host>/**` covers these routes
@@ -560,7 +561,14 @@ scheduled operations and enabled services separately.
    transition. Browser authentication attempts use PKCE storage on the
    initiating origin, so preserve callbacks on both origins while previously
    issued links are usable. [Email origin](../supabase/functions/_shared/emailOrigin.ts)
-4. Before updating public listings, verify `/`, `/help`, `/privacy` and
+4. For store release, run `node scripts/check-client-export.mjs store-target`
+   before building. Supply the approved custom HTTPS origin, publisher and
+   support mailbox along with the production Supabase settings. After the
+   web build, run `node scripts/check-client-export.mjs store-web apps/mintea/dist`
+   with the exact build environment. The check compares the compiled app and
+   all four public pages, including Home, with the configured website,
+   publisher and email. It also rejects pages referencing stale entry files.
+   Before updating public listings, verify `/`, `/help`, `/privacy` and
    `/delete-account` signed out on the new host. Check company contact details,
    canonical metadata and the social image. Use disposable identities to
    test signup confirmation, recovery, enabled provider sign-in, enabled

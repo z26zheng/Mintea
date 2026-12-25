@@ -270,6 +270,11 @@ test('store web proof checks the publisher and blank email link on each final pu
   assert.equal(output.status, 0, output.stderr);
   assert.match(output.stdout, /Verified the publisher and support link/);
   assert.equal(check('store-web', { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '' }).status, 1);
+  for (const site of ['', 'https://mintea-seven.vercel.app']) {
+    const rejected = check('store-web', { EXPO_PUBLIC_MINTEA_SITE_URL: site });
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /approved custom HTTPS site origin/);
+  }
   assert.doesNotMatch(output.stdout + output.stderr, /Société|publisher\.example\.test/);
   for (const index of [2, 3, 4]) {
     writeEntry(webValues.map((value, i) => i === index ? value + 'stale' : value));
