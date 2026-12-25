@@ -8,14 +8,14 @@ import * as journalDomain from '../packages/core/src/domain/creditJournal.ts';
 const original = { id: 'score-1', revision: 1, score: 700, asOf: '2026-12-01', bureau: 'Experian', model: 'FICO_SCORE_8' };
 const initial = { userId: 'reader', today: '2026-12-24', entries: [original], reviewed: {}, reviewRevisions: {} };
 
-function load(path, modules) {
+function load(path, modules, browserDocument) {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
   const exports = {};
-  new Function('require', 'exports', outputText)((name) => {
+  new Function('require', 'exports', 'document', outputText)((name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports);
+  }, exports, browserDocument);
   return exports;
 }
 
@@ -361,7 +361,7 @@ test('a verified test file is hidden after a failed status refresh while withdra
   assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'status', 'status']);
 });
 
-async function creditRoute() {
+async function creditRoute({ platform = 'ios' } = {}) {
   const state = [];
   const refs = [];
   const mount = [];
@@ -369,9 +369,16 @@ async function creditRoute() {
   const writes = [];
   const files = [];
   const focus = [];
-  const reader = { journal: initial, availability: Promise.resolve(), current: true, online: true };
+  const reader = { journal: initial, availability: Promise.resolve(), current: true, online: true,
+    focused: true, visible: true, appState: 'active', locked: false, scope: {}, resume: 0 };
+  const device = { appState: 'active', get nativeResumeGeneration() { return reader.resume; },
+    getSnapshot: () => ({ appState: reader.appState, locked: reader.locked, nativeResumeGeneration: reader.resume }) };
   let stateIndex;
   let refIndex;
+  let renderingAccess = false;
+  let updateAccess = false;
+  let scene;
+  let cleanups = [];
   const node = (type, props, key) => ({ type, props, key });
   const journalApi = load('../packages/core/src/db/creditJournal.ts', { '../domain/creditJournal': journalDomain });
   const client = { rpc(name, input) {
@@ -409,7 +416,10 @@ async function creditRoute() {
       useState(value) {
         const index = stateIndex++;
         if (!(index in state)) state[index] = typeof value === 'function' ? value() : value;
-        return [state[index], next => { state[index] = next; }];
+        return [state[index], next => {
+          state[index] = next;
+          if (renderingAccess) updateAccess = true;
+        }];
       },
       useCallback: callback => callback,
       useLayoutEffect: effect => mount.push(effect),
@@ -418,32 +428,57 @@ async function creditRoute() {
     'react/jsx-runtime': { jsx: node, jsxs: node },
     'react-native': {
       AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focus.push([target, event]) },
-      AppState: { currentState: 'active' }, Platform: { OS: 'ios' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View',
+      AppState: { get currentState() { return reader.appState; } }, Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View',
     },
     '@tanstack/react-query': { useQuery: () => ({}), onlineManager: { isOnline: () => reader.online } },
-    'expo-router': { useIsFocused: () => true },
+    'expo-router': { useIsFocused: () => reader.focused, useNavigation: () => ({ isFocused: () => reader.focused }) },
     '@mintea/core': { ...journalDomain, ...journalApi, profileQuery() {} },
     '../components/credit/CreditReportSession': { CreditReportSession: 'CreditReportSession' },
     '../components/credit/CreditReports': { CreditReports: 'CreditReports' },
     '../components/credit/CreditScores': { CreditScores: 'CreditScores' },
     '../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Loading: 'Loading', ModalHeader: 'ModalHeader', Screen: 'Screen' },
-    '../lib/auth': { useAuth: () => ({ client, queryViewer: initial.userId, session: { user: { id: initial.userId } }, isCurrentSession: () => reader.current }) },
+    '../lib/auth': { useAuth: () => {
+      const scope = reader.scope;
+      return { client, queryViewer: initial.userId, session: { user: { id: initial.userId } }, sessionScope: scope,
+        isCurrentSession: () => reader.current && scope === reader.scope };
+    } },
     '../lib/breakpoints': { useBreakpoint: () => ({ width: 320, fontScale: 1 }) },
-    '../lib/deviceLock': { useDeviceLock: () => null },
-    '../lib/deviceLockState': {},
+    '../lib/deviceLock': { useDeviceLock: () => device },
+    '../lib/deviceLockState': { deviceLockCoversSession: (lock) => Boolean(lock.locked) },
     '../lib/requestDeadline': requestDeadline,
     '../lib/saveFile': { saveTextFile },
     '../lib/useDismiss': { useDismiss: () => () => {} },
-  });
+  }, { get visibilityState() { return reader.visible ? 'visible' : 'hidden'; } });
+
+  function close() {
+    cleanups.splice(0).forEach(cleanup => cleanup());
+  }
 
   function render() {
-    stateIndex = 0;
-    refIndex = 0;
+    let next;
+    do {
+      stateIndex = 0;
+      refIndex = 0;
+      updateAccess = false;
+      renderingAccess = true;
+      const access = Credit().props.children;
+      next = access.type(access.props);
+      renderingAccess = false;
+    } while (updateAccess);
+
+    const replaced = scene?.key !== next?.key;
+    if (replaced) {
+      close();
+      state.length = stateIndex;
+      refs.length = refIndex;
+    }
+    scene = next;
+    if (!scene) return null;
     mount.length = 0;
-    const access = Credit().props.children;
-    const body = access.type(access.props);
-    return body ? body.type(body.props) : null;
+    const body = scene.type(scene.props);
+    if (replaced) cleanups = mount.map(effect => effect()).filter(Boolean);
+    return body;
   }
   const find = (type) => findProps(render(), element => element.type === type);
   const scores = () => find('CreditScores');
@@ -452,9 +487,8 @@ async function creditRoute() {
     await new Promise(setImmediate);
   };
   render();
-  const cleanups = mount.map(effect => effect()).filter(Boolean);
   await new Promise(setImmediate);
-  return { reader, reads, writes, files, focus, scores, find, refresh, render, close: () => cleanups.forEach(cleanup => cleanup()) };
+  return { reader, reads, writes, files, focus, scores, find, refresh, render, close, scene: () => scene };
 }
 
 test('a credit export checks the journal immediately before handoff and rejects a newly changed copy', async () => {
@@ -498,6 +532,116 @@ test('leaving the credit workspace cancels export preparation before any new pri
   assert.deepEqual(screen.files, []);
 });
 
+test('a credit export rechecks route focus, visibility and device lock immediately before handoff', async () => {
+  for (const [platform, change] of [
+    ['web', { visible: false }], ['web', { focused: false }], ['ios', { locked: true }], ['android', { appState: 'background' }],
+  ]) {
+    const screen = await creditRoute({ platform });
+    let finish;
+    screen.reader.read = () => new Promise(resolve => { finish = resolve; });
+    const pending = screen.scores().download();
+    await new Promise(setImmediate);
+    assert.deepEqual(screen.reads, ['reader', 'reader']);
+    // Change live access without rendering or running the unmount cleanup.
+    Object.assign(screen.reader, change);
+    finish({ status: 200, data: initial, error: null });
+    await pending;
+    assert.deepEqual(screen.files, []);
+    screen.close();
+  }
+});
+
+test('refocusing between verification and handoff never revives a retired credit export', async () => {
+  const screen = await creditRoute();
+  let finish;
+  screen.reader.read = () => new Promise(resolve => { finish = resolve; });
+  const pending = screen.scores().download();
+  await new Promise(setImmediate);
+  let blurred = true;
+  Object.defineProperty(screen.reader, 'focused', { get() {
+    if (!blurred) return true;
+    blurred = false;
+    return false;
+  } });
+  finish({ status: 200, data: initial, error: null });
+  await pending;
+  assert.equal(blurred, false);
+  assert.deepEqual(screen.files, []);
+  screen.close();
+});
+
+test('a same-user replacement starts a fresh credit workspace while refresh keeps the current workspace', async () => {
+  const screen = await creditRoute();
+  const originalScene = screen.scene();
+  const navigation = originalScene.props.navigation;
+  Object.assign(navigation, { y: 150, expanded: 'Equifax', choice: 'Experian/FICO_SCORE_8', limit: 20 });
+  const editor = workspace(screen.scores().journal);
+  await editor.press('Pressable', 'Edit score 700 on 2026-12-01');
+  editor.query('Field', 'Credit score').onChangeText('742');
+
+  screen.reader.journal = { ...initial, entries: [{ ...original, score: 731, revision: 2 }] };
+  await screen.refresh();
+  assert.equal(screen.scene().key, originalScene.key);
+  assert.equal(screen.scene().props.navigation, navigation);
+  assert.equal(screen.scene().props.navigation.limit, 20);
+  editor.props.journal = screen.scores().journal;
+  assert.equal(editor.props.journal.entries[0].score, 731);
+  assert.equal(editor.query('Field', 'Credit score').value, '742');
+
+  screen.reader.scope = {};
+  assert.equal(screen.scores(), undefined);
+  const replacement = screen.scene();
+  assert.equal(replacement.props.viewer, originalScene.props.viewer);
+  assert.notEqual(replacement.key, originalScene.key);
+  assert.notEqual(replacement.props.navigation, navigation);
+  assert.deepEqual(replacement.props.navigation, { y: 0, expanded: null, choice: '', limit: 8 });
+  await new Promise(setImmediate);
+  assert.ok(screen.scores());
+  screen.close();
+});
+
+test('an export started in a retired workspace cannot finish through two quick session changes', async () => {
+  const screen = await creditRoute({ platform: 'web' });
+  const firstScope = screen.reader.scope;
+  const firstKey = screen.scene().key;
+  let finish;
+  screen.reader.read = () => new Promise(resolve => { finish = resolve; });
+  const stopped = assert.rejects(screen.scores().download(), /The export check ended/);
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.reads, ['reader', 'reader']);
+  screen.reader.read = undefined;
+
+  screen.reader.scope = {};
+  screen.render();
+  const secondKey = screen.scene().key;
+  screen.reader.scope = firstScope;
+  screen.render();
+  assert.notEqual(secondKey, firstKey);
+  assert.notEqual(screen.scene().key, secondKey);
+  assert.notEqual(screen.scene().key, firstKey);
+
+  finish({ status: 200, data: initial, error: null });
+  await stopped;
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.files, []);
+  assert.ok(screen.scores());
+  await screen.scores().download();
+  assert.equal(screen.files.length, 1);
+  screen.close();
+});
+
+test('an export also retires after a native resume even if the workspace has not rerendered', async () => {
+  const screen = await creditRoute();
+  let finish;
+  screen.reader.read = () => new Promise(resolve => { finish = resolve; });
+  const pending = screen.scores().download();
+  await new Promise(setImmediate);
+  screen.reader.resume += 2;
+  finish({ status: 200, data: initial, error: null });
+  await pending;
+  assert.deepEqual(screen.files, []);
+  screen.close();
+});
 test('an in-flight or temporarily failed refresh pauses writes and export until a new private read succeeds', async () => {
   const screen = await creditRoute();
   let finish;
