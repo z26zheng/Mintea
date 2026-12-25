@@ -1730,7 +1730,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const entryControl = `min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 py-2 hover:bg-ink-100 disabled:opacity-60 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${phoneMinimumTarget} ${compactTarget} ${compactEntryActions ? 'web:!px-[8px] web:!py-[6px]' : ''} ${FOCUS} ${CONTROL_FEEDBACK}`;
   const refreshAction = (
     <Pressable accessibilityRole="button" accessibilityLabel="Refresh transactions"
-      disabled={refreshDisabled} accessibilityState={{ disabled: refreshDisabled, busy: page.isRefetching }}
+      disabled={refreshDisabled} accessibilityState={{ disabled: refreshDisabled, busy: page.isRefetching }} aria-busy={page.isRefetching}
       onPress={refreshTransactions} {...keepSearchFocus} className={entryControl}>
       {page.isRefetching && motionAllowed ? <ActivityIndicator color={colors.accent} size={18} />
         : <Ionicons name={page.isRefetching ? 'hourglass-outline' : 'refresh'} size={18}

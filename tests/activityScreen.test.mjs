@@ -971,6 +971,7 @@ test('refresh offers static busy feedback and a header action when reduced motio
     const icon = [...elements(busy)].find(({ type }) => type === 'Ionicons');
     assert.equal(icon.props.name, 'hourglass-outline');
     assert.deepEqual(busy.props.accessibilityState, { disabled: true, busy: true });
+    assert.equal(busy.props['aria-busy'], true);
     assert.ok(![...elements(busy)].some(({ type }) => type === 'ActivityIndicator'));
     assert.equal(screen.list().props.refreshControl, undefined);
 
