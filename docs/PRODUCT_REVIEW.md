@@ -29,6 +29,15 @@ in both orders. An unsaved pre-upgrade approval required a new preview
 and wrote nothing. A saved receipt replayed and continued without
 inserting the same charge twice.
 
+At `de52d6d3`, three WebKit checks covered repeated purchases, statement
+destinations and retrying the same import in a different format. A QFX
+file contained two identical Café purchases and a misleading encoding
+comment. One nearby posting left one possible match and one new purchase.
+Confirming the new purchase posted it once. Importing the QBO copy added
+nothing and left the balance unchanged. A separate check switched from
+a Canadian dollar card statement to a U.S. dollar card statement
+and required fresh confirmation of the destination.
+
 At `aea1251c`, both workspaces passed type checking and the web build
 passed alongside 4,078 Node, 39 Python and 99 Deno tests.
 
