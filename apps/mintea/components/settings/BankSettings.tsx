@@ -61,8 +61,8 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   }, [sessionScope, item.id, item.household_id, item.owner_user_id]);
   const uncertaintyKey = ['unconfirmed-bank-disconnect', item.owner_user_id, item.household_id, item.id] as const;
   const { data: needsCheck } = useQuery({ queryKey: uncertaintyKey, queryFn: () => false, enabled: false, gcTime: Infinity });
-  const health = assessConnection(item, new Date());
   const owner = session?.user.id === item.owner_user_id;
+  const health = assessConnection(item, new Date(), owner);
   const snapshot = {
     id: item.id, household_id: item.household_id, owner_user_id: item.owner_user_id, plaid_phone_number: item.plaid_phone_number,
   };
