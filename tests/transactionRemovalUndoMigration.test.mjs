@@ -69,7 +69,7 @@ test('undoing a removal leaves a move prepared before that removal retired', () 
   const prepareMove = (args) => asUser(db, owner, async () =>
     (await rows(db, 'select prepare_manual_transaction_move($1,$2,$3,$4,$5,$6,$7) as id', args))[0].id);
   const move = (args, requestId) => asUser(db, owner, async () =>
-    (await rows(db, 'select move_manual_transaction($1,$2,$3,$4,$5,$6,$7) as id', [...args.slice(0, 6), requestId]))[0].id);
+    (await rows(db, 'select move_manual_transaction_v2($1,$2,$3,$4,$5,$6,$7) as id', [...args.slice(0, 6), requestId]))[0].id);
   const original = await moveArgs(entry);
   const interrupted = await prepareMove(original);
   assert.ok(interrupted);

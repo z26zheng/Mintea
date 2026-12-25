@@ -1,5 +1,6 @@
 const migration = '20261225143000_bound_manual_transaction_moves.sql';
 const preparation = '20261225143500_guard_manual_move_preparation.sql';
+const versionedMove = '20261225144000_version_manual_transaction_moves.sql';
 const preview = 'preview_manual_transaction_move';
 const reviewArgs = [
   ['p_id', 'uuid'], ['p_revision', 'timestamptz'],
@@ -13,7 +14,8 @@ const workerSignature = signatureFor(worker, [...moveArgs, ['p_action', 'text']]
 const functions = [
   [preview, reviewArgs.slice(0, 2), 'sql', 'record', true, preparation],
   ['prepare_manual_transaction_move', [...reviewArgs, ['p_review_generation', 'integer']], 'plpgsql', 'uuid', true, preparation],
-  ['move_manual_transaction', moveArgs, 'plpgsql', 'uuid', true],
+  ['move_manual_transaction', moveArgs, 'plpgsql', 'uuid', true, versionedMove],
+  ['move_manual_transaction_v2', moveArgs, 'plpgsql', 'uuid', true, versionedMove],
   ['check_manual_transaction_move', moveArgs, 'sql', 'text', true],
   [worker, [...moveArgs, ['p_action', 'text']], 'plpgsql', 'text', false],
 ];
@@ -32,6 +34,7 @@ export function transactionMoveGuard(migrationDigest) {
   exists (select 1 from supabase_migrations.schema_migrations where version = '20261225141500')
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225143000')
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225143500')
+  and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225144000')
   and to_regclass('public.retired_manual_transaction_moves') is null
   and not exists (
     select 1 from pg_catalog.pg_proc obsolete
