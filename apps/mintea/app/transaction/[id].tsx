@@ -2290,7 +2290,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
               {record.parent_id === null ? <View ref={splitEditor} collapsable={false} onLayout={revealSplitEditor}>
                 <TransactionSplitEditor parent={candidate ?? record} categoryById={categoryById}
                   headingRef={splitHeading} onHeadingLayout={revealSplitEditor}
-                  receiptVisibility={account?.visibility} disabled={pending || dirty || staleSnapshot}
+                  receiptVisibility={account?.visibility} disabled={pending || dirty || staleSnapshot || waitingOnAccountMove}
                   receiptScanScope={receiptScanScope} receiptSeed={receiptSeed} onReceiptSeedConsumed={clearReceiptSeed}
                   onChanged={() => void reload()} onActiveChange={setSplitOpen} />
               </View> : null}

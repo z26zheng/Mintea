@@ -1571,6 +1571,7 @@ $$;
           end;
         $drift$`,
       ]),
+      `create role mintea_move_unprivileged nologin; alter function ${moveSettle} owner to mintea_move_unprivileged`,
       `alter function ${moveSettle} set timezone = 'America/New_York'`,
     ]) {
       await db.exec('begin');
