@@ -149,7 +149,7 @@ test('Accounts uses the fitted balance for signed net worth and both subtotals',
   ]);
 });
 
-function fittedBalance(os, fontScale = 1) {
+function fittedBalance(os, fontScale = 1, width = 320, height = 530) {
   const file = new URL('../apps/mintea/components/accounts/FittedAccountBalance.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -163,7 +163,7 @@ function fittedBalance(os, fontScale = 1) {
       return [slots[index] ?? initial, (value) => { slots[index] = value; }];
     } },
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    'react-native': { Text: 'Text', View: 'View', Platform: { OS: os }, useWindowDimensions: () => ({ width: 320, fontScale }) },
+    'react-native': { Text: 'Text', View: 'View', Platform: { OS: os }, useWindowDimensions: () => ({ width, height, fontScale }) },
     '@mintea/core': { formatMoney },
     '../ui': { Money: 'Money' },
   };
@@ -205,6 +205,17 @@ test('the measured balance fits ordinary text and preserves exact sign, currency
     const unavailable = render({ cents: null, currency: 'CHF' });
     assert.equal(unavailable.type, 'Money');
     assert.equal(unavailable.props.cents, null);
+  }
+});
+
+test('a short landscape window uses a scalable 24-point balance at double text size', () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const render = fittedBalance(os, os === 'web' ? 1 : 2, 660, 340);
+    const total = { cents: 432198, currency: 'USD' };
+    if (os === 'web') render(total).props.children[0].props.onLayout({ nativeEvent: { layout: { width: 32 } } });
+    const amount = render(total).props.children[1].props;
+    assert.match(amount.className, /text-2xl/);
+    assert.equal(amount.accessibilityLabel, '$4,321.98');
   }
 });
 

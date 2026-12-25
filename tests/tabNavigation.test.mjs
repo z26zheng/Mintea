@@ -568,6 +568,22 @@ test('compact navigation reserves the same icon space and gives the selected des
   }
 });
 
+test('large native text reflows the five tabs in place after accounting for safe-area width', () => {
+  for (const os of ['ios', 'android']) {
+    for (const [width, fontScale, side, firstRow] of [[320, 1, 0, 5], [320, 2, 0, 3], [390, 2, 0, 3],
+      [660, 2, 0, 5], [660, 2, 48, 3], [320, 2.5, 20, 2]]) {
+      const nav = keyboardNavigation(os, true, { width, fontScale, insets: { left: side, right: side } });
+      const tree = nav.render('accounts');
+      assert.equal(tree.props.className.includes('flex-wrap'), firstRow < 5);
+      const links = tree.props.children.map(({ props }) => props.children.props);
+      assert.deepEqual(links.map((link) => link.accessibilityLabel), ['Home', 'Accounts', 'Activity', 'Budget', 'More']);
+      assert.equal(links[1].accessibilityState.selected, true);
+      assert.deepEqual(links.map((link) => link.className.split(' ').find((token) => token.startsWith('basis-'))),
+        links.map((_, index) => firstRow === 5 ? undefined : firstRow === 3 && index < 3 ? 'basis-[33%]' : 'basis-1/2'));
+    }
+  }
+});
+
 test('browser text zoom reflows the compact links in place and keeps the unread dot private', () => {
   for (const [width, height, rem, expectedBasis] of [
     [320, 530, 16, Array(5).fill('basis-[3.1875rem]')],

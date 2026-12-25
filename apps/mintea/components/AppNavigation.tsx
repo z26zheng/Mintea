@@ -239,11 +239,11 @@ export function AppNavigation({ current }: { current?: string }) {
   const usableHeight = height - insets.top - insets.bottom;
   const textScale = Math.max(1, fontScale, webTextScale);
   const narrowPhone = width < 360;
-  const readableWidth = (width - insets.left - insets.right) / textScale;
+  const readableWidth = (width - insets.left - insets.right) / (web ? textScale : Math.min(2, textScale));
   // Keep all five links in order and reflow as a group when a word no longer
   // fits its share of the bar. Use the same links and DOM order at every size.
   const tabWidth = narrowPhone ? 51 : 57;
-  const wrapTabs = web && readableWidth < tabWidth * phone.length;
+  const wrapTabs = readableWidth < tabWidth * phone.length;
   const threeColumns = readableWidth >= tabWidth * 3;
   const sideWidth = rail ? 100 : 236;
   const navigationWidth = web ? Math.max(sideWidth, Math.ceil((rail ? 74 : 164) * textScale)) : sideWidth;
@@ -276,7 +276,8 @@ export function AppNavigation({ current }: { current?: string }) {
     const nativeLabelSize = isCompact ? (narrowPhone ? 10 : 11) : rail ? 11 : footerHelp ? 13 : 15;
     const tabBasis = wrapTabs ? (threeColumns && phone.indexOf(dest) < 3 ? 'basis-[33%]' : 'basis-1/2')
       : narrowPhone ? 'basis-[3.1875rem]' : 'basis-[3.5625rem]';
-    const tabFlex = web ? `grow shrink-0 gap-[2px] px-[2px] py-[4px] ${tabBasis}` : 'flex-1 gap-0.5 px-0.5 py-1';
+    const tabFlex = web ? `grow shrink-0 gap-[2px] px-[2px] py-[4px] ${tabBasis}`
+      : wrapTabs ? `grow shrink-0 gap-0.5 px-0.5 py-1 ${tabBasis}` : 'flex-1 gap-0.5 px-0.5 py-1';
     const surface = active
       ? 'bg-mint-100/70 dark:bg-mint-900/80'
       : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700';
@@ -329,7 +330,7 @@ export function AppNavigation({ current }: { current?: string }) {
 
   if (isCompact) return keyboardVisible ? null : (
     <View role="navigation" accessibilityLabel="Main"
-      className={`flex-row border-t border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${web ? 'flex-wrap pt-[4px]' : 'pt-1'}`}
+      className={`flex-row border-t border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${web ? 'flex-wrap pt-[4px]' : wrapTabs ? 'flex-wrap pt-1' : 'pt-1'}`}
       style={{ paddingBottom: Math.max(6, insets.bottom), paddingLeft: insets.left, paddingRight: insets.right }}>
       {phone.map(item)}
     </View>
