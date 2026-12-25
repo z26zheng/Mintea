@@ -519,6 +519,49 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
   assert.match(manual, /aria-label="Add manual account">Add account<\/button>/);
 });
 
+test('the phone toolbar keeps primary, review, and display actions in one wrapping row', () => {
+  const rows = [];
+  const buttons = new Map();
+  const invoked = [];
+  const { OverviewActions } = loadOverview('OverviewActions.tsx', {
+    'react-native': {
+      View: (props) => { rows.push(props); return props.children; },
+      Text: pass,
+      Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
+    },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../ui': { Button: empty },
+  });
+  const render = (width, fontScale) => {
+    rows.length = 0;
+    buttons.clear();
+    return renderToStaticMarkup(createElement(OverviewActions, {
+      phoneToolbar: true, controls: 'Privacy Options', width, fontScale,
+      add: () => invoked.push('add'), weekly: () => invoked.push('weekly'), queue: () => invoked.push('queue'),
+      issue: null, retry() {}, review: { count: 3, more: true },
+    }));
+  };
+  for (const width of [288, 358, 528]) {
+    const html = render(width, 1);
+    assert.match(html, /Add transaction(?:Weekly review|This week).*3\+.*Privacy Options/s);
+    const row = rows.find(({ accessibilityLabel }) => accessibilityLabel === 'Quick actions');
+    assert.equal(row.children.length, 4);
+    const [add, weekly, queue] = buttons.values();
+    assert.deepEqual([...buttons.keys()], ['Add transaction', 'Weekly review', '3+ transactions to review']);
+    assert.match(add.className, /min-w-\[86px\]/);
+    assert.match(weekly.className, /min-w-\[50px\]/);
+    assert.ok([add, weekly, queue].every(({ className }) => /min-h-11.*active:bg-/.test(className)));
+    assert.ok([add, weekly, queue].every(({ className }) => !/animate-|transition-|scale-|translate-/.test(className)));
+  }
+  const large = render(288, 2);
+  assert.match(large, /Add transactionWeekly review3\+ to reviewPrivacy Options/);
+  assert.match(buttons.get('Add transaction').className, /basis-\[46%\]/);
+  assert.match(buttons.get('Weekly review').className, /basis-\[46%\]/);
+  for (const button of buttons.values()) button.onPress();
+  assert.deepEqual(invoked, ['add', 'weekly', 'queue']);
+});
+
 test('Overview and Accounts include file import on first use and remember each opener', () => {
   const actions = new Map();
   const manual = { current: {} };
@@ -894,6 +937,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let frameId = 0;
   let historyPicker;
   let historyDismissal;
+  let dismissOptions;
+  let refreshing = false;
+  let refreshCalls = 0;
+  let editCalls = 0;
   let slot = 0;
   let width = 390;
   let fontScale = 1;
@@ -965,8 +1012,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   };
   const native = {
     Platform: { OS: 'web' }, Keyboard: { dismiss: empty },
-    View: ({ className, onLayout, children, ref }) => {
+    View: ({ className, onLayout, onKeyUp, children, ref }) => {
       if (ref) ref.current = {};
+      if (onKeyUp && className === 'gap-2 pb-3 sm:pb-5') dismissOptions = onKeyUp;
       if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
       if (className?.includes('gap-y-3 pt-4')) return createElement('header', { 'data-overview-toolbar': true }, children);
       if (className === 'gap-3 sm:gap-5' && onLayout) measureContent = onLayout;
@@ -980,9 +1028,13 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     }, RefreshControl: empty,
     AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focused.push([target.name, event]) },
     Text: ({ children, ref }) => { attach(ref, children); return children; },
-    Pressable: ({ children, onPress, accessibilityLabel }) => {
-      if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
-      return children;
+    Pressable: (props) => {
+      if (props.accessibilityLabel) {
+        actions.set(props.accessibilityLabel, props.onPress);
+        buttons.set(props.accessibilityLabel, props);
+        attach(props.ref, props.accessibilityLabel);
+      }
+      return props.children;
     },
     useWindowDimensions: () => ({ width, fontScale }),
   };
@@ -1058,7 +1110,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: ({ placement, short }) =>
       createElement('button', { 'data-placement': placement }, short ? 'Search icon' : 'Search') },
     '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
-    '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewLayout.DEFAULT_OVERVIEW }) },
+    '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewLayout.DEFAULT_OVERVIEW,
+      edit: () => { editCalls++; } }) },
     '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: privacyReady, hidden: hideDetails,
       setHidden: (next) => { hideDetails = next; privacyWrites.push(next); } }) },
     '../../components/overview/PrivateOverview': { PrivateOverview: () => 'Details hidden' },
@@ -1088,7 +1141,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/UncategorizedIncomeReview': incomeReview,
     '../../components/SpendingTransactions': { SpendingEvidenceAccounts: ({ accounts, children }) => { evidenceAccounts = accounts; return children; } },
     '../../components/overview/Activity': { Activity: actualActivity.Activity, ComingUp: empty },
-    '../../components/AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: empty },
+    '../../components/AccountRefresh': { useAccountRefresh: () => ({ refreshing, refresh: () => { refreshCalls++; } }), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
   }, {
     document, HTMLElement: Control,
@@ -1139,9 +1192,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.match(review.props.className, /min-h-11/);
     assert.match(group.props.className, /shrink-0 flex-row/);
     assert.equal(group.props.accessibilityLabel, 'Overview controls');
-    const icons = group.props.children;
-    assert.deepEqual(icons.map(({ props }) => props.label), ['Hide overview details', 'Edit overview', 'Refresh overview']);
-    assert.ok(icons.every(({ props }) => props.className.includes('min-h-[44px] min-w-[44px]')));
+    const [privacy, options] = group.props.children;
+    assert.equal(privacy.props.label, 'Hide overview details');
+    assert.equal(options.props.accessibilityLabel, 'Overview options');
+    assert.match(options.props.className, /min-h-11 min-w-\[48px\]/);
+    assert.equal(options.props.accessibilityState.expanded, false);
   }
   fontScale = 1;
   measureContent({ nativeEvent: { layout: { width: 0 } } });
@@ -1255,13 +1310,32 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.ok(actions.has('Add transaction'));
   assert.ok(!actions.has('Add your first transaction'));
   width = 320;
+  reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
   const small = render();
-  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add transactionWeekly review.*Hide overview details.*Edit overview.*Refresh overview/);
-  assert.equal(small.match(/class="min-h-\[44px\] min-w-\[44px\] max-h-\[44px\] max-w-\[44px\] !border-transparent/g)?.length, 3);
+  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add transactionThis weekTo do\n1.*Hide overview details.*Tools/s);
+  assert.doesNotMatch(small, /Edit overview|Refresh overview/);
+  actions.get('1 transaction to review')();
+  assert.deepEqual(routes.pop(), { pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
+  assert.equal(buttons.get('Overview options').accessibilityState.expanded, false);
+  actions.get('Overview options')();
+  const expanded = render();
+  assert.match(expanded, /Hide overview details.*ToolsEdit overviewRefresh overview/);
+  assert.equal(buttons.get('Overview options').accessibilityState.expanded, true);
+  actions.get('Edit overview')();
+  actions.get('Refresh overview')();
+  assert.equal(editCalls, 1);
+  assert.equal(refreshCalls, 1);
+  refreshing = true;
+  assert.match(render(), /Refreshing overview…/);
+  assert.equal(buttons.get('Refreshing overview…').disabled, true);
+  refreshing = false;
+  dismissOptions({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.doesNotMatch(render(), /Edit overview|Refresh overview/);
+  assert.equal(focused.at(-1), 'Overview options');
   actions.get('Hide overview details')();
   const privateOverview = render();
-  assert.match(privateOverview, /Search icon<\/button>.*Profile<\/a>.*Show overview details.*Edit overview.*Refresh overview/);
-  assert.doesNotMatch(privateOverview, /Add transactionWeekly review|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
+  assert.match(privateOverview, /Search icon<\/button>.*Profile<\/a>.*Show overview details.*Tools/);
+  assert.doesNotMatch(privateOverview, /Add transactionThis week|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
   assert.equal(focused.at(-1), 'Show overview details');
   await context.test('a privacy destination reveals and focuses the live control without changing visibility', () => {
     function nextFrame() {

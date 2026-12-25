@@ -42,7 +42,7 @@ import { overviewCardsForActivity, overviewRowLayout, overviewRows, fitsDefaultO
 import { useOverviewLayout } from '../../components/overview/OverviewLayoutEditor';
 import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyProvider';
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
-import { useInlineFocus } from '../../lib/useInlineFocus';
+import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { OverviewActions, weeklyReviewLabels } from '../../components/overview/OverviewActions';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../../components/overview/overviewReadScope';
@@ -159,6 +159,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const prefs = useOverviewLayout(profile.id);
   const privacy = useOverviewPrivacy(profile.id);
   const privacyFocus = useInlineFocus();
+  const optionsFocus = useInlineFocus<'options'>();
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const setupFocus = useInlineFocus<'setup' | 'resume'>();
   const [skipSetup, setSkipSetup] = useState(false);
   const hasAccounts = accounts.length > 0;
@@ -467,27 +469,48 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const monthlyBudgetAmounts = monthly?.budget;
   const showActions = details && hasAccounts;
   const inlineActions = !shortcuts && headerWidth >= 880;
+  const phoneToolbar = Boolean(shortcuts && width < 600);
+  const phoneActionWidth = Math.min(actionWidth, width - 32);
   const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
   const emptyReview = details && !hasAccounts;
   const compactSetupToolbar = Boolean(shortcuts && emptyReview);
   const setupReviewLabels = compactSetupToolbar && headerWidth < 340 ? weeklyReviewLabels.compact : weeklyReviewLabels.full;
   const returnPrivacyFocus = privacyFocus.target('privacy');
-  const settingsControls = (
+  const privacyButton = (
+    <IconButton nativeID="overview-privacy-control" ref={(node) => { privacyControl.current = node; returnPrivacyFocus(node); }}
+      label={details ? 'Hide overview details' : 'Show overview details'}
+      className={phoneToolbar ? details
+        ? '!border-transparent !bg-transparent hover:!bg-ink-100 active:!bg-ink-200 dark:hover:!bg-ink-900 dark:active:!bg-ink-800'
+        : '!border-transparent !bg-mint-100 active:!bg-mint-200 dark:!bg-mint-900 dark:active:!bg-mint-800' : controlTarget}
+      name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
+      disabled={!privacy.ready} onPress={() => {
+        if (shortcuts && hasAccounts) privacyFocus.request('privacy');
+        void privacy.setHidden(details);
+      }} />
+  );
+  const settingsControls = phoneToolbar ? (
+    <View role="group" accessibilityLabel="Overview controls" className="max-w-full shrink-0 flex-row flex-wrap items-center gap-0.5">
+      {privacyButton}
+      <Pressable ref={optionsFocus.target('options')} accessibilityRole="button" accessibilityLabel="Overview options"
+        accessibilityState={{ expanded: optionsOpen }} aria-expanded={optionsOpen} aria-controls={optionsOpen ? 'overview-options' : undefined}
+        onPress={() => setOptionsOpen(!optionsOpen)}
+        className={`min-h-11 min-w-[48px] android:min-h-[48px] max-w-full items-center justify-center rounded-xl px-0.5 py-1 ${focus} ${optionsOpen
+          ? 'bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800'
+          : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-900 dark:active:bg-ink-800'}`}>
+        <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] text-ink-700 dark:text-ink-100 web:[overflow-wrap:anywhere]">{phoneActionWidth / Math.max(1, fontScale) < 320 ? 'Tools' : 'Options'}</Text>
+      </Pressable>
+    </View>
+  ) : (
     <View role="group" accessibilityLabel="Overview controls"
       className="max-w-full shrink-0 flex-row flex-wrap items-center gap-1 self-start rounded-xl bg-ink-100/75 dark:bg-ink-900">
-      <IconButton nativeID="overview-privacy-control" ref={(node) => { privacyControl.current = node; returnPrivacyFocus(node); }}
-        label={details ? 'Hide overview details' : 'Show overview details'}
-        className={controlTarget} name={details ? 'eye-off-outline' : 'eye-outline'} tone={details ? 'neutral' : 'accent'}
-        disabled={!privacy.ready} onPress={() => {
-          if (shortcuts && hasAccounts) privacyFocus.request('privacy');
-          void privacy.setHidden(details);
-        }} />
+      {privacyButton}
       <IconButton ref={prefs.trigger} label="Edit overview" className={controlTarget} name="options-outline" disabled={!prefs.ready} onPress={prefs.edit} />
       <IconButton label={refreshing ? 'Refreshing' : 'Refresh overview'} className={controlTarget} name="refresh-outline" onPress={refresh} disabled={refreshing} />
     </View>
   );
   const controls = (
     <View className={`max-w-full flex-row flex-wrap items-center ${compactSetupToolbar ? 'justify-between gap-[4px]'
+      : phoneToolbar ? 'ml-auto shrink-0 justify-end'
       : shortcuts ? 'justify-end gap-[4px]' : 'gap-1 sm:gap-2'}`}>
       {emptyReview ? (
         <Button {...setupReviewLabels} variant="secondary" className="min-h-11 px-3 py-2"
@@ -497,8 +520,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     </View>
   );
   const actions = (
-    <OverviewActions width={actionWidth} fontScale={fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
-      controls={shortcuts ? controls : undefined}
+    <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
+      controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget, () => addAction.current)}
       review={reviewAction} queue={reviewQueue}
       issue={!unavailable && reviewFailed ? (reviewChanged ? 'Account access changed.' : 'Review count unavailable.') : null}
@@ -636,7 +659,22 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
             {showActions && inlineActions ? actions : null}
             {shortcuts ?? controls}
           </View>
-          {shortcuts ? <View className="pb-3 sm:pb-5">{showActions ? actions : controls}</View>
+          {shortcuts ? (
+            <View className="gap-2 pb-3 sm:pb-5" {...(phoneToolbar && optionsOpen ? inlineEscape(() => {
+              optionsFocus.request('options');
+              setOptionsOpen(false);
+            }) : {})}>
+              {showActions ? actions : controls}
+              {phoneToolbar && optionsOpen ? (
+                <View nativeID="overview-options" role="group" accessibilityLabel="Overview options"
+                  className="flex-row flex-wrap items-center justify-end gap-1 rounded-xl border border-ink-200 bg-white px-1 dark:border-ink-800 dark:bg-ink-900">
+                  <Button ref={prefs.trigger} label="Edit overview" variant="ghost" className="!px-3" disabled={!prefs.ready} onPress={prefs.edit} />
+                  <Button label={refreshing ? 'Refreshing overview…' : 'Refresh overview'} variant="ghost" className="!px-3"
+                    disabled={refreshing} onPress={refresh} />
+                </View>
+              ) : null}
+            </View>
+          )
             : showActions && !inlineActions ? <View className="pb-3 sm:pb-5">{actions}</View> : null}
           {privacy.error ? (
             <ErrorNotice message={privacy.error === 'read' ? 'Couldn’t read your preference. Details are hidden until you show them.'
