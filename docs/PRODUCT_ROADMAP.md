@@ -228,11 +228,11 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
-The December 25 local upgrade at `e097c099` reached contract
-`20261225161000` after 242 migrations. The fixture kept seven accounts,
+The December 25 local upgrade at `d986bac6` reached contract
+`20261225161000` after 243 migrations. The fixture kept seven accounts,
 303 transactions and 2,708 balance observations. All 61 API scenarios
-passed. The release gate rejected 58 changes to balance coverage and
-26 changes to the statement contract. Separate simulations exercised
+passed. The release gate rejected 58 changes to balance coverage,
+44 to purchase move recovery and 26 to the statement contract. Separate simulations exercised
 credit, bills and savings.
 An earlier check at `74314a17` also verified 15 authenticated bank callbacks.
 

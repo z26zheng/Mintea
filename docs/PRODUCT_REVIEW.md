@@ -15,12 +15,19 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The populated PostgreSQL 17 upgrade at `e097c099` passed through 242
+The populated PostgreSQL 17 upgrade at `d986bac6` passed through 243
 migrations and reached contract `20261225161000`. It retained seven accounts,
 303 transactions and 2,708 observations. All 61 local API scenarios passed.
 The balance export matched 1,002 observations across the API page boundary.
-The release checks rejected 58 changes to balance coverage and 26 to the
-statement contract.
+The release checks rejected 58 changes to balance coverage, 44 to the
+interrupted move controls and 26 to the statement contract.
+
+In WebKit at `cfe50714`, adding an unrelated account left an unconfirmed
+purchase move locked. Renaming the destination disabled retry. Checking
+the move restored the original account, and the server rejected a delayed
+copy of that request. The first database rehearsal caught a missing
+restrictive policy on the recovery table. The corrected upgrade passed
+the multifactor checks, including rejection of a weakened policy.
 
 Before the upgrade, five postings could flag all seven QFX charges as
 possible matches. The same fixture now leaves the two unmatched charges
@@ -47,7 +54,7 @@ nothing and left the balance unchanged. A separate check switched from
 a Canadian dollar card statement to a U.S. dollar card statement
 and required fresh confirmation of the destination.
 
-All 16 local ledger checks passed at `e097c099`. The earlier full run at
+All 16 local ledger checks passed at `d986bac6`. The earlier full run at
 `90888765` passed 4,104 Node, 39 Python and 100 Deno tests, both workspace
 typechecks, the web build, 21 Expo Doctor checks and both native exports.
 
@@ -68,7 +75,7 @@ invalidates replies to requests made before the repair. All 100 Deno
 tests passed on that revision.
 
 **Hosted release remains blocked.** On December 25 the read-only check
-against `e097c099` returned HTTP 404 for the release RPC and four Edge
+against `d986bac6` returned HTTP 404 for the release RPC and four Edge
 routes. Eleven routes responded without the required release revision.
 The public domain served HTML on all five checked routes but the four
 public information pages lacked their canonical links and publisher

@@ -78,11 +78,13 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const { client, session, sessionScope, queryViewer, isCurrentSession } = useAuth();
   const replaceModal = useReplaceRouteModal();
   const rememberCreatedAccountFocus = useRememberCreatedAccountFocus();
-  const { transferSetup, recordActivity, activityReturn } = useLocalSearchParams<{
-    transferSetup?: string; recordActivity?: string; activityReturn?: string;
+  const { transferSetup, recordActivity, activityReturn, fromStatement } = useLocalSearchParams<{
+    transferSetup?: string; recordActivity?: string; activityReturn?: string; fromStatement?: string | string[];
   }>();
   const { handoff, monitor, revision } = useTransferAccountSetup();
-  const { statementDestination } = useStatementSetup();
+  const { receipt: sceneReceipt, statementDestination, scope: statementAccess } = useStatementSetup();
+  const statementCreation = fromStatement === '1' || (Array.isArray(fromStatement) && fromStatement.includes('1')) ||
+    sceneReceipt.hasStatementAccountOrigin();
   const navigation = useNavigation();
   const { key: routeKey } = useRoute();
   const focused = useIsFocused();
@@ -128,20 +130,24 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   });
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
   const [selectedKind, setSelectedKind] = useState<typeof cash | null>(null);
-  const [statementSuggestion, setStatementSuggestion] = useState<StatementAccountSuggestion>();
+  const [statementSuggestion, setStatementSuggestion] = useState<StatementAccountSuggestion | null>();
   const [reviewStatement, setReviewStatement] = useState(false);
   const statementDetailsId = useId();
   const statementFocus = useInlineFocus<'details' | 'save'>();
   const creationViewer = creationScope?.viewerId;
   useLayoutEffect(() => {
-    if (statementSuggestion || !focused || !creationViewer || !householdId || transferSetup || recordActivity === '1' ||
+    if (!statementCreation) return;
+    // This receipt outlives the revision-keyed editor. Keep the origin,
+    // without retaining the suggestion once the editor is unmounted.
+    sceneReceipt.markStatementAccountOrigin();
+    if (statementSuggestion !== undefined || !focused || !creationViewer || !householdId ||
         monitor.getSnapshot().revision !== revision || !monitor.verifiedScope()) return;
     const stack = navigation.getState();
     if (!stack || stack.routes[stack.index]?.key !== routeKey) return;
-    const suggestion = statementDestination.accountCreation.take(
+    const suggestion = transferSetup || recordActivity === '1' ? undefined : statementDestination.accountCreation.take(
       stack.routes[stack.index - 1]?.key, creationViewer, householdId, revision, sessionScope);
-    if (suggestion) setStatementSuggestion(suggestion);
-  }, [statementSuggestion, focused, creationViewer, householdId, transferSetup, recordActivity,
+    setStatementSuggestion((current) => current === undefined ? suggestion ?? null : current);
+  }, [statementCreation, sceneReceipt, statementSuggestion, focused, creationViewer, householdId, transferSetup, recordActivity,
     monitor, revision, navigation, routeKey, statementDestination, sessionScope]);
   const statement = statementSuggestion && statementSuggestion.viewer === creationViewer && statementSuggestion.householdId === householdId &&
     statementSuggestion.revision === revision && statementSuggestion.sessionScope === sessionScope ? statementSuggestion : undefined;
@@ -225,8 +231,16 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
 
   function completeAccount(accountId: string, request: AccountAttempt) {
     const scope = { viewerId: request.viewer, householdId: request.input.householdId };
-    if (currentSessionScope.current !== request.session || liveCreation.current?.key !== `${scope.viewerId}.${scope.householdId}` ||
-        (request.statement && !statementIsCurrent(request.statement))) return;
+    if (currentSessionScope.current !== request.session) return;
+    if (liveCreation.current?.key !== `${scope.viewerId}.${scope.householdId}` ||
+        (request.statement && !statementIsCurrent(request.statement))) {
+      // The account can already be visible to the access monitor when the
+      // response arrives. Only that exact addition can finish the old scene.
+      if (!request.statement || !isCurrentSession() || !monitor.verifiedScope() || !monitor.verifiedAccountAdded({
+        accountId, viewer: request.viewer, householdId: request.input.householdId,
+        revision: request.statement.revision, sessionScope: request.session,
+      })) return;
+    }
     void waitForAccountRecoveryStorage(manualRecovery.forget(scope, request.recovery)).catch(() => {});
     if (request.transferSetup && currentSessionScope.current === sessionScope) {
       handoff.confirm(request.transferSetup, request.viewer, request.input.householdId, accountId);
@@ -258,11 +272,11 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
         catch { throw new AccountRecoveryUnavailable(); }
         if (!reserved) throw new EarlierAccountPending();
       }
-      if (currentSessionScope.current !== session || liveCreation.current?.key !== `${viewer}.${input.householdId}`) {
-        throw new Error('The account form changed before saving. Check the earlier save before trying again.');
-      }
       if (statement && !statementIsCurrent(statement)) {
         throw Object.assign(new Error('Account access changed. Return to the statement to try again.'), { code: '42501' });
+      }
+      if (currentSessionScope.current !== session || liveCreation.current?.key !== `${viewer}.${input.householdId}`) {
+        throw new Error('The account form changed before saving. Check the earlier save before trying again.');
       }
       return withRequestDeadline((signal) => createManualAccount(client, input, signal), 'Could not confirm the account save.');
     },
@@ -303,7 +317,10 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const storageUnavailable = recovery.isError || create.error instanceof AccountRecoveryUnavailable;
   const waitsForRecovery = !earlier && recovery.isPending && !storageUnavailable;
   const needsCheck = Boolean(earlier && checkStatus !== 'missing');
-  const saveBlocked = !creationScope || Boolean(statementSuggestion && (!statementIsCurrent(statement) || statementMismatch)) ||
+  // React reconnects layout effects after revealing a hidden screen. Render
+  // from the verified scope now, and keep live refs for event and async guards.
+  const statementUnavailable = statementCreation && (!statement || !focused || !statementAccess);
+  const saveBlocked = !creationScope || statementUnavailable || statementMismatch ||
     waitsForRecovery || needsCheck || forgetting || inactiveConflict || (earlierAttempt && !earlier);
   const inputsLocked = create.isPending || Boolean(saveIssue) || completed;
   const exit = useDraftExit({
@@ -461,7 +478,8 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     if (attempt.current || saving.current || completed || !focused || !liveCreation.current || liveCreation.current.key !== creationKey ||
         currentSessionScope.current !== sessionScope || !creationScope || !householdReady ||
         !canUseCurrency || saveBlocked || withoutRecovery !== storageUnavailable || (withoutRecovery && earlierAttempt) ||
-        (liveStatement.current && (!liveStatement.current.matches || !statementIsCurrent(statement)))) return;
+        ((statementCreation || sceneReceipt.hasStatementAccountOrigin()) &&
+          (!liveStatement.current?.matches || !statementIsCurrent(statement)))) return;
     updateBalance({ touched: true });
     setNameTouched(true);
     if (!name.trim()) {
@@ -648,15 +666,19 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     </Screen>
   );
 
-  if (statementSuggestion && !statement) return (
+  if (statementCreation && (completed || !statement)) return (
     <Screen maxWidth="5xl">
-      <ModalHeader title="Add account from statement" closeDisabled={create.isPending} onClose={exit.close} />
+      <ModalHeader title="Add account from statement" closeDisabled={create.isPending || completed} onClose={exit.close} />
       {exit.confirmation}
-      <ErrorNotice message="Account access changed. Return to the statement to try again." />
+      {completed || (statementSuggestion === undefined && !setupError) ? (
+        <Text role="status" accessibilityLiveRegion="polite" className="px-4 py-3 text-sm text-ink-600 dark:text-ink-300">
+          {completed ? 'Returning to Import…' : 'Checking statement setup…'}
+        </Text>
+      ) : <ErrorNotice message="Account access changed. Return to the statement to try again." />}
     </Screen>
   );
 
-  const formInputsLocked = inputsLocked || Boolean(statement && !statementIsCurrent(statement));
+  const formInputsLocked = inputsLocked || statementUnavailable;
   const accountDetails = (
     <>
       <View>

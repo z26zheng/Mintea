@@ -191,7 +191,9 @@ to check them. **Use statement details** corrects an incompatible choice
 and keeps the name and balance you entered. Use the amount owed for
 a card debt or select **Credit balance** for a card in credit. The
 suggestion stays in memory for the current sign-in, household and
-access level. The account form URL contains no statement details.
+access level. The account form URL contains no statement details. If the
+form is reopened without a current suggestion, reopen the statement in
+Import before adding the account.
 
 After saving, choose the new account in Import. A changed account needs
 a fresh selection. Confirm the source and destination, then choose
