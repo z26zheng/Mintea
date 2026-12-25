@@ -23,13 +23,15 @@ const entry = async (db, id) => (await rows(db, `select id, account_id, updated_
   from transactions where id=$1`, [id]))[0];
 const accountRevision = async (db, id) => (await rows(db, 'select updated_at::text as revision from accounts where id=$1', [id]))[0].revision;
 const preview = (db, tx, actor = owner) => asUser(db, actor, () => rows(db,
-  'select source_id, source_revision::text, destination_id, destination_revision::text from preview_manual_transaction_move($1,$2)',
+  `select source_id, source_revision::text, destination_id, destination_revision::text,
+    (to_jsonb(choice)->>'review_generation')::integer as review_generation
+    from preview_manual_transaction_move($1,$2) choice`,
   [tx.id, tx.revision]));
 const reviewArgs = (tx, target) => [
   tx.id, tx.revision, target.source_id, target.source_revision, target.destination_id, target.destination_revision,
 ];
 const prepare = (db, tx, target, actor = owner) => asUser(db, actor, async () =>
-  (await rows(db, 'select prepare_manual_transaction_move($1,$2,$3,$4,$5,$6) as id', reviewArgs(tx, target)))[0].id);
+  (await rows(db, 'select prepare_manual_transaction_move($1,$2,$3,$4,$5,$6,$7) as id', [...reviewArgs(tx, target), target.review_generation]))[0].id);
 const move = (db, tx, target, requestId, actor = owner) => asUser(db, actor, async () =>
   (await rows(db, 'select move_manual_transaction($1,$2,$3,$4,$5,$6,$7) as id', [...reviewArgs(tx, target), requestId]))[0].id);
 
@@ -76,8 +78,9 @@ test('a duplicate retires only the matching authorization and removing it does n
   const target = choices.find(({ destination_id }) => destination_id === wallet);
   const other = choices.find(({ destination_id }) => destination_id === alternate);
   const superseded = await prepare(db, tx, other);
-  const priorReview = await prepare(db, tx, target);
-  const issued = await prepare(db, tx, target);
+  const latest = async () => (await preview(db, tx)).find(({ destination_id }) => destination_id === wallet);
+  const priorReview = await prepare(db, tx, await latest());
+  const issued = await prepare(db, tx, await latest());
   assert.ok(superseded);
   assert.ok(priorReview);
   assert.ok(issued);
@@ -97,14 +100,42 @@ test('a duplicate retires only the matching authorization and removing it does n
   assert.deepEqual(await pending(db, tx), { review: null, expires: null });
   assert.deepEqual(await entry(db, tx.id), tx);
   await rows(db, 'update transactions set deleted_at = clock_timestamp() where id = $1', [duplicate]);
-  assert.deepEqual((await preview(db, tx)).find(({ destination_id }) => destination_id === wallet), target);
+  assert.deepEqual(await latest(), { ...target, review_generation: target.review_generation + 3 });
   assert.equal(await checkMove(db, tx, target, issued), 'retired');
   assert.equal(await move(db, tx, target, issued), null);
 
-  const replacement = await prepare(db, tx, target);
+  const replacement = await prepare(db, tx, await latest());
   assert.ok(replacement);
   assert.notEqual(replacement, issued);
   assert.equal(await move(db, tx, target, replacement), tx.id);
+}));
+
+test('a delayed choice cannot displace the review made from the same preview or restore a retired one', () => scenario(async (db) => {
+  const wallet = await manualAccount(db);
+  await manualAccount(db, { name: 'Cash box' });
+  const tx = await entry(db, await capture(db));
+  const choices = await preview(db, tx);
+  const target = choices.find(({ destination_id }) => destination_id === wallet);
+  const other = choices.find(({ destination_id }) => destination_id !== wallet);
+  assert.equal(target.review_generation, 0);
+  assert.equal(other.review_generation, target.review_generation);
+  const issued = await prepare(db, tx, target);
+  const active = await pending(db, tx);
+  for (const stale of [target, other, { ...other, review_generation: null }, { ...other, review_generation: -1 }]) {
+    await assert.rejects(prepare(db, tx, stale), { code: '40001' });
+    assert.deepEqual(await pending(db, tx), active);
+  }
+  assert.equal(await checkMove(db, tx, target, issued), 'unconfirmed');
+  const updated = (await preview(db, tx)).find(({ destination_id }) => destination_id === wallet);
+  assert.equal(updated.review_generation, 1);
+  await rows(db, "update manual_transaction_requests set pending_move_expires_at=clock_timestamp()-interval '1 second' where transaction_id=$1", [tx.id]);
+  assert.equal(await checkMove(db, tx, target, issued), 'retired');
+  await assert.rejects(prepare(db, tx, other), { code: '40001' });
+  assert.deepEqual(await pending(db, tx), { review: null, expires: null });
+  const next = await prepare(db, tx, updated);
+  await assert.rejects(prepare(db, tx, target), { code: '40001' });
+  assert.equal(await move(db, tx, updated, next), tx.id);
+  assert.equal((await entry(db, tx.id)).account_id, wallet);
 }));
 
 test('expired authorizations retire through check and write, with a bounded pending receipt', () => scenario(async (db) => {
@@ -124,7 +155,7 @@ test('expired authorizations retire through check and write, with a bounded pend
     else assert.equal(await move(db, tx, target, issue), null);
     assert.deepEqual(await pending(db, tx), { review: null, expires: null });
     const expired = issue;
-    issue = await prepare(db, tx, target);
+    issue = await prepare(db, tx, (await preview(db, tx))[0]);
     assert.notEqual(issue, expired);
     slot = await pending(db, tx);
     assert.equal(await move(db, tx, target, expired), null);

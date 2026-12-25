@@ -149,8 +149,10 @@ discard it before leaving. Absence of a confirmation is inconclusive.
 
 For an eligible manual entry, open **Actions → Move to another account**.
 Choose a destination, check both names and confirm **Move transaction**.
-Choosing an account opens a ten-minute review. Choosing again, even on
-another device, replaces the previous review. If the review expires,
+Choosing an account opens a ten-minute review. Choosing again from a
+refreshed list, even on another device, replaces the previous review.
+If two choices use the same list, only the first one the server accepts
+takes effect. Refresh before choosing again. If the review expires,
 select the destination again before confirming.
 The original entry, its tags and its private receipts stay together. Account
 balances are recorded separately. If Activity was filtered to the original
@@ -175,7 +177,7 @@ If a rename or another change invalidates that request,
 the server retires it before allowing a fresh review. A delayed copy of
 the old request can no longer move the purchase.
 
-[Move checks](../../supabase/migrations/20261222134000_move_manual_transaction.sql) · [Interrupted moves](../../supabase/migrations/20261225141500_check_manual_transaction_move.sql) · [Expiring confirmations](../../supabase/migrations/20261225143000_bound_manual_transaction_moves.sql)
+[Move checks](../../supabase/migrations/20261222134000_move_manual_transaction.sql) · [Interrupted moves](../../supabase/migrations/20261225141500_check_manual_transaction_move.sql) · [Expiring confirmations](../../supabase/migrations/20261225143000_bound_manual_transaction_moves.sql) · [Concurrent choices](../../supabase/migrations/20261225143500_guard_manual_move_preparation.sql)
 
 ### Remove a recorded transfer
 
