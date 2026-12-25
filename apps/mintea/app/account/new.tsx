@@ -82,7 +82,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     transferSetup?: string; recordActivity?: string; activityReturn?: string;
   }>();
   const { handoff, monitor, revision } = useTransferAccountSetup();
-  const { statementDestination } = useStatementSetup();
+  const { statementDestination, scope: statementAccess } = useStatementSetup();
   const navigation = useNavigation();
   const { key: routeKey } = useRoute();
   const focused = useIsFocused();
@@ -303,7 +303,10 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
   const storageUnavailable = recovery.isError || create.error instanceof AccountRecoveryUnavailable;
   const waitsForRecovery = !earlier && recovery.isPending && !storageUnavailable;
   const needsCheck = Boolean(earlier && checkStatus !== 'missing');
-  const saveBlocked = !creationScope || Boolean(statementSuggestion && (!statementIsCurrent(statement) || statementMismatch)) ||
+  // React reconnects layout effects after revealing a hidden screen. Render
+  // from the verified scope now, and keep live refs for event and async guards.
+  const statementUnavailable = Boolean(statementSuggestion && (!statement || !focused || !statementAccess));
+  const saveBlocked = !creationScope || statementUnavailable || statementMismatch ||
     waitsForRecovery || needsCheck || forgetting || inactiveConflict || (earlierAttempt && !earlier);
   const inputsLocked = create.isPending || Boolean(saveIssue) || completed;
   const exit = useDraftExit({
@@ -656,7 +659,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     </Screen>
   );
 
-  const formInputsLocked = inputsLocked || Boolean(statement && !statementIsCurrent(statement));
+  const formInputsLocked = inputsLocked || statementUnavailable;
   const accountDetails = (
     <>
       <View>

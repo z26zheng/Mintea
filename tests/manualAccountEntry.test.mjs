@@ -270,7 +270,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     '../../components/useDraftExit': { useDraftExit: (input) => { draftExit = input; return {}; } },
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed, recording,
       finish: (saved) => { completed = true; recording = saved; }, take: () => { if (taken) return false; taken = true; return true; },
-    }), useStatementSetup: () => ({ statementDestination }), useTransferAccountSetup: () => ({ monitor, revision: access.revision, handoff: {
+    }), useStatementSetup: () => ({ statementDestination, scope: monitor.verifiedScope() }), useTransferAccountSetup: () => ({ monitor, revision: access.revision, handoff: {
       confirm: (...args) => transferConfirmations.push(args), destinationCurrency: () => destinationCurrency,
     } }),
     },
@@ -328,6 +328,11 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     changeSession() { sessionScope = {}; },
     endCurrentSession() { currentSession = false; },
     blur() { focused = false; render(); },
+    refocus() { focused = true; return render(); },
+    hide() {
+      for (const effect of effectSlots.values()) effect.cleanup?.();
+      effectSlots.clear();
+    },
     unmount() { for (const effect of effectSlots.values()) effect.cleanup?.(); },
     disconnect() { online = false; },
     receipt(result) { receipt = result; },
@@ -725,6 +730,46 @@ test('a card statement starts compact and can review or restore the matching typ
   screen('Add account').onPress();
   assert.deepEqual(entry.writes.map(({ type, currency, balanceCents }) => ({ type, currency, balanceCents })),
     [{ type: 'credit', currency: 'CAD', balanceCents: 2523 }]);
+});
+
+test('a same-revision return unlocks a verified statement form on its first render', () => {
+  const entry = accountEntry('web', { previousRoute: 'import', width: 320 });
+  entry.statementDestination.accountCreation.remember({
+    originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope,
+    type: 'depository', currency: 'CAD',
+  });
+  entry.render();
+  const first = entry.render();
+  first('Account name').onChangeText('Cedar checking');
+  first('Balance held (CAD)').onChangeText('19.50');
+  const ready = entry.render();
+  assert.equal(ready('Add account').disabled, false);
+
+  entry.blur();
+  ready('Add account').onPress();
+  assert.deepEqual(entry.writes, []);
+  const resumed = entry.refocus();
+  assert.equal(resumed('Account name').editable, true);
+  assert.equal(resumed('Account name').value, 'Cedar checking');
+  assert.equal(resumed('Add account').disabled, false);
+
+  entry.access.status = 'checking';
+  const verifying = entry.render();
+  assert.equal(verifying('Account name').editable, false);
+  assert.equal(verifying('Add account').disabled, true);
+  resumed('Add account').onPress();
+  assert.deepEqual(entry.writes, []);
+
+  // A hidden React tree disconnects layout effects, preserving its state.
+  entry.hide();
+  entry.access.status = 'ready';
+  const visible = entry.render();
+  assert.equal(visible('Account name').editable, true);
+  assert.equal(visible('Balance held (CAD)').value, '19.50');
+  assert.equal(visible('Add account').disabled, false);
+  visible('Add account').onPress();
+  assert.deepEqual(entry.writes.map(({ currency, balanceCents }) => ({ currency, balanceCents })),
+    [{ currency: 'CAD', balanceCents: 1950 }]);
 });
 
 test('statement setup rejects stale review and save presses after sign-out or a household access change', async () => {
