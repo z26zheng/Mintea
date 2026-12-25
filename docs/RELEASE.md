@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225164000` after all 245
+The current candidate requires contract `20261225164000` after all 246
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -248,9 +248,10 @@ migrations and the exact build revision on the schema and Edge Functions.
    Verify `20261225134000`, then apply the
    [interrupted move check](../supabase/migrations/20261225141500_check_manual_transaction_move.sql).
    Verify `20261225141500` and apply the
-   [move authorization patch](../supabase/migrations/20261225143000_bound_manual_transaction_moves.sql).
-   It preserves this contract and clears the deployment revision. Verify both
-   migration records, a single pending authorization per transaction and
+   [move authorization patch](../supabase/migrations/20261225143000_bound_manual_transaction_moves.sql),
+   followed by the [concurrent move review check](../supabase/migrations/20261225143500_guard_manual_move_preparation.sql).
+   Both preserve this contract and clear the deployment revision. Verify
+   all three migration records, a single pending authorization per transaction and
    rejection of expired or superseded confirmations. A move completed before
    the patch must still be recoverable. An unconfirmed legacy request requires
    a new review.
