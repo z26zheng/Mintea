@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { resolveObjectURL } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
@@ -8,14 +9,14 @@ import * as journalDomain from '../packages/core/src/domain/creditJournal.ts';
 const original = { id: 'score-1', revision: 1, score: 700, asOf: '2026-12-01', bureau: 'Experian', model: 'FICO_SCORE_8' };
 const initial = { userId: 'reader', today: '2026-12-24', entries: [original], reviewed: {}, reviewRevisions: {} };
 
-function load(path, modules, browserDocument) {
+function load(path, modules, browserDocument, browserWindow) {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
   const exports = {};
-  new Function('require', 'exports', 'document', outputText)((name) => {
+  new Function('require', 'exports', 'document', 'window', outputText)((name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports, browserDocument);
+  }, exports, browserDocument, browserWindow);
   return exports;
 }
 
@@ -300,6 +301,20 @@ test('Sandbox explains that the score is optional and availability is a request 
   assert.ok(text('one fictional report from the selected bureau'));
   assert.ok(text('may include a VantageScore 4.0'));
   assert.ok(text('only the selected fictional bureau file'));
+  assert.ok(text('real verification text to the preapproved test phone'));
+  assert.ok(text('Spinwheel’s standard authorization'));
+  assert.ok(text('from any consumer reporting agency'));
+  assert.equal(screen.query('OfficialLink', 'Spinwheel End User Agreement').url, 'https://spinwheel.io/legal/end-user-agreement');
+  assert.equal(screen.query('Button', 'Send verification text').disabled, true);
+  screen.query('CreditOptions', 'Test bureau').change('Equifax');
+  await screen.press('Pressable', 'checkbox');
+  assert.equal(screen.query('Button', 'Send verification text').disabled, false);
+  screen.query('CreditOptions', 'Test bureau').change('TransUnion');
+  assert.equal(screen.query('Button', 'Send verification text').disabled, true);
+  const simulation = await testReportWorkspace([reportStatus(reportMode)]);
+  await simulation.press('Button', 'Review test access');
+  assert.equal(simulation.query('OfficialLink', 'Spinwheel End User Agreement'), undefined);
+  assert.equal(simulation.query('Button', 'Send verification text'), undefined);
   assert.deepEqual(screen.requests.map(({ action }) => action), ['status']);
   const limited = await testReportWorkspace([reportStatus({ ...mode, nextPull: '2099-01-01T00:00:00Z' })]);
   assert.equal(limited.query('Button', 'Review test access'), undefined);
@@ -368,9 +383,26 @@ async function creditRoute({ platform = 'ios' } = {}) {
   const reads = [];
   const writes = [];
   const files = [];
+  const handoffs = [];
   const focus = [];
   const reader = { journal: initial, availability: Promise.resolve(), current: true, online: true,
     focused: true, visible: true, appState: 'active', locked: false, scope: {}, resume: 0 };
+  const browserDocument = Object.defineProperty(Object.assign(new EventTarget(), {
+    body: { appendChild() {} },
+    createElement(tag) {
+      assert.equal(tag, 'a');
+      return {
+        click() { files.push({ name: this.download, blob: resolveObjectURL(this.href) }); },
+        remove() {},
+      };
+    },
+  }), 'visibilityState', { get: () => reader.visible ? 'visible' : 'hidden' });
+  const browserWindow = Object.assign(new EventTarget(), {
+    setTimeout(cleanup) {
+      reader.afterFileHandoff?.();
+      cleanup();
+    },
+  });
   const device = { appState: 'active', get nativeResumeGeneration() { return reader.resume; },
     getSnapshot: () => ({ appState: reader.appState, locked: reader.locked, nativeResumeGeneration: reader.resume }) };
   let stateIndex;
@@ -392,8 +424,18 @@ async function creditRoute({ platform = 'ios' } = {}) {
     } };
   } };
   const requestDeadline = load('../apps/mintea/lib/requestDeadline.ts', {});
-  const { prepareFileHandoff } = load('../apps/mintea/lib/fileHandoff.ts', { './requestDeadline': requestDeadline });
-  const { saveTextFile } = load('../apps/mintea/lib/saveFile.ts', {
+  const fileHandoff = load('../apps/mintea/lib/fileHandoff.ts', { './requestDeadline': requestDeadline }, browserDocument, browserWindow);
+  const { prepareFileHandoff } = fileHandoff;
+  const webDownload = load('../apps/mintea/lib/webDownload.ts', {
+    './webAuthStorage': { async withBrowserAuthLock(handoff) {
+      await reader.waitForFileLock?.();
+      return handoff();
+    } },
+  }, browserDocument, browserWindow);
+  const { saveTextFile } = platform === 'web' ? load('../apps/mintea/lib/saveFile.web.ts', {
+    './webDownload': webDownload,
+    './fileHandoff': fileHandoff,
+  }) : load('../apps/mintea/lib/saveFile.ts', {
     './nativeFiles': {
       async sharePrivateFile(name, contents, mime, { isCurrent, verifyBeforeHandoff, handoff }) {
         await prepareFileHandoff(async signal => {
@@ -403,6 +445,7 @@ async function creditRoute({ platform = 'ios' } = {}) {
         if (!isCurrent() || handoff.signal.aborted) return false;
         handoff.onHandoff();
         files.push({ name, contents, mime });
+        await reader.openShare?.();
         return true;
       },
     },
@@ -446,10 +489,14 @@ async function creditRoute({ platform = 'ios' } = {}) {
     '../lib/breakpoints': { useBreakpoint: () => ({ width: 320, fontScale: 1 }) },
     '../lib/deviceLock': { useDeviceLock: () => device },
     '../lib/deviceLockState': { deviceLockCoversSession: (lock) => Boolean(lock.locked) },
+    '../lib/fileHandoff': fileHandoff,
     '../lib/requestDeadline': requestDeadline,
-    '../lib/saveFile': { saveTextFile },
+    '../lib/saveFile': { saveTextFile(...args) {
+      handoffs.push(args[5]);
+      return saveTextFile(...args);
+    } },
     '../lib/useDismiss': { useDismiss: () => () => {} },
-  }, { get visibilityState() { return reader.visible ? 'visible' : 'hidden'; } });
+  }, browserDocument, browserWindow);
 
   function close() {
     cleanups.splice(0).forEach(cleanup => cleanup());
@@ -488,7 +535,13 @@ async function creditRoute({ platform = 'ios' } = {}) {
   };
   render();
   await new Promise(setImmediate);
-  return { reader, reads, writes, files, focus, scores, find, refresh, render, close, scene: () => scene };
+  return { reader, reads, writes, files, handoffs, focus, scores, find, refresh, render, close, scene: () => scene,
+    browserBlur: () => browserWindow.dispatchEvent(new Event('blur')),
+    changeVisibility(visible) {
+      reader.visible = visible;
+      browserDocument.dispatchEvent(new Event('visibilitychange'));
+    },
+  };
 }
 
 test('a credit export checks the journal immediately before handoff and rejects a newly changed copy', async () => {
@@ -549,6 +602,71 @@ test('a credit export rechecks route focus, visibility and device lock immediate
     assert.deepEqual(screen.files, []);
     screen.close();
   }
+});
+
+test('a browser blur or brief hide cancels credit export during verification and the auth lock wait', async () => {
+  for (const stage of ['verification', 'auth lock']) {
+    for (const event of ['blur', 'visibilitychange']) {
+      const screen = await creditRoute({ platform: 'web' });
+      const entered = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      const interrupt = () => {
+        if (event === 'blur') screen.browserBlur();
+        else {
+          screen.changeVisibility(false);
+          screen.changeVisibility(true);
+        }
+      };
+      if (stage === 'verification') {
+        screen.reader.read = async signal => {
+          entered.resolve(signal);
+          await resume.promise;
+          return { status: 200, data: initial, error: null };
+        };
+      } else {
+        screen.reader.waitForFileLock = () => {
+          entered.resolve();
+          return resume.promise;
+        };
+      }
+      const attempt = screen.scores().download();
+      const settled = stage === 'verification' ? assert.rejects(attempt, /The export check ended/) : attempt;
+      const verification = await entered.promise;
+      assert.equal(screen.handoffs[0].signal.aborted, false);
+      interrupt();
+      assert.equal(screen.handoffs[0].signal.aborted, true);
+      if (verification) assert.equal(verification.aborted, true);
+      assert.equal(screen.reader.focused, true);
+      resume.resolve();
+      await settled;
+      assert.deepEqual(screen.files, []);
+
+      screen.reader.read = undefined;
+      screen.reader.waitForFileLock = undefined;
+      // Runs after the click and onHandoff, before saveTextFile settles.
+      screen.reader.afterFileHandoff = interrupt;
+      await screen.scores().download();
+      assert.equal(screen.handoffs[1].signal.aborted, false);
+      assert.equal(screen.files.length, 1);
+      assert.equal(screen.files[0].name, 'mintea-credit-history.json');
+      assert.equal(await screen.files[0].blob.text(), journalDomain.creditJournalExport(initial));
+      screen.close();
+    }
+  }
+});
+
+test('closing the credit workspace after handoff leaves the native share active', async () => {
+  const screen = await creditRoute();
+  const chooser = Promise.withResolvers();
+  screen.reader.openShare = () => chooser.promise;
+  const attempt = screen.scores().download();
+  await new Promise(setImmediate);
+  assert.equal(screen.files.length, 1);
+  assert.equal(screen.handoffs[0].signal.aborted, false);
+  screen.close();
+  assert.equal(screen.handoffs[0].signal.aborted, false);
+  chooser.resolve();
+  await attempt;
 });
 
 test('refocusing between verification and handoff never revives a retired credit export', async () => {

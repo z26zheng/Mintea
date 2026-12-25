@@ -709,6 +709,27 @@ test('a CSV handoff checks the caller and foreground again after sharing availab
   }
 });
 
+test('a transient failed native check cannot skip verification and then present the file', async () => {
+  const shares = device.shared.length;
+  let checks = 0;
+  const original = Object.getOwnPropertyDescriptor(device.appState, 'currentState');
+  Object.defineProperty(device.appState, 'currentState', { get: () => ++checks === 2 ? 'inactive' : 'active' });
+  let verified = 0;
+  const verify = async () => { verified++; };
+  try {
+    assert.equal(await saveTextFile('mintea-accounts.csv', 'retired', 'text/csv', undefined, verify), false);
+    assert.equal(device.shared.length, shares);
+    assert.equal(device.storage.size, 0);
+    assert.equal(verified, 0);
+  } finally {
+    Object.defineProperty(device.appState, 'currentState', original);
+  }
+
+  assert.equal(await saveTextFile('mintea-accounts.csv', 'fresh', 'text/csv', undefined, verify), true);
+  assert.equal(verified, 1);
+  assert.equal(device.shared.at(-1).content, 'fresh');
+});
+
 test('Android file access remains valid briefly after chooser dismissal, then expires', async (t) => {
   device.platform.OS = 'android';
   t.mock.timers.enable({ apis: ['setTimeout'] });

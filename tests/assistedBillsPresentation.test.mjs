@@ -21,11 +21,26 @@ const ready = {
 };
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
-  resolveOutcome, readRequest, prepareSave, readHistory, historyState = {}, followUpState = {} } = {}) {
+  resolveOutcome, readRequest, prepareSave, openShare, configured = true, readHistory, historyState = {}, followUpState = {} } = {}) {
   const state = [];
   const refs = [];
   const layouts = [];
   const blur = new Set();
+  const appChanges = new Set();
+  const browserWindow = new EventTarget();
+  const browserDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const fileHandoff = {};
+  const handoffSource = readFileSync(new URL('../lib/fileHandoff.ts', directory), 'utf8');
+  const fileHandoffJs = ts.transpileModule(handoffSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  new Function('require', 'exports', 'window', 'document', fileHandoffJs)(name => {
+    assert.equal(name, './requestDeadline');
+    return { withRequestDeadline };
+  }, fileHandoff, browserWindow, browserDocument);
+  const appState = { currentState: 'active', addEventListener(event, listener) {
+    assert.equal(event, 'change');
+    appChanges.add(listener);
+    return { remove: () => appChanges.delete(listener) };
+  } };
   const viewer = { session: { user: { id: 'private-user' } }, id: 'private-user', mfaStatus: 'ready', scope: {}, current: true, focused: true };
   const navigation = {
     isFocused: () => viewer.focused,
@@ -64,7 +79,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View',
+    'react-native': { Platform: { OS: platform }, AppState: appState, Pressable: 'Pressable', Text: 'Text', View: 'View',
       Linking: { openURL: async (url) => { calls.links.push(url); } } },
     '@tanstack/react-query': {
       useQuery: (options) => {
@@ -110,15 +125,22 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       },
       assistedBillHistory: async (_client, cursor, signal) => readHistory?.(cursor, signal) ?? cases,
     },
-    '../lib/auth': { useAuth: () => ({ client: {}, session: viewer.session, queryViewer: viewer.id,
-      mfaStatus: viewer.mfaStatus, sessionScope: viewer.scope, isCurrentSession: () => viewer.current }) },
+    '../lib/auth': { useAuth: () => {
+      assert.ok(configured, 'The demo has no AuthProvider');
+      return { client: {}, session: viewer.session, queryViewer: viewer.id, mfaStatus: viewer.mfaStatus,
+        sessionScope: viewer.scope, isCurrentSession: () => viewer.current };
+    } },
+    '../lib/fileHandoff': fileHandoff,
+    '../lib/supabase': { isSupabaseConfigured: configured },
     '../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
     '../lib/saveFile': { saveTextFile: async (name, contents, mime, current, _verify, handoff) => {
       await prepareSave?.(handoff);
       if (current && !current()) return false;
+      handoff?.onHandoff();
       calls.saves.push([name, contents, mime]);
+      await openShare?.();
       return true;
     } },
     './BillPrivateRequest': { BillPrivateRequest: 'BillPrivateRequest' },
@@ -131,10 +153,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', 'setInterval', outputText)((name) => {
+  new Function('require', 'exports', 'setInterval', 'document', outputText)((name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports, (...args) => setInterval(...args).unref());
+  }, exports, (...args) => setInterval(...args).unref(), browserDocument);
 
   function render(component, props) {
     index = 0;
@@ -163,7 +185,13 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   return { render, calls, viewer, followUp: exports.useAssistedBillFollowUp, blur: () => {
     viewer.focused = false;
     blur.forEach(listener => listener());
-  } };
+  }, browserBlur() { browserWindow.dispatchEvent(new Event('blur')); }, changeVisibility(state) {
+    browserDocument.visibilityState = state;
+    browserDocument.dispatchEvent(new Event('visibilitychange'));
+  }, appChanges, changeAppState(state) {
+    appState.currentState = state;
+    appChanges.forEach(listener => listener(state));
+  }, unmount() { layouts.forEach(layout => layout.clean?.()); } };
 }
 
 const target = { billId: 'own-plan', revision: 'current', kind: 'negotiate' };
@@ -529,6 +557,93 @@ test('a signed-out reader can still save the public request template', async () 
   render().get('Button', 'Save request file').onPress();
   await flush();
   assert.deepEqual(fixture.calls.saves, [['mintea-lower-price-request.txt', concierge.assistedBillRequestFile('negotiate'), 'text/plain']]);
+});
+
+test('public Help templates open and save without AuthProvider on web and native', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const [kind, filename] of [['cancel', 'mintea-cancellation-request.txt'], ['negotiate', 'mintea-lower-price-request.txt']]) {
+      const fixture = harness('BillPrivateRequest', { platform, configured: false });
+      const render = () => fixture.render('BillPrivateRequest', { kind });
+      render().get('Pressable', 'button').onPress();
+      assert.ok(render().text.includes(concierge.assistedBillRequest(kind)));
+      render().get('Button', 'Save request file').onPress();
+      await flush();
+      assert.deepEqual(fixture.calls.saves, [[filename, concierge.assistedBillRequestFile(kind), 'text/plain']]);
+      fixture.unmount();
+    }
+  }
+});
+
+test('a browser blur or brief hide cancels a pending bill file without canceling a fresh handoff', async () => {
+  for (const event of ['blur', 'visibilitychange']) {
+    const preparation = Promise.withResolvers();
+    const completion = Promise.withResolvers();
+    const handoffs = [];
+    const fixture = harness('BillPrivateRequest', { prepareSave: options => {
+      handoffs.push(options);
+      if (handoffs.length === 1) return preparation.promise;
+    }, openShare: () => completion.promise });
+    const interrupt = () => {
+      if (event === 'blur') fixture.browserBlur();
+      else {
+        fixture.changeVisibility('hidden');
+        fixture.changeVisibility('visible');
+      }
+    };
+    const render = () => fixture.render('BillPrivateRequest', { kind: 'cancel' });
+    render().get('Pressable', 'button').onPress();
+    render().get('Button', 'Save request file').onPress();
+    assert.equal(handoffs[0].signal.aborted, false);
+    interrupt();
+    assert.equal(handoffs[0].signal.aborted, true);
+    assert.equal(fixture.viewer.focused, true);
+    preparation.resolve();
+    await flush();
+    assert.deepEqual(fixture.calls.saves, []);
+
+    render().get('Button', 'Save request file').onPress();
+    await flush();
+    assert.equal(fixture.calls.saves.length, 1);
+    interrupt();
+    fixture.unmount();
+    assert.equal(handoffs[1].signal.aborted, false);
+    completion.resolve();
+    await flush();
+  }
+});
+
+test('a signed-out native bill share retires on backgrounding and a fresh attempt survives the chooser', async () => {
+  const preparation = Promise.withResolvers();
+  const chooser = Promise.withResolvers();
+  const handoffs = [];
+  const fixture = harness('BillPrivateRequest', { platform: 'ios', prepareSave: options => {
+    handoffs.push(options);
+    if (handoffs.length === 1) return preparation.promise;
+  }, openShare: () => chooser.promise });
+  fixture.viewer.session = null;
+  fixture.viewer.current = false;
+  const render = () => fixture.render('BillPrivateRequest', { kind: 'cancel' });
+  render().get('Pressable', 'button').onPress();
+  render().get('Button', 'Save request file').onPress();
+  fixture.changeAppState('inactive');
+  fixture.changeAppState('background');
+  fixture.changeAppState('active');
+  assert.equal(fixture.viewer.focused, true);
+  assert.equal(handoffs[0].signal.aborted, true);
+  preparation.resolve();
+  await flush();
+  assert.deepEqual(fixture.calls.saves, []);
+
+  render().get('Button', 'Save request file').onPress();
+  await flush();
+  assert.equal(fixture.calls.saves.length, 1);
+  fixture.changeAppState('background');
+  fixture.blur();
+  fixture.unmount();
+  assert.equal(fixture.appChanges.size, 0);
+  assert.equal(handoffs[1].signal.aborted, false);
+  chooser.resolve();
+  await flush();
 });
 
 test('offer review includes total cost and material terms without accepting or saving a schedule', async () => {

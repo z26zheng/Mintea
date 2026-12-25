@@ -141,7 +141,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   let frameId = 0;
   let creationId = 0;
   const result = {
-    data, historyStatus, reviewScope: 'reader.home', hasScope: true, savingsCheck: {},
+    data, historyStatus, reviewScope: 'reader.home', hasScope: true, savingsCheck: {}, hasSavedBillSchedules: false,
     verifiedScope: { userId: 'reader', householdId: 'home' },
     resetSave() {}, refetch() { retries++; },
     refetchTracking(options) { trackingRefreshes.push(options); },
@@ -1832,6 +1832,40 @@ test('Upcoming uses its summary status alone and Manage preserves verified sched
   ui.result.historyStatus = 'ready';
   assert.ok(ui.render().find('Pressable', 'Tracked (1)'));
   assert.ok(ui.render().find('Pressable', 'Estimates (0)'));
+});
+
+test('Bills only suggests first-time tracking when the verified schedule has no plans or estimates', () => {
+  const ui = workspace({ historyStatus: 'ready' });
+  const summary = () => ui.render().find('BillSummary');
+  assert.equal(summary().needsSetup, true);
+  for (const historyStatus of ['checking', 'partial', 'unavailable']) {
+    ui.result.historyStatus = historyStatus;
+    assert.equal(summary().needsSetup, false);
+  }
+  ui.result.historyStatus = 'ready';
+  ui.result.hasSavedBillSchedules = undefined;
+  assert.equal(summary().historyStatus, 'checking');
+  assert.equal(summary().needsSetup, false);
+  ui.result.hasSavedBillSchedules = true;
+  assert.equal(summary().historyStatus, 'ready');
+  assert.equal(summary().needsSetup, false);
+  ui.result.hasSavedBillSchedules = false;
+  const confirmed = { bill, date: today, nominalDate: today, status: 'paid', amountCents: 3200 };
+  ui.data.tracked = [bill];
+  ui.data.events = [confirmed];
+  assert.equal(summary().count, 0);
+  assert.equal(summary().needsSetup, false);
+  ui.data.tracked = [];
+  ui.data.events = [];
+
+  for (const source of ['hidden', 'suggestions', 'overdueEstimates']) {
+    ui.data[source] = [source === 'hidden' ? bill : { ...bill, plan: null }];
+    assert.equal(summary().needsSetup, false, source);
+    ui.data[source] = [];
+  }
+  ui.data.upcoming = [{ ...confirmed, status: 'expected', bill: { ...bill, plan: null } }];
+  assert.equal(summary().count, 1);
+  assert.equal(summary().needsSetup, false);
 });
 
 test('rendered focus starts tracking refreshes and a blur cancels calendar export', async () => {

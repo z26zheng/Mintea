@@ -450,6 +450,8 @@ export function useRecurringBills(
     offline,
     historyStatus,
     historyError: historyStatus === 'unavailable',
+    hasSavedBillSchedules: trackingReady && tracking.data
+      ? tracking.data.plans.some(({ state }) => state === 'tracked' || state === 'hidden') : undefined,
     subscriptionSavingsReady: historyStatus === 'ready' && trackingReady,
     subscriptionHistory,
     isRefreshing: profile.isRefetching || history.isRefetching || tracking.isRefetching || reviewQuery.isRefetching,

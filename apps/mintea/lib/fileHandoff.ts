@@ -14,6 +14,25 @@ export class FileVerificationTimeout extends Error {
   }
 }
 
+/** Retire a pending browser export even if focus returns before its next check. */
+export function watchBrowserFileHandoff(controller: AbortController) {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || controller.signal.aborted) return;
+  const abort = () => controller.abort();
+  const visibility = () => {
+    if (document.visibilityState !== 'visible') abort();
+  };
+  const stop = () => {
+    window.removeEventListener('blur', abort);
+    document.removeEventListener('visibilitychange', visibility);
+    controller.signal.removeEventListener('abort', stop);
+  };
+  window.addEventListener('blur', abort);
+  document.addEventListener('visibilitychange', visibility);
+  controller.signal.addEventListener('abort', stop, { once: true });
+  visibility();
+  return stop;
+}
+
 /** Bound the cancellable part of export. The share sheet has its own lifetime. */
 export async function prepareFileHandoff<T>(run: (signal: AbortSignal) => Promise<T>, handoff?: FileHandoff) {
   const controller = new AbortController();

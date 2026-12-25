@@ -43,7 +43,23 @@ python3 scripts/check-store-submission.py android "$PLAY_AAB" \
 ```
 
 The check validates the embedded EAS project, signing, package and listing
-text. For an IPA with the iOS Plaid return enabled, supply the build's
+text. It also requests `/`, `/help`, `/privacy` and `/delete-account` from the
+approved site without signing in. Each URL must serve HTML directly over
+HTTPS, declare its own canonical URL, and show the configured publisher and
+support mailbox with JavaScript disabled. The pages must point to the same
+web client, and the deletion page must link to the private browser review.
+The check requests each distinct linked Expo script and stylesheet once
+from the same origin. It rejects redirects, missing files, unexpected
+content types and HTML fallbacks. It checks the start of each response.
+Use the browser to verify the full bundles and any code loaded on demand.
+
+Use the same public site and publisher settings as the signed build. For a
+standalone check after the website deploy, run
+`node scripts/check-client-export.mjs store-site`. Open the pages in a browser
+to verify the interactive flow. Confirm the publisher receives and can answer
+support mail.
+
+For an IPA with the iOS Plaid return enabled, supply the build's
 `MINTEA_PLAID_IOS_TEAM_ID` and `EXPO_PUBLIC_MINTEA_SITE_URL`. The check
 fetches the website's published Apple association and verifies the team,
 app and exact `/link/ios` path. Confirm Apple CDN propagation and test the

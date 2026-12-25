@@ -204,7 +204,8 @@ function NextMonthBills({ entries, today }: { entries: NextBill[]; today: string
   );
 }
 
-export function ComingUp({ entries, today, onPress, onDay, onAdd, fallback }: {
+export function ComingUp({ entries, today, onPress, onDay, onAdd, hasTrackedBills, fallback }: {
+  hasTrackedBills?: boolean;
   entries: NextBill[];
   today: string;
   onPress: (event: GestureResponderEvent) => void;
@@ -241,7 +242,9 @@ export function ComingUp({ entries, today, onPress, onDay, onAdd, fallback }: {
       ) : (
         <View className="gap-2 px-5 pb-1 sm:px-6">
           <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">
-            No bills expected in the next 30 days. Regular charges will appear as your history grows.
+            {hasTrackedBills === false
+              ? 'Track a bill to see its next payment here. Mintea can also estimate recurring charges from your transactions.'
+              : 'No tracked or estimated payments in the next 30 days.'}
           </Text>
           {onAdd ? (
             <Pressable onPress={onAdd} accessibilityRole="button" className={`min-h-11 justify-center self-start rounded-lg ${focus}`}>

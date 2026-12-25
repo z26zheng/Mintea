@@ -506,6 +506,9 @@ export default function Bills() {
   const month = !staleCalendarReview && monthChoice && (outsideMonth || monthChoice >= earliestMonth && monthChoice <= latestMonth) ? monthChoice : currentMonth;
   const activeDay = selectedBillCalendarDay(staleCalendarReview ? null : selectedDay, data?.today, month);
   const due = data ? upcomingBillWindow(data.upcoming, data.today, days) : null;
+  const summaryHistoryStatus = completeHistory && recurring.hasSavedBillSchedules === undefined ? 'checking' : recurring.historyStatus;
+  const needsBillSetup = Boolean(summaryHistoryStatus === 'ready' && recurring.hasSavedBillSchedules === false && data &&
+    !data.tracked.length && !data.hidden.length && !data.suggestions.length && !data.upcoming.length && !overdueEstimates.length);
   const monthEnd = data ? addBillDays(addBillMonths(month, 1), -1) : '';
   const calendarEvents = data?.events.filter(({ date }) => date >= month && date <= monthEnd) ?? [];
   const selectedEvents = activeDay ? calendarEvents.filter(({ date }) => date === activeDay) : calendarEvents;
@@ -1416,7 +1419,7 @@ export default function Bills() {
 
               {mode === 'upcoming' && due ? (
                 <BillSummary headingRef={upcomingHeading} totals={due.totals} start={data.today} end={due.end} count={due.upcoming.length}
-                  trackedCount={due.trackedCount} days={days} historyStatus={recurring.historyStatus} onDays={setDays}
+                  trackedCount={due.trackedCount} needsSetup={needsBillSetup} days={days} historyStatus={summaryHistoryStatus} onDays={setDays}
                   onRetry={() => void recurring.refetch()} />
               ) : null}
 
@@ -1536,10 +1539,11 @@ export default function Bills() {
                             <Card className={SURFACE}>
                               <BillEvents events={due.upcoming} today={data.today} completeHistory={completeHistory} agenda {...actions} />
                             </Card>
-                          ) : completeHistory ? (
+                          ) : summaryHistoryStatus === 'ready' ? (
                             <Card className="items-start gap-2 p-4 sm:p-5">
                               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                                {days < 30 && data.upcoming.length ? 'Look a little further ahead' : 'Plan your next payment'}
+                                {needsBillSetup ? 'Set up a bill reminder'
+                                  : days < 30 && data.upcoming.length ? 'Look a little further ahead' : 'Plan your next payment'}
                               </Text>
                               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                                 {days < 30 && data.upcoming.length ? 'There are payments later in the next 30 days.'

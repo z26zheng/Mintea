@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
-import { Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
 import { onlineManager, useQuery } from '@tanstack/react-query';
@@ -29,6 +29,7 @@ import { AccountRow } from '../../components/AccountRow';
 import { AccountOutcomeNotice } from '../../components/accounts/AccountOutcomeNotice';
 import { CombinedNetWorth } from '../../components/accounts/CombinedNetWorth';
 import { CardUsageSummary } from '../../components/accounts/CardUsageSummary';
+import { FittedAccountBalance } from '../../components/accounts/FittedAccountBalance';
 import { PendingMergeDisconnects } from '../../components/PendingMergeDisconnects';
 import { RecentManualAccountRecovery } from '../../components/RecentManualAccountRecovery';
 import { PlaidConnectionFeedback, PlaidConnectOptions } from '../../components/PlaidConnectOptions';
@@ -44,6 +45,9 @@ const groupColors = {
 } as const;
 
 function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitution[]; currency: string }) {
+  const { fontScale } = useWindowDimensions();
+  const nativeScale = Math.max(1, fontScale);
+  const web = Platform.OS === 'web';
   const summary = summarizeNetWorth(accounts);
   const included = accounts.filter((account) => account.include_in_net_worth);
   const excluded = accounts.length - included.length;
@@ -58,17 +62,20 @@ function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitut
   return (
     <Card className="gap-3 px-4 py-3 sm:gap-4 sm:p-6">
       <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1 sm:gap-y-2">
-        <View className="min-w-0 max-w-full gap-0.5">
+        <View className="min-w-0 max-w-full grow gap-0.5 web:basis-[min(100%,14rem)]"
+          style={web ? undefined : { flexBasis: 224 * nativeScale }}>
           <Text className="text-sm font-medium text-ink-600 dark:text-ink-400">Net worth · {currency}</Text>
-          <Money cents={summary.netCents} currency={currency} size="xl" className="tracking-[-1.3px]" />
+          <FittedAccountBalance cents={summary.netCents} currency={currency} />
         </View>
-        <View className="max-w-full flex-row flex-wrap gap-x-6 gap-y-2 sm:gap-x-8">
+        <View className="min-w-0 max-w-full grow flex-row flex-wrap gap-x-6 gap-y-2 web:basis-[min(100%,14rem)] sm:gap-x-8"
+          style={web ? undefined : { flexBasis: 224 * nativeScale }}>
           {[{ label: 'Assets', amount: summary.assetsCents }, {
             label: (summary.liabilitiesCents ?? 0) > 0 ? 'Net credit' : 'Liabilities', amount: summary.liabilitiesCents === null ? null : Math.abs(summary.liabilitiesCents),
           }].map(({ label, amount }) => (
-            <View key={label} className="min-w-0 max-w-full gap-0.5">
+            <View key={label} className="min-w-0 max-w-full grow gap-0.5 web:basis-[min(100%,6.25rem)]"
+              style={web ? undefined : { flexBasis: 100 * nativeScale }}>
               <Text className="text-xs text-ink-600 dark:text-ink-400 sm:text-sm">{label}</Text>
-              <Money cents={amount} currency={currency} className="sm:text-xl" />
+              <FittedAccountBalance cents={amount} currency={currency} size="detail" />
             </View>
           ))}
         </View>

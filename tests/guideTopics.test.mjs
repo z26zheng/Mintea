@@ -31,6 +31,23 @@ test('help finds common tasks, including privacy questions, using only published
   assert.equal(guideResults('privacy', '  '), guides.privacy);
 });
 
+test('interrupted bank help points to the saved connections and distinguishes importing a statement', () => {
+  const topic = guideTopic('help', 'bank-return');
+  for (const query of ['bank connection interrupted', 'expired bank sign in', 'different bank', 'lost bank connection',
+    'bank sign in stuck', 'can’t find my bank', 'Plaid timed out', 'check bank connections']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'bank-return', query);
+  }
+  assert.equal(topic.command, 'bank-settings');
+  assert.deepEqual(workspaceCommands.find(({ id }) => id === topic.command)?.href,
+    { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } });
+  const help = topic.paragraphs.join(' ');
+  assert.match(help, /Check bank connections.*can still finish.*different bank.*different institution/);
+  assert.match(help, /Import statements.*existing account.*manual account/);
+  assert.equal(guideResults('help', 'missing new transactions')[0].id, 'bank');
+  assert.equal(guideResults('help', 'SimpleFIN Bridge')[0].id, 'simplefin');
+  assert.equal(guideResults('help', 'QFX')[0].id, 'import');
+});
+
 test('Settings and Help distinguish one browser’s tabs from sign-out on other devices', () => {
   for (const [topic, queries] of [
     ['session', [

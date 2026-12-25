@@ -25,6 +25,17 @@ back. Manual balances and file imports remain available.
 or carried one forward. Open **View values** for the dates and amounts.
 Choose **View report** on the cash flow card to check the posted entries.
 
+**Why is my bill missing from Upcoming?** Check the dates on **Due soon**.
+An annual renewal may sit outside the next 30 days. Use **Manage** for the
+full schedule. If Mintea asks you to reconnect or retry, wait for an
+updated schedule before treating the window as clear.
+
+**Where should I start with a budget?** Open **Budget** and choose **Set
+monthly cap** for an overall spending limit or **Category limit** for one
+category. On phones, the plan sits above the other tools. Test both
+choices at enlarged text sizes and check that changing orientation keeps
+your draft. [Small-screen checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
+
 **What if the bank stopped syncing?** Check **Accounts** or the bank
 in Settings. If the connection is unsupported, its owner can choose
 **Import statements** and review a file against the existing account.
@@ -43,8 +54,11 @@ Overview puts the queue count next to Add. Open **Tools** for **Weekly
 review**. With an empty queue, the weekly action stays on the toolbar
 where it fits. Profile and privacy remain directly accessible.
 
-**What happens when I return from my bank?** Check the saved connection
-before starting another attempt. The development build includes a
+**What happens when I return from my bank?** If the result is unclear,
+choose **Review bank connections → Check bank connections**. Check the
+saved list before starting another attempt. The earlier bank can still
+appear later. Use **Continue to connect a different bank** only for a
+different institution. The development build includes a
 [web Sandbox return and optional iOS Universal Link](roadmap/P8-connectivity.md#returning-from-bank-sign-in).
 Provider and store verification remain open.
 
