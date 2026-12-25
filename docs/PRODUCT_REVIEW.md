@@ -104,6 +104,17 @@ The legacy production build remains the reference until the custom-domain
 rollout and matching backend are verified. Store signing and provider
 approvals remain separate. [Auth return allowlist](RELEASE.md#auth-return-allowlist)
 
+### Finding an older bill request, December 25
+
+At `cd90c375`, a WebKit check with two fictional household members put
+an offer behind 20 newer closed requests. The owner reached it from
+**Review bill requests** without paging. The other member could not see
+the offer. Closing the request cleared the reminder and left the price
+and scheduled payment unchanged. Both templates downloaded without
+household or offer details. No external billing service was contacted.
+Both workspace type checks and 179 focused tests passed. Live concierge
+service still requires approved providers and staff.
+
 ### Credit, bill requests and account switching, December 25
 
 At `f802319a`, both workspace type checks, 3,768 Node tests, 66 Deno tests,

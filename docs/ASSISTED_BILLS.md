@@ -32,6 +32,14 @@ concierge. Each request requires separate authorization and appears under
 
 The concierge works through the provider’s verified billing channel. In a provider-supported process, a concierge can initiate a handoff for the owner to verify and finish directly. If the provider requires the customer to begin, the concierge supplies the verified next steps. For negotiation, the concierge asks for a nonbinding quote in the schedule’s currency and reports the full terms. The owner decides and confirms any change directly with the provider.
 
+When a private request needs attention, Bills shows **Review bill requests**.
+Open it to see requests with a reply, paused service, or permission that
+has ended. The button shows no provider, amount or case count. The list
+checks older pages until it finds a match. If the check stops, use **Load
+older requests** to continue. **Show all requests** brings back the full
+history and both templates. A plain **Bill requests** button is also
+available when the automatic check cannot confirm the status.
+
 Use **Bill requests** to check status, see what the concierge did, withdraw permission, or record what the provider confirmed. Outcomes update request history. After recording a confirmed cancellation or accepted offer, use the link from the request to review the tracked schedule. A cancellation effective date still goes through the schedule’s confirmation step. Review a negotiated price alongside the next bill before editing the recurring schedule.
 
 Search for **Bill requests**, **Cancel a subscription** or **Compare or
