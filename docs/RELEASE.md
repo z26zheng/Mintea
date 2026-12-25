@@ -215,9 +215,10 @@ integration can start a production build before GitHub Actions finishes.
    Verify `20261224090000` and a cleared deployment revision before
    deploying workers. Confirm that ordinary, filtered and saved searches
    page through equal dates and timestamps without repeating or skipping a
-   row. Have another member split an older purchase. Its allocations
-   should keep the original place in Activity even when filtered by
-   category. Only authenticated users may run the new reads. The previous
+   row. Page a category filter and a saved search through a pair of
+   purchases with the same recorded timestamp. Have another member split
+   the purchase after the cursor. Its allocations should appear once, in
+   the original purchase’s place. Only authenticated users may run the new reads. The previous
    functions must still accept their original cursors. Release web, iOS
    and Android clients after all three reads are available. Use two clients to submit the same amount from
    the same goal revision with distinct requests. Confirm a single

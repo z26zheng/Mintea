@@ -19,9 +19,20 @@ $$;
 revoke all on function public.activity_recorded_at(public.transactions) from public, anon, authenticated, service_role;
 grant execute on function public.activity_recorded_at(public.transactions) to authenticated;
 
+-- The page query has already verified each returned allocation's parent.
+-- Project that purchase ID so PostgREST can preserve the SQL page order.
+create function public.activity_purchase_id(p_entry public.transactions)
+returns uuid language sql immutable security invoker set search_path = '' as $$
+  select coalesce(p_entry.parent_id, p_entry.id);
+$$;
+
+revoke all on function public.activity_purchase_id(public.transactions) from public, anon, authenticated, service_role;
+grant execute on function public.activity_purchase_id(public.transactions) to authenticated;
+
 create or replace function public.read_ledger_transaction_page_v3(
   p_limit integer, p_currency text, p_offset integer default 0, p_before_date date default null,
-  p_before_created_at timestamptz default null, p_before_id uuid default null,
+  p_before_created_at timestamptz default null, p_before_purchase_id uuid default null,
+  p_before_id uuid default null,
   p_search text default null, p_account_ids uuid[] default null, p_category_ids uuid[] default null,
   p_merchant_ids uuid[] default null, p_tag_ids uuid[] default null, p_family_member_id uuid default null,
   p_assigned_review boolean default false, p_start_date date default null, p_end_date date default null,
@@ -61,9 +72,10 @@ returns setof public.transactions language sql stable security invoker set searc
       when 'visible' then not entry.is_hidden and not coalesce(original.is_hidden, false)
       else false end
     and (p_start_date is null or entry.date >= p_start_date) and (p_end_date is null or entry.date <= p_end_date)
-    and (num_nonnulls(p_before_date, p_before_created_at, p_before_id) = 0
-      or (num_nonnulls(p_before_date, p_before_created_at, p_before_id) = 3
-        and (entry.date, coalesce(original.created_at, entry.created_at), entry.id) < (p_before_date, p_before_created_at, p_before_id)))
+    and (num_nonnulls(p_before_date, p_before_created_at, p_before_purchase_id, p_before_id) = 0
+      or (num_nonnulls(p_before_date, p_before_created_at, p_before_purchase_id, p_before_id) = 4
+        and (entry.date, coalesce(original.created_at, entry.created_at), coalesce(original.id, entry.id), entry.id)
+          < (p_before_date, p_before_created_at, p_before_purchase_id, p_before_id)))
     and (coalesce(cardinality(p_account_ids), 0) = 0 or entry.account_id = any(p_account_ids))
     and (coalesce(cardinality(p_category_ids), 0) = 0 or entry.category_id = any(p_category_ids)
       or (entry.category_id is null and exists (
@@ -99,7 +111,7 @@ returns setof public.transactions language sql stable security invoker set searc
           and child.deleted_at is null and (p_visibility <> 'visible' or not child.is_hidden)
           and public.ledger_matches_literal(child, criteria.search)
       )))
-  order by entry.date desc, coalesce(original.created_at, entry.created_at) desc, entry.id desc
+  order by entry.date desc, coalesce(original.created_at, entry.created_at) desc, coalesce(original.id, entry.id) desc, entry.id desc
   limit greatest(1, least(p_limit, 1000)) offset greatest(0, p_offset);
 $$;
 

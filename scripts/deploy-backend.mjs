@@ -343,30 +343,35 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261224080000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224090000'
-    ) and exists (
-      select 1 from pg_catalog.pg_proc field
-      where field.oid = to_regprocedure('public.activity_recorded_at(public.transactions)')
-        and field.prokind = 'f' and not field.prosecdef and field.provolatile = 's'
-        and not field.proretset and field.prorettype = 'timestamptz'::regtype
-        and field.proargmodes is null and field.pronargdefaults = 0 and field.provariadic = 0
-        and 'search_path=""' = any(field.proconfig)
-        and has_function_privilege('authenticated', field.oid, 'EXECUTE')
-        and not has_function_privilege('anon', field.oid, 'EXECUTE')
-        and not has_function_privilege('service_role', field.oid, 'EXECUTE')
-        and not exists (
+    ) and not exists (
+      select 1
+      from (values
+        ('public.activity_recorded_at(public.transactions)', 's', 'timestamptz'::regtype),
+        ('public.activity_purchase_id(public.transactions)', 'i', 'uuid'::regtype)
+      ) as projection(signature, volatility, return_type)
+      left join pg_catalog.pg_proc field on field.oid = to_regprocedure(projection.signature)
+      where field.oid is null or field.prokind <> 'f' or field.prosecdef
+        or field.provolatile::text <> projection.volatility or field.proretset or field.prorettype <> projection.return_type
+        or field.proargnames is distinct from array['p_entry'] or field.proargmodes is not null
+        or field.pronargdefaults <> 0 or field.provariadic <> 0
+        or ('search_path=""' = any(field.proconfig)) is distinct from true
+        or not has_function_privilege('authenticated', field.oid, 'EXECUTE')
+        or has_function_privilege('anon', field.oid, 'EXECUTE')
+        or has_function_privilege('service_role', field.oid, 'EXECUTE')
+        or exists (
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = field.pronamespace and other.proname = field.proname and other.oid <> field.oid
         )
     ) and not exists (
       select 1
       from (values
-        ('public.read_ledger_transaction_page_v3(integer,text,integer,date,timestamptz,uuid,text,uuid[],uuid[],uuid[],uuid[],uuid,boolean,date,date,bigint,bigint,boolean,text,text)',
-          array['p_limit', 'p_currency', 'p_offset', 'p_before_date', 'p_before_created_at', 'p_before_id',
+        ('public.read_ledger_transaction_page_v3(integer,text,integer,date,timestamptz,uuid,uuid,text,uuid[],uuid[],uuid[],uuid[],uuid,boolean,date,date,bigint,bigint,boolean,text,text)',
+          array['p_limit', 'p_currency', 'p_offset', 'p_before_date', 'p_before_created_at', 'p_before_purchase_id', 'p_before_id',
             'p_search', 'p_account_ids', 'p_category_ids', 'p_merchant_ids', 'p_tag_ids', 'p_family_member_id',
             'p_assigned_review', 'p_start_date', 'p_end_date', 'p_min_cents', 'p_max_cents',
-            'p_needs_review', 'p_visibility', 'p_direction'], 18),
-        ('public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid)',
-          array['p_household_id', 'p_id', 'p_revision', 'p_limit', 'p_before_date', 'p_before_created_at', 'p_before_id'], 3)
+            'p_needs_review', 'p_visibility', 'p_direction'], 19),
+        ('public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid,uuid)',
+          array['p_household_id', 'p_id', 'p_revision', 'p_limit', 'p_before_date', 'p_before_created_at', 'p_before_purchase_id', 'p_before_id'], 4)
       ) as activity(signature, argument_names, default_count)
       left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(activity.signature)
       where rpc.oid is null or rpc.prokind <> 'f' or rpc.prosecdef
