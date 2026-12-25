@@ -1,27 +1,36 @@
-const migration = '20261225141500_check_manual_transaction_move.sql';
-const moveArgs = [
+const migration = '20261225143000_bound_manual_transaction_moves.sql';
+const reviewArgs = [
   ['p_id', 'uuid'], ['p_revision', 'timestamptz'],
   ['p_source_id', 'uuid'], ['p_source_revision', 'timestamptz'],
   ['p_destination_id', 'uuid'], ['p_destination_revision', 'timestamptz'],
-  ['p_request_id', 'uuid'],
 ];
+const moveArgs = [...reviewArgs, ['p_request_id', 'uuid']];
+const worker = 'process_manual_transaction_move';
+const signatureFor = (name, args) => `public.${name}(${args.map(([, type]) => type).join(',')})`;
+const workerSignature = signatureFor(worker, [...moveArgs, ['p_action', 'text']]);
 const functions = [
+  ['prepare_manual_transaction_move', reviewArgs, 'plpgsql', 'uuid', true],
   ['move_manual_transaction', moveArgs, 'plpgsql', 'uuid', true],
   ['check_manual_transaction_move', moveArgs, 'sql', 'text', true],
-  ['settle_manual_transaction_move', [...moveArgs, ['p_check_only', 'boolean']], 'plpgsql', 'text', false],
+  [worker, [...moveArgs, ['p_action', 'text']], 'plpgsql', 'text', false],
 ];
 
 export function transactionMoveGuard(migrationDigest) {
   const rpcRows = functions.map(([name, args, language, result, callable]) => {
-    const signature = `public.${name}(${args.map(([, type]) => type).join(',')})`;
     const names = args.map(([param]) => `'${param}'`).join(', ');
     const settings = callable ? `array['search_path=""']` : `array['search_path=""', 'TimeZone=UTC']`;
-    return `('${signature}', array[${names}], '${language}', '${result}'::regtype, ${settings},
+    return `('${signatureFor(name, args)}', array[${names}], '${language}', '${result}'::regtype, ${settings},
         '${migrationDigest(migration, name)}', ${callable})`;
   }).join(',\n      ');
 
   return `
   exists (select 1 from supabase_migrations.schema_migrations where version = '20261225141500')
+  and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225143000')
+  and to_regclass('public.retired_manual_transaction_moves') is null
+  and not exists (
+    select 1 from pg_catalog.pg_proc obsolete
+    where obsolete.pronamespace = 'public'::regnamespace and obsolete.proname = 'settle_manual_transaction_move'
+  )
   and not exists (
     select 1 from (values
       ${rpcRows}
@@ -38,8 +47,7 @@ export function transactionMoveGuard(migrationDigest) {
         and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
         and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.callable
         and (not expected.callable or has_function_privilege(rpc.proowner,
-          to_regprocedure('public.settle_manual_transaction_move(uuid,timestamptz,uuid,timestamptz,uuid,timestamptz,uuid,boolean)'),
-          'EXECUTE') is true)
+          to_regprocedure('${workerSignature}'), 'EXECUTE') is true)
         and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
         and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
         and not exists (
@@ -53,25 +61,40 @@ export function transactionMoveGuard(migrationDigest) {
   )
   and exists (
     select 1 from pg_catalog.pg_class receipt
-    join pg_catalog.pg_attribute transaction_id on transaction_id.attrelid = receipt.oid
-      and transaction_id.attname = 'transaction_id'
-    join pg_catalog.pg_attribute request_id on request_id.attrelid = receipt.oid
-      and request_id.attname = 'request_id'
-    join pg_catalog.pg_constraint primary_key on primary_key.conrelid = receipt.oid
-      and primary_key.contype = 'p' and primary_key.convalidated and not primary_key.condeferrable
-      and primary_key.conkey = array[transaction_id.attnum, request_id.attnum]
-    join pg_catalog.pg_index primary_index on primary_index.indexrelid = primary_key.conindid
-      and primary_index.indisprimary and primary_index.indisvalid
-    join pg_catalog.pg_proc settlement on settlement.oid =
-      to_regprocedure('public.settle_manual_transaction_move(uuid,timestamptz,uuid,timestamptz,uuid,timestamptz,uuid,boolean)')
-      and settlement.proowner = receipt.relowner
-    where receipt.oid = to_regclass('public.retired_manual_transaction_moves')
+    join pg_catalog.pg_proc worker on worker.oid = to_regprocedure('${workerSignature}')
+      and worker.proowner = receipt.relowner
+    where receipt.oid = to_regclass('public.manual_transaction_requests')
       and receipt.relkind = 'r' and receipt.relpersistence = 'p' and receipt.relrowsecurity and not receipt.relforcerowsecurity
-      and transaction_id.atttypid = 'uuid'::regtype and request_id.atttypid = 'uuid'::regtype
+      and not exists (
+        select 1 from (values ('pending_move_review', 'jsonb'::regtype), ('pending_move_expires_at', 'timestamptz'::regtype),
+          ('last_move_review', 'jsonb'::regtype), ('last_move_revision', 'timestamptz'::regtype)) expected(column_name, data_type)
+        where not exists (
+          select 1 from pg_catalog.pg_attribute column_shape
+          where column_shape.attrelid = receipt.oid and column_shape.attname = expected.column_name
+            and column_shape.atttypid = expected.data_type and column_shape.atttypmod = -1
+            and not column_shape.attisdropped and not column_shape.attnotnull and not column_shape.atthasdef
+            and column_shape.attidentity = '' and column_shape.attgenerated = ''
+        )
+      )
+      and exists (
+        select 1 from pg_catalog.pg_constraint primary_key
+        join pg_catalog.pg_index primary_index on primary_index.indexrelid = primary_key.conindid
+          and primary_index.indisprimary and primary_index.indisvalid and primary_index.indisready
+        where primary_key.conrelid = receipt.oid and primary_key.contype = 'p'
+          and primary_key.convalidated and not primary_key.condeferrable
+          and pg_get_constraintdef(primary_key.oid) = 'PRIMARY KEY (user_id, household_id, request_id)'
+      )
+      and exists (
+        select 1 from pg_catalog.pg_constraint pair
+        where pair.conrelid = receipt.oid and pair.conname = 'manual_transaction_requests_move_authorization_pair'
+          and pair.contype = 'c' and pair.convalidated and not pair.connoinherit
+          and regexp_replace(pg_get_expr(pair.conbin, pair.conrelid), '[[:space:]()]', '', 'g')
+            = 'pending_move_reviewISNULL=pending_move_expires_atISNULL'
+      )
       and exists (
         select 1 from pg_catalog.pg_policy gate
         where gate.polrelid = receipt.oid and gate.polname = 'financial_mfa_gate'
-          and gate.polcmd = '*' and not gate.polpermissive and 'authenticated'::regrole::oid = any(gate.polroles)
+          and gate.polcmd = '*' and not gate.polpermissive and gate.polroles = array['authenticated'::regrole::oid]
           and regexp_replace(replace(pg_get_expr(gate.polqual, gate.polrelid),
             ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
             in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
@@ -80,16 +103,9 @@ export function transactionMoveGuard(migrationDigest) {
             in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
       )
       and not exists (
-        select 1 from (values ('anon'), ('authenticated'), ('service_role')) as api(role_name)
+        select 1 from (values ('anon'), ('authenticated')) as api(role_name)
         where has_table_privilege(api.role_name, receipt.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
           or has_any_column_privilege(api.role_name, receipt.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
-      )
-      and exists (
-        select 1 from pg_catalog.pg_constraint link
-        join pg_catalog.pg_attribute transaction_key on transaction_key.attrelid = link.confrelid and transaction_key.attname = 'id'
-        where link.conrelid = receipt.oid and link.contype = 'f' and link.convalidated and link.confdeltype = 'c'
-          and link.conkey = array[transaction_id.attnum] and link.confkey = array[transaction_key.attnum]
-          and link.confrelid = to_regclass('public.transactions')
       )
   )`;
 }

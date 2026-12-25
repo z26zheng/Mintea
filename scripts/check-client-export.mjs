@@ -28,6 +28,7 @@ const vercelPublicSettings = [
 ];
 const publicPageRoutes = ['home', 'help', 'privacy', 'delete-account'];
 const deletionReviewPath = '/security/delete-account';
+const officialStoreOrigin = 'https://mintea-ai.app';
 // Probe the client destination and both shapes of a provider return.
 // All parameters are constants without a real session or verifier. Never
 // execute the resulting page or send a request to an identity provider.
@@ -42,7 +43,12 @@ const authDestinations = [
 const publishedReturns = authDestinations.flatMap((path) => {
   const joiner = path.includes('?') ? '&' : '?';
   return [path, path + joiner + 'code=mintea-static-check', path + joiner + 'error=access_denied'];
-});
+}).concat([
+  '/?code=mintea-static-check',
+  '/?error=access_denied',
+  '/?error_code=otp_expired',
+  '/?error_description=mintea-static-check',
+]);
 const maximumEntryBytes = 24 * 1024 * 1024;
 const maximumPublicAssets = 24;
 const publishedAssetTypes = {
@@ -343,7 +349,7 @@ function checkWebPages(directory, env, files, styles, entries, { origin, contact
   }
 }
 
-function publishedAppEntries(document, pageUrl, path) {
+function publishedAppEntries(document, pageUrl, page) {
   const counts = { script: 0, style: 0 };
   const entries = [];
   let hasScript = false;
@@ -351,7 +357,7 @@ function publishedAppEntries(document, pageUrl, path) {
   for (const { tag, attributes } of htmlElements(document)) {
     if (!['base', 'link', 'script'].includes(tag)) continue;
     if (tag === 'base' && attributes.has('href')) {
-      throw new Error(`The published ${path} page changes the base URL for app assets.`);
+      throw new Error(`The published ${page} page changes the base URL for app assets.`);
     }
     const rel = linkRelations(attributes);
     const preload = rel.includes('preload') ? attributes.get('as')?.toLowerCase() : undefined;
@@ -367,7 +373,7 @@ function publishedAppEntries(document, pageUrl, path) {
       hasStylesheet ||= active;
     } else continue;
 
-    const label = `The published ${path} page’s ${publishedAssetTypes[kind].label} reference ${++counts[kind]}`;
+    const label = `The published ${page} page’s ${publishedAssetTypes[kind].label} reference ${++counts[kind]}`;
     const reference = attributes.get(tag === 'script' ? 'src' : 'href');
     const target = reference && URL.parse(reference, pageUrl);
     if (!target || target.origin !== pageUrl.origin || !publishedAssetTypes[kind].file.test(target.pathname) ||
@@ -375,7 +381,7 @@ function publishedAppEntries(document, pageUrl, path) {
       throw new Error(`${label} must point to a same-origin Expo asset without credentials, a query, or a fragment.`);
     }
     entries.push({ url: target.href, kind, label, active });
-    if (entries.length > maximumPublicAssets * 2) throw new Error(`The published ${path} page references too many app assets.`);
+    if (entries.length > maximumPublicAssets * 2) throw new Error(`The published ${page} page references too many app assets.`);
   }
   return { entries, hasScript, hasStylesheet };
 }
@@ -498,6 +504,16 @@ function verifyPublishedClient(env, scripts) {
   }
 }
 
+function distinctPublishedAssets(entries, label) {
+  const assets = new Map();
+  for (const entry of entries) {
+    // A link preload may occur before the tag that executes the same URL.
+    if (!assets.has(entry.url) || (entry.active && !assets.get(entry.url).active)) assets.set(entry.url, entry);
+  }
+  if (assets.size > maximumPublicAssets) throw new Error(`The published ${label} references too many distinct app assets.`);
+  return [...assets.values()];
+}
+
 export async function checkPublishedStorePages(env, request = fetch, { iosBankReturn = false } = {}) {
   const config = checkStorePublicConfig(env);
   checkProductionClientTarget(env, { store: true });
@@ -507,11 +523,14 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
   const signal = AbortSignal.timeout(15_000);
   const privateReturns = [...publishedReturns];
   if (iosBankReturn) privateReturns.push(PLAID_IOS_CALLBACK_PATH + '?oauth_state_id=mintea-static-check');
-  const routes = [...publicPageRoutes, deletionReviewPath, ...privateReturns];
-  const pages = await Promise.all(routes.map(async (route) => {
+  const checkLegacy = config.origin === officialStoreOrigin;
+  const routes = [...publicPageRoutes, deletionReviewPath, ...privateReturns].map((route) => [config.origin, route]);
+  if (checkLegacy) routes.push(...publishedReturns.map((route) => [legacyMinteaOrigin, route]));
+  const pages = await Promise.all(routes.map(async ([origin, route]) => {
     const information = publicPageRoutes.includes(route);
-    const pageUrl = new URL(information ? publicPagePath(route) : route, config.origin);
-    const path = pageUrl.pathname;
+    const privateReturn = privateReturns.includes(route);
+    const pageUrl = new URL(information ? publicPagePath(route) : route, origin);
+    const page = checkLegacy && privateReturn ? pageUrl.host + pageUrl.pathname : pageUrl.pathname;
     let html;
     let responseHeaders;
     try {
@@ -524,13 +543,13 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
       html = await readPublishedBody(response, 512 * 1024);
     } catch {
       // The response, redirect destination or network error may contain private data.
-      throw new Error('The published ' + path + ' page must return HTTP 200 HTML directly from the approved website.');
+      throw new Error(`The published ${page} page must return HTTP 200 HTML directly from the approved website.`);
     }
     if (blocksAppAssets(responseHeaders)) {
-      throw new Error('The published ' + path + ' page blocks app scripts or styles in its Content-Security-Policy.');
+      throw new Error(`The published ${page} page blocks app scripts or styles in its Content-Security-Policy.`);
     }
-    if (privateReturns.includes(route) && !privateReturnHeaders(responseHeaders)) {
-      throw new Error('The published ' + path + ' return page must set Cache-Control no-store and Referrer-Policy no-referrer.');
+    if (privateReturn && !privateReturnHeaders(responseHeaders)) {
+      throw new Error(`The published ${page} return page must set Cache-Control no-store and Referrer-Policy no-referrer.`);
     }
     if (information) {
       const fallback = checkPublicPage(html, route, config);
@@ -538,32 +557,35 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
         throw new Error('The published /delete-account page is missing the link to the browser deletion review.');
       }
     }
-    // The browser review and returns use the same signed-out app shell.
-    // Interactive recovery and email delivery are separate checks.
     const document = parsePage(html);
-    return { path, hasAppRoot: hasUsableAppRoot(document), ...publishedAppEntries(document, pageUrl, path) };
+    return { origin, page, hasAppRoot: hasUsableAppRoot(document), ...publishedAppEntries(document, pageUrl, page) };
   }));
 
   const [home] = pages;
   // A preload alone won't execute the entry point or apply the stylesheet.
   const signature = (entries) => entries.map(({ url, active }) => (active ? '+' : '-') + url).join('\n');
   const homeAssets = signature(home.entries);
-  for (const { path, hasAppRoot, entries, hasScript, hasStylesheet } of pages) {
-    if (!hasScript || !hasStylesheet || signature(entries) !== homeAssets) {
-      throw new Error('The published ' + path + ' page does not load the same web client as Home.');
+  for (const { origin, page, hasAppRoot, entries, hasScript, hasStylesheet } of pages) {
+    if (origin === config.origin && (!hasScript || !hasStylesheet || signature(entries) !== homeAssets)) {
+      throw new Error(`The published ${page} page does not load the same web client as Home.`);
+    }
+    if (!hasScript || !hasStylesheet) {
+      throw new Error(`The published ${page} return page must load a web app script and stylesheet.`);
     }
     if (!hasAppRoot) {
-      throw new Error('The published ' + path + ' page must have one usable web app root.');
+      throw new Error(`The published ${page} page must have one usable web app root.`);
     }
   }
-  const assets = new Map();
-  for (const entry of home.entries) {
-    // A link preload may occur before the tag that executes the same URL.
-    if (entry.active || !assets.has(entry.url)) assets.set(entry.url, entry);
-  }
-  if (assets.size > maximumPublicAssets) throw new Error('The published web client references too many distinct app assets.');
-  const budget = { remaining: maximumEntryBytes };
-  const sources = await Promise.all([...assets.values()].map((entry) => checkPublishedAsset(entry, request, signal, budget)));
+  const assets = distinctPublishedAssets(home.entries, 'web client');
+  const legacyAssets = distinctPublishedAssets(
+    pages.filter(({ origin }) => origin === legacyMinteaOrigin).flatMap(({ entries }) => entries),
+    new URL(legacyMinteaOrigin).host + ' web client',
+  );
+  const readAssets = (entries) => {
+    const budget = { remaining: maximumEntryBytes };
+    return Promise.all(entries.map((entry) => checkPublishedAsset(entry, request, signal, budget)));
+  };
+  const [sources] = await Promise.all([readAssets(assets), readAssets(legacyAssets)]);
   verifyPublishedClient(env, sources.filter((source) => source !== undefined));
 }
 

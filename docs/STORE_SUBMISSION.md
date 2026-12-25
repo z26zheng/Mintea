@@ -34,14 +34,16 @@ and supply the exact signed upload file and build number from the approved
 EAS build. Set `APPROVED_BACKEND_REVISION` to the full Git revision of the
 approved production backend deployment.
 
-To compare the publishing organization as well, set
-`MINTEA_VERIFIED_PUBLISHER_NAME` locally from the verified organization
-record in the relevant store console. Copy it independently of the public
-build settings. When supplied, it must match
-`EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` exactly before any remote check.
-Leaving it unset skips the organization comparison. The submission check
-also requires **Mintea** as the embedded Expo app name on both platforms.
-Neither check verifies legal authority or contacts a business registry.
+For each signed submission, set `MINTEA_VERIFIED_PUBLISHER_NAME` in
+the local verification environment. Copy the exact legal name from the
+verified organization record for that store, independently of the public
+build settings. Include the entity suffix and preserve capitalization,
+punctuation and internal spacing. The signed submission checker requires an
+exact match with `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` before it runs its
+package, listing or remote checks. It uses the verified name only for this
+local comparison. The embedded Expo app name remains **Mintea** on both
+platforms. Legal authority and the organization record are verified through
+the store’s enrollment process.
 
 ```sh
 python3 scripts/check-store-submission.py ios "$IOS_IPA" \
