@@ -17,11 +17,18 @@ const statementRelease = '20261224120000';
 const searchRelease = '20261225060000';
 const camtRelease = '20261225080000';
 const exchangeRelease = '20261225081000';
+const savingsPlanRelease = '20261225082000';
 const maintenanceVersion = 'updating-' + exchangeRelease;
 const camtMigration = 'supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql';
 const savingsPlanMigration = 'supabase/migrations/20261225082000_preserve_due_savings_contributions.sql';
 const savingsPlanRpc = 'public.save_savings_contribution_plan(uuid,uuid,integer,text,bigint,date)';
 const savingsPlanLock = 'public.lock_savings_contribution_plan_goal(uuid,uuid)';
+const scopedSavingsGoalMigration = 'supabase/migrations/20261225083000_scope_private_savings_goal_edits.sql';
+const scopedSavingsGoalRpcs = [
+  'public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)',
+  'public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)',
+  'public.lock_savings_goal_edit_scope(uuid,uuid)',
+];
 const activitySearch = 'public.ledger_matches_literal(public.transactions,text)';
 const statementRpc = 'public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)';
 const reviewDateRpc = 'public.set_credit_review_date(uuid,text,date,integer)';
@@ -97,7 +104,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     '20261223033000@' + revision, '20261224020000@' + revision, '20261224030000@' + revision, '20261224040000@' + revision,
     '20261224050000@' + revision, '20261224060000@' + revision, previousBillRelease + '@' + revision,
     firstActivityRelease + '@' + revision, splitActivityRelease + '@' + revision, bridgeRelease + '@' + revision,
-    exchangeRelease + '@' + revision,
+    exchangeRelease + '@' + revision, savingsPlanRelease + '@' + revision,
     release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
@@ -197,12 +204,14 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223015000'/);
       assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
       for (const signature of [...correctionRpcs, ...billPaymentRpcs, ...activityPageRpcs, bridgeRpc, reviewDateRpc, statementRpc, savingsPlanRpc, savingsPlanLock]) assert.ok(args.at(-1).includes(signature));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? exchangeRelease : release,
+      for (const signature of scopedSavingsGoalRpcs) assert.ok(args.at(-1).includes(signature));
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? savingsPlanRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
         savings_guard: fail === 'missing-savings-result' ? undefined : fail !== 'missing-savings-guard',
         savings_plan_guard: fail === 'missing-savings-plan-result' ? undefined : fail !== 'missing-savings-plan-guard',
+        savings_goal_scope_guard: fail === 'missing-goal-scope-result' ? undefined : fail !== 'missing-goal-scope-guard',
         transaction_edit_guard: fail === 'missing-edit-result' ? undefined : fail !== 'missing-edit-guard',
         private_goal_correction_guard: fail === 'missing-correction-result' ? undefined : fail !== 'missing-correction-guard',
         private_bill_payment_guard: fail === 'missing-payment-result' ? undefined : fail !== 'missing-payment-guard',
@@ -341,6 +350,11 @@ test('failures and unclear remote state stop before the next deployment step', a
   for (const fail of ['missing-savings-plan-guard', 'missing-savings-plan-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the savings contribution plan migration and RPC protections/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-goal-scope-guard', 'missing-goal-scope-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the scoped savings goal migration and RPC protections/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-csv-guard', 'missing-csv-result']) {
@@ -498,7 +512,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= exchangeRelease ? exchangeRelease
+        const expected = step >= savingsPlanRelease ? savingsPlanRelease
+          : step >= exchangeRelease ? exchangeRelease
           : step >= camtRelease ? camtRelease
           : step >= searchRelease ? searchRelease
           : step >= statementRelease ? statementRelease
@@ -539,7 +554,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         if (step === '20261224040000') {
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, savings_plan_guard: false, csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
+            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           const marker = readFileSync('supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql', 'utf8');
@@ -557,7 +573,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, savings_plan_guard: false, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
+            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           await db.exec('begin');
@@ -574,7 +591,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, savings_plan_guard: false, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
+            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           await db.exec('begin');
@@ -585,6 +603,21 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             await db.exec('rollback');
           }
           assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === savingsPlanRelease) {
+          const marker = readFileSync(scopedSavingsGoalMigration, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.savings_plan_guard, true);
+          assert.equal(previous.savings_goal_scope_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [exchangeRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step + '@' + revision }]);
         }
         if (step === exchangeRelease) {
           const marker = readFileSync(savingsPlanMigration, 'utf8');
@@ -688,7 +721,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, savings_plan_guard: false, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
+            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
             private_bill_payment_guard: true, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           await db.exec('begin');
@@ -772,7 +806,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     finally { await db.exec('reset role'); }
     const expectedSchema = {
       contract: release, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-      savings_guard: true, savings_plan_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
+      savings_guard: true, savings_plan_guard: true, savings_goal_scope_guard: true,
+      csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
       private_bill_payment_guard: true, chronological_activity_guard: true, activity_search_guard: true, private_bridge_guard: true, credit_review_guard: true, statement_import_guard: true, plaid_exchange_guard: true,
     };
     assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
@@ -835,6 +870,59 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       try {
         await db.exec(drift);
         assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_plan_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261225083000'",
+      'drop function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)',
+      'drop function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)',
+      'revoke execute on function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) from authenticated',
+      'grant execute on function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) to anon',
+      'grant execute on function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer) to public',
+      'grant execute on function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer) to service_role',
+      'grant execute on function public.lock_savings_goal_edit_scope(uuid,uuid) to authenticated',
+      'grant execute on function public.lock_savings_goal_edit_scope(uuid,uuid) to service_role',
+      'alter function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) reset search_path',
+      'alter function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) strict',
+      'alter function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer) security invoker',
+      'alter function public.lock_savings_goal_edit_scope(uuid,uuid) security definer',
+      `create function public.delete_scoped_savings_goal(uuid,uuid,uuid,bigint)
+        returns void language sql as $$ select null::void $$`,
+      `create or replace function public.lock_savings_goal_edit_scope(p_reader_id uuid, p_household_id uuid)
+        returns void language plpgsql set search_path = '' as $$ begin null; end; $$`,
+      `create or replace function public.delete_scoped_savings_goal(
+          p_reader_id uuid, p_household_id uuid, p_goal_id uuid, p_revision integer
+        ) returns void language plpgsql security definer set search_path = '' as $$
+          begin
+            perform public.delete_savings_goal(p_goal_id, p_revision);
+          end;
+        $$`,
+      `drop function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date);
+        create function public.save_scoped_savings_goal(
+          p_reader_id uuid, p_household_id uuid, p_goal_id uuid, p_revision integer,
+          p_request_id text, p_name text, p_target_cents bigint, p_saved_cents bigint, p_monthly_cents bigint, p_target_date date
+        ) returns setof record language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.lock_savings_goal_edit_scope(p_reader_id, p_household_id);
+  return query select * from public.save_savings_goal(
+    p_goal_id, p_revision, p_request_id, p_name, p_target_cents, p_saved_cents, p_monthly_cents, p_target_date
+  );
+end;
+$$;
+        revoke all on function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) from public, anon, service_role;
+        grant execute on function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) to authenticated`,
+      `create or replace function public.delete_savings_goal(p_goal_id uuid, p_revision integer)
+        returns void language plpgsql security definer set search_path = '' as $$ begin null; end; $$`,
+      'revoke execute on function public.save_savings_goal(uuid,integer,text,text,bigint,bigint,bigint,date) from authenticated',
+      'grant update (name) on public.savings_goals to authenticated',
+      'alter table public.savings_goals disable row level security',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_goal_scope_guard: false }], drift);
       } finally {
         await db.exec('rollback');
       }

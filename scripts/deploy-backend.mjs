@@ -157,6 +157,8 @@ const statementDigest = migrationDigest(statementMigration, 'import_reviewed_ban
 const csvDigest = migrationDigest(statementMigration, 'import_reviewed_csv_transactions_v3');
 const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_contributions.sql', 'save_savings_contribution_plan');
 const savingsPlanLockDigest = migrationDigest('20261221015400_private_recurring_savings_contributions.sql', 'lock_savings_contribution_plan_goal');
+const scopedSavingsGoalMigration = '20261225083000_scope_private_savings_goal_edits.sql';
+const legacySavingsGoalMigration = '20261221000400_private_savings_goals.sql';
 
 // The release marker can exist even if an applied migration or RPC has drifted.
 export const releasedSchemaSql = `
@@ -249,6 +251,53 @@ export const releasedSchemaSql = `
           )
       )
     ) as savings_plan_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225083000'
+    ) and not exists (
+      select 1 from (values
+        ('public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)', to_regtype('public.savings_goals'),
+          array['p_reader_id', 'p_household_id', 'p_goal_id', 'p_revision', 'p_request_id', 'p_name',
+            'p_target_cents', 'p_saved_cents', 'p_monthly_cents', 'p_target_date'],
+          '${migrationDigest(scopedSavingsGoalMigration, 'save_scoped_savings_goal')}', true, true, true, true),
+        ('public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)', 'void'::regtype,
+          array['p_reader_id', 'p_household_id', 'p_goal_id', 'p_revision'],
+          '${migrationDigest(scopedSavingsGoalMigration, 'delete_scoped_savings_goal')}', true, false, true, true),
+        ('public.lock_savings_goal_edit_scope(uuid,uuid)', 'void'::regtype,
+          array['p_reader_id', 'p_household_id'],
+          '${migrationDigest(scopedSavingsGoalMigration, 'lock_savings_goal_edit_scope')}', false, false, false, true),
+        ('public.save_savings_goal(uuid,integer,text,text,bigint,bigint,bigint,date)', to_regtype('public.savings_goals'),
+          array['p_goal_id', 'p_revision', 'p_request_id', 'p_name', 'p_target_cents', 'p_saved_cents', 'p_monthly_cents', 'p_target_date'],
+          '${migrationDigest(legacySavingsGoalMigration, 'save_savings_goal')}', true, true, true, false),
+        ('public.delete_savings_goal(uuid,integer)', 'void'::regtype, array['p_goal_id', 'p_revision'],
+          '${migrationDigest(legacySavingsGoalMigration, 'delete_savings_goal')}', true, false, true, false)
+      ) as expected(signature, result_type, argument_names, digest, definer, returns_rows, reader, restrict_worker)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature)
+          and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+          and rpc.prosecdef = expected.definer and rpc.proretset = expected.returns_rows and not rpc.proisstrict
+          and rpc.prorettype = expected.result_type and rpc.proargmodes is null
+          and rpc.proargnames = expected.argument_names and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+          and rpc.proconfig = array['search_path=""']
+          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.reader
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and (not expected.restrict_worker or not has_function_privilege('service_role', rpc.oid, 'EXECUTE'))
+          and not exists (
+            select 1 from pg_catalog.pg_proc other
+            where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+          )
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+      )
+    ) and exists (
+      select 1 from pg_catalog.pg_class relation where relation.oid = to_regclass('public.savings_goals')
+        and relation.relkind = 'r' and relation.relrowsecurity
+        and not exists (
+          select 1 from (values ('anon'), ('authenticated')) as reader(name)
+          where has_table_privilege(reader.name, relation.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+            or has_any_column_privilege(reader.name, relation.oid, 'INSERT, UPDATE')
+        )
+    ) as savings_goal_scope_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224040000'
     ) and not exists (
@@ -646,6 +695,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].savings_plan_guard !== true) {
     throw new Error('Could not verify the savings contribution plan migration and RPC protections. Keep the current workers in place.');
+  }
+  if (schema[0].savings_goal_scope_guard !== true) {
+    throw new Error('Could not verify the scoped savings goal migration and RPC protections. Keep the current workers in place.');
   }
   if (schema[0].csv_guard !== true) {
     throw new Error('Could not verify the CSV import migration and RPCs. Keep the current workers in place.');
