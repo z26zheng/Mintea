@@ -73,7 +73,7 @@ function exportScreen({ accounts = [], rows = [], verify = async () => {}, clien
   const element = (type, props) => ({ type, props });
   const modules = {
     react: {
-      useEffect(effect) { const index = slot++; if (!(index in state)) state[index] = effect(); },
+      useLayoutEffect(effect) { const index = slot++; if (!(index in state)) state[index] = effect(); },
       useState(initial) {
         const index = slot++;
         if (!(index in state)) state[index] = initial;
@@ -83,7 +83,7 @@ function exportScreen({ accounts = [], rows = [], verify = async () => {}, clien
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    'expo-router': { useRouter: () => ({}), useNavigation: () => ({ isFocused: () => true }) },
+    'expo-router': { useRouter: () => ({}), useNavigation: () => ({ isFocused: () => true, addListener: () => () => {} }) },
     '@tanstack/react-query': {
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : { isSuccess: true, data: accounts },
       useMutation(options) {
@@ -123,6 +123,7 @@ function exportScreen({ accounts = [], rows = [], verify = async () => {}, clien
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (rows, viewerId, householdId) =>
       rows && viewerId && householdId ? disambiguation.distinguishAccounts(rows, new Map(), { viewerId, householdId }) : new Map() },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => null },
+    '../../lib/fileHandoff': { watchBrowserFileHandoff: () => undefined },
     '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, content, mime, isCurrent, verifyBeforeHandoff, handoff) => {
       await verifyBeforeHandoff?.(handoff.signal);
       if (!isCurrent()) return false;
