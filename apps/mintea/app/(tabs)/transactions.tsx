@@ -1682,8 +1682,10 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
       disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
       className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] hover:bg-mint-800 disabled:opacity-60 ${FOCUS} ${phoneToolbar
         ? `flex-1 px-2 py-1 ${phoneMinimumTarget}` : layout.compactRows ? 'px-2 py-2' : 'px-2.5 py-2'}`}>
-      {!layout.compactRows ? <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden /> : null}
-      <Text className="min-w-0 shrink text-center text-sm font-semibold text-white">{phoneToolbar && layout.shortPhoneActions
+      {!layout.compactRows || (phoneToolbar && !layout.shortPhoneActions) ? (
+        <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden />
+      ) : null}
+      <Text className="min-w-0 shrink text-center text-sm font-semibold text-white">{phoneToolbar && layout.compactRows
         ? 'Add' : isCompact || layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
     </Pressable>
   ) : null;

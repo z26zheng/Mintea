@@ -807,7 +807,7 @@ test('adding from a single account view calls for an explicit choice when that a
 
 test('Transactions offers a named import action and keeps Add one click away on desktop and small phones', () => {
   for (const [platform, width, fontScale, label] of [
-    ['web', 1040, 1, 'Import transactions'], ['web', 320, 1, 'Import'],
+    ['web', 1040, 1, 'Import transactions'], ['web', 320, 1, 'Import'], ['web', 390, 1, 'Import'],
     ['ios', 320, 2, 'Import'], ['android', 360, 2, 'Import'],
   ]) {
     const screen = activityScreen({ platform, width, fontScale, wide: width >= 768 });
@@ -829,7 +829,8 @@ test('Transactions offers a named import action and keeps Add one click away on 
     const [, profile, actions] = header.props.children;
     assert.equal(profile.type, 'ProfileShortcut');
     assert.deepEqual(profile.props, { placement: 'header', current: 'transactions' });
-    assert.equal(renderedText(addAction), fontScale > 1 ? 'Add' : 'Add transaction');
+    assert.equal(renderedText(addAction), width / fontScale < 368 ? 'Add' : 'Add transaction');
+    assert.equal(addAction.props.accessibilityLabel, 'Add transaction');
     assert.match(actions.props.className, /flex-wrap/);
     assert.deepEqual(actions.props.children.filter(Boolean), width < 480
       ? [addAction, refreshAction, importAction, screen.action('Select transactions')]

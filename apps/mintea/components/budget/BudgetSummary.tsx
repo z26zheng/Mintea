@@ -64,6 +64,9 @@ export function BudgetSummary({
   const splitStarter = starter && readableWidth >= 720;
   const pairStarterActions = readableWidth >= 280;
   const shortStarterActions = pairStarterActions && readableWidth < 400;
+  const starterButton = pairStarterActions && !splitStarter
+    ? shortStarterActions ? 'flex-1 !px-1' : 'flex-1 !px-3'
+    : '!px-3';
   const heroWidth = amountWidth || Math.max(0, available - 32);
   const fontSize = Math.max(16, Math.min(width >= 640 ? 44 : 34,
     Math.floor(heroWidth / (Math.max(1, formatted.length) * 0.6 * scale))));
@@ -95,11 +98,11 @@ export function BudgetSummary({
               </Text>
               <View className={`gap-2 ${pairStarterActions ? 'flex-row flex-wrap' : ''}`}>
                 <Button ref={capTrigger} label={shortStarterActions ? 'Monthly cap' : 'Set monthly cap'}
-                  accessibilityLabel="Set monthly cap" className={`!px-3 border border-mint-200/40 ${pairStarterActions && !splitStarter ? 'flex-1' : ''}`}
+                  accessibilityLabel="Set monthly cap" className={`${starterButton} border border-mint-200/40`}
                   onPress={onCap} />
                 {canAdd ? <Button label={shortStarterActions ? 'Category limit' : 'Add a category limit'}
                   accessibilityLabel="Add a category limit" variant="secondary"
-                  className={`!px-3 ${pairStarterActions && !splitStarter ? 'flex-1' : ''}`} onPress={onAdd} /> : null}
+                  className={starterButton} onPress={onAdd} /> : null}
               </View>
             </>
           ) : (
