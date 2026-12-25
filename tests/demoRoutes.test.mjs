@@ -1513,8 +1513,8 @@ test('signed-out credit report Help opens only the public report site on an expl
   }
 });
 
-test('public Help keeps its close and recovery links large enough to tap on native', () => {
-  for (const [os, size] of [['ios', 44], ['android', 48]]) {
+test('public Help keeps its close and recovery links large enough without doubling the web close button at text zoom', () => {
+  for (const [os, size] of [['ios', 44], ['android', 48], ['web', 44]]) {
     const targets = [];
     const { PublicResourceHeader, PublicResourceLink } = loadRoute('components/PublicResources.tsx', {
       'expo-router': { Link: pass }, '../lib/publicResources': publicResources, '../lib/theme': theme,
@@ -1525,7 +1525,12 @@ test('public Help keeps its close and recovery links large enough to tap on nati
     renderToStaticMarkup(createElement(PublicResourceHeader, { label: 'Close help', onClose: empty }));
     renderToStaticMarkup(createElement(PublicResourceLink, { href: '/(auth)/forgot-password', label: 'Reset your password' }));
     assert.equal(targets.length, 2);
-    for (const { className } of targets) assert.ok(className.split(' ').includes(`${os}:min-h-[${size}px]`));
+    if (os === 'web') {
+      assert.match(targets[0].className, /(^| )min-h-\[44px\] min-w-\[44px\] /);
+      assert.match(targets[1].children[0].props.className, /overflow-wrap:anywhere/);
+    } else {
+      for (const { className } of targets) assert.ok(className.split(' ').includes(`${os}:min-h-[${size}px]`));
+    }
   }
 });
 

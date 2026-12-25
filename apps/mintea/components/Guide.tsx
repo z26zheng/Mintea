@@ -149,14 +149,14 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
           accessibilityRole="button" accessibilityLabel={entry.title} accessibilityState={{ expanded: open }}
           aria-expanded={open} aria-controls={open ? answerId : undefined}
           onPress={() => { Keyboard.dismiss(); setExpanded(open ? null : entry.id); }}
-          className={`min-h-16 flex-row items-center gap-4 px-4 py-4 hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-800 sm:px-6 ${focus}`}>
-          <Text className={`min-w-0 flex-1 text-base font-semibold leading-6 tracking-tight ${open ? accent : 'text-ink-900 dark:text-ink-50'}`}>{entry.title}</Text>
+          className={`min-h-[64px] flex-row items-center gap-[16px] px-[16px] py-[16px] hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-800 sm:px-6 ${focus}`}>
+          <Text className={`min-w-0 flex-1 text-base font-semibold leading-6 tracking-tight web:[overflow-wrap:anywhere] ${open ? accent : 'text-ink-900 dark:text-ink-50'}`}>{entry.title}</Text>
           <DecorativeIcon name={open ? 'remove' : 'add'} color={colors.accent} size={21} />
         </Pressable>
         {open ? (
-          <View nativeID={answerId} className="gap-3 px-4 pb-5 sm:px-6">
+          <View nativeID={answerId} className="gap-3 px-[16px] pb-5 sm:px-6">
             {entry.paragraphs.map((paragraph) => (
-              <Text selectable key={paragraph} className={`text-base leading-6 ${muted}`}>{paragraph}</Text>
+              <Text selectable key={paragraph} className={`text-base leading-6 web:[overflow-wrap:anywhere] ${muted}`}>{paragraph}</Text>
             ))}
             {entry.id === 'credit-score' ? <OfficialLink url={creditScoreGuideSite} label="Where to get credit scores · CFPB" /> : null}
             {entry.creditReportLinkLabel ? <OfficialLink url={creditReportSite} label={entry.creditReportLinkLabel} /> : null}
@@ -210,7 +210,7 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
         <PublicResourceHeader label={privacy ? 'Close privacy and data' : 'Close help'} onClose={dismiss} />
         <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
           contentContainerClassName="pb-12">
-          <View ref={content} collapsable={false} className={`w-full max-w-[1136px] self-center px-4 sm:px-8 ${desktop ? 'flex-row items-start gap-14 pt-14' : 'max-w-[740px] gap-5 pt-6'}`}>
+          <View ref={content} collapsable={false} className={`w-full max-w-[1136px] self-center px-[16px] sm:px-8 ${desktop ? 'flex-row items-start gap-14 pt-14' : 'max-w-[740px] gap-5 pt-6'}`}>
             <View className={desktop ? 'w-[36%] gap-4' : 'gap-3'}>
               <Text ref={title} accessibilityRole="header" aria-level={1} tabIndex={-1}
                 className={`font-semibold tracking-tight text-ink-950 dark:text-ink-50 ${desktop ? 'text-[54px] leading-[57px]' : 'text-[34px] leading-[39px]'}`}>
