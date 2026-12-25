@@ -192,12 +192,16 @@ function parsePage(html, scriptingEnabled = true) {
   return require('parse5').parse(html, { scriptingEnabled });
 }
 
+// These elements hide descendants or render them as fallback content in
+// supported browsers. Canvas fallback is visible with scripting disabled.
+const fallbackContainers = new Set(['audio', 'video', 'object', 'datalist', 'meter', 'progress', 'select']);
+
 function unavailableMarkup(tag, attributes, mount = false) {
   const style = attributes.get('style');
   // The public resource copy is unstyled. A viewport minimum on the Expo
   // container is harmless. Other inline rules would require CSS evaluation.
   const sizedMount = mount && /^min-height\s*:\s*100vh\s*;?$/i.test(style?.trim() ?? '');
-  return tag === 'audio' || tag === 'video' || tag === 'object' || attributes.has('hidden') || attributes.has('inert') ||
+  return fallbackContainers.has(tag) || attributes.has('hidden') || attributes.has('inert') ||
     (style !== undefined && !sizedMount) || attributes.has('popover') ||
     attributes.get('aria-hidden')?.trim().toLowerCase() === 'true' ||
     ((tag === 'dialog' || tag === 'details') && !attributes.has('open'));
@@ -221,7 +225,7 @@ function hasUsableAppRoot(document) {
   }
   if (!mount) return false;
   for (let node = mount; node?.tagName; node = node.parentNode) {
-    if (node.namespaceURI !== htmlNamespace || unavailableMarkup(node.tagName,
+    if (node.namespaceURI !== htmlNamespace || node.tagName === 'canvas' || unavailableMarkup(node.tagName,
       new Map(node.attrs.map(({ name, value }) => [name, value])), node === mount)) return false;
   }
   return true;
