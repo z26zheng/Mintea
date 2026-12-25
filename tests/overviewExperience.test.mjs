@@ -671,6 +671,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   let retries = 0;
   let windowWidth = 320;
   let bankRead = {};
+  let exchangeReview = null;
   const router = { navigate: (route) => routes.push(route) };
   const bankConnectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
   const ui = { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
@@ -681,8 +682,10 @@ test('first-account setup keeps manual and budget actions available while bank a
     'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'self' } } }) },
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
+    '../../lib/usePlaidConnect': { usePlaidExchangeReview: () => ({ review: exchangeReview }) },
     '../PlaidLink': { LinkAccountButton: ({ label, beforeLink, description, statementHelp }) => createElement('div', null,
       beforeLink, label, description, statementHelp ? 'Can’t find your bank?' : null) }, '../ui': ui,
+    '../PlaidLinkFailure': { PlaidConnectionSaving: () => createElement('p', { 'aria-live': 'polite' }, 'Saving your bank connection…') },
   });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router, useNavigation: () => router }, 'react-native': {
@@ -695,6 +698,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   });
   const render = (read) => {
     bankRead = read;
+    actions.clear();
     return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page: 'Accounts' }, 'Credit center shortcut'));
   };
   assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
@@ -720,6 +724,24 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Can’t find your bank\?.*Open Budget/);
   assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import statements.*Credit center shortcut/);
   assert.doesNotMatch(render({ data: [], isSuccess: true }), /Skip for now/);
+
+  exchangeReview = { phase: 'exchanging' };
+  for (const [bankRead, stillAvailable] of [
+    [{ data: [], isSuccess: true, isFetching: true }, 'Open Budget'],
+    [{ isError: true }, 'Retry bank connections'],
+    [{ isPaused: true }, 'Retry bank connections'],
+    [{ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true }, 'Review bank connections'],
+    [{ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }, 'Retry bank connections'],
+  ]) {
+    const saving = render(bankRead);
+    assert.match(saving, /aria-live="polite">Saving your bank connection…/);
+    assert.doesNotMatch(saving, /Add manual account|Import statements|You can continue without linking a bank/);
+    assert.equal(actions.has('Add manual account'), false);
+    assert.equal(actions.has('Import statements'), false);
+    assert.equal(actions.has(stillAvailable), true);
+  }
+  exchangeReview = null;
+  assert.match(render({ isError: true }), /Add manual account.*Import statements/);
 
   let skipped = 0;
   const renderSetup = (read, recoveryAction) => {
@@ -747,8 +769,8 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(renderSetup({ data: [], isSuccess: true }), /Add manual account.*Import statements.*Connect a bank with Plaid.*Add real estate.*Skip for now/);
 });
 
-test('Plaid offers a free statement route and checks uncertain exchanges before letting the reader add or import', async () => {
-  for (const platform of ['web', 'ios']) {
+test('Plaid offers a free statement route and gates setup while an exchange saves or needs review', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
     const actions = new Map();
     const modals = [];
     const setupRoutes = [];
@@ -757,6 +779,7 @@ test('Plaid offers a free statement route and checks uncertain exchanges before 
     let slot = 0;
     let phase = 'idle';
     let persisted = false;
+    let waitingExchange;
     const sessionScope = {};
     const heading = { focus() {} };
     const manualHref = { pathname: '/account/new', params: { recordActivity: '1' } };
@@ -781,6 +804,7 @@ test('Plaid offers a free statement route and checks uncertain exchanges before 
       },
       '@tanstack/react-query': { useQueryClient: empty, useQuery: () => ({ data: { id: 'reader', household_id: 'home' } }) },
       '@mintea/core': { profileQuery: empty, exchangePublicToken: async () => {
+        if (waitingExchange) return waitingExchange.promise;
         if (!persisted) throw new Error('Exchange response lost');
         return { itemId: 'existing-bank' };
       } },
@@ -847,7 +871,27 @@ test('Plaid offers a free statement route and checks uncertain exchanges before 
     }
     assert.doesNotMatch(render({ itemId: 'existing-bank' }), /Add manual account|Import statements|Review bank connections/);
 
-    assert.equal(await hook.complete('test-public-token'), null);
+    waitingExchange = Promise.withResolvers();
+    const savingExchange = hook.complete('test-public-token');
+    assert.equal(connect.usePlaidExchangeReview().review.phase, 'exchanging');
+    for (const remount of [false, true]) {
+      if (remount) slots.length = 0;
+      const saving = render({ beforeLink, statementHelp: true });
+      assert.match(saving, /Saving your bank connection…/);
+      assert.equal(actions.get('Connect an account').disabled, true);
+      if (remount) assert.equal(actions.get('Connect an account').loading, false);
+      assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank/);
+    }
+    if (platform !== 'web') {
+      phase = 'restart';
+      const restarting = render({ beforeLink });
+      assert.match(restarting, /Restart Mintea to connect a bank/);
+      assert.doesNotMatch(restarting, /Add manual account|Import statements|You can continue without a bank connection/);
+      phase = 'idle';
+    }
+    waitingExchange.reject(new Error('Exchange response lost'));
+    assert.equal(await savingExchange, null);
+    waitingExchange = undefined;
     const unconfirmed = render({ beforeLink, statementHelp: true });
     assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection/);
     assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
@@ -869,7 +913,7 @@ test('Plaid offers a free statement route and checks uncertain exchanges before 
     assert.match(saved, /The bank connection was saved.*Review bank connections/);
     assert.doesNotMatch(saved, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
 
-    if (platform === 'ios') {
+    if (platform !== 'web') {
       hook.reset();
       assert.match(render({ beforeLink }), /The bank connection was saved.*Review bank connections/);
       const savedReview = connect.usePlaidExchangeReview();

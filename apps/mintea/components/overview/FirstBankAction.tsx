@@ -6,7 +6,9 @@ import { plaidItemsQuery } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
 import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
+import { usePlaidExchangeReview } from '../../lib/usePlaidConnect';
 import { LinkAccountButton } from '../PlaidLink';
+import { PlaidConnectionSaving } from '../PlaidLinkFailure';
 import { Button } from '../ui';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
@@ -17,6 +19,9 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
   const { client, session } = useAuth();
   const router = useRouter();
   const connections = useQuery({ ...plaidItemsQuery(client), refetchOnMount: 'always' });
+  const { review } = usePlaidExchangeReview();
+  const savingConnection = review?.phase === 'exchanging';
+  const availableSetup = savingConnection ? <PlaidConnectionSaving /> : setupActions;
   const viewer = session?.user.id;
   const changed = connections.data?.some((item) => item.household_id !== householdId);
 
@@ -24,8 +29,9 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
     return (
       <View className="gap-2">
         <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>{connections.isPaused
-          ? 'Reconnect to check bank connections.' : 'Couldn’t check bank connections.'} You can continue without linking a bank.</Text>
-        {setupActions}
+          ? 'Reconnect to check bank connections.' : 'Couldn’t check bank connections.'}
+          {savingConnection ? null : ' You can continue without linking a bank.'}</Text>
+        {availableSetup}
         <Button label="Retry bank connections" variant="ghost" className="self-start" onPress={() => void connections.refetch()} />
       </View>
     );
@@ -34,9 +40,9 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
   if (checking || connections.data.some((item) => item.owner_user_id === viewer)) {
     return (
       <View className="gap-3">
-        {setupActions}
+        {availableSetup}
         <View className="gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800">
-          {checking ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Checking bank connections…</Text> : (
+          {checking ? savingConnection ? null : <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Checking bank connections…</Text> : (
             <>
               <Text className={detail}>You have a bank connection. Review it to check whether its accounts finished importing.</Text>
               <Button label="Review bank connections" variant="secondary" className={fitContent ? 'self-start' : undefined}
