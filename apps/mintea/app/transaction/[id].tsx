@@ -131,6 +131,7 @@ type RemovalRequest = { accountRevision: string; revision: string; requestId: st
 type EditorAction = (ReviewedTransactionAction & { removal?: RemovalRequest; activityScope?: ActivityScope }) |
   { kind: 'remove-transfer'; transferRemoval: { reviewRevision: string; requestId: string }; removal?: never; counterpartId?: never };
 type MoveDecision = EditorAccess & { request: ReviewedManualTransactionMove; source: string; destination: string };
+type MoveOutcomeNotice = EditorAccess & { snapshot: Baseline; message: string };
 type RecoverableRemoval = { status: 'removed'; requestId: string; deadline: number; activityScope?: ActivityScope | undefined };
 type RemovalOutcome =
   | RecoverableRemoval
@@ -404,6 +405,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     return householdId && householdId !== check.householdId ? null : check;
   }
   const moveCheck = useSyncExternalStore(moveRecoveryStore?.subscribe ?? subscribeWithoutMoveRecovery, currentMoveRecovery, currentMoveRecovery);
+  const [moveOutcomeNotice, setMoveOutcomeNotice] = useState<MoveOutcomeNotice | null>(null);
   const transaction = useQuery({
     queryKey: editorKey,
     queryFn: async ({ signal }) => {
@@ -420,7 +422,15 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           latest.transaction.id === check.request.id && latest.transaction.household_id === check.householdId &&
           (check.status === 'retired' || latest.transaction.updated_at !== check.request.revision)) {
         const { source_id: source, destination_id: destination } = check.request.target;
-        if (moveRecoveryStore?.replace(id, check, null) && latest.transaction.account_id !== source) {
+        if (!moveRecoveryStore?.replace(id, check, null)) return latest;
+        const moveAccess = { reader: check.reader, accessRevision };
+        if (check.status !== 'confirmed' && isCurrentSession() && editorAccessIsCurrent(moveAccess)) {
+          const message = check.status === 'retired' ? 'This move didn’t go through.'
+            : latest.transaction.account_id === destination ? 'Transaction moved.'
+              : 'The move completed. Review the current account.';
+          setMoveOutcomeNotice({ ...moveAccess, snapshot: latest, message });
+        }
+        if (latest.transaction.account_id !== source) {
           if (check.status === 'recovered' && latest.transaction.account_id === destination) {
             reportActivityEdit(latest.transaction, 'moved', source);
           }
@@ -1198,6 +1208,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     accounts.isSuccess && !accounts.isPlaceholderData ? readableSavedAccount(accounts.data, baseline, session?.user.id) : undefined;
   const accountAccess = { reader: sessionScope, accessRevision: access?.revision ?? 0 };
   const waitingOnAccountMove = hasUncheckedAccountMove();
+  const moveOutcomeMessage = moveOutcomeNotice && !waitingOnAccountMove && !staleSnapshot &&
+    transaction.isSuccess && !transaction.isPaused && !transaction.isPlaceholderData &&
+    candidate?.account_id === moveOutcomeNotice.snapshot.transaction.account_id &&
+    candidate?.household_id === moveOutcomeNotice.snapshot.transaction.household_id &&
+    sameTransactionEditorSnapshot(moveOutcomeNotice.snapshot, transaction.data) &&
+    isCurrentSession() && editorAccessIsCurrent(moveOutcomeNotice) ? moveOutcomeNotice.message : null;
   useLayoutEffect(() => {
     liveMoveReview.current = activeDialog === 'move' && focused ? moveDecision ?? 'choosing' : null;
     return () => {
@@ -1291,6 +1307,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     if (!isCurrentSession() || !editorAccessIsCurrent(attempt) || !moveRecoveryStore?.replace(id, previous, attempt)) return;
     pendingOperation.current = true;
     setStatus(null);
+    setMoveOutcomeNotice(null);
     move.mutate(attempt);
   }
 
@@ -1714,7 +1731,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       {moveCheck.status !== 'sending' && moveCheck.status !== 'checking' ? (
         <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
           {!online ? 'Reconnect to check which account has this transaction.'
-            : retryMoveReady ? 'Check the saved transaction first. Retrying uses the same account and request.'
+            : retryMoveReady ? 'Check where the transaction is saved before you retry. Retrying won’t create a duplicate.'
             : 'Check which account has this transaction before making changes.'}
         </Text>
       ) : null}
@@ -2129,6 +2146,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         </Text> : null}
         {disposition === 'unavailable' && dirty ? <ErrorNotice message="The linked transaction must be available to save this change." /> : null}
         {dialog !== 'move' ? moveRecovery : null}
+        {dialog !== 'move' && moveOutcomeMessage ? (
+          <Text role="status" accessibilityLiveRegion="polite" aria-live="polite"
+            className="px-1 text-sm font-medium text-ink-800 dark:text-ink-200">
+            {moveOutcomeMessage}
+          </Text>
+        ) : null}
         <View className={`min-w-0 gap-1 overflow-hidden rounded-[22px] bg-[#0A4937] dark:bg-[#104734] ${compactForm
           ? 'px-[16px] py-[12px]' : 'px-5 py-4 sm:px-6 sm:py-5'}`}>
           <LeafContours />

@@ -380,11 +380,12 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'providers', group: 'Data and services', title: 'How does Mintea use Plaid and bank data?',
-    aliases: 'credentials disconnect consent bank connection',
+    aliases: 'credentials access token disconnect consent bank connection plaid phone number returning profile',
     paragraphs: [
       'Bank linking is optional. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
+      'If you choose to enter a phone number for a returning Plaid profile, Mintea sends it to Plaid for that session. When the connection is saved, Mintea keeps the number as a private label visible only to the connection owner. The owner can change or remove the label in Settings → Banks.',
       'For posted transactions, Mintea keeps the latest date, amount and currency it receives from the bank separately from your edits. This lets you compare an eligible purchase with your saved version before restoring a value.',
-      'Use Settings → Banks to review a disconnection and what happens to saved history.',
+      'Mintea keeps an access token on its server to sync the connection. A completed disconnection removes the token and the phone label from your active Mintea records. Use Settings → Banks to review what happens to saved history. Plaid and your bank handle their own records under their own policies.',
     ], command: 'bank-settings',
   },
   {

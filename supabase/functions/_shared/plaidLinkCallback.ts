@@ -8,6 +8,7 @@ type LinkCallbackOptions = {
   platform: unknown;
   environment: PlaidEnvironment;
   requestedRedirectUri: unknown;
+  requestedIosRedirectUri?: unknown;
   webRedirectMode?: unknown;
   phoneProfile?: boolean;
   origin: string | null;
@@ -21,14 +22,33 @@ type LinkCallbackOptions = {
 type LinkCallback = {
   plaid: { redirect_uri?: string; android_package_name?: string };
   acceptedRedirectUri?: string;
+  acceptedIosRedirectUri?: string | null;
   acceptedWebRedirectMode?: 'in-page' | 'sandbox-resume';
 };
+
+/** Only this validated public URL may reach Plaid or the release preflight. */
+export function approvedIosRedirect(
+  iosRedirectUri?: string,
+  appUrl?: string,
+): string | null {
+  if (!iosRedirectUri || !appUrl) return null;
+  try {
+    const origin = emailOrigin(appUrl);
+    return origin !== emailOrigin() &&
+        iosRedirectUri === `${origin}${iosCallbackPath}`
+      ? iosRedirectUri
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Returns null for an invalid platform, explicit callback, or iOS configuration. */
 export function selectLinkCallback({
   platform,
   environment,
   requestedRedirectUri,
+  requestedIosRedirectUri,
   webRedirectMode,
   phoneProfile,
   origin,
@@ -38,6 +58,7 @@ export function selectLinkCallback({
   appUrl,
   androidPackageName,
 }: LinkCallbackOptions): LinkCallback | null {
+  if (requestedIosRedirectUri !== undefined && platform !== 'ios') return null;
   if (webRedirectMode !== undefined) {
     if (platform !== 'web') return null;
     // Current clients ask for in-page Link unless they can resume a verified
@@ -84,19 +105,18 @@ export function selectLinkCallback({
   }
 
   if (platform === 'ios') {
-    if (!iosRedirectUri) return { plaid: {} };
-    if (!appUrl) return null;
-    try {
-      const appOrigin = emailOrigin(appUrl);
-      // The iOS build only claims an explicitly configured custom origin.
-      if (
-        appOrigin === emailOrigin() ||
-        iosRedirectUri !== `${appOrigin}${iosCallbackPath}`
-      ) return null;
-      return { plaid: { redirect_uri: iosRedirectUri } };
-    } catch {
-      return null;
+    // A server setting alone cannot prove that the installed build claims
+    // this domain. Legacy builds and explicit opt-outs keep ordinary Link.
+    if (requestedIosRedirectUri === undefined) return { plaid: {} };
+    if (requestedIosRedirectUri === null) {
+      return { plaid: {}, acceptedIosRedirectUri: null };
     }
+    const approved = approvedIosRedirect(iosRedirectUri, appUrl);
+    if (!approved || requestedIosRedirectUri !== approved) return null;
+    return {
+      plaid: { redirect_uri: approved },
+      acceptedIosRedirectUri: approved,
+    };
   }
 
   if (platform !== 'web' && platform !== undefined) return null;

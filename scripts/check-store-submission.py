@@ -23,7 +23,7 @@ IOS_CONFIG = re.compile(r"Payload/[^/]+\.app/EXConstants\.bundle/app\.config")
 BACKEND_PROBE = """
 import { ready } from './scripts/verify-production-readiness.mjs';
 const env = { ...process.env, VERCEL_GIT_COMMIT_SHA: '', GITHUB_SHA: process.argv[1] };
-if (!await ready(env)) process.exitCode = 1;
+if (!await ready(env, undefined, { plaidIosLink: process.argv[2] })) process.exitCode = 1;
 """
 
 
@@ -119,8 +119,14 @@ def check_submission(args, env, run=run_check):
     if ios_bank_return:
         run(["node", "scripts/plaid-ios-association.mjs"], env,
             "The published Apple association could not be verified. Run scripts/plaid-ios-association.mjs for details.", 20)
-    run(["node", "--input-type=module", "-e", BACKEND_PROBE, args.backend_revision], env,
-        "The approved production backend revision could not be verified. Check the release and public Supabase configuration.", 45)
+    backend_command = ["node", "--input-type=module", "-e", BACKEND_PROBE, args.backend_revision]
+    backend_failure = "The approved production backend revision could not be verified. Check the release and public Supabase configuration."
+    if ios_bank_return:
+        # The package check already matched this signed value to the approved site and Apple team.
+        backend_command.append(extra["plaidIosLink"])
+        backend_failure = ("The approved production backend revision or iOS Plaid callback could not be verified. "
+                           "Check the release, public Supabase configuration and PLAID_IOS_REDIRECT_URI.")
+    run(backend_command, env, backend_failure, 45)
     verify_artifact_digest(artifact, digest)
     return digest
 

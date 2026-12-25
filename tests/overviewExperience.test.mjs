@@ -26,6 +26,7 @@ import * as savingsRates from '../apps/mintea/components/reports/savingsRatePres
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as todayBalanceStatus from '../apps/mintea/lib/todayBalanceStatus.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
+import siteUrl from '../apps/mintea/lib/siteUrl.js';
 import { focusNativeSetting } from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
 import { reviewRemovedAccountsCommand, searchWorkspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 import { simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
@@ -599,6 +600,14 @@ test('phone quick actions give the review queue priority and keep full accessibl
   assert.match(render(288, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add3\+ to reviewBills Privacy Options/);
   assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add transaction3\+ to reviewBills Privacy Options/);
   assert.match(buttons.get('Add transaction').className, /web:!min-w-\[7\.25rem\]/);
+  for (const width of [288, 352, 358, 414, 459]) {
+    render(width, 1, { billsShortcut: true, controls: 'Bills Privacy Options', review: { count: 1, more: false } });
+    assert.ok(buttons.get('1 to review in Activity').className.includes('web:!min-w-[5rem]'));
+    assert.ok([...buttons.values()].every(({ className }) => /\bpx-1 /.test(className) && className.includes('min-h-[44px]')));
+    assert.equal(buttons.get('Add transaction').children[0], null);
+  }
+  render(460, 1, { billsShortcut: true, controls: 'Bills Privacy Options' });
+  assert.equal(buttons.get('Add transaction').children[0].props.name, 'add');
   assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options', review: null }), /AddWeekly reviewBills Privacy Options/);
   assert.match(render(288, 2, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add\[queue icon\]3\+Bills Privacy Options/);
 });
@@ -851,6 +860,8 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, sessionScope, isCurrentSession: () => true }) },
       './authSession': { localSessionId: empty },
       './requestDeadline': deadlines,
+      'expo-constants': {},
+      './siteUrl.js': siteUrl,
       './ui': { Button: ({ label, ...props }) => { actions.set(label, props); return createElement('button', null, label); } },
       '../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor: {} }) },
       '../lib/bankConnectionNavigation': { bankConnectionsHref: connectionsHref, simplefinImportHref, simplefinAccessLabel,

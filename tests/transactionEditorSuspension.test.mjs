@@ -2771,7 +2771,11 @@ test('the editor delivers a confirmed move to its Activity origin only under the
 });
 
 test('checking a lost move reply reports the reviewed destination to Activity exactly once', async () => {
-  for (const accountId of ['wallet', 'cash']) {
+  for (const [accountId, message] of [
+    ['wallet', 'Transaction moved.'],
+    ['cash', 'The move completed. Review the current account.'],
+    ['checking', 'The move completed. Review the current account.'],
+  ]) {
     const screen = transactionScreen({ moveTarget: true, activityEdit: 'activity-origin', moveError: new Error('Lost response'),
       moveRead: { checkOutcome: async () => 'moved' }, record: { household_id: 'home' },
       bank: { account: { household_id: 'home' } } });
@@ -2785,7 +2789,10 @@ test('checking a lost move reply reports the reviewed destination to Activity ex
     await screen.readEditor();
     assert.deepEqual(screen.moveChecks, screen.moves);
     assert.equal(screen.moves.length, 1);
-    if (accountId === 'cash') assert.deepEqual(screen.editDeliveries, []);
+    screen.render();
+    const notice = (render) => render('Text', ({ role, children }) => role === 'status' && children === message);
+    assert.equal(notice(screen.render()).accessibilityLiveRegion, 'polite');
+    if (accountId !== 'wallet') assert.deepEqual(screen.editDeliveries, []);
     else {
       assert.equal(screen.editDeliveries.length, 1);
       const [receipt] = screen.editDeliveries;
@@ -2795,6 +2802,8 @@ test('checking a lost move reply reports the reviewed destination to Activity ex
       assert.equal(receipt.entry.id, 'transaction');
       assert.equal(receipt.entry.account_id, 'wallet');
     }
+    screen.receiveRevision({ notes: 'Changed again', updated_at: 'newer-revision' });
+    assert.equal(notice(screen.render()), undefined);
   }
 });
 
@@ -2948,6 +2957,8 @@ test('closing an unconfirmed move keeps the account locked through a read of the
     if (!moveCommitted) {
       const original = screen.render();
       assert.equal(screen.currentRecord().updated_at, 'reviewed-revision');
+      assert.ok(original('Text', ({ children }) => children === 'We couldn’t confirm the move.'));
+      assert.equal(original('Text', ({ role, children }) => role === 'status' && children === 'Transaction moved.'), undefined);
       assert.equal(account(original).disabled, true);
       assert.equal(original('TransactionSplitEditor').disabled, true);
       assert.equal(original('Button', 'Move to another account').disabled, true);
@@ -3217,6 +3228,11 @@ test('changed reviewed accounts keep the shortcut locked until the server retire
     assert.equal(checked('Button', 'Check saved transaction'), undefined);
     assert.equal(account(checked).disabled, false);
     assert.equal(screen.currentRecord().account_id, 'checking');
+    assert.equal(screen.currentRecord().updated_at, 'reviewed-revision');
+    const notice = (render) => render('Text', ({ role, children }) => role === 'status' && children === 'This move didn’t go through.');
+    assert.equal(notice(checked).accessibilityLiveRegion, 'polite');
+    screen.setEditAccess({ status: 'checking', revision: 4 });
+    assert.equal(notice(screen.render()), undefined);
   }
 });
 

@@ -11,7 +11,7 @@ const options = [
   {
     mode: 'keep',
     title: 'Keep accounts',
-    detail: 'Keep balances, history and sharing settings. Update balances manually from now on. Pending charges will stay pending.',
+    detail: 'Keep balances, history and sharing settings. Manual balance edits require a supported currency. Other balances keep their last saved value. Pending charges stay pending.',
   },
   {
     mode: 'remove',

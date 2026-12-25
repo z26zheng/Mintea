@@ -169,12 +169,13 @@ class StoreSubmissionTest(unittest.TestCase):
         self.assertEqual(site, IOS_STORE_SITE_CHECK)
         self.assertEqual(association, ["node", "scripts/plaid-ios-association.mjs"])
         self.assertEqual(settings, {"MINTEA_EAS_PROJECT_ID": PROJECT, **PUBLIC_PUBLISHER_ENV, **IOS_PLAID_ENV})
-        self.assertEqual(backend[-1], REVISION)
+        self.assertEqual(backend[-2:], [REVISION, IOS_PLAID_EXTRA["plaidIosLink"]])
 
         self.calls.clear()
         self.verify("android", self.package("android", extra=IOS_PLAID_EXTRA), env=IOS_PLAID_ENV)
         self.assertEqual(len(self.calls), 4)
         self.assertEqual(self.calls[2][0], STORE_SITE_CHECK)
+        self.assertEqual(self.calls[3][0][-1], REVISION)
         self.assertNotIn(association, [command for command, _ in self.calls])
 
     def test_rejects_mismatched_ios_opt_in_before_running_any_checks(self):
@@ -237,7 +238,7 @@ class StoreSubmissionTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(self.calls[-1], ["node", "scripts/check-store-listings.mjs"])
 
-    def test_backend_probe_uses_the_readiness_check_and_rejects_a_stale_worker(self):
+    def test_backend_probe_checks_the_ios_callback_and_revision_on_the_plaid_worker(self):
         fixture = """
 import assert from 'node:assert/strict';
 import { clientFunctions, origin, release } from './scripts/verify-production-readiness.mjs';
@@ -254,12 +255,19 @@ globalThis.fetch = async (input, options) => {
     return Response.json(expected);
   }
   assert.equal(options.method, 'OPTIONS');
-  seen.add(url.pathname.split('/').at(-1));
-  const revision = process.argv[2] === 'stale' && url.pathname.endsWith('/plaid-link-token') ? release : expected;
-  return new Response(null, { headers: { 'x-mintea-release': revision } });
+  assert.equal(options.headers, undefined);
+  assert.equal(options.body, undefined);
+  const worker = url.pathname.split('/').at(-1);
+  seen.add(worker);
+  const revision = worker === process.env.FIXTURE_STALE_WORKER ? release : expected;
+  const headers = new Headers({ 'x-mintea-release': revision });
+  if (worker === process.env.FIXTURE_PLAID_WORKER && process.env.FIXTURE_PLAID_HEADER) {
+    headers.set('x-mintea-plaid-ios', process.env.FIXTURE_PLAID_HEADER);
+  }
+  return new Response(null, { headers });
 };
 process.on('exit', () => {
-  assert.equal(releaseChecks, process.argv[2] === 'stale' ? 1 : 2);
+  assert.equal(releaseChecks, process.env.FIXTURE_STATUS === '0' ? 2 : 1);
   assert.deepEqual(seen, new Set(clientFunctions));
 });
 """
@@ -268,11 +276,27 @@ process.on('exit', () => {
             "PATH": os.environ["PATH"], "EXPO_PUBLIC_SUPABASE_URL": f"https://{project}.supabase.co",
             "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_fixture", "VERCEL_GIT_COMMIT_SHA": "cd" * 20,
         }
-        for mode, expected_status in (("current", 0), ("stale", 1)):
-            with self.subTest(mode=mode):
+        callback = IOS_PLAID_EXTRA["plaidIosLink"]
+        for scenario, args, header, header_worker, stale_worker, expected_status in (
+            ("matching callback", [callback], callback, "plaid-link-token", "", 0),
+            ("different origin", [callback], "https://other.example.com/link/ios", "plaid-link-token", "", 1),
+            ("different URL", [callback], callback + "/", "plaid-link-token", "", 1),
+            ("disabled callback", [callback], "disabled", "plaid-link-token", "", 1),
+            ("missing header", [callback], "", "plaid-link-token", "", 1),
+            ("header on the wrong worker", [callback], callback, "plaid-sync", "", 1),
+            ("stale worker", [callback], callback, "plaid-link-token", "plaid-link-token", 1),
+            ("no opted-in callback with enabled worker", [], callback, "plaid-link-token", "", 0),
+            ("no opted-in callback with disabled worker", [], "disabled", "plaid-link-token", "", 0),
+            ("no opted-in callback with missing header", [], "", "plaid-link-token", "", 0),
+            ("no opted-in callback with stale worker", [], "", "plaid-link-token", "plaid-link-token", 1),
+        ):
+            with self.subTest(scenario=scenario):
                 result = subprocess.run(
-                    ["node", "--input-type=module", "-e", fixture + SCRIPT["BACKEND_PROBE"], REVISION, mode],
-                    cwd=ROOT, env=env, capture_output=True, text=True, timeout=10,
+                    ["node", "--input-type=module", "-e", fixture + SCRIPT["BACKEND_PROBE"], REVISION, *args],
+                    cwd=ROOT, env={
+                        **env, "FIXTURE_PLAID_WORKER": header_worker, "FIXTURE_PLAID_HEADER": header,
+                        "FIXTURE_STALE_WORKER": stale_worker, "FIXTURE_STATUS": str(expected_status),
+                    }, capture_output=True, text=True, timeout=10,
                 )
                 self.assertEqual(result.returncode, expected_status, result.stderr)
                 self.assertEqual(result.stderr, "")

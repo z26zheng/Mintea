@@ -60,8 +60,9 @@ function bankAction(file, component) {
       },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
-    'expo-router': { useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }) },
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'expo-router': { useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }),
+      useRouter: () => ({ push: (href) => routes.push(href) }) },
     '@expo/vector-icons/Ionicons': {},
     '@tanstack/react-query': {
       onlineManager,
@@ -118,7 +119,8 @@ function bankAction(file, component) {
   const loaded = {};
   new Function('exports', 'require', outputText)(loaded, (name) => modules[name] ?? {});
   function find(tree, type, label) {
-    if (tree?.type === type && (!label || tree.props.label === label || tree.props.children === label)) return tree.props;
+    if (tree?.type === type && (!label || tree.props.label === label || tree.props.accessibilityLabel === label ||
+      tree.props.children === label)) return tree.props;
     for (const child of [tree?.props?.children ?? []].flat(Infinity)) {
       const found = find(child, type, label);
       if (found) return found;
@@ -169,6 +171,33 @@ test('the connection timestamp describes at least one observed balance in the ho
 });
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };
 const disconnected = { removed: true, mode: 'keep', accountsKept: 1, accountsRemoved: 0 };
+
+test('Keep accounts explains the balance editing limit before disconnection', (t) => {
+  const review = bankAction('DisconnectBank', 'DisconnectBank');
+  t.after(() => review.queryClient.clear());
+  const choices = [];
+  const props = { onConfirm: (mode) => choices.push(mode) };
+  const keep = review.find(props, 'Pressable', 'Keep accounts');
+  assert.match(keep.accessibilityHint, /Manual balance edits require a supported currency\. Other balances keep their last saved value\./);
+  assert.ok(review.find(props, 'Text', keep.accessibilityHint), 'the same disclosure is visible on the option');
+  review.find(props, 'Button', 'Disconnect and keep').onPress();
+  review.find(props, 'Pressable', 'Remove accounts from reports').onPress();
+  review.find(props, 'Button', 'Disconnect and archive').onPress();
+  assert.deepEqual(choices, ['keep', 'remove']);
+});
+
+test('resuming and confirming Keep reports what was kept without promising balance edits', async (t) => {
+  const bank = bankAction('BankSettings', 'Bank');
+  t.after(() => bank.queryClient.clear());
+  const notices = [];
+  const props = { item, verifiedStatus: true, pendingMode: 'keep', onDisconnected: (message) => notices.push(message) };
+  assert.ok(bank.find(props, 'Text', 'Your accounts and saved balances will be kept. Manual balance edits require a supported currency.'));
+  bank.setReply(async () => disconnected);
+  bank.find(props, 'Button', 'Finish disconnection').onPress();
+  await bank.operation();
+  assert.deepEqual(bank.requests, [[item.id, 'keep']]);
+  assert.deepEqual(notices, ['Bank disconnected. 1 account kept.']);
+});
 
 test('a failed Plaid list leaves plain Import available without an outstanding exchange', () => {
   const bank = bankAction('BankSettings', 'BankSettings');

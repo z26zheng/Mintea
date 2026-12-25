@@ -112,7 +112,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
       if (reviewedScope.current === scope) {
         const bank = item.institution_name || 'Bank';
         const count = result.accountsKept + result.accountsRemoved;
-        onDisconnected(`${bank} disconnected. ${count} ${count === 1 ? 'account' : 'accounts'} ${result.mode === 'keep' ? 'kept for manual updates' : 'archived'}.`);
+        onDisconnected(`${bank} disconnected. ${count} ${count === 1 ? 'account' : 'accounts'} ${result.mode === 'keep' ? 'kept' : 'archived'}.`);
         setAction(null);
         if (submittedDraft) onPhoneDraft(undefined, submittedDraft);
       }
@@ -184,7 +184,9 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
         : pendingMode ? (
           <View className="gap-2">
             <Text className="text-sm text-ink-600 dark:text-ink-400">
-              {pendingMode === 'keep' ? 'Your accounts will be kept for manual updates.' : 'Your accounts will be archived.'}
+              {pendingMode === 'keep'
+                ? 'Your accounts and saved balances will be kept. Manual balance edits require a supported currency.'
+                : 'Your accounts will be archived.'}
             </Text>
             {draft ? (
               <Button label="Discard phone draft" variant="ghost" disabled={busy}

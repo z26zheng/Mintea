@@ -766,6 +766,15 @@ test('a SimpleFIN destination inherits only currency and requires a bank or card
   form('Credit card').onPress();
   let selected = entry.render();
   assert.equal(selected('Amount owed (CAD)').value, '');
+  assert.equal(selected('Amount owed (CAD)').placeholder, 'Enter amount');
+  selected('Add account').onPress();
+  assert.deepEqual(entry.writes, []);
+  selected = entry.render();
+  assert.match(selected('Amount owed (CAD)').error, /Enter 0/);
+  selected('Amount owed (CAD)').onChangeText('0');
+  selected = entry.render();
+  assert.equal(selected('Amount owed (CAD)').error, undefined);
+  assert.equal(selected('Add account').disabled, false);
   selected('Amount owed (CAD)').onChangeText('15.75');
   selected('ManualCurrencyPicker').onSelect('USD');
   selected = entry.render();
