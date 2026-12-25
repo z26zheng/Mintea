@@ -10,7 +10,7 @@ import {
   runAccountDeletion,
 } from '../_shared/accountDeletion.ts';
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
-import { plaid, PlaidApiError } from '../_shared/plaid.ts';
+import { removePlaidAuthorization, PlaidApiError } from '../_shared/plaid.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { RECEIPT_BUCKET } from '../_shared/receiptStorage.ts';
 import { requireUser } from '../_shared/supabase.ts';
@@ -65,7 +65,7 @@ Deno.serve(
         }
 
         try {
-          await plaid('/item/remove', { access_token: secret.access_token },
+          await removePlaidAuthorization(secret.access_token,
             parsePlaidEnvironment(item.plaid_environment));
         } catch (error) {
           if (!(error instanceof PlaidApiError && isAlreadyDisconnected(error.code))) {
