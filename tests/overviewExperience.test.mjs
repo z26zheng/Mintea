@@ -2606,7 +2606,7 @@ test('an enlarged web balance keeps its exact cents and reserves the widest char
   const initial = render();
   assert.deepEqual(samples(initial).map(({ children }) => children), [closing, smallest, largest]);
   assert.ok(samples(initial).every((sample) => sample['aria-hidden'] && sample.accessible === false && sample.selectable === false));
-  assert.equal(amount(initial, closing).style.fontSize, 16);
+  assert.equal(amount(initial, closing).style.fontSize, 32);
   assert.equal(amount(initial, closing).numberOfLines, undefined);
   for (const [key, label] of [['Home', largest], ['ArrowRight', smallest], ['End', closing]]) {
     render().chart.onKeyDown({ key, preventDefault() {} });
@@ -2620,7 +2620,8 @@ test('an enlarged web balance keeps its exact cents and reserves the widest char
   const ordinary = renderBalanceChart('web', { webTextScale: 2, headlineCents: 219_425 });
   ordinary().layout({ nativeEvent: { layout: { width: 244 } } });
   const fitted = amount(ordinary(), '$2,194.25');
-  assert.equal(fitted.style.fontSize, plot.chartHeadlineSize(244, '$2,194.25'.length, true, 2, 68).size);
+  assert.equal(fitted.style.fontSize, plot.chartHeadlineSize(244, '$2,194.25'.length, true, 1, 68).size);
+  assert.ok(fitted.style.fontSize >= 32);
   assert.equal(fitted.numberOfLines, undefined);
 });
 

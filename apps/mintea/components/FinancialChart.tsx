@@ -422,9 +422,11 @@ export function FinancialChart({
   }, [currency, featured, headlineCents, plot]);
   const headlineCharacters = featured ? Math.max(...headlineExamples.map((amount) => amount.length)) : story.length;
   const featuredWeb = featured && Platform.OS === 'web';
-  // The two rems of horizontal padding grow with browser text zoom.
-  const { size: headlineSize, wrap } = chartHeadlineSize(width, headlineCharacters, featured,
-    featuredWeb ? labelScale : fontScale, featuredWeb ? 32 * webTextScale + 4 : 36);
+  // Web padding uses rem, but the amount is rendered in CSS pixels. Scaling
+  // its measured character width again would halve it at 200% text zoom.
+  const { size, wrap } = chartHeadlineSize(width, headlineCharacters, featured,
+    featuredWeb ? 1 : fontScale, featuredWeb ? 32 * webTextScale + 4 : 36);
+  const headlineSize = featuredWeb ? Math.max(size, 16 * webTextScale) : size;
   const amountClass = 'min-w-0 max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere]';
   const amountStyle = {
     color: displayedValue < 0 && !featured ? colors.negative : colors.text,
