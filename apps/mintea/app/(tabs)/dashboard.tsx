@@ -556,7 +556,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               {setup ? ACTIVITY_SETUP_HELP[setup] : firstTransaction ? 'No transactions yet. Your opening balance is recorded separately.' : emptyActivity.hasLinkedLedger
                 ? 'No transactions yet. Bank activity appears here after it syncs.' : 'Recorded transactions will appear here.'}
             </Text>
-            {emptyActivity.canImport ? <Button ref={importTrigger} variant="secondary" label="Import transactions from CSV" className="self-start"
+            {emptyActivity.canImport ? <Button ref={importTrigger} variant="secondary" label="Import transactions" className="self-start"
               onPress={() => open('/import', importTrigger.current, () => importTrigger.current ?? addAction.current)} /> : null}
           </View>
         ) : recent.isPending || categories.isPending || rows.length === 0 ? (

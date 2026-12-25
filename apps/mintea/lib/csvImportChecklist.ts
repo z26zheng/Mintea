@@ -35,8 +35,18 @@ export type CsvStatementFormat = { dateOrder?: DateOrder; amountSign?: AmountSig
 export type StatementSource = ReturnType<typeof parseTransactionCsvFile> & {
   name: string;
   revision: number;
-  bankStatement?: { format: 'ofx' | 'qfx'; accountType: 'bank' | 'credit-card'; currency: string };
+  bankStatement?: { format: 'ofx' | 'qfx'; accountType: 'bank' | 'credit-card'; currency: string } |
+    { format: 'simplefin'; accountType: 'unspecified'; currency: string };
 };
+
+// The Bridge does not reliably identify the type of every account. Never
+// guess one from its sign or name, nor layer a second feed onto a Plaid item.
+export function acceptsSimplefinStatement(account: Pick<AccountIdentity, 'owner_user_id' | 'type' | 'currency'> & {
+  is_manual: boolean; plaid_account_id?: string | null; plaid_item_id?: string | null;
+}, reader: string, currency?: string) {
+  return account.owner_user_id === reader && account.is_manual && !account.plaid_account_id && !account.plaid_item_id &&
+    (account.type === 'depository' || account.type === 'credit') && (!currency || account.currency === currency);
+}
 
 // Local parsing choices and the per-source checklist can survive Add account.
 // Never carry a posting plan, selected destination or approval into a new scope.

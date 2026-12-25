@@ -564,7 +564,7 @@ test('Overview and Accounts include file import on first use and remember each o
     assert.ok(welcome.startsWith(`<h1>${page}</h1>`));
     assert.match(welcome, /Bank sync status.*<h2>Add your first account<\/h2>.*Add manual account.*Bank option for home.*Add real estate.*Open Budget/);
     assert.equal(welcome.match(/Add manual account/g).length, 1);
-    assert.equal(welcome.match(/Import CSV/g)?.length, 1);
+    assert.equal(welcome.match(/Import statements/g)?.length, 1);
     assert.equal(welcome.includes('Recently removed account'), page === 'Accounts');
   }
 
@@ -580,7 +580,7 @@ test('Overview and Accounts include file import on first use and remember each o
 
   actions.get('Add manual account')();
   actions.get('Add real estate')();
-  actions.get('Import CSV')();
+  actions.get('Import statements')();
   const accountSetup = { pathname: '/account/new', params: { recordActivity: '1' } };
   for (const [i, path, control] of [[0, accountSetup, manual], [1, '/account/new-property', property], [2, '/import', csv]]) {
     const [target, opener, fallback] = routes[i];
@@ -626,14 +626,14 @@ test('first-account setup keeps manual and budget actions available while bank a
   };
   assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
   const failed = render({ data: [], isError: true });
-  assert.match(failed, /Couldn’t check bank connections.*Add manual account.*Import CSV.*Retry bank connections.*Open Budget/);
+  assert.match(failed, /Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections.*Open Budget/);
   assert.equal(failed.match(/Add manual account/g)?.length, 1);
-  assert.equal(failed.match(/Import CSV/g)?.length, 1);
+  assert.equal(failed.match(/Import statements/g)?.length, 1);
   assert.doesNotMatch(failed, /Connect a bank with Plaid/);
   actions.get('Retry bank connections')();
   assert.equal(retries, 1);
   actions.get('Add manual account')();
-  actions.get('Import CSV')();
+  actions.get('Import statements')();
   actions.get('Open Budget')();
   assert.deepEqual(routes, [{ pathname: '/account/new', params: { recordActivity: '1' } }, '/import',
     { pathname: '/(tabs)/budget', params: { fromOverview: '1' } }]);
@@ -645,7 +645,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.deepEqual(routes.at(-1), bankConnectionsHref);
   assert.doesNotMatch(render({ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }), /Connect a bank with Plaid/);
   assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Open Budget/);
-  assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import CSV.*Credit center shortcut/);
+  assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import statements.*Credit center shortcut/);
 });
 
 test('new Plaid Link failures offer direct fallbacks and flag an uncertain connection before account creation', async () => {
@@ -705,7 +705,7 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
       './PlaidLinkFailure': loadOverview('../PlaidLinkFailure.tsx', modules),
     });
     const alternatives = { manualHref, importCsv: true };
-    const setupActions = [['Add manual account', manualHref], ['Import CSV', '/import']];
+    const setupActions = [['Add manual account', manualHref], ['Import statements', '/import']];
     const beforeLink = createElement('div', null, setupActions.map(([label, href]) =>
       createElement(modules['./ui'].Button, { key: label, label, onPress: () => setupRoutes.push(href) })));
     const render = (props) => {
@@ -714,18 +714,18 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
       return renderToStaticMarkup(createElement(LinkAccountButton, { alternatives, ...props }));
     };
     const hook = connect.usePlaidConnect();
-    assert.match(render({ beforeLink }), /Add manual account.*Import CSV.*Connect an account/);
+    assert.match(render({ beforeLink }), /Add manual account.*Import statements.*Connect an account/);
     hook.failToOpen();
     const failed = render({ beforeLink });
-    assert.match(failed, /Add manual account.*Import CSV.*Connect an account.*Plaid Link could not open.*You can continue without a bank connection/);
+    assert.match(failed, /Add manual account.*Import statements.*Connect an account.*Plaid Link could not open.*You can continue without a bank connection/);
     assert.doesNotMatch(failed, /Review bank connections/);
     assert.equal(failed.match(/Add manual account/g)?.length, 1);
-    assert.equal(failed.match(/Import CSV/g)?.length, 1);
+    assert.equal(failed.match(/Import statements/g)?.length, 1);
     for (const [label] of setupActions) actions.get(label).onPress();
     assert.deepEqual(setupRoutes, [manualHref, '/import']);
     assert.deepEqual(modals, []);
 
-    assert.match(render({}), /Plaid Link could not open.*You can continue without a bank connection.*Add manual account.*Import CSV/);
+    assert.match(render({}), /Plaid Link could not open.*You can continue without a bank connection.*Add manual account.*Import statements/);
     for (const [label, href] of setupActions) {
       const opener = {};
       actions.get(label).onPress({ currentTarget: opener });
@@ -734,16 +734,16 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
       assert.equal(target, opener);
       assert.equal(fallback(), heading);
     }
-    assert.doesNotMatch(render({ itemId: 'existing-bank' }), /Add manual account|Import CSV|Review bank connections/);
+    assert.doesNotMatch(render({ itemId: 'existing-bank' }), /Add manual account|Import statements|Review bank connections/);
 
     assert.equal(await hook.complete('test-public-token'), null);
     const unconfirmed = render({ beforeLink });
-    assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection.*Add manual account.*Import CSV/);
+    assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection.*Add manual account.*Import statements/);
     assert.equal(unconfirmed.match(/Add manual account/g)?.length, 1);
-    assert.equal(unconfirmed.match(/Import CSV/g)?.length, 1);
+    assert.equal(unconfirmed.match(/Import statements/g)?.length, 1);
     const accounts = render({ alternatives: undefined });
     assert.match(accounts, /Review bank connections.*Check for a saved connection/);
-    assert.doesNotMatch(accounts, /Add manual account|Import CSV/);
+    assert.doesNotMatch(accounts, /Add manual account|Import statements/);
     actions.get('Review bank connections').onPress();
     assert.deepEqual(navigation, ['clear', connectionsHref]);
 
@@ -758,7 +758,7 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
     if (platform === 'ios') {
       hook.reset();
       phase = 'restart';
-      assert.match(render({ beforeLink }), /Add manual account.*Import CSV.*Connect an account.*Restart Mintea to connect a bank/);
+      assert.match(render({ beforeLink }), /Add manual account.*Import statements.*Connect an account.*Restart Mintea to connect a bank/);
       assert.equal(actions.get('Connect an account').disabled, true);
     }
   }
@@ -837,7 +837,7 @@ test('empty Accounts shows private recovery ahead of creation only when removals
   const recovery = ready([{ id: 'checking', name: 'Private checking', currency: 'USD', removed_at: '2026-12-23T15:00:00Z' }]);
 
   const first = render(ready([]));
-  assert.match(first, /<h2>Add your first account<\/h2>.*Add manual account.*Import CSV.*Open Budget.*Credit center shortcut/);
+  assert.match(first, /<h2>Add your first account<\/h2>.*Add manual account.*Import statements.*Open Budget.*Credit center shortcut/);
   assert.doesNotMatch(first, /Recover an account|Review removed accounts/);
   const returning = render(recovery);
   assert.match(returning, /<h1>Accounts<\/h1>.*<h2>Recover an account<\/h2>.*restore it privately.*Review removed accounts.*<h2>Add an account<\/h2>.*Add manual account/);
@@ -857,7 +857,7 @@ test('empty Accounts shows private recovery ahead of creation only when removals
     slots.length = 0;
     const unavailable = render(state);
     assert.doesNotMatch(unavailable, /Review removed accounts|Private checking|Add your first account/);
-    assert.match(unavailable, /Add an account.*Add manual account.*Import CSV.*Open Budget/);
+    assert.match(unavailable, /Add an account.*Add manual account.*Import statements.*Open Budget/);
     if (state.isError || state.isPaused) assert.match(unavailable, /Couldn’t check for recently removed accounts/);
   }
 
@@ -1224,7 +1224,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     width = 1280;
     render();
     measureContent({ nativeEvent: { layout: { width: 972 } } });
-    assert.match(hero(), /Balance chart.*Recent activity.*No transactions yet.*Import transactions from CSV.*December budget/);
+    assert.match(hero(), /Balance chart.*Recent activity.*No transactions yet.*Import transactions.*December budget/);
     assert.doesNotMatch(hero(), /December cash flow|See all/);
     reads.activity = { isPending: true };
     assert.match(hero(), /Balance chart.*Recent activity.*Checking recent activity.*December budget/);

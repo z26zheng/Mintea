@@ -7,6 +7,9 @@ import {
 test('search ranks exact destinations before aliases and handles case, spacing, diacritics, and phrases', () => {
   assert.equal(searchWorkspaceCommands('  TRANSACTIONS  ')[0]?.id, 'transactions');
   assert.equal(searchWorkspaceCommands('csv import')[0]?.id, 'import');
+  for (const query of ['SimpleFIN', 'SimpleFIN Bridge', 'OFX', 'QFX', 'bank statement']) {
+    assert.equal(searchWorkspaceCommands(query)[0]?.id, 'import', query);
+  }
   for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch']) {
     assert.equal(searchWorkspaceCommands(query)[0]?.id, 'import', query);
   }

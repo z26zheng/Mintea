@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
-import { Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -20,6 +20,8 @@ import { CsvImportChecklist } from '../../components/CsvImportChecklist';
 import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
 import { CsvSourceAccountPicker } from '../../components/CsvSourceAccountPicker';
 import { RequireAuth } from '../../components/RequireAuth';
+import { SimplefinConnection, SimplefinStatementActions } from '../../components/SimplefinConnection';
+import type { SimplefinPreviewAccount, SimplefinSnapshot } from '../../lib/simplefin';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useDraftExit } from '../../components/useDraftExit';
 import { useStatementSetup } from '../../lib/accountAccessBoundary';
@@ -27,7 +29,7 @@ import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
 import { csvCategoryApproval, reviewedCsvCategories, toggleCsvCategory, type CategoryChoices } from '../../lib/csvCategoryReview';
 import {
-  csvImportDestinationIdentity, csvImportOutcome, csvMappingUnfinished,
+  acceptsSimplefinStatement, csvImportDestinationIdentity, csvImportOutcome, csvMappingUnfinished,
   type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress, type CsvStatementFormat, type StatementSource,
 } from '../../lib/csvImportChecklist';
 import { useRouteModal } from '../../lib/routeModal';
@@ -86,9 +88,9 @@ function Import() {
   const householdId = profile.data?.id === readerId ? profile.data?.household_id : undefined;
   const profileUnavailable = profile.isError || profile.isPaused;
   const dismiss = useDismiss('/(tabs)/settings');
-  const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0, cleared: false }));
   if (scene.scope !== sessionScope) {
-    setScene({ scope: sessionScope, revision: scene.revision + 1 });
+    setScene({ scope: sessionScope, revision: scene.revision + 1, cleared: false });
     return null;
   }
   if (!readerId || !householdId) return (
@@ -101,12 +103,15 @@ function Import() {
   );
   return <ImportWorkflow key={JSON.stringify([readerId, householdId, scene.revision])} client={client} readerId={readerId}
     householdId={householdId} sessionScope={sessionScope}
+    cleared={scene.cleared} retirePreview={(interrupted) => setScene((current) => current === scene
+      ? { scope: sessionScope, revision: scene.revision + 1, cleared: interrupted } : current)}
     profileUnavailable={profileUnavailable} retryProfile={() => profile.refetch()} today={today} />;
 }
 
-function ImportWorkflow({ client, readerId, householdId, sessionScope, today, profileUnavailable, retryProfile }: {
+function ImportWorkflow({ client, readerId, householdId, sessionScope, today, profileUnavailable, retryProfile, cleared, retirePreview }: {
   client: MinteaClient; readerId: string; householdId: string; sessionScope: object;
   today: string; profileUnavailable: boolean; retryProfile: () => void;
+  cleared: boolean; retirePreview: (interrupted: boolean) => void;
 }) {
   const router = useRouter();
   const openModal = useRouteModal();
@@ -122,6 +127,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const resumed = savedSetup?.sessionScope === sessionScope ? savedSetup : undefined;
   const [resumeFocus, setResumeFocus] = useState(Boolean(resumed));
   const [source, setSource] = useState<StatementSource | null>(resumed?.source ?? null);
+  const [bridge, setBridge] = useState<{ account: SimplefinPreviewAccount; snapshot: SimplefinSnapshot } | null>(null);
+  const [bridgeBusy, setBridgeBusy] = useState(false);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [pickingAccount, setPickingAccount] = useState(false);
   const [pickingSource, setPickingSource] = useState(false);
@@ -138,7 +145,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const currentReview = useRef<string | null>(null);
   const [overrides, setOverrides] = useState<number[]>([]);
   const [choices, setChoices] = useState<CategoryChoices>(() => new Map());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(cleared
+    ? 'Your SimpleFIN preview was cleared for privacy. If you submitted an import, check Activity before trying again.' : null);
   const [done, setDone] = useState<PostedImport | null>(null);
   const [mappings, setMappings] = useState<ReadonlyMap<string, CsvSourceProgress>>(() => {
     const restored = new Map(resumed?.mappings);
@@ -183,14 +191,48 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     result.eligible.sort((a, b) => Number(b.is_manual) - Number(a.is_manual) || a.name.localeCompare(b.name));
     return result;
   }, [accounts.data, householdId, readerId]);
-  const importable = destinations.eligible;
+  const bridgeDestinations = destinations.eligible.filter((account) => acceptsSimplefinStatement(account, readerId));
+  const bridgeCurrencies = bridgeDestinations.map(({ currency }) => currency);
+  // A downloaded bank preview may not survive a change of reader, a hidden
+  // tab or a trip to another app. Retire the entire form so the grid, any
+  // review dialogs and pending mutation callbacks go away together.
+  useLayoutEffect(() => {
+    if (!bridge) return;
+    const retire = () => {
+      currentReview.current = null;
+      importController.current?.abort();
+      importController.current = null;
+      receipt.clearStatement();
+      retirePreview(true);
+    };
+    if (!focused || profileUnavailable || destinations.scopeChanged) {
+      retire();
+      return;
+    }
+    if (Platform.OS === 'web') {
+      if (typeof document === 'undefined') return;
+      const hide = () => { if (document.visibilityState !== 'visible') retire(); };
+      hide();
+      document.addEventListener('visibilitychange', hide);
+      window.addEventListener('pagehide', retire);
+      return () => {
+        document.removeEventListener('visibilitychange', hide);
+        window.removeEventListener('pagehide', retire);
+      };
+    }
+    if (AppState.currentState && AppState.currentState !== 'active') retire();
+    const listener = AppState.addEventListener('change', (state) => { if (state !== 'active') retire(); });
+    return () => listener.remove();
+  }, [bridge, destinations.scopeChanged, focused, profileUnavailable, receipt, retirePreview]);
+  const importable = bridge ? bridgeDestinations.filter(({ currency }) => currency === bridge.account.currency) : destinations.eligible;
   const selected = importable.find((account) => account.id === accountId);
   const selectedLabel = selected ? accountChoiceLabel(selected, accountQualifiers) : '';
   const currency = selected?.currency;
   const bankStatement = source?.bankStatement;
-  const bankAccountLabel = bankStatement?.accountType === 'credit-card' ? 'credit card' : 'bank account';
+  const bankAccountLabel = bridge ? 'manual bank account or card' : bankStatement?.accountType === 'credit-card' ? 'credit card' : 'bank account';
   const bankDestinationError = bankStatement && selected && (currency !== bankStatement.currency ||
-    selected.type !== (bankStatement.accountType === 'bank' ? 'depository' : 'credit'))
+    (bankStatement.format === 'simplefin' ? !acceptsSimplefinStatement(selected, readerId, bankStatement.currency)
+      : selected.type !== (bankStatement.accountType === 'bank' ? 'depository' : 'credit')))
     ? `Choose a ${bankStatement.currency} ${bankAccountLabel} for this statement.` : null;
   const header = source?.grid[0];
   const detected = useMemo(() => detectColumns(header ?? []), [header]);
@@ -342,6 +384,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (controller.signal.aborted || currentReview.current !== attempt ||
           reader.id !== readerId || reader.household_id !== householdId || !destination ||
           !manualActivityAccounts([destination], householdId, readerId).eligible.length ||
+          (bridge && !acceptsSimplefinStatement(destination, readerId, bridge.account.currency)) ||
           destination.name !== scope.destination.name || csvImportDestinationIdentity(destination) !== scope.destination.identity) {
         throw new Error('The destination or your household access changed. Choose the account and review the import again.');
       }
@@ -404,13 +447,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         void queryClient.invalidateQueries({ refetchType: 'none' });
       }
     },
-    onSettled: () => {
+    onSettled: (_result, _error, request) => {
+      if (request && importController.current !== request.controller) return;
       importController.current = null;
       activeRequest.current = false;
     },
     gcTime: 0,
   });
-  const busy = choosingFile || run.isPending;
+  const busy = choosingFile || run.isPending || bridgeBusy;
   const columnRoles = Object.keys({ ...detected, ...columns }) as Array<keyof ColumnMapping>;
   const columnsEdited = columnRoles.some((role) => columns[role] !== detected[role]);
   const mappingEdited = columnsEdited || confirmedSingleAccount ||
@@ -441,7 +485,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         : bankStatement ? 'Your statement and review choices for this import will be cleared.'
           : 'Your CSV mapping and review choices for this import will be lost.',
   });
-  const accountEditorBlocked = exitBusy || profileUnavailable || Boolean(exit.confirmation);
+  const accountEditorBlocked = exitBusy || bridgeBusy || !!bridge || profileUnavailable || Boolean(exit.confirmation);
 
   function stageSourceChange(change: SourceChange | null) {
     pendingSourceChange.current = change;
@@ -472,7 +516,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [exit.confirmation, exit.confirmReset, focused, sourceChange]);
 
   function addManualAccount() {
-    if (activeRequest.current || accountEditorBlocked) return;
+    if (activeRequest.current || accountEditorBlocked || bridge) return;
     receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
       source, columns, showColumns, sourceValue, confirmedSingleAccount, formats, mappings, sessionScope,
     } : null);
@@ -602,8 +646,42 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     setPickingSource(true);
   }
 
+  function chooseBridgeAccount(account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) {
+    if (!focused || busy || activeRequest.current || profileUnavailable || pendingSourceChange.current ||
+        currentReview.current !== reviewAttempt || !snapshot.accounts.includes(account)) return;
+    if (!bridgeCurrencies.includes(account.currency) || !account.transactions.length ||
+        account.transactions.length > CSV_IMPORT_ROW_LIMIT) {
+      setError('Choose an account with posted transactions and a matching manual bank or card account. For longer histories, import statement files.');
+      return;
+    }
+    const opener = focus.captureOrigin();
+    exit.confirmReset(() => {
+      if (currentReview.current !== reviewAttempt) return;
+      const header = ['Date', 'Description', 'Amount', 'Currency'];
+      const grid = [header, ...account.transactions.map(({ date, description, amountCents }) =>
+        [date, description, centsToCsvAmount(amountCents), account.currency])];
+      receipt.clearStatement();
+      setBridge({ account, snapshot });
+      setSource({
+        name: 'SimpleFIN', revision: ++fileRevision.current, grid, delimiter: ',',
+        lines: grid.map((_, index) => index + 1),
+        bankStatement: { format: 'simplefin', currency: account.currency, accountType: 'unspecified' },
+      });
+      setColumns(detectColumns(header));
+      setShowColumns(false);
+      setAccountId(null);
+      setSourceValue(undefined);
+      setConfirmedSingleAccount(false);
+      setMappings(new Map());
+      setAcknowledgedOverlap(null);
+      setFormats(new Map());
+      resetPreview();
+      focus.request('file', opener);
+    });
+  }
+
   async function chooseFile() {
-    if (activeRequest.current || pendingSourceChange.current) return;
+    if (activeRequest.current || pendingSourceChange.current || bridgeBusy || bridge) return;
     activeRequest.current = true;
     const attempt = currentReview.current;
     const opener = focus.captureOrigin();
@@ -682,6 +760,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     });
   }
 
+  const bridgeActions = bridge ? (
+    <SimplefinStatementActions key={source?.revision} snapshot={bridge.snapshot} account={bridge.account}
+      currencies={bridgeCurrencies} disabled={busy || exitBusy || !!exit.confirmation}
+      onChange={(next) => chooseBridgeAccount(next, bridge.snapshot)}
+      onClear={() => exit.confirmReset(() => retirePreview(false))} />
+  ) : null;
+
   return (
     <Screen scroll="form" maxWidth="5xl"
       header={<ModalHeader title="Import transactions" onClose={exit.close} closeDisabled={exitBusy} />}>
@@ -742,7 +827,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 {multiSource ? (
                   <Button label="Choose another account from this file" variant="secondary" onPress={anotherSource} disabled={busy} />
                 ) : null}
-                <Button ref={focus.target('picker')} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />
+                {bridgeActions ?? <Button ref={focus.target('picker')} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />}
               </View>
             </Card>
           ) : (
@@ -750,15 +835,19 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               <View className="gap-4 lg:flex-row lg:items-start">
                 <Card className="min-w-0 gap-4 p-5 lg:flex-1">
                   <View className="flex-row items-start gap-3">
-                    <IconBadge name="document-text-outline" size={38} />
+                    <IconBadge name={bridge ? 'link-outline' : 'document-text-outline'} size={38} />
                     <View className="min-w-0 flex-1">
-                      <SectionHeading title="Statement file" headingRef={multiSource ? undefined : focus.target('file')}
-                        detail={bankStatement ? `${bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
+                      <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
+                        detail={bridge ? `${bridge.account.name} · ${bridge.account.currency} · ${bridge.account.transactions.length} posted`
+                          : bankStatement ? `${bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
                           : source ? maskCsvAccountText(source.name, sourceNumber)
                             : 'Choose a CSV, OFX or QFX export from your bank or card issuer.'} />
                     </View>
                   </View>
-                  <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={run.isPending} />
+                  {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
+                  {!source ? <SimplefinConnection disabled={exitBusy || profileUnavailable || !!exit.confirmation}
+                    destinationCurrencies={accounts.isSuccess && !accounts.isPaused ? bridgeCurrencies : []}
+                    onBusyChange={setBridgeBusy} onChoose={chooseBridgeAccount} /> : null}
                 </Card>
                 <Card className="min-w-0 gap-4 p-5 lg:flex-1">
                   <View className="flex-row items-start gap-3">
@@ -769,12 +858,17 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     </View>
                   </View>
                   {bankDestinationError ? <ErrorNotice message={bankDestinationError} /> : null}
+                  {bridge && selected?.visibility === 'family' ? (
+                    <Text className={detailText}>Family members with account access will see the transactions you import.</Text>
+                  ) : null}
                   {accounts.isPaused ? (
                     <Text className={detailText}>Connect to verify the destination account before previewing.</Text>
                   ) : accounts.isError || destinations.scopeChanged ? (
                     <Button label="Try loading accounts again" variant="secondary" onPress={() => accounts.refetch()} />
                   ) : accounts.isPending || (!importable.length && accounts.isFetching) ? (
                     <Text className={detailText}>Loading accounts…</Text>
+                  ) : bridge && !importable.length ? (
+                    <Text className={detailText}>No matching manual account is available. Clear this preview before adding an account.</Text>
                   ) : destinations.setup ? (
                     <>
                       <Text className={detailText}>{destinations.setup === 'empty'
@@ -787,7 +881,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <View className="flex-row flex-wrap items-center gap-2">
                       <Button ref={destinationTrigger} label={selected ? 'Change account' : 'Choose account'} variant="secondary"
                         onPress={() => setPickingAccount(true)} disabled={busy} />
-                      {importable.length > 0 ? (
+                      {importable.length > 0 && !bridge ? (
                         <Button ref={manualAccountTrigger} label="Add manual account" variant="ghost"
                           onPress={addManualAccount} disabled={accountEditorBlocked} />
                       ) : null}

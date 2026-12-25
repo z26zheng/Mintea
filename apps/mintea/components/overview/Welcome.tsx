@@ -86,7 +86,7 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
             <View className={illustrated ? 'flex-row flex-wrap gap-2' : 'gap-2'}>
               <Button ref={manual} label="Add manual account" className={illustrated ? 'self-start' : undefined}
                 onPress={() => open({ pathname: '/account/new', params: { recordActivity: '1' } }, manual.current, () => fallback(manual))} />
-              <Button ref={csv} label="Import CSV" variant="secondary"
+              <Button ref={csv} label="Import statements" variant="secondary"
                 onPress={() => open('/import', csv.current, () => fallback(csv))} />
             </View>
           } />

@@ -43,6 +43,7 @@ function bankAction(file, component) {
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
     'expo-router': {},
+    '../../lib/routeModal': { useRouteModal: () => () => {} },
     '@expo/vector-icons/Ionicons': {},
     '@tanstack/react-query': {
       onlineManager,
