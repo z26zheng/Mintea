@@ -7,11 +7,13 @@ import '../../landing.css';
 import { MinteaMark } from '../BrandMark';
 import { profileIdentityHref } from '../../lib/appDestinations';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
+import { getPublicSupportContact } from '../../lib/publicResources';
 import { sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
 import { Arrow, MoneyStories } from './MoneyStories.web';
 import { HowItWorks } from './HowItWorks.web';
 import { FinalTeaScene } from './FinalTeaScene.web';
 import { LandingLink } from './LandingLink.web';
+import { PublicCompany } from './PublicCompany.web';
 
 function Brand() {
   return (
@@ -242,12 +244,13 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   // landing sections. The browser's initial fragment jump may already have run.
   useEffect(() => {
     const section = window.location.hash.slice(1);
-    if (!['top', 'features', 'how', 'questions', 'main-content'].includes(section)) return;
+    if (!['top', 'features', 'how', 'questions', 'main-content', 'about'].includes(section)) return;
     const target = document.getElementById(section);
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ behavior: 'instant', block: 'start' });
   }, []);
   const signedIn = configured && isAuthenticated;
+  const publicContact = getPublicSupportContact();
   const resumeExit = signedIn && interruptedSignOut;
   const primary = !configured ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
   const label = !configured ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Start free';
@@ -318,10 +321,12 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           </div>
         </section>
         <ClosingScene primary={primary} label={label} />
+        {publicContact ? <PublicCompany contact={publicContact} /> : null}
       </main>
       <footer className="mt-shell mt-foot">
         <Brand />
         <nav aria-label="Footer">
+          {publicContact ? <a href="#about">About Mintea</a> : null}
           <LandingLink href="/preview">Demo</LandingLink>
           <LandingLink href="/help">Help</LandingLink>
           <LandingLink href="/privacy">Privacy</LandingLink>

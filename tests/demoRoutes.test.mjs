@@ -1777,12 +1777,18 @@ const landingLink = loadRoute('components/landing/LandingLink.web.tsx', {
   } },
 });
 
+const publicCompany = loadRoute('components/landing/PublicCompany.web.tsx', {
+  '../../lib/publicResources': publicResources, './LandingLink.web': landingLink, './MoneyStories.web': { Arrow: empty },
+});
+
 function loadLanding(overrides = {}, globals = {}) {
   return loadRoute('components/landing/LandingPage.web.tsx', {
     'expo-router': { useFocusEffect: empty },
     '../../lib/appDestinations': appDestinations,
     '../../lib/modalRouteFocus': modalRouteFocus,
+    '../../lib/publicResources': { getPublicSupportContact: () => null },
     './LandingLink.web': landingLink,
+    './PublicCompany.web': publicCompany,
     '../../landing.css': {}, '../BrandMark': { MinteaMark: empty },
     './sampleGraph': graph, '../../lib/sample': sample,
     '@mintea/core': { ...money, ...dates },
@@ -1792,6 +1798,55 @@ function loadLanding(overrides = {}, globals = {}) {
     ...overrides,
   }, globals).LandingPage;
 }
+
+test('the signed-out marketing page publishes About and its public routes only with a validated publisher and mailbox', () => {
+  const page = (publisherName, email) => {
+    const LandingPage = loadLanding({ '../../lib/publicResources': {
+      getPublicSupportContact: () => publicResources.getPublicSupportContact({ publisherName, email }),
+    } });
+    return renderToStaticMarkup(createElement(LandingPage));
+  };
+  const visible = page('  Fixture & Company LLC  ', 'help+mintea@example.test');
+  const about = visible.match(/<section[^>]+id="about"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(about);
+  assert.match(about, /tabindex="-1" aria-labelledby="about-title"/);
+  assert.match(about, /id="about-title">About Mintea.*operated by <strong>Fixture &amp; Company LLC/);
+  assert.match(about, /free personal finance app.*Connecting a bank is optional/);
+  assert.match(about, /href="mailto:help%2Bmintea@example\.test">help\+mintea@example\.test/);
+  for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(about.includes(`href="${route}"`));
+  assert.doesNotMatch(about, /href="\/sign-in|href="\/dashboard/);
+  assert.match(visible, /<footer.*href="#about">About Mintea/);
+
+  for (const [publisher, email] of [
+    [undefined, undefined], ['Fixture & Company LLC', ''], ['', 'help@example.test'],
+    ['<invalid>', 'help@example.test'], ['Fixture & Company LLC', 'mailto:help@example.test'],
+  ]) {
+    const hidden = page(publisher, email);
+    assert.doesNotMatch(hidden, /id="about"|href="#about"|mailto:|Fixture &amp; Company LLC/);
+    for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(hidden.includes(`href="${route}"`));
+  }
+});
+
+test('a direct About fragment restores keyboard focus and scroll after the landing page mounts', () => {
+  const effects = [];
+  const visits = [];
+  const target = {
+    focus: (options) => visits.push(['focus', options]),
+    scrollIntoView: (options) => visits.push(['scroll', options]),
+  };
+  const LandingPage = loadLanding({
+    react: { useCallback: (fn) => fn, useEffect: (effect) => effects.push(effect), useRef: (current) => ({ current }) },
+    '../../lib/publicResources': { getPublicSupportContact: () => publicResources.getPublicSupportContact({
+      publisherName: 'Fixture & Company LLC', email: 'help@example.test',
+    }) },
+  }, {
+    window: { location: { hash: '#about' } },
+    document: { getElementById: (id) => { assert.equal(id, 'about'); return target; } },
+  });
+  LandingPage({});
+  for (const effect of effects) effect();
+  assert.deepEqual(visits, [['focus', { preventScroll: true }], ['scroll', { behavior: 'instant', block: 'start' }]]);
+});
 
 test('release previews show the entire welcome page without offering unavailable account actions', () => {
   const LandingPage = loadLanding();

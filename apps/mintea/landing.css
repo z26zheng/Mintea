@@ -553,6 +553,70 @@
 .mt-last-copy h2 { max-width: 10em; }
 .mintea-landing .mt-bright { color: #0a2017; background: #a3ffc6; font-size: 18px; margin-top: 34px; min-height: 56px; padding: 13px 26px; width: fit-content; }
 .mintea-landing .mt-bright:hover { background: #c2ffdd; }
+.mt-company {
+  --company-surface: #eef8f1;
+  --company-ink: #101b16;
+  --company-muted: #47564f;
+  --company-border: #c6dacf;
+  --company-link: #006342;
+  --company-hover: #e0f0e6;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr);
+  gap: clamp(24px, 5vw, 72px);
+  margin-block-start: clamp(32px, 6vw, 90px);
+  padding: clamp(22px, 4.5vw, 66px);
+  border: 1px solid var(--company-border);
+  border-radius: var(--round);
+  background: var(--company-surface);
+  color: var(--company-ink);
+  overflow-wrap: anywhere;
+  scroll-margin-block-start: 20px;
+}
+.dark .mt-company {
+  color-scheme: dark;
+  --company-surface: #152b22;
+  --company-ink: #f4fbf5;
+  --company-muted: #c3d4ca;
+  --company-border: #385448;
+  --company-link: #a3efc7;
+  --company-hover: #223c30;
+}
+.mintea-landing .mt-company h2 { font-size: clamp(34px, 4.2vw, 62px); }
+.mintea-landing .mt-company h3 { font-size: clamp(21px, 1.9vw, 30px); }
+.mintea-landing .mt-company p { color: var(--company-muted); }
+.mt-company p strong { color: var(--company-ink); }
+.mt-company-intro { display: grid; align-content: start; gap: 14px; max-width: 36rem; }
+.mt-company-contact { border-inline-start: 1px solid var(--company-border); padding-inline-start: clamp(24px, 4vw, 58px); }
+.mintea-landing .mt-company-contact p { font-size: .9375rem; }
+.mintea-landing .mt-company a { color: var(--company-link); }
+.mintea-landing .mt-company a:focus-visible { outline-color: var(--company-link); }
+.mintea-landing .mt-company-email {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  padding-block: 4px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mt-company-links { display: grid; margin-block-start: 12px; }
+.mt-company-links a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-block-start: 1px solid var(--company-border);
+  font-weight: 550;
+}
+.mt-company-links a:hover { background: var(--company-hover); }
+.mt-company-links svg { flex: none; }
+@media (max-width: 720px) {
+  .mt-company { grid-template-columns: minmax(0, 1fr); }
+  .mt-company-contact { border-inline-start: 0; border-block-start: 1px solid var(--company-border); padding: 20px 0 0; }
+}
 .mt-foot { padding-block: 32px; min-height: 132px; }
 .mt-foot nav { flex-wrap: wrap; }
 .mt-foot .mt-brand { font-size: 21px; }
