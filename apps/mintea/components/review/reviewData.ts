@@ -195,7 +195,7 @@ export function weeklyActivity({ report, previousReport, dates, householdId, acc
   };
 }
 
-export function weeklyBills({ dates, userId, householdId, accounts, currency, plans, overrides, statementPayments, reviewedPaymentMatches, detected, ledger }: {
+export function weeklyBills({ dates, userId, householdId, accounts, currency, plans, overrides, statementPayments, reviewedPaymentMatches, paymentRevisions, detected, ledger }: {
   dates: ReturnType<typeof reviewDates>;
   userId: string;
   householdId: string;
@@ -205,6 +205,7 @@ export function weeklyBills({ dates, userId, householdId, accounts, currency, pl
   overrides: BillOccurrenceRow[];
   statementPayments?: CardStatementPayment[];
   reviewedPaymentMatches?: ReviewedBillPaymentMatch[] | undefined;
+  paymentRevisions?: ReadonlyMap<string, string> | undefined;
   detected: RecurringBill[];
   ledger: LedgerBillPayment[];
 }) {
@@ -219,6 +220,7 @@ export function weeklyBills({ dates, userId, householdId, accounts, currency, pl
     overrides: overrides.filter(({ bill_id }) => planIds.has(bill_id)),
     statementPayments,
     reviewedPaymentMatches,
+    paymentRevisions,
     accounts,
     detected: detected.filter((bill) => ids.has(bill.accountId) && reportCurrencyCode(bill.currency) === currency).map((bill) => ({ ...bill, currency })),
     ledger: ledger.filter((payment) => ids.has(payment.accountId) && reportCurrencyCode(payment.currency) === currency),
