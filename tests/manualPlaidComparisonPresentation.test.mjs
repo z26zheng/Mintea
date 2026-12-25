@@ -32,6 +32,7 @@ function fixture({ readTransactions = () => ({ data: pairEntries(), count: 6 }),
   let index = 0;
   let pendingLayout;
   let sessionScope = {};
+  let focused = true;
   const same = (previous, next) => previous?.length === next.length && next.every((value, i) => Object.is(value, previous[i]));
   const react = {
     useState(value) {
@@ -72,7 +73,7 @@ function fixture({ readTransactions = () => ({ data: pairEntries(), count: 6 }),
   const node = (type, props) => ({ type, props });
   const modules = {
     react, 'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' }, 'react-native': { Text: 'Text', View: 'View' },
-    'expo-router': { useIsFocused: () => true }, '@tanstack/react-query': { onlineManager: { isOnline: () => true } },
+    'expo-router': { useIsFocused: () => focused }, '@tanstack/react-query': { onlineManager: { isOnline: () => true } },
     '@mintea/core': { ...comparison, fetchProfile: async () => ({ id: scope.readerId, household_id: scope.householdId, timezone: 'UTC' }),
       formatFullDate: String, formatMoney: String, unwrap: (result) => result.data },
     '../AccountPicker': { AccountPicker: 'AccountPicker' }, '../ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice' },
@@ -101,7 +102,7 @@ function fixture({ readTransactions = () => ({ data: pairEntries(), count: 6 }),
       visit(node.props.children);
     }
     visit(exports.ManualPlaidComparison({ accounts: [peer, manual, linked], scope, timeZone: 'UTC', ready,
-      refresh() {}, openActivity: (id) => opened.push(id) }));
+      refresh() {}, openActivity: (id, opener) => opened.push({ id, opener }) }));
     pendingLayout?.();
     return (type, label) => elements.find((node) => type === node.type &&
       (label === undefined || node.props.label === label || node.props.children === label))?.props;
@@ -129,7 +130,9 @@ function fixture({ readTransactions = () => ({ data: pairEntries(), count: 6 }),
     return show()('Button', 'Check for overlapping activity').onPress;
   }
 
-  return { show, pickPair, requests, opened, retireSession: () => { sessionScope = {}; show(); } };
+  return { show, pickPair, requests, opened,
+    retireSession: () => { sessionScope = {}; show(); },
+    setFocused: (value) => { focused = value; return show(); } };
 }
 
 test('manual account comparison waits for opt-in and only reads the reviewed owner and account pair', async () => {
@@ -158,9 +161,13 @@ test('manual account comparison waits for opt-in and only reads the reviewed own
   }
   const result = view.show();
   assert.ok(result('Text', 'Possible overlap'));
-  result('Button', 'View manual account activity').onPress();
-  result('Button', 'View linked account activity').onPress();
-  assert.deepEqual(view.opened, [manual.id, linked.id]);
+  const manualButton = {};
+  const linkedButton = {};
+  result('Button', 'View manual account activity').onPress({ currentTarget: manualButton });
+  result('Button', 'View linked account activity').onPress({ currentTarget: linkedButton });
+  assert.deepEqual(view.opened.map(({ id }) => id), [manual.id, linked.id]);
+  assert.equal(view.opened[0].opener, manualButton);
+  assert.equal(view.opened[1].opener, linkedButton);
 });
 
 test('partial reads and results arriving after a session change cannot present overlap', async () => {
@@ -220,7 +227,23 @@ test('a comparison result and its activity links are invalidated while account d
   const unverified = view.show(false);
   assert.equal(unverified('Text', 'Possible overlap'), undefined);
   assert.equal(unverified('Button', 'Check for overlapping activity').disabled, true);
-  openActivity();
+  openActivity({ currentTarget: {} });
   assert.deepEqual(view.opened, []);
   assert.equal(view.show()('Text', 'Possible overlap'), undefined);
+});
+
+test('opening account activity clears comparison results when the route loses focus', async () => {
+  const view = fixture();
+  view.pickPair()();
+  await nextTurn();
+  const openActivity = view.show()('Button', 'View linked account activity').onPress;
+  const event = { currentTarget: {} };
+  openActivity(event);
+  assert.equal(view.setFocused(false)('Button', 'View linked account activity'), undefined);
+  const returned = view.setFocused(true);
+  assert.equal(returned('Text', 'Possible overlap'), undefined);
+  assert.equal(returned('Button', 'View linked account activity'), undefined);
+  assert.equal(returned('Button', 'Check for overlapping activity').disabled, false);
+  openActivity(event);
+  assert.equal(view.opened.length, 1);
 });
