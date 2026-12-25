@@ -202,7 +202,7 @@ export function HistoricalNetWorth({ accounts, viewerId, householdId, asOf, disp
     <View className="gap-3" {...inlineEscape(onClose)}>
       <Text className={text}>Compare two dates from {formatFullDate(first)} through {formatFullDate(asOf)}.</Text>
       <View className="flex-row flex-wrap items-start gap-3">
-        <View className="min-w-[180px] flex-1">
+        <View className="min-w-0 basis-[220px] grow shrink">
           <DateInput ref={startInput} label="Start date" value={start} min={first} max={shiftChooserDate(asOf, { days: -1 })} today={asOf}
             onChange={(date) => changeDates(date, end)}
             returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => {
@@ -211,7 +211,7 @@ export function HistoricalNetWorth({ accounts, viewerId, householdId, asOf, disp
             }}
             error={attempted && !startOk ? `Choose a date from ${formatFullDate(first)} up to yesterday.` : undefined} />
         </View>
-        <View className="min-w-[180px] flex-1">
+        <View className="min-w-0 basis-[220px] grow shrink">
           <DateInput ref={endInput} label="End date" value={end} min={shiftChooserDate(startOk ? start : first, { days: 1 })} max={asOf} today={asOf}
             onChange={(date) => changeDates(start, date)}
             returnKeyType="done" submitBehavior="submit" onSubmitEditing={submit}

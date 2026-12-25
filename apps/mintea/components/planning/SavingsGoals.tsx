@@ -782,7 +782,7 @@ export function SavingsGoals({
                 </View>
                 <View className="flex-row flex-wrap gap-3">
                   <MoneyField label="Monthly amount for estimate" value={draft.monthly} onChange={(value) => update('monthly', value)} error={errors.monthly} editable={!saving} />
-                  <View className="min-w-[172px] flex-1">
+                  <View className="min-w-0 basis-[220px] grow shrink">
                     <DateInput label="Target date (optional)" value={draft.targetDate} onChange={(value) => update('targetDate', value)}
                       today={today} optional editable={!saving} error={errors.targetDate} />
                   </View>

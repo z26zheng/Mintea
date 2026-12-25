@@ -163,11 +163,11 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
         {draft.cadence === 'monthly' ? <Text className={TRANSFER_DETAIL}>Transfers use the day of the month you choose for the first date. Shorter months use their last day.</Text> : null}
       </View>
       <View className={compact ? 'gap-3' : 'flex-row flex-wrap gap-3'}>
-        <View className={compact ? 'min-w-0' : 'min-w-[164px] flex-1'}>
+        <View className={compact ? 'min-w-0' : 'min-w-0 basis-[220px] grow shrink'}>
           <DateInput label="First transfer" value={draft.startOn} onChange={(startOn) => update({ startOn })}
             today={setup.today} min={minStart} max={maxStart} editable={editable} error={attempted ? errors.startOn : undefined} />
         </View>
-        <View className={compact ? 'min-w-0' : 'min-w-[164px] flex-1'}>
+        <View className={compact ? 'min-w-0' : 'min-w-0 basis-[220px] grow shrink'}>
           <DateInput label="End date" value={draft.endOn} onChange={(endOn) => update({ endOn })}
             today={setup.today} min={endMin} max={endLimit}
             editable={editable} error={attempted ? errors.endOn : undefined} />

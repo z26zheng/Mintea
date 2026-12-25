@@ -138,9 +138,9 @@ export function InvestmentComparison({ accounts, client, currency, today, isCurr
             <>
               <Text className={muted}>Choose two completed dates. Each account needs a recorded closing balance on both dates and on every cash-flow date in the period.</Text>
               <View className="flex-row flex-wrap gap-3">
-                <View className="min-w-[140px] flex-1"><DateInput label="Opening date" value={period.start} today={today}
+                <View className="min-w-0 basis-[220px] grow shrink"><DateInput label="Opening date" value={period.start} today={today}
                   max={addBillDays(today, -1)} editable={!busy} onChange={value => changeDate('start', value)} /></View>
-                <View className="min-w-[140px] flex-1"><DateInput label="Closing date" value={period.end} today={today}
+                <View className="min-w-0 basis-[220px] grow shrink"><DateInput label="Closing date" value={period.end} today={today}
                   max={addBillDays(today, -1)} editable={!busy} onChange={value => changeDate('end', value)} /></View>
               </View>
               {!validPeriod && period.start && period.end ? <Text accessibilityRole="alert" className={muted}>
