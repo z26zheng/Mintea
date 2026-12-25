@@ -44,6 +44,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const hiddenNotices = [];
   const animations = [];
   const scrolls = [];
+  const activityRowBounds = new Map();
+  let onSampleScroll;
   const viewport = { width, height, fontScale };
   const listeners = new Map();
   const frames = new Map();
@@ -158,9 +160,21 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       Dimensions: { get: () => viewport, addEventListener: listen },
       BackHandler: { addEventListener: listen },
       AppState: { addEventListener: () => ({ remove: empty }) },
-      Pressable: (props) => { tapTargets.push(props); return button(props); },
-      KeyboardAvoidingView: pass, ScrollView: ({ children, ref }) => {
+      Pressable: (props) => {
+        if (props.ref) {
+          const label = props.accessibilityLabel;
+          props.ref.current = { label, measureLayout: (_content, measured) => {
+            const { y, height } = activityRowBounds.get(label.split(',')[0]) ?? { y: 0, height: 48 };
+            measured(0, y, viewport.width, height);
+          } };
+        }
+        tapTargets.push(props);
+        return button(props);
+      },
+      KeyboardAvoidingView: pass, ScrollView: ({ children, ref, onLayout, onScroll }) => {
         if (ref) ref.current = { scrollTo: (position) => scrolls.push(position) };
+        onSampleScroll = onScroll;
+        onLayout?.({ nativeEvent: { layout: viewport } });
         return children;
       },
       Text: ({ children, className, ref, accessibilityRole, accessibilityLabel }) => {
@@ -169,7 +183,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         classes.push(className);
         return children;
       },
-      View: ({ children, className, onLayout, accessibilityElementsHidden }) => {
+      View: ({ children, className, onLayout, accessibilityElementsHidden, collapsable, ref }) => {
+        if (ref && collapsable === false) ref.current = {};
         classes.push(className);
         if (accessibilityElementsHidden) {
           for (const child of Array.isArray(children) ? children : [children]) {
@@ -181,8 +196,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       },
       AccessibilityInfo: {
         sendAccessibilityEvent: (target) => {
-          focus.push(target);
-          accessibilityEvents.push(['focus', target]);
+          const label = target?.label ?? target;
+          focus.push(label);
+          accessibilityEvents.push(['focus', label]);
         },
         announceForAccessibilityWithOptions: (text, options) => accessibilityEvents.push(['announcement', text, options]),
         addEventListener: (event, listener) => {
@@ -321,6 +337,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   return {
     actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices,
     listeners, browserListeners, frames,
+    moveSampleScroll(y) { onSampleScroll({ nativeEvent: { contentOffset: { y } } }); },
+    setActivityRowBounds(label, y, height) { activityRowBounds.set(label, { y, height }); },
     resize(next) {
       Object.assign(viewport, next);
       for (const listener of listeners.get('change') ?? []) listener();
@@ -2053,7 +2071,7 @@ test('native sample Back follows cash flow and transaction drilldowns in order',
     assert.match(screen.render(), /Back to June activity.*Review a transaction.*Back to June activity$/);
     press('Back to June activity');
     assert.match(screen.render(), /June activity.*Back to June cash flow$/);
-    assert.equal(screen.focus.at(-1), 'June activity');
+    assert.match(screen.focus.at(-1), /^Maple Coffee, .*Dining/);
     assert.deepEqual(screen.scrolls.at(-1), { y: 0, animated: false });
 
     if (platform === 'android') {
@@ -2071,6 +2089,38 @@ test('native sample Back follows cash flow and transaction drilldowns in order',
     screen.render();
     press('Read the activity');
     assert.match(screen.render(), /Back to Sample household.*June activity.*Back to Sample household$/);
+  }
+});
+
+test('returning from a native sample transaction restores the same scrolled row', () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = view('components/sample/NativeSampleHousehold.tsx', {
+      platform, width: 320, height: 568, fontScale: 2, params: { section: 'activity' },
+    });
+    const press = (prefix) => [...screen.actions].find(([label]) => label?.startsWith(prefix))[1].onPress();
+    screen.render();
+    screen.setActivityRowBounds('Clover Cinema', 1400, 120);
+    screen.moveSampleScroll(970);
+    press('Clover Cinema,');
+    assert.match(screen.render(), /Review a transaction.*Clover Cinema/);
+    if (platform === 'android') {
+      screen.focusCurrentRoute();
+      assert.equal([...screen.listeners.get('hardwareBackPress')][0](), true);
+      screen.blurCurrentRoute();
+    } else press('Back to June activity');
+    screen.render();
+    assert.deepEqual(screen.scrolls.at(-1), { y: 970, animated: false });
+    assert.match(screen.focus.at(-1), /^Clover Cinema, .*Subscriptions/);
+
+    press('Clover Cinema,');
+    screen.render();
+    screen.setActivityRowBounds('Clover Cinema', 1500, 120);
+    press('Dining, after applying');
+    assert.match(screen.render(), /Clover Cinema categorized as Dining/);
+    assert.deepEqual(screen.scrolls.at(-1), { y: 1052, animated: false });
+    assert.match(screen.focus.at(-1), /^Clover Cinema, .*Dining/);
+    if (platform === 'ios') assert.match(screen.accessibilityEvents.at(-1)[1], /^Clover Cinema categorized as Dining/);
+    assert.deepEqual(screen.calls, []);
   }
 });
 
