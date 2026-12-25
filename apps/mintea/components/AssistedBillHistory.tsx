@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, Text, View } from 'react-native';
@@ -21,9 +21,10 @@ import {
 
 import { useAuth } from '../lib/auth';
 import { copyBillRequest } from '../lib/copyBillRequest';
-import { withRequestDeadline } from '../lib/requestDeadline';
+import { withQueryDeadline, withRequestDeadline } from '../lib/requestDeadline';
 import { useTheme } from '../lib/theme';
 import { BillDateInput } from './BillDateInput';
+import { BillPrivateRequest } from './BillPrivateRequest';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { Button, DecorativeIcon, ErrorNotice, Loading } from './ui';
 
@@ -178,11 +179,65 @@ type Confirmation = { caseId: string; revision: number; action: AssistedBillReso
 type OutcomeAttempt = Confirmation & { date: string | null; viewer: string; acknowledged: boolean };
 const confirmsWithDate = (action: AssistedBillResolution) => action === 'confirmed_cancelled' || action === 'confirmed_offer';
 const isTerminal = (item: AssistedBillCase) => item.status === 'closed' || item.status === 'withdrawn';
+const billHistoryKey = (viewer: string | null) => ['assisted-bill-history', viewer] as const;
+const followUpKey = (viewer: string | null) => [...billHistoryKey(viewer), 'follow-up'] as const;
+const nextHistoryCursor = (page: AssistedBillCase[]) => page.length === 20 ? page.at(-1)?.id : undefined;
 const recordedMessage = (action: AssistedBillResolution) => action === 'withdrawn' ? 'Permission withdrawn.'
   : action === 'closed_without_change' ? 'Request closed without recording a provider outcome.' : 'Request outcome recorded.';
 
-export function AssistedBillHistory({ initialId, close, titleFor, canReviewSchedule, reviewSchedule, visible = true, backLabel, notice, browseBills }: {
+function needsFollowUp(item: AssistedBillCase, now: number) {
+  if (item.status === 'ready') return true;
+  const open = item.status === 'queued' || item.status === 'working';
+  return open && (item.service_paused === true || !item.authorized || Date.parse(item.expires_at) <= now);
+}
+
+export function useAssistedBillFollowUp(active: boolean) {
+  const { client, session, queryViewer, mfaStatus, isCurrentSession } = useAuth();
+  const canCheck = active && mfaStatus === 'ready' && Boolean(queryViewer && queryViewer === session?.user.id);
+  const query = useQuery({
+    // Stop observing the owner's query when Bills goes away or opens a dialog.
+    queryKey: followUpKey(canCheck ? queryViewer : null),
+    enabled: canCheck,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
+    queryFn: async ({ signal }) => {
+      const unavailable = 'Could not check your private bill requests.';
+      if (!canCheck || !isCurrentSession()) throw new Error(unavailable);
+      // Older open requests can be buried under closed history. Use one deadline
+      // for the scan and keep only the boolean cue in the cache.
+      return withQueryDeadline(signal, async (requestSignal) => {
+        let cursor: string | undefined;
+        const checked = new Set<string>();
+        do {
+          if (requestSignal.aborted || !isCurrentSession()) throw new Error(unavailable);
+          const page = await assistedBillHistory(client, cursor, requestSignal);
+          if (requestSignal.aborted || !isCurrentSession()) throw new Error(unavailable);
+          const now = Date.now();
+          if (page.some((item) => needsFollowUp(item, now))) return true;
+          cursor = nextHistoryCursor(page);
+          if (cursor && checked.has(cursor)) throw new Error(unavailable);
+          if (cursor) checked.add(cursor);
+        } while (cursor);
+        return false;
+      }, unavailable);
+    },
+  });
+  return {
+    hasFollowUp: canCheck && query.isSuccess && query.isFetchedAfterMount && !query.isPlaceholderData && query.fetchStatus === 'idle' &&
+      query.data === true && isCurrentSession(),
+    refresh: () => {
+      if (canCheck && isCurrentSession()) void query.refetch({ cancelRefetch: false });
+    },
+  };
+}
+
+export function AssistedBillHistory({ initialId, initialFollowUp = false, close, titleFor, canReviewSchedule, reviewSchedule,
+  visible = true, backLabel, notice, browseBills }: {
   initialId?: string | undefined;
+  initialFollowUp?: boolean | undefined;
   visible?: boolean;
   backLabel?: string | undefined;
   notice?: string | null;
@@ -196,6 +251,7 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
   const { colors } = useTheme();
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState(initialId);
+  const [onlyFollowUp, setOnlyFollowUp] = useState(initialFollowUp);
   const [returnId, setReturnId] = useState<string | undefined>();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [date, setDate] = useState('');
@@ -212,10 +268,10 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
   }, []);
 
   const history = useInfiniteQuery({
-    queryKey: ['assisted-bill-history', queryViewer],
+    queryKey: billHistoryKey(queryViewer),
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) => assistedBillHistory(client, pageParam ?? undefined, signal),
-    getNextPageParam: (page) => page.length === 20 ? page.at(-1)?.id : undefined,
+    getNextPageParam: nextHistoryCursor,
     enabled: visible && Boolean(session && queryViewer),
     gcTime: 0,
     retry: false,
@@ -224,6 +280,10 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
   });
   const summaryTime = new Date();
   const rows = requestHistoryRows(history.data?.pages.flat() ?? [], titleFor, summaryTime);
+  // Filter after loading the server pages so pagination and row identity stay stable.
+  const followUps = history.isSuccess && history.isFetchedAfterMount && !history.isPaused && !history.isPlaceholderData
+    ? rows.filter(({ entry }) => needsFollowUp(entry, summaryTime.getTime())) : [];
+  const visibleRows = onlyFollowUp ? followUps : rows;
   const listed = rows.find(({ entry }) => entry.id === selectedId);
   const unlisted = visible && Boolean(selectedId && !listed);
   const detailQuery = useQuery({
@@ -262,6 +322,8 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
   const validDate = currentConfirmation?.action === 'confirmed_cancelled'
     ? isValidIsoDate(date) && date >= '1900-01-01' && date <= addBillDays(today, 730)
     : isValidIsoDate(date) && Boolean(published && quote && date >= published && date <= today && date <= quote.expires_on);
+  const listTitle = onlyFollowUp ? 'Bill requests needing review' : 'Bill requests';
+  const backToList = onlyFollowUp ? 'Back to requests needing review' : 'Back to all requests';
 
   function openCase(id?: string) {
     if (pending.current) return;
@@ -291,12 +353,22 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
     if (latest) {
       const verified = latest;
       const key = ['assisted-bill-detail', attempt.viewer, attempt.caseId] as const;
-      await queryClient.cancelQueries({ queryKey: key, exact: true });
+      const historyKey = billHistoryKey(attempt.viewer);
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: key, exact: true }),
+        queryClient.cancelQueries({ queryKey: historyKey, exact: true }),
+      ]);
       if (!active.current) return;
       queryClient.setQueryData<AssistedBillCase | null>(key, (previous) =>
         previous && previous.revision > verified.revision ? previous : verified);
+      queryClient.setQueryData<InfiniteData<AssistedBillCase[]>>(historyKey, (previous) => previous && ({
+        ...previous,
+        pages: previous.pages.map((page) => page.map((item) =>
+          item.id === verified.id && item.revision <= verified.revision ? verified : item)),
+      }));
     }
     void history.refetch();
+    void queryClient.invalidateQueries({ queryKey: followUpKey(attempt.viewer), exact: true });
     setOutcomeCheck({ attempt, stillOpen: !attempt.acknowledged && Boolean(latest && latest.revision >= attempt.revision && !isTerminal(latest)) });
   }
 
@@ -343,11 +415,11 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
 
   return (
     <BudgetDialog title={currentConfirmation ? decisionTitles[currentConfirmation.action] : item
-      ? item.kind === 'cancel' ? 'Cancellation request' : 'Negotiation request' : 'Bill requests'}
-      close={close} busy={updating} visible={visible} focusKey={currentConfirmation?.action ?? item?.id ?? 'list'}
+      ? item.kind === 'cancel' ? 'Cancellation request' : 'Negotiation request' : listTitle}
+      close={close} busy={updating} visible={visible} focusKey={currentConfirmation?.action ?? item?.id ?? (onlyFollowUp ? 'follow-up' : 'list')}
       focusTarget={!selectedId && returnId ? requestRow : undefined}>
       {(!selectedId && history.isPending) || (unlisted && detailQuery.isPending) ? <Loading label="Loading private bill requests…" /> : null}
-      {history.isError && !unlisted ? <ErrorNotice message="Could not refresh your private requests." onRetry={() => void history.refetch()} /> : null}
+      {(history.isError || history.isPaused) && !unlisted ? <ErrorNotice message="Could not refresh your private requests." onRetry={() => void history.refetch()} /> : null}
       {detailError ? <ErrorNotice message="Could not refresh this private request." onRetry={() => void detailQuery.refetch()} /> : null}
       {notice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={strong}>{notice}</Text> : null}
       {outcomeFeedback ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={strong}>{outcomeFeedback}</Text> : null}
@@ -362,19 +434,31 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
               : 'Could not confirm your update. Check the request status before starting another update.'}
           </Text>
           <Button label="Check status" variant="secondary" loading={updating} onPress={() => void checkStatus()} />
-          {awaitingHistory && item ? <Button label="Back to all requests" variant="ghost" disabled={updating} onPress={() => openCase()} /> : null}
+          {awaitingHistory && item ? <Button label={backToList} variant="ghost" disabled={updating} onPress={() => openCase()} /> : null}
         </View>
       ) : null}
       {!item && selectedId && !detailQuery.isPending ? (
         <View className="items-start gap-2">
           {detailQuery.isSuccess ? <Text className={detail}>This request is unavailable.</Text> : null}
-          <Button label="View all requests" variant="ghost" onPress={() => openCase()} />
+          <Button label={onlyFollowUp ? backToList : 'View all requests'} variant="ghost" onPress={() => openCase()} />
         </View>
       ) : null}
-      {!selectedId && !history.isPending ? (
+      {!selectedId && !onlyFollowUp ? (
+        <View className={panel}>
+          <Text accessibilityRole="header" aria-level={3} className={strong}>Contact your provider yourself</Text>
+          <Text className={detail}>Use these templates to write your own request to the provider.</Text>
+          <BillPrivateRequest kind="cancel" fullWidth />
+          <BillPrivateRequest kind="negotiate" fullWidth />
+        </View>
+      ) : null}
+      {!selectedId ? (
         <>
-          <Text className={detail}>Review your private cancellation and negotiation requests, offers, and outcomes.</Text>
-          {rows.map(({ entry, summary }) => (
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
+            <Text accessibilityRole="header" aria-level={3} className={strong}>Concierge requests</Text>
+            {onlyFollowUp || followUps.length > 0 ? <Button label={onlyFollowUp ? 'Show all requests' : 'Show requests needing review'}
+              variant="ghost" onPress={() => { setReturnId(undefined); setOnlyFollowUp(!onlyFollowUp); }} /> : null}
+          </View>
+          {visibleRows.map(({ entry, summary }) => (
             <Pressable key={entry.id} ref={entry.id === returnId ? requestRow : undefined}
               accessibilityRole="button" accessibilityLabel={[summary.title, summary.name, summary.status, summary.date, summary.distinction].filter(Boolean).join(', ')}
               className={`min-h-14 flex-row items-center gap-3 ${panel} ${focus}`}
@@ -383,7 +467,11 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
               <DecorativeIcon name="chevron-forward" size={17} color={colors.textMuted} />
             </Pressable>
           ))}
-          {history.isSuccess && !rows.length ? (
+          {onlyFollowUp && history.isSuccess && history.isFetchedAfterMount && !history.isPaused && !history.isFetching &&
+            !history.isPlaceholderData && !visibleRows.length ? (
+            <Text className={detail}>{history.hasNextPage ? 'Load older requests to keep checking for follow-ups.' : 'No requests currently need review.'}</Text>
+          ) : null}
+          {!onlyFollowUp && history.isSuccess && !history.isPaused && !rows.length ? (
             <View className="items-start gap-2">
               <Text className={detail}>You have no private bill requests yet. Check a tracked bill for cancellation or price options.</Text>
               {browseBills ? <Button label="Browse tracked bills" variant="secondary" onPress={browseBills} /> : null}
@@ -440,6 +528,9 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
             !updating && (!currentCheck || currentCheck.stillOpen) &&
             !(unlisted ? detailQuery.isError || detailQuery.isPaused : history.isError || history.isPaused)} /> : null}
           {!terminal && item.result ? <Text className={detail}>{assistedBillEvidenceGuide(item.kind)}</Text> : null}
+          {!terminal && (item.service_paused || !permissionCurrent || item.result?.type === 'unavailable') ? (
+            <BillPrivateRequest kind={item.kind} />
+          ) : null}
           {!terminal && !updating && (!currentCheck || currentCheck.stillOpen) ? (
             <View className="flex-row flex-wrap gap-2">
               {item.kind === 'cancel' ? <Button label="I have cancellation confirmation" variant="secondary" onPress={() => ask('confirmed_cancelled')} /> : null}
@@ -461,7 +552,7 @@ export function AssistedBillHistory({ initialId, close, titleFor, canReviewSched
             ))}
           </View>
           <View className="flex-row flex-wrap gap-2">
-            <Button label="Back to all requests" variant="secondary" disabled={updating} onPress={() => openCase()} />
+            <Button label={backToList} variant="secondary" disabled={updating} onPress={() => openCase()} />
             {!currentCheck || verifiedTerminal ? <Button label="Refresh request" variant="ghost"
               disabled={unlisted ? detailQuery.isFetching : history.isFetching}
               onPress={() => { if (unlisted) void detailQuery.refetch(); else void history.refetch(); }} /> : null}

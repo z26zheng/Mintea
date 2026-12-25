@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
+import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as concierge from '../packages/core/src/domain/assistedBills.ts';
 import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 
@@ -21,12 +21,12 @@ const ready = {
 };
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
-  resolveOutcome, readRequest, prepareSave } = {}) {
+  resolveOutcome, readRequest, prepareSave, readHistory, historyState = {}, followUpState = {} } = {}) {
   const state = [];
   const refs = [];
   const layouts = [];
   const blur = new Set();
-  const viewer = { session: {}, scope: {}, current: true, focused: true };
+  const viewer = { session: { user: { id: 'private-user' } }, id: 'private-user', mfaStatus: 'ready', scope: {}, current: true, focused: true };
   const navigation = {
     isFocused: () => viewer.focused,
     addListener(event, listener) {
@@ -39,7 +39,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   let refIndex = 0;
   let layoutIndex = 0;
   let mounted = false;
-  const calls = { submits: [], writes: [], reads: [], copies: [], saves: [], links: [], view: [] };
+  const calls = { submits: [], writes: [], reads: [], copies: [], saves: [], links: [], view: [], queryOptions: [], invalidations: [] };
   const detailCache = new Map();
   const node = (type, props) => ({ type, props });
   const refetch = async () => undefined;
@@ -67,12 +67,27 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View',
       Linking: { openURL: async (url) => { calls.links.push(url); } } },
     '@tanstack/react-query': {
-      useQuery: ({ queryKey }) => ({ data: queryKey[0] === 'assisted-bill-detail'
-        ? detailCache.get(queryKey[2]) ?? detailCase : { providers, openRequestId }, isSuccess: true, refetch }),
-      useInfiniteQuery: () => ({ data: { pages: [cases] }, isSuccess: true, refetch }),
+      useQuery: (options) => {
+        const { queryKey } = options;
+        if (queryKey[2] === 'follow-up') {
+          calls.queryOptions.push(options);
+          return { refetch, ...followUpState };
+        }
+        return { data: queryKey[0] === 'assisted-bill-detail'
+          ? detailCache.get(queryKey[2]) ?? detailCase : { providers, openRequestId }, isSuccess: true, refetch };
+      },
+      useInfiniteQuery: (options) => {
+        calls.queryOptions.push(options);
+        return { data: { pages: [cases] }, isSuccess: true, isFetchedAfterMount: true, refetch, ...historyState };
+      },
       useQueryClient: () => ({
         cancelQueries: async () => {},
-        setQueryData: (key, update) => detailCache.set(key[2], update(detailCache.get(key[2]))),
+        setQueryData(key, update) {
+          if (key.length === 2 && key[0] === 'assisted-bill-history') {
+            if (historyState.data) historyState.data = update(historyState.data);
+          } else detailCache.set(key[2], update(detailCache.get(key[2])));
+        },
+        invalidateQueries: (options) => { calls.invalidations.push(options); },
       }),
     },
     'expo-crypto': { randomUUID: () => 'fixture-request-id' },
@@ -93,10 +108,11 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
         calls.reads.push(id);
         return readRequest?.(id, signal);
       },
+      assistedBillHistory: async (_client, cursor, signal) => readHistory?.(cursor, signal) ?? cases,
     },
-    '../lib/auth': { useAuth: () => ({ client: {}, session: viewer.session, queryViewer: 'private-user',
-      sessionScope: viewer.scope, isCurrentSession: () => viewer.current }) },
-    '../lib/requestDeadline': { withRequestDeadline },
+    '../lib/auth': { useAuth: () => ({ client: {}, session: viewer.session, queryViewer: viewer.id,
+      mfaStatus: viewer.mfaStatus, sessionScope: viewer.scope, isCurrentSession: () => viewer.current }) },
+    '../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
     '../lib/saveFile': { saveTextFile: async (name, contents, mime, current, _verify, handoff) => {
@@ -140,11 +156,11 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       text: strings.join(' '),
       get: (type, label) => elements.find((element) => element.type === type && (!label ||
         element.props.label === label || element.props.accessibilityRole === label || element.props.accessibilityLabel === label))?.props,
-      getAll: (type, role) => elements.filter((element) => element.type === type && element.props.accessibilityRole === role).map(({ props }) => props),
+      getAll: (type, role) => elements.filter((element) => element.type === type && (!role || element.props.accessibilityRole === role)).map(({ props }) => props),
     };
   }
 
-  return { render, calls, viewer, blur: () => {
+  return { render, calls, viewer, followUp: exports.useAssistedBillFollowUp, blur: () => {
     viewer.focused = false;
     blur.forEach(listener => listener());
   } };
@@ -160,10 +176,167 @@ test('empty private bill history offers a route to check tracked bills without s
     browseBills: () => history.calls.view.push('tracked bills'),
   });
   assert.match(screen.text, /Check a tracked bill for cancellation or price options/);
+  assert.match(screen.text, /Contact your provider yourself.*Concierge requests/);
+  assert.deepEqual(screen.getAll('BillPrivateRequest').map(({ kind }) => kind), ['cancel', 'negotiate']);
   screen.get('Button', 'Browse tracked bills').onPress();
   assert.deepEqual(history.calls.view, ['tracked bills']);
   assert.deepEqual(history.calls.submits, []);
   assert.deepEqual(history.calls.writes, []);
+});
+
+test('the Bills cue checks the current owner, returns a boolean, and hides stale or unverified results', async () => {
+  const pending = { ...ready, status: 'working', result: null };
+  const followUpState = { data: true, isSuccess: true, isFetchedAfterMount: true, fetchStatus: 'idle' };
+  let recent = [ready];
+  let release;
+  const fixture = harness('AssistedBillHistory', {
+    followUpState,
+    readHistory(cursor, signal) {
+      assert.equal(cursor, undefined);
+      assert.ok(signal instanceof AbortSignal);
+      return release ?? recent;
+    },
+  });
+  const cue = (active = true) => fixture.followUp(active).hasFollowUp;
+  assert.equal(cue(), true);
+  const options = fixture.calls.queryOptions.at(-1);
+  assert.deepEqual(options.queryKey, ['assisted-bill-history', 'private-user', 'follow-up']);
+  assert.equal(options.enabled, true);
+  assert.equal(options.refetchInterval, undefined);
+  assert.equal(options.gcTime, 0);
+  const read = () => options.queryFn({ signal: new AbortController().signal });
+  assert.equal(await read(), true);
+  recent = [pending, { ...ready, status: 'withdrawn' }, { ...ready, status: 'closed', service_paused: true }];
+  assert.equal(await read(), false);
+  recent = [{ ...pending, service_paused: true }];
+  assert.equal(await read(), true);
+  recent = [{ ...pending, authorized: false }];
+  assert.equal(await read(), true);
+  recent = [{ ...pending, expires_at: '2000-01-01T00:00:00Z' }];
+  assert.equal(await read(), true);
+
+  assert.equal(cue(false), false);
+  assert.equal(fixture.calls.queryOptions.at(-1).enabled, false);
+  assert.deepEqual(fixture.calls.queryOptions.at(-1).queryKey, ['assisted-bill-history', null, 'follow-up']);
+  followUpState.fetchStatus = 'paused';
+  assert.equal(cue(), false);
+  followUpState.fetchStatus = 'idle';
+  followUpState.isSuccess = false;
+  assert.equal(cue(), false);
+  followUpState.isSuccess = true;
+  followUpState.isFetchedAfterMount = false;
+  assert.equal(cue(), false);
+  followUpState.isFetchedAfterMount = true;
+  followUpState.isPlaceholderData = true;
+  assert.equal(cue(), false);
+  followUpState.isPlaceholderData = false;
+  let finish;
+  release = new Promise((resolve) => { finish = resolve; });
+  const previousOwner = read();
+  fixture.viewer.current = false;
+  finish([ready]);
+  await assert.rejects(previousOwner, /Could not check your private bill requests/);
+  assert.equal(cue(), false);
+  fixture.viewer.id = 'another-user';
+  assert.equal(cue(), false);
+  assert.equal(fixture.calls.queryOptions.at(-1).enabled, false);
+});
+
+test('the Bills cue finds older actionable cases and stops on a repeated cursor', async () => {
+  const closed = Array.from({ length: 20 }, (_, index) => ({ ...ready, id: `closed-${index}`, status: 'closed' }));
+  const cursors = [];
+  let repeat = false;
+  const fixture = harness('AssistedBillHistory', { readHistory(cursor) {
+    cursors.push(cursor);
+    return cursor && !repeat ? [ready] : closed;
+  } });
+  fixture.followUp(true);
+  const { queryFn } = fixture.calls.queryOptions.at(-1);
+  assert.equal(await queryFn({ signal: new AbortController().signal }), true);
+  assert.deepEqual(cursors, [undefined, 'closed-19']);
+  repeat = true;
+  cursors.length = 0;
+  await assert.rejects(queryFn({ signal: new AbortController().signal }), /Could not check your private bill requests/);
+  assert.deepEqual(cursors, [undefined, 'closed-19']);
+});
+
+test('follow-up history filters loaded pages in server order and retains the original cursor', () => {
+  const queued = { ...ready, status: 'working', result: null };
+  const withName = (item, id) => ({ ...item, id, provider: { ...provider, name: id } });
+  const firstPage = [withName(queued, 'Still in progress'), withName(ready, 'Ready now'),
+    ...Array.from({ length: 18 }, (_, i) => withName({ ...ready, status: 'closed' }, `Closed ${i}`))];
+  const secondPage = [withName({ ...queued, service_paused: true }, 'Older handoff')];
+  let loaded = 0;
+  const historyState = { data: { pages: [firstPage] }, hasNextPage: true, fetchNextPage() {
+    loaded++;
+    historyState.data = { pages: [firstPage, secondPage] };
+    historyState.hasNextPage = false;
+  } };
+  const history = harness('AssistedBillHistory', { historyState });
+  const render = () => history.render('AssistedBillHistory', {
+    initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  const labels = (screen) => screen.getAll('Pressable', 'button').map(({ accessibilityLabel }) => accessibilityLabel.split(' · ')[0]);
+  const initial = render();
+  assert.equal(initial.get('BudgetDialog').title, 'Bill requests needing review');
+  assert.deepEqual(labels(initial), ['Ready now']);
+  assert.equal(history.calls.queryOptions.at(-1).getNextPageParam(firstPage), firstPage.at(-1).id);
+  initial.get('Button', 'Load older requests').onPress();
+  const older = render();
+  assert.equal(loaded, 1);
+  assert.deepEqual(labels(older), ['Ready now', 'Older handoff']);
+  older.get('Pressable', 'button').onPress();
+  assert.equal(render().get('BudgetDialog').title, 'Negotiation request');
+  render().get('Button', 'Back to requests needing review').onPress();
+  assert.deepEqual(labels(render()), ['Ready now', 'Older handoff']);
+  render().getAll('Pressable', 'button')[1].onPress();
+  assert.match(render().text, /The concierge desk is paused/);
+  assert.equal(render().get('BillPrivateRequest').kind, 'negotiate');
+  render().get('Button', 'Back to requests needing review').onPress();
+  render().get('Button', 'Show all requests').onPress();
+  assert.deepEqual(labels(render()), [...firstPage, ...secondPage].map(({ provider }) => provider.name));
+  assert.deepEqual(history.calls.writes, []);
+});
+
+test('follow-up history with an incomplete or failed read does not show a clear status', () => {
+  const queued = { ...ready, status: 'queued', result: null };
+  const historyState = { hasNextPage: true, isSuccess: true };
+  const history = harness('AssistedBillHistory', { cases: [queued], historyState });
+  const render = () => history.render('AssistedBillHistory', {
+    initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  assert.match(render().text, /Load older requests to keep checking for follow-ups/);
+  assert.doesNotMatch(render().text, /No requests currently need review/);
+  historyState.hasNextPage = false;
+  historyState.isPaused = true;
+  assert.ok(render().get('ErrorNotice'));
+  assert.doesNotMatch(render().text, /No requests currently need review/);
+  historyState.isPaused = false;
+  historyState.isError = true;
+  historyState.isSuccess = false;
+  assert.ok(render().get('ErrorNotice'));
+  assert.doesNotMatch(render().text, /No requests currently need review/);
+  historyState.isError = false;
+  historyState.isSuccess = true;
+  assert.match(render().text, /No requests currently need review/);
+});
+
+test('an independently verified close leaves the filtered list even before the history refresh', async () => {
+  const closed = { ...ready, revision: ready.revision + 1, status: 'closed',
+    resolution: { action: 'closed_without_change', date: null } };
+  const historyState = { data: { pages: [[ready]], pageParams: [null] } };
+  const fixture = harness('AssistedBillHistory', { historyState, readRequest: () => closed });
+  const render = () => fixture.render('AssistedBillHistory', {
+    initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+  render().get('Pressable', 'button').onPress();
+  render().get('Button', 'Close without a provider outcome').onPress();
+  render().get('Button', 'Confirm close request').onPress();
+  await flush();
+  assert.equal(historyState.data.pages[0][0], closed);
+  render().get('Button', 'Back to requests needing review').onPress();
+  assert.match(render().text, /No requests currently need review/);
+  assert.doesNotMatch(render().text, /Ready for your review/);
 });
 
 test('intake requires explicit action-specific consent and keeps the self-service path when concierge is off', async () => {
@@ -290,6 +463,7 @@ test('closing a private bill request confirms that no provider outcome was recor
   screen().get('Button', 'Confirm close request').onPress();
   await flush();
   assert.deepEqual(fixture.calls.writes, [[ready, 'fixture-request-id', 'closed_without_change', null]]);
+  assert.deepEqual(fixture.calls.invalidations, [{ queryKey: ['assisted-bill-history', 'private-user', 'follow-up'], exact: true }]);
   assert.match(screen().text, /Request closed without recording a provider outcome\./);
   assert.match(screen().text, /Your change is saved/);
   assert.doesNotMatch(screen().text, /permission ends at|Could not confirm/);

@@ -93,7 +93,7 @@ function billDevice() {
 }
 
 function workspace({ historyStatus = 'checking', bills = [], events = [], initialFocus = true, canSaveFiles = false,
-  width = 393, fontScale = 1, platform = 'android', storage = billDevice(), random, storageWait, saveTextFile } = {}) {
+  width = 393, fontScale = 1, platform = 'android', storage = billDevice(), random, storageWait, saveTextFile, hasBillFollowUp = false } = {}) {
   const slots = [];
   const data = { today, defaultCurrency: 'USD', bills, events, tracked: bills, upcoming: events, accounts: [],
     overdue: [], overdueEstimates: [], suggestions: [], hidden: [], movedDates: [], occurrenceMarks: [] };
@@ -102,6 +102,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   let focused = initialFocus;
   let currentSession = true;
   let retries = 0;
+  let followUpRefreshes = 0;
   const trackingRefreshes = [];
   const focusEvents = [];
   const browserEvents = new Map();
@@ -199,7 +200,13 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/BillCalendar': elements('BillCalendar'),
     '../../components/BillCancellationDialog': elements('BillCancellationDialog'),
     '../../components/AssistedBillIntake': elements('AssistedBillIntake'),
-    '../../components/AssistedBillHistory': elements('AssistedBillHistory'),
+    '../../components/AssistedBillHistory': {
+      ...elements('AssistedBillHistory'),
+      useAssistedBillFollowUp: (active) => ({
+        hasFollowUp: active && hasBillFollowUp && currentSession,
+        refresh: () => { if (active && currentSession) followUpRefreshes++; },
+      }),
+    },
     '../../components/BillPrivateRequest': elements('BillPrivateRequest'),
     '../../components/DialogFocusReturn': elements('DialogFocusReturn'),
     '../../components/BillSavingsDialog': elements('BillSavingsDialog'),
@@ -228,6 +235,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     focus(value) { focused = value; },
     endSession() { currentSession = false; },
     get retries() { return retries; },
+    get followUpRefreshes() { return followUpRefreshes; },
     render() {
       cursor = 0;
       effects = [];
@@ -254,6 +262,31 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     },
   };
 }
+
+test('Bills gives a current owner a private follow-up action with no request information in routing', () => {
+  const ui = workspace({ hasBillFollowUp: true, historyStatus: 'ready' });
+  ui.render().find('Pressable', 'Refresh bills').onPress();
+  assert.equal(ui.followUpRefreshes, 1);
+  const trigger = ui.render().find('Button', 'Review bill requests');
+  assert.equal(trigger.disabled, false);
+  trigger.onPress();
+  const history = ui.render().find('AssistedBillHistory');
+  assert.equal(history.initialFollowUp, true);
+  assert.equal(history.initialId, undefined);
+  assert.deepEqual(ui.searchParams, {});
+  assert.deepEqual(ui.destinations, []);
+  history.close();
+  assert.equal(ui.render().find('AssistedBillHistory'), undefined);
+
+  ui.focus(false);
+  assert.equal(ui.render().find('Button', 'Review bill requests'), undefined);
+  assert.equal(ui.render().find('Button', 'Bill requests').disabled, true);
+  ui.focus(true);
+  const openBeforeSwitch = ui.render().find('Button', 'Review bill requests').onPress;
+  ui.endSession();
+  openBeforeSwitch();
+  assert.equal(ui.render().find('AssistedBillHistory'), undefined);
+});
 
 test('a private posted-payment review is available from Upcoming and Manage and never outlives its scope', () => {
   const account = { id: 'debit', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };

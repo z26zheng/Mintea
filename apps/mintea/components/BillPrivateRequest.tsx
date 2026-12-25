@@ -68,7 +68,9 @@ export function BillPrivateRequest({ kind, fullWidth = false }: { kind: Assisted
         disabled={saving} onPress={() => { setOpen(!open); setFeedback(''); setError(''); }}
         className="min-h-11 justify-center rounded-xl border border-ink-200 px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-800">
         <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-          {open ? 'Hide request template' : kind === 'cancel' ? 'Cancellation request template' : 'Lower-price request template'}
+          {kind === 'cancel'
+            ? open ? 'Hide cancellation template' : 'Cancellation request template'
+            : open ? 'Hide lower-price template' : 'Lower-price request template'}
         </Text>
       </Pressable>
       {open ? (
