@@ -577,15 +577,17 @@ test('Overview and Accounts include file import on first use and remember each o
   let layout;
   let manualStyle;
   let compactBank;
+  let outsideEdges;
+  const platform = { OS: 'web' };
   const { Welcome } = loadOverview('Welcome.tsx', {
     react: { useRef: () => [manual, property, csv][refIndex++], useState: () => [width, (value) => { width = value; }] },
     'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }) },
     'react-native': {
-      Platform: { OS: 'web' }, useWindowDimensions: () => ({ fontScale }),
+      Platform: platform, useWindowDimensions: () => ({ fontScale }),
       Text: ({ children, 'aria-level': level }) => createElement(level ? 'h' + level : 'span', null, children),
       View: ({ children, onLayout }) => { if (onLayout) layout = onLayout; return children; },
     },
-    'react-native-safe-area-context': { SafeAreaView: pass },
+    'react-native-safe-area-context': { SafeAreaView: ({ edges, children }) => { outsideEdges = edges; return children; } },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
     '../ui': { Button: ({ label, onPress, className }) => {
       if (label === 'Add manual account') manualStyle = className;
@@ -612,6 +614,13 @@ test('Overview and Accounts include file import on first use and remember each o
     assert.equal(welcome.match(/Import CSV/g)?.length, 1);
     assert.equal(welcome.includes('Recently removed account'), page === 'Accounts');
   }
+  assert.deepEqual(outsideEdges, ['left', 'right']);
+  for (const os of ['ios', 'android']) {
+    platform.OS = os;
+    render();
+    assert.deepEqual(outsideEdges, ['left']);
+  }
+  platform.OS = 'web';
 
   for (const [contentWidth, scale, isWide] of [[288, 1, false], [288, 2, false], [950, 1, true], [950, 1.75, false]]) {
     layout({ nativeEvent: { layout: { width: contentWidth } } });
@@ -658,7 +667,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   });
   const { Welcome } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router }, 'react-native': {
-      Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }),
+      Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }),
     },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },

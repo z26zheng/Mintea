@@ -651,7 +651,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   );
 
   return (
-    <SafeAreaView edges={['top']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+    <SafeAreaView edges={Platform.OS === 'web' ? ['top'] : ['top', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} className="flex-1" contentContainerClassName="pb-16" showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps={panel === 'targets' || purchaseExpanded ? 'handled' : 'never'}
         keyboardDismissMode={purchaseExpanded ? formKeyboardDismissMode(Platform.OS) : undefined}

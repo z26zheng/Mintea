@@ -371,7 +371,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   };
 }
 
-test('Android reserves the navigation inset outside the editor viewport and keeps focus and end scrolling available', () => {
+test('Android reserves the bottom navigation inset outside the editor viewport and leaves the right inset to Screen', () => {
   const insets = { left: 20, right: 10, top: 24, bottom: 42 };
   const screen = transactionScreen({ platform: 'android', insets });
   screen.render();
@@ -379,7 +379,7 @@ test('Android reserves the navigation inset outside the editor viewport and keep
   const scroll = get('ScrollView');
   const editor = get('Screen').children[0];
   assert.equal(editor.props.className, 'flex-1');
-  assert.deepEqual(editor.props.style, { paddingLeft: 20, paddingRight: 10, paddingBottom: 42 });
+  assert.deepEqual(editor.props.style, { paddingLeft: 20, paddingBottom: 42 });
   assert.equal(editor.props.children.props.children[1].props, scroll);
   assert.equal(scroll.contentContainerStyle, undefined);
   assert.match(scroll.contentContainerClassName, /\bpb-16\b/);
@@ -395,8 +395,8 @@ test('Android reserves the navigation inset outside the editor viewport and keep
 
 test('iOS keeps automatic keyboard insets and web keeps its existing scroll spacing', () => {
   for (const [platform, bottom, outerPadding, contentPadding, keyboardDismissMode] of [
-    ['ios', 34, { paddingLeft: 20, paddingRight: 10 }, { paddingBottom: 64 }, 'interactive'],
-    ['ios', 56, { paddingLeft: 20, paddingRight: 10 }, { paddingBottom: 80 }, 'interactive'],
+    ['ios', 34, { paddingLeft: 20 }, { paddingBottom: 64 }, 'interactive'],
+    ['ios', 56, { paddingLeft: 20 }, { paddingBottom: 80 }, 'interactive'],
     ['web', 56, undefined, undefined, 'none'],
   ]) {
     const screen = transactionScreen({ platform, insets: { left: 20, right: 10, top: 24, bottom } });

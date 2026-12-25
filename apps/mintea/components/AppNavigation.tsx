@@ -253,7 +253,7 @@ export function AppNavigation({ current }: { current?: string }) {
     const isCurrentPage = current === dest.route;
     const isCurrentSection = isCompact && dest === more && secondary.some((s) => s.route === current);
     const active = isCurrentPage || isCurrentSection;
-    const badge = count > 0 && (dest === inbox || dest === more);
+    const badge = count > 0 && (dest === inbox || (isCompact && dest === more));
     const label = rail ? dest.short ?? dest.label : dest.label;
     const color = active ? (isDark ? '#A3EFC7' : '#006342') : colors.textMuted;
     const surface = active
@@ -324,6 +324,8 @@ export function AppNavigation({ current }: { current?: string }) {
     <View className={fixedSidebar ? 'min-w-[140px] flex-1' : short ? 'mt-1 px-2' : 'mt-4 px-2'}><AppearancePicker /></View>
   ) : null;
   const profile = <ProfileShortcut placement={rail ? 'rail' : 'sidebar'} current={current} compact={compactRail || (fixedSidebar && short)} />;
+  // More can stay open through a resize or arrive through a deep link.
+  const dailyLinks = current === more.route ? [...daily, more] : daily;
 
   return (
     <View role="navigation" accessibilityLabel="Main"
@@ -333,7 +335,7 @@ export function AppNavigation({ current }: { current?: string }) {
       <SidebarPages rail={rail} padding={compactRail ? 'px-1.5 pt-1 pb-2' : rail ? (short ? 'px-1.5 py-2' : 'px-1.5 py-4')
           : short ? `px-4 pb-2 ${fixedSidebar ? '' : 'pt-1'}` : 'px-4 pb-5'}>
         {fixedSidebar ? null : header}
-        <View className={rowGap}>{daily.map(item)}</View>
+        <View className={rowGap}>{dailyLinks.map(item)}</View>
         {compactRail ? null : <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'my-1' : compactHeight ? 'my-2' : 'my-5'}`} />}
         <View className={rowGap}>{planning.map(item)}</View>
         <View className={short ? 'min-h-1 flex-1' : 'min-h-4 flex-1'} />
