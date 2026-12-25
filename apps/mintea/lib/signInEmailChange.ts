@@ -1,29 +1,19 @@
 import type { User } from '@supabase/supabase-js';
+import { httpsSiteOrigin, isPublishedMinteaOrigin, loopbackSiteOrigin } from './siteUrl.js';
 
 export const SIGN_IN_EMAIL_CHANGE_PATH = '/auth/email-change';
-const productionOrigin = 'https://mintea-seven.vercel.app';
-const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
-
-export function signInEmailChangeRedirect({ authUrl, webOrigin, hostedVerified, localTest }: {
+export function signInEmailChangeRedirect({ authUrl, webOrigin, hostedVerified, localTest, siteUrl }: {
   authUrl: string;
   webOrigin?: string;
   hostedVerified: boolean;
   localTest: boolean;
+  siteUrl?: string;
 }): string | null {
-  try {
-    const auth = new URL(authUrl);
-    const web = webOrigin ? new URL(webOrigin) : null;
-    if (auth.username || auth.password || auth.search || auth.hash || auth.pathname !== '/' ||
-        (web && (web.username || web.password || web.search || web.hash || web.pathname !== '/'))) return null;
-    const local = auth.protocol === 'http:' && loopback.has(auth.hostname);
-    if (local) {
-      if (!localTest || (web && (web.protocol !== 'http:' || !loopback.has(web.hostname)))) return null;
-    } else if (auth.protocol !== 'https:' || loopback.has(auth.hostname) || !hostedVerified ||
-      (web && web.origin !== productionOrigin)) return null;
-    return web ? `${web.origin}${SIGN_IN_EMAIL_CHANGE_PATH}` : `mintea://${SIGN_IN_EMAIL_CHANGE_PATH.slice(1)}`;
-  } catch {
-    return null;
-  }
+  const local = Boolean(loopbackSiteOrigin(authUrl));
+  const web = local ? loopbackSiteOrigin(webOrigin) : httpsSiteOrigin(webOrigin);
+  if (local ? !localTest : !httpsSiteOrigin(authUrl) || !hostedVerified) return null;
+  if (webOrigin !== undefined && (!web || (!local && !isPublishedMinteaOrigin(web, siteUrl)))) return null;
+  return web ? `${web}${SIGN_IN_EMAIL_CHANGE_PATH}` : `mintea://${SIGN_IN_EMAIL_CHANGE_PATH.slice(1)}`;
 }
 
 export function isNativeEmailChangePath(path: string): boolean {

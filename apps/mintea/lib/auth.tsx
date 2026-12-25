@@ -35,6 +35,7 @@ import {
   WEB_TASK_TTL_MS,
   authReturnFailureMessage,
   authReturnPath,
+  browserAuthReturnUrl,
   createAuthTask,
   matchesSignedInReset,
   normalizeInviteToken,
@@ -366,9 +367,16 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
   const emailRecord = JSON.stringify({ flow, attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS });
   const path = authReturnPath(flow, attempt);
   const [route = '', search] = path.split('?');
-  const redirectTo = Platform.OS === 'web' && typeof window !== 'undefined'
-    ? new URL(path, `${window.location.origin}/`).toString()
+  const redirectTo = Platform.OS === 'web'
+    ? typeof window !== 'undefined'
+      ? browserAuthReturnUrl(flow, attempt, window.location.origin, {
+        authUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
+        siteUrl: process.env.EXPO_PUBLIC_MINTEA_SITE_URL,
+        previewOrigin: process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN,
+      })
+      : null
     : Linking.createURL(route, { queryParams: Object.fromEntries(new URLSearchParams(search)) });
+  if (!redirectTo) throw new AuthActionError('Open the published Mintea site to continue signing in.');
   return { redirectTo, inviteRecord, emailRecord, taskIntent };
 }
 
@@ -776,6 +784,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     webOrigin: Platform.OS === 'web' ? window.location.origin : undefined,
     hostedVerified: process.env.EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE === 'true',
     localTest: process.env.EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE === 'true',
+    siteUrl: process.env.EXPO_PUBLIC_MINTEA_SITE_URL,
   });
   const canChangeSignInEmail = Boolean(emailChangeRedirect && mfaStatus === 'ready' && !isRecoveringPassword && emailChangeEligible(session?.user));
 

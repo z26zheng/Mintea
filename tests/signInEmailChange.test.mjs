@@ -8,7 +8,11 @@ test('email change requires a verified hosted build or explicit loopback QA', ()
   const hosted = { authUrl: 'https://fixture.supabase.co', webOrigin: 'https://mintea-seven.vercel.app', hostedVerified: false, localTest: false };
   assert.equal(signInEmailChangeRedirect(hosted), null);
   assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true }), 'https://mintea-seven.vercel.app/auth/email-change');
-  assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, webOrigin: 'https://preview.example.test' }), null);
+  const siteUrl = 'https://mintea.example.com';
+  assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, siteUrl, webOrigin: siteUrl }), `${siteUrl}/auth/email-change`);
+  assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, siteUrl, webOrigin: 'https://preview.example.com' }), null);
+  assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, siteUrl, webOrigin: `${siteUrl}/private` }), null);
+  assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, siteUrl, webOrigin: undefined }), 'mintea://auth/email-change');
   assert.equal(signInEmailChangeRedirect({ ...hosted, localTest: true }), null);
   for (const authUrl of ['https://127.0.0.1:443', 'https://example.test/path', 'https://example.test/?mode=demo',
     'https://operator@example.test/', 'http://example.test']) {

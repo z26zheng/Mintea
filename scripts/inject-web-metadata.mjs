@@ -4,6 +4,7 @@ import expoEnv from '@expo/env';
 import { creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
 import { escapeHtml } from './web-html.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
+import { publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import {
   deletionSections, getPublicSupportContact, landingSiteTitle, publicContactCopy, publicContactSafety,
   publicIssueScope, publicIssueTracker, publicResources,
@@ -12,26 +13,28 @@ import {
 // The postexport runs in a separate process. Match the production Expo export's
 // dotenv precedence and its offline preview switch.
 expoEnv.loadProjectEnv(process.cwd(), { mode: 'production' });
-const contact = /^(?:1|true)$/i.test(process.env.EXPO_NO_CLIENT_ENV_VARS ?? '') ? null : getPublicSupportContact();
+const offlinePreview = /^(?:1|true)$/i.test(process.env.EXPO_NO_CLIENT_ENV_VARS ?? '');
+const contact = offlinePreview ? null : getPublicSupportContact();
 
 const indexPath = path.resolve(process.cwd(), 'dist/index.html');
 const description =
   'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
-const siteUrl = 'https://mintea-seven.vercel.app/';
+const siteUrl = `${publishedMinteaOrigin(offlinePreview ? '' : undefined)}/`;
 const socialImage = `${siteUrl}og.png`;
 const socialImageAlt = 'Mintea — Your whole financial life, in focus.';
 
-function pageMetadata(pageTitle, pageDescription, url) {
+function pageMetadata(pageTitle, pageDescription, url = null) {
   const title = escapeHtml(pageTitle);
   const description = escapeHtml(pageDescription);
+  const pageUrl = url ? `\n    <meta property="og:url" content="${escapeHtml(url)}" />` : '';
+  const canonical = url && !offlinePreview ? `\n    <link rel="canonical" href="${escapeHtml(url)}" />` : '';
   return `
-    <title>${title}</title>
+    <title>${title}</title>${canonical}
     <meta name="description" content="${description}" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Mintea" />
     <meta property="og:title" content="${title}" />
-    <meta property="og:description" content="${description}" />
-    <meta property="og:url" content="${url}" />
+    <meta property="og:description" content="${description}" />${pageUrl}
     <meta property="og:image" content="${socialImage}" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -45,12 +48,13 @@ function pageMetadata(pageTitle, pageDescription, url) {
 
 function isPageMetadata(tag) {
   if (/^<title(?=[\s>])/i.test(tag)) return true;
-  if (!/^<meta(?=[\s/>])/i.test(tag)) return false;
+  const link = /^<link(?=[\s/>])/i.test(tag);
+  if (!link && !/^<meta(?=[\s/>])/i.test(tag)) return false;
   const attributes = tag.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g);
   for (const [, name, doubleQuoted, singleQuoted, bare] of attributes) {
-    if (!/^(name|property)$/i.test(name)) continue;
     const value = (doubleQuoted ?? singleQuoted ?? bare ?? '').trim().toLowerCase();
-    if (value === 'description' || value.startsWith('og:') || value.startsWith('twitter:')) return true;
+    if (link && /^rel$/i.test(name) && value.split(/\s+/).includes('canonical')) return true;
+    if (!link && /^(name|property)$/i.test(name) && (value === 'description' || value.startsWith('og:') || value.startsWith('twitter:'))) return true;
   }
   return false;
 }
@@ -64,7 +68,7 @@ function normalizeMetadata(html, metadata) {
   const tail = html.slice(start);
   // Protect comments and raw/template content so examples of tags within
   // them aren't mistaken for page metadata. Quoted attributes may contain >.
-  const tags = /[ \t]*(?:\r?\n[ \t]*)?(<!--[\s\S]*?-->|<(script|style|noscript|template)(?=[\s>])(?:"[^"]*"|'[^']*'|[^"'>])*>[\s\S]*?<\/\2\s*>|<title(?=[\s>])[^>]*>[\s\S]*?<\/title\s*>|<meta(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>|<\/head\s*>)/gi;
+  const tags = /[ \t]*(?:\r?\n[ \t]*)?(<!--[\s\S]*?-->|<(script|style|noscript|template)(?=[\s>])(?:"[^"]*"|'[^']*'|[^"'>])*>[\s\S]*?<\/\2\s*>|<title(?=[\s>])[^>]*>[\s\S]*?<\/title\s*>|<(?:meta|link)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>|<\/head\s*>)/gi;
   let preserved = '';
   let cursor = 0;
   for (const token of tail.matchAll(tags)) {
@@ -82,7 +86,9 @@ function normalizeMetadata(html, metadata) {
   throw new Error('Missing closing Expo web head tag.');
 }
 
-let html = normalizeMetadata(await readFile(indexPath, 'utf8'), pageMetadata(landingSiteTitle, description, siteUrl));
+// Expo also uses index.html for auth, private and unknown routes. Only the
+// known public documents below can claim their exact page URL.
+let html = normalizeMetadata(await readFile(indexPath, 'utf8'), pageMetadata(landingSiteTitle, description));
 
 // Keep the initial state usable even if the network drops before the router
 // loads. A manual reload preserves the current path and query. Never replay
@@ -150,12 +156,7 @@ function contactSection(route) {
     <p>${escapeHtml(publicContactSafety)}</p></section>`;
 }
 
-function resourceFallback(route, page) {
-  const topics = route === 'delete-account' ? deletionSections : guides[route];
-  const related = Object.entries(publicResources).filter(([slug]) => slug !== route)
-    .map(([slug, resource]) => `<a href="/${slug}">${escapeHtml(resource.heading)}</a>`).join('');
-  return `<noscript>
-    <style>
+const fallbackStyle = `<style>
       .mintea-resource { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem; font: 1rem/1.55 system-ui, sans-serif; color: #172d24; }
       .mintea-resource nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
       .mintea-resource a { color: #0a674a; overflow-wrap: anywhere; }
@@ -166,7 +167,29 @@ function resourceFallback(route, page) {
         .mintea-resource { color: #edfaf3; }
         .mintea-resource a { color: #9ceac8; }
       }
-    </style>
+    </style>`;
+
+function homeFallback() {
+  if (!contact) return '';
+  return `<noscript>${fallbackStyle}
+    <main class="mintea-resource">
+      <section id="about" tabindex="-1" aria-labelledby="about-title">
+        <h1 id="about-title">About Mintea</h1>
+        <p data-mintea-publisher-contact>Mintea is operated by ${escapeHtml(contact.publisher)}.</p>
+        <p>Mintea is a free personal finance app for tracking balances and spending, creating budgets, and planning for bills and savings. You can enter balances and transactions yourself. Connecting a bank is optional.</p>
+        <nav aria-label="Mintea resources">
+          <a href="/help">Help center</a><a href="/privacy">Privacy and data</a><a href="/delete-account">Delete your Mintea account</a>
+        </nav>
+      </section>
+    </main>
+  </noscript>`;
+}
+
+function resourceFallback(route, page) {
+  const topics = route === 'delete-account' ? deletionSections : guides[route];
+  const related = Object.entries(publicResources).filter(([slug]) => slug !== route)
+    .map(([slug, resource]) => `<a href="/${slug}">${escapeHtml(resource.heading)}</a>`).join('');
+  return `<noscript>${fallbackStyle}
     <main class="mintea-resource" data-mintea-resource="${route}">
       <nav aria-label="Mintea resources"><a href="/">Mintea</a>${related}</nav>
       <h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.description)}</p>
@@ -182,6 +205,9 @@ function resourceFallback(route, page) {
 // accurate metadata and readable content when JavaScript is disabled.
 const resourceDir = path.join(path.dirname(indexPath), 'static/resources');
 await mkdir(resourceDir, { recursive: true });
+const home = normalizeMetadata(html, pageMetadata(landingSiteTitle, description, siteUrl));
+const about = homeFallback();
+await writeFile(path.join(resourceDir, 'home.html'), about ? home.replace('<div id="root">', (root) => `${about}\n    ${root}`) : home);
 await Promise.all(Object.entries(publicResources).map(([route, page]) => {
   const metadata = pageMetadata(`${page.title} · Mintea`, page.description, new URL(route, siteUrl).href);
   const resource = normalizeMetadata(html, metadata).replace('<div id="root">', `${resourceFallback(route, page)}\n    <div id="root">`);
