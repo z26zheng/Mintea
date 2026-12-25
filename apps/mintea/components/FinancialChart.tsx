@@ -71,6 +71,7 @@ export function FinancialChart({
   height = 200,
   featured = false,
   overviewPreview = false,
+  onExplorePreview,
   takeTransition,
   comparison,
   pointControl,
@@ -89,6 +90,7 @@ export function FinancialChart({
   height?: number;
   featured?: boolean;
   overviewPreview?: boolean;
+  onExplorePreview?: () => void;
   takeTransition?: () => boolean;
   comparison?: ReactNode;
   pointControl?: { date: string; onSelect: (date: string) => void; label?: (point: FinancialChartPoint) => string; hint?: string };
@@ -112,6 +114,7 @@ export function FinancialChart({
   const selectedIndex = selectedDate === undefined ? null : dateIndices.get(selectedDate) ?? null;
   const activeIndex = (separatePreview && canInspect && preview !== null ? dateIndices.get(preview) : undefined) ?? selectedIndex;
   const firstTouch = useRef<{ x: number; y: number; scrubbing: boolean } | null>(null);
+  const previewTap = useRef<{ id: number | string; x: number; y: number } | null>(null);
   function selectIndex(next: number | null, pinned: boolean) {
     if (pinned) firstTouch.current = null;
     const row = next === null ? null : series[next];
@@ -264,6 +267,7 @@ export function FinancialChart({
 
   useLayoutEffect(() => {
     // A preview or release after a resize or refresh belongs to the old plot.
+    previewTap.current = null;
     if (separatePreview) setPreview(null);
     if (!firstTouch.current) return;
     firstTouch.current = null;
@@ -350,18 +354,38 @@ export function FinancialChart({
     if (separatePreview && !start.scrubbing && chartTouchDirection(x - start.x, y - start.y) === 'scroll') return;
     scrubTo(position, true);
   }
+  function cancelPreviewTap() {
+    previewTap.current = null;
+  }
+  function checkPreviewTap(id: number | string, x: number, y: number) {
+    const start = previewTap.current;
+    if (!start || start.id !== id) return false;
+    if (chartTouchDirection(x - start.x, y - start.y) === 'pending') return true;
+    cancelPreviewTap();
+    return false;
+  }
+  function endPreviewTap(id: number | string, x: number, y: number) {
+    const activate = checkPreviewTap(id, x, y);
+    cancelPreviewTap();
+    if (activate) onExplorePreview?.();
+  }
   const showExtremes = !compact || expanded;
   const showStats = hasCarry || showExtremes || series.length === 1;
   // A hidden Clear action keeps its place when someone starts scrubbing.
   // At large type sizes or in narrow columns reserve the whole action row.
   const shortClear = featured && !showExtremes && axisWidth < 340;
   const inlineLegend = !featured || axisWidth >= 560 || (axisWidth >= 284 && !showExtremes && series.length > 1);
+  const activeStatus = featured && active ? balancePointStatus(active, 'Carried forward', false) : null;
   const headlineTitle = featured
     ? active ? pointDate(active) : includeZero ? 'Period total' : 'Closing balance'
     : active ? describePoint(active) : headlineLabel;
   const headlineCoverage = featured && !includeZero ? (active ?? series.at(-1))?.coverage : undefined;
   const coverageLabel = headlineCoverage && headlineCoverage.coveredAccounts < headlineCoverage.eligibleAccounts
     ? `${headlineCoverage.coveredAccounts} of ${headlineCoverage.eligibleAccounts} accounts` : null;
+  const carriedFrom = active?.coverage?.recordedAccounts === 0 ? active.coverage.lastRecordedDate : null;
+  // Reserve the wrapped date and status line on narrow charts as points change.
+  const balanceTitleHeight = featured && !includeZero && canInspect && series[0]?.coverage && axisWidth < 280
+    ? 40 * Math.max(1, fontScale) : undefined;
   const story = formatMoney(displayedValue, { currency });
   const headlineCharacters = useMemo(() => {
     if (!featured) return 0;
@@ -570,8 +594,8 @@ export function FinancialChart({
   const headline = (
     <View className={compact ? "px-4" : "px-4 pb-1"}>
       {headlineLabel && !overviewPreview ? (
-        <Text className={`text-sm text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''}`}>
-          {coverageLabel ? `${headlineTitle} · ${coverageLabel}` : headlineTitle}
+        <Text className={`text-sm text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''}`} style={{ minHeight: balanceTitleHeight }}>
+          {[headlineTitle, coverageLabel, activeStatus].filter(Boolean).join(' · ')}
         </Text>
       ) : null}
       {/* Native automatic fitting can reduce a full-width headline to a dot
@@ -594,6 +618,8 @@ export function FinancialChart({
         <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, 44 * fontScale) }}>
           {!active ? (
             <View onLayout={(event) => setComparisonHeight(Math.max(24, event.nativeEvent.layout.height))}>{comparison}</View>
+          ) : carriedFrom ? (
+            <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">Last recorded {formatFullDate(carriedFrom)}</Text>
           ) : null}
         </View>
       ) : null}
@@ -610,7 +636,41 @@ export function FinancialChart({
     return (
       <View onLayout={onLayout}>
         {headline}
-        <View style={{ height, pointerEvents: 'none' }}>{marks}</View>
+        <View aria-hidden accessible={false} importantForAccessibility="no-hide-descendants"
+          className={onExplorePreview ? 'web:cursor-pointer' : undefined}
+          style={{ height, pointerEvents: onExplorePreview ? 'auto' : 'none', ...(Platform.OS === 'web' ? { touchAction: 'pan-y pinch-zoom' as const } : {}) }}
+          onPointerDown={({ nativeEvent }) => {
+            if (Platform.OS !== 'web') return;
+            const { pointerId, isPrimary, button, clientX, clientY } = nativeEvent;
+            previewTap.current = isPrimary && button === 0 ? { id: pointerId, x: clientX, y: clientY } : null;
+          }}
+          onPointerMove={({ nativeEvent }) => {
+            if (Platform.OS === 'web') checkPreviewTap(nativeEvent.pointerId, nativeEvent.clientX, nativeEvent.clientY);
+          }}
+          onPointerLeave={() => { if (Platform.OS === 'web') cancelPreviewTap(); }}
+          onPointerCancel={() => { if (Platform.OS === 'web') cancelPreviewTap(); }}
+          onPointerUp={({ nativeEvent }) => {
+            if (Platform.OS === 'web' && nativeEvent.isPrimary && nativeEvent.button === 0) {
+              endPreviewTap(nativeEvent.pointerId, nativeEvent.clientX, nativeEvent.clientY);
+            }
+          }}
+          onTouchStart={({ nativeEvent }) => {
+            if (nativeEvent.touches.length !== 1) cancelPreviewTap();
+            else if (Platform.OS !== 'web') {
+              previewTap.current = { id: nativeEvent.identifier, x: nativeEvent.pageX, y: nativeEvent.pageY };
+            }
+          }}
+          onTouchMove={({ nativeEvent }) => {
+            if (nativeEvent.touches.length !== 1) cancelPreviewTap();
+            else if (Platform.OS !== 'web') checkPreviewTap(nativeEvent.identifier, nativeEvent.pageX, nativeEvent.pageY);
+          }}
+          onTouchEnd={({ nativeEvent }) => {
+            if (nativeEvent.touches.length) cancelPreviewTap();
+            else if (Platform.OS !== 'web') endPreviewTap(nativeEvent.identifier, nativeEvent.pageX, nativeEvent.pageY);
+          }}
+          onTouchCancel={cancelPreviewTap}>
+          {marks}
+        </View>
         {carryLegend ? <View className="px-4 pb-2">{carryLegend}</View> : null}
       </View>
     );
@@ -762,11 +822,6 @@ export function FinancialChart({
               ) : null;
             })}
           </View>
-          {featured && active?.coverage ? (
-            // Keep wrapping point details below the hit area so the plot
-            // stays put while the pointer or a finger moves across it.
-            <Text className="mt-1 px-4 text-sm font-medium leading-5 text-ink-600 dark:text-ink-300">{balancePointStatus(active, undefined, !coverageLabel)}</Text>
-          ) : null}
           <View className={`${inlineLegend ? 'mt-1 flex-row flex-wrap items-center gap-x-2' : 'mt-2'} px-4 ${showStats ? 'justify-between' : 'justify-end'}`}>
             {showStats ? <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-1">
               {carryLegend}

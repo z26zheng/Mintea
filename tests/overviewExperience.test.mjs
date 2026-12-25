@@ -11,7 +11,7 @@ import * as overviewReadScope from '../apps/mintea/components/overview/overviewR
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { addBillDays, recurringTotals } from '../packages/core/src/domain/recurring.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
-import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { BUDGET_CURRENCY, monthlyBudget } from '../packages/core/src/domain/budget.ts';
 import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
@@ -21,6 +21,7 @@ import * as overview from '../apps/mintea/lib/overview.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
+import * as plot from '../apps/mintea/lib/plot.ts';
 import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as todayBalanceStatus from '../apps/mintea/lib/todayBalanceStatus.ts';
@@ -2441,6 +2442,7 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
   let evidence;
   let chart;
   let toggle;
+  let controlledChart;
   const states = [];
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     react: { ...createRequire(import.meta.url)('react'), useState(initial) {
@@ -2448,7 +2450,10 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
       if (!(i in states)) states[i] = initial;
       return [states[i], (value) => { states[i] = value; }];
     } },
-    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: (props) => {
+      if (props.nativeID) controlledChart = props.nativeID;
+      return props.children;
+    }, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
       Pressable: (props) => {
         if (props.accessibilityState?.expanded !== undefined) toggle = props;
         return props.children;
@@ -2474,28 +2479,37 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
   };
   const render = (overrides = {}) => {
     slot = evidence = 0;
-    toggle = chart = undefined;
+    toggle = chart = controlledChart = undefined;
     return renderToStaticMarkup(createElement(TrendPanel, { ...props, ...overrides }));
   };
   const preview = render();
-  assert.match(preview, /Update balance.*\+\$50\.10.*Dec 1 – Dec 20.*Explore chart.*View accounts in USD/);
+  assert.match(preview, /Update balance.*Explore chart.*\+\$50\.10.*Dec 1 – Dec 20.*View accounts in USD/);
   assert.doesNotMatch(preview, /1M6M|Latest assets|Balance details/);
   assert.equal(chart.overviewPreview, true);
   assert.equal(chart.headlineCents, 15010);
   assert.match(chart.headlineLabel, /December 20, 2026/);
   assert.equal(evidence, 0);
   assert.equal(toggle.accessibilityState.expanded, false);
-  toggle.onPress();
+  const chartId = toggle['aria-controls'];
+  assert.ok(chartId);
+  assert.equal(chartId, controlledChart);
+  assert.equal(chart.onExplorePreview, toggle.onPress);
+  chart.onExplorePreview();
   const expanded = render();
   assert.match(expanded, /Collapse chart.*1M6M.*Balance details.*Latest assets.*View accounts in USD/);
   assert.equal(toggle.accessibilityState.expanded, true);
+  assert.equal(toggle['aria-controls'], chartId);
+  assert.equal(controlledChart, chartId);
   assert.equal(chart.overviewPreview, false);
+  assert.equal(chart.onExplorePreview, undefined);
   assert.equal(evidence, 1);
   assert.match(render({ historyScope: ['second', 'home', [['bank']]] }), /Explore chart/);
   assert.match(render({ currency: 'CAD' }), /Explore chart.*View accounts in CAD/);
   render();
   toggle.onPress();
   assert.match(render(), /Explore chart/);
+  toggle.onPress();
+  assert.match(render(), /Collapse chart/);
   for (const overrides of [
     { allowPreview: false }, { balancesStale: true }, { error: true }, { data: undefined }, { data: [last] },
     { summary: { ...props.summary, netCents: 15011 } }, { display: { metric: 'netWorth', chart: 'bar' } },
@@ -2506,6 +2520,123 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
     assert.doesNotMatch(render(overrides), /Explore chart|Collapse chart/);
     assert.notEqual(chart?.overviewPreview, true);
   }
+});
+
+function renderBalanceChart(platform, options = {}) {
+  const states = [];
+  const refs = [];
+  const frames = [];
+  let stateSlot;
+  let refSlot;
+  let views;
+  let buttons;
+  let focusMoves = 0;
+  const focus = () => { focusMoves++; };
+  const React = createRequire(import.meta.url)('react');
+  const { FinancialChart } = loadOverview('../FinancialChart.tsx', {
+    react: { ...React, useState(initial) {
+      const index = stateSlot++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+    }, useRef(initial) { return refs[refSlot++] ??= { current: initial }; } },
+    'react-native': {
+      Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale: 1 }),
+      Animated: { View: pass, Value: class {} },
+      AccessibilityInfo: { sendAccessibilityEvent: focus },
+      View: (props) => { views.push(props); return props.children; },
+      Text: (props) => {
+        if (props.ref && props.accessibilityRole === 'header') props.ref.current = { focus };
+        return props.children;
+      },
+      Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
+    },
+    '@mintea/core': { formatMoney, formatFullDate, formatMonthLabel, formatShortDate },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    'react-native-svg': { __esModule: true, default: pass,
+      ...Object.fromEntries(['Circle', 'ClipPath', 'Defs', 'Line', 'LinearGradient', 'Path', 'Rect', 'Stop'].map((name) => [name, empty])) },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) }, '../lib/plot': plot,
+  }, { requestAnimationFrame: (callback) => frames.push(callback) });
+  const balance = (date, valueCents, recordedAccounts, lastRecordedDate = date, eligibleAccounts = 2) => ({
+    date, valueCents, coverage: { eligibleAccounts, coveredAccounts: 2, recordedAccounts, lastRecordedDate },
+  });
+  const series = [balance('2026-12-01', 10010, 2), balance('2026-12-02', 10010, 0, '2026-12-01'),
+    balance('2026-12-03', 15010, 1, '2026-12-03', 3)];
+  return () => {
+    stateSlot = refSlot = 0;
+    views = [];
+    buttons = new Map();
+    const html = renderToStaticMarkup(createElement(FinancialChart, {
+      series, label: 'Net worth', headlineLabel: 'Latest net worth', headlineCents: 15010,
+      chartType: 'line', granularity: 'daily', featured: true, ...options,
+    }));
+    frames.splice(0).forEach((callback) => callback());
+    return { html, buttons, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown) };
+  };
+}
+
+test('tapping the compact plot opens it while dragging, cancelling, and multitouch leave it closed', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    let opened = 0;
+    const render = renderBalanceChart(platform, { overviewPreview: true, onExplorePreview: () => { opened++; } });
+    const { chart } = render();
+    assert.equal(chart['aria-hidden'], true);
+    assert.equal(chart.accessible, false);
+    assert.equal(chart.tabIndex, undefined);
+    assert.equal(chart.accessibilityRole, undefined);
+    assert.equal(chart.onStartShouldSetResponder, undefined);
+    if (platform === 'web') assert.equal(chart.style.touchAction, 'pan-y pinch-zoom');
+    const event = (kind, x, y, extra = {}) => {
+      if (platform === 'web') {
+        chart[`onPointer${kind}`]({ nativeEvent: { pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y, ...extra } });
+      } else {
+        const type = { Down: 'Start', Move: 'Move', Up: 'End', Cancel: 'Cancel' }[kind];
+        chart[`onTouch${type}`]({ nativeEvent: { identifier: '1', pageX: x, pageY: y, touches: kind === 'Up' ? [] : [{}], ...extra } });
+      }
+    };
+    event('Down', 20, 20);
+    event('Move', 21, 45);
+    event('Up', 21, 45);
+    event('Down', 20, 20);
+    event('Move', 42, 21);
+    event('Up', 20, 20);
+    event('Down', 20, 20);
+    event('Cancel', 20, 20);
+    event('Up', 20, 20);
+    event('Down', 20, 20);
+    event('Down', 24, 25, platform === 'web' ? { pointerId: 2, isPrimary: false } : { touches: [{}, {}] });
+    event('Up', 20, 20);
+    if (platform === 'web') {
+      event('Down', 20, 20, { button: 2 });
+      event('Up', 20, 20, { button: 2 });
+    }
+    assert.equal(opened, 0, platform);
+    event('Down', 20, 20);
+    event('Move', 22, 21);
+    event('Up', 22, 21);
+    assert.equal(opened, 1, platform);
+  }
+});
+
+test('selected balance dates show their provenance and evidence keeps row focus on selection', () => {
+  const render = renderBalanceChart('web');
+  render().layout({ nativeEvent: { layout: { width: 320 } } });
+  const key = (key) => render().chart.onKeyDown({ key, preventDefault() {} });
+  key('Home');
+  assert.match(render().html, /December 1, 2026 · Recorded\$100\.10/);
+  key('ArrowRight');
+  const carried = render();
+  assert.match(carried.html, /December 2, 2026 · Carried forward\$100\.10Last recorded December 1, 2026/);
+  assert.match(carried.chart.accessibilityValue.text, /December 2, 2026 · Carried from December 1, 2026, \$100\.10/);
+  carried.buttons.get('View values').onPress();
+  const evidence = render();
+  assert.equal(evidence.focusMoves, 1);
+  assert.equal(evidence.buttons.get('December 2, 2026 · Carried from December 1, 2026, $100.10').accessibilityState.selected, true);
+  const mixed = 'December 3, 2026 · 1 of 2 balances updated · 2 of 3 accounts represented, $150.10';
+  evidence.buttons.get(mixed).onPress();
+  const inspected = render();
+  assert.equal(inspected.focusMoves, 1);
+  assert.equal(inspected.buttons.get(mixed).accessibilityState.selected, true);
+  assert.match(inspected.html, /December 3, 2026 · 2 of 3 accounts · 1 of 2 balances updated\$150\.10/);
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {
@@ -2613,6 +2744,7 @@ test('Overview fades only the next requested chart in the same account scope wit
       },
       useRef(initial) { const index = hook++; return slots[index] ??= { current: initial }; },
       useMemo: (read) => read(), useCallback: (callback) => callback,
+      useId: () => 'overview-chart',
       useEffect(effect) { if (!changed) effects.push(effect); },
       useLayoutEffect(effect) { effects.push(effect); },
     },
