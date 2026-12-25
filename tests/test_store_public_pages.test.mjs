@@ -126,6 +126,50 @@ test('uses a configured personal publisher, approved alternate origin, and encod
   });
 });
 
+test('checks the iOS bank browser return only on request, even when the team is configured', async () => {
+  const env = { ...settings, MINTEA_PLAID_IOS_TEAM_ID: 'ABCD123456' };
+  const bankReturns = [];
+  const request = async (url, options) => {
+    const { origin: site, pathname, search } = new URL(url);
+    assert.equal(site, origin);
+    if (pathname === '/link/ios') {
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.cache, 'no-store');
+      assert.equal(options.referrerPolicy, 'no-referrer');
+      assert.deepEqual(options.headers, { Accept: 'text/html' });
+      bankReturns.push(pathname + search);
+      return html(markup(pathname));
+    }
+    return routes.includes(pathname) ? html(markup(pathname)) : asset(pathname);
+  };
+  await checkPublishedStorePages(env, request);
+  assert.deepEqual(bankReturns, []);
+  await checkPublishedStorePages(env, request, { iosBankReturn: true });
+  assert.deepEqual(bankReturns, ['/link/ios?oauth_state_id=mintea-static-check']);
+  await assert.rejects(checkPublishedStorePages(settings, async () => assert.fail('Unexpected request'), { iosBankReturn: true }),
+    /Set the approved iOS Plaid team/);
+});
+
+test('rejects a broken or unprotected iOS bank browser return', async () => {
+  const env = { ...settings, MINTEA_PLAID_IOS_TEAM_ID: 'ABCD123456' };
+  const path = '/link/ios';
+  for (const [response, reason] of [
+    [() => new Response('sensitive-fixture', { status: 404 }), /HTTP 200 HTML/],
+    [() => Response.redirect(origin + '/?oauth_state_id=sensitive-fixture'), /HTTP 200 HTML/],
+    [() => html(markup(path), { 'cache-control': 'public, max-age=300' }), /Cache-Control no-store/],
+    [() => html(markup(path), { 'referrer-policy': 'origin' }), /Referrer-Policy no-referrer/],
+    [() => html(markup(path, { script: '/_expo/static/js/web/older.js' })), /same web client/],
+    [() => html(markup(path).replace('id="root"', 'id="missing"')), /web app root/],
+  ]) {
+    await assert.rejects(checkPublishedStorePages(env, async (url) => {
+      const { pathname } = new URL(url);
+      return pathname === path ? response() : html(markup(pathname));
+    }, { iosBankReturn: true }), (error) => error.message.includes(path) && reason.test(error.message) &&
+      !/oauth_state_id|static-check|sensitive-fixture|older\.js/.test(error.message));
+  }
+});
+
 test('rejects unsafe or malformed app references before requesting any app asset', async () => {
   for (const [extraHead, reason] of [
     [`<script src="https://external.example.com${entryScript}"></script>`, /JavaScript reference.*same-origin Expo asset/],

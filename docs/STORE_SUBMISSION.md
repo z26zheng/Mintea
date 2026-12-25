@@ -73,9 +73,13 @@ support mail.
 
 For an IPA with the iOS Plaid return enabled, supply the build's
 `MINTEA_PLAID_IOS_TEAM_ID` and `EXPO_PUBLIC_MINTEA_SITE_URL`. The check
-fetches the website's published Apple association and verifies the team,
-app and exact `/link/ios` path. Confirm Apple CDN propagation and test the
-return on a signed installation separately. [iOS bank return](STORE_BUILDS.md#ios-bank-return)
+uses a fictional OAuth state to verify that `/link/ios` opens the same
+web client with caching and referrer sharing disabled. To test this page
+alone with the other public routes, run
+`node scripts/check-client-export.mjs store-site --ios-bank-return`.
+A separate Apple association check verifies the team, app and exact
+`/link/ios` path. Confirm Apple CDN propagation and test the return on a
+signed installation separately. [iOS bank return](STORE_BUILDS.md#ios-bank-return)
 
 The check uses the build's public Supabase settings to verify the approved
 schema and Edge Function revision in production. It prints the SHA-256 of

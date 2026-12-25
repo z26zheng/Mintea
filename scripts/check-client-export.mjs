@@ -7,6 +7,7 @@ import { parseEnv } from 'node:util';
 import { assertPublicClient, checkProductionClientTarget, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
 import { createRequire } from 'node:module';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
+import { configuredPlaidIosLink, PLAID_IOS_CALLBACK_PATH } from './plaid-ios-link.cjs';
 import { validatePublicSupportContact } from '../apps/mintea/lib/publicSupportContact.js';
 import { configuredMinteaOrigin, httpsSiteOrigin, legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
@@ -140,7 +141,7 @@ export function checkWebStyles(directory, html = readFileSync(join(directory, 'i
 
 export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|store-web> <export-directory> [--vercel-env] or production-target, store-target, store-contact, or store-site');
+    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|store-web> <export-directory> [--vercel-env] or production-target, store-target, store-contact, or store-site [--ios-bank-return]');
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -497,11 +498,16 @@ function verifyPublishedClient(env, scripts) {
   }
 }
 
-export async function checkPublishedStorePages(env, request = fetch) {
+export async function checkPublishedStorePages(env, request = fetch, { iosBankReturn = false } = {}) {
   const config = checkStorePublicConfig(env);
   checkProductionClientTarget(env, { store: true });
+  if (iosBankReturn && !configuredPlaidIosLink(env)) {
+    throw new Error('Set the approved iOS Plaid team and website to check the iOS bank return.');
+  }
   const signal = AbortSignal.timeout(15_000);
-  const routes = [...publicPageRoutes, deletionReviewPath, ...publishedReturns];
+  const privateReturns = [...publishedReturns];
+  if (iosBankReturn) privateReturns.push(PLAID_IOS_CALLBACK_PATH + '?oauth_state_id=mintea-static-check');
+  const routes = [...publicPageRoutes, deletionReviewPath, ...privateReturns];
   const pages = await Promise.all(routes.map(async (route) => {
     const information = publicPageRoutes.includes(route);
     const pageUrl = new URL(information ? publicPagePath(route) : route, config.origin);
@@ -523,7 +529,7 @@ export async function checkPublishedStorePages(env, request = fetch) {
     if (blocksAppAssets(responseHeaders)) {
       throw new Error('The published ' + path + ' page blocks app scripts or styles in its Content-Security-Policy.');
     }
-    if (publishedReturns.includes(route) && !privateReturnHeaders(responseHeaders)) {
+    if (privateReturns.includes(route) && !privateReturnHeaders(responseHeaders)) {
       throw new Error('The published ' + path + ' return page must set Cache-Control no-store and Referrer-Policy no-referrer.');
     }
     if (information) {
@@ -532,8 +538,8 @@ export async function checkPublishedStorePages(env, request = fetch) {
         throw new Error('The published /delete-account page is missing the link to the browser deletion review.');
       }
     }
-    // The browser review and account returns use the same signed-out app
-    // shell. Interactive sign-in and email delivery are separate checks.
+    // The browser review and returns use the same signed-out app shell.
+    // Interactive recovery and email delivery are separate checks.
     const document = parsePage(html);
     return { path, hasAppRoot: hasUsableAppRoot(document), ...publishedAppEntries(document, pageUrl, path) };
   }));
@@ -581,9 +587,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else if (mode === 'store-contact') {
       checkStoreSupportContact(env);
       console.log('Verified the configured publisher name and support email.');
-    } else if (mode === 'store-site' && directory === undefined) {
-      await checkPublishedStorePages(env);
+    } else if (mode === 'store-site' && (directory === undefined || directory === '--ios-bank-return')) {
+      const iosBankReturn = directory === '--ios-bank-return';
+      await checkPublishedStorePages(env, fetch, { iosBankReturn });
       console.log('Verified public pages, deletion review, sign-in and recovery returns, privacy headers and the published client settings.');
+      if (iosBankReturn) console.log('Verified the iOS bank browser return.');
     } else {
       if (productionWeb) checkProductionClientTarget(env);
       const platform = productionWeb ? 'web' : mode;

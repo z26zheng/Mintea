@@ -86,8 +86,11 @@ def check_submission(args, env, run=run_check):
     run(["node", "scripts/check-store-listings.mjs"], env,
         "Store listing validation failed. Run scripts/check-store-listings.mjs for details.", 30)
     verify_artifact_digest(artifact, digest)
-    run(["node", "scripts/check-client-export.mjs", "store-site"], env,
-        "The published store pages could not be verified. Run node scripts/check-client-export.mjs store-site for details.", 20)
+    site_command = ["node", "scripts/check-client-export.mjs", "store-site"]
+    if ios_bank_return:
+        site_command.append("--ios-bank-return")
+    run(site_command, env,
+        f"The published store pages could not be verified. Run {' '.join(site_command)} for details.", 20)
     if ios_bank_return:
         run(["node", "scripts/plaid-ios-association.mjs"], env,
             "The published Apple association could not be verified. Run scripts/plaid-ios-association.mjs for details.", 20)
