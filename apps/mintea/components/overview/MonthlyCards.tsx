@@ -118,7 +118,7 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
   const compactFlow = overview && bars.length > 0 && !showBaseline && bars.every(({ width }) => width !== null);
   const validNet = Number.isSafeInteger(report.netCents);
   const explainRate = overview && !savingsInReview && savingsRateNeedsContext(report);
-  const rate = savingsInReview || explainRate ? null : displayableSavingsRate(report);
+  const rate = compactFlow || savingsInReview || explainRate ? null : displayableSavingsRate(report);
   const savings = rate === null ? null : formatSavingsRate(rate);
   const net = overview ? (
     <View className="gap-1">
