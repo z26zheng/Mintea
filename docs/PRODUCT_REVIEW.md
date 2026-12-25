@@ -73,6 +73,42 @@ request. Check the goal list again before creating a replacement.
 
 ### Daily use on small screens, December 25
 
+Local WebKit at `6d6d6dee` used fictional data after applying
+240 migrations through contract `20261225134000`. At 320 and 390 pixels
+with 200% text, Profile, Search, Settings and Help stayed readable and
+reachable in More. Add and Edit kept whole words and reachable 44-pixel
+controls. Each form showed the full date beside its calendar button.
+Escape returned focus to the button. The checks selected Transfer and
+opened Actions by keyboard, returned from Help to More, and reached
+Record and Save with unsaved drafts.
+
+Overview checks covered 12 widths from 320 to 1,440 pixels, including both
+sides of the sidebar transition at 1,059 and 1,060. At 1,240 and 1,260 pixels,
+Net worth and Cash flow stacked independently of Recent activity and
+Upcoming bills. The measured gap was 21 pixels for each pair. The checks
+also covered revealing hidden details, restoring the default layout, dark
+mode and a custom layout. The privacy view hid ledger text. The sparse
+layout passed after card measurements were batched into the next animation
+frame to resolve a browser resize observer warning.
+
+At 390 pixels with default text, Add, Weekly review, privacy and Tools
+shared one row. At 320 pixels with 200% text, Tools described the hidden
+Weekly review action. Enter opened Tools and Escape returned focus to its
+button. A purchase needing review took the direct slot. After a CAD report,
+Weekly review opened Reports for the selected latest seven days in USD.
+
+The 768-pixel tablet rail kept Search and Profile fixed at 100%, 150%
+and 200% text. Checks also covered keyboard paging at 900 × 344 with 200%
+text, modal focus return, canceling a Profile confirmation and phone
+landscape. Both exits were reachable from Profile when opened from
+Overview, Accounts, Activity or Budget at 320, 390, 660, 768 and 1,260
+pixels. More was checked at 320, 390 and 660, and Bills, Plan, Alerts and
+Reports at 320. Repeated Profile visits preserved the Activity query
+through both the visible return control and browser Back.
+
+Production and current-candidate iOS simulator and Android emulator checks
+remain pending. Physical device and assistive technology checks are deferred.
+
 At `ce943aac`, an Overview with posted activity and no review queue
 fit Add, Weekly review, privacy and Tools in one row at 390 pixels. At
 320 pixels and 200% text, Tools opened Weekly review and Escape restored
@@ -109,11 +145,10 @@ and cents across two lines at 320 pixels. Browser checks covered the two
 themes, the 320-pixel sign-in form, partial chart coverage, scrolling,
 cash flow and the report reached from that card.
 
-The Profile shortcut reached the signed-in identity from all five main
-pages at widths of 320, 390, 660, 768 and 1,260 pixels. A second window
-hid the first household on account switch. Cancel, Back, sign-out and
-reload preserved the expected session. Budget checks kept a draft on
-Cancel and removed a confirmed cap only from the reviewed month.
+In that earlier run, a second window hid the first household on account
+switch. Cancel, Back, sign-out and reload preserved the expected session.
+Budget checks kept a draft on Cancel and removed a confirmed cap only from
+the reviewed month.
 
 An empty schedule showed **No bills tracked yet**. An annual plan due
 outside the next 30 days showed **No upcoming payments found** instead.

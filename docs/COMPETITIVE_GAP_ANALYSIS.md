@@ -1,7 +1,8 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
-Updated December 25, 2026. The Mintea column includes development candidate `e421222e`
-and the [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation.
+Updated December 25, 2026. The Mintea column includes work tested locally
+through `6d6d6dee`. The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining
+validation and external approvals.
 
 ## Method and findings
 
@@ -25,6 +26,9 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   exclusions before moving the rest of a ledger.
   The [everyday checks](PRODUCT_REVIEW.md#everyday-checks-december-24)
   cover where to find the controls and what should survive a switch.
+  [WebKit checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
+  verified Profile access across the main tabs and transaction controls
+  at 320 and 390 pixels with double-size text.
 - **The ledger is broad.** Manual and linked accounts, real estate, transfer
   pairing, duplicate review, tags, category groups and report breakdowns
   provide a foundation. Verify posted totals, visibility and recovery before
@@ -56,7 +60,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 |---|---|---|---|
 | Bank aggregation | Implemented — Plaid with owner review for split corrections, removed transfer entries and [restoring an edited date or amount](roadmap/P1-smart-transactions.md#reviewing-bank-values) | Core — Plaid, Finicity and MX | Free |
 | User-selectable data provider | Partial — gated SimpleFIN Bridge preview for users with existing Bridge access and a manual, reviewed import. Automatic aggregation remains Plaid-only. [Connectivity roadmap](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) | Core — recommended default, alternates behind a `…` | Absent |
-| Plain-language connection errors | Shipped | Core | Free |
+| Plain-language connection errors | Shipped. Candidate separates statement options for unsupported banks from balance-only warnings and consent renewal. [Bank checks](roadmap/P8-connectivity.md) | Core | Free |
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
 | Guided duplicate-account merge | Implemented — owner review tied to records and settings, optional currency recovery on matching dates, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
@@ -106,7 +110,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Monthly trends and multi-period comparison | Implemented — linked chart and entry selection, date comparisons and a spending calendar | Core | Premium |
 | Sankey cash-flow diagram | Implemented — numbered inflows and outflows with transaction drilldowns on web and phones | Core — web | Absent |
 | Saved reports and sharing | Implemented locally — private views, withdrawable Family reports and locally rendered PNGs with optional amounts | Core | Absent |
-| Customizable dashboard | Implemented — per-reader card order, visibility and an Overview control to hide amounts, names and charts on this device | Core | Premium |
+| Customizable dashboard | Implemented. Each reader can arrange cards and hide amounts, names and charts on this device. Wide layouts let each column follow the height of its own cards. | Core | Premium |
 
 ### E · Planning — budgets, bills, goals
 

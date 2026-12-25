@@ -16,6 +16,13 @@ Session**. In the development build, the compact shortcut reads **Profile
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device.
 
+**What if the text is too small?** Increase the browser text size. On a
+narrow phone in the development build, transaction types stack, the full
+date stays beside the calendar control and **Record** and **Save** remain
+reachable. In **More**, Search, Settings and Help use the available width.
+On a wide display, Overview cards follow the height of the card above
+them in each column. [Browser checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
+
 **Where is Import on my phone?** Open **Activity → Actions → Import
 transactions** on a narrow phone. The same menu has Refresh and Select.
 Add, Search and Filters stay on the page. On a tablet, use the scroll
@@ -50,7 +57,10 @@ your draft. [Small-screen checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-d
 **What if the bank stopped syncing?** Check **Accounts** or the bank
 in Settings. If the connection is unsupported, its owner can choose
 **Import statements** and review a file against the existing account.
-The original bank connection stays in place.
+The original bank connection stays in place. For a **Balance refresh
+unavailable** warning, check the current amount at your bank. Use
+**Review bank connection** from account details to check whether consent
+also needs renewal. A statement import leaves the saved balance unchanged.
 
 **Where are the report actions?** On a small phone, open **Tools** for
 Refresh, Share image and Saved reports. Closing a preview keeps the
