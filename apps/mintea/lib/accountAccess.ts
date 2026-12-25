@@ -346,6 +346,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       if (state.recoveryExit === review && review.phase !== 'pending') publish({ ...state, recoveryExit: null });
     },
     verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
+    lastVerifiedHousehold: () => lastFingerprint === undefined ? undefined : (JSON.parse(lastFingerprint) as [string])[0],
     verifiedAccountAdded({ revision, accountId, viewer, householdId }: AccountRecordingReceipt) {
       return state.revision === revision + 1 && Boolean(accountId && previousFingerprint && lastFingerprint &&
         addedOwnAccount(previousFingerprint, lastFingerprint, viewer, householdId, accountId));
@@ -408,11 +409,11 @@ export type TransactionMoveRecovery = {
   accessRevision: number;
   householdId: string;
   request: ReviewedManualTransactionMove;
-  status: 'sending' | 'unconfirmed' | 'confirmed';
+  status: 'sending' | 'checking' | 'unconfirmed' | 'confirmed' | 'retired';
   retrying: boolean;
 };
 
-/** An access scope can have multiple open editors for the same transaction. */
+/** Multiple editors in the same session and household share each move attempt. */
 export function createTransactionMoveRecovery() {
   const pending = new Map<string, TransactionMoveRecovery>();
   const listeners = new Set<() => void>();

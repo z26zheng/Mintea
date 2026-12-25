@@ -42,7 +42,8 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
   const transferSetup = useMemo(() => createTransferAccountSetup(), [monitor]);
   const statementDestination = useMemo(() => createStatementDestinationSetup(), [monitor, sessionScope]);
   const state = useSyncExternalStore(monitor.subscribe, monitor.getSnapshot, monitor.getSnapshot);
-  const transactionMoveRecovery = useMemo(() => createTransactionMoveRecovery(), [monitor, sessionScope, state.revision]);
+  const householdId = monitor.lastVerifiedHousehold();
+  const transactionMoveRecovery = useMemo(() => createTransactionMoveRecovery(), [monitor, sessionScope, householdId]);
 
   useEffect(() => () => state.cache.clear(), [state.cache]);
 
