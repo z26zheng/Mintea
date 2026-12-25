@@ -228,6 +228,46 @@ test('rejects stale shells, incorrect publisher contact, canonical URLs, and sta
   }
 });
 
+test('inert markup and quoted strings cannot supply canonical metadata, public contact or a deletion review', async () => {
+  const cases = [
+    [/<link rel="canonical"[^>]*>/, /canonical/],
+    [/<noscript>[\s\S]*?<\/noscript>/, /no-JavaScript/],
+    [/<section data-mintea-publisher-contact>[\s\S]*?<\/section>/, /no-JavaScript/],
+    [/<p>Published by [^<]*<\/p>/, /no-JavaScript/],
+    [/<a href="mailto:[^<]*<\/a>/, /no-JavaScript/],
+    [/<a href="\/security\/delete-account">[^<]*<\/a>/, /browser deletion review/],
+  ];
+  for (const [target, reason] of cases) {
+    for (const wrapper of [
+      '<template><template></template>$&</template>',
+      '<script>const example = `$&`;</script>',
+      '<style>/* $& */</style>',
+      '<textarea>$&</textarea>',
+      '<!-- $& -->',
+      '<div data-example=\'$&\'></div>',
+      '<div hidden>$&</div>',
+    ]) {
+      await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+        const { pathname } = new URL(url);
+        assert.ok(routes.includes(pathname));
+        const body = markup(pathname);
+        return html(pathname === '/delete-account' ? body.replace(target, wrapper) : body);
+      }), (error) => error.message.includes('/delete-account') && reason.test(error.message),
+      'ignore ' + target + ' inside ' + wrapper);
+    }
+  }
+});
+
+test('inert copies before the real metadata and fallback do not interfere with a valid page', async () => {
+  await checkPublishedStorePages(settings, async (url) => {
+    const { pathname } = new URL(url);
+    if (!routes.includes(pathname)) return asset(pathname);
+    const page = markup(pathname, { extraHead: '<template><link rel="canonical" href="https://example.com" /></template>' });
+    return html(page.replace('<body>', '<body><noscript><style>body { height: auto }</style></noscript>' +
+      '<script>const example = \'<noscript><main class="mintea-resource"></main></noscript>\';</script>'));
+  });
+});
+
 test('rejects redirects, non-HTML responses, and request failures without echoing private details', async () => {
   for (const invalid of [
     () => Response.redirect(origin + '/privacy?private=unexpected-private-data'),
