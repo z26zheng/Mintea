@@ -323,6 +323,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       const nodes = elements(typeof route?.type === 'function' ? route.type(route.props) : route);
       effects.forEach((effect) => effect());
       const preview = nodes.find(({ type }) => type.name === 'ImportPreview');
+      const checkboxes = nodes.filter(({ type, props }) => type === 'Pressable' && props.accessibilityRole === 'checkbox' &&
+        props['aria-checked'] !== undefined);
+      const sameDestination = checkboxes.find(({ props }) => elements(props.children).some(({ props }) =>
+        props.children === 'I confirm this source and another listed source belong in the same destination account.'));
       return {
         button: (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props,
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
@@ -335,8 +339,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         bridgeActions: nodes.find(({ type }) => type === 'BridgeActions')?.props,
         sourcePicker: nodes.find(({ type }) => type === 'CsvSourceAccountPicker')?.props,
         columnMapping: nodes.find(({ type }) => type === 'CsvColumnMapping')?.props,
-        singleAccount: nodes.find(({ type, props }) => type === 'Pressable' && props.accessibilityRole === 'checkbox' &&
-          props['aria-checked'] !== undefined)?.props,
+        sameDestination: sameDestination?.props,
+        singleAccount: checkboxes.find((node) => node !== sameDestination)?.props,
         checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
         categories: nodes.find(({ type }) => type === 'CsvImportCategories')?.props,
         preview: preview?.props,
@@ -478,6 +482,109 @@ test('switching indistinguishable SimpleFIN accounts preserves the selected posi
   view.show().button('Import 1 transaction').onPress();
   assert.equal(view.requests[1].input, input);
   assert.deepEqual(view.requests[1].approval.approved, [2]);
+});
+
+function simplefinApprovalResult(input, approval) {
+  return { plan: { toImport: input.rows, duplicates: [], possibleMatches: [], pendingMatches: [], rows: input.rows },
+    imported: approval?.approved.length ?? 0, changed: false };
+}
+
+const bridgeAccount = (description) => ({ name: 'Checking', currency: 'USD', balanceCents: 2500,
+  transactions: [{ date: '2026-12-12', amountCents: -149, description }] });
+
+function selectBridgeDestination(view, destination) {
+  view.show().accountPicker.onSelect(destination);
+  view.show().singleAccount.onPress();
+  return view.show();
+}
+
+test('a second SimpleFIN source needs separate confirmation for a destination used in the same snapshot', async () => {
+  const first = bridgeAccount('Coffee');
+  const second = bridgeAccount('Books');
+  const unused = { ...bridgeAccount('Foreign purchase'), currency: 'EUR' };
+  const snapshot = { accounts: [first, unused, second], skippedPendingCount: 0, warnings: [] };
+  const alternate = { ...account, id: 'different-checking' };
+  const view = workflow([account, alternate]);
+  view.backend.accounts = async (_client, id) => [id === alternate.id ? alternate : account];
+  view.backend.import = async (_client, input, approval) => simplefinApprovalResult(input, approval);
+  view.show().bridge.onChoose(first, snapshot);
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+
+  view.show().bridgeActions.onChange(second);
+  view.show().bridgeActions.onChange(first);
+  const earlierSource = selectBridgeDestination(view, account);
+  assert.equal(earlierSource.sameDestination, undefined);
+  assert.equal(earlierSource.button('Preview import').disabled, false);
+  earlierSource.accountPicker.onSelect(alternate);
+  view.show().singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  await view.runRequest();
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+
+  view.show().bridgeActions.onChange(second);
+  const blocked = selectBridgeDestination(view, account);
+  assert.match(blocked.section('SimpleFIN preview').detail, /Account 3$/);
+  assert.equal(blocked.sameDestination['aria-checked'], false);
+  assert.match(blocked.text, /Confirm that the sources belong in the same destination account/);
+  assert.equal(blocked.button('Preview import').disabled, true);
+  blocked.button('Preview import').onPress();
+  assert.equal(view.requests.length, 4);
+  blocked.sameDestination.onPress();
+  const confirmed = view.show();
+  assert.equal(confirmed.sameDestination['aria-checked'], true);
+  assert.equal(confirmed.button('Preview import').disabled, false);
+
+  confirmed.accountPicker.onSelect(alternate);
+  view.show().singleAccount.onPress();
+  const changedDestination = view.show();
+  confirmed.sameDestination.onPress();
+  assert.equal(view.show().sameDestination['aria-checked'], false);
+  assert.equal(changedDestination.button('Preview import').disabled, true);
+  changedDestination.sameDestination.onPress();
+  view.show().button('Preview import').onPress();
+  const { input } = view.requests.at(-1);
+  assert.equal(input.accountId, alternate.id);
+  assert.deepEqual(input.rows.map(({ description }) => description), ['Books']);
+});
+
+test('an unconfirmed SimpleFIN save carries its pairing until privacy clears the snapshot', async () => {
+  const first = bridgeAccount('Coffee');
+  const second = bridgeAccount('Books');
+  const snapshot = { accounts: [first, second], skippedPendingCount: 0, warnings: [] };
+  const view = workflow([account], statement, undefined, 'android');
+  view.backend.import = async (_client, input, approval) => {
+    if (approval) throw new Error('Save response lost');
+    return simplefinApprovalResult(input, approval);
+  };
+  view.show().bridge.onChoose(first, snapshot);
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+  assert.match(view.show().error.message, /Save response lost/);
+
+  view.show().bridgeActions.onChange(second);
+  const discard = view.show();
+  assert.equal(discard.confirmation.title, 'Discard changes?');
+  discard.button('Discard changes').onPress();
+  view.show();
+  const blocked = selectBridgeDestination(view, account);
+  assert.equal(blocked.button('Preview import').disabled, true);
+  assert.ok(blocked.sameDestination);
+
+  view.background();
+  const restored = view.show();
+  assert.match(restored.error.message, /cleared for privacy/);
+  const fresh = { ...snapshot, accounts: [bridgeAccount('Coffee'), bridgeAccount('Books')] };
+  restored.bridge.onChoose(fresh.accounts[1], fresh);
+  const newDestination = selectBridgeDestination(view, account);
+  blocked.sameDestination.onPress();
+  assert.equal(newDestination.sameDestination, undefined);
+  assert.equal(view.show().button('Preview import').disabled, false);
 });
 
 test('OFX, QFX and XML QBO card statements require confirmation and preserve reviewed duplicate choices', async () => {

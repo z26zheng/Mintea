@@ -86,6 +86,11 @@ type StatementRequest = {
 };
 type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
 type SourceChange = { group: CsvSourceAccount; attempt: string; phase: 'closing-picker' | 'request' | 'confirming' };
+type BridgePreview = {
+  account: SimplefinPreviewAccount;
+  snapshot: SimplefinSnapshot;
+  submittedSourcePositions: ReadonlyMap<string, ReadonlySet<number>>;
+};
 
 function Import() {
   const { client, session, sessionScope } = useAuth();
@@ -137,7 +142,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const resumed = savedSetup?.sessionScope === sessionScope ? savedSetup : undefined;
   const [resumeFocus, setResumeFocus] = useState(Boolean(resumed));
   const [source, setSource] = useState<StatementSource | null>(resumed?.source ?? null);
-  const [bridge, setBridge] = useState<{ account: SimplefinPreviewAccount; snapshot: SimplefinSnapshot } | null>(null);
+  const [bridge, setBridge] = useState<BridgePreview | null>(null);
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [accountSuggestion, setAccountSuggestion] = useState<StatementDestinationSuggestion>();
@@ -405,8 +410,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     const transfers = rows.some((row) => row.transferCandidate);
     return fields.length || allocations || transfers ? { counts, fields, allocations, transfers } : null;
   }, [approvedRows, formatConfirmed, kept, parsed, plan]);
-  const overlappingSources = selected ? [...mappings].flatMap(([sourceKey, progress]) =>
-    sourceKey !== resolvedSourceValue && progress.destination.id === selected.id ? [sourceKey] : []) : [];
+  const overlappingSources = !selected ? [] : bridge
+    ? [...(bridge.submittedSourcePositions.get(selected.id) ?? [])].filter((position) => position !== bridge.snapshot.accounts.indexOf(bridge.account))
+    : [...mappings].flatMap(([sourceKey, progress]) =>
+      sourceKey !== resolvedSourceValue && progress.destination.id === selected.id ? [sourceKey] : []);
   const overlapKey = overlappingSources.length ? JSON.stringify([setupKey, overlappingSources.sort()]) : null;
   const canPreview = !profileUnavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
     formatConfirmed && !bankDestinationError && !limitExceeded && (!numberLines.size || !!descriptionChoice) && (!overlapKey || overlapKey === acknowledgedOverlap);
@@ -451,14 +458,27 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       const [reader, [destination]] = await withRequestDeadline((signal) => Promise.all([
         fetchProfile(client, signal), fetchActiveAccountsForExport(client, input.accountId, signal),
       ]), 'The destination check took too long. No import started.', 15_000, controller);
-      if (controller.signal.aborted || currentReview.current !== attempt ||
+      if (controller.signal.aborted || !isCurrentSession() || currentReview.current !== attempt ||
           reader.id !== readerId || reader.household_id !== householdId || !destination ||
           !manualActivityAccounts([destination], householdId, readerId).eligible.length ||
           (bridge && !acceptsSimplefinStatement(destination, readerId, bridge.account.currency)) ||
           destination.name !== scope.destination.name || csvImportDestinationIdentity(destination) !== scope.destination.identity) {
         throw new Error('The destination or your household access changed. Choose the account and review the import again.');
       }
-      if (approval) unconfirmed.current = { key: scope.key, lines: new Set(approval.approved) };
+      if (approval) {
+        unconfirmed.current = { key: scope.key, lines: new Set(approval.approved) };
+        if (bridge) {
+          // Keep the pairing once the approval can reach the ledger, even if its reply is lost.
+          const position = bridge.snapshot.accounts.indexOf(bridge.account);
+          setBridge((current) => {
+            if (!current || current.snapshot !== bridge.snapshot) return current;
+            const previous = current.submittedSourcePositions.get(destination.id);
+            if (previous?.has(position)) return current;
+            const submittedSourcePositions = new Map(current.submittedSourcePositions).set(destination.id, new Set(previous).add(position));
+            return { ...current, submittedSourcePositions };
+          });
+        }
+      }
       return withRequestDeadline((signal) => prepareCsvImport(client, input, approval, signal), approval
         ? 'Mintea couldn’t confirm the import. The rows may already be in Activity.'
         : 'The preview took too long. Your file and settings are still here.', 15_000, controller);
@@ -721,7 +741,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }
 
   function chooseBridgeAccount(account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) {
-    if (!focused || busy || activeRequest.current || profileUnavailable || pendingSourceChange.current ||
+    if (!focused || busy || activeRequest.current || profileUnavailable || pendingSourceChange.current || !isCurrentSession() ||
         currentReview.current !== reviewAttempt || !snapshot.accounts.includes(account) ||
         latestBridgeDestinations.current.state !== 'ready') return false;
     if (!latestBridgeDestinations.current.currencies.includes(account.currency) || !account.transactions.length ||
@@ -732,14 +752,16 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     const opener = focus.captureOrigin();
     exit.confirmReset(() => {
       const latestDestinations = latestBridgeDestinations.current;
-      if (currentReview.current !== reviewAttempt || latestDestinations.state !== 'ready' ||
+      if (activeRequest.current || !isCurrentSession() || currentReview.current !== reviewAttempt || latestDestinations.state !== 'ready' ||
           !latestDestinations.currencies.includes(account.currency)) return;
       const header = ['Date', 'Description', 'Amount', 'Currency'];
       const grid = [header, ...account.transactions.map(({ date, description, amountCents }) =>
         [date, description, centsToCsvAmount(amountCents), account.currency])];
       receipt.clearStatement();
       statementRequest.current = null;
-      setBridge({ account, snapshot });
+      setBridge((current) => ({ account, snapshot,
+        submittedSourcePositions: current?.snapshot === snapshot ? current.submittedSourcePositions : new Map(),
+      }));
       setSource({
         name: 'SimpleFIN', revision: ++fileRevision.current, grid, delimiter: ',',
         lines: grid.map((_, index) => index + 1),
@@ -1015,7 +1037,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: acknowledgedOverlap === overlapKey, disabled: busy }}
                       aria-checked={acknowledgedOverlap === overlapKey}
                       disabled={busy} className="min-h-11 flex-row items-center gap-2 self-start rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
-                      onPress={() => { setAcknowledgedOverlap(acknowledgedOverlap === overlapKey ? null : overlapKey); resetPreview(); }}>
+                      onPress={() => {
+                        if (busy || activeRequest.current || !isCurrentSession() || currentReview.current !== reviewAttempt) return;
+                        setAcknowledgedOverlap(acknowledgedOverlap === overlapKey ? null : overlapKey);
+                        resetPreview();
+                      }}>
                       <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{acknowledgedOverlap === overlapKey ? '☑' : '☐'}</Text>
                       <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">
                         I confirm this source and another listed source belong in the same destination account.
