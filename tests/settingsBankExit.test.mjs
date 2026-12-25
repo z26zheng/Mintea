@@ -104,6 +104,7 @@ function bankAction(file, component) {
     '../AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: 'RefreshFeedback' },
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'PlaidConnectionFeedback' },
     '../PlaidLink': { LinkAccountButton: 'LinkAccountButton' },
+    '../ConnectionHealth': { ConnectionDetail: 'ConnectionDetail' },
     './PlaidActivityReviews': { PlaidActivityReviews: 'PlaidActivityReviews' },
     './SettingsLinks': { SettingsDisclosure: 'SettingsDisclosure', SettingsHeading: 'SettingsHeading' },
     './bankReviewState': { bankReviewStatus },
@@ -334,6 +335,13 @@ test('the owner of an unsupported bank can open import without sending a destina
   const unsupportedInstitution = { ...props, item: { ...unsupported, error_code: 'INSTITUTION_NO_LONGER_SUPPORTED' } };
   assert.equal(bank.find(unsupportedInstitution, 'Button', 'Import statements').disabled, false);
   assert.equal(bank.find(unsupportedInstitution, 'LinkAccountButton', 'Reconnect'), undefined);
+
+  const balanceOnly = { ...props, item: { ...unsupported, error_code: 'BALANCE_REFRESH_UNSUPPORTED' } };
+  const detail = bank.find(balanceOnly, 'ConnectionDetail').health;
+  assert.equal(detail.label, 'Balance refresh unavailable');
+  assert.match(detail.detail, /Transactions may still update\. Check your bank for current balances/);
+  assert.equal(bank.find(balanceOnly, 'Button', 'Import statements'), undefined);
+  assert.equal(bank.find(balanceOnly, 'LinkAccountButton', 'Reconnect'), undefined);
   bank.queryClient.clear();
 });
 

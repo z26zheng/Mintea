@@ -15,10 +15,12 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The current candidate records partial bank balance refreshes at contract
-`20261225084000` after 239 migrations. Publication requires that contract
-and the exact matching Edge revision. The populated local upgrade passed at
-`fabca5e8`. The hosted cutover and checks remain pending.
+The current candidate retains an unsupported balance warning across
+transaction updates and consent repair. It requires contract
+`20261225134000` after 240 migrations. Publication requires that contract
+and the exact matching Edge revision. The populated local upgrade at
+`fabca5e8` covered the first 239 migrations. The hosted cutover and checks
+remain pending.
 
 The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery](https://github.com/z26zheng/Mintea/pull/122), [Activity word search](https://github.com/z26zheng/Mintea/pull/121), [Family and phone changes](https://github.com/z26zheng/Mintea/pull/120), [bank returns](https://github.com/z26zheng/Mintea/pull/119) and [reviewed bank statements](https://github.com/z26zheng/Mintea/pull/118). Results below apply to the revisions tested at the time.
 

@@ -141,6 +141,53 @@ test('balance refresh matches legacy codes without changing the account denomina
   }
 }));
 
+test('transaction success and consent repair cannot clear a permanent balance denial', () => scenario(async (db) => {
+  const visible = async (reader) => asAccountReader(db, reader, () => rows(db,
+    'select status, error_code, error_message from get_visible_bank_connections() where id = $1', [item]));
+  const before = await amounts(db);
+  const ownerWarning = [{ status: 'error', error_code: 'BALANCE_REFRESH_UNSUPPORTED', error_message: null }];
+  const hiddenReason = [{ status: 'error', error_code: null, error_message: null }];
+  await db.query("update plaid_items set realtime_balance_error_code = 'ITEM_NOT_SUPPORTED' where id = $1", [item]);
+  const result = await rows(db, `select applied from apply_plaid_transaction_sync(
+    $1, $2, null, 'weathered', clock_timestamp(), '[]', '[]', '{}')`, [item, household]);
+  assert.deepEqual(result, [{ applied: true }]);
+  assert.deepEqual(await amounts(db), before);
+  assert.deepEqual(await visible(owner), ownerWarning);
+  assert.deepEqual(await visible(member), hiddenReason);
+  await db.query("update plaid_items set status='revoked', error_code='USER_PERMISSION_REVOKED' where id=$1", [item]);
+  assert.equal((await visible(owner))[0].status, 'revoked');
+  await db.query("update plaid_items set status='good', error_code=null, error_message=null where id=$1", [item]);
+  assert.deepEqual(await visible(owner), ownerWarning);
+  await asAccountReader(db, member, async () => {
+    await assert.rejects(db.query('update plaid_items set realtime_balance_error_code = null where id=$1', [item]), /permission denied/);
+  });
+  await db.query('update accounts set deleted_at=clock_timestamp() where id=$1', [cash]);
+  assert.deepEqual(await visible(member), []);
+  await assert.rejects(db.query("update plaid_items set cached_balance_error_code = 'PROVIDER_TEXT' where id=$1", [item]), /check constraint/);
+}));
+
+test('only a complete current observation clears the warning for its own endpoint', () => scenario(async (db) => {
+  const warnings = async () => (await rows(db, `select cached_balance_error_code as cached, realtime_balance_error_code as paid
+    from plaid_items where id=$1`, [item]))[0];
+  const both = { cached: 'ITEM_NOT_SUPPORTED', paid: 'INSTITUTION_NO_LONGER_SUPPORTED' };
+  await db.query('update plaid_items set cached_balance_error_code=$2, realtime_balance_error_code=$3 where id=$1',
+    [item, both.cached, both.paid]);
+  const batch = [quote('checking', 0), quote('card', 100, 'CAD')];
+  const stale = await observe(db, false);
+  const latest = await observe(db, false);
+  assert.deepEqual(await write(db, stale, false, batch), { applied: true, accounts_updated: 2 });
+  assert.deepEqual(await warnings(), both);
+  assert.deepEqual(await write(db, latest, false, batch.slice(0, 1)), { applied: true, accounts_updated: 1 });
+  assert.deepEqual(await write(db, latest, false, batch), { applied: true, accounts_updated: 1 });
+  assert.deepEqual(await warnings(), both);
+  await write(db, await observe(db, false), false, batch);
+  assert.deepEqual(await warnings(), { ...both, cached: null });
+  await writeCovered(db, await observe(db, true), batch);
+  assert.deepEqual(await warnings(), { paid: null, cached: null });
+  assert.deepEqual(await asAccountReader(db, owner, () => rows(db,
+    'select status, error_code from get_visible_bank_connections() where id=$1', [item])), [{ status: 'good', error_code: null }]);
+}));
+
 test('paid coverage includes an unsaved hidden account and retains the receipt after removal', () => scenario(async (db) => {
   const fresh = await observe(db, true);
   const batch = [quote('checking', 0), quote('card', 1200, 'USD'), quote('archived', 3000),

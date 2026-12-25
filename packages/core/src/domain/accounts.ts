@@ -18,6 +18,7 @@ export type AccountWithInstitution = AccountRow & {
     phoneNumber: string | null;
     status: PlaidItemStatus;
     unsupported?: boolean;
+    balanceRefreshUnsupported?: boolean;
     errorMessage: string | null;
     lastSyncedAt: string | null;
   } | null;
@@ -243,7 +244,7 @@ export const accountSubtitle = (account: AccountWithInstitution): string => {
 
 /** True when the connection is broken and the user needs to re-authenticate. */
 export const needsReconnect = (account: AccountWithInstitution): boolean =>
-  !account.institution?.unsupported &&
+  !account.institution?.unsupported && !account.institution?.balanceRefreshUnsupported &&
   (account.institution?.status === 'login_required' ||
     account.institution?.status === 'error' ||
     account.institution?.status === 'revoked');

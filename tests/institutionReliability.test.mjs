@@ -21,6 +21,8 @@ async function fixture(t) {
       consent_expires_at timestamptz,
       status public.plaid_item_status not null default 'good',
       error_code text,
+      realtime_balance_error_code text,
+      cached_balance_error_code text,
       error_message text not null default 'Private provider message',
       institution_name text not null default 'Private institution label'
     );
@@ -85,6 +87,22 @@ test('operator report bands saved production health, reconnect eligibility, fres
     },
   }]);
   assert.doesNotMatch(JSON.stringify(report), /reader@example\.com|Private |ITEM_NOT_SUPPORTED|INSTITUTION_NO_LONGER_SUPPORTED|ITEM_LOGIN_REQUIRED/);
+});
+
+test('a fresh transaction sync cannot hide a balance denial in the operator report', async (t) => {
+  const db = await fixture(t);
+  await db.exec(`
+    insert into public.plaid_items (plaid_institution_id, owner_user_id, household_id,
+      realtime_balance_error_code, cached_balance_error_code, last_synced_at)
+    select 'ins_312', md5('owner-' || n)::uuid, md5('home-' || n)::uuid,
+      case when n <= 6 then 'ITEM_NOT_SUPPORTED' end,
+      case when n between 7 and 12 then 'INSTITUTION_NO_LONGER_SUPPORTED' end, now()
+    from generate_series(1, 24) n;
+  `);
+  const report = await snapshot(db);
+  assert.equal(report.institutions[0].prevalence.unsupported, '50-74%');
+  assert.equal(report.institutions[0].prevalence.recorded_failure, '50-74%');
+  assert.doesNotMatch(JSON.stringify(report), /ITEM_NOT_SUPPORTED|INSTITUTION_NO_LONGER_SUPPORTED/);
 });
 
 test('operator report suppresses small cohorts and small cells on either side of a measure', async (t) => {

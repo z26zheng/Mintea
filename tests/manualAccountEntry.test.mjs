@@ -8,7 +8,9 @@ import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountC
 
 import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
 import { needsReconnect } from '../packages/core/src/domain/accounts.ts';
-import { isUnsupportedBankConnection } from '../packages/core/src/domain/connectionHealth.ts';
+import {
+  BALANCE_REFRESH_UNAVAILABLE_DETAIL, BALANCE_REFRESH_UNAVAILABLE_LABEL, isBalanceRefreshUnsupported, isUnsupportedBankConnection,
+} from '../packages/core/src/domain/connectionHealth.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
@@ -1281,6 +1283,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       canReconcileManualAccount: (row, viewerId) => row.type === 'depository' && row.is_asset && row.owner_user_id === viewerId,
       canConfirmManualAccountBalance,
       formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, manualActivityAccounts, needsReconnect, reviewAccountEdits, reviewManualCardLimit,
+      BALANCE_REFRESH_UNAVAILABLE_DETAIL, BALANCE_REFRESH_UNAVAILABLE_LABEL,
       removeReviewedManualAccount: removeManual,
       saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
       saveManualAccount: (_, basis, patch) => {
@@ -1421,7 +1424,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
 
 test('account details send an unsupported connection to import and keep sign-in recovery for other errors', () => {
   const { attachInstitutions } = load('../../packages/core/src/db/accounts.ts', {
-    '../domain/connectionHealth': { isUnsupportedBankConnection },
+    '../domain/connectionHealth': { isBalanceRefreshUnsupported, isUnsupportedBankConnection },
   });
   const account = { is_manual: false, plaid_item_id: 'private-bank' };
   const connection = { id: account.plaid_item_id, status: 'error', error_code: 'ITEM_NOT_SUPPORTED' };
@@ -1452,9 +1455,20 @@ test('account details send an unsupported connection to import and keep sign-in 
   assert.equal(ownerView('Import statements'), undefined);
   assert.equal(ownerView('Reconnect').itemId, account.plaid_item_id);
 
+  const [limited] = attachInstitutions([account], [{ ...connection, error_code: 'BALANCE_REFRESH_UNSUPPORTED' }]);
+  assert.equal(limited.institution.unsupported, false);
+  assert.equal(limited.institution.balanceRefreshUnsupported, true);
+  assert.equal(Object.hasOwn(limited.institution, 'errorCode'), false);
+  const limitedView = manualCardEditor('viewer', limited).render();
+  assert.ok(limitedView(BALANCE_REFRESH_UNAVAILABLE_LABEL));
+  assert.ok(limitedView(BALANCE_REFRESH_UNAVAILABLE_DETAIL));
+  assert.equal(limitedView('Import statements'), undefined);
+  assert.equal(limitedView('Reconnect'), undefined);
+
   const [redacted] = attachInstitutions([account], [{ ...connection, error_code: null }]);
   const familyView = manualCardEditor('other-owner', redacted).render();
   assert.ok(familyView('Only the connection owner can manage it.'));
+  assert.equal(familyView(BALANCE_REFRESH_UNAVAILABLE_DETAIL), undefined);
   assert.equal(familyView('Import statements'), undefined);
   assert.equal(familyView('Reconnect'), undefined);
 });

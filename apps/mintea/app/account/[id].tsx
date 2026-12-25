@@ -6,6 +6,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsWithInstitutionsQuery,
+  BALANCE_REFRESH_UNAVAILABLE_DETAIL,
+  BALANCE_REFRESH_UNAVAILABLE_LABEL,
   canConfirmManualAccountBalance,
   canReconcileManualAccount,
   formatPlaidPhoneNumber,
@@ -449,6 +451,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   }
 
   const unsupported = account.institution?.unsupported;
+  const balanceRefreshUnsupported = account.institution?.balanceRefreshUnsupported;
   const broken = needsReconnect(account);
   const shortcutsLocked = settingsBusy || editing;
   const canRecordActivity = session && manualActivityAccounts([account], account.household_id, session.user.id).eligible.length > 0;
@@ -550,15 +553,16 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
           ) : null}
         </AccountSummary>
 
-        {unsupported || broken ? (
+        {unsupported || balanceRefreshUnsupported || broken ? (
           <Card className="p-4 mb-4 border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40">
             <Text className="text-sm font-semibold text-amber-800 dark:text-amber-200">
-              This connection needs attention
+              {balanceRefreshUnsupported ? BALANCE_REFRESH_UNAVAILABLE_LABEL : 'This connection needs attention'}
             </Text>
             <Text className="text-sm text-amber-700 dark:text-amber-300 mt-1 mb-3">
-              {unsupported ? 'Your bank no longer supports syncing through this connection.'
-                : account.institution?.errorMessage ?? (ownsAccount
-                  ? 'Your bank needs you to sign in again before we can sync.' : 'This bank stopped sharing updates.')}
+              {balanceRefreshUnsupported ? BALANCE_REFRESH_UNAVAILABLE_DETAIL
+                : unsupported ? 'Your bank no longer supports syncing through this connection.'
+                  : account.institution?.errorMessage ?? (ownsAccount
+                    ? 'Your bank needs you to sign in again before we can sync.' : 'Some updates from this bank may be unavailable.')}
             </Text>
             {canImportStatement ? (
               <View className="gap-2">

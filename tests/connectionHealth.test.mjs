@@ -58,6 +58,7 @@ test('a Family member gets the warning without owner-only recovery advice or dia
     { status: 'error' },
     { status: 'error', error_code: 'ITEM_NOT_SUPPORTED' },
     { status: 'error', error_code: 'INSTITUTION_NO_LONGER_SUPPORTED' },
+    { status: 'error', error_code: 'BALANCE_REFRESH_UNSUPPORTED' },
     { status: 'login_required', error_message: 'Owner diagnostic' },
     { status: 'pending_expiration' },
     { consent_expires_at: '2026-07-30T12:00:00Z' },

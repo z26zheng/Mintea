@@ -6,12 +6,13 @@
 import { handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { requireCaller } from '../_shared/supabase.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
-import { plaid } from '../_shared/plaid.ts';
-import { readPlaidConsent } from '../_shared/plaidConsent.ts';
+import { plaid, PlaidApiError } from '../_shared/plaid.ts';
+import { isPermanentPlaidCoverageError, readPlaidConsent, readPlaidItemErrorCode } from '../_shared/plaidConsent.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { readDatabasePages } from '../_shared/readDatabasePages.ts';
 import {
   balanceRefreshCooldownSeconds,
+  recordItemError,
   refreshRealtimeBalancesIfDue,
   syncFailureInfo,
   syncTransactions,
@@ -62,6 +63,8 @@ Deno.serve(
       activityReviewsRequired: 0,
     };
     let reconnectVerified = false;
+    let unsupportedConnections = 0;
+    let unsupportedBalanceConnections = 0;
 
     for (const item of items) {
       if (item.status === 'revoked' && afterReconnect !== true) {
@@ -93,12 +96,24 @@ Deno.serve(
           plaidEnvironment: parsePlaidEnvironment(item.plaid_environment),
         };
         if (afterReconnect === true) {
-          const verification = await plaid<{ item: ReconnectItem }>('/item/get', { access_token: accessToken },
-            context.plaidEnvironment, AbortSignal.timeout(10000));
+          const startedAt = new Date().toISOString();
+          let verification: { item: ReconnectItem };
+          try {
+            verification = await plaid<{ item: ReconnectItem }>('/item/get', { access_token: accessToken },
+              context.plaidEnvironment, AbortSignal.timeout(10000));
+            const itemError = readPlaidItemErrorCode(verification.item, item.plaid_item_id as string);
+            if (itemError) throw new PlaidApiError(200, { error_code: itemError });
+          } catch (failure) {
+            if (failure instanceof PlaidApiError && isPermanentPlaidCoverageError(failure.code)) {
+              await recordItemError(caller.admin, context, failure, {
+                startedAt, ownerId: caller.userId, revision: item.updated_at,
+              });
+            }
+            throw failure;
+          }
           const consent = readPlaidConsent(verification.item, item.plaid_item_id as string);
           if (!consent) {
             totals.transactionsFailed += 1;
-            totals.reconnectRequired += 1;
             continue;
           }
           const { data: repaired, error: recoveryError } = await caller.admin.from('plaid_items')
@@ -137,6 +152,7 @@ Deno.serve(
         else {
           totals.transactionsFailed += 1;
           totals.reconnectRequired += Number(issue.reconnect);
+          unsupportedConnections += Number(isPermanentPlaidCoverageError(issue.code));
           console.warn('Bank transaction refresh was deferred', issue);
         }
         // An unsuccessful transaction sync has no usable fresh provider data.
@@ -156,6 +172,10 @@ Deno.serve(
         const issue = syncFailureInfo(failure);
         totals.balanceRefreshesFailed += 1;
         totals.reconnectRequired += Number(issue.reconnect);
+        if (isPermanentPlaidCoverageError(issue.code)) {
+          unsupportedConnections += 1;
+          unsupportedBalanceConnections += 1;
+        }
         console.warn('Bank balance refresh was deferred', issue);
       }
     }
@@ -170,6 +190,8 @@ Deno.serve(
     return json({
       ...totals,
       ...(afterReconnect === true ? { reconnectVerified } : {}),
+      ...(unsupportedConnections ? { unsupportedConnections } : {}),
+      ...(unsupportedBalanceConnections ? { unsupportedBalanceConnections } : {}),
       ...(errors.length ? { errors } : {}),
       ...(allFailed ? { error: 'Could not refresh bank transactions. Try again from Accounts.' } : {}),
     }, allFailed ? 502 : 200);
