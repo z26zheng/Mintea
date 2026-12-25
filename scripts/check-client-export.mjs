@@ -26,6 +26,12 @@ const vercelPublicSettings = [
   'EAS_BUILD_PROFILE',
 ];
 const publicPageRoutes = ['home', 'help', 'privacy', 'delete-account'];
+const maximumPublicAssets = 24;
+const publishedAssetTypes = {
+  script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
+    mime: /^(?:text|application)\/(?:java|ecma)script$/ },
+  style: { label: 'CSS', file: /^\/_expo\/static\/css\/[\w.+-]+\.css$/, accept: 'text/css', mime: /^text\/css$/ },
+};
 
 function readPulledEnv(env) {
   let pulled;
@@ -63,22 +69,30 @@ function productionWebConfig(env, storeWeb) {
   return { origin: store?.origin ?? configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL) ?? legacyMinteaOrigin, webOrigin, contact };
 }
 
+function htmlAttributes(tag) {
+  const attributes = new Map();
+  for (const [, name, double, single, bare] of tag.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+    const key = name.toLowerCase();
+    if (!attributes.has(key)) attributes.set(key, (double ?? single ?? bare ?? '').trim());
+  }
+  return attributes;
+}
+
+function baselineStylesheet(attributes) {
+  if (attributes.get('rel')?.toLowerCase() !== 'stylesheet' || attributes.has('disabled')) return false;
+  // Print and conditional links cannot establish the baseline layout.
+  const media = attributes.get('media')?.toLowerCase();
+  return !media || media.split(',').some((type) => /^(?:all|screen)$/.test(type.trim()));
+}
+
 // A successful Metro export can still have raw Tailwind directives and no
 // layout utilities. Check the CSS the browser loads, including offline demos.
 function webStyleEntries(html) {
   const markup = html.replace(/<!--[\s\S]*?-->|<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
   const files = [];
   for (const [tag] of markup.matchAll(/<link(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>/gi)) {
-    const attributes = new Map();
-    for (const [, name, double, single, bare] of tag.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
-      const key = name.toLowerCase();
-      if (!attributes.has(key)) attributes.set(key, (double ?? single ?? bare ?? '').trim());
-    }
-    if (attributes.get('rel')?.toLowerCase() !== 'stylesheet' || attributes.has('disabled')) continue;
-    // Baseline utilities must work on phones and desktops in either theme.
-    // Print and conditional links cannot establish that guarantee.
-    const media = attributes.get('media')?.toLowerCase();
-    if (media && !media.split(',').some((type) => /^(?:all|screen)$/.test(type.trim()))) continue;
+    const attributes = htmlAttributes(tag);
+    if (!baselineStylesheet(attributes)) continue;
     const file = attributes.get('href')?.match(/^\/?(_expo\/static\/css\/[\w.+-]+\.css)$/)?.[1];
     if (file && !file.includes('..')) files.push(file);
   }
@@ -208,40 +222,165 @@ function checkWebPages(directory, env, files, styles, entries, { origin, contact
   }
 }
 
+function publishedAppEntries(html, pageUrl, path) {
+  const tags = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:-]*)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
+  const counts = { script: 0, style: 0 };
+  const entries = [];
+  let templateDepth = 0;
+  let hasScript = false;
+  let hasStylesheet = false;
+  for (let match = tags.exec(html); match; match = tags.exec(html)) {
+    const tag = match[2]?.toLowerCase();
+    if (!tag) continue;
+    const closing = match[1] === '/';
+    if (tag === 'template') templateDepth = closing ? Math.max(0, templateDepth - 1) : templateDepth + 1;
+    // Ignore markup inside the no-JavaScript fallback, templates and raw text.
+    if (!closing && /^(?:noscript|script|style|textarea|title)$/.test(tag)) {
+      const close = new RegExp(`</${tag}\\s*>`, 'gi');
+      close.lastIndex = tags.lastIndex;
+      tags.lastIndex = close.exec(html) ? close.lastIndex : html.length;
+    }
+    if (closing || templateDepth || !['base', 'link', 'script'].includes(tag)) continue;
+    const attributes = htmlAttributes(match[0]);
+    if (tag === 'base' && attributes.has('href')) {
+      throw new Error(`The published ${path} page changes the base URL for app assets.`);
+    }
+    const rel = attributes.get('rel')?.toLowerCase().split(/\s+/) ?? [];
+    const preload = rel.includes('preload') ? attributes.get('as')?.toLowerCase() : undefined;
+    const type = attributes.get('type')?.toLowerCase();
+    let kind;
+    let active = false;
+    if ((tag === 'script' && attributes.has('src')) || (tag === 'link' && (rel.includes('modulepreload') || preload === 'script'))) {
+      kind = 'script';
+      active = tag === 'script' && !attributes.has('nomodule') &&
+        (!type || type === 'module' || publishedAssetTypes.script.mime.test(type));
+      hasScript ||= active;
+    } else if (tag === 'link' && (rel.includes('stylesheet') || preload === 'style')) {
+      kind = 'style';
+      active = baselineStylesheet(attributes) && (!type || publishedAssetTypes.style.mime.test(type));
+      hasStylesheet ||= active;
+    } else continue;
+
+    const label = `The published ${path} page’s ${publishedAssetTypes[kind].label} reference ${++counts[kind]}`;
+    const reference = attributes.get(tag === 'script' ? 'src' : 'href');
+    const target = reference && URL.parse(reference, pageUrl);
+    if (!target || target.origin !== pageUrl.origin || !publishedAssetTypes[kind].file.test(target.pathname) ||
+        ![target.pathname, target.pathname.slice(1), '.' + target.pathname, pageUrl.origin + target.pathname].includes(reference)) {
+      throw new Error(`${label} must point to a same-origin Expo asset without credentials, a query, or a fragment.`);
+    }
+    entries.push({ url: target.href, kind, label, active });
+    if (entries.length > maximumPublicAssets * 2) throw new Error(`The published ${path} page references too many app assets.`);
+  }
+  return { entries, hasScript, hasStylesheet };
+}
+
+function publishedRequestOptions(accept, signal, redirect = 'error') {
+  return {
+    redirect, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', headers: { Accept: accept }, signal,
+  };
+}
+
+function publishedContentType(response) {
+  return response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
+}
+
+async function readPublishedBody(response, limit, prefixOnly = false) {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let remaining = limit;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.length > remaining && !prefixOnly) throw new Error('Response exceeds the size limit.');
+      text += decoder.decode(value.subarray(0, remaining), { stream: true });
+      remaining -= value.length;
+      if (prefixOnly && remaining <= 0) break;
+    }
+    return text + decoder.decode();
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+async function checkPublishedAsset({ url, kind, label }, request, signal) {
+  const asset = publishedAssetTypes[kind];
+  let response;
+  try {
+    // Use a regular GET so we test the response a browser would receive. Keep
+    // redirects manual so a failed check never contacts another destination.
+    response = await request(url, publishedRequestOptions(asset.accept, signal, 'manual'));
+  } catch {
+    throw new Error(`${label} could not be reached on the approved website.`);
+  }
+  let problem;
+  const type = publishedContentType(response);
+  if (response.redirected || (response.url && response.url !== url) || (response.status >= 300 && response.status < 400)) {
+    problem = 'redirected away from its expected URL';
+  } else if (response.status !== 200) {
+    problem = `returned HTTP ${response.status}`;
+  } else if (type === 'text/html' || type === 'application/xhtml+xml') {
+    problem = `returned fallback HTML instead of ${asset.label}`;
+  } else if (!asset.mime.test(type)) {
+    problem = `did not return a ${asset.label} content type`;
+  }
+  if (problem) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error(`${label} ${problem}.`);
+  }
+  let start;
+  try {
+    start = await readPublishedBody(response, 1024, true);
+  } catch {
+    throw new Error(`${label} could not be read on the approved website.`);
+  }
+  // Some static hosts attach the requested extension’s type to fallback HTML.
+  if (/^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s|\?xml\s|[a-z][\w:-]*(?=[\s/>]))/i.test(start)) {
+    throw new Error(`${label} returned fallback HTML instead of ${asset.label}.`);
+  }
+  if (!start.trim()) throw new Error(`${label} returned an empty response.`);
+}
+
 export async function checkPublishedStorePages(env, request = fetch) {
   const config = checkStorePublicConfig(env);
+  const signal = AbortSignal.timeout(15_000);
   const pages = await Promise.all(publicPageRoutes.map(async (route) => {
     const path = publicPagePath(route);
-    const url = config.origin + path;
+    const pageUrl = new URL(path, config.origin);
     let html;
     try {
-      const response = await request(url, {
-        redirect: 'error', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
-        headers: { Accept: 'text/html' }, signal: AbortSignal.timeout(10_000),
-      });
-      const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
-      if (response.status !== 200 || response.redirected || (response.url && response.url !== url) || type !== 'text/html') {
-        await response.body?.cancel();
+      const response = await request(pageUrl.href, publishedRequestOptions('text/html', signal));
+      if (response.status !== 200 || response.redirected || (response.url && response.url !== pageUrl.href) || publishedContentType(response) !== 'text/html') {
+        void response.body?.cancel().catch(() => {});
         throw new Error('Unexpected page response.');
       }
-      html = (await response.text()).replace(/<!--[\s\S]*?-->/g, '');
+      html = await readPublishedBody(response, 512 * 1024);
     } catch {
       // The response, redirect destination or network error may contain private data.
       throw new Error('The published ' + path + ' page must return HTTP 200 HTML directly from the approved website.');
     }
-    const fallback = checkPublicPage(html, route, config);
+    const fallback = checkPublicPage(html.replace(/<!--[\s\S]*?-->/g, ''), route, config);
     if (route === 'delete-account' && !/<a href="\/security\/delete-account">[^<]+<\/a>/.test(fallback ?? '')) {
       throw new Error('The published /delete-account page is missing the link to the browser deletion review.');
     }
-    return { path, files: webEntries(html), styles: webStyleEntries(html) };
+    return { path, ...publishedAppEntries(html, pageUrl, path) };
   }));
 
   const [home] = pages;
-  for (const { path, files, styles } of pages) {
-    if (!files.length || !styles.length || files.join('\n') !== home.files.join('\n') || styles.join('\n') !== home.styles.join('\n')) {
+  // A preload alone won't execute the entry point or apply the stylesheet.
+  const signature = (entries) => entries.map(({ url, active }) => (active ? '+' : '-') + url).join('\n');
+  const homeAssets = signature(home.entries);
+  for (const { path, entries, hasScript, hasStylesheet } of pages) {
+    if (!hasScript || !hasStylesheet || signature(entries) !== homeAssets) {
       throw new Error('The published ' + path + ' page does not load the same web client as Home.');
     }
   }
+  const assets = new Map();
+  for (const entry of home.entries) if (!assets.has(entry.url)) assets.set(entry.url, entry);
+  if (assets.size > maximumPublicAssets) throw new Error('The published web client references too many distinct app assets.');
+  await Promise.all([...assets.values()].map((entry) => checkPublishedAsset(entry, request, signal)));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -266,7 +405,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log('Verified the configured publisher name and support email.');
     } else if (mode === 'store-site' && directory === undefined) {
       await checkPublishedStorePages(env);
-      console.log('Verified published Home, Help, Privacy, and Delete account pages.');
+      console.log('Verified published Home, Help, Privacy, and Delete account pages and their app assets.');
     } else {
       if (productionWeb) checkProductionClientTarget(env);
       const platform = productionWeb ? 'web' : mode;

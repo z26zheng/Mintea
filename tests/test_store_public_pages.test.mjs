@@ -12,6 +12,8 @@ const settings = {
   EXPO_PUBLIC_SUPABASE_ANON_KEY: 'private-fixture-value',
 };
 const routes = ['/', '/help', '/privacy', '/delete-account'];
+const entryScript = '/_expo/static/js/web/release.js';
+const entryStyle = '/_expo/static/css/release.css';
 
 function markup(path, {
   canonical = origin + path,
@@ -20,7 +22,9 @@ function markup(path, {
   mailbox = 'mailto:' + email,
   shell = false,
   deletionReviewLink = '<a href="/security/delete-account">Open the private review</a>',
-  script = '/_expo/static/js/web/release.js',
+  script = entryScript,
+  style = entryStyle,
+  extraHead = '',
 } = {}) {
   const contact = `<a href="${mailbox}">${email}</a>`;
   const fallback = path === '/'
@@ -30,7 +34,7 @@ function markup(path, {
         ${path === '/delete-account' ? deletionReviewLink : ''}</main>`;
   const content = shell ? `<!-- <noscript>${fallback}</noscript> -->` : `<noscript>${fallback}</noscript>`;
   return `<html><head><link rel="canonical" href="${canonical}" />
-    <link rel="stylesheet" href="/_expo/static/css/release.css" /></head>
+    <link rel="stylesheet" href="${style}" />${extraHead}</head>
     <body>${content}<div id="root"></div><script src="${script}"></script></body></html>`;
 }
 
@@ -38,21 +42,45 @@ function html(content) {
   return new Response(content, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 }
 
-test('checks all four public pages on the configured HTTPS origin with no authentication', async () => {
+function asset(path) {
+  return path.endsWith('.css')
+    ? new Response('.flex-row { display: flex }', { headers: { 'content-type': 'text/css; charset=UTF-8' } })
+    : new Response('globalThis.mintea = {};', { headers: { 'content-type': 'application/javascript' } });
+}
+
+test('checks all four public pages and each distinct app asset on the configured HTTPS origin with no authentication', async () => {
   const seen = [];
+  const lazyScript = '/_expo/static/js/web/module.js';
+  const lazyStyle = '/_expo/static/css/print.css';
+  let deadline;
   await checkPublishedStorePages(settings, async (url, options) => {
     const { origin: site, pathname, search, hash } = new URL(url);
+    const page = routes.includes(pathname);
     assert.equal(site, origin);
     assert.equal(search + hash, '');
-    assert.equal(options.redirect, 'error');
+    assert.equal(options.redirect, page ? 'error' : 'manual');
+    assert.equal(options.cache, 'no-store');
     assert.equal(options.credentials, 'omit');
     assert.equal(options.referrerPolicy, 'no-referrer');
-    assert.deepEqual(options.headers, { Accept: 'text/html' });
+    assert.equal(options.method ?? 'GET', 'GET');
+    assert.deepEqual(options.headers, { Accept: page ? 'text/html' : pathname.endsWith('.css') ? 'text/css' : 'text/javascript, application/javascript' });
     assert.ok(options.signal instanceof AbortSignal);
+    deadline ??= options.signal;
+    assert.equal(options.signal, deadline);
     seen.push(pathname);
-    return html(markup(pathname));
+    if (!page) return asset(pathname);
+    return html(markup(pathname, {
+      script: pathname === '/help' ? '.' + entryScript : entryScript,
+      extraHead: `<link href=${origin + lazyScript} rel="modulepreload">
+        <link rel="preload" as="script" href="${entryScript}">
+        <link rel="stylesheet" media="print" href="${lazyStyle}">
+        <link rel="preload" as="style" href="${lazyStyle}">
+        <script>const inline = '<script src="https://outside.example.com/ignored.js">';</script>
+        <!-- <script src="https://outside.example.com/ignored.js"></script> -->
+        <template><template></template><link rel="stylesheet" href="https://outside.example.com/ignored.css"></template>`,
+    }));
   });
-  assert.deepEqual(seen, routes);
+  assert.deepEqual(seen, [...routes, entryStyle, lazyScript, entryScript, lazyStyle]);
 });
 
 test('uses a configured personal publisher, approved alternate origin, and encoded mailbox', async () => {
@@ -64,6 +92,7 @@ test('uses a configured personal publisher, approved alternate origin, and encod
   }, async (url) => {
     const { origin: site, pathname } = new URL(url);
     assert.equal(site, personalOrigin);
+    if (!routes.includes(pathname)) return asset(pathname);
     return html(markup(pathname, {
       canonical: personalOrigin + pathname,
       byline: 'Ziyou &amp; Family&#39;s Budget',
@@ -71,6 +100,101 @@ test('uses a configured personal publisher, approved alternate origin, and encod
       mailbox: 'mailto:support%2Bmintea@family.example.com',
     }));
   });
+});
+
+test('rejects unsafe or malformed app references before requesting any app asset', async () => {
+  for (const [extraHead, reason] of [
+    [`<script src="https://external.example.com${entryScript}"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="https://secret-user:private-value@mintea.example.com${entryScript}"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="//mintea.example.com${entryScript}"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="https://[invalid-host${entryScript}"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="${entryScript}?private=private-value"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="${entryScript}#private-value"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="/_expo/static/js/web/private-value/../release.js"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    [`<script src="/_expo/static/js/web/%2E/release.js"></script>`, /JavaScript reference.*same-origin Expo asset/],
+    ['<link rel="stylesheet">', /CSS reference.*same-origin Expo asset/],
+    [`<link rel="stylesheet" href="${entryScript}">`, /CSS reference.*same-origin Expo asset/],
+    ['<base href="https://external.example.com/private-value">', /changes the base URL/],
+  ]) {
+    const seen = [];
+    await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+      const { pathname } = new URL(url);
+      seen.push(pathname);
+      return html(markup(pathname, { extraHead: pathname === '/help' ? extraHead : '' }));
+    }), (error) => /published \/help/.test(error.message) && reason.test(error.message) &&
+      !/external\.example\.com|private-value|secret-user|invalid-host/.test(error.message));
+    assert.deepEqual(seen, routes);
+  }
+});
+
+test('a preload or non-executing reference cannot stand in for an active script or stylesheet', async () => {
+  for (const [from, to] of [
+    ['<script src=', '<script type="application/json" src='],
+    ['<script src=', '<script nomodule src='],
+    ['rel="stylesheet"', 'rel="preload" as="style"'],
+    ['rel="stylesheet"', 'rel="stylesheet" type="text/plain"'],
+    ['rel="stylesheet"', 'rel="stylesheet" media="print"'],
+    ['rel="stylesheet"', 'rel="stylesheet" disabled'],
+  ]) {
+    await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+      const { pathname } = new URL(url);
+      assert.ok(routes.includes(pathname));
+      const page = markup(pathname, {
+        extraHead: '<script type="module" src="/_expo/static/js/web/runtime.js"></script>' +
+          '<link rel="stylesheet" href="/_expo/static/css/runtime.css">',
+      });
+      return html(pathname === '/privacy' ? page.replace(from, to) : page);
+    }), /privacy page does not load the same web client/);
+  }
+});
+
+test('reports missing assets, fallback HTML, content type mismatches and redirects without exposing response details', async () => {
+  for (const [path, invalid, reason] of [
+    [entryScript, () => new Response('private-value', { status: 404 }), /JavaScript reference 1 returned HTTP 404/],
+    [entryStyle, () => new Response('private-value', { status: 404 }), /CSS reference 1 returned HTTP 404/],
+    [entryStyle, () => html('<html>private-value</html>'), /CSS reference 1 returned fallback HTML/],
+    [entryScript, () => new Response('\ufeff<!-- private-value --><!DOCTYPE html><html>…</html>', {
+      headers: { 'content-type': 'text/javascript' },
+    }), /JavaScript reference 1 returned fallback HTML/],
+    [entryStyle, () => new Response('<h1>private-value</h1>', { headers: { 'content-type': 'text/css' } }), /CSS reference 1 returned fallback HTML/],
+    [entryStyle, () => new Response('private-value', { headers: { 'content-type': 'application/private-value' } }), /CSS reference 1.*content type/],
+    [entryScript, () => Response.redirect(origin + '/help?private=private-value'), /JavaScript reference 1 redirected/],
+    [entryStyle, () => Response.redirect('https://external.example.com/private-value'), /CSS reference 1 redirected/],
+    [entryStyle, () => { throw new Error('private-value'); }, /CSS reference 1 could not be reached/],
+  ]) {
+    const seen = [];
+    await assert.rejects(checkPublishedStorePages(settings, async (url, options) => {
+      const { pathname } = new URL(url);
+      seen.push(pathname);
+      if (routes.includes(pathname)) return html(markup(pathname));
+      assert.equal(options.redirect, 'manual');
+      return pathname === path ? invalid() : asset(pathname);
+    }), (error) => reason.test(error.message) && !/private-value|external\.example\.com/.test(error.message));
+    assert.deepEqual(seen, [...routes, entryStyle, entryScript]);
+  }
+});
+
+test('caps the distinct assets to probe and reads only the start of an asset', async () => {
+  const extraHead = Array.from({ length: 25 }, (_, index) => `<link rel="modulepreload" href="/_expo/static/js/web/chunk-${index}.js">`).join('');
+  const seen = [];
+  await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+    const { pathname } = new URL(url);
+    seen.push(pathname);
+    return html(markup(pathname, { extraHead }));
+  }), /too many distinct app assets/);
+  assert.deepEqual(seen, routes);
+
+  let cancelled = false;
+  const script = new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('const asset = ' + '1'.repeat(2048))); },
+    cancel() { cancelled = true; },
+  });
+  await checkPublishedStorePages(settings, async (url) => {
+    const { pathname } = new URL(url);
+    if (routes.includes(pathname)) return html(markup(pathname));
+    return pathname === entryScript ? new Response(script, { headers: { 'content-type': 'text/javascript' } }) : asset(pathname);
+  });
+  assert.ok(cancelled);
 });
 
 test('rejects a missing contact and an unusable website before requests', async () => {

@@ -48,6 +48,11 @@ approved site without signing in. Each URL must serve HTML directly over
 HTTPS, declare its own canonical URL, and show the configured publisher and
 support mailbox with JavaScript disabled. The pages must point to the same
 web client, and the deletion page must link to the private browser review.
+The check requests each distinct linked Expo script and stylesheet once
+from the same origin. It rejects redirects, missing files, unexpected
+content types and HTML fallbacks. It checks the start of each response.
+Use the browser to verify the full bundles and any code loaded on demand.
+
 Use the same public site and publisher settings as the signed build. For a
 standalone check after the website deploy, run
 `node scripts/check-client-export.mjs store-site`. Open the pages in a browser
