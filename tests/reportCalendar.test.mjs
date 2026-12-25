@@ -25,15 +25,30 @@ const profile = { id: 'reader', household_id: 'home', timezone: 'America/Los_Ang
 function render(reader, params = {}, viewport = { width: 1200 }, visit) {
   const views = [];
   const clocks = [];
+  const controls = new Map();
+  const focus = [];
+  let toolPanel;
+  let dismissTools;
   const wrap = ({ children }) => children;
   const skip = () => null;
+  const button = (props) => {
+    const label = props.accessibilityLabel ?? props.label;
+    controls.set(label, props);
+    if (props.ref) props.ref.current = label;
+    return props.children ?? props.label;
+  };
   const modules = {
     ...(visit ? { react: visit.react } : {}),
     'expo-router': {
       useRouter: () => ({}), useIsFocused: () => visit?.focused ?? true, useNavigation: () => ({}),
       useLocalSearchParams: () => params, useFocusEffect: visit?.onFocus ?? skip,
     },
-    'react-native': { Platform: { OS: 'web' }, Text: wrap, View: wrap, ScrollView: wrap, Pressable: wrap },
+    'react-native': { Platform: { OS: 'web' }, Text: wrap, ScrollView: wrap, Pressable: button,
+      View: (props) => {
+        if (props.accessibilityLabel === 'Report tools') toolPanel = props;
+        if (props.onKeyUp) dismissTools = props.onKeyUp;
+        return props.children;
+      } },
     'react-native-safe-area-context': { SafeAreaView: wrap },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: skip },
     '@tanstack/react-query': {
@@ -46,6 +61,9 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
     '@mintea/core': { ...reports, queryKeys: { profile: ['profile'], accounts: ['accounts'] } },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/useInlineFocus': { inlineEscape: (close) => ({
+      onKeyUp: (event) => { if (event.key === 'Escape') close(); },
+    }) },
     '../../lib/breakpoints': { useBreakpoint: () => viewport },
     '../../lib/useReportingDate': {
       reportingProfileRefresh: (focused) => ({ refetchInterval: focused ? 300000 : false }),
@@ -54,9 +72,9 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
         return tryToIsoDateInTimeZone(new Date('2027-01-01T02:05:00Z'), zone);
       },
     },
-    '../../components/AppNavigation': { ProfileShortcut: skip },
+    '../../components/AppNavigation': { ProfileShortcut: () => viewport.isCompact ? 'Profile & sign out' : null },
     '../../components/ui': {
-      Card: wrap, Skeleton: () => 'Loading', Button: skip, IconButton: skip, EmptyState: ({ title }) => title,
+      Card: wrap, Skeleton: () => 'Loading', Button: button, IconButton: button, EmptyState: ({ title }) => title,
       SegmentedControl: ({ options, columns }) => `Choose view (${columns ?? options.length} columns)`, ErrorNotice: ({ message }) => message,
     },
     '../../components/UncategorizedIncomeReview': {
@@ -76,14 +94,20 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
       [...activity.income, ...activity.spending].map(({ description }) => description).join(', ') },
     '../../components/reports/ReportCashFlow': { ReportCashFlow: skip },
     '../../components/reports/ReportBreakdown': { ReportBreakdown: skip },
-    '../../components/reports/ReportImageAction': { ReportImageAction: skip },
+    '../../components/reports/ReportImageAction': { ReportImageAction: (props) =>
+      button({ ...props, accessibilityLabel: 'Share report image', label: 'Share image' }) },
+    '../../components/reports/SavedReports': { SavedReports: (props) => {
+      controls.set('Close saved reports', { onPress: props.close });
+      return 'Saved reports dialog';
+    } },
+    '../../components/reports/reportFocus': { focusReportControl: (ref) => focus.push(ref.current) },
     '../../components/reports/AskMintea': { AskMintea: skip },
   };
   const dependencies = (id) => modules[id] ?? (id.startsWith('../../components/reports/') ? {} : require(id));
   const exports = {};
   new Function('require', 'exports', outputText)(dependencies, exports);
   const html = renderToStaticMarkup(React.createElement(exports.default));
-  return { html, views, clocks };
+  return { html, views, clocks, controls, focus, toolPanel, dismissTools };
 }
 
 test('a direct report visit cannot open a temporary UTC month or currency', () => {
@@ -184,15 +208,16 @@ test('returning to a personal report keeps its evidence mounted behind the accou
   let accounts = [account];
   let scopeError = null;
   let finishCheck;
+  const refreshed = [];
   const refetch = () => new Promise((resolve) => { finishCheck = () => resolve({ isSuccess: !scopeError }); });
   const visit = {
     focused: true,
     onFocus(effect) { focusEffect = effect; },
     query(key) {
       if (key[0] === 'accounts') return { isSuccess: !scopeError, error: scopeError, data: accounts, refetch };
-      if (key[1] === 'currencies') return { isSuccess: true, data: ['CAD'] };
+      if (key[1] === 'currencies') return { isSuccess: true, data: ['CAD'], refetch: () => refreshed.push('currencies') };
       if (key[1] === 'view') {
-        return { isSuccess: true, fetchStatus: 'idle', data: { categories: [], groups: [], truncated: false,
+        return { isSuccess: true, refetch: () => refreshed.push('view'), fetchStatus: 'idle', data: { categories: [], groups: [], truncated: false,
           transactions: key[5] && key.at(-2) === '2026-12-01' ? [row, { ...row, id: 'hidden', description: 'Hidden purchase', is_hidden: true }] : [],
         } };
       }
@@ -214,12 +239,12 @@ test('returning to a personal report keeps its evidence mounted behind the accou
       useEffect(effect) { effects.push(effect); },
     },
   };
-  function renderVisit() {
+  function renderVisit(viewport) {
     cursor = 0;
     effects.length = evidence.length = 0;
-    const { html, views } = render({ isSuccess: true, data: profile }, {}, undefined, visit);
+    const result = render({ isSuccess: true, data: profile }, {}, viewport, visit);
     effects.forEach((effect) => effect());
-    return { html, views, body: evidence[0] };
+    return { ...result, body: evidence[0] };
   }
   renderVisit();
   const leaveFirstVisit = focusEffect();
@@ -228,6 +253,40 @@ test('returning to a personal report keeps its evidence mounted behind the accou
   const original = renderVisit();
   assert.match(original.html, /Fir workshop/);
   assert.doesNotMatch(original.html, /Hidden purchase/);
+  assert.equal(original.controls.has('Report tools'), false);
+  assert.equal(original.controls.has('Refresh reports'), true);
+  assert.equal(original.controls.has('Saved reports'), true);
+
+  const phone = () => renderVisit({ width: 320, isCompact: true, fontScale: 1 });
+  const closedTools = phone();
+  assert.match(closedTools.html, /Profile &amp; sign outTools.*Choose view.*Report period.*Filters/);
+  assert.equal(closedTools.controls.get('Report tools')['aria-expanded'], false);
+  assert.equal(closedTools.controls.has('Saved reports'), false);
+  assert.equal(closedTools.controls.has('Refresh reports'), false);
+  closedTools.controls.get('Report tools').onPress();
+  const openedTools = phone();
+  assert.equal(openedTools.controls.get('Report tools')['aria-controls'], openedTools.toolPanel.nativeID);
+  assert.equal(openedTools.controls.get('Share report image').compact, false);
+  assert.match(openedTools.html, /ToolsRefreshShare imageSaved reports/);
+  openedTools.controls.get('Saved reports').onPress();
+  const saved = phone();
+  assert.match(saved.html, /Saved reports dialog/);
+  saved.controls.get('Close saved reports').onPress();
+  assert.deepEqual(saved.focus, ['Saved reports']);
+  const escaped = phone();
+  assert.equal(escaped.controls.get('Report tools')['aria-expanded'], true);
+  escaped.dismissTools({ key: 'Escape' });
+  assert.deepEqual(escaped.focus, ['Report tools']);
+  const refreshedTools = phone();
+  assert.equal(refreshedTools.toolPanel, undefined);
+  refreshedTools.controls.get('Report tools').onPress();
+  const refreshAction = phone();
+  refreshAction.controls.get('Refresh reports').onPress();
+  assert.deepEqual(refreshAction.focus, ['Report tools']);
+  assert.ok(refreshed.includes('view'));
+  assert.equal(phone().controls.get('Report tools')['aria-expanded'], false);
+  finishCheck();
+  await Promise.resolve();
 
   leaveFirstVisit();
   visit.focused = false;
