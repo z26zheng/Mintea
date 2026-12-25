@@ -609,6 +609,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       issue={!unavailable && reviewFailed ? (reviewChanged ? 'Account access changed.' : 'Review count unavailable.') : null}
       retry={() => { if (reviewChanged) retry(); void review.refetch(); }} />
   );
+  const actionRowClass = shortcuts ? (condensed ? 'gap-[6px] pb-[8px]' : 'gap-2 pb-3 sm:pb-5')
+    : `max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-2 ${showActions && !inlineActions ? 'w-full justify-between' : 'justify-end'}`;
   const cards: Record<OverviewCard, ReactNode> = {
     trend: (
       <TrendPanel allowPreview={phoneOverview} data={unavailable ? undefined : chart.data} summary={summary} currency={currency} currencies={currencies}
@@ -749,23 +751,24 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View ref={scrollContent} collapsable={false} className={`w-full max-w-[1272px] self-center ${condensed ? 'px-[16px]' : 'px-4 sm:px-7 lg:px-9'}`}>
           {textScaleProbe}
-          <View className={shortLandscape ? 'flex-row flex-wrap items-center justify-between gap-[6px] py-[6px]'
-            : condensed ? 'gap-[6px] py-[8px]' : shortcuts ? `${compactPageRow} pt-4 pb-2` : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
-            <View className={condensed ? 'min-w-0 max-w-full flex-row flex-wrap items-baseline justify-between gap-x-[8px]' : shortcuts ? 'min-w-0 max-w-full grow' : 'min-w-[112px] max-w-full flex-1'}>
-              <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
-                accessibilityRole="header" aria-level={1} className={condensed ? 'min-w-0 max-w-full text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
-                  : shortcuts ? compactPageTitle : 'font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 text-3xl sm:text-[36px] sm:leading-[44px]'}>Overview</Text>
-              {!shortLandscape ? <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${shortcuts ? '' : 'mt-1'}`}>{condensed ? formatShortDate(today) : headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text> : null}
+          <View className={shortcuts ? undefined : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
+            <View className={shortLandscape ? 'flex-row flex-wrap items-center justify-between gap-[6px] py-[6px]'
+              : condensed ? 'gap-[6px] py-[8px]' : shortcuts ? `${compactPageRow} pt-4 pb-2` : 'min-w-[112px] max-w-full flex-1'}>
+              <View className={condensed ? 'min-w-0 max-w-full flex-row flex-wrap items-baseline justify-between gap-x-[8px]' : shortcuts ? 'min-w-0 max-w-full grow' : 'min-w-0'}>
+                <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
+                  accessibilityRole="header" aria-level={1} className={condensed ? 'min-w-0 max-w-full text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
+                    : shortcuts ? compactPageTitle : 'font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 text-3xl sm:text-[36px] sm:leading-[44px]'}>Overview</Text>
+                {!shortLandscape ? <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${shortcuts ? '' : 'mt-1'}`}>{condensed ? formatShortDate(today) : headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text> : null}
+              </View>
+              {shortcuts}
             </View>
-            {showActions && inlineActions ? actions : null}
-            {shortcuts ?? controls}
-          </View>
-          {shortcuts ? (
-            <View className={condensed ? 'gap-[6px] pb-[8px]' : 'gap-2 pb-3 sm:pb-5'} {...(phoneToolbar && optionsOpen ? inlineEscape(() => {
+            {/* Keep the focused controls mounted when text growth wraps this row. */}
+            <View testID="overview-actions" className={actionRowClass} {...(phoneToolbar && optionsOpen ? inlineEscape(() => {
               optionsFocus.request('options');
               setOptionsOpen(false);
             }) : {})}>
-              {showActions ? actions : controls}
+              {showActions ? actions : null}
+              {!shortcuts || !showActions ? controls : null}
               {phoneToolbar && optionsOpen ? (
                 <View nativeID="overview-options" role="group" accessibilityLabel="Overview tools"
                   className="gap-[2px] rounded-xl border border-ink-200 bg-white p-[4px] dark:border-ink-800 dark:bg-ink-900">
@@ -780,8 +783,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </View>
               ) : null}
             </View>
-          )
-            : showActions && !inlineActions ? <View className="pb-3 sm:pb-5">{actions}</View> : null}
+          </View>
           {privacy.error ? (
             <ErrorNotice message={privacy.error === 'read' ? 'Couldn’t read your preference. Details are hidden until you show them.'
               : 'Couldn’t save this view on your device. It may change when you reopen Mintea.'}
