@@ -63,6 +63,7 @@ function setup(platform = 'web') {
   const modules = {
     react: {
       useState, useRef: (value) => useState({ current: value })[0],
+      useCallback: (callback) => callback,
       useEffect: (effect, deps) => {
         const index = position++;
         const previous = slots[index];
