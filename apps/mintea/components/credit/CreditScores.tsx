@@ -1,5 +1,5 @@
 import { Link } from 'expo-router';
-import { useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
   creditBureaus, creditHistories, creditModels, creditScoreAgeDays, formatFullDate, recheckScoreChange, scoreIssue, type CreditBureau, type CreditJournal,
@@ -35,12 +35,20 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
   const value = useRef<TextInput>(null);
   const [issue, setIssue] = useState('');
   const readOnly = busy || recoveryKind === 'check' || finished;
+  const reviewedRecovery = recoveryKind === 'ready' || recoveryKind === 'occupied';
+  const rememberRecoveredFields = useEffectEvent(() => change(current.current));
+  useLayoutEffect(() => {
+    // Preserve the draft as soon as its base has been reviewed, even if the
+    // reader switches tabs before changing another field.
+    if (reviewedRecovery && !busy && !blocked) rememberRecoveredFields();
+  }, [reviewedRecovery, busy, blocked]);
+
   function edit(update: Partial<ScoreFields>) {
     if (readOnly) return;
     const next = { ...current.current, ...update };
     current.current = next;
     setFields(next);
-    if (!recoveryKind) change(next);
+    if (!recoveryKind || reviewedRecovery) change(next);
   }
   const submit = () => {
     if (busy || blocked) return;

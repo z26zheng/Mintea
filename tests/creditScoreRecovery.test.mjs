@@ -32,11 +32,21 @@ function findProps(element, matches) {
 function workspace(journal = initial, continuity = {}) {
   const states = [];
   const refs = [];
+  const layoutDependencies = [];
+  const layouts = [];
   let stateIndex = 0;
   let refIndex = 0;
+  let layoutIndex = 0;
   const node = (type, props) => ({ type, props });
   const { CreditScores } = load('../apps/mintea/components/credit/CreditScores.tsx', {
     react: {
+      useEffectEvent: callback => callback,
+      useLayoutEffect(effect, deps) {
+        const slot = layoutIndex++;
+        if (layoutDependencies[slot]?.every((value, index) => Object.is(value, deps[index]))) return;
+        layoutDependencies[slot] = deps;
+        layouts.push(effect);
+      },
       useRef(initialValue) {
         const slot = refIndex++;
         return refs[slot] ?? (refs[slot] = { current: initialValue });
@@ -81,12 +91,16 @@ function workspace(journal = initial, continuity = {}) {
   function render() {
     stateIndex = 0;
     refIndex = 0;
+    layoutIndex = 0;
+    layouts.length = 0;
     return CreditScores(props);
   }
 
   function query(type, label) {
-    return findProps(render(), element => element.type === type &&
+    const match = findProps(render(), element => element.type === type &&
       [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label));
+    for (const layout of layouts) layout();
+    return match;
   }
 
   async function press(type, label) {
@@ -1402,6 +1416,50 @@ test('checking an edit re-reads the journal, preserves its draft and requires re
   assert.equal(screen.query('Button', 'Save changes').disabled, false);
   await screen.press('Button', 'Save changes');
   assert.deepEqual(screen.writes.map(({ original: reviewed, input }) => [reviewed.revision, input.score]), [[1, 740], [2, 740]]);
+});
+
+test('a recovered score draft survives a brief tab switch only on the reviewed revision', async () => {
+  for (const [editAgain, revisionChanges] of [[false, false], [true, false], [true, true]]) {
+    const route = await creditRoute({ platform: 'web' });
+    try {
+      const scores = workspace(initial, { rememberDraft: value => route.scores().rememberDraft(value) });
+      await scores.press('Pressable', 'Edit score 700 on 2026-12-01');
+      scores.query('Field', 'Credit score').onChangeText('740');
+      await scores.press('Button', 'Save changes');
+
+      const reviewed = { ...original, score: 730, revision: 2 };
+      route.reader.journal = scores.fresh.data = { ...initial, entries: [reviewed] };
+      await scores.press('Button', 'Check latest');
+      await scores.press('Button', 'Keep my score draft');
+      if (editAgain) scores.query('Field', 'Credit score').onChangeText('741');
+      const score = editAgain ? '741' : '740';
+      assert.equal(scores.query('Field', 'Credit score').value, score);
+
+      route.changeVisibility(false);
+      assert.equal(route.render(), null);
+      if (revisionChanges) route.reader.journal = { ...initial, entries: [{ ...reviewed, revision: 3 }] };
+      route.changeVisibility(true);
+      assert.equal(route.scores(), undefined);
+      await new Promise(setImmediate);
+      const restored = route.scores().restored;
+      if (revisionChanges) {
+        assert.equal(restored, undefined);
+      } else {
+        assert.deepEqual(restored, {
+          ...manualDraft,
+          fields: { ...manualDraft.fields, score },
+          original: { id: reviewed.id, revision: reviewed.revision },
+        });
+        const reopened = workspace(route.reader.journal, { restored });
+        assert.equal(reopened.query('Field', 'Credit score').value, score);
+      }
+      assert.deepEqual(route.reads, ['reader', 'reader']);
+      assert.deepEqual(route.writes, []);
+      assert.equal(scores.writes.length, 1);
+    } finally {
+      route.close();
+    }
+  }
 });
 
 test('a stale foreground snapshot keeps an edited score and review date in their drafts', async () => {
