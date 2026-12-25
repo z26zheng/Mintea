@@ -21,11 +21,23 @@ const ready = {
 };
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
-  resolveOutcome, readRequest } = {}) {
+  resolveOutcome, readRequest, prepareSave } = {}) {
   const state = [];
   const refs = [];
+  const layouts = [];
+  const blur = new Set();
+  const viewer = { session: {}, scope: {}, current: true, focused: true };
+  const navigation = {
+    isFocused: () => viewer.focused,
+    addListener(event, listener) {
+      assert.equal(event, 'blur');
+      blur.add(listener);
+      return () => blur.delete(listener);
+    },
+  };
   let index = 0;
   let refIndex = 0;
+  let layoutIndex = 0;
   let mounted = false;
   const calls = { submits: [], writes: [], reads: [], copies: [], saves: [], links: [], view: [] };
   const detailCache = new Map();
@@ -43,6 +55,13 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
         return (refs[position] ??= { current: initial });
       },
       useEffect(callback) { if (!mounted) callback(); },
+      useLayoutEffect(callback, deps) {
+        const slot = layoutIndex++;
+        const previous = layouts[slot];
+        if (previous?.deps && deps.every((value, i) => value === previous.deps[i])) return;
+        previous?.clean?.();
+        layouts[slot] = { deps, clean: callback() };
+      },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View',
@@ -57,6 +76,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       }),
     },
     'expo-crypto': { randomUUID: () => 'fixture-request-id' },
+    'expo-router': { useNavigation: () => navigation },
     '@mintea/core': {
       ...concierge,
       addBillDays: () => '2099-01-01',
@@ -74,11 +94,17 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
         return readRequest?.(id, signal);
       },
     },
-    '../lib/auth': { useAuth: () => ({ client: {}, session: {}, queryViewer: 'private-user' }) },
+    '../lib/auth': { useAuth: () => ({ client: {}, session: viewer.session, queryViewer: 'private-user',
+      sessionScope: viewer.scope, isCurrentSession: () => viewer.current }) },
     '../lib/requestDeadline': { withRequestDeadline },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
-    '../lib/saveFile': { saveTextFile: async (...args) => { calls.saves.push(args.slice(0, 3)); return true; } },
+    '../lib/saveFile': { saveTextFile: async (name, contents, mime, current, _verify, handoff) => {
+      await prepareSave?.(handoff);
+      if (current && !current()) return false;
+      calls.saves.push([name, contents, mime]);
+      return true;
+    } },
     './BillPrivateRequest': { BillPrivateRequest: 'BillPrivateRequest' },
     './BillProviderDirectory': { BillProviderDirectory: 'BillProviderDirectory' },
     './BillDateInput': { BillDateInput: 'BillDateInput' },
@@ -97,6 +123,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   function render(component, props) {
     index = 0;
     refIndex = 0;
+    layoutIndex = 0;
     const elements = [];
     const strings = [];
     function visit(element) {
@@ -117,7 +144,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     };
   }
 
-  return { render, calls };
+  return { render, calls, viewer, blur: () => {
+    viewer.focused = false;
+    blur.forEach(listener => listener());
+  } };
 }
 
 const target = { billId: 'own-plan', revision: 'current', kind: 'negotiate' };
@@ -289,6 +319,42 @@ test('web and native copy or save only the generated request and private evidenc
       assert.match(render().text, platform === 'web' ? /Download started/ : /device’s share sheet/);
     }
   }
+});
+
+test('a pending bill file has a preparation deadline and stops on blur or a new sign-in', async () => {
+  for (const replacement of [false, true]) {
+    let finish;
+    let handoff;
+    const preparation = new Promise(resolve => { finish = resolve; });
+    const fixture = harness('BillPrivateRequest', { platform: 'ios', prepareSave: (value) => {
+      handoff = value;
+      return preparation;
+    } });
+    const render = () => fixture.render('BillPrivateRequest', { kind: 'cancel' });
+    render().get('Pressable', 'button').onPress();
+    render().get('Button', 'Save request file').onPress();
+    assert.equal(handoff.timeoutMs, 15_000);
+    assert.equal(handoff.signal.aborted, false);
+    if (replacement) {
+      fixture.viewer.scope = {};
+      render();
+    } else fixture.blur();
+    assert.equal(handoff.signal.aborted, true);
+    finish();
+    await flush();
+    assert.deepEqual(fixture.calls.saves, []);
+  }
+});
+
+test('a signed-out reader can still save the public request template', async () => {
+  const fixture = harness('BillPrivateRequest', { platform: 'android' });
+  fixture.viewer.session = null;
+  fixture.viewer.current = false;
+  const render = () => fixture.render('BillPrivateRequest', { kind: 'negotiate' });
+  render().get('Pressable', 'button').onPress();
+  render().get('Button', 'Save request file').onPress();
+  await flush();
+  assert.deepEqual(fixture.calls.saves, [['mintea-lower-price-request.txt', concierge.assistedBillRequestFile('negotiate'), 'text/plain']]);
 });
 
 test('offer review includes total cost and material terms without accepting or saving a schedule', async () => {
