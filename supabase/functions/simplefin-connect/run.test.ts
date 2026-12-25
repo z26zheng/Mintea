@@ -96,6 +96,9 @@ Deno.test('Bridge claims once, previews only on demand, and permits forget while
           { id: 'unsafe-transaction', posted: +now / 1000, amount: '-0.49', description: 'Coffee' },
           { id: 'unsafe-authorization', posted: 0, pending: true, amount: '-1', description: 'Authorization' },
         ],
+      }, {
+        id: 'unsafe-foreign-account', conn_id: 'unsafe-connection', currency: 'KWD', name: 'unsafe-foreign-name',
+        'balance-date': +now / 1000, balance: '1.234', transactions: [],
       }],
     }));
   };
@@ -119,7 +122,7 @@ Deno.test('Bridge claims once, previews only on demand, and permits forget while
   const account = result.snapshot.accounts[0];
   check(account.transactions.length === 1 && account.transactions[0].amountCents === -49);
   check(account.balanceCents === 540 && result.snapshot.skippedPendingCount === 1);
-  check(result.snapshot.warnings.join() === 'account_incomplete' && result.refreshAfter === refreshAfter);
+  check(result.snapshot.warnings.join() === 'account_incomplete,unsupported_currency' && result.refreshAfter === refreshAfter);
   const status = await execute(scope, { action: 'status' }, store, null, { fetch, now });
   const forgotten = await execute(scope, { action: 'forget', connectionId }, store, null, { fetch, now });
   check(!status.enabled && status.connectionId === connectionId && forgotten.connectionId === null);

@@ -35,7 +35,9 @@ export function SimplefinStatementActions({ snapshot, account, currencies, disab
   return (
     <View className="gap-2">
       <Text className={detail}>Import adds reviewed transactions only. Your account balance stays unchanged.</Text>
-      {snapshot.warnings.length > 0 ? <Text className={detail}>SimpleFIN reported a problem. Some transactions or accounts may be missing.</Text> : null}
+      {snapshot.warnings.includes('unsupported_currency') ? <Text className={detail}>{simplefinWarningCopy.unsupported_currency}</Text> : null}
+      {snapshot.warnings.some((warning) => warning !== 'unsupported_currency') ?
+        <Text className={detail}>SimpleFIN reported a problem. Some transactions or accounts may be missing.</Text> : null}
       {alternatives.length ? <Button label={expanded ? 'Hide other accounts' : 'Review another SimpleFIN account'}
         variant="secondary" disabled={disabled} onPress={() => setExpanded(!expanded)} /> : null}
       {expanded ? alternatives.map((candidate, index) => (
@@ -265,7 +267,8 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
         {snapshot.skippedPendingCount > 0 ? <Text className={detail}>
           Skipped {snapshot.skippedPendingCount} pending {snapshot.skippedPendingCount === 1 ? 'transaction' : 'transactions'}.
         </Text> : null}
-        {snapshot.accounts.length === 0 ? <Text className={detail}>SimpleFIN returned no accounts for this preview.</Text> : null}
+        {snapshot.accounts.length === 0 ? <Text className={detail}>{snapshot.warnings.includes('unsupported_currency')
+          ? 'This preview has no accounts in currencies Mintea can import.' : 'SimpleFIN returned no accounts for this preview.'}</Text> : null}
         {snapshot.accounts.map((account, index) => <View key={index}
           className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
           <Text className={balanceHeading}>{account.name}</Text>

@@ -12,7 +12,7 @@ export type SimplefinWarning =
   | 'service' | 'service_configuration' | 'authorization'
   | 'connection' | 'connection_authentication'
   | 'account' | 'account_failed' | 'account_incomplete'
-  | 'rate_limited' | 'unknown';
+  | 'unsupported_currency' | 'rate_limited' | 'unknown';
 
 export type SimplefinTransaction = { id: string; date: string; amountCents: number; description: string };
 
@@ -67,7 +67,15 @@ const accessPath = /^https:\/\/[^/?#@\\]+@(?:bridge\.simplefin\.org|beta-bridge\
 const credential = /^[!-~]{1,256}$/;
 const daySeconds = 86_400;
 const lastIsoSecond = 253_402_300_799; // 9999-12-31T23:59:59Z
-const currencies = new Set(Intl.supportedValuesOf('currency'));
+const knownCurrencies = new Set(Intl.supportedValuesOf('currency'));
+// Keep the standalone Edge bundle in sync with MANUAL_ACCOUNT_CURRENCIES.
+const importCurrencies = new Set(
+  'AED AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CNY CRC CUC CUP CVE CZK DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GTQ GYD HKD HNL HRK HTG ILS INR JMD KES KGS KHR KYD KZT LKR LRD LSL MAD MDL MKD MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PLN QAR RON RSD RUB SAR SBD SCR SDG SEK SGD SHP SLE SRD SSP STN SVC SZL THB TJS TMT TOP TRY TTD TWD TZS UAH USD UYU UZS VES WST XCD XCG ZAR ZMW ZWG ZWL'.split(' '),
+);
+
+export function isSimplefinPreviewCurrency(currency: string): boolean {
+  return importCurrencies.has(currency);
+}
 
 function fail(code: SimplefinErrorCode): never {
   throw new SimplefinBridgeError(code);
@@ -294,7 +302,7 @@ function warning(code: string): SimplefinWarning {
   }
 }
 
-function warnings(response: JsonObject): SimplefinWarning[] {
+function warnings(response: JsonObject): Set<SimplefinWarning> {
   if (!Array.isArray(response.errlist) || (response.errors !== undefined && !Array.isArray(response.errors))) {
     fail('invalid_response');
   }
@@ -310,7 +318,7 @@ function warnings(response: JsonObject): SimplefinWarning[] {
       else if (!response.errlist.length) result.add('unknown');
     }
   }
-  return [...result];
+  return result;
 }
 
 function parseSnapshot(text: string, formatter: Intl.DateTimeFormat, window: { start: number; end: number }): SimplefinSnapshot {
@@ -325,8 +333,13 @@ function parseSnapshot(text: string, formatter: Intl.DateTimeFormat, window: { s
   const accounts = new Map<string, { account: SimplefinAccount; signature: string; transactions: Map<string, string> }>();
   let skippedPendingCount = 0;
   for (const raw of response.accounts) {
-    if (!isObject(raw) || typeof raw.currency !== 'string' || !currencies.has(raw.currency) ||
-        (raw.transactions !== undefined && !Array.isArray(raw.transactions))) fail('invalid_response');
+    if (!isObject(raw) || typeof raw.currency !== 'string') fail('invalid_response');
+    if (!isSimplefinPreviewCurrency(raw.currency)) {
+      if (!knownCurrencies.has(raw.currency)) fail('invalid_response');
+      parsedWarnings.add('unsupported_currency');
+      continue;
+    }
+    if (raw.transactions !== undefined && !Array.isArray(raw.transactions)) fail('invalid_response');
 
     const account: SimplefinAccount = {
       id: id(raw.id), connectionId: id(raw.conn_id), name: display(raw.name), currency: raw.currency,
@@ -361,7 +374,7 @@ function parseSnapshot(text: string, formatter: Intl.DateTimeFormat, window: { s
       }
     }
   }
-  return { accounts: [...accounts.values()].map(({ account }) => account), warnings: parsedWarnings, skippedPendingCount };
+  return { accounts: [...accounts.values()].map(({ account }) => account), warnings: [...parsedWarnings], skippedPendingCount };
 }
 
 export async function readSimplefinAccounts(access: SimplefinAccess, options: ReadOptions): Promise<SimplefinSnapshot> {

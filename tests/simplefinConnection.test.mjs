@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as adapter from '../apps/mintea/lib/simplefin.ts';
+import { isManualAccountCurrency, MANUAL_ACCOUNT_CURRENCIES } from '../packages/core/src/domain/manualAccounts.ts';
 
 const ownerId = '2bfb71ed-ec70-4825-85df-6de123eb4e03';
 const householdId = '2c3936b6-b2a4-4c0a-a71d-d98049ec089f';
@@ -16,6 +17,16 @@ const account = {
 };
 const signal = () => new AbortController().signal;
 const ok = (data) => ({ data, error: null });
+
+test('the standalone SimpleFIN currency allowlist matches the manual ledger', () => {
+  const source = readFileSync(new URL('../supabase/functions/_shared/simplefinBridge.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const bridge = {};
+  new Function('exports', outputText)(bridge);
+  for (const currency of new Set([...MANUAL_ACCOUNT_CURRENCIES, ...Intl.supportedValuesOf('currency'), 'QQQ'])) {
+    assert.equal(bridge.isSimplefinPreviewCurrency(currency), isManualAccountCurrency(currency), currency);
+  }
+});
 
 test('SimpleFIN passes only the exact action fields and projects private preview data', async () => {
   const calls = [];
@@ -219,6 +230,30 @@ test('choosing a preview account hands off the normalized rows and clears the pr
   assert.deepEqual(app.ui.chosen, [account]);
   assert.equal(app.ui.buttons.has('Open SimpleFIN'), true);
   assert.doesNotMatch(app.ui.text.join(' '), /Fictional checking/);
+});
+
+test('the preview explains skipped currencies and keeps eligible accounts available for review', async () => {
+  for (const accounts of [[account], []]) {
+    const app = harness(async (_name, { body }) => ok(body.action === 'read' ? {
+      ...status, snapshot: { accounts, warnings: ['unsupported_currency'], skippedPendingCount: 0 },
+    } : status));
+    app.render();
+    app.press('Open SimpleFIN');
+    app.render();
+    await app.settle();
+    app.press('Preview transactions');
+    await app.settle();
+    const copy = app.ui.text.join(' ');
+    assert.match(copy, /Accounts in currencies that Mintea cannot import were skipped/);
+    assert.doesNotMatch(copy, /SimpleFIN returned no accounts/);
+    if (accounts.length) {
+      app.press('Review this account');
+      assert.deepEqual(app.ui.chosen, [account]);
+    } else {
+      assert.match(copy, /This preview has no accounts in currencies Mintea can import/);
+      assert.equal(app.ui.buttons.has('Review this account'), false);
+    }
+  }
 });
 
 test('tokens are cleared immediately and a lost claim reply only offers an explicit status check', async () => {

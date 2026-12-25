@@ -1,7 +1,8 @@
 import type { MinteaClient } from '@mintea/core';
 
 export type SimplefinWarning = 'service' | 'service_configuration' | 'authorization' |
-  'connection' | 'connection_authentication' | 'account' | 'account_failed' | 'account_incomplete' | 'rate_limited' | 'unknown';
+  'connection' | 'connection_authentication' | 'account' | 'account_failed' | 'account_incomplete' |
+  'unsupported_currency' | 'rate_limited' | 'unknown';
 
 export const simplefinWarningCopy: Readonly<Record<SimplefinWarning, string>> = {
   service: 'SimpleFIN reported a service issue.',
@@ -12,6 +13,7 @@ export const simplefinWarningCopy: Readonly<Record<SimplefinWarning, string>> = 
   account: 'Some account information may be missing.',
   account_failed: 'Some accounts could not be loaded.',
   account_incomplete: 'Some posted transactions may be missing.',
+  unsupported_currency: 'Accounts in currencies that Mintea cannot import were skipped.',
   rate_limited: 'SimpleFIN is limiting requests. Allow time before refreshing.',
   unknown: 'SimpleFIN reported a warning. Review your connection for details.',
 };

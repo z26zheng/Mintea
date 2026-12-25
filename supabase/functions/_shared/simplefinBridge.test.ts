@@ -126,6 +126,20 @@ Deno.test('normalizes signed exact cents, timezone, pending, duplicate records a
     warnings: ['connection_authentication', 'account_incomplete', 'account', 'rate_limited'], skippedPendingCount: 1 });
 });
 
+Deno.test('omits unsupported currencies before reading their amounts and still returns supported accounts', async () => {
+  const raw = sample();
+  const unsupported = [
+    { ...raw, currency: 'KWD', balance: '1.234', 'available-balance': '0.001',
+      transactions: [{ ...raw.transactions[0], amount: '0.005' }] },
+    { ...raw, currency: 'JPY', balance: '1234', transactions: [] },
+  ];
+  const preview = (accounts: unknown[]) => readSimplefinAccounts(access, { timeZone: 'UTC', now,
+    fetch: () => Promise.resolve(response(accounts)) });
+  const supported = await preview([raw]);
+  equal(await preview([unsupported[0], raw, unsupported[1]]), { ...supported, warnings: ['unsupported_currency'] });
+  equal(await preview(unsupported), { accounts: [], warnings: ['unsupported_currency'], skippedPendingCount: 0 });
+});
+
 Deno.test('rejects inconsistent source IDs, unsafe amounts, unknown currencies and invalid dates', async () => {
   const raw = sample();
   for (const accounts of [
