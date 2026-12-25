@@ -1986,7 +1986,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         setMovePreparationError('stale');
         return;
       }
-      if (selection === 'unavailable') return;
+      // Keep the issued authorization while the account or preview read settles.
+      // Confirmation checks both reads again before sending the move.
       const decision = { ...accountAccess, source: accountName, destination: label, request };
       liveMoveReview.current = decision;
       setMoveDecision(decision);
