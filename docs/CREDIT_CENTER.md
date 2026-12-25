@@ -37,7 +37,11 @@ If a save or removal loses its reply, check the latest entry before
 trying again. A temporary network error lets you keep editing in the
 same session. Refresh before exporting. Losing access to the journal or
 switching accounts clears the private view. A fresh sign-in starts a
-new workspace, even when the same person signs in again. If you leave
+new workspace, even when the same person signs in again. On the web,
+an unfinished score or review date can reopen after a tab switch shorter
+than two minutes. Mintea first checks your current access and saved history.
+The draft stays in memory, and any review-date confirmation starts over.
+Leaving Credit center or changing access clears the draft. If you leave
 Credit center, hide the app or lock it while Mintea is preparing a file,
 return to the journal and start the export again. Returning to the screen
 does not resume the earlier download. Files already handed to another

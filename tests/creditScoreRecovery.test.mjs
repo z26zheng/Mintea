@@ -5,6 +5,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import * as creditAccess from '../apps/mintea/lib/creditAccess.ts';
 import * as journalDomain from '../packages/core/src/domain/creditJournal.ts';
+import { createCreditDraft } from '../apps/mintea/components/credit/creditDraft.ts';
 
 const original = { id: 'score-1', revision: 1, score: 700, asOf: '2026-12-01', bureau: 'Experian', model: 'FICO_SCORE_8' };
 const initial = { userId: 'reader', today: '2026-12-24', entries: [original], reviewed: {}, reviewRevisions: {} };
@@ -28,7 +29,7 @@ function findProps(element, matches) {
   return findProps(element.props.children, matches) ?? findProps(element.props.footer, matches);
 }
 
-function workspace(journal = initial) {
+function workspace(journal = initial, continuity = {}) {
   const states = [];
   const refs = [];
   let stateIndex = 0;
@@ -63,7 +64,7 @@ function workspace(journal = initial) {
   const requests = [];
   const writes = [];
   const props = {
-    journal, navigation: { choice: '', limit: 8 }, busy: false, refreshNeeded: null,
+    journal, navigation: { choice: '', limit: 8 }, busy: false, refreshNeeded: null, ...continuity,
     async commit(change) {
       writes.push(change);
       if (writes.length === 1) throw new Error('Couldn’t confirm the change.');
@@ -95,7 +96,7 @@ function workspace(journal = initial) {
   return { fresh, props, requests, writes, query, press, render };
 }
 
-function reportWorkspace() {
+function reportWorkspace(continuity = {}) {
   const states = [];
   const refs = [];
   let stateIndex;
@@ -135,7 +136,7 @@ function reportWorkspace() {
     return Promise.resolve(name === 'read_credit_journal' ? { data: remote.data } : { error: remote.writeError });
   } };
   const props = {
-    journal: fresh, busy: false, navigation: { expanded: 'Equifax' }, refreshNeeded: null,
+    journal: fresh, busy: false, navigation: { expanded: 'Equifax' }, refreshNeeded: null, ...continuity,
     commit: change => changeCreditJournal(client, props.journal, change),
     async checkLatest() {
       props.journal = await getCreditJournal(client, initial.userId);
@@ -581,6 +582,8 @@ async function creditRoute({ platform = 'ios' } = {}) {
   let refIndex;
   let renderingAccess = false;
   let updateAccess = false;
+  let accessLayout;
+  let nextAccessLayout;
   let scene;
   let cleanups = [];
   const node = (type, props, key) => ({ type, props, key });
@@ -594,6 +597,17 @@ async function creditRoute({ platform = 'ios' } = {}) {
       writes.push([name, input]);
       return reader.write ? reader.write(signal) : { status: 200, error: null };
     } };
+  } };
+  const routeEvents = new EventTarget();
+  const route = { isFocused: () => reader.focused, addListener(event, listener) {
+    routeEvents.addEventListener(event, listener);
+    return () => routeEvents.removeEventListener(event, listener);
+  } };
+  const membership = { revision: 0, status: 'ready' };
+  const accessEvents = new EventTarget();
+  const monitor = { getSnapshot: () => membership, subscribe(listener) {
+    accessEvents.addEventListener('change', listener);
+    return () => accessEvents.removeEventListener('change', listener);
   } };
   const requestDeadline = load('../apps/mintea/lib/requestDeadline.ts', {});
   const fileHandoff = load('../apps/mintea/lib/fileHandoff.ts', { './requestDeadline': requestDeadline }, browserDocument, browserWindow);
@@ -632,12 +646,15 @@ async function creditRoute({ platform = 'ios' } = {}) {
         const index = stateIndex++;
         if (!(index in state)) state[index] = typeof value === 'function' ? value() : value;
         return [state[index], next => {
-          state[index] = next;
+          state[index] = typeof next === 'function' ? next(state[index]) : next;
           if (renderingAccess) updateAccess = true;
         }];
       },
       useCallback: callback => callback,
-      useLayoutEffect: effect => mount.push(effect),
+      useLayoutEffect(effect, deps) {
+        if (renderingAccess) nextAccessLayout = { effect, deps };
+        else mount.push(effect);
+      },
       useEffect() {},
     },
     'react/jsx-runtime': { jsx: node, jsxs: node },
@@ -646,11 +663,12 @@ async function creditRoute({ platform = 'ios' } = {}) {
       AppState: { get currentState() { return reader.appState; } }, Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View',
     },
     '@tanstack/react-query': { useQuery: () => ({}), onlineManager: { isOnline: () => reader.online } },
-    'expo-router': { useIsFocused: () => reader.focused, useNavigation: () => ({ isFocused: () => reader.focused }) },
+    'expo-router': { useIsFocused: () => reader.focused, useNavigation: () => route },
     '@mintea/core': { ...journalDomain, ...journalApi, profileQuery() {} },
     '../components/credit/CreditReportSession': { CreditReportSession: 'CreditReportSession' },
     '../components/credit/CreditReports': { CreditReports: 'CreditReports' },
     '../components/credit/CreditScores': { CreditScores: 'CreditScores', CreditScoreHelp: 'CreditScoreHelp' },
+    '../components/credit/creditDraft': { createCreditDraft },
     '../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Loading: 'Loading', ModalHeader: 'ModalHeader', Screen: 'Screen' },
     '../lib/auth': { useAuth: () => {
@@ -658,6 +676,7 @@ async function creditRoute({ platform = 'ios' } = {}) {
       return { client, queryViewer: initial.userId, session: { user: { id: initial.userId } }, sessionScope: scope,
         isCurrentSession: () => reader.current && scope === reader.scope };
     } },
+    '../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, monitor, ...membership }) },
     '../lib/breakpoints': { useBreakpoint: () => ({ width: 320, fontScale: 1 }) },
     '../lib/deviceLock': { useDeviceLock: () => device },
     '../lib/deviceLockState': { deviceLockCoversSession: (lock) => Boolean(lock.locked) },
@@ -685,6 +704,11 @@ async function creditRoute({ platform = 'ios' } = {}) {
       next = access.type(access.props);
       renderingAccess = false;
     } while (updateAccess);
+    if (nextAccessLayout && (!accessLayout ||
+      nextAccessLayout.deps.some((value, index) => value !== accessLayout.deps[index]))) {
+      accessLayout?.dispose?.();
+      accessLayout = { ...nextAccessLayout, dispose: nextAccessLayout.effect() };
+    }
 
     const replaced = scene?.key !== next?.key;
     if (replaced) {
@@ -709,12 +733,149 @@ async function creditRoute({ platform = 'ios' } = {}) {
   await new Promise(setImmediate);
   return { reader, reads, writes, files, handoffs, focus, scores, find, refresh, render, close, scene: () => scene,
     browserBlur: () => browserWindow.dispatchEvent(new Event('blur')),
+    pageHide: () => browserWindow.dispatchEvent(new Event('pagehide')),
+    routeBlur: () => routeEvents.dispatchEvent(new Event('blur')),
+    changeAccess(next) {
+      Object.assign(membership, next);
+      accessEvents.dispatchEvent(new Event('change'));
+    },
     changeVisibility(visible) {
       reader.visible = visible;
       browserDocument.dispatchEvent(new Event('visibilitychange'));
     },
   };
 }
+
+const manualDraft = { kind: 'score', original: { id: original.id, revision: original.revision },
+  fields: { bureau: original.bureau, model: original.model, date: original.asOf, score: '735' } };
+
+test('a brief web tab switch restores only manual fields after a fresh journal read', async () => {
+  const screen = await creditRoute({ platform: 'web' });
+  screen.scores().rememberDraft(manualDraft);
+  screen.changeVisibility(false);
+  assert.equal(screen.render(), null);
+  const read = Promise.withResolvers();
+  screen.reader.read = () => read.promise;
+  screen.changeVisibility(true);
+  assert.equal(screen.scores(), undefined);
+  read.resolve({ status: 200, error: null, data: initial });
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.scores().restored, manualDraft);
+  assert.equal(screen.find('CreditReports').restored, undefined);
+  assert.deepEqual(screen.reads, ['reader', 'reader']);
+  assert.deepEqual(screen.writes, []);
+  screen.close();
+});
+
+test('a read started before a tab switch cannot claim the held manual draft', async () => {
+  const screen = await creditRoute({ platform: 'web' });
+  screen.scores().rememberDraft(manualDraft);
+  const earlier = Promise.withResolvers();
+  screen.reader.read = () => earlier.promise;
+  const refresh = screen.refresh();
+  screen.changeVisibility(false);
+  screen.changeVisibility(true);
+  earlier.resolve({ status: 200, error: null, data: initial });
+  await refresh;
+
+  screen.reader.read = undefined;
+  screen.render();
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.scores().restored, manualDraft);
+  assert.deepEqual(screen.reads, ['reader', 'reader', 'reader']);
+  screen.close();
+});
+
+test('access rotation before a tab switch and dismissal during a recheck discard the draft', async () => {
+  for (const rotateBeforeHide of [true, false]) {
+    const screen = await creditRoute({ platform: 'web' });
+    screen.scores().rememberDraft(manualDraft);
+    if (rotateBeforeHide) screen.changeAccess({ revision: 1 });
+    screen.changeVisibility(false);
+    assert.equal(screen.render(), null);
+    const read = Promise.withResolvers();
+    screen.reader.read = () => read.promise;
+    screen.changeVisibility(true);
+    assert.equal(screen.scores(), undefined);
+    if (!rotateBeforeHide) screen.routeBlur();
+    read.resolve({ status: 200, error: null, data: initial });
+    await new Promise(setImmediate);
+    assert.equal(screen.scores().restored, undefined);
+    screen.close();
+  }
+});
+
+test('manual drafts expire with a changed revision, access loss, page exit, session change, or failed read', async () => {
+  for (const interrupt of [
+    screen => { screen.reader.journal = { ...initial, entries: [{ ...original, revision: 2 }] }; },
+    screen => { screen.changeAccess({ revision: 1 }); },
+    screen => { screen.changeAccess({ status: 'unavailable' }); screen.changeAccess({ status: 'ready' }); },
+    screen => { screen.pageHide(); },
+    screen => { screen.routeBlur(); },
+    screen => { screen.reader.scope = {}; },
+    screen => { screen.reader.locked = true; },
+    screen => { screen.reader.read = () => ({ status: 503, error: { code: 'PGRST000' }, data: null }); },
+  ]) {
+    const screen = await creditRoute({ platform: 'web' });
+    screen.scores().rememberDraft(manualDraft);
+    screen.changeVisibility(false);
+    assert.equal(screen.render(), null);
+    interrupt(screen);
+    screen.changeVisibility(true);
+    screen.render();
+    await new Promise(setImmediate);
+    // A failed first return may be followed by a later successful refresh.
+    screen.reader.read = undefined;
+    await screen.refresh();
+    assert.equal(screen.scores().restored, undefined);
+    assert.deepEqual(screen.writes, []);
+    screen.close();
+  }
+});
+
+test('a return read finishing at the two-minute limit discards the manual draft', (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const draft = createCreditDraft();
+  const monitor = {};
+  draft.remember(manualDraft, monitor, 0);
+  let watching = true;
+  draft.hold(monitor, 0, () => true, () => () => { watching = false; });
+  const restore = draft.prepareRestore();
+  now = 120_000;
+  assert.equal(restore(initial), null);
+  assert.equal(watching, false);
+});
+
+test('manual fields reopen in their editor without restoring a review confirmation', async () => {
+  const received = [];
+  const scores = workspace(initial, { restored: manualDraft, rememberDraft: (value) => received.push(value) });
+  assert.equal(scores.query('Field', 'Credit score').value, '735');
+  scores.query('Field', 'Credit score').onChangeText('740');
+  assert.equal(received.at(-1).fields.score, '740');
+  await scores.press('Button', 'Save changes');
+  assert.equal(received.at(-1), null);
+
+  const reports = reportWorkspace({ restored: { kind: 'review', bureau: 'Equifax', date: '2026-12-18', revision: 1 },
+    rememberDraft: (value) => received.push(value) });
+  assert.equal(reports.query('DateInput', 'Report review date').value, '2026-12-18');
+  assert.equal(reports.query('Button', 'Save date'), undefined);
+  reports.query('DateInput', 'Report review date').onChange('2026-12-19');
+  assert.equal(received.at(-1).date, '2026-12-19');
+  await reports.press('Review date change');
+  await reports.press('Save date');
+  assert.equal(received.at(-1), null);
+});
+
+test('removing the last score leaves a mounted heading for dialog focus return', async () => {
+  const scores = workspace();
+  scores.props.commit = async () => { scores.props.journal = { ...initial, entries: [] }; };
+  await scores.press('Pressable', 'Remove score 700 on 2026-12-01');
+  const { fallback } = scores.query('DialogFocusReturn', undefined);
+  assert.equal(fallback, scores.query('Text', 'Your scores').ref);
+  await scores.press('Button', 'Remove score');
+  assert.equal(fallback, scores.query('Section', 'What to record').ref);
+});
 
 test('a credit export checks the journal immediately before handoff and rejects a newly changed copy', async () => {
   const screen = await creditRoute();
@@ -815,6 +976,8 @@ test('a browser blur or brief hide cancels credit export during verification and
 
       screen.reader.read = undefined;
       screen.reader.waitForFileLock = undefined;
+      screen.render();
+      await new Promise(setImmediate); // A tab hide starts a fresh journal read.
       // Runs after the click and onHandoff, before saveTextFile settles.
       screen.reader.afterFileHandoff = interrupt;
       await screen.scores().download();

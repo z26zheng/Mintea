@@ -9,8 +9,10 @@ import {
 import { CreditReportSession } from '../components/credit/CreditReportSession';
 import { CreditReports } from '../components/credit/CreditReports';
 import { CreditScoreHelp, CreditScores } from '../components/credit/CreditScores';
+import { createCreditDraft, type CreditManualDraft } from '../components/credit/creditDraft';
 import { RequireAuth } from '../components/RequireAuth';
 import { Button, ErrorNotice, Loading, ModalHeader, Screen } from '../components/ui';
+import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { useAuth } from '../lib/auth';
 import { useBreakpoint } from '../lib/breakpoints';
 import { useDeviceLock } from '../lib/deviceLock';
@@ -20,13 +22,11 @@ import { withRequestDeadline } from '../lib/requestDeadline';
 import { saveTextFile } from '../lib/saveFile';
 import { useDismiss } from '../lib/useDismiss';
 
-// Retain only navigation while away. Never keep the journal, a disclosure,
-// a code, an open editor or a report outside the protected workspace.
 type CreditNavigation = { y: number; expanded: CreditBureau | null; choice: string; limit: number };
 
 function creditScene(scope: object, generation = 0) {
   const navigation: CreditNavigation = { y: 0, expanded: null, choice: '', limit: 8 };
-  return { scope, generation, navigation };
+  return { scope, generation, navigation, draft: createCreditDraft() };
 }
 
 function isCreditForeground() {
@@ -34,16 +34,19 @@ function isCreditForeground() {
     : AppState.currentState === 'active';
 }
 
-function CreditWorkspace({ viewer, navigation, helpTarget }: {
+function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
   viewer: string; navigation: CreditNavigation; helpTarget: React.RefObject<View | null>;
+  draft: ReturnType<typeof createCreditDraft>;
 }) {
   const { client, isCurrentSession } = useAuth();
+  const access = useAccountAccess();
   const route = useNavigation();
   const device = useDeviceLock();
   const dismiss = useDismiss('/(tabs)/accounts');
   const { width, fontScale } = useBreakpoint();
   const twoColumns = width / Math.max(1, fontScale) >= 930;
   const [journal, setJournal] = useState<CreditJournal | null>(null);
+  const [restored, setRestored] = useState<CreditManualDraft | null>(null);
   const [readState, setReadState] = useState<'loading' | 'ready' | 'stale' | 'unavailable'>('loading');
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -90,14 +93,17 @@ function CreditWorkspace({ viewer, navigation, helpTarget }: {
   }, []);
 
   const markReadFailure = useCallback((transient: boolean) => {
+    draft.clear();
+    setRestored(null);
     ready.current = false;
     if (!transient) setJournal(null);
     setReadState(transient ? 'stale' : 'unavailable');
-  }, []);
+  }, [draft]);
 
   const reload = useCallback(async (rechecking = false) => {
     if (!isCurrent() || pendingRead.current) return null;
     const controller = new AbortController();
+    const restore = draft.prepareRestore();
     pendingRead.current = controller;
     ready.current = false;
     setReading(true);
@@ -106,6 +112,8 @@ function CreditWorkspace({ viewer, navigation, helpTarget }: {
       const data = await withRequestDeadline((signal) => getCreditJournal(client, viewer, signal),
         'Couldn’t check your latest history. Try again.', 12_000, controller);
       if (!isCurrent() || pendingRead.current !== controller) return null;
+      const resumed = restore?.(data);
+      if (resumed) setRestored(resumed);
       acceptJournal(data);
       return data;
     } catch (problem) {
@@ -122,11 +130,12 @@ function CreditWorkspace({ viewer, navigation, helpTarget }: {
         if (isCurrent()) setReading(false);
       }
     }
-  }, [acceptJournal, client, isCurrent, markReadFailure, viewer]);
+  }, [acceptJournal, client, draft, isCurrent, markReadFailure, viewer]);
 
   useLayoutEffect(() => {
     active.current = true;
     setJournal(null);
+    setRestored(null);
     setReadState('loading');
     setBusy(false);
     void reload();
@@ -181,6 +190,8 @@ function CreditWorkspace({ viewer, navigation, helpTarget }: {
     if (!journal || !isCurrent() || !isCurrentSession() || !ready.current || pendingWrite.current || pendingRead.current) {
       throw new Error('Check your latest credit history before continuing.');
     }
+    draft.clear();
+    setRestored(null);
     if (!onlineManager.isOnline()) {
       markReadFailure(true);
       throw new Error('Reconnect and check your latest credit history before continuing.');
@@ -257,6 +268,17 @@ function CreditWorkspace({ viewer, navigation, helpTarget }: {
     void reload();
   }
 
+  function rememberDraft(value: CreditManualDraft | null) {
+    if (Platform.OS !== 'web' || !isCreditForeground() || !route.isFocused() || !isCurrent()) return;
+    setRestored(null);
+    if (!value) { draft.clear(); return; }
+    const verified = access?.monitor.getSnapshot();
+    if (readState === 'ready' && !pendingWrite.current && access?.managed &&
+        verified?.status === 'ready' && verified.revision === access.revision) {
+      draft.remember(value, access.monitor, verified.revision);
+    } else draft.clear();
+  }
+
   const refreshNeeded = reading || readState === 'stale' ? { pending: reading, retry: refresh } : null;
   return (
     <Screen maxWidth="5xl">
@@ -276,6 +298,7 @@ function CreditWorkspace({ viewer, navigation, helpTarget }: {
         <View ref={content} collapsable={false} className={twoColumns ? 'flex-row items-start gap-5' : 'gap-4'}>
           <View className={twoColumns ? 'min-w-0 flex-[1.35] gap-4' : 'gap-4'}>
             {journal ? <CreditScores journal={journal} navigation={navigation} busy={busy} commit={run} download={() => run(null)} checkLatest={checkLatest}
+                restored={restored?.kind === 'score' ? restored : undefined} rememberDraft={rememberDraft}
                 refreshNeeded={refreshNeeded} />
               : readState !== 'loading' && !reading
                 ? <ErrorNotice message="Your score history couldn’t load. The score guide and official report links are still available." onRetry={refresh} />
@@ -283,6 +306,7 @@ function CreditWorkspace({ viewer, navigation, helpTarget }: {
           </View>
           <View className={twoColumns ? 'min-w-0 flex-1 gap-4' : 'gap-4'}>
             <CreditReports key={journal ? 'private' : 'public'} journal={journal} navigation={navigation} commit={run} checkLatest={checkLatest} busy={busy}
+              restored={restored?.kind === 'review' ? restored : undefined} rememberDraft={rememberDraft}
               heading={reportHeading} refreshNeeded={refreshNeeded} />
             <CreditReportSession viewer={viewer} reveal={reveal} />
           </View>
@@ -294,29 +318,73 @@ function CreditWorkspace({ viewer, navigation, helpTarget }: {
 
 function CreditAccess() {
   const focused = useIsFocused();
+  const route = useNavigation();
   const helpTarget = useRef<View>(null);
   const { isCurrentSession, queryViewer, retainingSession, session, sessionScope } = useAuth();
   const [scene, setScene] = useState(() => creditScene(sessionScope));
   const device = useDeviceLock();
+  const access = useAccountAccess();
+  const monitor = access?.managed ? access.monitor : undefined;
   const [foreground, setForeground] = useState(isCreditForeground);
+  const [tabGeneration, setTabGeneration] = useState(0);
+  const { draft } = scene;
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const visibility = () => {
+      const visible = isCreditForeground();
+      if (!visible) {
+        setTabGeneration((generation) => generation + 1);
+        const revision = monitor?.getSnapshot().revision;
+        const unlocked = () => {
+          const lock = device?.getSnapshot();
+          return !lock || (lock.appState === 'active' && !deviceLockCoversSession(lock, queryViewer ?? null));
+        };
+        const current = () => route.isFocused() && isCurrentSession() && unlocked() &&
+          monitor?.getSnapshot().status === 'ready' && monitor.getSnapshot().revision === revision;
+        if (monitor && revision !== undefined && queryViewer === session?.user.id && !retainingSession && current()) {
+          draft.hold(monitor, revision, () => isCreditForeground() && current(), (discard) => {
+            const stop = monitor.subscribe(() => {
+              const next = monitor.getSnapshot();
+              if (next.revision !== revision || next.status === 'unavailable') discard();
+            });
+            const blur = route.addListener('blur', discard);
+            window.addEventListener('pagehide', discard);
+            return () => { stop(); blur(); window.removeEventListener('pagehide', discard); };
+          });
+        } else draft.clear();
+      }
+      setForeground(visible);
+    };
+    // Capture the last verified revision before the account boundary pauses on hide.
+    document.addEventListener('visibilitychange', visibility, true);
+    setForeground(isCreditForeground());
+    const discard = () => draft.clear();
+    const blur = route.addListener('blur', discard);
+    window.addEventListener('pagehide', discard);
+    return () => {
+      blur();
+      document.removeEventListener('visibilitychange', visibility, true);
+      window.removeEventListener('pagehide', discard);
+    };
+  }, [device, draft, isCurrentSession, monitor, queryViewer, retainingSession, route, session?.user.id]);
+
   useEffect(() => {
-    if (Platform.OS === 'web') {
-      const visibility = () => setForeground(document.visibilityState === 'visible');
-      document.addEventListener('visibilitychange', visibility);
-      visibility();
-      return () => document.removeEventListener('visibilitychange', visibility);
-    }
+    if (Platform.OS === 'web') return;
     const listener = AppState.addEventListener('change', state => setForeground(state === 'active'));
     setForeground(AppState.currentState === 'active');
     return () => listener.remove();
   }, []);
   if (scene.scope !== sessionScope) {
+    draft.clear();
     setScene(creditScene(sessionScope, scene.generation + 1));
     return null;
   }
   const locked = device && (device.appState !== 'active' || deviceLockCoversSession(device, session?.user.id ?? null));
+  if (!focused || locked || retainingSession || !queryViewer || queryViewer !== session?.user.id || !isCurrentSession() ||
+      access?.status === 'unavailable') draft.clear();
   return focused && foreground && !locked && queryViewer && !retainingSession && queryViewer === session?.user.id && isCurrentSession()
-    ? <CreditWorkspace viewer={queryViewer} navigation={scene.navigation} helpTarget={helpTarget} key={scene.generation + ':' + (device?.nativeResumeGeneration ?? 0)} /> : null;
+    ? <CreditWorkspace viewer={queryViewer} navigation={scene.navigation} helpTarget={helpTarget} draft={draft}
+      key={`${scene.generation}:${tabGeneration}:${device?.nativeResumeGeneration ?? 0}`} /> : null;
 }
 
 export default function Credit() {

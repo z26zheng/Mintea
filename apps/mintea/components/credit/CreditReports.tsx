@@ -11,6 +11,7 @@ import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Button, Card, DecorativeIcon } from '../ui';
 import { CreditCheckInCalendar } from './CreditCheckInCalendar';
 import { CreditRefreshNotice, detail, emphasis, OfficialLink, ring, Section, type CreditRefresh } from './CreditParts';
+import type { CreditManualDraft } from './creditDraft';
 
 type ReviewDraft = { bureau: CreditBureau; original: string | null; date: string | null; revision: number };
 type ReviewDialog =
@@ -22,14 +23,19 @@ function savedDateText(date: string | null) {
   return date ? 'Saved review date: ' + formatFullDate(date) + '.' : 'No review date is saved.';
 }
 
-export function CreditReports({ journal, commit, checkLatest, busy, navigation, heading, refreshNeeded }: {
+export function CreditReports({ journal, commit, checkLatest, busy, navigation, heading, refreshNeeded, restored, rememberDraft }: {
   navigation: { expanded: CreditBureau | null };
   journal: CreditJournal | null; commit: (change: CreditReviewChange) => Promise<void>;
   checkLatest: () => Promise<CreditJournal | null>; busy: boolean;
   heading?: RefObject<Text | null>; refreshNeeded: CreditRefresh | null;
+  restored?: Extract<CreditManualDraft, { kind: 'review' }>;
+  rememberDraft?: (draft: CreditManualDraft | null) => void;
 }) {
-  const [expanded, setExpanded] = useState<CreditBureau | null>(navigation.expanded);
-  const [dialog, setDialog] = useState<ReviewDialog | null>(null);
+  const resumed = restored && journal && (journal.reviewRevisions[restored.bureau] ?? 0) === restored.revision ? restored : null;
+  const [expanded, setExpanded] = useState<CreditBureau | null>(resumed?.bureau ?? navigation.expanded);
+  const [dialog, setDialog] = useState<ReviewDialog | null>(resumed && journal ? { step: 'edit', draft: {
+    bureau: resumed.bureau, date: resumed.date, revision: resumed.revision, original: journal.reviewed[resumed.bureau] ?? null,
+  } } : null);
   const selected = useRef<View>(null);
   const reviewDate = useRef<TextInput>(null);
   const status = useRef<Text>(null);
@@ -38,6 +44,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
 
   function openEditor(bureau: CreditBureau, clear = false) {
     if (!journal || busy || refreshNeeded || working.current) return;
+    rememberDraft?.(null);
     const original = journal.reviewed[bureau] ?? null;
     setDialog({ step: clear ? 'confirm' : 'edit', draft: {
       bureau, original, revision: journal.reviewRevisions[bureau] ?? 0,
@@ -47,6 +54,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
 
   async function apply() {
     if (dialog?.step !== 'confirm' || issue || busy || refreshNeeded || working.current) return;
+    rememberDraft?.(null);
     const { draft } = dialog;
     working.current = true;
     try {
@@ -142,7 +150,9 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
           <DialogFocusReturn fallback={selected} />
           <BudgetDialog title={dialog.step === 'edit' ? 'Review date' : dialog.step === 'confirm' ?
             (dialog.draft.date === null ? 'Confirm clear' : 'Confirm review date') : 'Latest review date'}
-            subtitle={dialog.draft.bureau} busy={busy} close={() => { if (!working.current) setDialog(null); }}
+            subtitle={dialog.draft.bureau} busy={busy} close={() => {
+              if (!working.current) { rememberDraft?.(null); setDialog(null); }
+            }}
             focusKey={dialog.step} focusTarget={dialog.step === 'edit' ? reviewDate
               : dialog.step === 'check' || dialog.step === 'matched' ? status : undefined}
             footer={dialog.step === 'edit' ? (
@@ -160,7 +170,12 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
             {dialog.step === 'edit' ? (
               <DateInput ref={reviewDate} label="Report review date" today={journal.today} min="2000-01-01" max={journal.today}
                 value={dialog.draft.date ?? ''} editable={!busy} error={dialog.draft.date ? issue ?? undefined : undefined}
-                onChange={date => setDialog({ step: 'edit', draft: { ...dialog.draft, date } })} />
+                onChange={date => {
+                  const { bureau, revision, original } = dialog.draft;
+                  if (date !== original) rememberDraft?.({ kind: 'review', bureau, revision, date });
+                  else rememberDraft?.(null);
+                  setDialog({ step: 'edit', draft: { ...dialog.draft, date } });
+                }} />
             ) : dialog.step === 'confirm' ? (
               <View className="gap-2">
                 {dialog.refreshed ? <Text className={detail}>Review the current date before confirming again.</Text> : null}

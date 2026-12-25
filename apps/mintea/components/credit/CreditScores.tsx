@@ -12,26 +12,36 @@ import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Button, Card, DecorativeIcon, Field } from '../ui';
 import { CreditOptions, CreditRefreshNotice, detail, emphasis, ReportIllustration, ring, ScoreLine, Section, type CreditRefresh } from './CreditParts';
+import type { CreditManualDraft, ScoreFields } from './creditDraft';
 
-type Dialog = { action: 'edit'; original: ScoreEntry | null } | { action: 'remove'; original: ScoreEntry } | { action: 'export' };
+type Dialog = { action: 'edit'; original: ScoreEntry | null; fields?: ScoreFields } | { action: 'remove'; original: ScoreEntry } | { action: 'export' };
 type ScoreRecovery = ScoreRecheck | { kind: 'check'; change: ScoreChange; error: string };
 type History = ReturnType<typeof creditHistories>[number];
 const bureauChoices = creditBureaus.map(id => ({ id, name: id }));
 const modelChoices = (Object.keys(creditModels) as CreditModel[]).map(id => ({ id, name: creditModels[id] }));
 
-function ScoreForm({ journal, original, save, busy, close, recovery, recoveryText, recoveryKind, blocked, finished }: {
+function ScoreForm({ journal, original, initial, change, save, busy, close, recovery, recoveryText, recoveryKind, blocked, finished }: {
   journal: CreditJournal; original: ScoreEntry | null;
+  initial?: ScoreFields; change: (fields: ScoreFields) => void;
   save: (value: ScoreInput) => void; busy: boolean; close: () => void;
   recovery: ReactNode; recoveryText: RefObject<Text | null>; recoveryKind: ScoreRecovery['kind'] | undefined;
   blocked: boolean; finished: boolean;
 }) {
-  const [bureau, setBureau] = useState<CreditBureau | null>(original?.bureau ?? null);
-  const [model, setModel] = useState<CreditModel | null>(original?.model ?? null);
-  const [date, setDate] = useState(original?.asOf ?? '');
-  const [score, setScore] = useState(original ? String(original.score) : '');
+  const [fields, setFields] = useState<ScoreFields>(initial ?? {
+    bureau: original?.bureau ?? null, model: original?.model ?? null, date: original?.asOf ?? '', score: original ? String(original.score) : '',
+  });
+  const current = useRef(fields);
+  const { bureau, model, date, score } = fields;
   const value = useRef<TextInput>(null);
   const [issue, setIssue] = useState('');
   const readOnly = busy || recoveryKind === 'check' || finished;
+  function edit(update: Partial<ScoreFields>) {
+    if (readOnly) return;
+    const next = { ...current.current, ...update };
+    current.current = next;
+    setFields(next);
+    if (!recoveryKind) change(next);
+  }
   const submit = () => {
     if (busy || blocked) return;
     if (!bureau || !model) { setIssue('Choose the bureau and model printed with your score.'); return; }
@@ -50,13 +60,13 @@ function ScoreForm({ journal, original, save, busy, close, recovery, recoveryTex
     <BudgetDialog title={original ? 'Edit score' : 'Add a score'} close={close} busy={busy}
       focusKey={recoveryKind} focusTarget={recoveryKind ? recoveryText : value}>
       <Text className={detail}>Copy a score you already have from a lender or bureau. Use the model and date shown with it. Only you can see this history.</Text>
-      <Field label="Credit score" ref={value} value={score} onChangeText={setScore} editable={!readOnly} inputMode="numeric"
+      <Field label="Credit score" ref={value} value={score} onChangeText={(score) => edit({ score })} editable={!readOnly} inputMode="numeric"
         placeholder="300–850" maxLength={4} autoComplete="off" keyboardType="number-pad" />
-      <CreditOptions label="Credit bureau" options={bureauChoices} current={bureau} disabled={readOnly} change={setBureau} />
-      <CreditOptions label="Scoring model" options={modelChoices} current={model} disabled={readOnly} change={setModel} />
+      <CreditOptions label="Credit bureau" options={bureauChoices} current={bureau} disabled={readOnly} change={(bureau) => edit({ bureau })} />
+      <CreditOptions label="Scoring model" options={modelChoices} current={model} disabled={readOnly} change={(model) => edit({ model })} />
       <Text className={detail}>If the model is missing, check with the source before adding the score.</Text>
       <DateInput label="Score date" today={journal.today} min="2000-01-01" max={journal.today}
-        value={date} onChange={setDate} editable={!readOnly} />
+        value={date} onChange={(date) => edit({ date })} editable={!readOnly} />
       {issue ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{issue}</Text> : null}
       {recovery}
       {!finished ? <Button label={original ? 'Save changes' : 'Save score'} onPress={submit}
@@ -178,10 +188,12 @@ function ScoreHero({ history, today, open, disabled }: { history: History | unde
   );
 }
 
-export function CreditScores({ journal, busy, commit, download, checkLatest, navigation, refreshNeeded }: {
+export function CreditScores({ journal, busy, commit, download, checkLatest, navigation, refreshNeeded, restored, rememberDraft }: {
   navigation: { choice: string; limit: number }; refreshNeeded: CreditRefresh | null;
   journal: CreditJournal; busy: boolean; commit: (change: ScoreChange) => Promise<void>; download: () => Promise<void>;
   checkLatest: () => Promise<CreditJournal | null>;
+  restored?: Extract<CreditManualDraft, { kind: 'score' }>;
+  rememberDraft?: (draft: CreditManualDraft | null) => void;
 }) {
   const histories = creditHistories(journal.entries);
   const [choice, select] = useState(navigation.choice);
@@ -189,7 +201,11 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   const history = histories.find(item => item.key === choice) ?? histories[0];
   const [limit, show] = useState(navigation.limit);
   const setLimit = (count: number) => { navigation.limit = count; show(count); };
-  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const restoredOriginal = restored?.original;
+  const original = restoredOriginal ? journal.entries.find(({ id, revision }) =>
+    id === restoredOriginal.id && revision === restoredOriginal.revision) : null;
+  const [dialog, setDialog] = useState<Dialog | null>(restored && original !== undefined
+    ? { action: 'edit', original, fields: restored.fields } : null);
   const [error, setError] = useState('');
   const [recovery, setRecovery] = useState<ScoreRecovery | null>(null);
   const heading = useRef<Text>(null);
@@ -198,10 +214,11 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   const finished = recovery?.kind === 'matches' || recovery?.kind === 'missing';
   const blocked = finished || recovery?.kind === 'check' || recovery?.kind === 'changed';
   const actionsPaused = busy || !!refreshNeeded;
-  const open = (value: Dialog | null) => { setDialog(value); setError(''); setRecovery(null); };
+  const open = (value: Dialog | null) => { rememberDraft?.(null); setDialog(value); setError(''); setRecovery(null); };
   const close = () => { if (!busy) open(null); };
   const apply = async (change: ScoreChange | null) => {
     if (blocked || actionsPaused || working.current) return;
+    rememberDraft?.(null);
     working.current = true;
     setError('');
     try {
@@ -291,7 +308,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
         </Card>
       ) : (
         <Card className="gap-2 p-4 sm:p-5">
-          <Section>What to record</Section>
+          <Section ref={heading}>What to record</Section>
           <Text className={detail}>Check your bank or credit card statement. Look for the score, date, bureau and model together. Lenders may use a different score.</Text>
           <Text className={detail}>Logging a score here never requests your credit file. Your history stays private even in a shared household.</Text>
           {Object.keys(journal.reviewed).length ? <Button label="Export review dates" variant="secondary" disabled={actionsPaused} onPress={() => open({ action: 'export' })} /> : null}
@@ -299,7 +316,10 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
       )}
       {dialog ? <DialogFocusReturn fallback={heading} /> : null}
       {dialog?.action === 'edit' ? (
-        <ScoreForm journal={journal} original={dialog.original} busy={busy} close={close}
+        <ScoreForm journal={journal} original={dialog.original} initial={dialog.fields} busy={busy} close={close}
+          change={(fields) => rememberDraft?.({ kind: 'score', fields, original: dialog.original && {
+            id: dialog.original.id, revision: dialog.original.revision,
+          } })}
           recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind} blocked={blocked || !!refreshNeeded} finished={finished}
           save={input => void apply({ action: 'save', input, original: dialog.original })} />
       ) : dialog ? (
