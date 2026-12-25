@@ -16,7 +16,7 @@ import { commitSessionExit } from './commitSessionExit';
 import { authSessionKey, sessionDataClient, withSignInEmailClient, withSignInMfaClient, withWebOAuthClient, type MfaOperation } from './supabase';
 import { emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
 import {
-  browserExitWarning, createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId,
+  browserExitWarning, createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, requestAuthCommandLock,
   sessionRequiresPasswordRecovery, storedAccessToken, storedPasswordRecovery, webExchangeKey, withPasswordRecovery, type AuthStorageEntry,
 } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
@@ -86,6 +86,7 @@ type RestoreIssue = StoredSignIn | 'unavailable';
 type SignInRestore = {
   afterAuthLink: boolean;
   canForget: boolean;
+  startingUp?: true;
   retry: () => Promise<void>;
   forget: () => Promise<void>;
 };
@@ -393,11 +394,14 @@ async function requestWebPasswordSignIn(credentials: { email: string; password: 
   if (!authSessionKey || !await sessionStorage.updateIfCurrent(authSessionKey, vacant, [reservation])) throw changed();
 
   let committed = false;
+  const transport = new AbortController();
   try {
     // The SDK normally stores the password response before returning it.
     // Publish only while the form still owns this reservation.
-    const result = await withWebOAuthClient(null, (auth) => auth.signInWithPassword(credentials), undefined, signal);
+    const result = await waitForPrivateAuth(() => withWebOAuthClient(null,
+      (auth) => auth.signInWithPassword(credentials), undefined, transport.signal), signal);
     if (!isCurrent()) throw changed();
+    if (!result) throw new AuthActionError('Sign-in timed out. Check your connection and try again.');
     const next = result.data.session;
     if (!result.error && next) {
       committed = await sessionStorage.updateIfCurrent(authSessionKey, vacant,
@@ -406,6 +410,7 @@ async function requestWebPasswordSignIn(credentials: { email: string; password: 
     }
     return result;
   } finally {
+    transport.abort();
     // Failed and abandoned attempts can remove only their own reservation.
     if (!committed) {
       await sessionStorage.updateIfCurrent(authSessionKey, () => true, [[WEB_EXCHANGE_KEY, null]], [reservation]).catch(() => {});
@@ -544,7 +549,7 @@ type ReturnSession = { session: Session | null; emailRecord: string | null };
 
 // Network cancellation may arrive before the isolated SDK request settles.
 // Waiting for that request must not block the next sign-in.
-async function waitForPrivateAuth<T>(request: () => Promise<T>, signal?: AbortSignal) {
+async function waitForPrivateAuth<T>(request: () => Promise<T>, signal?: AbortSignal, timeoutMs = 20_000) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retire: (() => void) | undefined;
   if (signal?.aborted) return null;
@@ -552,7 +557,7 @@ async function waitForPrivateAuth<T>(request: () => Promise<T>, signal?: AbortSi
     const unavailable = new Promise<null>((resolve) => {
       retire = () => resolve(null);
       signal?.addEventListener('abort', retire, { once: true });
-      timer = setTimeout(retire, 20_000);
+      timer = setTimeout(retire, timeoutMs);
     });
     return await Promise.race([request(), unavailable]);
   } finally {
@@ -676,9 +681,9 @@ function clearRecovery(client: MinteaClient, session: Session, isCurrent = () =>
 
 export function AuthProvider({ client, children }: { client: MinteaClient; children: ReactNode }) {
   const boundary = useMemo(() => createAuthSessionBoundary<Session>(localSessionId), [client]);
-  const runAuthCommand = useMemo(() => createAuthCommandQueue((command) => {
+  const runAuthCommand = useMemo(() => createAuthCommandQueue((command, signal) => {
     const locks = Platform.OS === 'web' ? globalThis.navigator?.locks : undefined;
-    return locks ? locks.request(`mintea:auth:${authSessionKey}`, command) : command();
+    return locks ? requestAuthCommandLock(locks, `mintea:auth:${authSessionKey}`, command, signal) : command();
   }), [client]);
   const [dataScope, setDataScope] = useState(() => boundary.snapshot().scope);
   const [closing, setClosing] = useState<{ scope: object } | null>(null);
@@ -694,6 +699,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   });
   const [isLoading, setIsLoading] = useState(true);
   const [signInRestore, setSignInRestore] = useState<SignInRestore | null>(null);
+  const [nativeStartupRestore, setNativeStartupRestore] = useState<SignInRestore | null>(null);
   const [recoveryScope, setRecoveryScope] = useState<object | null>(null);
   const [linkReturn, setAuthReturn] = useState<AuthReturnState | null>(null);
   const [resumedInvite, setResumedInvite] = useState<string | null>(null);
@@ -720,7 +726,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       location: initialWebLocation ?? window.location, storage: () => window.sessionStorage, newId: Crypto.randomUUID,
     } : undefined));
   const runSignInCommand = useCallback(<T,>(command: (canClaimPasswordTask: boolean) => Promise<T>, reviewFamily = false,
-    passwordAttempt?: WebPasswordAttempt, currentConfirmation?: () => boolean) => {
+    passwordAttempt?: WebPasswordAttempt, currentConfirmation?: () => boolean, signal?: AbortSignal) => {
     if (Platform.OS === 'web') clearWebSignInRecovery();
     return runAuthCommand(async () => {
       if ((passwordAttempt && !passwordAttempt.isCurrent()) || (currentConfirmation && !currentConfirmation())) {
@@ -741,7 +747,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (finishPassword && passwordAttempt) finishPassword(passwordAttempt.outcome, window.location);
         signingInForFamily.current = false;
       }
-    });
+    }, Platform.OS === 'web' ? signal : undefined);
   }, [authTask, nativeReturns, runAuthCommand]);
   const sendConfirmation = useCallback((email: string, password: string | null, invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => {
     const epoch = callbackEpoch.current;
@@ -749,7 +755,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const current = () => !signal?.aborted && receiveSession.current !== null && callbackEpoch.current === epoch &&
       boundary.snapshot().scope === dataScope && (location === null || location === window.location.href);
     return runSignInCommand(() => requestConfirmation(normalizeEmail(email), password, invite ?? null, authTask,
-      (next) => receiveSession.current?.('SIGNED_IN', next), current, signal), reviewFamily, undefined, current);
+      (next) => receiveSession.current?.('SIGNED_IN', next), current, signal), reviewFamily, undefined, current, signal);
   }, [authTask, boundary, dataScope, runSignInCommand]);
   const [assurance, setAssurance] = useState<Assurance | null>(null);
   const [mfaCheck, setMfaCheck] = useState(0);
@@ -1545,7 +1551,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       setIsLoading(false);
     };
 
-    void initialize().catch(async () => {
+    const startup = initialize().catch(async () => {
       if (!active || bootstrapRetired) return;
       clearTimeout(restoreTimer);
       if (!sessionEvent && !restoreIssue) {
@@ -1558,6 +1564,26 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         current ?? 'Could not restore your session. Sign in to continue.');
       setIsLoading(false);
     });
+    // Native startup can stall before the saved-credential check installs its
+    // recovery view. Offer help without authorizing removal of unread storage.
+    const startupTimer = Platform.OS === 'web' ? undefined : setTimeout(() => {
+      if (!active || initialized || bootstrapRetired) return;
+      setNativeStartupRestore({
+        afterAuthLink: false,
+        canForget: false,
+        startingUp: true,
+        retry: async () => {
+          if (await waitForPrivateAuth(() => startup, undefined, RESTORE_WAIT_MS) === null) {
+            throw new AuthActionError('Mintea is still waiting for this device.');
+          }
+        },
+        forget: () => Promise.reject(new AuthActionError('Sign-in storage is unavailable.')),
+      });
+    }, RESTORE_WAIT_MS);
+    void startup.finally(() => {
+      clearTimeout(startupTimer);
+      if (active && Platform.OS !== 'web') setNativeStartupRestore(null);
+    });
 
     const links = Platform.OS === 'web' ? null : Linking.addEventListener('url', ({ url }) => {
       const expectedCallback = callbackEpoch.current;
@@ -1569,6 +1595,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     return () => {
       active = false;
       clearTimeout(restoreTimer);
+      clearTimeout(startupTimer);
       clearTimeout(reconcileTimer);
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.removeEventListener('storage', onStorage);
@@ -1935,7 +1962,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     },
     credentialScope,
     isLoading: isLoading || pendingNativeLinks !== null,
-    signInRestore,
+    signInRestore: signInRestore ?? (isLoading ? nativeStartupRestore : null),
     isRecoveringPassword,
     isUpdatingPassword: passwordWriteScope === dataScope,
     mfaStatus,
@@ -2004,7 +2031,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             attempt.outcome = 'accepted';
           }
         }
-      }, reviewFamily, attempt);
+      }, reviewFamily, attempt, undefined, signal);
     },
 
     signUp: sendConfirmation,
@@ -2407,7 +2434,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
       }
     },
-  }), [authenticatorSettings, authReturn, authTask, boundary, canChangeSignInEmail, client, closing, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, listSignInAuthenticators, mfaStatus, nativeReturns, passwordResetDraft, passwordWriteScope, pausedExit, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, sendConfirmation, session, signInRestore, signOutOtherSessions, verifySignInAuthenticator]);
+  }), [authenticatorSettings, authReturn, authTask, boundary, canChangeSignInEmail, client, closing, credentialScope, dataClient, dataScope, familySwitch, isLoading, isRecoveringPassword, leaveSession, linkError, listSignInAuthenticators, mfaStatus, nativeReturns, nativeStartupRestore, passwordResetDraft, passwordWriteScope, pausedExit, pendingNativeLinks, queryViewer, readOrChangeEmail, receiveNativeLink, recheckMfa, resumedInvite, retainingSession, runAuthCommand, runSignInCommand, sendConfirmation, session, signInRestore, signOutOtherSessions, verifySignInAuthenticator]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

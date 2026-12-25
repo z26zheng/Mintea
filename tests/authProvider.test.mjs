@@ -52,7 +52,7 @@ function loadWebAuthStartup(browser) {
 
 function authProvider(path, first, callback, {
   signupSession = null, afterConfirmationRequest, beforeConfirmationVerifier, beforeConfirmationSend, confirmationHttp,
-  platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange, browserOrigin, siteUrl,
+  platform = 'web', flags, initialUrl = null, getInitialURL = async () => null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange, browserOrigin, siteUrl,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp, openBrowser, dismissBrowser,
@@ -231,7 +231,7 @@ function authProvider(path, first, callback, {
     } },
     'expo-constants': { __esModule: true, default: { expoConfig: { scheme: 'mintea', extra: { nativeSignIn: flags } } } },
     'expo-linking': {
-      getLinkingURL: () => cachedUrl, getInitialURL: async () => null,
+      getLinkingURL: () => cachedUrl, getInitialURL,
       createURL: (route, { queryParams }) => `mintea:///${route}?${new URLSearchParams(queryParams)}`,
       addEventListener(_event, listener) { linkingListener = listener; return { remove() {} }; },
     },
@@ -2056,7 +2056,7 @@ test('a queued web OAuth launch is dropped when Back leaves sign-in', async () =
   const release = Promise.withResolvers();
   let holdLock = false;
   const view = authProvider('/sign-in', null, null, {
-    locks: { async request(_key, command) {
+    locks: { async request(_key, _options, command) {
       if (holdLock) {
         entered.resolve();
         await release.promise;
@@ -2099,6 +2099,74 @@ test('a delayed password response cannot sign in after leaving the web form', as
     await abandoned;
     assert.equal(view.render().session, null, exit);
     assert.equal(view.items.has(view.key), false, exit);
+  }
+});
+
+test('canceling or timing out a stalled web password request releases another tab before the old reply', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const exit of ['cancel', 'timeout']) {
+    const started = Promise.withResolvers();
+    const oldReply = Promise.withResolvers();
+    const sharedItems = new Map();
+    const serial = boundaries.createAuthCommandQueue();
+    const locks = { request: (_key, { signal }, command) => serial(command, signal) };
+    const first = authProvider('/sign-in', null, null, {
+      sharedItems, locks, beforePasswordSignIn() { started.resolve(); return oldReply.promise; },
+    });
+    const second = authProvider('/sign-in', null, null, { sharedItems, locks });
+    first.render();
+    second.render();
+    await tick();
+    first.setPasswordSession(knownSession('abandoned'));
+    const controller = new AbortController();
+    const rejected = assert.rejects(first.render().signIn('abandoned@example.test', 'Fictional password', false, {}, controller.signal),
+      exit === 'cancel' ? /sign-in changed/i : /sign-in timed out/i);
+    await started.promise;
+    if (exit === 'cancel') controller.abort();
+    else t.mock.timers.tick(20_000);
+    await rejected;
+    const replacement = knownSession('replacement');
+    second.setPasswordSession(replacement);
+    await second.render().signIn('replacement@example.test', 'Fictional password');
+    assert.deepEqual(second.render().session, replacement);
+    oldReply.resolve();
+    await tick();
+    assert.equal(first.render().session, null);
+    assert.deepEqual(JSON.parse(sharedItems.get(first.key)), replacement);
+    assert.equal(sharedItems.has(boundaries.webExchangeKey(first.key)), false);
+  }
+});
+
+test('a canceled or expired web lock request cannot sign in when the lock is eventually released', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const exit of ['cancel', 'timeout']) {
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let attempts = 0;
+    let lockSignal;
+    const view = authProvider('/sign-in', null, null, {
+      locks: { async request(_key, { signal }, command) {
+        lockSignal = signal;
+        entered.resolve();
+        await release.promise;
+        return command();
+      } },
+      beforePasswordSignIn() { attempts++; },
+    });
+    view.render();
+    await tick();
+    const controller = new AbortController();
+    const rejected = assert.rejects(view.render().signIn('reader@example.test', 'Fictional password', false, {}, controller.signal),
+      exit === 'cancel' ? /aborted/i : /busy in another tab/i);
+    await entered.promise;
+    if (exit === 'cancel') controller.abort();
+    else t.mock.timers.tick(5_000);
+    await rejected;
+    assert.equal(lockSignal.aborted, true);
+    release.resolve();
+    await tick();
+    assert.equal(attempts, 0);
+    assert.equal(view.items.size, 0);
   }
 });
 
@@ -2598,6 +2666,66 @@ test('a stalled bootstrap can offer local forget even when the browser reports a
   assert.equal(view.render().session, null);
 });
 
+test('native startup offers bounded retry while exit-warning or credential storage is still unreadable', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const stage of ['exit warning', 'keystore']) {
+    const pending = Promise.withResolvers();
+    const reader = knownSession('reader', 0, randomUUID());
+    const raw = JSON.stringify(reader);
+    const key = 'sb-project-auth-token';
+    const storage = {
+      getItem: async (name) => name === key ? raw : null,
+      setItem: async () => assert.fail('Startup must not write the saved credential.'),
+      removeItem: async () => assert.fail('Startup must not remove the saved credential.'),
+    };
+    const view = authProvider('/settings', null, null, {
+      platform: 'ios',
+      nativeStorage: { ...storage, inspectStoredSession: stage === 'keystore' ? () => pending.promise : async () => raw },
+      nativeExitWarning: stage === 'exit warning' ? createNativeExitWarning({ ...storage, getItem: () => pending.promise }, key) : undefined,
+    });
+    view.render();
+    await tick();
+    t.mock.timers.tick(1_500);
+    const waiting = view.render();
+    assert.equal(waiting.signInRestore.startingUp, true, stage);
+    assert.equal(waiting.signInRestore.canForget, false, stage);
+    assert.equal(waiting.session, null, stage);
+    assert.equal(waiting.queryViewer, null, stage);
+    await assert.rejects(waiting.signInRestore.forget(), /storage is unavailable/i);
+    const retry = assert.rejects(waiting.signInRestore.retry(), /still waiting/i);
+    t.mock.timers.tick(1_500);
+    await retry;
+    pending.resolve(stage === 'keystore' ? raw : `switch:${boundaries.localSessionId(reader)}`);
+    await tick();
+    assert.equal(view.render().signInRestore, null, stage);
+    assert.deepEqual(view.render().session, reader, stage);
+    if (stage === 'exit warning') {
+      assert.equal(view.render().verificationExit, 'failed');
+      assert.equal(view.render().retryingAccountSwitch, true);
+      assert.equal(view.render().queryViewer, null);
+    }
+  }
+});
+
+test('a stalled iOS initial URL lets ordinary startup continue and a late link cannot replace it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const initialLink = Promise.withResolvers();
+  const reader = knownSession('reader');
+  const view = authProvider('/settings', reader, knownSession('unexpected'), { platform: 'ios', getInitialURL: () => initialLink.promise });
+  view.render();
+  await tick();
+  t.mock.timers.tick(1_500);
+  assert.equal(view.render().signInRestore.startingUp, true);
+  t.mock.timers.tick(3_500);
+  await tick();
+  assert.equal(view.render().signInRestore, null);
+  assert.deepEqual(view.render().session, reader);
+  initialLink.resolve('mintea://auth/callback?code=late');
+  await tick();
+  assert.deepEqual(view.storedCodeExchanges, []);
+  assert.deepEqual(view.render().session, reader);
+});
+
 test('web startup cleans auth returns before navigation and hands off each callback once', () => {
   const cases = [
     { path: '/reset-password?flow=recovery&error=access_denied&error_code=otp_expired',
@@ -2957,7 +3085,7 @@ test('local sign-out and the next password sign-in can finish while a reset requ
     const first = knownSession('first');
     let lockBusy = false;
     const view = authProvider('/settings', first, null, {
-      locks: { async request(_key, command) {
+      locks: { async request(_key, _options, command) {
         if (lockBusy) await reset.promise;
         lockBusy = true;
         try { return await command(); } finally { lockBusy = false; }
@@ -3523,7 +3651,7 @@ test('local sign-out completes during a stalled revocation and preserves a later
     const first = knownSession('first');
     const view = authProvider('/settings', first, null, {
       platform,
-      locks: hasLocks ? { request: async (_key, command) => command() } : undefined,
+      locks: hasLocks ? { request: async (_key, _options, command) => command() } : undefined,
       revokeSession: async (token, scope) => { requests.push([token, scope]); return revoke.promise; },
     });
     view.render();
@@ -3870,7 +3998,7 @@ test('sign-out clears the previous reader’s link error while preserving a new 
 for (const flowName of ['recovery', 'oauth']) {
   test(`a new tab can sign in while the ${flowName} code exchange is still pending`, async () => {
     const serial = boundaries.createAuthCommandQueue();
-    const locks = { request: (_key, command) => serial(command) };
+    const locks = { request: (_key, _options, command) => serial(command) };
     const sharedItems = new Map();
     const first = flowName === 'recovery' ? knownSession('first') : null;
     const reset = browserResetAttempt('pending');
