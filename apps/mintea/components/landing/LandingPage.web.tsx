@@ -232,10 +232,10 @@ function ClosingScene({ primary, label }: { primary: Href; label: string }) {
 export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false }: {
   configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean;
 }) {
-  const previewOpener = useRef<HTMLAnchorElement | null>(null);
+  const routeOpener = useRef<HTMLAnchorElement | null>(null);
   useFocusEffect(useCallback(() => {
-    const target = previewOpener.current;
-    previewOpener.current = null;
+    const target = routeOpener.current;
+    routeOpener.current = null;
     if (!target) return;
     const frame = requestAnimationFrame(() => focusReturnedControl({ opener: target, fallback: () => null }, document));
     return () => cancelAnimationFrame(frame);
@@ -258,7 +258,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
     <div className="mintea-landing" onClick={(event) => {
       // Expo handles same-tab navigation before the click bubbles here.
       if (event.defaultPrevented && event.target instanceof Element) {
-        previewOpener.current = event.target.closest<HTMLAnchorElement>('a[data-landing-preview]');
+        routeOpener.current = event.target.closest<HTMLAnchorElement>('a[data-landing-preview], a[data-landing-auth]');
       }
     }}>
       <a className="mt-skip" href="#main-content">Skip to content</a>
