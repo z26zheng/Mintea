@@ -1655,12 +1655,18 @@ test('a lost contribution schedule write or stalled refresh releases the dialog 
   assert.equal(view.buttons.get('Check current plan').disabled, false);
 
   const staleRefresh = Promise.withResolvers();
-  view.data.invalidate = () => staleRefresh.promise;
+  let refreshes = 0;
+  view.data.invalidate = () => { refreshes++; return staleRefresh.promise; };
   view.press('Check current plan');
   assert.match(view.render(), /Checking current contribution plan/);
+  assert.equal(view.buttons.get('Check current plan')?.ref, view.data.checkTarget);
+  assert.equal(view.buttons.get('Check current plan').disabled, false);
+  view.press('Check current plan');
+  assert.equal(refreshes, 1);
   t.mock.timers.tick(20_000);
   await setImmediate();
   assert.match(view.render(), /Couldn’t check the current contribution plan/);
+  assert.equal(view.buttons.get('Check current plan').ref, view.data.checkTarget);
   assert.equal(view.buttons.get('Check current plan').disabled, false);
   assert.equal(view.planReads(), 0);
 

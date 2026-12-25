@@ -20,20 +20,22 @@ and JSON exports are included in the development branch.
 
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261225083000`
-after 238 migrations and the matching Edge revision before publication.
+The current development candidate requires schema contract `20261225084000`
+after 239 migrations and the matching Edge revision before publication.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
 [Verification record](docs/PRODUCT_REVIEW.md#current-release-candidate)
 
 - **[Import](docs/roadmap/P8-connectivity.md#review-a-bank-statement)** accepts
-  CSV, OFX, QFX and CAMT.053 files. Review the destination and duplicate or pending
+  CSV, OFX, QFX, QuickBooks Web Connect (QBO) and CAMT.053 files. Review the destination and duplicate or pending
   matches before importing posted transactions. SimpleFIN Bridge is a
   disabled-by-default, on-demand preview for users with existing Bridge access.
 - **[Bank connections](docs/roadmap/P8-connectivity.md#finish-a-saved-authorization)**
   can finish an eligible saved Plaid authorization in the original sign-in.
   After confirming the connection, use **Refresh banks** to import accounts and activity.
+  For missing or unsupported banks, reuse a compatible account from **Import
+  statements** and review the suggested destination before saving.
 - **[Activity](docs/roadmap/P1-smart-transactions.md#find-a-purchase)** shows
   newer recorded purchases first within each transaction date. Splits keep
   the original purchase’s place in the list. Search for `coffee seattle` to
@@ -310,7 +312,8 @@ Plaid's real-time `/accounts/balance/get` endpoint is isolated to authenticated
 user refreshes and limited to once per Item per hour with an atomic database claim.
 Transaction webhooks use the free cached `/accounts/get` endpoint instead, preserving
 automatic balance history without turning Plaid's background polling into per-request
-Balance charges.
+Balance charges. If only some balances arrive, Mintea keeps the last recorded
+amounts for the other accounts. [Balance refresh checks](docs/roadmap/P8-connectivity.md#when-some-balances-stay-the-same)
 
 For banks that open an external sign-in page, follow the
 [Plaid return checklist](docs/RELEASE.md#bank-connection-returns).

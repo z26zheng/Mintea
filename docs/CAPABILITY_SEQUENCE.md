@@ -1,6 +1,6 @@
 # Capability Sequence
 
-Updated December 25, 2026 for backend contract `20261225083000`. **Shipped** refers to the
+Updated December 25, 2026 for backend contract `20261225084000`. **Shipped** refers to the
 earlier inventory on main at `f19c439`. **Implemented** describes work in this development
 branch. Hosted, provider and store checks are separate.
 
@@ -14,7 +14,7 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply all 238 migrations in order through backend contract `20261225083000` and verify the matching Edge revision before publishing a client. |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply all 239 migrations in order through backend contract `20261225084000` and verify the matching Edge revision before publishing a client. |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | Recover a bank connection | Check status and saved connections in the original login. Confirm one eligible authorization, then refresh to import its accounts and activity. Verify the authorization cutover and cold web return before publication. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Correct a saved transaction | Keep one confirmation per entry, offer Undo only for reversible edits and verify who can see both sides of a transfer before saving. [Editor checks](roadmap/P1-smart-transactions.md) |
@@ -36,7 +36,7 @@ The rest of the product depends on an accurate ledger.
 
 | # | Capability | Status |
 |---|---|---|
-| 1 | Bank aggregation | Implemented — paged Plaid sync, stable transfer categories after renames, per-source CSV review, a wait for matching pending charges, reviewed OFX, QFX and CAMT.053 files, gated on-demand SimpleFIN previews and reversible review of late bank overlaps and recovery when the bank reverses a correction |
+| 1 | Bank aggregation | Implemented — paged Plaid sync, stable transfer categories after renames, per-source CSV review, a wait for matching pending charges, reviewed OFX, QFX, QBO and CAMT.053 files, gated on-demand SimpleFIN previews and reversible review of late bank overlaps and recovery when the bank reverses a correction |
 | 2 | Manual accounts | Implemented — private-first creation, review of Family readers, safe retries, exact cents, reviewed confirmation of unchanged cash balances, snapshot history, eligible 30-day recovery and a read-only statement check for manual cash accounts |
 | 3 | Search and filters | Implemented — 20 private saved searches, exact amounts by transaction currency, automatic removal of stale results while typing, account-scoped search, split-aware filters, recorded-time paging within transaction dates and separate daily totals by posting state and currency |
 | 4 | Custom category tree | Shipped |
@@ -44,7 +44,7 @@ The rest of the product depends on an accurate ledger.
 | 6 | Balance and net-worth history | Implemented — paged readings, per-date balance CSV decisions, custom comparisons and an explanation of changes by source date |
 | 7 | Plain-language connection errors | Shipped |
 | 8 | In-place reconnect (Link update mode) | Implemented — check the same bank Item before resuming |
-| 9 | On-demand balance refresh | Shipped — 1×/item/hour |
+| 9 | On-demand balance refresh | Shipped — one real-time request per connection per hour. Implemented — [partial refresh warnings](roadmap/P8-connectivity.md#when-some-balances-stay-the-same) preserve missing balances and explain the retry limit. |
 | 10 | Review queue | Implemented locally — personal and assigned queues, eligible bulk review in mixed selections, unusually high private purchases and a direct route to recover a hidden original |
 | 11 | Merchant normalization | Shipped |
 | 12 | Category group management | Shipped |

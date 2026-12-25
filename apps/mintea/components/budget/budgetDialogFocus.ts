@@ -1,3 +1,10 @@
+export function budgetFieldHasFocus(panel: HTMLElement): boolean {
+  const active = panel.ownerDocument.activeElement;
+  return Boolean(active && panel.contains(active) &&
+    active.matches('input, textarea, select, [contenteditable="true"]') &&
+    !active.closest(':disabled,[inert],[aria-hidden="true"]') && active.getClientRects().length);
+}
+
 /** Focus a mounted control in the active web dialog, using its DOM id when supplied. */
 export function focusBudgetDialogTarget(panel: HTMLElement, target: unknown, targetId?: string): boolean {
   const doc = panel.ownerDocument;

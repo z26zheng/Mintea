@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225083000` after all 238
+The current candidate requires contract `20261225084000` after all 239
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -241,7 +241,9 @@ migrations and the exact build revision on the schema and Edge Functions.
    [manual contribution plan protection](../supabase/migrations/20261225082000_preserve_due_savings_contributions.sql).
    Verify `20261225082000`, then apply the
    [scoped private goal edits](../supabase/migrations/20261225083000_scope_private_savings_goal_edits.sql).
-   Verify `20261225083000` and a cleared deployment revision before deploying
+   Verify `20261225083000`, then apply the
+   [Plaid balance refresh coverage](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql).
+   Verify `20261225084000` and a cleared deployment revision before deploying
    workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with
    the [release probe](../scripts/deploy-backend.mjs). The probe also
@@ -359,7 +361,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261225083000@<full commit SHA>` for the exact build.
+   `20261225084000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -388,6 +390,24 @@ Web builds check the stylesheets linked from the exported HTML. If the
 layout utilities are missing, repeat the export with a clean Metro cache.
 Treat literal `@tailwind` directives in the shipped CSS as a build failure.
 Verify a phone and desktop layout before promotion.
+
+### Partial balance refreshes
+
+- In a disposable household, prepare four active linked accounts and one
+  archived account. Return a zero balance in the right currency, a missing
+  amount, a wrong currency and one omitted row. Require one observation
+  out of four eligible accounts. Check that only the zero received a new
+  dated balance. A response with no usable balance must leave the prior
+  real-time refresh date alone.
+- Change the account list and replay the same service request. Require
+  the original counts. Verify an older receipt still returns an unknown
+  expected count and a cached webhook keeps its previous response.
+  Begin disconnecting an Item and confirm the stale write fails.
+- Check the stored functions, grants, count constraint and write path
+  against the [release check](../scripts/release/balance-coverage.mjs).
+  Only the service role can invoke the real-time write. Test Accounts and
+  Settings with a partial result, a retry during the hourly limit and a
+  later full result. Confirm the warning survives the skipped refresh.
 
 ### Dated balance export checks
 
@@ -616,12 +636,17 @@ scheduled operations and enabled services separately.
 
 ### Reviewed statements and SimpleFIN
 
-- With SimpleFIN disabled, verify free CSV, OFX, QFX and CAMT.053 imports on web and
-  signed devices using fictional statements. For OFX and QFX, check that
+- With SimpleFIN disabled, verify free CSV, OFX, QFX, QBO and CAMT.053 imports on web and
+  signed devices using fictional statements. For OFX, QFX and QBO, check that
   posting dates, signed amounts and currency survive the preview and that the
   selected bank or card account has the right type and currency. Reject
   investment, pending, correction and multi-account files. Review possible
   duplicates and deferred bank matches before approval. [Import checks](roadmap/P8-connectivity.md#review-a-bank-statement)
+- Open an unsupported account and select a mismatched QBO. The account
+  suggestion must disappear. Repeat with a compatible file, choose the
+  account explicitly and save it. Open the same file as OFX and verify
+  the exact match. For a detailed Rocket Money export, remove the
+  institution from one row. Only the complete row can enter the preview.
 - For CAMT.053, use one complete UTF-8 file for each supported version.
   Verify a matching bank account, private and shared readers, and a
   second preview of the same file. Check separate purchases at the
@@ -683,6 +708,10 @@ confirmed. Mintea keeps saved credentials for future use and retains imported
 transactions in their destination accounts.
 
 #### SimpleFIN operator checks
+
+- In one preview, submit an import and lose the reply. Select a different
+  source and reuse the same destination. Verify that the extra confirmation
+  is required and that closing the preview clears that mapping.
 
 Use a simulated Bridge, fictional statements and disposable Mintea readers.
 Keep setup tokens, access credentials, tester IDs and financial details out of
