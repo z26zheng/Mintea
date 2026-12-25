@@ -1439,7 +1439,16 @@ test('a direct Help topic brings its answer into view once without overriding a 
       '../lib/workspaceCommands': { workspaceCommands }, './ui': { DecorativeIcon: empty },
       './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
       ...billGuideComponents, './credit/CreditParts': { OfficialLink: empty },
-    }, { document: doc, requestAnimationFrame: (fn) => frames.push(fn), cancelAnimationFrame: empty });
+    }, { document: doc, requestAnimationFrame: (fn) => frames.push(fn), cancelAnimationFrame: empty,
+      window: {
+        addEventListener(type, listener, capture) {
+          assert.equal(type, 'keydown');
+          assert.ok(!capture, 'The date picker and inline follow-up must handle Escape before Help');
+          listener({ key: 'Escape', defaultPrevented: true, preventDefault: unexpected });
+        },
+        removeEventListener: empty,
+      },
+    });
     const mount = () => {
       const view = Guide({ kind: 'help' });
       const tree = view.type(view.props);
@@ -1448,10 +1457,12 @@ test('a direct Help topic brings its answer into view once without overriding a 
       findElement(tree, 'View', (props) => !!props.ref).props.ref.current = content;
       findElement(tree, 'Pressable', (props) => props['aria-expanded']).props.ref(question);
       const enter = effects[0];
+      const stopKeys = effects[1]();
       enter();
       frames.shift()();
       enter();
       assert.equal(frames.length, 0);
+      stopKeys?.();
       effects.length = 0;
     };
     mount();

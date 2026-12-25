@@ -131,8 +131,10 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
         search.current?.focus();
       } else dismiss();
     };
-    window.addEventListener('keydown', escape, true);
-    return () => window.removeEventListener('keydown', escape, true);
+    // The inline follow-up and its date picker handle Escape at the target.
+    // Collapse the article only if no nested control consumed the key.
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
   }, [dismiss, expanded, query]));
 
   function question(entry: GuideTopic, index: number) {
