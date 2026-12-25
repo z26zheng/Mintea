@@ -19,11 +19,11 @@ export function receiptFormat(bytes: Uint8Array, announced?: string): ReceiptCon
   return type;
 }
 
-export function checkFileSize(size: number, limit: number, kind: 'csv' | 'receipt') {
+export function checkFileSize(size: number, limit: number, kind: 'csv' | 'receipt' | 'statement') {
   if (!Number.isSafeInteger(size) || size < 1) throw new Error('Choose a file with content.');
   if (size > limit) throw new Error(kind === 'csv'
     ? 'Choose a CSV file up to 10 MB or split it into smaller files.'
-    : 'Receipt files can be up to 5 MB.');
+    : kind === 'statement' ? 'Choose a statement file up to 10 MB or export a shorter date range.' : 'Receipt files can be up to 5 MB.');
 }
 
 export function checkedCsv(name: string, text: string): string {
@@ -31,6 +31,39 @@ export function checkedCsv(name: string, text: string): string {
     throw new Error('Choose a readable UTF-8 CSV file with a header row.');
   }
   return text.replace(/^\uFEFF/, '');
+}
+
+export function statementFileFormat(name: string) {
+  const extension = name.split('.').at(-1)?.toLowerCase();
+  if (!name.includes('.') || (extension !== 'csv' && extension !== 'ofx' && extension !== 'qfx')) {
+    throw new Error('Choose a CSV, OFX or QFX bank statement file.');
+  }
+  return extension;
+}
+
+const windows1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
+
+export function readOfxText(bytes: Uint8Array) {
+  const error = () => new Error('Could not read the OFX or QFX text. Download a UTF-8, Windows-1252 or CSV export.');
+  const prefix = String.fromCharCode(...bytes.subarray(0, 1024)).split(/<OFX\s*>/i)[0]!;
+  const charset = /^CHARSET:\s*([^\s]+)/im.exec(prefix)?.[1]?.toLowerCase();
+  const encoding = /\bencoding\s*=\s*["']([A-Za-z0-9._-]+)["']/i.exec(prefix)?.[1]?.toLowerCase();
+  if (charset === '1252' || charset === 'windows-1252' || encoding === 'windows-1252' || encoding === 'iso-8859-1') {
+    const chunks: string[] = [];
+    for (let start = 0; start < bytes.length; start += 8192) {
+      chunks.push(Array.from(bytes.subarray(start, start + 8192), (byte) =>
+        byte >= 128 && byte < 160 && encoding !== 'iso-8859-1' ? windows1252[byte - 128]! : String.fromCharCode(byte)).join(''));
+    }
+    return chunks.join('');
+  }
+  if (encoding && !['utf-8', 'us-ascii', 'ascii'].includes(encoding)) throw error();
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (text.includes('\0') || text.includes('\uFFFD')) throw error();
+    return text;
+  } catch {
+    throw error();
+  }
 }
 
 const formats = {

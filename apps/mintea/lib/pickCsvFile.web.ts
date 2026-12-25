@@ -1,5 +1,5 @@
-import type { PickedCsvFile } from './pickCsvFile';
-import { checkedCsv, checkFileSize, MAX_CSV_BYTES } from './filePolicy';
+import type { PickedCsvFile, PickedStatementFile } from './pickCsvFile';
+import { checkedCsv, checkFileSize, MAX_CSV_BYTES, readOfxText, statementFileFormat } from './filePolicy';
 
 export const canPickCsvFiles = true;
 
@@ -10,11 +10,11 @@ async function readSelection(file: File): Promise<PickedCsvFile> {
   return { name: file.name, text: checkedCsv(file.name, text) };
 }
 
-export function pickCsvFile(): Promise<PickedCsvFile | null> {
+function pickFile<T>(accept: string, read: (file: File) => Promise<T>): Promise<T | null> {
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.csv,text/csv';
+    input.accept = accept;
     input.hidden = true;
     document.body.appendChild(input);
 
@@ -24,7 +24,7 @@ export function pickCsvFile(): Promise<PickedCsvFile | null> {
       const file = input.files?.[0];
       cleanup();
       if (!file) { resolve(null); return; }
-      void readSelection(file).then(resolve, reject);
+      void read(file).then(resolve, reject);
     }, { once: true });
     try {
       input.click();
@@ -32,5 +32,19 @@ export function pickCsvFile(): Promise<PickedCsvFile | null> {
       cleanup();
       reject(error);
     }
+  });
+}
+
+export function pickCsvFile(): Promise<PickedCsvFile | null> {
+  return pickFile('.csv,text/csv', readSelection);
+}
+
+export function pickStatementFile(): Promise<PickedStatementFile | null> {
+  return pickFile('.csv,.ofx,.qfx,text/csv', async (file) => {
+    const format = statementFileFormat(file.name);
+    if (format === 'csv') return readSelection(file);
+    checkFileSize(file.size, MAX_CSV_BYTES, 'statement');
+    const buffer = await file.arrayBuffer().catch(() => { throw new Error('Could not read the selected statement file.'); });
+    return { name: `statement.${format}`, format, text: readOfxText(new Uint8Array(buffer)) };
   });
 }

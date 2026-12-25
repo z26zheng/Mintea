@@ -6,7 +6,7 @@ import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   fetchActiveAccountsForExport, fetchProfile, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
-  manualActivityAccounts, maskCsvAccountText, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
+  isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
   type MinteaClient,
@@ -28,7 +28,7 @@ import { useAuth } from '../../lib/auth';
 import { csvCategoryApproval, reviewedCsvCategories, toggleCsvCategory, type CategoryChoices } from '../../lib/csvCategoryReview';
 import {
   csvImportDestinationIdentity, csvImportOutcome, csvMappingUnfinished,
-  type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress, type CsvStatementFormat,
+  type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress, type CsvStatementFormat, type StatementSource,
 } from '../../lib/csvImportChecklist';
 import { useRouteModal } from '../../lib/routeModal';
 import { withRequestDeadline } from '../../lib/requestDeadline';
@@ -37,7 +37,7 @@ import { useInlineFocus } from '../../lib/useInlineFocus';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useReportingDate } from '../../lib/useReportingDate';
-import { canPickCsvFiles, pickCsvFile } from '../../lib/pickCsvFile';
+import { canPickCsvFiles, pickStatementFile } from '../../lib/pickCsvFile';
 
 const dateOrders: Array<{ value: DateOrder; label: string }> = [
   { value: 'mdy', label: 'Month first' },
@@ -71,7 +71,6 @@ function SectionHeading({ title, detail, level = 2, headingRef }: {
   );
 }
 
-type SourceFile = ReturnType<typeof parseTransactionCsvFile> & { name: string; revision: number };
 type DescriptionChoice = 'skip-rows' | 'full-text';
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; verification?: string | undefined };
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number };
@@ -122,7 +121,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const savedSetup = receipt.statementAfterSetup(readerId, householdId, revision, scope);
   const resumed = savedSetup?.sessionScope === sessionScope ? savedSetup : undefined;
   const [resumeFocus, setResumeFocus] = useState(Boolean(resumed));
-  const [source, setSource] = useState<SourceFile | null>(resumed?.source ?? null);
+  const [source, setSource] = useState<StatementSource | null>(resumed?.source ?? null);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [pickingAccount, setPickingAccount] = useState(false);
   const [pickingSource, setPickingSource] = useState(false);
@@ -188,6 +187,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const selected = importable.find((account) => account.id === accountId);
   const selectedLabel = selected ? accountChoiceLabel(selected, accountQualifiers) : '';
   const currency = selected?.currency;
+  const bankStatement = source?.bankStatement;
+  const bankAccountLabel = bankStatement?.accountType === 'credit-card' ? 'credit card' : 'bank account';
+  const bankDestinationError = bankStatement && selected && (currency !== bankStatement.currency ||
+    selected.type !== (bankStatement.accountType === 'bank' ? 'depository' : 'credit'))
+    ? `Choose a ${bankStatement.currency} ${bankAccountLabel} for this statement.` : null;
   const header = source?.grid[0];
   const detected = useMemo(() => detectColumns(header ?? []), [header]);
   const sourceAccounts = useMemo(() => source ? csvSourceAccounts(source.grid, columns) : null, [source, columns]);
@@ -205,7 +209,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const columnError = source ? importColumnProblem(columns, header) : null;
   const fromMintea = header ? isMinteaTransactionExport(header) : false;
   const suggestedSign = header && !fromMintea ? suggestedCsvAmountSign(header, columns) : undefined;
-  const selectedAmountSign = amountSign ?? suggestedSign?.sign;
+  const selectedAmountSign = bankStatement ? 'positive-inflow' : amountSign ?? suggestedSign?.sign;
   const needsSign = columns.amount !== undefined && !fromMintea &&
     (!selectedAmountSign || (selectedAmountSign === 'direction-column' && columns.direction === undefined));
   const destinationIdentity = selected ? csvImportDestinationIdentity(selected) : undefined;
@@ -233,9 +237,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const parseOptions = useMemo(() => ({
     lines: source?.lines,
     requireSourceAccount: true, sourceAccountValue: resolvedSourceValue,
-    dateOrder, amountSign: selectedAmountSign, amountFormat,
+    dateOrder: bankStatement ? 'iso' as const : dateOrder, amountSign: selectedAmountSign,
+    amountFormat: bankStatement ? 'decimal-point' as const : amountFormat,
     currency, reportingYear,
-  }), [source?.lines, resolvedSourceValue, dateOrder, selectedAmountSign, amountFormat, currency, reportingYear]);
+  }), [source?.lines, resolvedSourceValue, dateOrder, selectedAmountSign, amountFormat, bankStatement, currency, reportingYear]);
   const statement = useMemo(() => source && !columnError && sourceConfirmed ? buildImportRows(source.grid, columns, parseOptions) : null,
     [source, columnError, sourceConfirmed, columns, parseOptions]);
   const limitExceeded = (statement?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
@@ -292,14 +297,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     sourceKey !== resolvedSourceValue && progress.destination.id === selected.id ? [sourceKey] : []) : [];
   const overlapKey = overlappingSources.length ? JSON.stringify([setupKey, overlappingSources.sort()]) : null;
   const canPreview = !profileUnavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
-    formatConfirmed && !limitExceeded && (!numberLines.size || !!descriptionChoice) && (!overlapKey || overlapKey === acknowledgedOverlap);
+    formatConfirmed && !bankDestinationError && !limitExceeded && (!numberLines.size || !!descriptionChoice) && (!overlapKey || overlapKey === acknowledgedOverlap);
   const previewHelp = !selected ? 'Choose a destination account to preview this file.'
     : overlapKey && overlapKey !== acknowledgedOverlap ? 'Confirm that the sources belong in the same destination account.'
     : parsed?.dateOrderAssumed ? 'Choose the date order in Statement format.'
     : needsSign ? 'Choose how the file marks money in and out under Amount signs.'
     : parsed?.amountFormatAssumed ? 'Choose a decimal separator in Statement format.'
     : numberLines.size && !descriptionChoice ? 'Choose how to handle numbers in descriptions before previewing.'
-    : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Edit the descriptions in your CSV or choose another file.'
+    : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Choose another file or review the descriptions.'
     : null;
   const currentMapping = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue);
   const previousDestination = currentMapping?.destination;
@@ -433,7 +438,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     dismiss,
     message: sourceChange ? 'Switching sources clears your row, category, and description choices for this review.'
       : otherDraftCount ? `${otherDraftNotice} Discarding clears your unfinished CSV mapping and review choices. Imported transactions stay in Activity.`
-        : 'Your CSV mapping and review choices for this import will be lost.',
+        : bankStatement ? 'Your statement and review choices for this import will be cleared.'
+          : 'Your CSV mapping and review choices for this import will be lost.',
   });
   const accountEditorBlocked = exitBusy || profileUnavailable || Boolean(exit.confirmation);
 
@@ -488,6 +494,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (account.id === accountId && (!previousDestination || previousDestination.identity === destination.identity)) return;
     if (previousDestination?.identity !== destination.identity) recordMapping(resolvedSourceValue, destination);
     setAccountId(account.id);
+    if (bankStatement) setConfirmedSingleAccount(false);
     resetPreview();
   }
 
@@ -598,17 +605,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   async function chooseFile() {
     if (activeRequest.current || pendingSourceChange.current) return;
     activeRequest.current = true;
+    const attempt = currentReview.current;
     const opener = focus.captureOrigin();
     setChoosingFile(true);
     try {
-      const picked = await pickCsvFile();
+      const picked = await pickStatementFile();
+      if (currentReview.current !== attempt) return;
       if (!picked) {
         focus.request('picker', opener);
         return;
       }
-      const file = parseTransactionCsvFile(picked.text);
+      let file: Omit<StatementSource, 'name' | 'revision'>;
+      if (picked.format) {
+        const { grid, lines, currency, accountType } = parseOfxStatement(picked.text, CSV_IMPORT_ROW_LIMIT);
+        if (!isManualAccountCurrency(currency)) throw new Error('This statement uses an unsupported currency. Import requires two decimal places.');
+        file = { grid, lines, delimiter: ',', bankStatement: { format: picked.format, currency, accountType } };
+      } else file = parseTransactionCsvFile(picked.text);
       if (file.grid.length < 2) throw new Error('The file needs a header and at least one transaction.');
       exit.confirmReset(() => {
+        if (currentReview.current !== attempt) return;
         const matched = detectColumns(file.grid[0]!);
         receipt.clearStatement();
         fileRevision.current += 1;
@@ -625,7 +640,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         focus.request('file', opener);
       });
     } catch (caught) {
-      const message = caught instanceof Error ? caught.message : 'Could not open the CSV.';
+      if (currentReview.current !== attempt) return;
+      const message = caught instanceof Error ? caught.message : 'Could not open the statement file.';
       if (source && !done) {
         // A failed replacement must never leave the old file one tap from posting.
         if (plan) invalidateCurrentOutcome();
@@ -736,12 +752,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   <View className="flex-row items-start gap-3">
                     <IconBadge name="document-text-outline" size={38} />
                     <View className="min-w-0 flex-1">
-                      <SectionHeading title="Statement CSV" headingRef={multiSource ? undefined : focus.target('file')}
-                        detail={source ? maskCsvAccountText(source.name, sourceNumber)
-                          : 'Include a date, description, and a signed amount or separate debit and credit columns.'} />
+                      <SectionHeading title="Statement file" headingRef={multiSource ? undefined : focus.target('file')}
+                        detail={bankStatement ? `${bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
+                          : source ? maskCsvAccountText(source.name, sourceNumber)
+                            : 'Choose a CSV, OFX or QFX export from your bank or card issuer.'} />
                     </View>
                   </View>
-                  <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose CSV file'} variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={run.isPending} />
+                  <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={run.isPending} />
                 </Card>
                 <Card className="min-w-0 gap-4 p-5 lg:flex-1">
                   <View className="flex-row items-start gap-3">
@@ -751,6 +768,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         detail={selected ? `${selectedLabel} · ${selected.currency}` : 'Choose the account and currency for this statement.'} />
                     </View>
                   </View>
+                  {bankDestinationError ? <ErrorNotice message={bankDestinationError} /> : null}
                   {accounts.isPaused ? (
                     <Text className={detailText}>Connect to verify the destination account before previewing.</Text>
                   ) : accounts.isError || destinations.scopeChanged ? (
@@ -792,7 +810,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
               {source && !multiSource ? (
                 <Card className="gap-3 p-5">
-                  <SectionHeading title="Source account" detail={sourceAccounts
+                  <SectionHeading title="Source account" detail={bankStatement ? `This statement lists one ${bankAccountLabel} in ${bankStatement.currency}. Check that it belongs to the destination you chose.` : sourceAccounts
                     ? soleSource !== undefined ? 'All rows identify the same source account.'
                       : `Choose which rows to use from ${maskCsvAccountText(header?.[sourceAccounts.column]?.trim() ?? '', sourceNumber)
                         || `column ${sourceAccounts.column + 1}`}.`
@@ -811,17 +829,20 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     </View>
                   ) : (
                     <Pressable accessibilityRole="checkbox" aria-checked={confirmedSingleAccount}
-                      accessibilityState={{ checked: confirmedSingleAccount, disabled: busy }} disabled={busy}
+                      accessibilityState={{ checked: confirmedSingleAccount, disabled: busy || (!!bankStatement && (!selected || !!bankDestinationError)) }}
+                      disabled={busy || (!!bankStatement && (!selected || !!bankDestinationError))}
                       className="min-h-11 flex-row items-center gap-2 self-start rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
                       onPress={() => { setConfirmedSingleAccount(!confirmedSingleAccount); resetPreview(); }}>
                       <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{confirmedSingleAccount ? '☑' : '☐'}</Text>
-                      <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">This file contains transactions for one account</Text>
+                      <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">
+                        {bankStatement ? 'This statement belongs to my selected destination' : 'This file contains transactions for one account'}
+                      </Text>
                     </Pressable>
                   )}
                 </Card>
               ) : null}
 
-              {source && header ? (
+              {source && header && !bankStatement ? (
                 <Card className="gap-4 p-5">
                   <View className="flex-row flex-wrap items-start justify-between gap-2">
                     <SectionHeading title="Statement format" detail={
@@ -886,7 +907,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               ) : null}
 
               {parsed?.fileProblem ? <ErrorNotice message={maskCsvAccountText(parsed.fileProblem, sourceNumber)} /> : null}
-              {parsed?.declaredCurrency && currency && parsed.declaredCurrency !== currency.trim().toUpperCase() ? (
+              {!bankStatement && parsed?.declaredCurrency && currency && parsed.declaredCurrency !== currency.trim().toUpperCase() ? (
                 <ErrorNotice message={`The amount header is labelled ${parsed.declaredCurrency}. Choose a ${parsed.declaredCurrency} destination account.`} />
               ) : null}
               {parsed && !parsed.fileProblem ? (
@@ -933,7 +954,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         }} />
                       <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
                         {descriptionChoice === 'skip-rows'
-                          ? 'Preview and import will leave these rows out. You can edit the CSV and try again.'
+                          ? bankStatement ? 'Preview and import will leave these rows out.'
+                            : 'Preview and import will leave these rows out. You can edit the CSV and try again.'
                           : 'If you keep the full descriptions, Preview sends them to Mintea to check for matches. Anyone with account access can see the numbers after import.'}
                       </Text>
                     </View>
@@ -1016,7 +1038,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           )}
         </View>
       ) : (
-        <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app can read statement CSV files." /></View>
+        <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app can read CSV, OFX and QFX statement files." /></View>
       )}
       <View className="px-4 pb-8 md:px-7">
         {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}

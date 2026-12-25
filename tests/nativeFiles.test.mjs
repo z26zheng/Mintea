@@ -80,7 +80,7 @@ function mockNativeModules() {
   };
 }
 const restoreNativeModules = mockNativeModules();
-const { pickCsvFile } = await import('../apps/mintea/lib/pickCsvFile.ts');
+const { pickCsvFile, pickStatementFile } = await import('../apps/mintea/lib/pickCsvFile.ts');
 const webCsv = await import('../apps/mintea/lib/pickCsvFile.web.ts');
 const { saveTextFile } = await import('../apps/mintea/lib/saveFile.ts');
 const { pickReceiptFile, prepareReceiptView, saveReceiptFile } = await import('../apps/mintea/lib/receiptFile.ts');
@@ -124,6 +124,18 @@ test('web CSV selection rejects lossy bank exports and preserves UTF-8 payees on
   await assert.rejects(webCsv.pickCsvFile(), /10 MB/);
   selected = undefined;
   assert.equal(await webCsv.pickCsvFile(), null);
+});
+
+test('web transaction statements read OFX/QFX without carrying a personal filename', async (t) => {
+  const text = '<OFX>Fixture</OFX>';
+  let selected;
+  webFilePicker(t, () => selected);
+  for (const format of ['ofx', 'qfx']) {
+    selected = new globalThis.File([text], `Fixture checking 2026.${format.toUpperCase()}`, { type: 'application/octet-stream' });
+    assert.deepEqual(await webCsv.pickStatementFile(), { name: `statement.${format}`, format, text });
+  }
+  selected = new globalThis.File([text], 'fixture.txt');
+  await assert.rejects(webCsv.pickStatementFile(), /CSV, OFX or QFX/);
 });
 
 test('web receipt selection uses the bytes when the browser has no specific MIME type', async (t) => {
@@ -259,6 +271,26 @@ function choose(copy, data, mimeType, name) {
   device.picker = { canceled: false, assets: [{ uri: copy, name, mimeType, size: 1 }] };
   device.storage.set(copy, data);
 }
+
+test('the native transaction picker validates unknown types and removes the private statement copy', async () => {
+  const original = 'file:///mock-device/documents/statement.qfx';
+  device.storage.set(original, 'unmodified');
+  for (const [platform, format] of [['ios', 'ofx'], ['android', 'qfx']]) {
+    device.platform.OS = platform;
+    const path = root + `DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.${format}`;
+    const text = '<OFX>Fixture</OFX>';
+    choose(path, new TextEncoder().encode(text), 'application/octet-stream', `bank-fixture.${format}`);
+    assert.deepEqual(await pickStatementFile(), { name: `statement.${format}`, format, text });
+    assert.equal(device.storage.has(path), false);
+    assert.equal(device.lastOptions.copyToCacheDirectory, true);
+    choose(path, Uint8Array.of(255), 'application/octet-stream', `damaged.${format}`);
+    await assert.rejects(pickStatementFile(), /Could not read the OFX or QFX text/);
+    assert.equal(device.storage.has(path), false);
+  }
+  device.platform.OS = 'ios';
+  assert.equal(device.storage.get(original), 'unmodified');
+  device.storage.delete(original);
+});
 
 test('picker cancellation and CSV failures are harmless, and only temporary copies are deleted', async () => {
   device.picker = { canceled: true, assets: null };

@@ -20,7 +20,7 @@ export function discardPickerCopy(uri: string) {
 type DocumentOptions = {
   types: string[];
   limit: number;
-  kind: 'csv' | 'receipt';
+  kind: 'csv' | 'receipt' | 'statement';
 };
 
 /** Read only a picker-created copy. The user's original is never written. */
