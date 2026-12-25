@@ -27,7 +27,7 @@ const balanceCoverageLossMigration = 'supabase/migrations/20261225134000_retain_
 const beginBalanceObservationRpc = 'public.begin_plaid_balance_observation(uuid,uuid,boolean)';
 const balanceObservationRpc = 'public.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb)';
 const realtimeBalanceObservationRpc = 'public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb)';
-const finishPlaidSetupRpc = 'public.finish_plaid_setup(uuid,uuid,uuid,jsonb,text,text,text)';
+const finishPlaidSetupRpc = 'public.finish_plaid_setup(uuid,uuid,uuid,jsonb,text,text,text,timestamptz)';
 const visibleBankConnectionsRpc = 'public.get_visible_bank_connections()';
 const camtMigration = 'supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql';
 const balanceHistoryExportMigration = 'supabase/migrations/20261225081500_verify_balance_history_export.sql';
@@ -1461,6 +1461,8 @@ $$;
         execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
           'then null else target.cached_balance_error_code end', 'then null else null end');
       end; $drift$`,
+      `create function public.finish_plaid_setup(uuid,uuid,uuid,jsonb,text,text,text)
+        returns boolean language sql as $$ select true $$`,
       `grant execute on function ${finishPlaidSetupRpc} to authenticated`,
       `revoke execute on function ${finishPlaidSetupRpc} from service_role`,
       `alter function ${finishPlaidSetupRpc} security invoker`,
@@ -1491,6 +1493,10 @@ $$;
       'alter table public.plaid_items disable row level security',
       'alter table public.plaid_items alter column balance_health_started_at set default now()',
       'alter table public.plaid_items alter column balance_health_started_at type text',
+      'alter table public.plaid_items alter column balance_observation_invalid_through set default now()',
+      'alter table public.plaid_items alter column balance_observation_invalid_through type text',
+      'grant insert (balance_observation_invalid_through) on public.plaid_items to anon',
+      'grant update (balance_observation_invalid_through) on public.plaid_items to authenticated',
       'grant insert (balance_health_started_at) on public.plaid_items to anon',
       'grant update (balance_health_started_at) on public.plaid_items to authenticated',
       `delete from supabase_migrations.schema_migrations where version = '${balanceCoverageRelease}'`,

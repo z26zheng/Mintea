@@ -119,6 +119,50 @@ Deno.test('mandatory setup preserves real provider health against the exact pend
   })));
 });
 
+Deno.test('setup sends the pre-request revision with microsecond precision and stops after a conflict', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnvGet = Deno.env.get;
+  const version = '2026-12-25T13:02:00.123456+00:00';
+  const requests: string[] = [];
+  const admin = createClient('https://db.example.test', 'synthetic-key', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch(input, init) {
+      const url = new URL(String(input));
+      requests.push(url.pathname);
+      if (init?.method === 'GET') {
+        assert.equal(url.pathname, '/rest/v1/plaid_items');
+        return Promise.resolve(Response.json([{
+          setup_pending: true, institution_name: 'Fixture bank', updated_at: version, status: 'error',
+          error_code: 'INITIAL_SETUP_PENDING',
+        }]));
+      }
+      assert.equal(init?.method, 'POST');
+      assert.equal(url.pathname, '/rest/v1/rpc/finish_plaid_setup');
+      const args = JSON.parse(String(init?.body));
+      assert.equal(args.p_expected_updated_at, version);
+      assert.equal(args.p_accounts[0].current_balance_cents, 520);
+      return Promise.resolve(Response.json({ code: 'MTS03', message: 'Bank setup changed during refresh' }, { status: 400 }));
+    } },
+  });
+  try {
+    Deno.env.get = () => 'synthetic';
+    globalThis.fetch = (input) => {
+      const url = new URL(String(input));
+      assert.equal(url.origin, 'https://sandbox.plaid.com');
+      requests.push(url.pathname);
+      return Promise.resolve(Response.json({ accounts: [{ account_id: 'cash', name: 'Cash', type: 'depository',
+        balances: { current: 5.2, iso_currency_code: 'USD', available: null, limit: null } }] }));
+    };
+    await assert.rejects(finishPlaidSetup(admin, {
+      ...item, ownerId: 'owner', accessToken: 'synthetic', plaidEnvironment: 'sandbox',
+    }), { status: 409, message: /Bank setup changed/ });
+    assert.deepEqual(requests, ['/rest/v1/plaid_items', '/accounts/get', '/rest/v1/rpc/finish_plaid_setup']);
+  } finally {
+    globalThis.fetch = originalFetch;
+    Deno.env.get = originalEnvGet;
+  }
+});
+
 Deno.test('account discovery cannot turn a cached balance denial into a transaction outage', async () => {
   const originalFetch = globalThis.fetch;
   const originalEnvGet = Deno.env.get;

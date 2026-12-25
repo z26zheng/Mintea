@@ -4,6 +4,9 @@ alter table public.plaid_items
   -- Consume this token once on a response or invalidate it on access
   -- changes. Transaction commits touch updated_at but leave this claim alone.
   add column balance_health_started_at timestamptz,
+  -- Earlier cached calls can finish out of order. Keep the last issue
+  -- time of a closed window when the first new observation is issued.
+  add column balance_observation_invalid_through timestamptz,
   add column realtime_balance_error_code text
     check (realtime_balance_error_code in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED')),
   add column cached_balance_error_code text
@@ -53,6 +56,8 @@ begin
   update public.plaid_items set
     balance_observation_started_at = began,
     balance_health_started_at = began,
+    balance_observation_invalid_through = case when target.balance_health_started_at is null
+      then target.balance_observation_started_at else target.balance_observation_invalid_through end,
     balance_refresh_claimed_at = case when p_realtime then began else balance_refresh_claimed_at end
   where id = target.id;
   return began;
@@ -90,10 +95,12 @@ begin
     return query select true, target.last_balance_observation_count;
     return;
   end if;
-  -- A completed attempt can be retried above. A consumed or invalidated
-  -- health claim must not apply a second, contradictory result.
-  if target.balance_observation_started_at = p_started_at
-    and target.balance_health_started_at is distinct from p_started_at then
+  -- Clearing the health claim on an access change closes the entire
+  -- window, including earlier cached requests. Reopening it cannot
+  -- restore authority to any request issued before that change.
+  if target.balance_health_started_at is null
+      or p_started_at <= target.balance_observation_invalid_through
+      or p_started_at > target.balance_health_started_at then
     return query select false, 0;
     return;
   end if;
@@ -176,9 +183,13 @@ begin
 end;
 $$;
 
-create or replace function public.finish_plaid_setup(
+-- Retire the unversioned writer. An older worker must retry setup on
+-- the new version before it can import accounts or clear a denial.
+drop function public.finish_plaid_setup(uuid, uuid, uuid, jsonb, text, text, text);
+create function public.finish_plaid_setup(
   p_item_id uuid, p_household_id uuid, p_owner_id uuid, p_accounts jsonb,
-  p_institution_id text, p_institution_name text, p_institution_logo text
+  p_institution_id text, p_institution_name text, p_institution_logo text,
+  p_expected_updated_at timestamptz
 )
 returns table (accounts_linked integer, accounts_imported integer, setup_pending boolean, institution_name text)
 language plpgsql security definer set search_path = '' as $$
@@ -200,6 +211,11 @@ begin
     return query select (select count(*)::integer from public.accounts a
       where a.plaid_item_id = target.id and a.deleted_at is null), 0, false, target.institution_name;
     return;
+  end if;
+  -- Compare the revision captured before /accounts/get under the Item
+  -- lock, before even a partial snapshot can write to the ledger.
+  if p_expected_updated_at is null or target.updated_at is distinct from p_expected_updated_at then
+    raise exception 'Bank setup changed during refresh' using errcode = 'MTS03';
   end if;
   if jsonb_typeof(p_accounts) is distinct from 'array' then raise exception 'Invalid bank accounts' using errcode = '22023'; end if;
 
@@ -261,6 +277,17 @@ begin
     where a.plaid_item_id = target.id and a.deleted_at is null), imported, target.setup_pending, target.institution_name;
 end;
 $$;
+
+revoke all on function public.finish_plaid_setup(uuid, uuid, uuid, jsonb, text, text, text, timestamptz)
+  from public, anon, authenticated;
+do $setup$
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.finish_plaid_setup(uuid, uuid, uuid, jsonb, text, text, text, timestamptz)
+      to service_role;
+  end if;
+end
+$setup$;
 
 -- Preserve the established reader contract and the stronger connection
 -- states. A Family reader sees general health but never the owner's reason.

@@ -123,6 +123,51 @@ test('expired consent keeps its renewal prompt and pending setup denials count a
   }
 });
 
+test('account setup waits for refresh unless consent needs renewal', async (t) => {
+  const db = await fixture(t);
+  await db.exec(`
+    insert into public.plaid_items (
+      plaid_institution_id, owner_user_id, household_id, status, setup_pending, error_code, consent_expires_at
+    )
+    select scenario.institution, md5('owner-' || n)::uuid, md5('home-' || n)::uuid,
+      (case when n <= 12 then scenario.status else 'good' end)::public.plaid_item_status, n <= 12,
+      case when n <= 12 then scenario.error_code end,
+      case when n <= 12 then now() + scenario.consent_remaining::interval end
+    from (values
+      ('ins_501', 'error', 'INITIAL_SETUP_PENDING', null),
+      ('ins_502', 'error', 'INITIAL_SETUP_PENDING', '337 hours'),
+      ('ins_503', 'error', 'INITIAL_SETUP_PENDING', '336 hours'),
+      ('ins_504', 'error', 'INITIAL_SETUP_PENDING', '-1 hour'),
+      ('ins_505', 'error', 'SETUP_ACCOUNTS_UNSUPPORTED', '-1 hour'),
+      ('ins_506', 'login_required', 'ITEM_LOGIN_REQUIRED', null),
+      ('ins_507', 'revoked', 'USER_PERMISSION_REVOKED', null),
+      ('ins_508', 'revoked', 'INITIAL_SETUP_PENDING', null)
+    ) as scenario(institution, status, error_code, consent_remaining)
+    cross join generate_series(1, 24) n;
+  `);
+
+  const report = await snapshot(db);
+  const metrics = new Map(report.institutions.map(({ plaid_institution_id, prevalence }) => [plaid_institution_id, prevalence]));
+  for (const [institution, reconnect, issue] of [
+    ['ins_501', false, null],
+    ['ins_502', false, null],
+    ['ins_503', true, 'consent_expiring'],
+    ['ins_504', true, 'revoked_or_expired'],
+    ['ins_505', false, 'unsupported'],
+    ['ins_506', true, 'sign_in_required'],
+    ['ins_507', true, 'revoked_or_expired'],
+    ['ins_508', true, 'revoked_or_expired'],
+  ]) {
+    const prevalence = metrics.get(institution);
+    assert.equal(prevalence.setup_pending, '50-74%', institution);
+    assert.equal(prevalence.reconnect_suggested, reconnect ? '50-74%' : null, institution);
+    assert.equal(prevalence.recorded_failure, issue && issue !== 'consent_expiring' ? '50-74%' : null, institution);
+    for (const metric of ['consent_expiring', 'revoked_or_expired', 'sign_in_required', 'unsupported', 'other_item_error']) {
+      assert.equal(prevalence[metric], metric === issue ? '50-74%' : null, institution + ' ' + metric);
+    }
+  }
+});
+
 test('operator report suppresses small cohorts and small cells on either side of a measure', async (t) => {
   const db = await fixture(t);
   const empty = await snapshot(db);
