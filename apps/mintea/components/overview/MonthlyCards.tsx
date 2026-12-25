@@ -138,14 +138,14 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
     <Card className="min-w-0 grow overflow-hidden">
       <View className="grow justify-between gap-4 p-4 sm:p-6">
         <View className="gap-2">
-          <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <Text accessibilityRole="header" aria-level={2}
-              className="min-w-0 flex-1 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+              className="min-w-0 max-w-full basis-28 grow text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
               {month} cash flow
             </Text>
             {onPress ? (
               <Pressable accessibilityRole="button" accessibilityHint={navigationHint} onPress={onPress}
-                className="min-h-[44px] min-w-[44px] max-w-[54%] flex-row items-center justify-end gap-1.5 rounded-lg px-2 py-1 hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:hover:bg-ink-800 dark:active:bg-ink-700 dark:focus-visible:ring-mint-300 android:min-h-[48px] android:min-w-[48px]">
+                className="min-h-[44px] min-w-[44px] max-w-full flex-row items-center justify-end gap-1.5 rounded-lg px-2 py-1 hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:hover:bg-ink-800 dark:active:bg-ink-700 dark:focus-visible:ring-mint-300 android:min-h-[48px] android:min-w-[48px]">
                 <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">View report</Text>
                 <Ionicons name="arrow-forward" size={16} color={colors.accent} accessible={false} aria-hidden />
               </Pressable>
