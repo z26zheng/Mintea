@@ -270,6 +270,11 @@ review, `MINTEA_NATIVE_SIMPLEFIN=true` in that build, and server approval.
 Web setup follows the server policy. Free statement imports remain available
 on all three platforms.
 
+From **Settings → Banks → Can’t find your bank?** or the help below Plaid Link,
+choose **Check SimpleFIN access** to open the SimpleFIN panel in Import. It
+checks access for your Mintea household. Setup and transaction previews still
+require separate actions. Close Import to return to the bank setup screen.
+
 With approved test access, open **Import → Open SimpleFIN**. Import enables
 setup and previews once it verifies that you own an active, visible manual
 bank or credit card account in the current household. The SimpleFIN API

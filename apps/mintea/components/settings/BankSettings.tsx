@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Platform, Text, View } from 'react-native';
-import { useIsFocused, useNavigation } from 'expo-router';
+import { useIsFocused, useNavigation, type Href } from 'expo-router';
 import { DisconnectBank } from './DisconnectBank';
 import { PlaidActivityReviews } from './PlaidActivityReviews';
 import { bankConnectionSnapshot, SavedBankAuthorization, type CheckedSavedAuthorization } from './SavedBankAuthorization';
@@ -13,7 +13,7 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { bankConnectionLabels } from '../../lib/bankConnectionLabels';
-import { bankConnectionIntent } from '../../lib/bankConnectionNavigation';
+import { bankConnectionIntent, simplefinAccessLabel, simplefinImportHref } from '../../lib/bankConnectionNavigation';
 import { useRouteModal } from '../../lib/routeModal';
 import { withQueryDeadline, withRequestDeadline } from '../../lib/requestDeadline';
 import { plaidExchangeReviewBusy, usePlaidExchangeReview, type PlaidExchangeReview } from '../../lib/usePlaidConnect';
@@ -275,6 +275,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const checkGeneration = useRef(0);
   const connectionsHeading = useRef<Text>(null);
   const importButton = useRef<View>(null);
+  const simplefinButton = useRef<View>(null);
   const openModal = useRouteModal();
   const items = useQuery({ ...plaidItemsQuery(client), refetchOnMount: 'always',
     queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchPlaidItems(client, current), 'Could not load bank connections.'),
@@ -392,10 +393,11 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const independentImport = !exchangeReview && (topic !== 'connections' || (listUnavailable && verifiedHousehold && !checkingExchange));
   const canImport = !busy && !exchangeBusy &&
     (independentImport || (settled && items.isFetchedAfterMount));
-  function importStatement(opener: unknown) {
+  function importStatement(opener: unknown, href: Href = '/import') {
     if (!canImport || !navigation.isFocused() || !isCurrentSession() || (exchange?.read() ?? null) !== exchangeReview ||
         (listUnavailable && checkingExchangeRef.current)) return;
-    openModal('/import', opener, () => connectionsHeading.current);
+    if (href === simplefinImportHref && (exchangeReview || checkingExchangeRef.current)) return;
+    openModal(href, opener, () => connectionsHeading.current);
   }
   const refresh = useAccountRefresh(canSync, householdId);
   return (
@@ -494,9 +496,8 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{statementAccountGuidance}</Text>
         <Button ref={importButton} label="Import statements" variant="secondary" disabled={!canImport}
           onPress={() => importStatement(importButton.current)} />
-        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          Already use SimpleFIN Bridge? You can manage it in Import.
-        </Text>
+        <Button ref={simplefinButton} label={simplefinAccessLabel} variant="ghost" disabled={!canImport || !!exchangeReview || !!checkingExchange}
+          onPress={() => importStatement(simplefinButton.current, simplefinImportHref)} />
       </Card>
     </View>
   );

@@ -28,6 +28,7 @@ import * as todayBalanceStatus from '../apps/mintea/lib/todayBalanceStatus.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { focusNativeSetting } from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
 import { reviewRemovedAccountsCommand, searchWorkspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
+import { simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 
 const account = (id, extra = {}) => ({ id, name: id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
 const pass = ({ children }) => children;
@@ -846,7 +847,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       './requestDeadline': deadlines,
       './ui': { Button: ({ label, ...props }) => { actions.set(label, props); return createElement('button', null, label); } },
       '../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor: {} }) },
-      '../lib/bankConnectionNavigation': { bankConnectionsHref: connectionsHref,
+      '../lib/bankConnectionNavigation': { bankConnectionsHref: connectionsHref, simplefinImportHref, simplefinAccessLabel,
         bankConnectionIntent: { clear: () => navigation.push('clear') } },
       '../lib/deviceLock': { useDeviceLock: empty },
       '../lib/deviceLockState': { deviceLockCoversSession: empty },
@@ -877,12 +878,15 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.match(discover, /Add manual account.*Import statements.*Connect an account.*Can’t find your bank\?/);
     assert.equal(actions.get('Can’t find your bank?').expanded, false);
     assert.equal(actions.has('Import a statement'), false);
+    assert.equal(actions.has(simplefinAccessLabel), false);
     actions.get('Can’t find your bank?').onPress();
     assert.match(render({ beforeLink, statementHelp: true }), /CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
     assert.equal(actions.get('Can’t find your bank?').expanded, true);
     const statementOpener = {};
     actions.get('Import a statement').onPress({ currentTarget: statementOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/import', statementOpener]);
+    actions.get(simplefinAccessLabel).onPress({ currentTarget: statementOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
     hook.failToOpen();
     const failed = render({ beforeLink });
     assert.match(failed, /Add manual account.*Import statements.*Connect an account.*Plaid Link could not open.*You can continue without a bank connection/);
@@ -917,6 +921,11 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.match(unsupportedReconnect, /Plaid can’t sync this bank.*existing account that matches the statement.*Import statements/);
     assert.equal(actions.get('Import statements').variant, 'primary');
     assert.equal(actions.has('Add manual account'), false);
+    actions.get(simplefinAccessLabel).onPress({ currentTarget: importOpener });
+    const [bridgeDestination, bridgeOpener, bridgeFallback] = modals.pop();
+    assert.deepEqual(bridgeDestination, simplefinImportHref);
+    assert.equal(bridgeOpener, importOpener);
+    assert.equal(bridgeFallback(), heading);
 
     waitingExchange = Promise.withResolvers();
     const savingExchange = hook.complete('test-public-token');
@@ -928,6 +937,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.equal(actions.get('Connect an account').disabled, true);
       if (remount) assert.equal(actions.get('Connect an account').loading, false);
       assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank/);
+      assert.equal(actions.has(simplefinAccessLabel), false);
     }
     if (platform !== 'web') {
       phase = 'restart';
@@ -942,6 +952,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     const unconfirmed = render({ beforeLink, statementHelp: true });
     assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection/);
     assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
+    assert.equal(actions.has(simplefinAccessLabel), false);
     const accounts = render({ alternatives: undefined });
     assert.match(accounts, /Review bank connections.*Check for a saved connection/);
     assert.doesNotMatch(accounts, /Add manual account|Import statements/);

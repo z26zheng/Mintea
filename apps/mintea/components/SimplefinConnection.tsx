@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { useIsFocused, useNavigation } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { AppState, Platform, Text, View } from 'react-native';
 import { CSV_IMPORT_ROW_LIMIT, formatExactMoney, formatFullDate, profileQuery, type MinteaClient } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
+import { useInlineFocus } from '../lib/useInlineFocus';
 import { withQueryDeadline } from '../lib/requestDeadline';
 import {
   allowsSimplefinActivity, requestSimplefin, SimplefinClientError, simplefinWarningCopy, startsSimplefinActivity,
@@ -16,6 +17,7 @@ import { Button, ErrorNotice, Field } from './ui';
 
 type SimplefinConnectionProps = {
   disabled: boolean;
+  openOnArrival?: RefObject<boolean>;
   onChoose: (account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) => boolean;
   onBusyChange?: (busy: boolean) => void;
   destinations: SimplefinDestinations;
@@ -78,10 +80,12 @@ export function SimplefinStatementActions({ snapshot, account, currencies, disab
   );
 }
 
-export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinations, isAccessCurrent, onAddDestination }: SimplefinConnectionProps) {
+export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinations, isAccessCurrent, onAddDestination, openOnArrival }: SimplefinConnectionProps) {
   const { client, session, sessionScope, queryViewer, mfaStatus, isSigningOut, retainingSession, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const navigation = useNavigation();
+  const focus = useInlineFocus<'heading' | 'trigger'>();
+  const cancelFocus = focus.cancel;
   const activityAllowed = canStartActivity();
   const ownerId = session?.user.id;
   const ready = Boolean(ownerId && ownerId === queryViewer && mfaStatus === 'ready' && !isSigningOut && !retainingSession);
@@ -99,11 +103,12 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
   latest.current = { ready, ownerId, sessionScope, householdId, isCurrentSession, isAccessCurrent };
 
   const close = useCallback(() => {
+    cancelFocus();
     opened.current?.controller.abort();
     opened.current = null;
     bound.current = null;
     setPanel(null);
-  }, []);
+  }, [cancelFocus]);
 
   useEffect(() => {
     if (panel && (!visible || householdChanged)) close();
@@ -138,10 +143,18 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
         !latest.current.isAccessCurrent() || opened.current) return;
     if (Platform.OS === 'web' && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     if (Platform.OS !== 'web' && AppState.currentState && AppState.currentState !== 'active') return;
+    if (openOnArrival) openOnArrival.current = false;
+    focus.request('heading');
     const next = { session: sessionScope, ownerId, controller: new AbortController(), revision: ++revision.current };
     opened.current = next;
     setPanel(next);
   }
+
+  useEffect(() => {
+    // Import can arrive before financial access is ready. Once accepted, the
+    // panel checks status. Setup and preview each have their own control.
+    if (openOnArrival?.current) open();
+  });
 
   function isPanelCurrent() {
     const current = latest.current;
@@ -154,10 +167,10 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
 
   return (
     <View className="gap-2 border-t border-ink-200 pt-4 dark:border-ink-800">
-      <Text accessibilityRole="header" aria-level={3} className={balanceHeading}>SimpleFIN Bridge</Text>
-      {!visible ? <Text className={detail}>{activityAllowed ? 'For existing subscribers to this separate paid service. File imports are free.'
+      <Text ref={focus.target('heading')} tabIndex={-1} accessibilityRole="header" aria-level={3} className={balanceHeading}>SimpleFIN Bridge</Text>
+      {activityAllowed || !visible ? <Text className={detail}>{activityAllowed ? 'For existing subscribers to this separate paid service. File imports are free.'
         : 'Check or forget existing access. File imports are free.'}</Text> : null}
-      {!visible || householdChanged ? <Button label={activityAllowed ? 'Open SimpleFIN' : 'Manage SimpleFIN connection'}
+      {!visible || householdChanged ? <Button ref={focus.target('trigger')} label={activityAllowed ? 'Open SimpleFIN' : 'Manage SimpleFIN connection'}
         variant="secondary" disabled={disabled || !ready || !focused} onPress={open} />
         : <>
           {householdId && ownerId ? <ConnectionPanel key={panel.revision}
@@ -177,14 +190,14 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
             : profile.isError || profile.isPaused
               ? <ErrorNotice message="Could not verify your household." onRetry={disabled ? undefined : () => { void profile.refetch(); }} />
               : <Text accessibilityLiveRegion="polite" className={detail}>Checking your household…</Text>}
-          <Button label="Close SimpleFIN" variant="ghost" onPress={close} />
+          <Button label="Close SimpleFIN" variant="ghost" onPress={() => { close(); focus.request('trigger'); }} />
         </>}
     </View>
   );
 }
 
 function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyChange, onChoose, destinations, onAddDestination }:
-  Omit<SimplefinConnectionProps, 'isAccessCurrent'> & {
+  Omit<SimplefinConnectionProps, 'isAccessCurrent' | 'openOnArrival'> & {
   client: MinteaClient;
   scope: SimplefinScope;
   signal: AbortSignal;

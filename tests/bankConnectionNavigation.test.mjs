@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { bankConnectionLabels } from '../apps/mintea/lib/bankConnectionLabels.ts';
-import { bankConnectionsHref, createBankConnectionIntent } from '../apps/mintea/lib/bankConnectionNavigation.ts';
+import { bankConnectionsHref, createBankConnectionIntent, simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import { settingsBankDisconnectKey } from '../apps/mintea/components/settings/settingsMutations.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 
@@ -62,6 +62,7 @@ test('repeated or absent phone endings use consistent labels in either row order
 
 function bankPanel() {
   const state = [];
+  const modals = [];
   let cursor = 0;
   let layout;
   const node = (type, props) => ({ type, props });
@@ -70,8 +71,9 @@ function bankPanel() {
   const data = {
     focused: true, items: { data: [first, second], isSuccess: true },
     profile: { data: { id: reader.userId, household_id: reader.householdId }, isSuccess: true },
-    userId: reader.userId,
+    userId: reader.userId, exchangeReview: null, latestExchangeReview: null,
   };
+  const exchange = { read: () => data.latestExchangeReview };
   const modules = {
     react: { Fragment: 'Fragment', useRef: () => ({ current: null }), useLayoutEffect: (effect) => { layout = effect; },
       useState(initial) {
@@ -85,10 +87,10 @@ function bankPanel() {
     '@tanstack/react-query': { useIsMutating: () => 0, useQuery: ({ queryKey }) =>
       queryKey[0] === 'items' ? data.items : queryKey[0] === 'profile' ? data.profile : {} },
     '@mintea/core': { plaidItemsQuery: () => ({ queryKey: ['items'] }), profileQuery: () => ({ queryKey: ['profile'] }) },
-    '../../lib/auth': { useAuth: () => ({ session: { user: { id: data.userId } } }) },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: data.userId } }, isCurrentSession: () => true }) },
     '../../lib/bankConnectionLabels': { bankConnectionLabels },
-    '../../lib/bankConnectionNavigation': { bankConnectionIntent },
-    '../../lib/routeModal': { useRouteModal: () => () => {} },
+    '../../lib/bankConnectionNavigation': { bankConnectionIntent, simplefinAccessLabel, simplefinImportHref },
+    '../../lib/routeModal': { useRouteModal: () => (...args) => modals.push(args) },
     '../../lib/requestDeadline': deadlines,
     '../ui': { Button: 'Button', Card: 'Card', Divider: 'Divider', ErrorNotice: 'ErrorNotice', Skeleton: 'Skeleton' },
     '../AccountRefresh': { useAccountRefresh: () => ({ refreshing: false }), RefreshFeedback: 'RefreshFeedback' },
@@ -98,7 +100,8 @@ function bankPanel() {
     './settingsDrafts': {}, './DisconnectBank': {}, './PlaidActivityReviews': { PlaidActivityReviews: 'ActivityReviews' },
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'ConnectionFeedback' },
     '../PlaidLink': {}, '../PlaidLinkFailure': { statementAccountGuidance: 'Choose the matching account.' }, '../ConnectionHealth': {},
-    '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: () => false, usePlaidExchangeReview: () => ({ review: null }) },
+    '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: () => false,
+      usePlaidExchangeReview: () => ({ review: data.exchangeReview, store: exchange }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
   };
   const loaded = {};
@@ -107,25 +110,51 @@ function bankPanel() {
     return modules[name];
   });
   return {
-    data, bankConnectionIntent,
+    data, bankConnectionIntent, modals,
     render(topic = 'connections') {
       cursor = 0;
       const tree = loaded.BankSettings({ topic, targetRef, onTopic: () => {}, phoneDrafts: {}, onPhoneDraft: () => {} });
       const rows = [];
+      const buttons = new Map();
       let headingTarget = false;
       function visit(child) {
         if (Array.isArray(child)) return child.forEach(visit);
         if (!child?.props) return;
         if (child.type.name === 'Bank') rows.push(child.props);
         if (child.type === 'View' && child.props.ref === targetRef) headingTarget = true;
+        if (child.type === 'Button') buttons.set(child.props.label, child.props);
         visit(child.props.children);
       }
       visit(tree);
       layout();
-      return { headingTarget, rows };
+      return { headingTarget, rows, buttons };
     },
   };
 }
+
+test('Bank settings opens the SimpleFIN status shortcut without overlooking an unresolved Plaid exchange', () => {
+  const panel = bankPanel();
+  panel.data.items.isFetchedAfterMount = true;
+  const { buttons } = panel.render();
+  const shortcut = buttons.get(simplefinAccessLabel);
+  assert.equal(shortcut.disabled, false);
+  const opener = {};
+  shortcut.ref.current = opener;
+  shortcut.onPress();
+  assert.deepEqual(panel.modals.pop().slice(0, 2), [simplefinImportHref, opener]);
+  buttons.get('Import statements').onPress();
+  assert.equal(panel.modals.pop()[0], '/import');
+
+  const pending = { phase: 'pending' };
+  panel.data.latestExchangeReview = pending;
+  shortcut.onPress();
+  assert.deepEqual(panel.modals, []);
+  panel.data.exchangeReview = pending;
+  const blocked = panel.render().buttons.get(simplefinAccessLabel);
+  assert.equal(blocked.disabled, true);
+  blocked.onPress();
+  assert.deepEqual(panel.modals, []);
+});
 
 test('a verified bank handoff opens and targets the selected row after a pending read', () => {
   const panel = bankPanel();
