@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
-  fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
+  fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
   isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
@@ -134,23 +134,28 @@ function sameStatementDestination(account: AccountRow, selection: AccountRow) {
 }
 
 function reviewSimplefinMatches(matches: SimplefinMatches, accounts: readonly AccountRow[] | undefined,
-  householdId: string, readerId: string, input: SimplefinMatchInput) {
+  householdId: string, readerId: string, input: SimplefinMatchInput, sourceNumber?: string) {
   if (!accounts) return null;
-  const qualifiers = matches.length ? distinguishAccounts(accounts, new Map(), { viewerId: readerId, householdId }) : undefined;
+  if (!matches.length) return { accounts: [], signature: '[]' };
+  // Qualify the displayed names so accounts with the same masked ending can still be distinguished.
+  const names = accounts.map((account) => ({ account, display: { ...account, name: maskCsvAccountText(account.name, sourceNumber) } }));
+  const qualifiers = distinguishAccounts(names.map(({ display }) => display), new Map(), { viewerId: readerId, householdId });
+  const accountsById = new Map(names.map((entry) => [entry.account.id, entry]));
   const allowedLines = new Set(input.rows.map(({ line }) => line));
-  const accountsById = new Map(accounts.map((account) => [account.id, account]));
   const matchedAccounts = new Set<string>();
   const reviewed = [];
   for (const { accountId, lines } of [...matches].sort((a, b) => a.accountId.localeCompare(b.accountId))) {
-    const account = accountsById.get(accountId);
-    if (!account || matchedAccounts.has(accountId) || !lines.length || new Set(lines).size !== lines.length ||
+    const entry = accountsById.get(accountId);
+    if (!entry) return null;
+    const { account, display } = entry;
+    if (matchedAccounts.has(accountId) || !lines.length || new Set(lines).size !== lines.length ||
         lines.some((line) => !allowedLines.has(line)) ||
         accountId === input.accountId || account.household_id !== householdId ||
         account.owner_user_id !== readerId || account.currency !== input.currency ||
         (account.type !== 'depository' && account.type !== 'credit') || account.is_hidden || account.deleted_at ||
         account.merged_into_account_id || account.merged_at) return null;
     matchedAccounts.add(accountId);
-    reviewed.push({ account, label: accountChoiceLabel(account, qualifiers), lines: [...lines].sort((a, b) => a - b) });
+    reviewed.push({ account, label: accountChoiceLabel(display, qualifiers), lines: [...lines].sort((a, b) => a - b) });
   }
   return {
     accounts: reviewed.map(({ account, label, lines }) => ({ accountId: account.id, label, lines })),
@@ -596,7 +601,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   });
   const simplefinMatches = simplefinMatchInput && simplefinScopeReady && matchAccountsReady && simplefinMatchRead.isSuccess &&
     !simplefinMatchRead.isFetching && !simplefinMatchRead.isPaused && !simplefinMatchRead.isPlaceholderData
-    ? reviewSimplefinMatches(simplefinMatchRead.data, accounts.data, householdId, readerId, simplefinMatchInput) : null;
+    ? reviewSimplefinMatches(simplefinMatchRead.data, accounts.data, householdId, readerId, simplefinMatchInput, sourceNumber) : null;
   const simplefinReviewKey = simplefinMatches ? JSON.stringify([simplefinMatchKey, simplefinMatches.signature]) : null;
   const simplefinConfirmed = Boolean(simplefinMatches && (!simplefinMatches.accounts.length ||
     confirmedSimplefinMatches === simplefinReviewKey));
@@ -613,7 +618,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   function currentSimplefinMatches(matches: SimplefinMatches, input: SimplefinMatchInput) {
     const current = queryClient.getQueryState<AccountRow[]>(accountQuery.queryKey);
     return current?.status === 'success' && current.fetchStatus === 'idle'
-      ? reviewSimplefinMatches(matches, current.data, householdId, readerId, input) : null;
+      ? reviewSimplefinMatches(matches, current.data, householdId, readerId, input, sourceNumber) : null;
   }
 
   const run = useMutation({
@@ -635,16 +640,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         if (input.bankStatement?.format === 'simplefin') {
           const approved = new Set(approval.approved);
           const matchInput = { ...input, rows: input.rows.filter(({ line }) => approved.has(line)) };
-          const matches = await withRequestDeadline((signal) => fetchSimplefinDestinationMatches(client, matchInput, signal),
+          const bridgeReviewIsCurrent = () => bridge && bridgeIsCurrent(bridge.snapshot) && currentReview.current === attempt &&
+            !controller.signal.aborted && importController.current === controller;
+          const { matches, freshAccounts } = await withRequestDeadline(async (signal) => {
+            const matches = await fetchSimplefinDestinationMatches(client, matchInput, signal);
+            // Other accounts can affect a match label even when their transactions did not match.
+            const freshAccounts = matches.length && bridgeReviewIsCurrent() ? await fetchAccounts(client, signal) : undefined;
+            return { matches, freshAccounts };
+          },
             simplefinMatchError, 15_000, controller)
             .catch(() => { throw new Error(`${simplefinMatchError} No import started.`); });
-          if (!bridge || !bridgeIsCurrent(bridge.snapshot) || currentReview.current !== attempt ||
-              controller.signal.aborted || importController.current !== controller) {
+          if (!bridgeReviewIsCurrent()) {
             throw new Error('The import review changed. No import started.');
           }
           const currentMatches = currentSimplefinMatches(matches, matchInput);
-          if (!currentMatches) throw new Error(`${simplefinMatchError} No import started.`);
-          if (currentMatches.signature !== reviewedMatches) {
+          const freshMatches = freshAccounts
+            ? reviewSimplefinMatches(matches, freshAccounts, householdId, readerId, matchInput, sourceNumber) : currentMatches;
+          if (freshAccounts && freshMatches?.signature !== currentMatches?.signature) void accounts.refetch();
+          if (!currentMatches || !freshMatches) throw new Error(`${simplefinMatchError} No import started.`);
+          if (currentMatches.signature !== reviewedMatches || freshMatches.signature !== reviewedMatches) {
             throw new Error('The matches in your other accounts changed. No import started.');
           }
         }
@@ -1653,8 +1667,7 @@ function SimplefinMatchDetails({ accounts, rows, currency, sourceNumber }: {
     <View className="min-w-0 gap-1">
       {accounts.slice(start, start + PAGE_SIZE).map(({ accountId, label, lines }) => {
         const expanded = open?.accountId === accountId;
-        const title = maskCsvAccountText(label, sourceNumber);
-        const summary = `${title} · ${lines.length.toLocaleString()} ${lines.length === 1 ? 'match' : 'matches'}`;
+        const summary = `${label} · ${lines.length.toLocaleString()} ${lines.length === 1 ? 'match' : 'matches'}`;
         const action = expanded ? 'Hide matching rows' : 'Review matching rows';
         const firstLine = expanded ? open.rowPage * PAGE_SIZE : 0;
         return (
