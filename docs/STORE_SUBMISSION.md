@@ -171,6 +171,10 @@ declarations.
 The production project serves `https://mintea-ai.app` and keeps the original
 Vercel host available for existing sign-in links. The domain passed HTTPS
 checks on December 25. The public site still served the previous client.
+All five checked routes returned HTML. The four listing pages lacked
+their canonical links and support contact. Test messages reached both
+named email addresses through forwarding. Verify outbound support
+replies from the business domain separately.
 Verify each candidate URL signed out after the [custom domain rollout](RELEASE.md#custom-public-domain)
 before using it in either console.
 
