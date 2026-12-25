@@ -343,7 +343,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
       <Card className="gap-2 p-4">
         <Text className="font-semibold text-ink-900 dark:text-ink-50">Other ways to bring in transactions</Text>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          Import CSV, OFX or QFX files for free. If you already use SimpleFIN Bridge, open Import to manage your read-only connection.
+          Import CSV, OFX, QFX or CAMT.053 files for free. If you already use SimpleFIN Bridge, open Import to manage your read-only connection.
         </Text>
         <Button ref={importButton} label="Import statements or manage SimpleFIN" variant="secondary" disabled={busy}
           onPress={() => openModal('/import', importButton.current, () => connectionsHeading.current)} />
