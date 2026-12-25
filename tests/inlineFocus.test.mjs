@@ -14,6 +14,7 @@ function createFocus(platform = 'web') {
   const document = { body: {}, activeElement: {}, visibilityState: 'visible' };
   const modules = {
     react: {
+      useCallback: (callback) => callback,
       useRef: (current) => ({ current }),
       useEffect: (effect) => { afterCommit = effect; },
     },
