@@ -57,8 +57,10 @@ only after verifying a change to those details against the organization
 record, support inbox and domain. Never include a street address, phone number,
 registration number or verification document in the checksum inputs.
 
-Verify the iOS and Android Home Screen labels in the release build. On
-Android, check the Play-signed internal test install in both the launcher
+The upload check reads the signed Android manifest and resource table to
+verify the application and launcher labels, including localized label
+strings. Verify the iOS and Android Home Screen labels in the release build.
+On Android, check the Play-signed internal test install in both the launcher
 and **Settings → Apps**, including each shipped locale. Both should display
 **Mintea**.
 
@@ -75,8 +77,10 @@ The check validates the embedded EAS project, signing, package and listing
 text. It also requests `/`, `/help`, `/privacy` and `/delete-account` from the
 approved site without signing in. Each URL must serve HTML directly over
 HTTPS, declare its own canonical URL, and show the configured publisher and
-support mailbox with JavaScript disabled. The pages must point to the same
-web client, and the deletion page must link to the private browser review.
+support mailbox with JavaScript disabled. Each page must have its own Mintea
+tab title, matching Open Graph and Twitter titles, and **Mintea** as the
+Open Graph site name. The pages must point to the same web client, and the
+deletion page must link to the private browser review.
 The browser deletion review and the five account return destinations
 must serve the same app as Home, including a usable app root. The check
 visits each signup, Google sign-in, password reset and email change

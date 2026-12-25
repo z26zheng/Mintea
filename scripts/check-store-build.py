@@ -21,6 +21,7 @@ from zipfile import BadZipFile, ZipFile
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 APP = json.loads((ROOT / "apps/mintea/app.json").read_text())["expo"]
+APP_NAME = "Mintea"
 BUILD_PROPERTIES = dict(plugin for plugin in APP["plugins"] if isinstance(plugin, list))["expo-build-properties"]
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 HERMES_MAGIC = bytes.fromhex("c61fbc03c103191f")
@@ -279,6 +280,9 @@ def check_android(bundle, bundletool, build_number, url, key):
     run([*command, "validate", bundle_arg], "bundletool rejected the AAB.")
     manifest = run([*command, "dump", "manifest", bundle_arg], "Could not read the base AAB manifest.")
     check_android_manifest(manifest.stdout.decode(), build_number, push=push)
+    run(["java", "--class-path", str(bundletool), str(SCRIPTS / "release/VerifyAndroidLabels.java"),
+         str(bundle), APP["android"]["package"], APP_NAME],
+        "The AAB must use the Mintea application and launcher labels in every configuration.")
     if push:
         check_android_firebase(bundle, bundletool, APP["android"]["package"])
     config = run([*command, "dump", "config", bundle_arg], "Could not read the AAB configuration.")
@@ -313,7 +317,7 @@ def check_ios_info(info, identifier, build_number, widget):
                 "Expected the Mintea WidgetKit extension.")
         require(not usage_keys, "Unexpected permission descriptions on the iOS widget.")
         return
-    require(info.get("CFBundleDisplayName") == info.get("CFBundleName") == "Mintea",
+    require(info.get("CFBundleDisplayName") == info.get("CFBundleName") == APP_NAME,
             "The signed iOS app display name and bundle name must match Mintea.")
     scene_manifest = info.get("UIApplicationSceneManifest")
     scenes = scene_manifest.get("UISceneConfigurations") if isinstance(scene_manifest, dict) else None

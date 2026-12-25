@@ -476,6 +476,22 @@ test('the outer Vercel verification uses only allowlisted production settings an
   writePulled(supported);
   const verified = check();
   assert.equal(verified.status, 0, verified.stderr);
+  const privacyPage = join(artifact, 'static/resources/privacy.html');
+  const exportedPrivacy = readFileSync(privacyPage, 'utf8');
+  for (const [tag, replacement, field] of [
+    [/<title>[^<]*<\/title>/, '<title>Help · Mintea</title>', 'tab title'],
+    [/<meta property="og:title"[^>]*>/, '$&$&', 'og:title'],
+    [/<meta name="twitter:title"[^>]*>/, '', 'twitter:title'],
+    [/<meta property="og:site_name"[^>]*>/, '<meta property="og:site_name" content="unexpected-private-site">', 'og:site_name'],
+  ]) {
+    assert.match(exportedPrivacy, tag);
+    writeFileSync(privacyPage, exportedPrivacy.replace(tag, replacement));
+    const rejected = check();
+    assert.equal(rejected.status, 1);
+    assert.ok(rejected.stderr.includes('/privacy') && rejected.stderr.includes(field));
+    assert.doesNotMatch(rejected.stderr, /unexpected-private-site/);
+  }
+  writeFileSync(privacyPage, exportedPrivacy);
   for (const name of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY', 'EXPO_PUBLIC_MINTEA_SITE_URL',
     'EXPO_PUBLIC_MINTEA_WEB_ORIGIN', 'EXPO_PUBLIC_MINTEA_PUBLISHER_NAME', 'MINTEA_PLAID_IOS_TEAM_ID']) {
     const rejected = check({ [name]: '' });
@@ -566,10 +582,18 @@ test('Vercel checks production and builds previews offline even with production 
       if (process.env.FIXTURE_STORE_PAGES) {
         const dir = root + '/static/resources';
         mkdirSync(dir, { recursive: true });
-        for (const route of ['home', 'help', 'privacy', 'delete-account']) {
+        const pageTitles = {
+          home: 'Mintea — Free budgeting and personal finance',
+          help: 'Help · Mintea',
+          privacy: 'Privacy and data · Mintea',
+          'delete-account': 'Delete your Mintea account · Mintea',
+        };
+        for (const [route, title] of Object.entries(pageTitles)) {
           const home = route === 'home';
           const url = new URL(process.env.EXPO_PUBLIC_MINTEA_SITE_URL).origin + '/' + (home ? '' : route);
-          const header = '<head><link rel="canonical" href="' + url + '" /></head>';
+          const header = '<head><link rel="canonical" href="' + url + '" /><title>' + title + '</title>' +
+            '<meta property="og:site_name" content="Mintea"><meta property="og:title" content="' + title + '">' +
+            '<meta name="twitter:title" content="' + title + '"></head>';
           const about = '<main class="mintea-resource"><section id="about">' +
             '<p data-mintea-publisher-contact>Mintea is operated by Mintea Fixtüré Company.</p>';
           const resource = '<main class="mintea-resource" data-mintea-resource="' + route +
