@@ -8,6 +8,7 @@
     { "source": "/help", "destination": "/static/resources/help.html" },
     { "source": "/privacy", "destination": "/static/resources/privacy.html" },
     { "source": "/delete-account", "destination": "/static/resources/delete-account.html" },
+    { "source": "/", "destination": "/static/resources/home.html" },
     {
       "source": "/((?!_expo/|static/|assets/|favicon|og\\.png).*)",
       "destination": "/index.html"

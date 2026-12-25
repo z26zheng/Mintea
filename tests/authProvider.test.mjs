@@ -47,7 +47,7 @@ function loadWebAuthStartup(browser) {
 
 function authProvider(path, first, callback, {
   signupSession = null, afterConfirmationRequest, beforeConfirmationVerifier, beforeConfirmationSend, confirmationHttp,
-  platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange,
+  platform = 'web', flags, initialUrl = null, stored = [], tabStored = [], mfaStatus = 'ready', deferExchange, browserOrigin, siteUrl,
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp, openBrowser, dismissBrowser,
@@ -69,7 +69,7 @@ function authProvider(path, first, callback, {
   const browserOpen = Promise.withResolvers();
   let linkingListener;
   let cachedUrl = initialUrl;
-  const origin = emailChange ? 'http://127.0.0.1:54624' : 'https://example.test';
+  const origin = browserOrigin ?? (emailChange ? 'http://127.0.0.1:54624' : 'https://mintea-seven.vercel.app');
   const location = new URL(`${origin}${path}`);
   location.assign = (url) => redirects.push(url);
   const browser = {
@@ -306,6 +306,7 @@ function authProvider(path, first, callback, {
   }, exports, browser, { env: {
     EXPO_PUBLIC_SUPABASE_URL: emailChange ? 'http://127.0.0.1:54624' : 'https://example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture-public-key',
     EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE: emailChange ? 'true' : undefined,
+    EXPO_PUBLIC_MINTEA_SITE_URL: siteUrl,
   } }, {
     crypto: { randomUUID }, navigator: { locks },
     fetch: async (url, options) => {
@@ -1765,7 +1766,7 @@ test('browser recovery removes the code before exchange and keeps financial requ
   assert.equal(view.render().isLoading, true);
   await tick();
   const auth = view.render();
-  assert.deepEqual(view.calls, [['fixture-code', 'https://example.test/reset-password?flow=recovery']]);
+  assert.deepEqual(view.calls, [['fixture-code', 'https://mintea-seven.vercel.app/reset-password?flow=recovery']]);
   assert.equal(auth.session.user.id, 'first');
   assert.equal(auth.isRecoveringPassword, true);
   assert.equal(auth.queryViewer, null);
@@ -2359,7 +2360,28 @@ test('Google and email confirmation each preserve their family invitation', asyn
   await tick();
   assert.equal(confirmed.render().session.user.id, 'confirmed');
   assert.equal(confirmed.render().authReturn.invite, confirmationInvite);
-  assert.deepEqual(confirmed.calls, [['confirm-fixture', 'https://example.test/auth/callback?flow=signup']]);
+  assert.deepEqual(confirmed.calls, [['confirm-fixture', 'https://mintea-seven.vercel.app/auth/callback?flow=signup']]);
+});
+
+test('web confirmation sends the configured site callback only from an approved browser', async () => {
+  const siteUrl = 'https://mintea.example.com';
+  const email = 'reader@example.test';
+  const launch = authProvider('/sign-in', null, null, { browserOrigin: siteUrl, siteUrl });
+  launch.render();
+  await tick();
+  await launch.render().resendConfirmation(email);
+  const returnUrl = new URL(launch.calls[0][1]);
+  assert.equal(returnUrl.origin, siteUrl);
+  assert.equal(returnUrl.pathname, '/auth/callback');
+  assert.equal(returnUrl.searchParams.get('flow'), 'signup');
+  assert.ok(returnUrl.searchParams.get('attempt'));
+
+  const other = authProvider('/sign-in', null, null, { browserOrigin: 'https://other.example.com', siteUrl });
+  other.render();
+  await tick();
+  await assert.rejects(other.render().resendConfirmation(email), /open the published Mintea site/i);
+  assert.deepEqual(other.calls, []);
+  assert.equal(other.items.has(`${other.key}-code-verifier`), false);
 });
 
 test('an old email return cannot carry its family invitation across a confirmed account switch', async () => {

@@ -52,10 +52,12 @@ function firstParam(value: string | string[] | undefined): string {
 }
 
 function invitationToken(input: string) {
-  if (Platform.OS === 'web') {
-    return readFamilyInvitationInput(input, typeof window !== 'undefined' ? window.location.origin : undefined);
-  }
-  return readFamilyInvitationInput(input, process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN);
+  return readFamilyInvitationInput(input, {
+    localBrowser: Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : undefined,
+    authUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
+    siteUrl: process.env.EXPO_PUBLIC_MINTEA_SITE_URL,
+    previewOrigin: process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN,
+  });
 }
 
 type PreviewRequest = { token: string; isCurrent: () => boolean };

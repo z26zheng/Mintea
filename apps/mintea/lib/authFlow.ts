@@ -1,5 +1,6 @@
 import type { MinteaClient } from '@mintea/core';
 import type { SocialProvider } from './nativeAuth';
+import { loopbackSiteOrigin, publishedMinteaOrigin, trustedMinteaWebOrigin } from './siteUrl.js';
 import productionSupabase from '../../../scripts/production-supabase.json' with { type: 'json' };
 
 export type SignInStatus = 'signed-out' | 'switch-account';
@@ -114,23 +115,21 @@ export function familyInviteFromFragment(fragment: Param): string | null {
   return firstParam(fragment)?.match(/^#?token=([a-f0-9]{64})$/i)?.[1] ?? null;
 }
 
-const familyInviteOrigin = 'https://mintea-seven.vercel.app';
+type WebOriginSettings = NonNullable<Parameters<typeof trustedMinteaWebOrigin>[1]>;
 
-function matchesInvitationOrigin(url: URL, origin?: string) {
-  if (url.origin === familyInviteOrigin) return url.protocol === 'https:';
-  if (!origin || (origin !== url.origin && origin !== url.origin + '/')) return false;
-  return url.protocol === 'https:' ||
-    (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
-}
-
-export function readFamilyInvitationInput(input: string, origin?: string): string | null {
+export function readFamilyInvitationInput(input: string, {
+  localBrowser, previewOrigin = process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN, ...settings
+}: WebOriginSettings & { localBrowser?: string } = {}): string | null {
   const value = input.trim();
   const token = normalizeInviteToken(value);
   if (token) return token;
   try {
     const url = new URL(value);
-    const web = url.pathname === '/family/accept' && matchesInvitationOrigin(url, origin);
-    const native = url.protocol === 'mintea:' && `${url.hostname}${url.pathname}`.replace(/^\//, '') === 'family/accept';
+    const webOrigin = /^(https?:\/\/[^/?#]+)\/family\/accept(?:[?#]|$)/i.exec(value)?.[1];
+    const local = loopbackSiteOrigin(webOrigin);
+    const web = url.pathname === '/family/accept' && Boolean(trustedMinteaWebOrigin(webOrigin, { ...settings, previewOrigin })) &&
+      (!local || local === loopbackSiteOrigin(localBrowser) || local === loopbackSiteOrigin(previewOrigin));
+    const native = url.protocol === 'mintea:' && !url.port && `${url.hostname}${url.pathname}`.replace(/^\//, '') === 'family/accept';
     if ((!web && !native) || url.username || url.password) return null;
     if (url.hash) return url.searchParams.has('token') ? null : familyInviteFromFragment(url.hash);
     // Keep already-issued browser and native invitation links usable.
@@ -152,12 +151,19 @@ export function familyInviteDestination<Path extends '/family/accept' | '/(auth)
   return { pathname, params: invite ? { invite } : {} };
 }
 
-export function productionFamilyInviteUrl(token: string, supabaseUrl: string | undefined): string | null {
+export function productionFamilyInviteUrl(token: string, supabaseUrl: string | undefined, siteUrl?: string): string | null {
   const backend = `https://${productionSupabase.projectRef}.supabase.co`;
   const invite = normalizeInviteToken(token);
   if (!invite || (supabaseUrl !== backend && supabaseUrl !== `${backend}/`)) return null;
   // The browser can read the invitation without including it in HTTP request URLs.
-  return `${familyInviteOrigin}/family/accept#token=${invite}`;
+  return `${publishedMinteaOrigin(siteUrl)}/family/accept#token=${invite}`;
+}
+
+export function browserFamilyInviteUrl(token: string, webOrigin: string, settings: WebOriginSettings): string | null {
+  const invite = normalizeInviteToken(token);
+  const origin = trustedMinteaWebOrigin(webOrigin, settings);
+  if (!invite || !origin) return null;
+  return productionFamilyInviteUrl(invite, settings.authUrl, settings.siteUrl) ?? `${origin}/family/accept#token=${invite}`;
 }
 
 const accountDestinations = {
@@ -475,6 +481,13 @@ export function authReturnPath(flow: AuthFlow, attempt?: string): string {
   if (attempt) params.set('attempt', attempt);
   const path = flow === 'recovery' ? '/reset-password' : '/auth/callback';
   return `${path}?${params}`;
+}
+
+export function browserAuthReturnUrl(flow: AuthFlow, attempt: string, webOrigin: string, settings: WebOriginSettings): string | null {
+  const origin = trustedMinteaWebOrigin(webOrigin, settings);
+  // PKCE and local continuation data belong to the browser that initiated
+  // the request. Both the previous and configured hosted site can finish it.
+  return origin ? `${origin}${authReturnPath(flow, attempt)}` : null;
 }
 
 const authResponseParameters = [

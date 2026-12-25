@@ -8,7 +8,7 @@ import {
 } from '@mintea/core';
 
 import { useClient } from '../../lib/auth';
-import { productionFamilyInviteUrl, validateAuthEmail } from '../../lib/authFlow';
+import { browserFamilyInviteUrl, productionFamilyInviteUrl, validateAuthEmail } from '../../lib/authFlow';
 import { useFamilyReveal } from './useFamilyReveal';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DialogFocusReturn } from '../DialogFocusReturn';
@@ -28,10 +28,14 @@ const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const focus = 'min-h-11 justify-center rounded-lg px-2.5 hover:bg-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:hover:bg-ink-800 dark:focus-visible:ring-mint-300';
 
 function inviteUrl(token: string) {
+  const authUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  const siteUrl = process.env.EXPO_PUBLIC_MINTEA_SITE_URL;
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    return new URL(`/family/accept#token=${encodeURIComponent(token)}`, window.location.origin).toString();
+    const previewOrigin = process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN;
+    return browserFamilyInviteUrl(token, window.location.origin, { authUrl, siteUrl, previewOrigin }) ??
+      `mintea://family/accept?token=${encodeURIComponent(token)}`;
   }
-  return productionFamilyInviteUrl(token, process.env.EXPO_PUBLIC_SUPABASE_URL) ??
+  return productionFamilyInviteUrl(token, authUrl, siteUrl) ??
     Linking.createURL('/family/accept', { queryParams: { token } });
 }
 

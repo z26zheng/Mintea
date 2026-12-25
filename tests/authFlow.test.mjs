@@ -9,6 +9,7 @@ import {
   authReturnFailureMessage,
   authenticatorCodeInput,
   authReturnPath,
+  browserAuthReturnUrl,
   cleanAuthReturn,
   completedPasswordReset,
   createAuthTask,
@@ -36,6 +37,7 @@ import {
   webAuthTask,
   webAuthCode,
 } from '../apps/mintea/lib/authFlow.ts';
+import { legacyMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 test('pasted authenticator codes retain leading zeroes and ignore separators before applying the input limit', () => {
   assert.equal(authenticatorCodeInput(' 012 345 '), '012345');
@@ -128,21 +130,51 @@ test('a provider failure leaves completed local sign-out successful', async () =
 });
 
 const invite = 'a'.repeat(64);
-const returnOrigin = 'https://mintea.example';
+const returnOrigin = 'https://mintea.example.com';
 
 test('Family switch routes carry only a continuation marker and accept Mintea invitations', () => {
   assert.deepEqual(familySwitchDestination('/(auth)/sign-in'), {
     pathname: '/(auth)/sign-in', params: { resume: 'family-switch', status: 'switch-account' },
   });
   assert.deepEqual(familySwitchDestination('/family/accept'), { pathname: '/family/accept', params: { resume: 'family-switch' } });
-  for (const input of [invite, `  ${invite}  `, `https://mintea-seven.vercel.app/family/accept#token=${invite}`,
-    `${returnOrigin}/family/accept?token=${invite}`, `mintea://family/accept?token=${invite}`]) {
-    assert.equal(readFamilyInvitationInput(input, returnOrigin), invite);
+  const settings = { siteUrl: returnOrigin };
+  for (const input of [invite, `  ${invite}  `, `${legacyMinteaOrigin}/family/accept#token=${invite}`,
+    `${returnOrigin}/family/accept#token=${invite}`, `${returnOrigin}/family/accept?token=${invite}`,
+    `mintea://family/accept?token=${invite}`, `mintea://family/accept#token=${invite}`]) {
+    assert.equal(readFamilyInvitationInput(input, settings), invite);
   }
-  for (const input of [`https://example.test/family/accept#token=${invite}`, `${returnOrigin}/outside?token=${invite}`,
+  for (const input of [`https://untrusted.example.com/family/accept#token=${invite}`, `${returnOrigin}/outside?token=${invite}`,
+    `${returnOrigin}/elsewhere/../family/accept#token=${invite}`, `mintea://family:443/accept#token=${invite}`,
     `mintea://family/accept?token=${invite}&token=${invite}`, `${returnOrigin}/family/accept?token=${invite}#token=${invite}`]) {
-    assert.equal(readFamilyInvitationInput(input, returnOrigin), null);
+    assert.equal(readFamilyInvitationInput(input, settings), null);
   }
+});
+
+test('published origin accepts only an HTTPS DNS origin and falls back to legacy Vercel', () => {
+  assert.equal(publishedMinteaOrigin('HTTPS://MINTEA.Example.com/'), returnOrigin);
+  for (const value of ['', 'mintea.example.com', 'https://mintea.local',
+    'http://mintea.example.com', 'https://127.0.0.1', 'https://localhost', 'https://[::1]',
+    `${returnOrigin}:443`, `${returnOrigin}/.`, `${returnOrigin}/app`, `${returnOrigin}?`, `${returnOrigin}#`,
+    `${returnOrigin}\\`, `${returnOrigin}\n`, 'https://user:pass@mintea.example.com', 'https://%6dintea.example.com']) {
+    assert.equal(publishedMinteaOrigin(value), legacyMinteaOrigin, value);
+  }
+});
+
+test('browser auth callbacks stay on the initiating approved origin', () => {
+  const previewOrigin = 'https://preview.example.com';
+  const settings = { siteUrl: returnOrigin, previewOrigin, authUrl: 'https://fixture.supabase.co' };
+  for (const origin of [returnOrigin, legacyMinteaOrigin, previewOrigin]) {
+    assert.equal(browserAuthReturnUrl('signup', 'attempt', origin, settings), `${origin}/auth/callback?flow=signup&attempt=attempt`);
+    assert.equal(browserAuthReturnUrl('recovery', 'attempt', origin, settings), `${origin}/reset-password?flow=recovery&attempt=attempt`);
+  }
+  const local = 'http://127.0.0.1:8060';
+  for (const origin of ['https://other.example.com', `${returnOrigin}/somewhere`, `${returnOrigin}:443`, local]) {
+    assert.equal(browserAuthReturnUrl('signup', 'attempt', origin, settings), null);
+  }
+  const expected = `${local}/auth/callback?flow=oauth&attempt=attempt`;
+  assert.equal(browserAuthReturnUrl('oauth', 'attempt', local, { ...settings, authUrl: 'http://localhost:54321' }), expected);
+  assert.equal(browserAuthReturnUrl('oauth', 'attempt', local, { ...settings, previewOrigin: local }), expected);
+  assert.equal(browserAuthReturnUrl('oauth', 'attempt', local, { ...settings, previewOrigin: 'http://127.0.0.1:8061' }), null);
 });
 
 test('auth returns allow a dashboard or one validated family invitation', () => {

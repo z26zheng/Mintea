@@ -1,0 +1,65 @@
+// @ts-check
+
+const legacyMinteaOrigin = 'https://mintea-seven.vercel.app';
+const reservedSuffixes = new Set(['example', 'home', 'internal', 'invalid', 'lan', 'local', 'localhost', 'onion', 'test']);
+
+/** Read an HTTPS DNS origin as text before URL parsing can normalize a path, port or userinfo.
+ * @param {string | undefined} value
+ * @returns {string | null}
+ */
+function httpsSiteOrigin(value) {
+  if (!value || value.length > 262 || /[^\x21-\x7e]/.test(value)) return null;
+  const host = /^https:\/\/([a-z0-9.-]+)\/?$/i.exec(value)?.[1]?.toLowerCase();
+  if (!host || host.length > 253) return null;
+  const labels = host.split('.');
+  const suffix = labels.at(-1) ?? '';
+  if (labels.length < 2 || !/^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(suffix) || reservedSuffixes.has(suffix) ||
+      labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return null;
+  return `https://${host}`;
+}
+
+/** @param {string | undefined} value */
+function loopbackSiteOrigin(value) {
+  if (!value || /[^\x21-\x7e]/.test(value) ||
+      !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[1-9][0-9]{0,4})?\/?$/.test(value)) return null;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+}
+
+function publishedMinteaOrigin(value = process.env.EXPO_PUBLIC_MINTEA_SITE_URL) {
+  return httpsSiteOrigin(value) ?? legacyMinteaOrigin;
+}
+
+/** @param {string | undefined} value */
+function isPublishedMinteaOrigin(value, siteUrl = process.env.EXPO_PUBLIC_MINTEA_SITE_URL) {
+  const origin = httpsSiteOrigin(value);
+  return origin !== null && (origin === legacyMinteaOrigin || origin === publishedMinteaOrigin(siteUrl));
+}
+
+/**
+ * The browser may choose between already approved origins. Never use it to
+ * establish a new trusted origin. An isolated local Auth stack or explicit
+ * loopback preview can use its own origin for the same-browser return.
+ * @param {string | undefined} value
+ * @param {{ authUrl?: string, siteUrl?: string, previewOrigin?: string }} options
+ */
+function trustedMinteaWebOrigin(value, {
+  authUrl = process.env.EXPO_PUBLIC_SUPABASE_URL,
+  siteUrl = process.env.EXPO_PUBLIC_MINTEA_SITE_URL,
+  previewOrigin = process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN,
+} = {}) {
+  const origin = httpsSiteOrigin(value);
+  if (origin && (isPublishedMinteaOrigin(origin, siteUrl) || origin === httpsSiteOrigin(previewOrigin))) return origin;
+  const local = loopbackSiteOrigin(value);
+  return local && (loopbackSiteOrigin(authUrl) || local === loopbackSiteOrigin(previewOrigin)) ? local : null;
+}
+
+exports.legacyMinteaOrigin = legacyMinteaOrigin;
+exports.httpsSiteOrigin = httpsSiteOrigin;
+exports.loopbackSiteOrigin = loopbackSiteOrigin;
+exports.publishedMinteaOrigin = publishedMinteaOrigin;
+exports.isPublishedMinteaOrigin = isPublishedMinteaOrigin;
+exports.trustedMinteaWebOrigin = trustedMinteaWebOrigin;
