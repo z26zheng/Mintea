@@ -109,6 +109,16 @@ test('foreground feedback distinguishes partial progress without displaying prov
   assert.doesNotMatch(syncIssueNotice({ errors: ['internal sample'] }).message, /internal sample/);
 });
 
+test('refresh feedback distinguishes pending account setup from transaction history and clears on success', () => {
+  const feedback = plaidAccountRefreshFeedback({ connectionsAttempted: 1, pendingSetup: 1 });
+  assert.equal(feedback.notice.kind, 'setup');
+  assert.match(feedback.notice.message, /Refresh banks.*finish importing accounts/);
+  assert.doesNotMatch(feedback.notice.message, /reconnect|transaction history/i);
+  assert.equal(feedback.notice.action, 'refresh');
+  assert.equal(syncIssueNotice({ pendingHistory: 1 }).kind, 'history');
+  assert.equal(plaidAccountRefreshFeedback({ connectionsAttempted: 1, transactionsSynced: 1 }, feedback).notice, null);
+});
+
 test('transaction failures keep incomplete balances outstanding through repeated skipped refreshes', () => {
   const partial = { connectionsAttempted: 2, transactionsSynced: 1, transactionsFailed: 1,
     balanceRefreshes: 1, balanceRefreshesPartial: 1 };

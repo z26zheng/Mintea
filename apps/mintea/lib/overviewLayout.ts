@@ -21,7 +21,7 @@ export function fitsDefaultOverviewGrid(cards: readonly OverviewCard[], width: n
  * Without measurement the CSS grid uses ordinary content-sized rows. */
 export function fitOverviewCards(grid: HTMLElement) {
   if (typeof ResizeObserver === 'undefined' || !grid.querySelectorAll) return;
-  const cards = Array.from(grid.querySelectorAll<HTMLElement>(':scope > [data-overview-card]'));
+  const cards = Array.from(grid.querySelectorAll<HTMLElement>('[data-overview-card]'));
   if (!cards.length) return;
   function reserve(card: HTMLElement, height: number) {
     // One two-pixel track per step, including the card's trailing padding.

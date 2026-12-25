@@ -268,6 +268,10 @@ migrations and the exact build revision on the schema and Edge Functions.
    pending transaction history. Only the setup warning should clear. For
    a new account referenced by incoming activity, reject account discovery
    and check that the cursor stays unchanged and no paid call follows.
+   An older cached response must leave the new discovery warning intact.
+   A concurrent paid response can still update the accounts it covers.
+   Start a balance refresh on the preceding schema. Apply the migration
+   before returning an in-currency observation and check its dated receipt.
 
    In Activity, search for two words from a single purchase’s description
    and memo in reverse order. Repeat with a saved search. Use separate

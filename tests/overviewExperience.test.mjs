@@ -1081,6 +1081,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let fontScale = 1;
   let measureContent;
   let measureTextScale;
+  let cardGroups;
   const descriptions = new Map();
   let reportingDate = '2026-12-21';
   let dashboardFocused = true;
@@ -1155,7 +1156,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       if (className === 'absolute h-px w-4 opacity-0') measureTextScale = onLayout;
       if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
       if (className?.includes('gap-y-3 pt-4')) return createElement('header', { 'data-overview-toolbar': true }, children);
-      if (className === 'gap-3 sm:gap-5' && onLayout) measureContent = onLayout;
+      if (className === 'gap-3 sm:gap-5' && onLayout) {
+        measureContent = onLayout;
+        cardGroups = children.flat().filter((row) => row?.props?.dataSet?.overviewCardGroup).map((row) => [
+          row.key, row.props.children.filter(Boolean).map((column) => [
+            column.key, column.props.children.map((card) => card.key),
+          ]),
+        ]);
+      }
       if (dataSet?.overviewGrid) return createElement('section', { 'data-overview-grid': dataSet.overviewGrid }, children);
       if (dataSet?.overviewCard) return createElement('div', { 'data-overview-card': dataSet.overviewCard }, children);
       if (className?.startsWith('gap-3 sm:gap-5 flex-row items-')) return createElement('section', { 'data-overview-row': 'side-by-side' }, children);
@@ -1585,7 +1593,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.doesNotMatch(hero(), /December cash flow|Checking recent activity/);
 
     fontScale = 1.5;
-    assert.match(render(), /<section data-overview-row="stacked">Balance chart.*Recent activity.*Groceries.*<\/section>/);
+    assert.match(render(), /<section data-overview-row="stacked">.*Balance chart.*Recent activity.*Groceries.*<\/section>/);
     fontScale = 1;
     width = 390;
     measureContent({ nativeEvent: { layout: { width: 358 } } });
@@ -1593,7 +1601,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     reads.activity = emptyRead;
   });
 
-  await context.test('wide Overview pairs cash flow with bills when a verified balance has no chart history', () => {
+  await context.test('responsive Overview keeps the same keyed card tree and reading order across grid layouts', () => {
     const previousActivity = reads.activity;
     const previousChart = reads.chart;
     const previousReports = reads.reports;
@@ -1608,9 +1616,16 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     render();
     measureContent({ nativeEvent: { layout: { width: 932 } } });
     const cardOrder = (markup) => [...markup.matchAll(/data-overview-card="([^"]+)"/g)].map(([, name]) => name);
+    const defaultOrder = overviewLayout.visibleOverviewCards(overviewLayout.DEFAULT_OVERVIEW);
     const summary = render();
     assert.match(summary, /data-overview-grid="summary"/);
-    assert.deepEqual(cardOrder(summary), ['trend', 'activity', 'cash', 'bills', 'budget', 'goal', 'spending']);
+    assert.deepEqual(cardOrder(summary), defaultOrder);
+    const defaultGroups = [
+      ['trend', [['first', ['trend']], ['second', ['activity', 'budget']]]],
+      ['cash', [['first', ['cash']], ['second', ['bills', 'goal']]]],
+      ['spending', [['first', ['spending']]]],
+    ];
+    assert.deepEqual(cardGroups, defaultGroups);
     assert.match(summary, /Purchase 3/);
     assert.doesNotMatch(summary, /Purchase 4|Purchase 5/);
     assert.equal(actions.has('See all, Recent activity'), true);
@@ -1622,13 +1637,17 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.doesNotMatch(browserLargeText, /data-overview-grid=|data-overview-row="side-by-side"/);
     assert.doesNotMatch(header(browserLargeText), /Add transaction|Weekly review/);
     assert.match(browserLargeText, /Add transaction.*Weekly review.*Balance chart/);
+    assert.deepEqual(cardOrder(browserLargeText), defaultOrder);
+    assert.deepEqual(cardGroups, defaultGroups);
     measureTextScale({ nativeEvent: { layout: { width: 16 } } });
     assert.match(render(), /data-overview-grid="summary"/);
+    assert.deepEqual(cardGroups, defaultGroups);
 
     reads.chart = successful([{ ...closingDay, balanceCoverage: { netWorth: { coveredAccounts: 1, recordedAccounts: 1 } } }]);
     const recorded = render();
     assert.match(recorded, /data-overview-grid="default"/);
-    assert.deepEqual(cardOrder(recorded), overviewLayout.visibleOverviewCards(overviewLayout.DEFAULT_OVERVIEW));
+    assert.deepEqual(cardOrder(recorded), defaultOrder);
+    assert.deepEqual(cardGroups, defaultGroups);
     assert.match(recorded, /Purchase 5/);
 
     reads.chart = { ...successful([closingDay]), isPlaceholderData: true };

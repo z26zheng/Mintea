@@ -75,6 +75,13 @@ export function isBalanceRefreshUnsupported(item: Pick<PlaidItemRow, 'status' | 
   return item.status === 'error' && item.error_code === 'BALANCE_REFRESH_UNSUPPORTED';
 }
 
+export function isPlaidSetupPending(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
+  return item.status === 'error' && item.error_code === 'INITIAL_SETUP_PENDING';
+}
+
+export const PLAID_SETUP_PENDING_LABEL = 'Account setup pending';
+export const PLAID_SETUP_PENDING_DETAIL = 'Your bank connection was saved. In Settings, open Banks and choose Refresh banks to finish importing accounts.';
+
 export const BALANCE_REFRESH_UNAVAILABLE_LABEL = 'Balance refresh unavailable';
 const BALANCE_REFRESH_LIMITATION = 'Plaid can’t refresh balances through this connection.';
 const CHECK_CURRENT_BALANCES = 'Check your bank for current balances.';
@@ -134,7 +141,8 @@ export function assessConnection(
   }
 
   const balanceRefreshUnsupported = isBalanceRefreshUnsupported(item);
-  if (item.status !== 'good' && !balanceRefreshUnsupported) {
+  const setupPending = isPlaidSetupPending(item);
+  if (item.status !== 'good' && !balanceRefreshUnsupported && !setupPending) {
     const copy =
       (item.error_code ? ERROR_COPY[item.error_code] : undefined) ??
       item.error_message ??
@@ -183,6 +191,10 @@ export function assessConnection(
         action: canManage ? 'reconnect' : null,
       };
     }
+  }
+
+  if (setupPending) {
+    return { severity: 'warning', label: PLAID_SETUP_PENDING_LABEL, detail: PLAID_SETUP_PENDING_DETAIL, action: null };
   }
 
   if (balanceRefreshUnsupported) {

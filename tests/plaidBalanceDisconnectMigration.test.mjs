@@ -478,9 +478,16 @@ test('initial Link receipt rejects unrelated household access and resumes one pa
     [{ balance_currency: 'USD' }]);
   await db.query("select set_config('request.jwt.claim.sub', $1, false)", [owner]);
   await db.query("update accounts set visibility = 'family', current_balance_cents = 12500 where id = $1", [known.id]);
+  // A repaired login may project a good Item before setup can import all accounts.
+  await db.query("update plaid_items set status='good',error_code=null where id=$1", [attached.saved_item_id]);
+  const pendingStatus = async (reader) => asAccountReader(db, reader, () => rows(db,
+    'select status,error_code,error_message from get_visible_bank_connections() where id=$1', [attached.saved_item_id]));
+  assert.deepEqual(await pendingStatus(owner), [{ status: 'error', error_code: 'INITIAL_SETUP_PENDING', error_message: null }]);
+  assert.deepEqual(await pendingStatus(member), [{ status: 'error', error_code: null, error_message: null }]);
   assert.deepEqual(await finish([first, { ...second, current_balance_cents: -2500 }]), {
     accounts_linked: 2, accounts_imported: 1, setup_pending: false, institution_name: 'Fixture Bank',
   });
+  assert.deepEqual(await pendingStatus(owner), [{ status: 'good', error_code: null, error_message: null }]);
   assert.equal((await rows(db, 'select current_balance_cents from accounts where id = $1', [known.id]))[0].current_balance_cents, 12500);
   assert.equal((await rows(db, 'select visibility from accounts where id = $1', [known.id]))[0].visibility, 'family');
   assert.equal((await rows(db, 'select count(*)::int as n from account_balances where account_id = $1', [known.id]))[0].n, 1);
