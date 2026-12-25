@@ -3,8 +3,8 @@ import { useReportingDate } from '../../lib/useReportingDate';
 import { CombinedBalanceLink } from '../../components/overview/TrendControls';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
-import { AccessibilityInfo, Keyboard, Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
-import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { AccessibilityInfo, AppState, Keyboard, Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { onlineManager, useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -20,12 +20,14 @@ import {
 } from '@mintea/core';
 
 import { useAuth, useClient } from '../../lib/auth';
+import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel, activityAccountCatalog } from '../../lib/accountDisambiguation';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useTheme } from '../../lib/theme';
 import { useRouteModal } from '../../lib/routeModal';
+import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { recentManualAccountRemovalsQuery } from '../../lib/recentManualAccountRemovals';
 import { todayBalanceStatusQuery } from '../../lib/todayBalanceStatus';
 import { reviewRemovedAccountsCommand } from '../../lib/workspaceCommands';
@@ -168,6 +170,9 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   shortLandscape: boolean;
 }) {
   const router = useRouter();
+  const navigation = useNavigation();
+  const { isCurrentSession } = useAuth();
+  const access = useAccountAccess();
   const focused = useIsFocused();
   const { task } = useLocalSearchParams<{ task?: string }>();
   const open = useRouteModal();
@@ -512,8 +517,24 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const firstTransaction = !!emptyActivity?.firstManualCurrency && isManualAccountCurrency(emptyActivity.firstManualCurrency);
   const firstLinkedLedger = entryAccounts.eligible.length === 1 && Boolean(emptyActivity?.hasLinkedLedger);
   const canImportActivity = emptyActivity?.canImportManual || emptyActivity?.canImportLinked;
+  // While a read is in flight the import button can be temporarily unmounted.
+  const importReturnReady = prefs.ready && privacy.ready && (!activityVisible || activityFailed ||
+    (verified && recent.isSuccess && !recent.isFetching && !recent.isPlaceholderData &&
+      categories.isSuccess && !categories.isFetching && !categories.isPlaceholderData));
+  const nativeImportTarget = useCallback((key: string) => {
+    if (key === 'import') return importTrigger.current ?? undefined;
+    if (key === 'activity') return activityHeading.current ?? undefined;
+  }, []);
+  const { remember: rememberImport } = useEvidenceFocus(
+    `${profile.id}:${household}`, Boolean(importReturnReady), overviewHeading, nativeImportTarget,
+  );
   const importActivity = () => {
     if (focused && canImportActivity && !importWhileSyncing) {
+      if (Platform.OS !== 'web') {
+        rememberImport('import', 'activity',
+          () => navigation.isFocused() && AppState.currentState === 'active' && isCurrentSession() &&
+            (!access?.managed || access.monitor.lastVerifiedHousehold() === household));
+      }
       open('/import', importTrigger.current, () => importTrigger.current ?? activityHeading.current ?? addAction.current ?? overviewHeading.current);
     }
   };
