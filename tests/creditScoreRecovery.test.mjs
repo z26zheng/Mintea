@@ -158,9 +158,17 @@ test('report edits keep their reviewed revision and require a new confirmation a
   const screen = reportWorkspace();
   await screen.press('Edit Equifax review date');
   assert.equal(screen.query('DateInput', 'Report review date').value, '2026-12-01');
+  const field = screen.query('DateInput', 'Report review date').ref;
+  assert.ok(field);
+  assert.equal(screen.query('BudgetDialog', undefined).focusTarget, field);
   screen.query('DateInput', 'Report review date').onChange('2026-12-25');
   assert.equal(screen.query('Button', 'Review date change').disabled, true);
   screen.query('DateInput', 'Report review date').onChange('2024-02-29');
+  await screen.press('Review date change');
+  assert.equal(screen.query('BudgetDialog', undefined).focusTarget, undefined);
+  await screen.press('Edit date');
+  assert.equal(screen.query('BudgetDialog', undefined).focusTarget, field);
+  assert.equal(screen.query('DateInput', 'Report review date').value, '2024-02-29');
   await screen.press('Review date change');
   assert.deepEqual(screen.requests, []);
   screen.remote.data = { ...screen.props.journal, reviewed: { Equifax: '2026-12-20' }, reviewRevisions: { Equifax: 2 } };

@@ -1,5 +1,5 @@
 import { useRef, useState, type RefObject } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View, type TextInput } from 'react-native';
 import {
   creditBureaus, creditReportSite, creditResources, creditReviewDateIssue, formatFullDate,
   type CreditBureau, type CreditJournal, type CreditReviewChange,
@@ -31,6 +31,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
   const [expanded, setExpanded] = useState<CreditBureau | null>(navigation.expanded);
   const [dialog, setDialog] = useState<ReviewDialog | null>(null);
   const selected = useRef<View>(null);
+  const reviewDate = useRef<TextInput>(null);
   const status = useRef<Text>(null);
   const working = useRef(false);
   const issue = dialog?.draft.date != null && journal ? creditReviewDateIssue(dialog.draft.date, journal.today) : null;
@@ -142,7 +143,8 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
           <BudgetDialog title={dialog.step === 'edit' ? 'Review date' : dialog.step === 'confirm' ?
             (dialog.draft.date === null ? 'Confirm clear' : 'Confirm review date') : 'Latest review date'}
             subtitle={dialog.draft.bureau} busy={busy} close={() => { if (!working.current) setDialog(null); }}
-            focusKey={dialog.step} focusTarget={dialog.step === 'check' || dialog.step === 'matched' ? status : undefined}
+            focusKey={dialog.step} focusTarget={dialog.step === 'edit' ? reviewDate
+              : dialog.step === 'check' || dialog.step === 'matched' ? status : undefined}
             footer={dialog.step === 'edit' ? (
               <Button label="Review date change" disabled={!!issue || busy || !dialog.draft.date || dialog.draft.date === dialog.draft.original}
                 onPress={() => setDialog({ step: 'confirm', draft: dialog.draft })} />
@@ -156,7 +158,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
             ) : dialog.step === 'check' ? <Button label="Check latest" loading={busy} onPress={() => void check()} /> :
               <Button label="Done" onPress={() => setDialog(null)} />}>
             {dialog.step === 'edit' ? (
-              <DateInput label="Report review date" today={journal.today} min="2000-01-01" max={journal.today}
+              <DateInput ref={reviewDate} label="Report review date" today={journal.today} min="2000-01-01" max={journal.today}
                 value={dialog.draft.date ?? ''} editable={!busy} error={dialog.draft.date ? issue ?? undefined : undefined}
                 onChange={date => setDialog({ step: 'edit', draft: { ...dialog.draft, date } })} />
             ) : dialog.step === 'confirm' ? (
