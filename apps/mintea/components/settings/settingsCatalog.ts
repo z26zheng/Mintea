@@ -98,7 +98,7 @@ export const dataLinks = [
 
 export const securityLinks = [
   { id: 'mfa', label: 'Two-factor sign-in', detail: 'Manage authenticator apps and backup access.', path: '/security/mfa', icon: 'key-outline', keywords: 'security 2fa mfa authentication authenticator login' },
-  { id: 'privacy', label: 'Privacy and data', detail: 'See what’s stored and who can see it.', path: '/privacy', icon: 'lock-closed-outline', keywords: 'family sharing permissions retention storage controls' },
+  { id: 'privacy', label: 'Privacy policy', detail: 'See what’s stored and who can see it.', path: '/privacy', icon: 'lock-closed-outline', keywords: 'family sharing permissions retention storage controls', exactAliases: ['privacy and data'] },
   { id: 'help', label: 'Help', detail: 'Find answers about accounts, totals and sign-in.', path: '/help', icon: 'help-circle-outline', keywords: 'support questions guide troubleshooting faq' },
 ] as const satisfies readonly SettingsDestination[];
 export const exitLinks = [

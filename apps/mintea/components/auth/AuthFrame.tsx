@@ -296,7 +296,7 @@ export function AuthResourceLinks({ disabled = false }: { disabled?: boolean }) 
   return (
     <View className="flex-row flex-wrap justify-center gap-x-3">
       <AuthResourceLink href="/help" label="Help" disabled={disabled} />
-      <AuthResourceLink href="/privacy" label="Privacy and data" disabled={disabled} />
+      <AuthResourceLink href="/privacy" label="Privacy policy" disabled={disabled} />
     </View>
   );
 }

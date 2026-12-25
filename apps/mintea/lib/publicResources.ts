@@ -9,8 +9,8 @@ export const publicResources = {
     description: 'Find answers about your records, troubleshoot an issue, or get back into your account.',
   },
   privacy: {
-    title: 'Privacy and data',
-    heading: 'Privacy and data',
+    title: 'Privacy policy',
+    heading: 'Privacy policy',
     description: 'See what Mintea stores, who can see it, and how to export or delete your records.',
   },
   'delete-account': {
@@ -53,7 +53,7 @@ export const deletionSections = [
     paragraphs: [
       'For a solo household, deletion removes your sign-in and household records. If others remain, Mintea removes your sign-in, private accounts and personal records. It disconnects your bank connections and removes receipt files you attached. Your Family keeps its shared history and other members’ records.',
       'The review shows any ownership, credit test cleanup or pending test transfer steps you need to resolve first. Deletion removes any saved SimpleFIN credential from Mintea. Revoke SimpleFIN authorization separately in SimpleFIN.',
-      'Information may remain in service logs, backups or records held by providers after Mintea removes it from your active account. Copies already downloaded or shared outside Mintea may remain. For retention questions, see Privacy and data.',
+      'Information may remain in service logs, backups or records held by providers after Mintea removes it from your active account. Copies already downloaded or shared outside Mintea may remain. For retention questions, see the privacy policy.',
     ],
   },
   {

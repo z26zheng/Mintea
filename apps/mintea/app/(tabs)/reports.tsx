@@ -38,6 +38,7 @@ import {
   summarizeUncategorizedInflows,
   validateReportDateSelection,
   type DateRange,
+  type MerchantRow,
   type ProfileRow,
   type ReportDateSelection,
   type ReportFilters,
@@ -57,7 +58,7 @@ import { SpendingCalendar } from '../../components/reports/SpendingCalendar';
 import { CustomReportDates, REPORT_PERIODS, ReportChoice, ReportFilterBar, reportRangeLabel, type ReportOptions } from '../../components/reports/ReportControls';
 import { focusReportControl } from '../../components/reports/reportFocus';
 import {
-  familyPublishingAccountOptions, labelReportAccountBreakdown, labelReportAccountFlow, reportAccountCatalog, reportAccountOptions,
+  familyPublishingAccountOptions, labelReportBreakdown, labelReportFlow, reportAccountCatalog, reportAccountOptions, reportMerchantOptions,
 } from '../../components/reports/reportAccounts';
 import { SavedReports } from '../../components/reports/SavedReports';
 import { ReportSummary, type ReportComparisonStatus } from '../../components/reports/ReportSummary';
@@ -389,7 +390,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
     const data = current.data;
     const groupNames = new Map((data?.groups ?? []).map((group) => [group.id, group.name]));
     const groupTypes = buildGroupTypeByCategoryId(data?.categories ?? [], data?.groups ?? []);
-    const merchants = new Map<string, string>();
+    const merchants = new Map<string, Pick<MerchantRow, 'id' | 'name' | 'account_id'>>();
     const tags = new Map<string, { label: string; swatch?: string }>();
     if (viewingBusiness) {
       for (const tag of data?.tags ?? []) tags.set(tag.id, { label: tag.name, swatch: tag.color ?? undefined });
@@ -402,7 +403,10 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
         visibleIds.has(row.account_id) && reportCurrencyCode(row.currency) === currency);
       const byId = new Map(scoped.map((row) => [row.id, row]));
       for (const row of reportableTransactions(scoped, types)) {
-        if (row.merchant) merchants.set(row.merchant.id, row.merchant.name);
+        if (!viewingFamily && row.merchant) {
+          const { id, name, account_id } = row.merchant;
+          merchants.set(id, { id, name, account_id: account_id === row.account_id ? account_id : null });
+        }
         const parent = row.parent_id ? byId.get(row.parent_id) : null;
         for (const tag of [...row.tags, ...(parent?.tags ?? [])]) {
           tags.set(tag.id, { label: tag.name, swatch: tag.color ?? undefined });
@@ -417,10 +421,10 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
           .map((category) => ({ id: category.id, label: category.name, group: groupNames.get(category.group_id) }))),
         { id: 'uncategorized', label: 'Uncategorized' },
       ],
-      merchantIds: [...merchants].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label)),
+      merchantIds: reportMerchantOptions(merchants.values(), accountCatalog?.labels),
       tagIds: [...tags].map(([id, value]) => ({ id, ...value })).sort((a, b) => a.label.localeCompare(b.label)),
     };
-  }, [current.data, previous.data, previous.isSuccess, visibleIds, currency, householdId, viewingBusiness, accountCatalog]);
+  }, [current.data, previous.data, previous.isSuccess, visibleIds, currency, householdId, viewingBusiness, viewingFamily, accountCatalog]);
 
   // Keep the same local report contents mounted while rechecking access on
   // return from a transaction. Only a verified visit may display them.
@@ -437,16 +441,18 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
           : breakdownByGroup(matches, categories, groups);
     const { summary, activity } = summarizeReportActivity(matches, types);
     const flow = reportAnalysis === 'flow' ? buildReportCashFlow(matches, categories, groups, grouping) : null;
-    const accountLabels = grouping === 'account' ? accountCatalog?.labels : undefined;
+    const groupingLabels = grouping === 'account' ? accountCatalog?.labels : grouping === 'merchant' && !viewingFamily
+      ? new Map(options.merchantIds.flatMap(({ id, label, sublabel }) => sublabel ? [[id, `${label} · ${sublabel}`]] : []))
+      : undefined;
     return {
       summary, activity, inflows: summarizeUncategorizedInflows(activity.income),
       trend: reportAnalysis === 'trend' ? reportActivityTrend(matches, types, bounds.current) : null,
-      flow: flow && accountLabels ? labelReportAccountFlow(flow, accountLabels) : flow,
+      flow: flow && groupingLabels && (grouping === 'account' || grouping === 'merchant') ? labelReportFlow(flow, groupingLabels, grouping) : flow,
       calendar: reportAnalysis === 'calendar' ? reportSpendingByDay(matches, types, bounds.current) : null,
-      breakdown: breakdown && accountLabels ? labelReportAccountBreakdown(breakdown, accountLabels) : breakdown,
+      breakdown: breakdown && groupingLabels ? labelReportBreakdown(breakdown, groupingLabels) : breakdown,
     };
   }, [current.data, filters, currency, visibleIds, householdId, grouping, reportAnalysis, bounds.current, loadEnabled,
-    canRetainResults, viewingBusiness, accountCatalog]);
+    canRetainResults, viewingBusiness, viewingFamily, accountCatalog, options.merchantIds]);
 
   const businessStatement = useMemo(() => viewingBusiness && householdId && current.isSuccess && current.data
     ? buildBusinessStatement({ data: current.data, filters, currency, accountIds: visibleIds, householdId, range: bounds.current }) : null,

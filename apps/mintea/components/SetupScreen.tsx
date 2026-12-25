@@ -99,7 +99,7 @@ export function SetupScreen() {
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Personal accounts are unavailable in this build.</Text>
             <View className="flex-row flex-wrap gap-x-5">
               <Link href="/help" className={`py-3 text-sm font-semibold text-mint-800 dark:text-mint-300 ${focus}`}>Help</Link>
-              <Link href="/privacy" className={`py-3 text-sm font-semibold text-mint-800 dark:text-mint-300 ${focus}`}>Privacy and data</Link>
+              <Link href="/privacy" className={`py-3 text-sm font-semibold text-mint-800 dark:text-mint-300 ${focus}`}>Privacy policy</Link>
             </View>
             {__DEV__ ? <DeveloperSetup /> : null}
           </View>

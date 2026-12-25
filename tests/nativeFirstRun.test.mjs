@@ -377,7 +377,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
 }
 
 function assertAuthResources(screen, enabled = true) {
-  for (const [label, href] of [['Help', '/help'], ['Privacy and data', '/privacy']]) {
+  for (const [label, href] of [['Help', '/help'], ['Privacy policy', '/privacy']]) {
     const control = screen.actions.get(label);
     assert.equal(control.accessibilityRole, 'link');
     assert.equal(control.disabled, !enabled);
@@ -398,7 +398,7 @@ test('native sample, welcome and sign-in controls have device-sized tap targets 
     };
     const welcome = view('components/landing/LandingPage.tsx', options);
     welcome.render();
-    for (const label of ['Sign in', 'Help', 'Privacy and data']) assertTarget(welcome, label);
+    for (const label of ['Sign in', 'Help', 'Privacy policy']) assertTarget(welcome, label);
 
     const preview = view('components/sample/NativeSampleHousehold.tsx', options);
     preview.render();
@@ -409,7 +409,7 @@ test('native sample, welcome and sign-in controls have device-sized tap targets 
 
     const signIn = view('app/(auth)/sign-in.tsx', options);
     signIn.render();
-    for (const label of ['Home', 'Show password', 'Forgot your password?', 'Help', 'Privacy and data']) assertTarget(signIn, label);
+    for (const label of ['Home', 'Show password', 'Forgot your password?', 'Help', 'Privacy policy']) assertTarget(signIn, label);
   }
 });
 
@@ -455,7 +455,7 @@ test('offline releases keep the native chart and sample without personal account
     assert.doesNotMatch(welcome, /Sign in|Create a free account/);
     demo.actions.get('Explore a sample household').onPress();
     demo.actions.get('Help').onPress();
-    demo.actions.get('Privacy and data').onPress();
+    demo.actions.get('Privacy policy').onPress();
     assert.deepEqual(demo.calls, [['push', '/preview'], ['push', '/help'], ['push', '/privacy']]);
   }
 });

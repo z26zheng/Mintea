@@ -69,7 +69,7 @@ export function LandingPage({ configured = true }: { configured?: boolean; isAut
       ) : null}
       <View className="flex-row flex-wrap justify-center gap-x-3">
         <AuthTextButton label="Help" onPress={() => router.push('/help')} />
-        <AuthTextButton label="Privacy and data" onPress={() => router.push('/privacy')} />
+        <AuthTextButton label="Privacy policy" onPress={() => router.push('/privacy')} />
       </View>
     </View>
   );

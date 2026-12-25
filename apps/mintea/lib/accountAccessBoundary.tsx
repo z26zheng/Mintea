@@ -356,7 +356,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
               onPress={() => router.push({ pathname: '/security/delete-account', params: { resume: '1' } })} /> : null}
             <View className="flex-row flex-wrap justify-center gap-x-2">
               <PublicResourceLink href="/help" label="Help" />
-              <PublicResourceLink href="/privacy" label="Privacy and data" />
+              <PublicResourceLink href="/privacy" label="Privacy policy" />
             </View>
           </>
         ) : null}

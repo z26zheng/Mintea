@@ -151,7 +151,7 @@ test('production public URLs get independent metadata and readable content witho
   assert.doesNotMatch(home, /id="about"/);
   for (const [index, [slug, title, heading, expected]] of [
     ['help', 'Help', 'Mintea support', /Forgot your password.*Known issues.*public issues/s],
-    ['privacy', 'Privacy and data', 'Privacy and data', /private Supabase storage.*eligible for removal in a cleanup run 30 days after provider cleanup.*No real funds move/s],
+    ['privacy', 'Privacy policy', 'Privacy policy', /private Supabase storage.*eligible for removal in a cleanup run 30 days after provider cleanup.*No real funds move/s],
     ['delete-account', 'Delete your Mintea account', 'Delete your Mintea account', /href="\/security\/delete-account".*type DELETE.*keeps its shared history.*mobile app only offers email sign-in, choose Used Google on the web\?.*Check account deletion status/s],
   ].entries()) {
     const { source, destination } = rewrites[index];
@@ -159,6 +159,8 @@ test('production public URLs get independent metadata and readable content witho
     assert.equal(destination, `/static/resources/${slug}.html`);
     const html = readFileSync(join(cwd, 'dist', destination), 'utf8');
     assert.ok(html.includes(`<title>${title} · Mintea</title>`));
+    assert.ok(html.includes(`<meta property="og:title" content="${title} · Mintea" />`));
+    assert.ok(html.includes(`<meta name="twitter:title" content="${title} · Mintea" />`));
     assert.ok(html.includes(`<meta property="og:url" content="https://mintea-seven.vercel.app/${slug}" />`));
     assert.ok(html.includes(`<link rel="canonical" href="https://mintea-seven.vercel.app/${slug}" />`));
     assert.ok(html.includes(`<h1>${heading}</h1>`));
@@ -198,7 +200,7 @@ test('static public pages use escaped build-time publisher details and a blank s
   assert.match(home, /<noscript>[\s\S]*<section id="about" tabindex="-1" aria-labelledby="about-title">[\s\S]*<h1 id="about-title">About Mintea<\/h1>/);
   assert.match(home, /Mintea is operated by Société d&#39;Essai &amp; Fils &quot;Test&quot;\./);
   assert.match(home, /You can enter balances and transactions yourself\. Connecting a bank is optional\./);
-  assert.match(home, /href="\/help">Help center<\/a><a href="\/privacy">Privacy and data<\/a><a href="\/delete-account">Delete your Mintea account<\/a>/);
+  assert.match(home, /href="\/help">Help center<\/a><a href="\/privacy">Privacy policy<\/a><a href="\/delete-account">Delete your Mintea account<\/a>/);
   const shell = readFileSync(join(cwd, 'dist/index.html'), 'utf8');
   assert.doesNotMatch(shell, /rel="canonical"|og:url|id="about"/);
   assert.ok(shell.includes(warning));

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
@@ -198,6 +199,25 @@ test('hosted Auth template patch contains every branded lifecycle email', async 
 
   assert.equal(patch.mailer_notifications_password_changed_enabled, true);
   assert.equal(patch.mailer_notifications_email_changed_enabled, true);
+});
+
+test('Auth security notices show a trusted support URL and warn against sharing secrets', async () => {
+  const official = await authEmailTemplatePatch();
+  const selfHosted = await authEmailTemplatePatch('HTTPS://Budget.Example.com/');
+  for (const name of ['password_changed_notification', 'email_changed_notification']) {
+    const key = `mailer_templates_${name}_content`;
+    assert.ok(official[key].includes('<a href="https://mintea-ai.app/help">https://mintea-ai.app/help</a>'));
+    assert.ok(selfHosted[key].includes('<a href="https://budget.example.com/help">https://budget.example.com/help</a>'));
+    assert.match(official[key], /Never share your password, verification codes or sign-in links/);
+    assert.doesNotMatch(official[key], /{{|mailto:/);
+
+    const template = await readFile(new URL(`../supabase/templates/${name}.html`, import.meta.url), 'utf8');
+    assert.ok(template.includes('<a href="{{ .SiteURL }}/help">{{ .SiteURL }}/help</a>'));
+  }
+  assert.match(official.mailer_templates_confirmation_content, /{{ \.ConfirmationURL }}/);
+  for (const origin of ['http://budget.example.com', 'https://budget.example.com/private?code=example']) {
+    await assert.rejects(authEmailTemplatePatch(origin), /Set EXPO_PUBLIC_MINTEA_SITE_URL/);
+  }
 });
 
 test('welcome email includes Mintea branding, CTA, HTML, and plaintext', () => {
