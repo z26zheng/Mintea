@@ -2031,6 +2031,19 @@ function loadLanding(overrides = {}, globals = {}) {
   }, globals).LandingPage;
 }
 
+test('narrow Welcome balances text scaling with reachable account and demo controls', () => {
+  const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
+  const phone = css.split('@media (max-width: 700px)')[1].split('@media (max-width: 580px)')[0];
+  const smallPhone = css.split('@media (max-width: 375px)')[1].split('@media (max-height: 498px)')[0];
+  assert.match(phone, /\.mt-account \.mt-pill \{ min-height: 44px; font-size: calc\([^}]+rem\)/);
+  assert.match(phone, /\.mintea-landing \.mt-green \{ min-height: 50px; font-size: calc\([^}]+rem\)/);
+  assert.match(phone, /\.mt-intro p \{ font-size: max\([^}]+rem\)/);
+  assert.match(smallPhone, /\.mt-hero h1 \{ font-size: max\(clamp\([^)]*vw[^)]*\), calc\([^)]*rem\)\)/);
+  const welcome = renderToStaticMarkup(createElement(loadLanding()));
+  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
+  assert.match(welcome, /<h1 id="headline">.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
+});
+
 test('the signed-out marketing page publishes About and its public routes only with a validated publisher and mailbox', () => {
   const page = (publisherName, email) => {
     const LandingPage = loadLanding({ '../../lib/publicResources': {

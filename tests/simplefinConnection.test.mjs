@@ -249,6 +249,7 @@ test('default-closed iOS and Android show connection management without setup or
     assert.equal(app.ui.buttons.has('Preview transactions'), false);
     assert.deepEqual(app.ui.links, []);
     assert.doesNotMatch(app.ui.text.join(' '), /paid service|setup token|Preview 30 days/i);
+    assert.match(app.ui.text.join(' '), /no saved SimpleFIN connection in this household/);
   }
 });
 
@@ -278,6 +279,21 @@ test('boolean true opens the native flow and web stays subject to the service re
   }
 });
 
+test('a native status check leaves an unresolved setup distinct from a missing connection', async () => {
+  for (const claimState of ['pending', 'unconfirmed']) {
+    const app = harness(async () => ok({ ...status, connectionId: null, claimState }));
+    Object.assign(app.ui, { platform: 'android', nativeSimplefin: false });
+    app.render();
+    app.press('Manage SimpleFIN connection');
+    app.render();
+    await app.settle();
+    assert.match(app.ui.text.join(' '), /Check the connection again/);
+    assert.doesNotMatch(app.ui.text.join(' '), /saved SimpleFIN connection/);
+    assert.equal(app.ui.buttons.has('Check connection'), true);
+    assert.equal(app.ui.buttons.has('Forget SimpleFIN connection'), false);
+  }
+});
+
 test('a closed native gate still supports forgetting and checking a lost Forget reply', async () => {
   const calls = [];
   let failed = false;
@@ -293,10 +309,12 @@ test('a closed native gate still supports forgetting and checking a lost Forget 
   app.render();
   await app.settle();
   assert.equal(app.ui.buttons.has('Preview transactions'), false);
+  assert.match(app.ui.text.join(' '), /have a saved SimpleFIN connection in this household/);
   app.press('Forget SimpleFIN connection');
   app.render();
   app.press('Forget connection');
   await app.settle();
+  assert.doesNotMatch(app.ui.text.join(' '), /saved SimpleFIN connection/);
   app.press('Check connection');
   await app.settle();
   app.press('Forget SimpleFIN connection');
