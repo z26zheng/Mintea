@@ -47,7 +47,7 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
       </View>
     );
   }
-  return <LinkAccountButton label="Connect a bank with Plaid" variant="secondary" beforeLink={setupActions} fitContent={fitContent}
+  return <LinkAccountButton label="Connect a bank with Plaid" variant="secondary" beforeLink={setupActions} fitContent={fitContent} statementHelp
     alternatives={{ manualHref: { pathname: '/account/new', params: { recordActivity: '1' } }, importCsv: true }}
     description="Optional. Sync balances and transactions from supported banks." />;
 }

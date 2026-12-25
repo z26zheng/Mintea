@@ -121,36 +121,51 @@ leaves recorded balances unchanged.
 
 ## Preview through SimpleFIN Bridge
 
-SimpleFIN Bridge offers access to a separate provider account for people who
-already have Bridge access. The provider handles its own subscription and
-institution coverage. Mintea’s integration starts disabled. For an approved
-test, open **Import → Open SimpleFIN**, enter the one-time setup token from
-Bridge and choose **Connect SimpleFIN**. Mintea checks the current member and
-session and keeps access encrypted on the server.
+SimpleFIN Bridge is a separate service for existing subscribers. SimpleFIN
+handles its subscription and institution coverage. Mintea starts with Bridge
+disabled. An approved pilot allows one Mintea reader. Access for all eligible
+household owners and members requires a separate rollout setting.
+[Operator setup and rollback](../RELEASE.md#simplefin-rollout-and-rollback)
 
-Choose **Preview transactions** to fetch balances and up to 30 days of posted
-activity. Each attempt consumes the hourly refresh, including an
-interrupted attempt. A preview writes no ledger activity or balance history.
-Choose one source and select your own eligible manual bank or card account
-in the same currency. Use the statement review to confirm import. Family
-readers can see rows you confirm into a shared destination. Pending charges
-stay out. Provider warnings may indicate incomplete history.
+With approved test access, open **Import → Open SimpleFIN**. Mintea first checks
+the signed-in reader and verifies destination accounts. You need an eligible
+manual bank or credit card account you own in the current household before
+setting up or requesting a preview. The account must be active and visible.
+Use a compatible statement file for an existing linked account. Enter the
+one-time Bridge setup token and choose **Connect SimpleFIN**. Mintea keeps
+the resulting read-only access encrypted on the server for the connection owner.
 
-Use **Check connection** after an interrupted setup. When the result remains
-unconfirmed, revoke the previous authorization in Bridge before creating a
-new token. **Forget SimpleFIN connection** removes Mintea’s saved access.
-Manage revocation at Bridge. Closing the workspace, changing sign-in or
-backgrounding the app retires the selected preview. A source with more than
-20,000 posted rows cannot be imported in one review. Use a shorter statement
-for it or choose another eligible account from the same preview. Scheduled refresh and
-automatic ledger writes remain outside this integration.
+Choose **Preview transactions** to see balances and posted activity from
+today and the prior 29 dates in your household’s reporting time zone. A
+reserved attempt uses the hourly refresh even if interrupted. The preview
+does not write transactions or balances. Pending transactions and unsupported
+currencies are skipped, and provider warnings may indicate incomplete history.
+Choose one source with posted rows and select a matching manual destination in
+the same supported currency. For a source with more than 20,000 posted rows,
+use a shorter statement file or choose another eligible account from the same
+preview. Only confirmed rows are imported. Recorded balances stay as entered,
+and Family members with access to a shared destination can see its saved rows.
+
+Mintea waits up to 15 seconds for each connection request. Use **Check
+connection** after an interrupted setup or an uncertain Forget result. If
+setup is still pending, wait a minute and check again. If setup remains
+unconfirmed, revoke the prior authorization in SimpleFIN before creating a
+new token. After an interrupted preview, check the connection for the remaining
+wait. Leaving Import, hiding the browser tab, changing reader or household, or
+backgrounding the app clears the preview. If you already submitted an import
+and the preview cleared, check Activity before trying again.
+
+Choose **Forget SimpleFIN connection**, then **Forget connection**, to remove
+Mintea’s saved credential. This is available to the verified connection owner
+while the feature is disabled or no destination qualifies. Revoke access
+separately in SimpleFIN. Imported transactions remain in the destination.
+Refresh and import each require action in Mintea.
 [Bridge developer guide](https://beta-bridge.simplefin.org/info/developers) · [SimpleFIN protocol](https://www.simplefin.org/protocol.html)
 
-Validate setup, failed claim recovery, the hourly boundary and revocation
-with approved test access before enabling the integration. The local
-rehearsal uses a simulated Bridge and verifies no ledger writes during preview.
-Test format-specific file pickers and retries on physical devices.
-[Candidate evidence](../PRODUCT_REVIEW.md#current-release-candidate)
+Verify setup, timeouts, interrupted requests, the hourly wait and revocation
+with a simulated Bridge and fictional accounts before enabling the integration.
+Check the exact signed builds and test file-picker retries on physical devices.
+[Operator checks](../RELEASE.md#simplefin-operator-checks) · [Candidate evidence](../PRODUCT_REVIEW.md#current-release-candidate)
 
 ## Multi-account statement import
 

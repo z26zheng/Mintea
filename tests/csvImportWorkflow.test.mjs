@@ -45,7 +45,7 @@ const { parseCamtStatement } = loadModule('packages/core/src/domain/camtStatemen
 
 const { simplefinAccountLabel } = loadModule('apps/mintea/components/SimplefinConnection.tsx', {
   'react/jsx-runtime': {}, react: {}, 'react-native': {}, '@tanstack/react-query': {}, 'expo-router': {}, '@mintea/core': {},
-  '../lib/auth': {}, '../lib/simplefin': {}, './PublicResources': {}, './ui': {},
+  '../lib/auth': {}, '../lib/simplefin': {}, '../lib/requestDeadline': {}, './PublicResources': {}, './ui': {},
 });
 
 function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web') {
@@ -91,6 +91,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const opener = {};
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' }, refetch() {} };
   const tree = { isSuccess: true, data: [], refetch() {} };
+  const accountRead = { isSuccess: true, data: accounts, refetch() {} };
   const render = (type, props, key) => {
     // React coerces keys to strings. A collision between the preview and
     // category editor can leave previous totals and rows mounted on screen.
@@ -173,7 +174,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     'expo-crypto': { randomUUID },
     react: { ...react, useLayoutEffect: react.useEffect },
     '@tanstack/react-query': {
-      useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : queryKey[0] === 'categoryTree' ? tree : { isSuccess: true, data: accounts },
+      useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : queryKey[0] === 'categoryTree' ? tree : accountRead,
       useQueryClient: () => ({ invalidateQueries: () => queryRefresh }),
       useMutation: (options) => {
         handlers = options;
@@ -287,6 +288,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       if (next) profile.data = { ...profile.data, id: next };
     },
     profile,
+    accountRead,
     tree,
     async complete(result) {
       await handlers.onSuccess(result, requests.at(-1));
@@ -337,6 +339,38 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     },
   };
 }
+
+test('Import hands SimpleFIN only verified eligible destinations and fences a late account choice', () => {
+  const view = workflow([account]);
+  const source = { name: 'Fictional bank', currency: 'USD', transactions: [{ date: '2026-12-20', amountCents: -120, description: 'Coffee' }] };
+  const snapshot = { accounts: [source] };
+  assert.deepEqual(view.show().bridge.destinations, { state: 'ready', currencies: ['USD'] });
+  const choose = view.show().bridge.onChoose;
+  view.accountRead.isFetching = true;
+  assert.deepEqual(view.show().bridge.destinations, { state: 'refreshing' });
+  assert.equal(choose(source, snapshot), false);
+  view.accountRead.isPlaceholderData = true;
+  assert.deepEqual(view.show().bridge.destinations, { state: 'loading' });
+  assert.equal(choose(source, snapshot), false);
+
+  view.accountRead.isPlaceholderData = false;
+  view.accountRead.isFetching = false;
+  view.accountRead.isError = true;
+  let reads = 0;
+  view.accountRead.refetch = () => { reads++; };
+  const failed = view.show().bridge.destinations;
+  assert.equal(failed.state, 'unavailable');
+  failed.retry();
+  assert.equal(reads, 1);
+  assert.equal(choose(source, snapshot), false);
+
+  view.accountRead.isError = false;
+  view.accountRead.data = [{ ...account, is_manual: false, plaid_item_id: 'fixture-bank', plaid_account_id: 'fixture-account' }];
+  assert.deepEqual(view.show().bridge.destinations, { state: 'ready', currencies: [] });
+  assert.equal(choose(source, snapshot), false);
+  assert.ok(view.show().bridge);
+  assert.deepEqual(view.requests, []);
+});
 
 test('SimpleFIN previews select only matching member-owned manual accounts and require review before posting', async () => {
   const family = { ...account, id: 'family', visibility: 'family' };

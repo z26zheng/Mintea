@@ -14,7 +14,8 @@ import type { PlaidSyncProgress } from '../domain/plaidSync';
 
 export { plaidConnectionRefreshFeedback, syncIssueNotice, type PlaidSyncNotice } from '../domain/plaidSync';
 
-export type LinkTokenResponse = { linkToken: string; expiration: string; redirectUri?: string };
+export type PlaidWebRedirectMode = 'in-page' | 'sandbox-resume';
+export type LinkTokenResponse = { linkToken: string; expiration: string; redirectUri?: string; webRedirectMode?: PlaidWebRedirectMode };
 
 /**
  * Which Link SDK will open the token.
@@ -31,6 +32,7 @@ export type PlaidLinkPlatform = 'ios' | 'android' | 'web';
 export type LinkTokenOptions = {
   itemId?: string;
   redirectUri?: string;
+  webRedirectMode?: PlaidWebRedirectMode;
   platform?: PlaidLinkPlatform;
   /**
    * Optional E.164 number used only for this Link session. Supplying it asks
@@ -73,7 +75,8 @@ export const createLinkToken = (
   client: MinteaClient,
   options: LinkTokenOptions = {},
   accessToken?: string,
-) => invoke<LinkTokenResponse>(client, 'plaid-link-token', { ...options }, authorization(accessToken));
+  signal?: RequestSignal,
+) => invoke<LinkTokenResponse>(client, 'plaid-link-token', { ...options }, authorization(accessToken), signal);
 
 // Re-exported from its home in `domain/phone` so existing imports of
 // `@mintea/core` keep working.
@@ -93,7 +96,32 @@ export const exchangePublicToken = (
     institutionName?: string;
   },
   accessToken?: string,
-) => invoke<ExchangeResponse>(client, 'plaid-exchange', { ...input }, authorization(accessToken));
+  signal?: RequestSignal,
+) => invoke<ExchangeResponse>(client, 'plaid-exchange', { ...input }, authorization(accessToken), signal);
+
+export type PlaidExchangeStatus = 'pending' | 'uncertain' | 'none';
+
+export async function fetchPlaidExchangeStatus(
+  client: MinteaClient, accessToken: string, signal: RequestSignal,
+): Promise<PlaidExchangeStatus | 'legacy'> {
+  const { data, error } = await client.functions.invoke<unknown>('plaid-exchange', {
+    body: { action: 'status' }, headers: authorization(accessToken), signal,
+  });
+  if (error) {
+    const context = (error as { context?: { status?: number; json?: () => Promise<unknown> } }).context;
+    if (context?.status === 400 && typeof context.json === 'function') {
+      const body = await context.json().catch(() => null);
+      // The previous worker interpreted this exact request as an exchange with
+      // a missing public token. This response proves the read was unsupported.
+      if (body && typeof body === 'object' && Object.keys(body).length === 1 &&
+          'error' in body && body.error === 'Restart Plaid Link to connect this bank.') return 'legacy';
+    }
+  } else if (data && typeof data === 'object' && Object.keys(data).length === 1 && 'status' in data &&
+      (data.status === 'pending' || data.status === 'uncertain' || data.status === 'none')) {
+    return data.status;
+  }
+  throw new Error('Could not check the latest bank connection.');
+}
 
 /**
  * Pulls new transactions and refreshes real-time balances when the server-side
@@ -104,10 +132,12 @@ export async function syncPlaidItem(
   itemId?: string,
   options: { transactionsOnly?: boolean; afterReconnect?: boolean } = {},
   accessToken?: string,
+  signal?: RequestSignal,
 ): Promise<SyncResponse> {
   const { data, error } = await client.functions.invoke<SyncResponse>('plaid-sync', {
     body: { ...(itemId ? { itemId } : {}), ...options },
     headers: authorization(accessToken),
+    ...(signal ? { signal } : {}),
   });
   if (!error && data) return data;
 

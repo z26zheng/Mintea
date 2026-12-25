@@ -20,6 +20,7 @@ import {
 type Body = {
   itemId?: string;
   redirectUri?: unknown;
+  webRedirectMode?: unknown;
   phoneNumber?: string;
   platform?: 'ios' | 'android' | 'web';
 };
@@ -108,6 +109,7 @@ Deno.serve(
       platform: body.platform,
       environment: linkEnvironment,
       requestedRedirectUri: body.redirectUri,
+      webRedirectMode: body.webRedirectMode,
       phoneProfile: phoneNumber !== undefined,
       origin: req.headers.get('Origin'),
       sandboxWebRedirectUri: Deno.env.get('PLAID_SANDBOX_WEB_REDIRECT_URI'),
@@ -142,6 +144,9 @@ Deno.serve(
       expiration: response.expiration,
       ...(callback.acceptedRedirectUri
         ? { redirectUri: callback.acceptedRedirectUri }
+        : {}),
+      ...(callback.acceptedWebRedirectMode
+        ? { webRedirectMode: callback.acceptedWebRedirectMode }
         : {}),
     });
     reply.headers.set('Cache-Control', 'private, no-store');

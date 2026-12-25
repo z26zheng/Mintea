@@ -27,6 +27,48 @@ Deno.test('accepts and echoes the configured callback for Sandbox web on its ori
   });
 });
 
+Deno.test('a modern in-page request never inherits a same-origin legacy callback', () => {
+  for (const environment of ['sandbox', 'production'] as const) {
+    for (const phoneProfile of [false, true]) {
+      assert.deepEqual(
+        selectLinkCallback({
+          ...sandboxWeb,
+          environment,
+          phoneProfile,
+          webRedirectMode: 'in-page',
+          requestedRedirectUri: undefined,
+          webRedirectUri: callback,
+        }),
+        { plaid: {}, acceptedWebRedirectMode: 'in-page' },
+      );
+    }
+  }
+});
+
+Deno.test('a modern redirect capability must agree with the platform and Sandbox callback', () => {
+  const request = { ...sandboxWeb, webRedirectMode: 'sandbox-resume' };
+  assert.deepEqual(selectLinkCallback(request), {
+    plaid: { redirect_uri: callback },
+    acceptedRedirectUri: callback,
+    acceptedWebRedirectMode: 'sandbox-resume',
+  });
+  for (
+    const change of [
+      { environment: 'production' as const },
+      { phoneProfile: true },
+      { requestedRedirectUri: undefined },
+      { webRedirectMode: 'in-page' },
+      { webRedirectMode: null },
+      { webRedirectMode: 'production-resume' },
+      { platform: 'ios' },
+      { platform: 'android' },
+      { platform: undefined },
+    ]
+  ) {
+    assert.equal(selectLinkCallback({ ...request, ...change }), null);
+  }
+});
+
 Deno.test('requires the effective Sandbox environment and the explicit web platform', () => {
   assert.equal(
     selectLinkCallback({ ...sandboxWeb, environment: 'production' }),

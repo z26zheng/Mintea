@@ -8,6 +8,7 @@ import ts from 'typescript';
 import { localSessionId } from '../apps/mintea/lib/authSession.ts';
 import { bankConnectionsHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import * as callback from '../apps/mintea/lib/plaidWebCallback.ts';
+import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { createWebPlaidLauncher } from '../apps/mintea/lib/webPlaidLink.ts';
 
 const require = createRequire(import.meta.url);
@@ -41,7 +42,7 @@ const connectModule = compile('lib/usePlaidConnect.ts');
 const flowModule = compile('lib/useWebPlaidFlow.ts');
 const returnModule = compile('components/PlaidBankReturn.web.tsx');
 
-test('an expired browser return keeps connection review and opens import without a destination', () => {
+test('an expired browser return offers import and a possible saved exchange only offers connection review', () => {
   const routes = [];
   const received = [];
   const consumed = { current: false };
@@ -54,6 +55,10 @@ test('an expired browser return keeps connection review and opens import without
       received.push(options.receivedRedirectUri);
       flow.phase = 'preparing';
       flow.activeHere = true;
+    },
+    cancel: () => {
+      flow.phase = 'idle';
+      flow.activeHere = false;
     },
   };
   const node = (type, props) => ({ type, props });
@@ -94,6 +99,8 @@ test('an expired browser return keeps connection review and opens import without
   assert.equal(render().actions.has(importLabel), false);
   flow.phase = 'open';
   assert.equal(render().actions.has(importLabel), false);
+  render().actions.get('Cancel bank connection attempt').onPress();
+  assert.equal(render().actions.has(importLabel), true);
   flow.phase = 'finishing';
   assert.equal(render().actions.has(importLabel), false);
   flow.activeHere = false;
@@ -107,6 +114,22 @@ test('an expired browser return keeps connection review and opens import without
   actions.get('Review bank connections').onPress();
   assert.deepEqual(routes[1], bankConnectionsHref);
   assert.equal(clearIntent, 1);
+
+  flow.reviewConnections = true;
+  flow.error = 'Could not confirm whether this bank connection was saved.';
+  const uncertain = render();
+  assert.match(uncertain.copy, /Could not confirm.*Check for a saved connection before adding or importing the same account/);
+  assert.deepEqual([...uncertain.actions.keys()], ['Review bank connections']);
+  uncertain.actions.get('Review bank connections').onPress();
+  assert.deepEqual(routes, ['/import', bankConnectionsHref, bankConnectionsHref]);
+  assert.equal(clearIntent, 2);
+
+  flow.reviewConnections = false;
+  flow.error = null;
+  flow.connectionSaved = true;
+  const saved = render();
+  assert.match(saved.copy, /Bank connection saved\. Review its accounts and sync status/);
+  assert.deepEqual([...saved.actions.keys()], ['Review bank connections']);
   assert.deepEqual(received, [receivedRedirectUri]);
 });
 
@@ -127,7 +150,8 @@ function session(login = 'original', reader = 'reader') {
 
 function page({
   tab = storage(), shared = storage(), login = session(), home = 'family', enabled = true, site = origin,
-  lock = async (operation) => operation(), echo = true, exchangeError, linkLifetimeMs = 60_000, afterSync,
+  lock = async (operation) => operation(), echo = true, echoMode = true, exchangeError, exchangeReply, profileReply, syncReply, statusReply,
+  linkReply, linkLifetimeMs = 60_000, afterSync, afterInvalidate,
 } = {}) {
   const calls = [];
   const updates = [];
@@ -141,6 +165,7 @@ function page({
   let listener;
   let sdk;
   let current = login;
+  let sessionScope = {};
   let household = home;
   let focused = true;
   let valid = true;
@@ -155,10 +180,13 @@ function page({
   const client = {
     auth,
     from: () => ({ select: () => ({ eq: () => ({
-      setHeader: (_, bearer) => ({ single: async () => {
-        calls.push(['profile', bearer === 'Bearer ' + current.access_token]);
-        return { data: { household_id: household } };
-      } }),
+      setHeader: (_, bearer) => {
+        const single = async (signal) => {
+          calls.push(['profile', bearer === 'Bearer ' + current.access_token]);
+          return await profileReply?.(signal, launcher.getSnapshot()) ?? { data: { household_id: household } };
+        };
+        return { single, abortSignal: (signal) => ({ single: () => single(signal) }) };
+      },
     }) }) }),
   };
   const react = {
@@ -180,34 +208,45 @@ function page({
     './accountAccessBoundary': { useAccountAccess: () => ({
       revision: accessRevision, monitor: { getSnapshot: () => ({ revision: accessRevision, status: 'ready' }) },
     }) },
-    './auth': { useAuth: () => ({ client, session: login, mfaStatus: 'ready', isCurrentSession: () => valid }) },
+    './auth': { useAuth: () => {
+      const scope = sessionScope;
+      return { client, session: current, sessionScope, mfaStatus: 'ready', isCurrentSession: () => valid && scope === sessionScope };
+    } },
     './authSession': { localSessionId },
+    './requestDeadline': deadlines,
     './siteUrl.js': require('../apps/mintea/lib/siteUrl.js'),
     './plaidWebCallback': callback,
     './plaidWebReturn': createPlaidWebReturn(() => browser, lock),
     '@tanstack/react-query': {
-      useQuery: () => ({ data: { id: login.user.id, household_id: home } }),
+      useQuery: () => ({ data: { id: current?.user.id, household_id: home } }),
       useQueryClient: () => ({ setQueryData() {}, async invalidateQueries() {
         if (afterSync) accessRevision++;
         if (afterSync === 'different family') household = 'someone-else';
         if (afterSync === 'reader left') focused = false;
+        return afterInvalidate?.();
       } }),
     },
     '@mintea/core': {
       profileQuery: () => ({}),
-      createLinkToken: async (_, options) => {
+      createLinkToken: async (_, options, _token, signal) => {
         calls.push(['create', options]);
-        return {
+        const reply = {
           linkToken: 'link-sandbox-only-once', expiration: new Date(Date.now() + linkLifetimeMs).toISOString(),
           redirectUri: echo ? options.redirectUri : undefined,
+          webRedirectMode: echoMode ? options.webRedirectMode : undefined,
         };
+        return linkReply ? linkReply(signal, reply) : reply;
       },
-      exchangePublicToken: async (_, data) => {
+      exchangePublicToken: async (_, data, _token, signal) => {
         calls.push(['exchange', data]);
         if (exchangeError) throw exchangeError;
-        return { itemId: 'created-item' };
+        return exchangeReply ? exchangeReply(signal) : { itemId: 'created-item' };
       },
-      syncPlaidItem: async (_, itemId, opts) => { calls.push(['sync', itemId, opts]); },
+      fetchPlaidExchangeStatus: async (_, bearer, signal) => {
+        calls.push(['exchange status', bearer === current?.access_token]);
+        return statusReply ? statusReply(signal) : 'none';
+      },
+      syncPlaidItem: async (_, itemId, opts, _token, signal) => { calls.push(['sync', itemId, opts]); return syncReply?.(signal); },
       plaidConnectionRefreshFeedback: () => ({}),
     },
   };
@@ -227,6 +266,9 @@ function page({
   const start = (options = {}) => hook.start({ ...options, onLinked: () => calls.push(['linked']) });
   return {
     tab, shared, calls, start, updates, pageEvents,
+    exchangeReview: () => modules['./usePlaidConnect'].usePlaidExchangeReview(),
+    connect: () => modules['./usePlaidConnect'].usePlaidConnect(),
+    replaceReader: (next) => { current = next; sessionScope = {}; },
     phase: launcher.getSnapshot, cancel: hook.cancel, sdk: () => sdk,
     received: () => start({ receivedRedirectUri }),
     precise: (event) => calls.filter(([name]) => name === event),
@@ -247,6 +289,7 @@ async function redirect(options = {}, pageOptions) {
   const sdk = initial.sdk();
   assert.equal(sdk.receivedRedirectUri, undefined);
   assert.equal(initial.precise('create')[0][1].redirectUri, accepted);
+  assert.equal(initial.precise('create')[0][1].webRedirectMode, 'sandbox-resume');
   sdk.onLoad();
   await flush();
   assert.equal(initial.phase(), 'open');
@@ -443,12 +486,16 @@ test('an unconfirmed exchange offers saved connections without reopening the ban
   assert.deepEqual(returned.precise('create'), []);
   assert.deepEqual(returned.precise('sync'), []);
   assert.deepEqual(returned.precise('linked'), []);
-  assert.deepEqual(returned.updates.filter((value) => value?.reviewConnections), [{
-    message: 'Could not confirm whether this bank connection was saved.', reviewConnections: true,
-  }]);
+  assert.equal(returned.exchangeReview().review.phase, 'unconfirmed');
+  assert.equal(returned.connect().error, 'Could not confirm whether this bank connection was saved.');
+  assert.equal(returned.connect().canLinkNewBank(), false);
+  assert.equal(await returned.connect().begin({ phoneNumber: '+15550100000' }), null);
+  assert.deepEqual(returned.precise('create'), []);
   assert.doesNotMatch(JSON.stringify(returned.updates), /private provider details/);
   assert.equal(returned.tab.entries.size + returned.shared.entries.size, 0);
   assert.ok(returned.disposed());
+  returned.replaceReader(session('replacement', 'another-reader'));
+  assert.equal(returned.exchangeReview().review, null);
   const retriedCallback = reload(returned);
   retriedCallback.received();
   await flush();
@@ -457,6 +504,244 @@ test('an unconfirmed exchange offers saved connections without reopening the ban
   before.cancel();
   await flush();
 });
+
+test('an exchange survives a same-login remount, and its late reply stays with the original reader', async () => {
+  const exchange = Promise.withResolvers();
+  const view = page({ enabled: false, exchangeReply: () => exchange.promise });
+  assert.equal(view.start(), true);
+  await flush();
+  view.sdk().onLoad();
+  await flush();
+  view.sdk().onSuccess('public-sandbox-example');
+  await flush();
+
+  const original = view.exchangeReview();
+  assert.equal(original.review.phase, 'exchanging');
+  assert.equal(await view.connect().begin({ phoneNumber: '+15550100000' }), null);
+  assert.equal(view.precise('create').length, 1);
+
+  view.replaceReader(session('replacement', 'another-reader'));
+  assert.equal(view.exchangeReview().review, null);
+  exchange.resolve({ itemId: 'original-item' });
+  await flush();
+  assert.equal(view.phase(), 'idle');
+  assert.equal(original.store.read().phase, 'saved');
+  assert.equal(view.exchangeReview().review, null);
+  assert.equal(view.connect().canLinkNewBank(), true);
+  assert.deepEqual(view.precise('sync'), []);
+  assert.deepEqual(view.precise('linked'), []);
+});
+
+test('a cold Plaid attempt checks recent exchange evidence and accepts a known legacy worker', async () => {
+  for (const outcome of ['pending', 'uncertain', 'none', 'legacy']) {
+    const view = page({ enabled: false, statusReply: () => outcome });
+    assert.deepEqual(view.precise('exchange status'), []);
+    assert.equal(view.start(), true);
+    await flush();
+    assert.deepEqual(view.precise('exchange status'), [['exchange status', true]]);
+    const blocked = outcome === 'pending' || outcome === 'uncertain';
+    assert.equal(view.precise('create').length, blocked ? 0 : 1);
+    assert.equal(view.exchangeReview().review?.phase, outcome === 'pending' ? 'pending' : outcome === 'uncertain' ? 'unconfirmed' : undefined);
+    assert.equal(Boolean(view.sdk()), !blocked);
+    view.cancel();
+    await flush();
+  }
+});
+
+test('permission to connect a different bank requires another valid read and works once', async () => {
+  let outcome = 'pending';
+  const view = page({ enabled: false, statusReply: () => {
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
+  } });
+  assert.equal(view.start(), true);
+  await flush();
+  let review = view.exchangeReview();
+  assert.equal(review.review.phase, 'pending');
+  assert.equal(view.start(), false);
+  review.store.acknowledge(review.review, 'pending');
+  for (const unavailable of ['legacy', new Error('synthetic bad status')]) {
+    outcome = unavailable;
+    assert.equal(view.start(), true);
+    await flush();
+    assert.equal(view.exchangeReview().review.phase, 'pending');
+    assert.deepEqual(view.precise('create'), []);
+  }
+  outcome = 'pending';
+  assert.equal(view.start(), true);
+  await flush();
+  assert.equal(view.precise('create').length, 1);
+  assert.equal(view.exchangeReview().review.differentBank, undefined);
+  view.sdk().onLoad();
+  await flush();
+  view.sdk().onSuccess('public-sandbox-example');
+  await flush();
+  assert.equal(view.precise('exchange').length, 1);
+  review = view.exchangeReview();
+  assert.equal(review.review.phase, 'pending');
+  assert.equal(view.start(), false);
+});
+
+test('a cold status reply cannot allow or block Link after the sign-in or household changes', async () => {
+  for (const change of [
+    (view) => view.replaceReader(session('replacement', 'reader')),
+    (view) => view.replaceReader(session('other-login', 'other-reader')),
+    (view) => view.move('replacement-household'),
+  ]) {
+    const status = Promise.withResolvers();
+    const view = page({ enabled: false, statusReply: () => status.promise });
+    assert.equal(view.start(), true);
+    await flush();
+    assert.equal(view.precise('exchange status').length, 1);
+    const original = view.exchangeReview();
+    change(view);
+    status.resolve('pending');
+    await flush();
+    assert.equal(view.phase(), 'idle');
+    assert.equal(original.store.read(), null);
+    assert.equal(view.exchangeReview().review, null);
+    assert.deepEqual(view.precise('create'), []);
+  }
+});
+
+for (const step of ['token creation', 'post-token authorization']) {
+  test(`Plaid releases preparation after ${step} stalls and ignores a late success`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const reply = Promise.withResolvers();
+    let signal;
+    let lateResult;
+    let tokenCreated = false;
+    function hold(requestSignal, result) {
+      signal = requestSignal;
+      lateResult = result;
+      return reply.promise;
+    }
+    const view = page({
+      linkReply: (requestSignal, link) => {
+        tokenCreated = true;
+        return step === 'token creation' ? hold(requestSignal, link) : link;
+      },
+      profileReply: (requestSignal) => {
+        if (tokenCreated && step === 'post-token authorization') {
+          return hold(requestSignal, { data: { household_id: 'family' } });
+        }
+      },
+    });
+    assert.equal(view.start(), true);
+    await flush();
+    assert.equal(signal.aborted, false);
+    assert.equal(view.phase(), 'preparing');
+    t.mock.timers.tick(15_000);
+    await flush();
+    assert.equal(signal.aborted, true);
+    assert.equal(view.phase(), 'idle');
+    assert.ok(view.disposed());
+
+    const updates = [...view.updates];
+    reply.resolve(lateResult);
+    await flush();
+    assert.deepEqual(view.updates, updates);
+    assert.deepEqual(view.precise('sdk'), []);
+    assert.equal(view.tab.entries.size + view.shared.entries.size, 0);
+  });
+}
+
+test('an intervening exchange invalidates a pending Link token even after the review settles', async () => {
+  for (const enabled of [true, false]) {
+    const pending = Promise.withResolvers();
+    const view = page({ enabled, linkReply: async (_signal, link) => { await pending.promise; return link; } });
+    assert.equal(view.start(), true);
+    await flush();
+    assert.equal(view.precise('create').length, 1);
+
+    const otherLauncher = view.connect();
+    await otherLauncher.complete('competing-public-token');
+    assert.equal(view.exchangeReview().review, null);
+    assert.equal(view.precise('exchange').length, 1);
+    pending.resolve();
+    await flush();
+
+    assert.deepEqual(view.precise('sdk'), []);
+    assert.equal(view.tab.entries.size + view.shared.entries.size, 0);
+    assert.equal(view.phase(), 'idle');
+    assert.ok(view.disposed());
+  }
+});
+
+test('post-token authorization checks the new household before opening regular Link', async () => {
+  const pending = Promise.withResolvers();
+  const view = page({ enabled: false, linkReply: async (_signal, link) => { await pending.promise; return link; } });
+  assert.equal(view.start(), true);
+  await flush();
+  assert.equal(view.precise('create').length, 1);
+  view.move('another-household');
+  pending.resolve();
+  await flush();
+
+  assert.deepEqual(view.precise('sdk'), []);
+  assert.equal(view.phase(), 'idle');
+  assert.ok(view.disposed());
+});
+
+for (const [step, milliseconds] of [
+  ['authorization before exchange', 15_000], ['exchange', 45_000],
+  ['authorization after exchange', 15_000], ['initial sync', 45_000], ['cache refresh', 15_000],
+  ['authorization before navigating', 15_000],
+]) {
+  test(`Plaid releases the launcher when ${step} stalls after Link closes`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const reply = Promise.withResolvers();
+    let signal;
+    let checked = 0;
+    function hold(requestSignal) {
+      signal = requestSignal;
+      return reply.promise;
+    }
+    const view = page({ enabled: false,
+      profileReply: (requestSignal, phase) => {
+        if (!requestSignal || phase !== 'finishing') return;
+        checked++;
+        if ((checked === 1 && step === 'authorization before exchange') ||
+            (checked === 2 && step === 'authorization after exchange') ||
+            (checked === 3 && step === 'authorization before navigating')) return hold(requestSignal);
+      },
+      exchangeReply: step === 'exchange' ? hold : undefined,
+      syncReply: step === 'initial sync' ? hold : undefined,
+      afterInvalidate: step === 'cache refresh' ? () => reply.promise : undefined,
+      afterSync: step === 'authorization before navigating',
+    });
+    assert.equal(view.start(), true);
+    await flush();
+    view.sdk().onLoad();
+    await flush();
+    view.sdk().onSuccess('public-sandbox-example');
+    await flush();
+    assert.equal(view.phase(), 'finishing');
+    if (step !== 'cache refresh') assert.equal(signal.aborted, false);
+    t.mock.timers.tick(milliseconds);
+    await flush();
+    assert.equal(view.phase(), 'idle');
+    assert.ok(view.disposed());
+    if (step !== 'cache refresh') assert.equal(signal.aborted, true);
+
+    assert.equal(view.precise('exchange').length, step === 'authorization before exchange' ? 0 : 1);
+    const savedAndSynced = step === 'initial sync' || step === 'cache refresh';
+    assert.equal(view.precise('sync').length, savedAndSynced || step === 'authorization before navigating' ? 1 : 0);
+    assert.equal(view.precise('linked').length, savedAndSynced ? 1 : 0);
+    const review = view.exchangeReview().review;
+    assert.equal(review?.phase, step === 'exchange' ? 'unconfirmed' : step === 'authorization after exchange' ? 'saved' : undefined);
+    assert.equal(view.connect().canLinkNewBank(), !review);
+    if (step === 'initial sync') assert.ok(view.updates.some((value) => value?.action === 'refresh'));
+
+    const calls = [...view.calls];
+    const updates = [...view.updates];
+    reply.resolve(step === 'exchange' ? { itemId: 'late-bank' } : { data: { household_id: 'family' } });
+    await flush();
+    assert.deepEqual(view.calls, calls);
+    assert.deepEqual(view.updates, updates);
+    assert.equal(view.exchangeReview().review, review);
+  });
+}
 
 test('missing, malformed or untrusted state never triggers a replacement Link token', async () => {
   for (const uri of ['', receivedRedirectUri + '&extra=1', receivedRedirectUri.replace(origin, 'https://elsewhere.example.com')]) {
@@ -584,6 +869,7 @@ test('ordinary and phone-based Link requests do not write a return record', asyn
     view.start({ phoneNumber });
     await flush();
     assert.equal(view.precise('create')[0][1].redirectUri, undefined);
+    assert.equal(view.precise('create')[0][1].webRedirectMode, 'in-page');
     assert.equal(view.tab.entries.size + view.shared.entries.size, 0);
     view.sdk().onLoad();
     await flush();
@@ -594,4 +880,25 @@ test('ordinary and phone-based Link requests do not write a return record', asyn
     ]);
     assert.ok(view.disposed());
   }
+});
+
+test('an old worker can open ordinary Link and an unexpected return cannot start another attempt', async () => {
+  const original = page({ enabled: false, echoMode: false });
+  assert.equal(original.start(), true);
+  await flush();
+  assert.equal(original.precise('create')[0][1].webRedirectMode, 'in-page');
+  original.sdk().onLoad();
+  await flush();
+  assert.equal(original.phase(), 'open');
+
+  const returned = reload(original, { enabled: false, echoMode: false });
+  assert.equal(returned.received(), false);
+  await flush();
+  assert.equal(returned.sdk(), undefined);
+  assert.deepEqual(returned.precise('create'), []);
+  assert.deepEqual(returned.precise('exchange'), []);
+  assert.equal(returned.tab.entries.size + returned.shared.entries.size, 0);
+  assert.ok(returned.updates.some((value) => value?.message?.includes('Bank connections')));
+  original.cancel();
+  await flush();
 });

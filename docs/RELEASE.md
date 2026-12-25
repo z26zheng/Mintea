@@ -529,31 +529,98 @@ scheduled operations and enabled services separately.
   The app reads the source file locally and sends transaction data for review.
   Receipts keep Mintea request evidence and line numbers without source files
   or bank identifiers. [Statement migration](../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql)
-- SimpleFIN bills its own subscribers separately. Mintea file imports are
-  free. Keep `MINTEA_SIMPLEFIN_ENABLED` unset or false by default. For an
-  approved pilot, set it to `true` and set `MINTEA_SIMPLEFIN_TESTER_ID` to the
-  approved Mintea reader’s user ID. Leaving the tester setting unset allows
-  all eligible household owners and members to use the feature. Set
-  `MINTEA_SIMPLEFIN_ENCRYPTION_KEY` in the Edge secret store to 32 random bytes
-  encoded as base64. The encrypted credential is bound to the reader,
-  household and connection. Retain the key across releases to keep saved
-  connections readable. Plan provider revocation and reconnection before
-  replacing it.
-  [Connection gate](../supabase/functions/simplefin-connect/index.ts) · [Credential storage](../supabase/functions/simplefin-connect/vault.ts)
-- With approved test access, claim a one-time setup token. After an
-  interrupted claim, use **Check connection**. If the result remains
-  unconfirmed, revoke the earlier authorization in SimpleFIN before creating a
-  new token. Request a read-only preview of 30 household reporting days. A read
-  attempt can consume the hourly refresh even if interrupted. Verify pending
-  activity and unsupported currencies are omitted. Check the explanation when
-  every account is skipped and that an eligible account remains selectable in
-  a mixed-currency preview. Check that the preview clears when leaving Import
-  or backgrounding the app. Confirm that only the reader can request a preview
-  and import into their own eligible manual bank or card account in the same
-  currency. People with access to a shared destination can see imported rows.
-  **Forget connection** removes the saved Mintea credential. Revoke the
-  authorization separately in SimpleFIN. Keep tokens, access details and
-  statements out of logs, screenshots and PRs. [Privacy worksheet](store/privacy-worksheet.md)
+
+#### SimpleFIN rollout and rollback
+
+SimpleFIN bills its existing subscribers separately. Mintea file imports are
+free. Keep the SimpleFIN settings in the server-side Edge secret store.
+
+| Intended access | `MINTEA_SIMPLEFIN_ENABLED` | `MINTEA_SIMPLEFIN_SCOPE` | `MINTEA_SIMPLEFIN_TESTER_ID` |
+| --- | --- | --- | --- |
+| Off by default or during a pause | `false` or unset | Retain current setting | Retain current setting |
+| Approved pilot | `true` | `pilot` or unset | Approved Mintea user UUID |
+| Approved access for all eligible readers | `true` | `all` | Unset or empty |
+
+An empty tester ID closes pilot access. An unknown scope, an unusable
+encryption key, or `all` with a nonempty tester ID blocks setup and preview.
+The signed-in connection owner can still check and forget saved access after
+session and financial verification. Other household members cannot read or
+remove that connection. The app receives the availability result without the
+server settings or tester ID.
+
+Set `MINTEA_SIMPLEFIN_ENCRYPTION_KEY` to 32 random bytes encoded as standard
+base64 with padding. Keep an existing key through releases, pauses and
+rollbacks. The saved credential is bound to the reader, household and
+connection. Plan provider revocation and reconnection before replacing the key.
+[Edge settings](../supabase/.env.example) · [Rollout gate](../supabase/functions/simplefin-connect/run.ts) · [Credential storage](../supabase/functions/simplefin-connect/vault.ts)
+
+1. Check existing settings before upgrading. An enabled older worker with a
+   usable key and an unset tester ID permits all eligible readers. For already
+   approved broad access, set `MINTEA_SIMPLEFIN_SCOPE=all` before upgrading to
+   preserve it. Where broad access lacks approval, disable SimpleFIN with
+   `MINTEA_SIMPLEFIN_ENABLED=false` or configure the approved tester UUID
+   before upgrading. An existing pilot with a valid tester ID can keep its settings.
+2. To change access after the upgrade, pause with `MINTEA_SIMPLEFIN_ENABLED=false`
+   and verify the pause and updated worker revision before changing scope or
+   clearing a tester ID. Set the approved scope and tester, then re-enable
+   and run the access checks below. Coordinate store approval before broad
+   access on a distributed build.
+3. For rollback, turn `MINTEA_SIMPLEFIN_ENABLED` off before restoring an older
+   worker. Keep the encryption key and stored connections. If restoring a
+   pilot, set the approved tester UUID and verify the active worker before
+   enabling it. An older worker ignores `MINTEA_SIMPLEFIN_SCOPE`.
+
+A pause blocks new setup and preview requests once the updated setting is
+active. In-flight requests may finish. An open statement review can still be
+confirmed. Mintea keeps saved credentials for future use and retains imported
+transactions in their destination accounts.
+
+#### SimpleFIN operator checks
+
+Use a simulated Bridge, fictional statements and disposable Mintea readers.
+Keep setup tokens, access credentials, tester IDs and financial details out of
+logs, screenshots and PRs. An OPTIONS check verifies the worker revision. Use
+signed-in requests to check access and recovery.
+
+- Verify that disabled, missing-tester pilot, and conflicting configurations
+  block setup and preview. Confirm an approved pilot can use both and a second
+  eligible reader cannot. In a synthetic `all` rehearsal, check both eligible
+  readers and confirm their saved connections are independent. Use a separate
+  saved connection to check and forget access as its owner while disabled.
+  Verify that checking and forgetting call no provider endpoint.
+- In **Import → Open SimpleFIN**, verify that setup and preview wait for
+  verified destination accounts. An eligible destination is a visible, active
+  manual bank or credit card account the reader owns in the current household.
+  The selected source and destination must share a supported currency. Try a
+  linked account, another member’s shared account, and a currency mismatch.
+  The reader can use **Choose statement file** for a compatible existing
+  linked account. Check and Forget remain available to the verified connection
+  owner when there are no eligible destinations.
+- Claim one synthetic setup token. The app waits up to 15 seconds for each
+  SimpleFIN request. The Edge worker has a separate 12-second provider
+  deadline. Simulate a lost or delayed setup reply. Use **Check connection**
+  before trying again. While setup is pending, wait a minute and check again.
+  If it remains unconfirmed, revoke that authorization in SimpleFIN before
+  creating a replacement token. An interrupted request can reach the server.
+- Request a read-only preview for today and the prior 29 household reporting
+  dates. Once reserved, a preview attempt uses the hourly refresh even if
+  interrupted. Check the remaining wait after a lost reply. Verify pending
+  activity and unsupported currencies are omitted and that an eligible account
+  remains selectable in a mixed preview. Try a source with no posted rows, one
+  with no matching currency and one exceeding 20,000 rows. Check that leaving
+  Import, hiding the tab, backgrounding the app or changing reader or household
+  clears preview data and ignores late replies.
+- Confirm one source through statement review. Verify the selected destination
+  again at save and ensure only the approved rows reach Activity, with the
+  recorded account balance and balance history intact. Family members with
+  access to a shared destination can see the saved rows. If the save reply is
+  lost, check the same review for imported rows while it remains open. If the
+  preview cleared, check Activity before starting another review.
+- Open **Forget SimpleFIN connection** and try **Keep connection** before
+  confirming **Forget connection**. Verify that confirmation removes saved
+  access from Mintea and preserves imported rows. After a lost reply, use
+  **Check connection** to verify the result. Revoke provider access separately
+  in SimpleFIN. [Privacy worksheet](store/privacy-worksheet.md)
 - Before enabling SimpleFIN for a distributed build, verify provider terms,
   supported territories, payment treatment and privacy disclosures. Update
   store declarations and review notes for the exact enabled build and backend.

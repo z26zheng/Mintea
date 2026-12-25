@@ -487,7 +487,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         if (step === '20261224040000') {
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, csv_guard: true, transaction_edit_guard: false, private_goal_correction_guard: false,
+            savings_guard: true, csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
           }]);
           const marker = readFileSync('supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql', 'utf8');
@@ -505,7 +505,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: false,
+            savings_guard: true, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
           }]);
           await db.exec('begin');
@@ -522,7 +522,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
+            savings_guard: true, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
           }]);
           await db.exec('begin');
@@ -606,7 +606,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
+            savings_guard: true, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
             private_bill_payment_guard: true, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false,
           }]);
           await db.exec('begin');
@@ -728,6 +728,9 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261224040000'",
+      `alter function ${importRpcs[0]} strict`,
+      `alter function ${importRpcs[0]} reset search_path`,
+      readFileSync(camtMigration, 'utf8').split('do $release$')[0].replace('order by (alternative.date is not null)', 'order by (alternative.date is null)'),
       ...importRpcs.flatMap((rpc) => [
         `drop function ${rpc}`,
         `revoke execute on function ${rpc} from authenticated`,

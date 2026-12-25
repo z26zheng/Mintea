@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, Platform, ScrollView, Text, View } from 'react-native';
 import { onlineManager, useQuery } from '@tanstack/react-query';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused, useNavigation } from 'expo-router';
 import {
   changeCreditJournal, CreditJournalError, creditJournalExport, getCreditJournal, profileQuery, tryToIsoDateInTimeZone, type CreditBureau,
   type CreditJournal, type JournalChange,
@@ -23,8 +23,20 @@ import { useDismiss } from '../lib/useDismiss';
 // a code, an open editor or a report outside the protected workspace.
 type CreditNavigation = { y: number; expanded: CreditBureau | null; choice: string; limit: number };
 
+function creditScene(scope: object, generation = 0) {
+  const navigation: CreditNavigation = { y: 0, expanded: null, choice: '', limit: 8 };
+  return { scope, generation, navigation };
+}
+
+function isCreditForeground() {
+  return Platform.OS === 'web' ? typeof document !== 'undefined' && document.visibilityState === 'visible'
+    : AppState.currentState === 'active';
+}
+
 function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: CreditNavigation }) {
   const { client, isCurrentSession } = useAuth();
+  const route = useNavigation();
+  const device = useDeviceLock();
   const dismiss = useDismiss('/(tabs)/accounts');
   const { width, fontScale } = useBreakpoint();
   const twoColumns = width / Math.max(1, fontScale) >= 930;
@@ -161,7 +173,7 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
   }
 
   async function run(change: JournalChange | null) {
-    if (!journal || !isCurrent() || !ready.current || pendingWrite.current || pendingRead.current) {
+    if (!journal || !isCurrent() || !isCurrentSession() || !ready.current || pendingWrite.current || pendingRead.current) {
       throw new Error('Check your latest credit history before continuing.');
     }
     if (!onlineManager.isOnline()) {
@@ -170,7 +182,9 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
     }
     const controller = new AbortController();
     pendingWrite.current = controller;
-    const stillWorking = () => isCurrent() && pendingWrite.current === controller;
+    // Keep the starting session's check even if a later render has installed
+    // another session callback while this operation is waiting for a reply.
+    const stillWorking = () => isCurrent() && isCurrentSession() && pendingWrite.current === controller;
     setBusy(true);
     setNotice('');
     try {
@@ -189,7 +203,20 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
         }
       } else {
         const contents = creditJournalExport(journal);
-        await saveTextFile('mintea-credit-history.json', contents, 'application/json', stillWorking, async (signal) => {
+        const resumeGeneration = device?.getSnapshot().nativeResumeGeneration;
+        // Refocusing after a failed live check must never revive a file
+        // whose final verification was skipped while this screen was hidden.
+        let retired = false;
+        const canExport = () => {
+          if (retired) return false;
+          const lock = device?.getSnapshot();
+          retired = !stillWorking() || !isCreditForeground() || !route.isFocused() || Boolean(lock &&
+            (lock.appState !== 'active' || lock.nativeResumeGeneration !== resumeGeneration ||
+              deviceLockCoversSession(lock, viewer)));
+          return !retired;
+        };
+        await saveTextFile('mintea-credit-history.json', contents, 'application/json', canExport, async (signal) => {
+          if (signal.aborted || !canExport()) return;
           let current: CreditJournal;
           try {
             current = await getCreditJournal(client, viewer, signal);
@@ -197,7 +224,7 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
             if (!signal.aborted && stillWorking()) markReadFailure(problem instanceof CreditJournalError && problem.kind === 'transient');
             throw new Error('Couldn’t verify your latest credit history. Refresh and try again.');
           }
-          if (signal.aborted || !stillWorking()) return;
+          if (signal.aborted || !canExport()) return;
           if (contents !== creditJournalExport(current)) {
             acceptJournal(current);
             throw new Error('Your history changed. Check the updated entries and export again.');
@@ -250,11 +277,10 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
 
 function CreditAccess() {
   const focused = useIsFocused();
-  const [navigation] = useState<CreditNavigation>(() => ({ y: 0, expanded: null, choice: '', limit: 8 }));
   const { isCurrentSession, queryViewer, retainingSession, session, sessionScope } = useAuth();
+  const [scene, setScene] = useState(() => creditScene(sessionScope));
   const device = useDeviceLock();
-  const [foreground, setForeground] = useState(() => Platform.OS === 'web'
-    ? typeof document !== 'undefined' && document.visibilityState === 'visible' : AppState.currentState === 'active');
+  const [foreground, setForeground] = useState(isCreditForeground);
   useEffect(() => {
     if (Platform.OS === 'web') {
       const visibility = () => setForeground(document.visibilityState === 'visible');
@@ -266,9 +292,13 @@ function CreditAccess() {
     setForeground(AppState.currentState === 'active');
     return () => listener.remove();
   }, []);
+  if (scene.scope !== sessionScope) {
+    setScene(creditScene(sessionScope, scene.generation + 1));
+    return null;
+  }
   const locked = device && (device.appState !== 'active' || deviceLockCoversSession(device, session?.user.id ?? null));
   return focused && foreground && !locked && queryViewer && !retainingSession && queryViewer === session?.user.id && isCurrentSession()
-    ? <CreditWorkspace viewer={queryViewer} navigation={navigation} key={(sessionScope ?? queryViewer) + ':' + (device?.nativeResumeGeneration ?? 0)} /> : null;
+    ? <CreditWorkspace viewer={queryViewer} navigation={scene.navigation} key={scene.generation + ':' + (device?.nativeResumeGeneration ?? 0)} /> : null;
 }
 
 export default function Credit() {

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useRouter, type Href } from 'expo-router';
 import { Text, View } from 'react-native';
 
@@ -8,8 +8,31 @@ import { Button } from './ui';
 
 export type BankLinkAlternatives = { manualHref: Href; importCsv?: boolean };
 
-export function PlaidLinkFailure({ message, alternatives, reviewConnections, showAlternativeActions = true }: {
-  message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; showAlternativeActions?: boolean;
+const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200';
+export const statementAccountGuidance = 'Choose the existing account that matches the statement and review the transactions. Add a manual account only if it’s missing.';
+
+export function PlaidStatementHelp() {
+  const [expanded, setExpanded] = useState(false);
+  const trigger = useRef<View>(null);
+  const open = useRouteModal();
+  return (
+    <View className="min-w-0 gap-2">
+      <Button ref={trigger} label="Can’t find your bank?" variant="ghost" className="self-start px-2"
+        expanded={expanded} onPress={() => setExpanded(!expanded)} />
+      {expanded ? (
+        <View className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
+          <Text className={detail}>Download a CSV, OFX, QFX or CAMT.053 statement from your bank and import it for free.</Text>
+          <Text className={detail}>{statementAccountGuidance}</Text>
+          <Button label="Import a statement" variant="secondary"
+            onPress={(event) => open('/import', event.currentTarget, () => trigger.current)} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true }: {
+  message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; differentBank?: boolean; showAlternativeActions?: boolean;
 }) {
   const open = useRouteModal();
   const router = useRouter();
@@ -20,7 +43,7 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, sho
         <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={3} className="font-semibold text-ink-950 dark:text-ink-50">
           Bank connection needs attention
         </Text>
-        <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">{message}</Text>
+        <Text className={detail}>{message}</Text>
       </View>
       {reviewConnections ? (
         <Button label="Review bank connections" variant="secondary" onPress={() => {
@@ -29,17 +52,21 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, sho
         }} />
       ) : null}
       {reviewConnections || alternatives ? (
-        <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
-          {reviewConnections ? 'Check for a saved connection before adding or importing the same account.'
+        <Text className={detail}>
+          {differentBank ? 'The earlier bank may still finish connecting. Use this attempt only for a different institution.'
+            : reviewConnections ? 'Check for a saved connection before adding or importing the same account.'
             : 'You can continue without a bank connection.'}
         </Text>
       ) : null}
-      {alternatives && showAlternativeActions ? (
-        <View className="flex-row flex-wrap gap-2">
-          <Button label="Add manual account" variant={reviewConnections ? 'ghost' : 'secondary'}
+      {!reviewConnections && alternatives && showAlternativeActions ? (
+        <View className="gap-2">
+          <Button label="Add manual account" variant="secondary"
             onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} />
           {alternatives.importCsv ? (
-            <Button label="Import statements" variant="ghost" onPress={(event) => open('/import', event.currentTarget, () => heading.current)} />
+            <View className="gap-2">
+              <Text className={detail}>{statementAccountGuidance}</Text>
+              <Button label="Import statements" variant="ghost" onPress={(event) => open('/import', event.currentTarget, () => heading.current)} />
+            </View>
           ) : null}
         </View>
       ) : null}

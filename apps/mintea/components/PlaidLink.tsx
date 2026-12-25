@@ -9,7 +9,7 @@ import { useAuth } from '../lib/auth';
 import { useDeviceLock } from '../lib/deviceLock';
 import { deviceLockCoversSession } from '../lib/deviceLockState';
 import { createNativePlaidLauncher, PLAID_RESTART_REQUIRED } from '../lib/nativePlaidLink';
-import { PlaidLinkFailure, type BankLinkAlternatives } from './PlaidLinkFailure';
+import { PlaidLinkFailure, PlaidStatementHelp, type BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button } from './ui';
 
 const plaid = createNativePlaidLauncher(PlaidSdk, AppState);
@@ -32,6 +32,7 @@ export function LinkAccountButton({
   beforeLink,
   description,
   fitContent = false,
+  statementHelp = false,
 }: {
   label?: string;
   /** Provide to re-authenticate an existing connection (Plaid update mode). */
@@ -45,6 +46,7 @@ export function LinkAccountButton({
   beforeLink?: ReactNode;
   description?: string;
   fitContent?: boolean;
+  statementHelp?: boolean;
 }) {
   const { client, session } = useAuth();
   const navigation = useNavigation();
@@ -53,13 +55,13 @@ export function LinkAccountButton({
   const monitor = access?.monitor;
   const accessRevision = access?.revision;
   useEffect(() => plaid.resume(), [access, lock]);
-  const { error, reviewConnections, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect();
+  const { error, localError, reviewConnections, exchangePending, differentBank, canLinkNewBank, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect();
   const phase = useSyncExternalStore(plaid.subscribe, plaid.getSnapshot, plaid.getSnapshot);
   const [showRecovery, setShowRecovery] = useState(false);
 
   function start() {
     const userId = session?.user.id;
-    if (disabled || isBusy || !userId || !monitor || !lock) return;
+    if (disabled || isBusy || !userId || !monitor || !lock || (!itemId && !canLinkNewBank())) return;
     setShowRecovery(true);
     if (phase !== 'idle') return;
     const options = { itemId, phoneNumber };
@@ -68,9 +70,9 @@ export function LinkAccountButton({
     const { data: { subscription } } = client.auth.onAuthStateChange((event, next) => {
       if (event === 'SIGNED_OUT' || next?.user.id !== userId) signedOut = true;
     });
-    async function authorize() {
+    async function authorize(signal?: AbortSignal) {
       if (signedOut) throw new Error('Your sign-in changed. Start a new bank connection.');
-      const token = await readActiveToken(true);
+      const token = await readActiveToken(true, undefined, signal);
       if (signedOut) throw new Error('Your sign-in changed. Start a new bank connection.');
       return token;
     }
@@ -103,26 +105,28 @@ export function LinkAccountButton({
     if (!started) subscription.unsubscribe();
   }
 
-  const failure = !isBusy && phase === 'idle' ? error : null;
+  const failure = !isBusy && phase === 'idle' ? (itemId ? localError : error) : null;
   const message = phase === 'restart' ? PLAID_RESTART_REQUIRED : failure;
-  const showSetupActions = Boolean(beforeLink) && !(message && reviewConnections);
+  const needsConnectionReview = !itemId && Boolean(message && reviewConnections);
+  const showSetupActions = Boolean(beforeLink) && !needsConnectionReview;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
-      <Button
-        label={label}
+      {!needsConnectionReview || differentBank ? <Button
+        label={!itemId && differentBank ? 'Connect a different bank' : label}
         variant={variant}
         loading={isBusy}
-        disabled={disabled || phase === 'restart'}
+        disabled={disabled || phase === 'restart' || (!itemId && exchangePending)}
         className={fitContent ? 'self-start' : undefined}
         onPress={start}
-      />
+      /> : null}
       {showRecovery && (phase === 'preparing' || phase === 'open') ? (
         <Button label="Cancel bank connection attempt" variant="ghost" onPress={() => { setShowRecovery(false); plaid.cancel(); }} />
       ) : null}
       {message && itemId ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{message}</Text> : null}
-      {message && !itemId ? <PlaidLinkFailure message={message} alternatives={alternatives} reviewConnections={reviewConnections}
+      {message && !itemId ? <PlaidLinkFailure message={message} alternatives={alternatives} reviewConnections={reviewConnections} differentBank={differentBank}
         showAlternativeActions={!showSetupActions} /> : null}
       {!message && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}
+      {statementHelp && !itemId && !message && !isBusy && !exchangePending && phase === 'idle' ? <PlaidStatementHelp /> : null}
       {itemId && notice ? (
         <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-700 dark:text-ink-200">{notice.message}</Text>
       ) : null}

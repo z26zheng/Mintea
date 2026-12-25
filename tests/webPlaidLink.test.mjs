@@ -5,6 +5,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import { createWebPlaidLauncher, loadPlaidWeb } from '../apps/mintea/lib/webPlaidLink.ts';
+import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 
 function fixture(load, timeout) {
   const calls = [];
@@ -147,12 +148,17 @@ function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready'
   const updates = [];
   const headers = [];
   let current = true;
+  const sessionScope = {};
   let session = { user: { id: 'reader' }, access_token: 'first-bearer', session_id: 'original-login' };
   let readHousehold = async () => ({ data: { household_id: 'household' }, error: null });
   const client = {
     auth: { getSession: async () => ({ data: { session }, error: null }) },
     from: () => ({ select: () => ({ eq: () => ({
-      setHeader: (...args) => { headers.push(args); return { single: () => readHousehold() }; },
+      setHeader: (...args) => {
+        headers.push(args);
+        const single = () => readHousehold();
+        return { single, abortSignal: () => ({ single }) };
+      },
     }) }) }),
   };
   const modules = {
@@ -160,15 +166,17 @@ function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready'
       useCallback: (callback) => callback,
       useRef: (current) => ({ current }),
       useState: (initial) => [initial, (value) => updates.push(value)],
+      useSyncExternalStore: (_subscribe, read) => read(),
     },
     'react-native': { Platform: { OS: platform } },
     '@tanstack/react-query': {
       useQueryClient: () => ({}),
       useQuery: () => ({ data: { id: 'reader', household_id: 'household' } }),
     },
-    '@mintea/core': { profileQuery: () => ({}), createLinkToken },
-    './auth': { useAuth: () => ({ client, session, mfaStatus, isCurrentSession: () => current }) },
+    '@mintea/core': { profileQuery: () => ({}), createLinkToken, fetchPlaidExchangeStatus: async () => 'none' },
+    './auth': { useAuth: () => ({ client, session, sessionScope, mfaStatus, isCurrentSession: () => current }) },
     './authSession': { localSessionId: (candidate) => candidate.session_id },
+    './requestDeadline': deadlines,
   };
   const exports = {};
   new Function('require', 'exports', connectCode)((id) => modules[id], exports);
@@ -185,8 +193,10 @@ test('a late link token cannot restore canceled setup or replace the new request
   let calls = 0;
   const { hook, updates } = connectFixture({ createLinkToken: () => pending[calls++].promise });
   const stale = hook.begin();
+  await flush();
   hook.failToOpen('Setup expired.');
   const current = hook.begin();
+  await flush();
   pending[1].resolve({ linkToken: 'new-link' });
   assert.equal(await current, 'new-link');
   const afterCurrent = [...updates];
@@ -213,7 +223,7 @@ test('an explicit web redirect accepts a verified Sandbox response before handin
     prepared.push(link);
   } });
   assert.equal(token, response.linkToken);
-  assert.deepEqual(requests, [{ options: { redirectUri, itemId: 'bank', platform: 'web' }, token: 'first-bearer' }]);
+  assert.deepEqual(requests, [{ options: { redirectUri, itemId: 'bank', platform: 'web', webRedirectMode: 'sandbox-resume' }, token: 'first-bearer' }]);
   assert.deepEqual(prepared, [response]);
 });
 
@@ -221,6 +231,7 @@ test('an unverified redirect or token never reaches the handoff', async () => {
   for (const change of [
     { redirectUri: undefined },
     { redirectUri: 'https://elsewhere.example.com/link/oauth' },
+    { webRedirectMode: 'in-page' },
     { linkToken: 'link-production-fixture' },
     { expiration: 'missing-date' },
     { expiration: '2000-01-01T00:00:00Z' },
@@ -237,6 +248,24 @@ test('an unverified redirect or token never reaches the handoff', async () => {
     const { hook } = connectFixture({ platform, createLinkToken: async () => assert.fail('must not request Link') });
     assert.equal(await hook.begin(options), null);
   }
+});
+
+test('an in-page launch accepts older ordinary replies and refuses reported redirects', async () => {
+  const itemId = 'original-bank';
+  const options = [];
+  for (const reply of [
+    { allowed: true }, { allowed: true, webRedirectMode: 'in-page' },
+    { allowed: false, webRedirectMode: 'sandbox-resume' }, { allowed: false, redirectUri },
+    { allowed: false, webRedirectMode: 'in-page', redirectUri },
+  ]) {
+    const { allowed, ...response } = reply;
+    const { hook } = connectFixture({ createLinkToken: async (_, request) => {
+      options.push(request);
+      return { linkToken: 'fixture-in-page-link', ...response };
+    } });
+    assert.equal(await hook.begin({ itemId }), allowed ? 'fixture-in-page-link' : null);
+  }
+  assert.deepEqual(options, Array.from({ length: 5 }, () => ({ itemId, platform: 'web', webRedirectMode: 'in-page' })));
 });
 
 test('canceling before or during the handoff keeps a token from reaching the launcher', async () => {

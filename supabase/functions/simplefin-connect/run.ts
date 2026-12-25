@@ -2,7 +2,7 @@ import { HttpError } from '../_shared/http.ts';
 import {
   claimSimplefinSetupToken, readSimplefinAccounts, SimplefinBridgeError, type SimplefinSnapshot, validateSimplefinSetupToken,
 } from '../_shared/simplefinBridge.ts';
-import { open, type Scope, seal } from './vault.ts';
+import { connectionKey, open, type Scope, seal } from './vault.ts';
 
 type Input = { action: 'status' } | { action: 'claim'; setupToken: string } |
   { action: 'read' | 'forget'; connectionId: string };
@@ -14,6 +14,17 @@ type RecordValue = Record<string, unknown>;
 export type Store = (operation: Operation) => Promise<RecordValue>;
 const isUuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+
+export async function rolloutKey(ownerId: string, readEnv: (name: string) => string | undefined): Promise<CryptoKey | null> {
+  if (readEnv('MINTEA_SIMPLEFIN_ENABLED') !== 'true') return null;
+  const mode = readEnv('MINTEA_SIMPLEFIN_SCOPE');
+  const testerId = readEnv('MINTEA_SIMPLEFIN_TESTER_ID')?.toLowerCase();
+  // Existing pilots can leave the scope unset. Opening access to all eligible
+  // readers requires its own scope and no conflicting tester setting.
+  const allowed = mode === 'all' ? !testerId :
+    (mode === undefined || mode === 'pilot') && isUuid(testerId) && testerId === ownerId;
+  return allowed ? connectionKey(readEnv('MINTEA_SIMPLEFIN_ENCRYPTION_KEY')) : null;
+}
 
 function invalid(): never {
   throw new HttpError(400, 'Invalid SimpleFIN connection request.');
