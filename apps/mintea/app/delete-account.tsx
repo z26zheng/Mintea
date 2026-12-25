@@ -62,7 +62,7 @@ export default function DeleteAccountInformation() {
             <Paragraph>{page.description}</Paragraph>
             {isSupabaseConfigured ? <ReviewLink /> : <Paragraph>To open the review, use the Mintea app or website where you created your account.</Paragraph>}
             <View className="flex-row flex-wrap gap-x-2">
-              <PublicResourceLink href="/privacy" label="Privacy and data" />
+              <PublicResourceLink href="/privacy" label="Privacy policy" />
               <PublicResourceLink href={{ pathname: '/help', params: { topic: 'sign-in' } }} label="Sign-in help" />
             </View>
           </View>

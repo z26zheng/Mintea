@@ -172,7 +172,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'archive', label: 'Download a JSON archive', detail: 'Review a portable data archive', icon: 'archive-outline', href: '/export/archive', keywords: 'archive data export json download backup portability' },
   { id: 'help', label: 'Help', detail: 'Answers about accounts, totals and sign-in', icon: 'help-circle-outline', href: '/help',
     keywords: 'contact support guide troubleshooting faq questions', exactAliases: ['getting started', 'report problem', 'report issue'] },
-  { id: 'privacy', label: 'Privacy and data', detail: 'What’s stored and who can see it', icon: 'lock-closed-outline', href: '/privacy', keywords: 'permissions family sharing retention control privacy' },
+  { id: 'privacy', label: 'Privacy policy', detail: 'What’s stored and who can see it', icon: 'lock-closed-outline', href: '/privacy', keywords: 'permissions family sharing retention control privacy', exactAliases: ['privacy and data'] },
 ];
 
 const normalize = (value: string) => value.normalize('NFKD').toLowerCase()

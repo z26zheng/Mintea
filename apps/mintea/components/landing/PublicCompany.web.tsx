@@ -16,7 +16,7 @@ export function PublicCompany({ contact }: { contact: NonNullable<ReturnType<typ
         <p>{publicContactSafety}</p>
         <nav aria-label="Mintea support and account information" className="mt-company-links">
           <LandingLink href="/help">Help center<Arrow /></LandingLink>
-          <LandingLink href="/privacy">Privacy and data<Arrow /></LandingLink>
+          <LandingLink href="/privacy">Privacy policy<Arrow /></LandingLink>
           <LandingLink href="/delete-account">Delete your Mintea account<Arrow /></LandingLink>
         </nav>
       </div>

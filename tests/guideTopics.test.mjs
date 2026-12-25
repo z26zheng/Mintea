@@ -269,7 +269,7 @@ test('guide topics and task links are allowlisted and never execute a change', (
 });
 
 test('help and privacy remain discoverable through command and settings searches', () => {
-  for (const [query, href] of [['support', '/help'], ['privacy and data', '/privacy']]) {
+  for (const [query, href] of [['support', '/help'], ['privacy policy', '/privacy'], ['privacy and data', '/privacy']]) {
     assert.equal(searchWorkspaceCommands(query)[0].href, href);
     assert.equal(searchSettings(query, true)[0].path, href);
     assert.equal(searchSettings(query, false)[0].path, href);

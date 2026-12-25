@@ -196,7 +196,11 @@ SUPABASE_PROJECT_REF=YOUR_PROJECT_REF npm run email:templates:push
 
 The command uses `SUPABASE_ACCESS_TOKEN`, validates every local template, and
 updates only the corresponding subjects, HTML bodies and security-notification
-flags through the Supabase Management API.
+flags through the Supabase Management API. Published security notices use
+`https://mintea-ai.app/help` by default. For another deployment, set
+`EXPO_PUBLIC_MINTEA_SITE_URL` to its public HTTPS origin when running the command.
+Local and self-hosted Auth instances that load the HTML directly use their
+configured Site URL.
 4. Keep local development and mock E2E in log-only mode:
 
 ```bash

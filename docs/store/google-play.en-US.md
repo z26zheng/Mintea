@@ -9,9 +9,9 @@ vendor settings support that declaration. [Store listing fields](https://support
 - Use the verified organization's exact legal name and address in the
   linked organization payments profile. Confirm both against its D&B
   record before verifying the Play Console Organization account.
-- Use **Mintea** for the app name and where Play allows a public developer
-  display name. Preview the developer profile to confirm the legal and
-  contact information Play will display.
+- Use **Mintea** in the app name field. Use the verified organization name
+  for the public developer display name. Preview the developer profile to
+  confirm the publisher and contact information Play displays.
 - Use a work contact for account verification and the approved public
   support contact in the listing. Supply fictional reviewer credentials
   only in the secure **App access** fields.

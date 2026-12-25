@@ -38,7 +38,7 @@ const returns = destinations.flatMap((path) => [
 const pageTitles = {
   '/': 'Mintea — Free budgeting and personal finance',
   '/help': 'Help · Mintea',
-  '/privacy': 'Privacy and data · Mintea',
+  '/privacy': 'Privacy policy · Mintea',
   '/delete-account': 'Delete your Mintea account · Mintea',
 };
 const information = Object.keys(pageTitles);
@@ -508,7 +508,7 @@ test('rejects stale shells, incorrect publisher contact, canonical URLs, and sta
 test('rejects missing, conflicting, duplicated, or stale public titles and site name', async () => {
   const cases = [
     ['/', /<title>[^<]*<\/title>/, 'tab title', '<title>unexpected-private-title</title>'],
-    ['/help', /<meta property="og:title"[^>]*>/, 'og:title', '<meta property="og:title" content="Privacy and data · Mintea">'],
+    ['/help', /<meta property="og:title"[^>]*>/, 'og:title', '<meta property="og:title" content="Privacy policy · Mintea">'],
     ['/privacy', /<meta name="twitter:title"[^>]*>/, 'twitter:title', '<meta name="twitter:title" content="unexpected-private-title">'],
     ['/delete-account', /<meta property="og:site_name"[^>]*>/, 'og:site_name', '<meta property="og:site_name" content="Mintea Publishing">'],
   ];
