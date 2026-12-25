@@ -25,13 +25,16 @@ against a verified provider catalog when comparing coverage.
   warnings or consent due to expire within 14 days.
 - `unsupported` includes saved Items with `ITEM_NOT_SUPPORTED` or
   `INSTITUTION_NO_LONGER_SUPPORTED` in their current error state. It also
-  includes a pending rejection from the cached or real-time balance endpoint
-  when the rest of the connection is healthy. A successful transaction
-  refresh can coexist with either rejection. Both count toward
-  `recorded_failure` and route the owner to statement import. Temporary
+  includes an unresolved setup rejection and a cached or real-time balance
+  rejection when the rest of the connection is healthy. A successful
+  transaction refresh can coexist with either balance rejection. The owner
+  can import statements for an unsupported connection. A balance-only
+  warning directs them to their bank for the current amount. Temporary
   provider unavailability and product-specific errors do not qualify.
 - `reconnect_suggested` estimates eligibility for the owner-facing reconnect
-  prompt from saved Item status and consent. Each unsupported Item is excluded.
+  prompt from saved Item status and consent. An unsupported connection is
+  excluded. Expiring or expired consent takes priority over a balance-only
+  warning because the owner can renew transaction access.
   An owner can still qualify through another Item. Prompt delivery and successful
   reconnects are outside this data.
 - `setup_pending` means account setup remains incomplete. `recent_transaction_sync`

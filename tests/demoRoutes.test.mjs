@@ -1477,6 +1477,60 @@ test('a direct Help topic brings its answer into view once without overriding a 
   }
 });
 
+test('Escape inside the web guide search closes an answer, clears the query, then dismisses', () => {
+  for (const kind of ['help', 'privacy']) {
+    const events = [];
+    const state = [];
+    let index;
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      react: {
+        useCallback: (fn) => fn, useMemo: (fn) => fn(), useId: () => 'guide', useLayoutEffect: empty,
+        useRef: (current) => ({ current }), useState(initial) {
+          const slot = index++;
+          if (!(slot in state)) state[slot] = initial;
+          return [state[slot], (value) => { state[slot] = value; }];
+        },
+      },
+      'expo-router': { useFocusEffect: empty, Link: pass, useLocalSearchParams: () => ({}) },
+      'react-native': { Platform: { OS: 'web' }, ScrollView: 'ScrollView', View: 'View', TextInput: 'TextInput',
+        Text: 'Text', Pressable: 'Pressable', KeyboardAvoidingView: pass, useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
+      'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: unexpected }, '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources,
+      '../lib/formKeyboard': formKeyboard, '../lib/routeModal': { useRememberRouteModal: () => empty },
+      '../lib/supabase': { isSupabaseConfigured: false }, '../lib/theme': theme,
+      '../lib/useDismiss': { useDismiss: () => () => events.push('dismiss') },
+      '../lib/workspaceCommands': { workspaceCommands }, './ui': { DecorativeIcon: empty },
+      './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
+      ...billGuideComponents, './credit/CreditParts': { OfficialLink: empty },
+    });
+    const render = () => {
+      index = 0;
+      const view = Guide({ kind });
+      const tree = view.type(view.props);
+      const field = findElement(tree, 'TextInput').props;
+      field.ref.current = { focus: () => events.push('search') };
+      findElement(tree, 'Pressable', (props) => props['aria-expanded'])?.props.ref({ focus: () => events.push('question') });
+      return field;
+    };
+    const key = (changes = {}) => render().onKeyPress({ nativeEvent: {
+      key: 'Escape', preventDefault: () => events.push('prevent'), ...changes,
+    } });
+    const query = kind === 'help' ? 'password' : 'delete';
+    render().onChangeText(query);
+    for (const ignored of [{ key: 'Enter' }, { repeat: true }, { isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }]) key(ignored);
+    assert.deepEqual(events, []);
+    render().onSubmitEditing();
+    key();
+    assert.deepEqual(events.splice(0), ['prevent', 'question']);
+    assert.equal(render().value, query);
+    key();
+    assert.deepEqual(events.splice(0), ['prevent', 'search']);
+    assert.equal(render().value, '');
+    key();
+    assert.deepEqual(events, ['prevent', 'dismiss']);
+  }
+});
+
 test('signed-out credit report Help opens only the public report site on an explicit link', () => {
   for (const [platform, configured] of [['web', false], ['android', true]]) {
     const links = [];

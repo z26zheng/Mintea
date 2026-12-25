@@ -216,6 +216,11 @@ test('balance-only coverage loss advises checking the bank and keeps the last re
   assert.equal(complete.notice, null);
   assert.equal(complete.balancesUnresolved, false);
 
+  const discovery = syncIssueNotice({ ...balanceOnly, transactionsSynced: 0, transactionsFailed: 1 });
+  assert.equal(discovery.action, null);
+  assert.match(discovery.message, /transactions couldn’t update.*Check your bank/);
+  assert.doesNotMatch(discovery.message, /reconnect|statement|may still update/i);
+
   const mixed = syncIssueNotice({ ...balanceOnly, unsupportedConnections: 2 });
   assert.equal(mixed.kind, 'unsupported');
   assert.equal(mixed.action, 'connections');

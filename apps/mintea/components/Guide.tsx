@@ -118,24 +118,25 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
     return () => cancelAnimationFrame(frame);
   }, [initial, revealQuestion]));
 
+  const escape = useCallback((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
+    event.preventDefault();
+    if (expanded) {
+      controls.current.get(expanded)?.focus();
+      setExpanded(null);
+    } else if (query) {
+      update('');
+      search.current?.focus();
+    } else dismiss();
+  }, [dismiss, expanded, query]);
+
   useFocusEffect(useCallback(() => {
     if (Platform.OS !== 'web') return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.repeat || event.defaultPrevented) return;
-      event.preventDefault();
-      if (expanded) {
-        controls.current.get(expanded)?.focus();
-        setExpanded(null);
-      } else if (query) {
-        update('');
-        search.current?.focus();
-      } else dismiss();
-    };
     // The inline follow-up and its date picker handle Escape at the target.
     // Collapse the article only if no nested control consumed the key.
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [dismiss, expanded, query]));
+  }, [escape]));
 
   function question(entry: GuideTopic, index: number) {
     const open = expanded === entry.id;
@@ -230,6 +231,8 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
                   placeholder={privacy ? 'Try “Family” or “delete”' : 'Try “refund” or “password”'} placeholderTextColor={colors.textMuted}
                   autoComplete="off" autoCapitalize="none" autoCorrect={false} spellCheck={false} maxLength={120}
                   value={query} onChangeText={update} returnKeyType="search" {...formSubmitProps(Platform.OS, 'submit')}
+                  // React Native Web stops keydown at the input before it reaches window.
+                  onKeyPress={Platform.OS === 'web' ? (event) => escape(event.nativeEvent as KeyboardEvent) : undefined}
                   onSubmitEditing={() => {
                     const first = entries[0];
                     if (!first) return;

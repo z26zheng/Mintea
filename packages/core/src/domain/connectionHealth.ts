@@ -68,7 +68,7 @@ const RECONNECTABLE = new Set([
 const unsupportedBankError = (code: unknown) => code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED';
 
 export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
-  return item.status !== 'good' && unsupportedBankError(item.error_code);
+  return item.status !== 'good' && (unsupportedBankError(item.error_code) || item.error_code === 'SETUP_ACCOUNTS_UNSUPPORTED');
 }
 
 export function isBalanceRefreshUnsupported(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
@@ -76,8 +76,10 @@ export function isBalanceRefreshUnsupported(item: Pick<PlaidItemRow, 'status' | 
 }
 
 export const BALANCE_REFRESH_UNAVAILABLE_LABEL = 'Balance refresh unavailable';
+const BALANCE_REFRESH_LIMITATION = 'Plaid can’t refresh balances through this connection.';
+const CHECK_CURRENT_BALANCES = 'Check your bank for current balances.';
 export const BALANCE_REFRESH_UNAVAILABLE_DETAIL =
-  'Plaid can’t refresh balances through this connection. Transactions may still update. Check your bank for current balances.';
+  `${BALANCE_REFRESH_LIMITATION} Transactions may still update. ${CHECK_CURRENT_BALANCES}`;
 
 /** Only fixed messages leave the SDK callback. */
 export function plaidLinkExitMessage(code: unknown): string {
@@ -131,16 +133,8 @@ export function assessConnection(
     };
   }
 
-  if (isBalanceRefreshUnsupported(item)) {
-    return {
-      severity: 'warning',
-      label: BALANCE_REFRESH_UNAVAILABLE_LABEL,
-      detail: BALANCE_REFRESH_UNAVAILABLE_DETAIL,
-      action: null,
-    };
-  }
-
-  if (item.status !== 'good') {
+  const balanceRefreshUnsupported = isBalanceRefreshUnsupported(item);
+  if (item.status !== 'good' && !balanceRefreshUnsupported) {
     const copy =
       (item.error_code ? ERROR_COPY[item.error_code] : undefined) ??
       item.error_message ??
@@ -161,17 +155,18 @@ export function assessConnection(
     };
   }
 
-  // Consent expiry is checked before staleness: a connection can be syncing
-  // perfectly today and still be days from going dark.
+  // Consent applies to transaction access independently of balance coverage.
   if (item.consent_expires_at) {
     const remaining = Date.parse(item.consent_expires_at) - now.getTime();
     const days = Math.ceil(remaining / DAY_MS);
+    const balanceLimitation = balanceRefreshUnsupported ? ` ${BALANCE_REFRESH_LIMITATION} ${CHECK_CURRENT_BALANCES}` : '';
 
     if (remaining <= 0) {
       return {
         severity: 'critical',
         label: 'Access expired',
-        detail: canManage ? 'Your bank has withdrawn access. Reconnect to start updating again.'
+        detail: canManage ? `Your bank has withdrawn access. ${balanceRefreshUnsupported
+          ? 'Reconnect to resume transaction updates.' : 'Reconnect to start updating again.'}${balanceLimitation}`
           : 'Access to bank updates has expired.',
         action: canManage ? 'reconnect' : null,
       };
@@ -183,10 +178,20 @@ export function assessConnection(
         label: 'Expiring soon',
         detail: canManage ? `Your bank withdraws access in ${days} day${
           days === 1 ? '' : 's'
-        }. Reconnect to avoid a gap.` : 'Access to bank updates is expiring soon.',
+        }. Reconnect to avoid a gap${balanceRefreshUnsupported ? ' in transaction updates' : ''}.${balanceLimitation}`
+          : 'Access to bank updates is expiring soon.',
         action: canManage ? 'reconnect' : null,
       };
     }
+  }
+
+  if (balanceRefreshUnsupported) {
+    return {
+      severity: 'warning',
+      label: BALANCE_REFRESH_UNAVAILABLE_LABEL,
+      detail: BALANCE_REFRESH_UNAVAILABLE_DETAIL,
+      action: null,
+    };
   }
 
   if (!item.last_synced_at) {

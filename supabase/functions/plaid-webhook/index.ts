@@ -196,6 +196,9 @@ Deno.serve(
             status,
             error_code: errorCode && /^[A-Z0-9_]{1,60}$/.test(errorCode) ? errorCode : null,
             error_message: null,
+            // Access changed. Keep the paid cooldown and existing warnings,
+            // but do not let an earlier provider result overwrite this state.
+            balance_health_started_at: null,
             ...(body.consent_expiration_time || code === 'LOGIN_REPAIRED'
               ? { consent_expires_at: body.consent_expiration_time ?? null }
               : {}),

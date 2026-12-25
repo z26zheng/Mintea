@@ -260,6 +260,15 @@ migrations and the exact build revision on the schema and Edge Functions.
    setup and a rejected reconnect, then revoke consent before a delayed
    provider error arrives. Keep the revoked state until verified repair.
 
+   Delay a cached or paid rejection across a transaction-only commit.
+   It should still appear for the owner. Repeat after a newer observation,
+   verified consent repair, and an already applied result. The old rejection
+   must have no effect. Confirm a consent repair leaves the paid cooldown
+   intact. Retry a denied initial setup with a complete account list and
+   pending transaction history. Only the setup warning should clear. For
+   a new account referenced by incoming activity, reject account discovery
+   and check that the cursor stays unchanged and no paid call follows.
+
    In Activity, search for two words from a single purchase’s description
    and memo in reverse order. Repeat with a saved search. Use separate
    allocations and another member’s private purchase as negative controls.

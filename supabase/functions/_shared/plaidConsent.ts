@@ -4,7 +4,7 @@ type PlaidItemConsent = {
   consent_expiration_time?: string | null;
 };
 
-export function isPermanentPlaidCoverageError(code: unknown): boolean {
+export function isPermanentPlaidCoverageError(code: unknown): code is 'ITEM_NOT_SUPPORTED' | 'INSTITUTION_NO_LONGER_SUPPORTED' {
   return code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED';
 }
 

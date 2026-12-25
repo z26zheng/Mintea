@@ -727,6 +727,31 @@ test('several distinct payments on one canceled due date remain possible charges
   assert.deepEqual(result.upcoming, []);
 });
 
+test('post-cancellation review leaves charges belonging to separate detected schedules out of its list', () => {
+  const canceled = plan({ classification: 'subscription', cancellation_effective_date: TODAY });
+  const assigned = payment({ id: 'weekly-charge' });
+  const unassigned = payment({ id: 'unassigned-charge' });
+  const source = payment({ id: 'previous-weekly-charge', date: '2026-12-14' });
+  const weekly = suggested({ id: 'weekly', cadence: 'weekly', nextDate: '2026-12-28', payments: [assigned, source] });
+  const weeklyPlan = plan({ id: 'weekly-plan', classification: 'subscription', cadence: 'weekly', anchor_date: weekly.nextDate,
+    source_payment_id: source.id, evidence_ids: [source.id] });
+  const input = { ledger: [assigned, unassigned, source], detected: [weekly] };
+  for (const plans of [[canceled], [canceled, weeklyPlan], [canceled, { ...weeklyPlan, state: 'dismissed' }]]) {
+    const current = workspace({ ...input, plans });
+    assert.equal(current.suggestions.length, plans.length === 1 ? 1 : 0);
+    const later = current.tracked.find(({ id }) => id === canceled.id).possibleChargesAfterCancellation;
+    assert.equal(later.count, 1);
+    assert.deepEqual(later.payments.map(({ id }) => id), [unassigned.id]);
+  }
+  const withoutStream = workspace({ ...input, plans: [canceled], detected: [] });
+  assert.equal(withoutStream.tracked[0].possibleChargesAfterCancellation.count, 2);
+
+  const ownStream = suggested({ payments: [assigned] });
+  const ownCharge = workspace({ ...input, plans: [canceled], detected: [ownStream] });
+  assert.equal(ownCharge.suggestions.length, 0);
+  assert.deepEqual(ownCharge.tracked[0].possibleChargesAfterCancellation.payments.map(({ id }) => id), [unassigned.id, assigned.id]);
+});
+
 test('another plausible or recorded bill can withhold a same-day canceled charge', () => {
   const canceled = plan({ id: 'ended', classification: 'subscription', cancellation_effective_date: TODAY });
   const active = plan({ classification: 'subscription', amount_cents: 1400 });
@@ -834,6 +859,62 @@ test('a separate detected charge stream does not warn on a cheaper manual subscr
   const other = payment({ id: 'unassigned-charge', amountCents: 4000 });
   const withUnassigned = workspace({ ...input, detected: [separate], ledger: [...input.ledger, other] });
   assert.equal(withUnassigned.tracked[0].possibleUnusualCharge?.id, other.id);
+});
+
+test('a detected debit stays with its tracked stream before that plan’s first due date', () => {
+  const manual = plan({ classification: 'subscription' });
+  const assigned = payment({ id: 'higher-stream-debit', amountCents: 4500 });
+  const source = payment({ id: 'higher-stream-source', amountCents: 4500, date: '2026-11-21' });
+  const estimate = suggested({ payments: [assigned, source], nextDate: '2027-01-21', estimatedAmountCents: 4500 });
+  const matched = plan({ id: 'higher-priced-plan', classification: 'subscription', amount_cents: 4500, anchor_date: estimate.nextDate,
+    source_payment_id: source.id, evidence_ids: [source.id] });
+  const input = { plans: [manual, matched], detected: [estimate], ledger: [assigned, source] };
+  const current = workspace(input);
+  assert.equal(current.suggestions.length, 0);
+  assert.ok(current.tracked.find(({ id }) => id === matched.id).payments.some(({ id }) => id === assigned.id));
+  assert.ok(!current.events.some(({ paymentId }) => paymentId === assigned.id));
+  assert.equal(current.tracked.find(({ id }) => id === manual.id).possibleUnusualCharge, undefined);
+
+  const unassigned = payment({ id: 'unassigned-debit', amountCents: 4000 });
+  const withUnassigned = workspace({ ...input, ledger: [...input.ledger, unassigned] });
+  assert.equal(withUnassigned.tracked.find(({ id }) => id === manual.id).possibleUnusualCharge?.id, unassigned.id);
+  const withoutAttribution = workspace({ ...input, detected: [] });
+  assert.equal(withoutAttribution.tracked.find(({ id }) => id === manual.id).possibleUnusualCharge?.id, assigned.id);
+});
+
+test('two detected owners withhold a linked unusual-charge warning', () => {
+  const extreme = payment({ id: 'ambiguous-debit', amountCents: 4500 });
+  const firstSource = payment({ id: 'first-source', date: '2026-11-23' });
+  const secondSource = payment({ id: 'second-source', date: '2026-11-21', amountCents: 4500 });
+  const target = plan({ classification: 'subscription', source_payment_id: firstSource.id, evidence_ids: [firstSource.id] });
+  const other = plan({ id: 'other', classification: 'subscription', amount_cents: 4500, anchor_date: '2027-01-21',
+    source_payment_id: secondSource.id, evidence_ids: [secondSource.id] });
+  const first = suggested({ payments: [extreme, firstSource], nextDate: '2027-01-23', estimatedAmountCents: 4500 });
+  const second = suggested({ id: 'other-stream', payments: [extreme, secondSource], nextDate: other.anchor_date, estimatedAmountCents: 4500 });
+  const input = { plans: [target, other], ledger: [extreme, firstSource, secondSource] };
+  const ambiguous = workspace({ ...input, detected: [first, second] });
+  assert.equal(ambiguous.tracked.find(({ id }) => id === target.id).possibleUnusualCharge, undefined);
+  const assigned = workspace({ ...input, detected: [first] });
+  assert.equal(assigned.tracked.find(({ id }) => id === target.id).possibleUnusualCharge?.id, extreme.id);
+});
+
+test('a current reviewed owner reserves a debit from both alerts until its evidence changes', () => {
+  const charge = payment({ amountCents: 4500 });
+  const confirmed = plan({ id: 'confirmed-bill', cadence: 'once', amount_cents: charge.amountCents,
+    anchor_date: '2026-12-15', updated_at: billRevision });
+  const match = { ...reviewedPayment, bill_id: confirmed.id, nominal_date: confirmed.anchor_date, amount_cents: charge.amountCents };
+  const active = plan({ classification: 'subscription' });
+  const canceled = { ...active, amount_cents: charge.amountCents, cancellation_effective_date: TODAY };
+  for (const subscription of [active, canceled]) {
+    const input = { plans: [subscription, confirmed], accounts: [privateChecking], ledger: [charge], reviewedPaymentMatches: [match] };
+    const current = workspace(input);
+    assert.equal(current.events.find(({ paymentId }) => paymentId === charge.id).reviewedPaymentMatch, match);
+    assert.equal(current.tracked[0].possibleUnusualCharge, undefined);
+    assert.equal(current.tracked[0].possibleChargesAfterCancellation, undefined);
+    const revised = workspace({ ...input, paymentRevisions: new Map([[charge.id, '2026-12-21T13:00:00Z']]) });
+    const review = revised.tracked[0];
+    assert.equal((review.possibleUnusualCharge ?? review.possibleChargesAfterCancellation?.payments[0])?.id, charge.id);
+  }
 });
 
 test('unusually high charges need current, unambiguous and unassigned posted evidence', () => {

@@ -160,7 +160,18 @@ export async function syncTransactions(
       if (missing.length > 0) {
         // This reads authorized accounts and cached balances. It never calls
         // Plaid's billable real-time Balance endpoint.
-        const available = await loadBalancesFromPlaid(item, '/accounts/get');
+        let available: PlaidAccount[];
+        try {
+          available = await loadBalancesFromPlaid(item, '/accounts/get');
+        } catch (failure) {
+          if (!(failure instanceof PlaidApiError) || !isPermanentPlaidCoverageError(failure.code)) throw failure;
+          // /transactions/sync succeeded. A rejection during discovery
+          // cannot establish that the whole transaction feed is unsupported.
+          const saved = await recordItemError(admin, item, failure, {
+            cursor: item.cursor, startedAt, revision: current.updated_at, balance: 'discovery',
+          });
+          throw new TransactionSyncError('account-discovery', saved ? failure.code : undefined);
+        }
         const missingIds = new Set(missing);
         discoveredAccounts = available.filter(({ account_id }) => missingIds.has(account_id));
         const discovered = new Set(discoveredAccounts.map(({ account_id }) => account_id));
@@ -241,8 +252,8 @@ export async function syncTransactions(
       reviewRequired: data.review_required,
     };
   } catch (error) {
-    await recordItemError(admin, item, error, { cursor: item.cursor, startedAt, revision: current.updated_at });
-    throw error;
+    const saved = await recordItemError(admin, item, error, { cursor: item.cursor, startedAt, revision: current.updated_at });
+    throw currentConnectionFailure(error, saved);
   }
 }
 
@@ -265,8 +276,8 @@ export async function syncCachedBalances(
     const accounts = await loadBalancesFromPlaid(item, '/accounts/get');
     return (await persistBalances(admin, item, accounts, startedAt, false)).accounts_updated;
   } catch (error) {
-    await recordItemError(admin, item, error, { startedAt, balance: 'cached' });
-    throw error;
+    const saved = await recordItemError(admin, item, error, { startedAt, balance: 'cached' });
+    throw currentConnectionFailure(error, saved);
   }
 }
 
@@ -309,9 +320,9 @@ export async function refreshRealtimeBalancesIfDue(
       missingObservation: incomplete && result.accounts_updated === 0,
       partialObservation: incomplete && result.accounts_updated > 0 };
   } catch (error) {
-    // Releasing the claim also advances the Item's updated_at. Record the
-    // provider error first so our own release cannot invalidate the guard.
-    await recordItemError(admin, item, error, { startedAt, balance: 'realtime' });
+    // Save against the exact paid claim before releasing it. A webhook
+    // may have advanced the transaction cursor while Plaid was responding.
+    const saved = await recordItemError(admin, item, error, { startedAt, balance: 'realtime' });
 
     // Only an explicit provider rejection confirms the request did not
     // complete. A timeout, lost response, or database failure keeps the claim.
@@ -322,7 +333,7 @@ export async function refreshRealtimeBalancesIfDue(
       if (releaseError) console.warn('Could not release rejected balance claim', { code: releaseError.code });
     }
 
-    throw error;
+    throw currentConnectionFailure(error, saved);
   }
 }
 
@@ -395,7 +406,7 @@ export async function recordItemError(
   item: { id: string; householdId: string },
   error: unknown,
   guard: {
-    cursor?: string | null; startedAt: string; balance?: 'cached' | 'realtime';
+    cursor?: string | null; startedAt: string; balance?: 'cached' | 'realtime' | 'discovery';
     revision?: string; ownerId?: string; setupPending?: boolean;
   },
 ): Promise<boolean> {
@@ -410,23 +421,27 @@ export async function recordItemError(
 
   // A balance denial belongs to the rejecting endpoint. A transaction
   // delta or consent repair must not be able to clear that observation.
+  const observation = guard.balance === 'cached' || guard.balance === 'realtime';
   const update = status === 'error' && guard.balance
     ? guard.balance === 'realtime' ? { realtime_balance_error_code: code } : { cached_balance_error_code: code }
-    : { status, error_code: code, error_message: null };
+    : { status, error_code: status === 'error' && guard.setupPending ? 'SETUP_ACCOUNTS_UNSUPPORTED' : code, error_message: null };
   let query = admin
     .from('plaid_items')
-    .update(update)
+    .update(observation ? { ...update, balance_health_started_at: null } : update)
     .eq('id', item.id)
     .eq('household_id', item.householdId)
     .is('disconnect_requested_at', null)
     .neq('status', 'revoked');
-  query = guard.revision !== undefined
-    ? query.eq('updated_at', guard.revision)
-    : query.lte('updated_at', guard.startedAt);
+  if (!observation) {
+    query = guard.revision !== undefined
+      ? query.eq('updated_at', guard.revision)
+      : query.lte('updated_at', guard.startedAt);
+  }
   if (guard.ownerId !== undefined) query = query.eq('owner_user_id', guard.ownerId);
   if (guard.setupPending !== undefined) query = query.eq('setup_pending', guard.setupPending);
-  if (guard.balance) {
-    query = query.eq('balance_observation_started_at', guard.startedAt);
+  if (observation) {
+    query = query.eq('balance_observation_started_at', guard.startedAt)
+      .eq('balance_health_started_at', guard.startedAt).eq('setup_pending', false);
     if (guard.balance === 'realtime') query = query.eq('balance_refresh_claimed_at', guard.startedAt);
   }
   if (guard.cursor !== undefined) {
@@ -443,6 +458,13 @@ export async function recordItemError(
     console.warn('Could not update connection health');
     return false;
   }
+}
+
+/** Do not present a permanent outage after a newer response or a failed health write. */
+export function currentConnectionFailure(error: unknown, saved: boolean) {
+  return !saved && error instanceof PlaidApiError && isPermanentPlaidCoverageError(error.code)
+    ? new Error('The bank response could not be confirmed against the current connection.')
+    : error;
 }
 
 export function syncFailureInfo(error: unknown) {

@@ -37,6 +37,7 @@ import { ConfirmManualBalance } from '../../components/accounts/ConfirmManualBal
 import { ManualRemovalDialog } from '../../components/ManualRemovalDialog';
 import { normalizeOpeningBalance } from '../../lib/manualAccountEntry';
 import { useAuth, useClient } from '../../lib/auth';
+import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
 import { useTheme } from '../../lib/theme';
 import {
   Badge,
@@ -452,6 +453,9 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
 
   const unsupported = account.institution?.unsupported;
   const balanceRefreshUnsupported = account.institution?.balanceRefreshUnsupported;
+  const balanceConnectionId = balanceRefreshUnsupported && ownsAccount && profile.isSuccess &&
+    !profile.isPaused && !profile.isPlaceholderData && profile.data.id === session?.user.id &&
+    profile.data.household_id === account.household_id ? account.plaid_item_id : null;
   const broken = needsReconnect(account);
   const shortcutsLocked = settingsBusy || editing;
   const canRecordActivity = session && manualActivityAccounts([account], account.household_id, session.user.id).eligible.length > 0;
@@ -593,6 +597,13 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
                 variant="secondary"
                 onLinked={() => queryClient.invalidateQueries()}
               />
+            ) : null}
+            {balanceConnectionId ? (
+              <Button label="Review bank connection" variant="secondary" disabled={shortcutsLocked} onPress={() => {
+                if (!focused || shortcutsLocked || !session || !isCurrentSession()) return;
+                bankConnectionIntent.remember({ userId: session.user.id, householdId: account.household_id }, balanceConnectionId);
+                router.navigate(bankConnectionsHref);
+              }} />
             ) : null}
             {!ownsAccount ? (
               <Text className="text-xs text-amber-700 dark:text-amber-300">
