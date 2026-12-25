@@ -381,7 +381,45 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    ) as chronological_activity_guard
+    ) as chronological_activity_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224100000'
+    ) and exists (
+      select 1 from pg_catalog.pg_class vault
+      join pg_catalog.pg_namespace ns on ns.oid = vault.relnamespace
+      where ns.nspname = 'mintea_bridge' and vault.relname = 'connections'
+        and vault.relkind = 'r' and vault.relrowsecurity
+        and not exists (
+          select 1 from (values ('anon'), ('authenticated'), ('service_role')) as reader(role_name)
+          where has_schema_privilege(reader.role_name, ns.oid, 'USAGE, CREATE')
+            or has_table_privilege(reader.role_name, vault.oid, 'SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRUNCATE, TRIGGER')
+            or has_any_column_privilege(reader.role_name, vault.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+        )
+        and exists (
+          select 1 from pg_catalog.pg_constraint fk
+          where fk.conrelid = vault.oid and fk.confrelid = 'public.household_members'::regclass
+            and fk.contype = 'f' and fk.confdeltype = 'c' and fk.convalidated
+        )
+        and (select count(*) from pg_catalog.pg_trigger t
+          join pg_catalog.pg_proc cleanup on cleanup.oid = t.tgfoid
+          where t.tgrelid = 'public.profiles'::regclass
+            and t.tgname in ('clear_previous_bridge_household', 'clear_deleted_bridge_profile')
+            and t.tgenabled in ('O','A') and not t.tgisinternal
+            and cleanup.pronamespace = ns.oid and cleanup.proname = 'drop_old_connection'
+            and cleanup.prosecdef and 'search_path=""' = any(cleanup.proconfig)) = 2
+    ) and exists (
+      select 1 from pg_catalog.pg_proc f
+      where f.oid = to_regprocedure('public.simplefin_connection_action(text,uuid,uuid,uuid,text,uuid,text,text)')
+        and f.prokind = 'f' and f.prosecdef and f.provolatile = 'v'
+        and not f.proretset and f.prorettype = 'jsonb'::regtype and 'search_path=""' = any(f.proconfig)
+        and f.proargnames = array['p_action','p_owner','p_household','p_session','p_aal','p_connection','p_envelope','p_calendar']
+        and f.pronargdefaults = 0 and f.provariadic = 0 and f.proargmodes is null
+        and has_function_privilege('service_role', f.oid, 'EXECUTE')
+        and not has_function_privilege('anon', f.oid, 'EXECUTE')
+        and not has_function_privilege('authenticated', f.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = f.pronamespace and other.proname = f.proname and other.oid <> f.oid)
+    ) as private_bridge_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -429,6 +467,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].chronological_activity_guard !== true) {
     throw new Error('Could not verify the chronological Activity migration and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].private_bridge_guard !== true) {
+    throw new Error('Could not verify the private SimpleFIN storage and RPC. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);

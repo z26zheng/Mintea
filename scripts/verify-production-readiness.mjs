@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { checkProductionClientTarget } from './check-client-export.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
-export const release = '20261224090000';
+export const release = '20261224100000';
 export const origin = 'https://' + project.projectRef + '.supabase.co';
 // Every worker on the original installation needs the one-time drain.
 export const legacyFunctions = [
@@ -16,7 +16,7 @@ export const legacyFunctions = [
 ];
 // A savings rule depends on its separate scheduler. Check the worker's
 // version by preflight without sending credentials or starting a run.
-export const clientFunctions = [...legacyFunctions, 'transaction-receipt', 'credit-report', 'savings-transfer-worker'];
+export const clientFunctions = [...legacyFunctions, 'transaction-receipt', 'credit-report', 'savings-transfer-worker', 'simplefin-connect'];
 
 export function releaseRevision(env) {
   const candidate = env.VERCEL_GIT_COMMIT_SHA || env.GITHUB_SHA;

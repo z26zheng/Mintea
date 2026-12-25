@@ -165,7 +165,7 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
       if not exists (select 1 from (${releasedSchemaSql}) as ready where contract = '${release}'
         and released and bill_guard and deletion_guard and capture_guard
         and savings_guard and csv_guard and transaction_edit_guard and private_goal_correction_guard
-        and private_bill_payment_guard and chronological_activity_guard) then
+        and private_bill_payment_guard and chronological_activity_guard and private_bridge_guard) then
         raise exception 'The disposable ledger does not satisfy the release schema and RPC permissions';
       end if;
     end $$;`, seed(readers, memberAgain));

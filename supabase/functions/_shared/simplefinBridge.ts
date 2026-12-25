@@ -195,6 +195,11 @@ async function request(
   }
 }
 
+/** Validate locally before reserving the claim. Never expose the decoded URL. */
+export function validateSimplefinSetupToken(token: string): void {
+  parseClaimUrl(token);
+}
+
 /** Claim once. Never retry automatically, as the Bridge may have used the token. */
 export async function claimSimplefinSetupToken(token: string, options: RequestOptions = {}): Promise<SimplefinAccess> {
   const url = parseClaimUrl(token);
