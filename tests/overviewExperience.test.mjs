@@ -1172,7 +1172,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       }
       if (dataSet?.overviewGrid) return createElement('section', { 'data-overview-grid': dataSet.overviewGrid }, children);
       if (dataSet?.overviewCard) return createElement('div', { 'data-overview-card': dataSet.overviewCard }, children);
-      if (className?.startsWith('gap-3 sm:gap-5 flex-row items-')) return createElement('section', { 'data-overview-row': 'side-by-side' }, children);
+      if (className?.startsWith('gap-3 sm:gap-5 flex-row items-')) return createElement('section', {
+        'data-overview-row': 'side-by-side', 'data-overview-stretch': className.endsWith('items-stretch'),
+      }, children);
       if (className === 'gap-3 sm:gap-5 ') return createElement('section', { 'data-overview-row': 'stacked' }, children);
       return children;
     },
@@ -1588,7 +1590,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   });
 
   await context.test('first-day desktop keeps recent activity beside balances before, during, and after a read', () => {
-    const hero = () => render().match(/<section data-overview-row="side-by-side">(.*?)<\/section>/)?.[1];
+    const hero = () => render().match(/<section data-overview-row="side-by-side"[^>]*>(.*?)<\/section>/)?.[1];
     const emptyRead = reads.activity;
     width = 1280;
     render();
@@ -1609,6 +1611,93 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     measureContent({ nativeEvent: { layout: { width: 358 } } });
     assert.match(render(), /Balance chart.*Recent activity.*Groceries.*December budget.*December cash flow/);
     reads.activity = emptyRead;
+  });
+
+  await context.test('the first default non-USD Overview omits empty reports without moving the remaining cards', () => {
+    const prior = { accounts: reads.accounts, activity: reads.activity, reports: reads.reports, chart: reads.chart };
+    const [account] = prior.accounts.data;
+    const manual = { ...account, currency: 'CAD' };
+    const linked = { ...manual, id: 'linked-cad', plaid_item_id: 'bank', is_manual: false };
+    const order = (markup) => [...markup.matchAll(/data-overview-card="([^"]+)"/g)].map(([, name]) => name);
+    const compactOrder = ['trend', 'activity', 'bills', 'goal'];
+    const standardOrder = overviewLayout.visibleOverviewCards(overviewLayout.DEFAULT_OVERVIEW, false);
+    const compactGroups = [
+      ['trend', [['first', ['trend']], ['second', ['activity']]]],
+      ['bills', [['first', ['bills', 'goal']]]],
+    ];
+    reads.chart = successful([{ date: reportingDate, balanceCoverage: null }]);
+
+    for (const ledger of [manual, linked]) {
+      reads.accounts = successful([ledger]);
+      width = 1240;
+      render();
+      measureContent({ nativeEvent: { layout: { width: 932 } } });
+      const desktop = render();
+      assert.deepEqual(order(desktop), compactOrder);
+      assert.deepEqual(cardGroups, compactGroups);
+      assert.match(desktop, /data-overview-stretch="false".*Balance chart.*Recent activity.*Import statement/);
+      assert.match(desktop, /Add (?:your first )?transaction.*Weekly review/);
+      assert.match(desktop, /Upcoming bills.*Set a savings goal/);
+      width = 390;
+      measureContent({ nativeEvent: { layout: { width: 358 } } });
+      const phone = render();
+      assert.deepEqual(order(phone), compactOrder);
+      assert.match(phone, /Recent activity.*Import statement.*Upcoming bills/);
+    }
+
+    actions.get('Import statement')();
+    assert.equal(routes.pop(), '/import');
+    const returning = routeFocus.pop();
+    assert.equal(returning.fallback(), returning.opener);
+    reads.accounts = { ...reads.accounts, isFetching: true };
+    reads.activity = { ...prior.activity, isFetching: true };
+    reads.reports = { ...prior.reports, isFetching: true };
+    const refreshingMarkup = render();
+    assert.deepEqual(order(refreshingMarkup), compactOrder);
+    assert.match(refreshingMarkup, /Checking recent activity/);
+    assert.doesNotMatch(refreshingMarkup, /No bank activity yet|Import statement/);
+    assert.equal(returning.fallback().name, 'Recent activity');
+    reads.accounts = successful([{ ...linked, id: 'another-ledger' }]);
+    assert.deepEqual(order(render()), standardOrder);
+    reads.accounts = successful([linked]);
+
+    const cadPurchase = { ...purchase, account_id: linked.id, currency: 'CAD' };
+    for (const entries of [[cadPurchase], [{ ...cadPurchase, is_pending: true }]]) {
+      reads.activity = successful({ pages: [{ transactions: entries, nextPage: null }] });
+      assert.deepEqual(order(render()), standardOrder);
+      assert.equal(returning.fallback().name, 'Recent activity');
+    }
+    reads.activity = prior.activity;
+    for (const transactions of [[cadPurchase], [cadPurchase, { ...cadPurchase, id: 'refund', amount_cents: -cadPurchase.amount_cents }]]) {
+      reads.reports = successful({ ...prior.reports.data, transactions });
+      assert.deepEqual(order(render()), standardOrder);
+      assert.match(render(), /Posted entries/);
+    }
+
+    for (const period of [
+      { isPending: true }, { ...prior.reports, isPlaceholderData: true },
+      { ...prior.reports, data: { ...prior.reports.data, truncated: true } }, { isError: true }, { isPaused: true },
+    ]) {
+      reads.reports = period;
+      assert.ok(order(render()).includes('cash'));
+    }
+    assert.match(render(), /Reconnect to check this month’s activity/);
+    reads.reports = prior.reports;
+    reads.activity = { isError: true };
+    assert.match(render(), /Recent transactions couldn’t load.*December cash flow/);
+    reads.activity = prior.activity;
+    overviewCards = { ...overviewLayout.DEFAULT_OVERVIEW, hidden: ['balances', 'goal'] };
+    assert.deepEqual(order(render()), standardOrder.filter((id) => id !== 'goal'));
+    overviewCards = overviewLayout.DEFAULT_OVERVIEW;
+    hideDetails = true;
+    assert.match(render(), /Details hidden/);
+    assert.deepEqual(order(render()), []);
+    hideDetails = false;
+
+    Object.assign(reads, prior);
+    const usd = render();
+    assert.deepEqual(order(usd), overviewLayout.visibleOverviewCards(overviewLayout.DEFAULT_OVERVIEW));
+    assert.match(usd, /December budget.*December cash flow/);
   });
 
   await context.test('responsive Overview keeps the same keyed card tree and reading order across grid layouts', () => {

@@ -146,18 +146,38 @@ test('selecting a payment writes once only after explicit confirmation and refre
   assert.equal(ui.calls.done[0][1], sample.payment_id);
 });
 
-test('reviewing a detected renewal pins the exact posting without treating its due date as paid', () => {
+test('reviewing a detected renewal uses the historical posting amount and keeps its due date distinct', async () => {
   const ui = dialog();
   const renewal = { ...sample, payment_date: '2026-12-17' };
+  ui.props.event.amountCents = 2495;
   ui.props.event.reviewableDetectedPayment = { id: renewal.payment_id, date: renewal.payment_date, amountCents: renewal.amount_cents };
-  ui.query.data = [renewal, { ...sample, payment_id: 'different', payment_description: 'Different charge' }];
+  ui.query.data = [renewal];
+  ui.operations.choices = async () => [renewal];
   const choices = ui.render();
-  assert.match(choices.text, /Due\s+December 24, 2026.*Forest network.*Posted\s+December 17, 2026/);
-  assert.doesNotMatch(choices.text, /Different charge/);
+  assert.deepEqual(await ui.calls.query.queryFn({ signal: new AbortController().signal }), [renewal]);
+  assert.match(choices.text, /\$19\.95.*Due\s+December 24, 2026.*Forest network.*Posted\s+December 17, 2026/);
+  assert.doesNotMatch(choices.text, /\$24\.95/);
   ui.choose();
   assert.ok(ui.render().find('Confirm match'));
   ui.props.latest = { ...ui.props.event, reviewableDetectedPayment: { ...ui.props.event.reviewableDetectedPayment, id: 'different' } };
   assert.equal(ui.render().find('Confirm match'), undefined);
+  assert.deepEqual(ui.calls.saves, []);
+});
+
+test('a fresh detected-renewal list with another eligible posting invalidates an open confirmation', () => {
+  const ui = dialog();
+  ui.props.event.reviewableDetectedPayment = { id: sample.payment_id, date: sample.payment_date, amountCents: sample.amount_cents };
+  ui.choose();
+  const priorConfirm = ui.render().find('Confirm match');
+  assert.ok(priorConfirm);
+
+  const other = { ...sample, payment_id: 'another', payment_date: '2026-12-23' };
+  ui.query.data = [sample, other];
+  const changed = ui.render();
+  assert.match(changed.text, /This bill or payment changed/);
+  assert.equal(changed.find('Confirm match'), undefined);
+  assert.equal(changed.find(/^Review Forest network/), undefined);
+  priorConfirm.onPress();
   assert.deepEqual(ui.calls.saves, []);
 });
 

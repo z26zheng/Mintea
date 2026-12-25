@@ -15,6 +15,30 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
+At `49751662`, the populated PostgreSQL 17 and PostgREST rehearsal reached
+contract `20261225164000` after 244 migrations. It retained seven accounts,
+303 transactions and 2,708 observations. All 61 API scenarios and 17 local
+ledger checks passed. The release gate rejected 37 changes to private bill
+payment checks, 46 to purchase move recovery, 26 to the statement contract
+and 58 to balance coverage. Both workspace typechecks and 282 focused Node
+tests, including billing and release checks, passed before the final merge
+into this checkpoint.
+
+The ledger integration rejected stale and refreshed confirmation attempts
+with `40001` when a second eligible debit posted after preview. After that
+debit became ineligible, the owner confirmed the remaining renewal and
+replayed the same request. The receipt stayed private and the ledger and
+balance stayed unchanged during confirmation and replay. WebKit confirmed
+one renewal in its posting month, then removed the match. The ledger and
+provider state stayed unchanged. [Payment matching](roadmap/P4-recurring-bills.md#confirm-a-posted-payment)
+
+**Hosted release remains blocked.** The latest read-only production check at
+`58b5574c` returned HTTP 404 for the release RPC and four Edge routes.
+Eleven other routes responded without the required release revision. No
+deployment took place. [Hosted checks](RELEASE.md#rehearsal-and-verification)
+
+### Earlier December 25 candidate checks
+
 The populated PostgreSQL 17 upgrade at `d986bac6` passed through 243
 migrations and reached contract `20261225161000`. It retained seven accounts,
 303 transactions and 2,708 observations. All 61 local API scenarios passed.
@@ -74,7 +98,7 @@ cannot create accounts after a newer denial. Repairing balance access
 invalidates replies to requests made before the repair. All 100 Deno
 tests passed on that revision.
 
-**Hosted release remains blocked.** On December 25 the read-only check
+The earlier December 25 read-only check
 against `d986bac6` returned HTTP 404 for the release RPC and four Edge
 routes. Eleven routes responded without the required release revision.
 The public domain served HTML on all five checked routes but the four
@@ -90,7 +114,7 @@ The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank 
 | Connectivity | Local SimpleFIN checks covered owner scope, encrypted access, concurrent previews, sanitized output, pending omissions, zero ledger writes and forgetting saved access. The readiness checks rejected 12 altered cases each for SimpleFIN and credit review dates, plus 20 for statement imports. | Verify SimpleFIN setup and preview with approved test access. Exercise CSV, OFX, QFX, QBO and CAMT.053 on web and signed devices, including wrong destinations and a dropped import reply. [Connectivity checks](roadmap/P8-connectivity.md#review-a-bank-statement) |
 | Sign-in and first use | Every main tab on a phone and the desktop sidebar lead to Profile. The signed-in email appears above both exits. The candidate also adds compact web signup and exact-link focus recovery on Welcome. [Exits and recovery](#exits-and-recovery-december-23) · [First use](#first-use-and-account-comparison) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Account overlap | An owner-selected manual and linked pair can show possible overlap from recent posted purchases. The check reads activity without changing either account. [Comparison limits](roadmap/P0-data-trust.md#compare-a-manual-and-linked-account) | Verify paired reads and access changes on a configured release client. |
-| Bills | Private payment confirmation and removal, self-service guidance and private request tracking are implemented. Subscription history groups verified posted payments by month and currency. | Reconcile history against changed prices, cancellations and ambiguous payment links. Advisory concierge intake remains disabled. [Bills roadmap](roadmap/P4-recurring-bills.md#posted-subscription-spending) |
+| Bills | Private payment confirmation and removal, self-service guidance and private request tracking are implemented. Subscription history groups verified posted payments by month and currency. | Repeat the changed price, cancellation and ambiguous payment checks on the release environment. Advisory concierge intake remains disabled. [Bills roadmap](roadmap/P4-recurring-bills.md#posted-subscription-spending) |
 | Credit and savings | Manual scores show age and source, bureau review dates require confirmation and their export includes both. Private goal contributions support reviewed Undo with the journal retained. Fictional report and transfer flows have restricted test paths. | Verify external Sandbox access and cleanup when available. Live bureau access and automated transfers require separate approvals and provider arrangements. [Credit center](CREDIT_CENTER.md) · [Goals roadmap](roadmap/P5-goals.md) |
 | Investments | Two eligible accounts can show side-by-side time-weighted returns over the same completed dates and currency, with reviewed account evidence. | Verify missing balances and cash flows, concurrent edits and access changes. External pricing, trade and benchmark feeds remain pending. [Investments roadmap](roadmap/P7-investments.md#compare-account-returns) |
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |

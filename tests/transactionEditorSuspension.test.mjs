@@ -102,22 +102,35 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   let delayedMove;
   let editorQuery;
   let lastEditorRead;
+  let activeEditorRead;
   const editorResult = () => ({
     isSuccess: !unavailable, isError: unavailable, isFetchedAfterMount: true, ...moveRead.editor,
-    data: unavailable ? undefined : latest, refetch: () => {
-      lastEditorRead = (async () => {
+    data: unavailable ? undefined : latest, refetch: ({ cancelRefetch = true } = {}) => {
+      if (activeEditorRead) {
+        if (!cancelRefetch || unavailable) return activeEditorRead.promise;
+        activeEditorRead.controller.abort();
+      }
+      const read = { controller: new AbortController() };
+      activeEditorRead = read;
+      read.promise = (async () => {
         saveCheck.reads = (saveCheck.reads ?? 0) + 1;
         if (saveCheck.readError) return { isError: true };
         if (saveCheck.wait) await saveCheck.wait();
+        if (read.controller.signal.aborted) return { isError: true };
         if (unavailable) return editorResult();
         try {
-          latest = await editorQuery({ signal: new AbortController().signal });
+          const snapshot = await editorQuery({ signal: read.controller.signal });
+          if (read.controller.signal.aborted) return { isError: true };
+          latest = snapshot;
           if (latest === committedMove) committedMove = undefined;
           return editorResult();
         } catch {
           return { isError: true };
         }
-      })();
+      })().finally(() => {
+        if (activeEditorRead === read) activeEditorRead = undefined;
+      });
+      lastEditorRead = read.promise;
       return lastEditorRead;
     },
   });
@@ -202,8 +215,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
           return { status: state?.isError || (!account && unavailable) ? 'error' : 'success',
             fetchStatus: state?.isPaused ? 'paused' : state?.isFetching ? 'fetching' : 'idle', data: account ? accountRows : latest };
         },
-        getQueryData: (key) => key[0] === 'accounts' ? accountRows : latest, cancelQueries: async () => {
+        getQueryData: (key) => key[0] === 'accounts' ? accountRows : latest, cancelQueries: async ({ queryKey }) => {
           saveCheck.canceled = (saveCheck.canceled ?? 0) + 1;
+          if (queryKey[1] === 'editor' && activeEditorRead) {
+            activeEditorRead.controller.abort();
+            activeEditorRead = undefined;
+          }
           await saveCheck.cancelWait;
         },
         setQueryData(key, value) { cacheWrites.push({ key, value }); }, invalidateQueries: async (filters) => {
@@ -257,9 +274,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       accountsQuery: () => ({ queryKey: ['accounts'] }), categoriesQuery: () => ({ queryKey: ['categories'] }),
       categoryTreeQuery: () => ({ queryKey: ['category-tree'] }), profileQuery: () => ({ queryKey: ['profile'] }),
       tagsQuery: query, transactionQuery: (_client, id) => ({ queryKey: ['transactions', 'detail', id] }), transferCandidatesQuery: query,
-      fetchTransactionEditorSnapshot: async () => {
+      fetchTransactionEditorSnapshot: async (_client, _id, signal) => {
         const snapshot = committedMove ?? latest;
-        if (moveRead.editorWait) await moveRead.editorWait();
+        if (moveRead.editorWait) await moveRead.editorWait(signal);
         if (moveRead.editorFailure) throw new Error('Could not read the editor');
         return snapshot;
       },
@@ -2532,6 +2549,7 @@ test('closing an unconfirmed move keeps the account locked through a read of the
       const original = screen.render();
       assert.equal(screen.currentRecord().updated_at, 'reviewed-revision');
       assert.equal(account(original).disabled, true);
+      assert.equal(original('TransactionSplitEditor').disabled, true);
       assert.equal(original('Button', 'Move to another account').disabled, true);
       original('Button', 'Move to another account').onPress();
       assert.equal(screen.render()('LedgerActionDialog'), undefined);
@@ -2541,7 +2559,9 @@ test('closing an unconfirmed move keeps the account locked through a read of the
       await screen.finishEditorRead();
     }
     screen.render();
-    const confirmed = account(screen.render());
+    const settled = screen.render();
+    assert.equal(settled('TransactionSplitEditor').disabled, false);
+    const confirmed = account(settled);
     assert.equal(confirmed.disabled, false);
     confirmed.onPress({ currentTarget: {} });
     assert.deepEqual(screen.opened.at(-1)[0], { pathname: '/account/[id]', params: { id: 'wallet' } });
@@ -2636,6 +2656,42 @@ test('a reopened editor keeps the original move locked and shares its retry acro
   assert.equal(reopened.currentRecord().account_id, 'wallet');
 });
 
+test('a confirmed move refreshes Activity in the new native access scope', async () => {
+  const write = Promise.withResolvers();
+  const workspace = { store: createTransactionMoveRecovery(), reader: {} };
+  const openScreen = (moveRead = {}) => {
+    const screen = transactionScreen({ platform: 'android', moveWorkspace: workspace, moveTarget: true, moveRead,
+      record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
+    screen.accountRows.at(-1).household_id = 'home';
+    return screen;
+  };
+  const original = openScreen({ writeWait: write.promise });
+  reviewMove(original)('Button', 'Move transaction').onPress();
+  original.setEditAccess({ revision: 4 });
+  const reopened = openScreen();
+  reopened.setEditAccess({ revision: 4 });
+  reopened.render();
+
+  write.resolve();
+  await original.finishAction();
+  assert.equal(original.invalidations.length, 1);
+  assert.equal(workspace.store.read('transaction').status, 'confirmed');
+
+  await original.readEditor();
+  assert.equal(workspace.store.read('transaction').status, 'confirmed');
+  assert.deepEqual(reopened.invalidations, []);
+  reopened.receiveRevision({ account_id: 'wallet', updated_at: 'moved-revision' });
+  await reopened.readEditor();
+
+  assert.equal(workspace.store.read('transaction'), null);
+  assert.equal(reopened.invalidations.length, 1);
+  const [{ queryKey, predicate }] = reopened.invalidations;
+  assert.deepEqual(queryKey, ['transactions']);
+  assert.equal(predicate({ queryKey: ['transactions', { accountId: 'checking' }] }), true);
+  assert.equal(predicate({ queryKey: ['transactions', { accountId: 'wallet' }] }), true);
+  assert.equal(predicate({ queryKey: ['transactions', 'editor', 'reader', 'transaction'] }), false);
+});
+
 test('a gateway or ambiguous retry failure keeps an original revision locked', async () => {
   for (const failure of [
     Object.assign(new Error('RPC not in schema cache'), { code: 'PGRST202' }),
@@ -2696,6 +2752,45 @@ test('changed reviewed accounts keep the shortcut locked until the server retire
     assert.equal(account(checked).disabled, false);
     assert.equal(screen.currentRecord().account_id, 'checking');
   }
+});
+
+test('retiring a move replaces a read started while its outcome was pending', async () => {
+  const outcome = Promise.withResolvers();
+  const staleReply = Promise.withResolvers();
+  const staleStarted = Promise.withResolvers();
+  const moveRead = { checkOutcome: () => outcome.promise };
+  const screen = transactionScreen({ moveTarget: true, moveError: new Error('Lost response'), moveRead,
+    record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
+  screen.accountRows.at(-1).household_id = 'home';
+  reviewMove(screen)('Button', 'Move transaction').onPress();
+  await screen.finishAction();
+  screen.render()('Button', 'Close move review').onPress();
+  await screen.finishEditorRead();
+
+  const checking = screen.render()('Button', 'Check saved transaction').onPress();
+  moveRead.editorWait = (signal) => {
+    staleStarted.resolve(signal);
+    return staleReply.promise;
+  };
+  const staleRead = screen.readEditor();
+  const staleSignal = await staleStarted.promise;
+  delete moveRead.editorWait;
+  screen.receiveRevision({ description: 'Saved during the check', updated_at: 'settled-revision' });
+  outcome.resolve('retired');
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(staleSignal.aborted, true);
+    await checking;
+    screen.render();
+    const settled = screen.render();
+    assert.equal(settled('Button', 'Check saved transaction'), undefined);
+    assert.equal(settled('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,')).disabled, false);
+  } finally {
+    staleReply.resolve();
+    await staleRead;
+    await checking;
+  }
+  assert.equal(screen.currentRecord().updated_at, 'settled-revision');
 });
 
 test('an interrupted move cannot retry from a stale draft or a replaced access revision', async () => {

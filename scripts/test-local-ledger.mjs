@@ -185,7 +185,7 @@ async function checkContributionReceipts({ client, readers, householdId, signal 
 async function checkReviewedBillPayments({ client, readers, householdId, account, expense, shareAccount, signal }) {
   const { fetchBillTracking, fetchReviewedBillPaymentCandidates, fetchReviewedBillPaymentMatches,
     saveBillPlan, saveReviewedBillPaymentMatch } = await import(new URL('db/recurring.ts', core));
-  const { fetchTransaction } = await import(new URL('db/transactions.ts', core));
+  const { applyReversibleLedgerBulkAction, fetchTransaction } = await import(new URL('db/transactions.ts', core));
   const owner = client(readers.owner);
   const member = client(readers.member);
   const scope = { householdId, userId: readers.owner.id };
@@ -259,6 +259,63 @@ async function checkReviewedBillPayments({ client, readers, householdId, account
   assert.deepEqual(shared.reviewedPaymentMatches, []);
   assert.deepEqual(shared.overrides, reopened.overrides);
   console.log('Passed competing private bill payment choices, read-only verification after a lost reply, unmatching, and Family visibility checks.');
+
+  const subscriptionAccount = await account(owner, householdId, 'Private subscription fixture checking', 'private');
+  const today = new Date();
+  const monthDate = (offset, day) => new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + offset, day))
+    .toISOString().slice(0, 10);
+  const anchor = monthDate(-2, 1);
+  const due = monthDate(-1, 1);
+  const payee = 'Fixture Flicker Cinema';
+  const post = (postedDate) => expense(owner, subscriptionAccount, payee, undefined, postedDate);
+  const { transaction_id: source } = await post(anchor);
+  const { transaction_id: renewal } = await post(due);
+  const subscriptionId = randomUUID();
+  await saveBillPlan(owner, scope, {
+    name: payee, amount_cents: -(await fetchTransaction(owner, source, signal)).amount_cents, currency: 'USD',
+    cadence: 'monthly', anchor_date: anchor, state: 'tracked', classification: 'subscription',
+    account_id: subscriptionAccount.id, source_payment_id: source, evidence_ids: [source],
+  }, undefined, undefined, subscriptionId, signal);
+  const renewalCandidates = (reader = owner, planScope = scope) =>
+    fetchReviewedBillPaymentCandidates(reader, planScope, subscriptionId, due, signal);
+  const paymentIds = (proofs) => proofs.map(({ payment_id }) => payment_id);
+  const preview = await renewalCandidates();
+  assert.deepEqual(paymentIds(preview), [renewal]);
+  assert.deepEqual(await renewalCandidates(member, memberScope), []);
+  await assert.rejects(save(member, memberScope, preview[0]), stale);
+
+  const { transaction_id: competing } = await post(monthDate(-1, 2));
+  const snapshot = async () => ({
+    ledger: await Promise.all([source, renewal, competing].map((id) => fetchTransaction(owner, id, signal))),
+    balance: resultData(await owner.from('accounts').select('current_balance_cents')
+      .eq('id', subscriptionAccount.id).abortSignal(signal).single()).current_balance_cents,
+  });
+  const ambiguous = await renewalCandidates();
+  assert.deepEqual(paymentIds(ambiguous), [renewal, competing]);
+  const posted = await snapshot();
+  await assert.rejects(save(owner, scope, preview[0]), stale);
+  // A new capture can also change the account revision. A fresh proof must still fail while both debits qualify.
+  await assert.rejects(save(owner, scope, ambiguous[0]), stale);
+  assert.deepEqual(await matches(), []);
+  assert.deepEqual(await snapshot(), posted);
+
+  await applyReversibleLedgerBulkAction(owner, {
+    action: 'hide', expectedHidden: false, referenceId: null,
+    rows: [{ id: competing, updated_at: posted.ledger[2].updated_at }],
+  });
+  const eligible = await renewalCandidates();
+  assert.deepEqual(paymentIds(eligible), [renewal]);
+  const beforeMatch = await snapshot();
+  assert.equal(beforeMatch.ledger[2].is_hidden, true);
+  const requestId = randomUUID();
+  const confirm = (reader) => saveReviewedBillPaymentMatch(reader, scope, eligible[0], requestId, false, signal);
+  const confirmed = await confirm(owner);
+  assert.deepEqual(await matches(fresh), [confirmed]);
+  assert.deepEqual(await confirm(fresh), confirmed);
+  assert.deepEqual(await matches(), [confirmed]);
+  assert.deepEqual(await matches(member, memberScope), []);
+  assert.deepEqual(await snapshot(), beforeMatch);
+  console.log('Passed detected subscription renewal ambiguity, private confirmation, and exact replay without ledger or balance changes.');
 }
 
 async function checkActivityPaging({ client, owner, member, outsider, service, account, category, householdId, otherHousehold, signal }) {

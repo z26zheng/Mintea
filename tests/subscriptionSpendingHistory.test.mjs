@@ -221,6 +221,32 @@ test('a changed scheduled price preserves receipts and suggests only later obser
   assert.equal(proposed.payment.amountCents, 14000);
 });
 
+test('a detected renewal uses the recorded price for its original due date when explicitly reviewed', () => {
+  const nominal = '2027-04-30';
+  const moved = '2027-05-08';
+  const recorded = plan({ anchor_date: nominal, cadence: 'quarterly', amount_cents: 12000,
+    subscription_price_history: [{ before: '2027-05-03', amount_cents: 10000 }],
+    source_payment_id: 'original', evidence_ids: ['original'] });
+  const original = charge('original', '2027-01-30', 10000);
+  const renewal = charge('renewal', '2027-05-01', 10000);
+  const inputs = { today: '2027-05-10', plans: [recorded], accounts: [privateAccount], detected: [] };
+  const due = (ledger, overrides) => buildRecurringWorkspace({ ...inputs, ledger, overrides })
+    .events.find(({ nominalDate }) => nominalDate === nominal);
+  const matched = due([original, renewal], []);
+  assert.equal(matched.status, 'posted');
+  assert.equal(canReviewBillPaymentMatch(matched, privateAccount), true);
+
+  const overrides = [{ bill_id: recorded.id, nominal_date: nominal, moved_date: moved, status: 'expected',
+    ignored_payment_ids: [], updated_at: 'moved' }];
+  const pending = due([original, renewal], overrides);
+  assert.equal(pending.status, 'expected');
+  assert.equal(pending.amountCents, 12000);
+  assert.equal(pending.date, moved);
+  assert.deepEqual(pending.reviewableDetectedPayment, { id: renewal.id, date: renewal.date, amountCents: 10000 });
+  assert.equal(canReviewBillPaymentMatch(pending, privateAccount), true);
+  assert.equal(canReviewBillPaymentMatch(due([original, { ...renewal, amountCents: 12000 }], overrides), privateAccount), false);
+});
+
 test('candidates, manual paid marks, stale proof and inaccessible or invalid ledger rows remain uncounted', () => {
   const inferredPlan = plan({ anchor_date: '2026-11-05' });
   const inferred = charge('inferred', '2026-11-05', 2500);

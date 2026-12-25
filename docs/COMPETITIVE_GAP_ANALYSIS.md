@@ -1,7 +1,7 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
 Updated December 25, 2026. The Mintea column includes work tested locally
-through `d986bac6`. The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining
+through `49751662`. The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining
 validation and external approvals.
 
 ## Method and findings
@@ -124,7 +124,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Budget rollover and exclusion | Implemented — exclusions and [reviewed carry for new and existing limits](roadmap/P3-budgeting.md#apply-carry-to-an-existing-limit) after the month closes | Core | Premium |
 | Recurring stream detection | Implemented — estimates from posted history, with separate totals by currency and evidence for possible duplicate subscriptions across accounts | Core | Free — signature feature |
 | Upcoming bills list and calendar | Implemented — a preview count, subtotals by currency, search across managed bill groups, estimates, month-end schedules, optional read-only Family schedules and private credit card payment plans | Core | Free |
-| Expected-vs-actual matching, amount-change alerts | Partial. The candidate supports reviewed payment links and removals, past-due and renewal checks, a first-year cost preview, a rolling 12-month calendar, and cancellation and price records. Read-only reviews link eligible post-cancellation debits and charges above twice the scheduled price to posted evidence. [Subscription review](roadmap/P4-recurring-bills.md#subscription-review) | Core | Free |
+| Expected-vs-actual matching, amount-change alerts | Partial. Reviewed private matching covers manual bills and a single eligible renewal for a detected subscription. The candidate includes past-due and renewal checks, a first-year cost preview, a rolling 12-month calendar, and cancellation and price records. Read-only reviews link eligible post-cancellation debits and charges above twice the scheduled price to posted evidence. [Subscription review](roadmap/P4-recurring-bills.md#subscription-review) | Core | Free |
 | Posted subscription spending | Implemented — linked posted payments by month and currency with a ledger drilldown. History can be partial. [History](roadmap/P4-recurring-bills.md#posted-subscription-spending) | Equivalent historical drilldown unverified | Equivalent historical drilldown unverified |
 | Savings goals | Implemented — private goals, deadline pacing, budget preview, linked balances, interrupted goal recovery, protected recurring dates, retry-safe contributions, reviewed Undo for the latest eligible private manual contribution, transfer receipts and opt-in Family contributions | Core | Premium |
 | Debt payoff planning | Implemented — single and multi-debt strategies, estimated time and interest saved against fixed minimums, and dated extra payments in daily cash flow | Core | Absent |
