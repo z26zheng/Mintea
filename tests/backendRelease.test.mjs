@@ -23,6 +23,8 @@ const scopedGoalRelease = '20261225083000';
 const balanceCoverageRelease = '20261225084000';
 const coverageLossRelease = '20261225134000';
 const occurrenceRelease = '20261225152000';
+const assignmentRelease = '20261225161000';
+const renewalMigration = 'supabase/migrations/20261225164000_review_detected_subscription_payments.sql';
 const assignmentMigration = 'supabase/migrations/20261225161000_reassign_manual_statement_matches.sql';
 const occurrenceMigration = 'supabase/migrations/20261225152000_match_manual_statement_occurrences.sql';
 const maintenanceVersion = 'updating-' + exchangeRelease;
@@ -230,6 +232,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225134000'"));
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225152000'"));
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225161000'"));
+      assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225164000'"));
       return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? coverageLossRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
@@ -549,7 +552,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= occurrenceRelease ? occurrenceRelease
+        const expected = step >= assignmentRelease ? assignmentRelease
+          : step >= occurrenceRelease ? occurrenceRelease
           : step >= coverageLossRelease ? coverageLossRelease
           : step >= balanceCoverageRelease ? balanceCoverageRelease
           : step >= scopedGoalRelease ? scopedGoalRelease
@@ -649,17 +653,19 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           }
           assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
         }
-        if (step === occurrenceRelease || step === coverageLossRelease) {
-          const marker = readFileSync(step === occurrenceRelease ? assignmentMigration : occurrenceMigration, 'utf8');
+        if (step === assignmentRelease || step === occurrenceRelease || step === coverageLossRelease) {
+          const next = step === assignmentRelease ? renewalMigration : step === occurrenceRelease ? assignmentMigration : occurrenceMigration;
+          const marker = readFileSync(next, 'utf8');
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           const [previous] = await rows(db, releasedSchemaSql);
           assert.equal(previous.contract, step + '@' + revision);
           assert.equal(previous.balance_coverage_guard, true);
-          assert.equal(previous.statement_import_guard, false);
+          assert.equal(previous.statement_import_guard, step === assignmentRelease);
+          assert.equal(previous.private_bill_payment_guard, false);
           await db.exec('begin');
           try {
             await db.query('update mintea_deploy.backend set contract = $1',
-              [step === occurrenceRelease ? coverageLossRelease : balanceCoverageRelease]);
+              [step === assignmentRelease ? occurrenceRelease : step === occurrenceRelease ? coverageLossRelease : balanceCoverageRelease]);
             await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
           } finally {
             await db.exec('rollback');
@@ -830,7 +836,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
-            private_bill_payment_guard: true, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
+            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false,
           }]);
           await db.exec('begin');
@@ -1139,8 +1145,32 @@ $$;
       revoke all on function ${readBillPayments} from public, anon, authenticated, service_role;
       grant execute on function ${readBillPayments} to authenticated;
     `;
+    const renewalEvidence = 'public.reviewed_bill_payment_evidence(public.recurring_bill_plans,public.recurring_bill_occurrences,public.accounts,public.transactions,date,uuid,text,boolean)';
+    const renewalFunctions = readFileSync(renewalMigration, 'utf8').split('do $release$')[0];
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${previousBillRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${release}'`,
+      `grant execute on function ${renewalEvidence} to authenticated`,
+      `alter function ${renewalEvidence} security definer`,
+      `alter function ${renewalEvidence} strict`,
+      `alter function ${renewalEvidence} reset timezone`,
+      'alter function public.retire_reviewed_bill_payment_matches() strict',
+      renewalFunctions.replace('payment.amount_cents = -expected.cents', 'true'),
+      renewalFunctions.replace('not payment.has_splits', 'true'),
+      renewalFunctions.replace('payment.id = any(saved.evidence_ids)', 'false'),
+      renewalFunctions.replace('source.payee_key = renewal.payee_key', 'true'),
+      renewalFunctions.replace('new.cancellation_effective_date <= greatest', 'new.cancellation_effective_date > greatest'),
+      renewalFunctions.replace('new.subscription_price_history := old.subscription_price_history;', "new.subscription_price_history := '[]';"),
+      'alter function public.record_manual_subscription_price() security definer',
+      'alter function public.record_manual_subscription_price() reset search_path',
+      'grant execute on function public.record_manual_subscription_price() to service_role',
+      'alter table public.recurring_bill_plans disable trigger record_manual_subscription_price',
+      `create or replace trigger record_manual_subscription_price before update on public.recurring_bill_plans
+        for each row execute function public.record_manual_subscription_price()`,
+      `create or replace trigger record_manual_subscription_price before insert or update of amount_cents on public.recurring_bill_plans
+        for each row execute function public.record_manual_subscription_price()`,
+      `create or replace trigger record_manual_subscription_price before insert or update on public.recurring_bill_plans
+        for each row when (false) execute function public.record_manual_subscription_price()`,
       ...billPaymentRpcs.flatMap((rpc) => [
         `revoke execute on function ${rpc} from authenticated`,
         `grant execute on function ${rpc} to anon`,
@@ -1385,7 +1415,7 @@ $$;
     const matcher = readFileSync(assignmentMigration, 'utf8').split('do $release$')[0];
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${statementRelease}'`,
-      `delete from supabase_migrations.schema_migrations where version = '${release}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${assignmentRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '20261225080000'`,
       `alter function ${statementRpc} strict`,
       `delete from supabase_migrations.schema_migrations where version = '${occurrenceRelease}'`,

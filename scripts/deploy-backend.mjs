@@ -153,6 +153,10 @@ function migrationDigest(filename, name) {
   return createHash('sha256').update(definitions[0][2].replaceAll('\r\n', '\n')).digest('hex');
 }
 const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql', 'ledger_matches_literal');
+const renewalMigration = '20261225164000_review_detected_subscription_payments.sql';
+const paymentEvidenceDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_evidence');
+const paymentRetirementDigest = migrationDigest(renewalMigration, 'retire_reviewed_bill_payment_matches');
+const subscriptionPriceDigest = migrationDigest(renewalMigration, 'record_manual_subscription_price');
 const statementDigest = migrationDigest('20261225161000_reassign_manual_statement_matches.sql', 'import_reviewed_bank_statement');
 const csvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3');
 const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
@@ -381,6 +385,42 @@ export const releasedSchemaSql = `
     ) as private_goal_correction_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224070000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225164000'
+    ) and not exists (
+      select 1 from (values
+        ('public.reviewed_bill_payment_evidence(public.recurring_bill_plans,public.recurring_bill_occurrences,public.accounts,public.transactions,date,uuid,text,boolean)',
+          'public.reviewed_bill_payment_proof', 'sql', 's', true, false, true, '${paymentEvidenceDigest}'),
+        ('public.retire_reviewed_bill_payment_matches()', 'trigger', 'plpgsql', 'v', false, true, false, '${paymentRetirementDigest}'),
+        ('public.record_manual_subscription_price()', 'trigger', 'plpgsql', 'v', false, false, false, '${subscriptionPriceDigest}')
+      ) as expected(signature, result_type, language, volatility, returns_rows, definer, requires_utc, digest)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature) and rpc.prokind = 'f'
+          and rpc.prorettype = to_regtype(expected.result_type) and rpc.proretset = expected.returns_rows
+          and lang.lanname = expected.language and rpc.provolatile::text = expected.volatility
+          and rpc.prosecdef = expected.definer and not rpc.proisstrict
+          and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+          and 'search_path=""' = any(rpc.proconfig)
+          and (not expected.requires_utc or 'TimeZone=UTC' = any(rpc.proconfig))
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+          and not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          and not exists (
+            select 1 from pg_catalog.pg_proc other
+            where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+          )
+      )
+    ) and exists (
+      select 1 from pg_catalog.pg_trigger price
+      where price.tgrelid = to_regclass('public.recurring_bill_plans')
+        and price.tgname = 'record_manual_subscription_price'
+        and price.tgfoid = to_regprocedure('public.record_manual_subscription_price()')
+        -- Before every insert and update, exactly once for each row.
+        and price.tgtype = 23 and price.tgenabled in ('O', 'A') and not price.tgisinternal
+        and price.tgqual is null and price.tgnargs = 0 and price.tgattr = ''::int2vector
     ) and not exists (
       select 1
       from (values

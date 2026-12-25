@@ -146,6 +146,21 @@ test('selecting a payment writes once only after explicit confirmation and refre
   assert.equal(ui.calls.done[0][1], sample.payment_id);
 });
 
+test('reviewing a detected renewal pins the exact posting without treating its due date as paid', () => {
+  const ui = dialog();
+  const renewal = { ...sample, payment_date: '2026-12-17' };
+  ui.props.event.reviewableDetectedPayment = { id: renewal.payment_id, date: renewal.payment_date, amountCents: renewal.amount_cents };
+  ui.query.data = [renewal, { ...sample, payment_id: 'different', payment_description: 'Different charge' }];
+  const choices = ui.render();
+  assert.match(choices.text, /Due\s+December 24, 2026.*Forest network.*Posted\s+December 17, 2026/);
+  assert.doesNotMatch(choices.text, /Different charge/);
+  ui.choose();
+  assert.ok(ui.render().find('Confirm match'));
+  ui.props.latest = { ...ui.props.event, reviewableDetectedPayment: { ...ui.props.event.reviewableDetectedPayment, id: 'different' } };
+  assert.equal(ui.render().find('Confirm match'), undefined);
+  assert.deepEqual(ui.calls.saves, []);
+});
+
 test('removal requires confirmation and retains both the due date and the earlier posting date', async () => {
   const ui = dialog({ remove: true });
   const step = ui.render();

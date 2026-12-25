@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildRecurringWorkspace, subscriptionSpendingHistory } from '../packages/core/src/domain/recurring.ts';
+import { buildRecurringWorkspace, canReviewBillPaymentMatch, subscriptionPriceChange, subscriptionReviewAgenda, subscriptionSpendingHistory } from '../packages/core/src/domain/recurring.ts';
+import { buildBillDueAlerts } from '../packages/core/src/domain/notifications.ts';
 
 const today = '2026-12-21';
 const scope = { householdId: 'home', userId: 'reader' };
@@ -68,6 +69,156 @@ test('confirmed transaction links take precedence, repeated IDs count once and c
   assert.equal(currency.amountCents, 5700n);
   assert.deepEqual(currency.subscriptions.flatMap(({ payments }) => payments.map(({ id }) => id)), ['paid', 'count-once']);
   assert.equal(result.months[1].currencies[0].amountCents, 3300n);
+});
+
+test('a detected subscription renewal enters its posting month after explicit confirmation only', () => {
+  const recorded = plan({ anchor_date: '2026-12-03', source_payment_id: 'original', evidence_ids: ['original'] });
+  const original = charge('original', '2026-11-03', 2500);
+  const renewal = charge('renewal', '2026-11-30', 2500);
+  const ledger = [original, renewal];
+  const inputs = { plans: [recorded], ledger, accounts: [privateAccount], today, overrides: [], detected: [] };
+  const due = (workspace) => workspace.events.find(({ nominalDate }) => nominalDate === recorded.anchor_date);
+  const inferred = due(buildRecurringWorkspace(inputs));
+  assert.equal(inferred.paymentId, renewal.id);
+  assert.equal(canReviewBillPaymentMatch(inferred, privateAccount), true);
+  assert.equal(canReviewBillPaymentMatch(inferred, { ...privateAccount, visibility: 'family' }), false);
+  assert.equal(run(inputs).months[0].currencies[0].amountCents, 2500n);
+
+  const confirmed = proof({ payment_id: renewal.id, nominal_date: recorded.anchor_date, payment_date: renewal.date });
+  const afterPriceEdit = { ...inputs, plans: [{ ...recorded, amount_cents: 2900 }], reviewedPaymentMatches: [confirmed] };
+  const [november] = run(afterPriceEdit).months;
+  assert.equal(november.month, '2026-11');
+  assert.equal(november.currencies[0].amountCents, 5000n);
+  assert.deepEqual(november.currencies[0].subscriptions[0].payments.map(({ id }) => id), [renewal.id, original.id]);
+  assert.equal(due(buildRecurringWorkspace(afterPriceEdit)).reviewedPaymentMatch, confirmed);
+
+  const claimed = plan({ id: 'other', classification: 'bill', state: 'dismissed', source_payment_id: renewal.id, evidence_ids: [renewal.id] });
+  assert.equal(canReviewBillPaymentMatch(due(buildRecurringWorkspace({ ...inputs, plans: [recorded, claimed] })), privateAccount), false);
+  const claimedAfterConfirmation = { ...afterPriceEdit, plans: [...afterPriceEdit.plans, claimed] };
+  assert.equal(due(buildRecurringWorkspace(claimedAfterConfirmation)).reviewedPaymentMatch, confirmed);
+  assert.equal(run(claimedAfterConfirmation).months[0].currencies[0].amountCents, 5000n);
+  const split = { ...renewal, splitParent: true };
+  assert.equal(canReviewBillPaymentMatch(due(buildRecurringWorkspace({ ...inputs, ledger: [original, split] })), privateAccount), false);
+
+  const removed = { ...inputs, overrides: [{
+    bill_id: recorded.id, nominal_date: recorded.anchor_date, ignored_payment_ids: [renewal.id],
+    moved_date: null, status: 'expected', updated_at: 'removed',
+  }] };
+  assert.equal(due(buildRecurringWorkspace(removed)).status, 'expected');
+  assert.equal(canReviewBillPaymentMatch(due(buildRecurringWorkspace(removed)), privateAccount), false);
+  assert.equal(run(removed).months[0].currencies[0].amountCents, 2500n);
+});
+
+test('a current confirmed payee enables exact renewal review beyond the automatic matching window', () => {
+  const recorded = plan({ name: 'Renamed subscription', anchor_date: '2025-07-05',
+    source_payment_id: 'past-history-window', evidence_ids: ['past-history-window'] });
+  const prior = charge('prior', '2025-11-05', 2500, { updatedAt: 'verified' });
+  const confirmation = proof({ payment_id: prior.id, payment_date: prior.date, nominal_date: prior.date, payment_revision: 'verified' });
+  const early = charge('early', '2026-11-30', 2500);
+  const late = charge('late', '2026-12-12', 2500);
+  const inputs = { plans: [recorded], overrides: [], accounts: [privateAccount], today, detected: [],
+    reviewedPaymentMatches: [confirmation] };
+  const due = (ledger, overrides = {}) => buildRecurringWorkspace({ ...inputs, ledger, ...overrides })
+    .events.find(({ bill, nominalDate }) => bill.id === recorded.id && nominalDate === '2026-12-05');
+  for (const candidate of [early, late]) {
+    const event = due([prior, candidate]);
+    assert.equal(event.status, 'expected');
+    assert.equal(event.date, '2026-12-05');
+    assert.equal(event.paymentId, undefined);
+    assert.deepEqual(event.reviewableDetectedPayment, { id: candidate.id, date: candidate.date, amountCents: candidate.amountCents });
+    assert.equal(canReviewBillPaymentMatch(event, privateAccount), true);
+  }
+
+  const claimed = plan({ id: 'other', classification: 'bill', state: 'dismissed', source_payment_id: late.id, evidence_ids: [late.id] });
+  const otherEstimate = { id: 'other-detected', name: 'Other pattern', cadence: 'quarterly', currency: 'USD',
+    accountId: privateAccount.id, nextDate: '2027-01-04', estimatedAmountCents: 2500, payments: [late] };
+  for (const event of [
+    due([prior, early, late]),
+    due([prior, { ...late, date: '2026-12-13' }]),
+    due([prior, { ...late, amountCents: 2600 }]),
+    due([prior, { ...late, currency: 'CAD' }]),
+    due([prior, { ...late, payee: 'another-merchant' }]),
+    due([{ ...prior, updatedAt: 'changed' }, late]),
+    due([late]),
+    due([prior, late], { reviewedPaymentMatches: [] }),
+    due([prior, late], { reviewedPaymentMatches: [{ ...confirmation, bill_id: 'other' }] }),
+    due([prior, late], { accounts: [{ ...privateAccount, visibility: 'family' }] }),
+    due([prior, late], { plans: [recorded, claimed] }),
+    due([prior, late], { detected: [otherEstimate] }),
+  ]) {
+    assert.equal(event.reviewableDetectedPayment, undefined);
+    assert.equal(canReviewBillPaymentMatch(event, privateAccount), false);
+  }
+});
+
+test('an annual payment posted the previous month stays a possible match until confirmed', () => {
+  const renewalDate = '2027-01-01';
+  const today = '2026-12-29';
+  const recorded = plan({ anchor_date: renewalDate, cadence: 'annual', amount_cents: 12000,
+    source_payment_id: 'original', evidence_ids: ['original'] });
+  const original = charge('original', '2026-01-01', 12000);
+  const payment = charge('renewal', '2026-12-25', 12000);
+  const inputs = { today, plans: [recorded], overrides: [], accounts: [privateAccount], detected: [], ledger: [original, payment] };
+  const pending = buildRecurringWorkspace(inputs);
+  const event = pending.events.find(({ nominalDate }) => nominalDate === renewalDate);
+  assert.equal(event.status, 'expected');
+  assert.equal(event.paymentId, undefined);
+  assert.equal(event.hasPossibleMatch, true);
+  assert.deepEqual(event.possiblePayments, [{ id: payment.id, date: payment.date, amountCents: 12000 }]);
+  const agenda = subscriptionReviewAgenda(pending.tracked, pending.events, today, true);
+  assert.equal(agenda.possiblePayments, 1);
+  assert.equal(agenda.totals[0].amountCents, 12000);
+  assert.deepEqual(buildBillDueAlerts(pending.events, today, renewalDate).map(({ title }) => title), ['Check a possible bill payment']);
+
+  const confirmed = proof({ payment_id: payment.id, payment_date: payment.date, nominal_date: renewalDate, amount_cents: 12000 });
+  const completed = buildRecurringWorkspace({ ...inputs, reviewedPaymentMatches: [confirmed] });
+  assert.equal(completed.events.find(({ nominalDate }) => nominalDate === renewalDate).status, 'posted');
+  assert.deepEqual(buildBillDueAlerts(completed.events, today, renewalDate), []);
+  assert.equal(run({ ...inputs, reviewedPaymentMatches: [confirmed] }).months[0].month, '2026-12');
+});
+
+test('a quarterly final payment can post after cancellation and count in its posting month', () => {
+  const today = '2027-05-03';
+  const finalDue = '2027-04-30';
+  const recorded = plan({ anchor_date: finalDue, cadence: 'quarterly', cancellation_effective_date: '2027-05-01',
+    source_payment_id: 'original', evidence_ids: ['original'] });
+  const payment = charge('final', '2027-05-02', 2500);
+  const inputs = { today, plans: [recorded], accounts: [privateAccount], detected: [], overrides: [],
+    ledger: [charge('original', '2027-01-31', 2500), payment] };
+  const pending = buildRecurringWorkspace(inputs);
+  const finalEvent = pending.events.find(({ nominalDate }) => nominalDate === finalDue);
+  assert.equal(finalEvent.paymentId, payment.id);
+  assert.equal(canReviewBillPaymentMatch(finalEvent, privateAccount), true);
+  assert.equal(pending.events.some(({ nominalDate }) => nominalDate > finalDue), false);
+
+  const confirmed = proof({ payment_id: payment.id, payment_date: payment.date, nominal_date: finalDue });
+  const completed = { ...inputs, reviewedPaymentMatches: [confirmed] };
+  assert.equal(buildRecurringWorkspace(completed).events.find(({ nominalDate }) => nominalDate === finalDue).reviewedPaymentMatch, confirmed);
+  const [may] = run(completed).months;
+  assert.equal(may.month, '2027-05');
+  assert.equal(may.currencies[0].subscriptions[0].ended, true);
+  assert.equal(may.currencies[0].amountCents, 2500n);
+});
+
+test('a changed scheduled price preserves receipts and suggests only later observed detected prices', () => {
+  const recorded = plan({ anchor_date: '2026-01-01', cadence: 'quarterly', amount_cents: 12000,
+    subscription_price_history: [{ before: '2026-10-01', amount_cents: 10000 }],
+    source_payment_id: 'original', evidence_ids: ['original'] });
+  const original = charge('original', '2025-10-01', 10000);
+  const old = charge('old', '2026-10-01', 10000);
+  const inputs = { today: '2027-01-07', plans: [recorded], overrides: [], accounts: [privateAccount], detected: [] };
+  const subscription = (ledger, reviewedPaymentMatches = []) =>
+    buildRecurringWorkspace({ ...inputs, ledger, reviewedPaymentMatches }).tracked[0];
+  assert.equal(subscriptionPriceChange(subscription([original, old])), undefined);
+  const receipt = proof({ payment_id: old.id, nominal_date: old.date, payment_date: old.date, amount_cents: 10000 });
+  assert.equal(subscriptionPriceChange(subscription([original, old], [receipt])), undefined);
+  const confirmed = { ...inputs, ledger: [original, old], reviewedPaymentMatches: [receipt] };
+  assert.equal(run(confirmed).months[0].currencies[0].amountCents, 10000n);
+
+  const newPrice = charge('new-price', '2027-01-01', 14000);
+  const proposed = subscriptionPriceChange(subscription([original, old, newPrice], [receipt]));
+  assert.equal(proposed.payment.id, newPrice.id);
+  assert.equal(proposed.payment.amountCents, 14000);
 });
 
 test('candidates, manual paid marks, stale proof and inaccessible or invalid ledger rows remain uncounted', () => {

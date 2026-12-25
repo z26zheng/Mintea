@@ -149,7 +149,6 @@ test('changed evidence cannot settle a reviewed due date and a removed match sta
     { accounts: [{ ...privateChecking, visibility: 'family' }] },
     { accounts: [{ ...privateChecking, owner_user_id: 'another-member' }] },
     { plans: [{ ...plans[0], updated_at: '2026-12-21T13:00:00Z' }] },
-    { plans: [{ ...plans[0], classification: 'subscription', source_payment_id: 'detected-origin' }] },
     { reviewedPaymentMatches: [{ ...reviewedPayment, payment_date: '2026-12-14' }] },
     { ledger: [payment({ normalizedName: 'different vendor', amountCents: 1200 })] },
   ]) {

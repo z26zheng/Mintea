@@ -148,6 +148,19 @@ subscriptions. Pending charges, manual marks without a linked posting and
 payments claimed by conflicting subscriptions do not count. Missing
 evidence can leave the totals incomplete.
 
+For a subscription saved from an estimate on your private account, open
+the payment review list and compare the due date with the posting date.
+The original saved payments already count when available. A later exact
+charge from the same payee enters its posting month once you confirm it.
+For example, a December 25 charge for a January 1 renewal counts toward
+December spending. A possible payment stays in the forecast until it is
+confirmed or otherwise settled. Removing a reviewed match changes the
+subscription total and leaves the transaction intact.
+
+A price edit preserves previously confirmed charges. A final payment can
+post after cancellation if both its original and any rescheduled due date
+precede the cutoff.
+
 Verify that a changed price preserves older charges, a payment removal
 updates the applicable month and an ended subscription shows only eligible
 history. The **Next 12 months** calendar shows projected future charges.
@@ -303,8 +316,9 @@ If Mintea already recognized a charge, choose **Review payment match**.
 Check the account, due date and posted charge before confirming.
 
 - The bill must use your active private account. A manually tracked
-  subscription can qualify. An estimated subscription, a Family account
-  or a card statement uses a different review.
+  subscription can qualify. For one saved from an estimate, review
+  a later payment when a single matching charge has no competing claim.
+  Unsaved estimates, Family accounts and card statements use other reviews.
 - Choose a posted debit for the exact amount and currency within seven
   days before or after the due date. A move changes that window. The
   original date still identifies the occurrence and its scheduled price.

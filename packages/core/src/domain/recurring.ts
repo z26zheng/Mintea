@@ -405,6 +405,7 @@ export type BillEvent = RecurringOccurrence<VisibleBill> & {
   nominalDate: IsoDate;
   override?: BillOccurrenceRow;
   reviewedPaymentMatch?: ReviewedBillPaymentMatch;
+  reviewableDetectedPayment?: BillPayment;
   hasPossibleMatch?: boolean;
   hasPossibleScheduleOverlap?: boolean;
   possiblePayments?: BillPayment[];
@@ -412,7 +413,6 @@ export type BillEvent = RecurringOccurrence<VisibleBill> & {
 
 function isReviewedBillPaymentAccount(plan: BillPlanRow, account?: BillAccount) {
   return account && account.id === plan.account_id && !plan.card_account_id && isActiveBillAccount(account) &&
-    !(plan.classification === 'subscription' && plan.source_payment_id) &&
     account.visibility === 'private' && account.owner_user_id === plan.user_id && account.household_id === plan.household_id &&
     account.currency?.trim().toUpperCase() === plan.currency;
 }
@@ -425,6 +425,7 @@ export function canReviewBillPaymentMatch(event: BillEvent, account?: BillAccoun
   const plan = event.bill.plan;
   if (!plan || plan.state !== 'tracked' || !isReviewedBillPaymentAccount(plan, account)) return false;
   if (event.reviewedPaymentMatch) return true;
+  if (isDetectedSubscription(plan) && !event.reviewableDetectedPayment) return false;
   // Removal appends this payment to the list so inference cannot reattach it.
   if ((event.override?.ignored_payment_ids?.length ?? 0) >= BILL_IGNORED_PAYMENT_LIMIT) return false;
   const due = event.override?.moved_date ?? event.nominalDate;
@@ -877,10 +878,12 @@ export function reviewOverdueBills(
   return [...latest.values()].sort((a, b) => b.date.localeCompare(a.date) || a.bill.name.localeCompare(b.bill.name));
 }
 
-function overlap(plan: BillPlanRow, bill: RecurringBill, reviewedPlanByPayment: ReadonlyMap<string, string>) {
+function overlap(plan: BillPlanRow, bill: RecurringBill, reviewedPlanByPayment: ReadonlyMap<string, string>,
+  confirmedRenewals: ReadonlySet<string>,
+) {
   if (plan.account_id !== bill.accountId || plan.currency !== bill.currency) return 0;
   const historyIds = new Set(plan.evidence_ids.filter((id) => (reviewedPlanByPayment.get(id) ?? plan.id) === plan.id));
-  return bill.payments.filter(({ id }) => historyIds.has(id)).length;
+  return bill.payments.filter(({ id }) => historyIds.has(id) || confirmedRenewals.has(id)).length;
 }
 
 function plausibleSubscriptionCharge(amount: number, expected: number): boolean {
@@ -891,10 +894,22 @@ function isManualSubscription(plan: BillPlanRow) {
   return plan.classification === 'subscription' && !plan.source_payment_id;
 }
 
+function isDetectedSubscription(plan: BillPlanRow) {
+  return plan.classification === 'subscription' && Boolean(plan.source_payment_id);
+}
+
 function occurrenceMatchAmount(plan: BillPlanRow, nominalDate: IsoDate): number {
   const period = isManualSubscription(plan)
     ? plan.subscription_price_history?.find(({ before }) => nominalDate < before) : undefined;
   return period?.amount_cents ?? plan.amount_cents;
+}
+
+function reviewedPaymentMatchesAmount(plan: BillPlanRow, match: ReviewedBillPaymentMatch) {
+  // A detected renewal was exact when it was confirmed. Its receipt retains
+  // the posted amount when the scheduled price changes.
+  return isDetectedSubscription(plan)
+    ? Number.isSafeInteger(match.amount_cents) && match.amount_cents > 0
+    : match.amount_cents === occurrenceMatchAmount(plan, match.nominal_date);
 }
 
 type SubscriptionSpending = { id: string; name: string; ended: boolean; amountCents: bigint; payments: BillPayment[] };
@@ -934,7 +949,7 @@ export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentM
   const saved = new Map<string, Claim | null>();
   const subscriptionClaims = new Set<string>();
   let incomplete = truncated || (!reviewedPaymentMatches && [...active.values()].some((plan) =>
-    isManualSubscription(plan) && isReviewedBillPaymentAccount(plan, visible.get(plan.account_id!))));
+    plan.classification === 'subscription' && isReviewedBillPaymentAccount(plan, visible.get(plan.account_id!))));
 
   function include(claims: Map<string, Claim | null>, plan: BillPlanRow, { id, date, amountCents }: BillPayment) {
     if (plan.classification === 'subscription') subscriptionClaims.add(id);
@@ -963,8 +978,9 @@ export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentM
         (mark?.updated_at ?? null) !== match.occurrence_revision || (mark && mark.status !== 'expected') ||
         mark?.ignored_payment_ids.includes(id) || !isPosted(payment) ||
         (plan.cancellation_effective_date && (nominal >= plan.cancellation_effective_date || due >= plan.cancellation_effective_date)) ||
+        (isDetectedSubscription(plan) && live?.splitParent) ||
         !(Math.abs(dayNumber(date) - dayNumber(due)) <= 7) || !billScheduleDates(plan, { start: nominal, end: nominal }).length ||
-        occurrenceMatchAmount(plan, nominal) !== amountCents || (live &&
+        !reviewedPaymentMatchesAmount(plan, match) || (live &&
           (live.accountId !== plan.account_id || live.date !== date || live.amountCents !== amountCents || !isInBillCurrency(live, plan.currency)))) {
       if (plan.classification === 'subscription') incomplete = true;
       continue;
@@ -1133,9 +1149,11 @@ export function buildRecurringWorkspace({
   const occurrenceKey = (billId: string, day: string) => `${billId}/${day}`;
   const reviewedByOccurrence = new Map<string, { match: ReviewedBillPaymentMatch; payee: string | undefined }>();
   const reviewedPlanByPayment = new Map<string, string>();
+  const priorRenewalsByPlan = new Map<string, Map<string, { nominalDate: IsoDate; payment: LedgerBillPayment }>>();
   let reconciledPaymentMatches = reviewedPaymentMatches;
   if (reviewedPaymentMatches?.length) {
     const knownPayments = new Map(availableLedger.map((payment) => [payment.id, payment]));
+    const historyStart = addBillMonths(today, -37);
     // Tracking and ledger queries can arrive in either order. Only a row
     // actually observed at a different revision invalidates a saved match here.
     reconciledPaymentMatches = reviewedPaymentMatches.filter(({ payment_id, payment_revision }) => {
@@ -1148,9 +1166,15 @@ export function buildRecurringWorkspace({
     for (const match of reconciledPaymentMatches) {
       const plan = planById.get(match.bill_id);
       const account = plan?.account_id ? activeAccounts.get(plan.account_id) : undefined;
-      if (!plan || plan.updated_at !== match.plan_revision || !isReviewedBillPaymentAccount(plan, account) || match.payment_date > today ||
-          match.amount_cents !== occurrenceMatchAmount(plan, match.nominal_date)) continue;
-      const occurrence = schedules.get(plan.id)?.find(({ nominalDate }) => nominalDate === match.nominal_date);
+      if (!plan || plan.state !== 'tracked' || plan.updated_at !== match.plan_revision ||
+          !isReviewedBillPaymentAccount(plan, account) || match.payment_date > today ||
+          !reviewedPaymentMatchesAmount(plan, match)) continue;
+      const nominalDate = match.nominal_date;
+      let occurrence = schedules.get(plan.id)?.find((date) => date.nominalDate === nominalDate);
+      if (!occurrence && isDetectedSubscription(plan) && billScheduleDates(plan, { start: nominalDate, end: nominalDate }).length) {
+        const override = byPlan.get(plan.id)?.find((mark) => mark.nominal_date === nominalDate);
+        occurrence = { nominalDate, date: override?.moved_date ?? nominalDate, override };
+      }
       if (!occurrence || (occurrence.override?.updated_at ?? null) !== match.occurrence_revision ||
           (occurrence.override && occurrence.override.status !== 'expected') ||
           occurrence.override?.ignored_payment_ids.includes(match.payment_id) ||
@@ -1158,12 +1182,18 @@ export function buildRecurringWorkspace({
             occurrence.nominalDate >= plan.cancellation_effective_date)) ||
           !(Math.abs(dayNumber(match.payment_date) - dayNumber(occurrence.date)) <= 7)) continue;
       const live = knownPayments.get(match.payment_id);
+      if (isDetectedSubscription(plan) && live?.splitParent) continue;
       if (live && (live.accountId !== plan.account_id || live.date !== match.payment_date || live.amountCents !== match.amount_cents ||
           !isInBillCurrency(live, plan.currency))) continue;
       const key = occurrenceKey(plan.id, occurrence.nominalDate);
       if (reviewedPlanByPayment.has(match.payment_id) || reviewedByOccurrence.has(key)) continue;
       reviewedPlanByPayment.set(match.payment_id, plan.id);
       reviewedByOccurrence.set(key, { match, payee: live?.payee });
+      if (isDetectedSubscription(plan) && live && live.updatedAt === match.payment_revision && live.date >= historyStart) {
+        const renewals = priorRenewalsByPlan.get(plan.id) ?? new Map();
+        renewals.set(live.id, { nominalDate, payment: live });
+        priorRenewalsByPlan.set(plan.id, renewals);
+      }
     }
   }
   const activeLedger = availableLedger.filter(({ accountId }) => activeAccounts.has(accountId));
@@ -1178,8 +1208,9 @@ export function buildRecurringWorkspace({
   for (const plan of [...plans].sort((a, b) => b.evidence_ids.length - a.evidence_ids.length)) {
     if (plan.card_account_id) continue;
     const candidates = detected.filter((bill) => !used.has(bill.id));
+    const confirmedRenewals = new Set(priorRenewalsByPlan.get(plan.id)?.keys());
     const matches = candidates.flatMap((bill) => {
-      const shared = overlap(plan, bill, reviewedPlanByPayment);
+      const shared = overlap(plan, bill, reviewedPlanByPayment, confirmedRenewals);
       return shared ? [{ bill, shared }] : [];
     }).sort((a, b) => b.shared - a.shared);
     const manual = !matches.length ? candidates.filter((bill) => matchesPlanSchedule(plan, bill)) : [];
@@ -1265,6 +1296,8 @@ export function buildRecurringWorkspace({
   const suggestions = unmatchedEstimates.filter(({ nextDate }) => nextDate >= today);
   const visibleTracked = tracked.filter(({ plan }) => plan?.state === 'tracked');
   const possibleMatches = new Map<BillEvent, LedgerBillPayment[]>();
+  const detectedRenewalCandidates = new Map<BillEvent, LedgerBillPayment[]>();
+  const detectedRenewalClaims = new Map<string, number>();
   const priceCandidates = new Map<BillEvent, LedgerBillPayment[]>();
   const priceClaims = new Map<string, number>();
   const cancellationCandidates: { bill: VisibleBill; payment: LedgerBillPayment }[] = [];
@@ -1285,6 +1318,8 @@ export function buildRecurringWorkspace({
     const linkedPayees = new Set(historyByPlan.get(plan.id)!.map(({ payee }) => payee));
     if (plan.cancellation_payee_key) linkedPayees.add(plan.cancellation_payee_key);
     const account = activeAccounts.get(bill.accountId);
+    const canReviewDetectedRenewal = isDetectedSubscription(plan) && isReviewedBillPaymentAccount(plan, account);
+    const priorRenewals = [...(priorRenewalsByPlan.get(plan.id)?.values() ?? [])];
     const canReviewCharge = plan.classification === 'subscription' && account &&
       (!account.household_id || account.household_id === plan.household_id) &&
       (account.visibility !== 'private' || !account.owner_user_id || account.owner_user_id === plan.user_id);
@@ -1295,9 +1330,16 @@ export function buildRecurringWorkspace({
       : linkedPayees.size > 0
         ? closeAmount(payment.amountCents, plan.amount_cents)
         : payment.amountCents === plan.amount_cents;
-    const relatedPayments = plan.account_id && !plan.card_account_id ? ledger.filter((payment) =>
-      payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency) &&
-      (linkedIds.has(payment.id) || ((canReviewCharge || matchesAmount(payment)) && samePayee(payment))),
+    const accountPayments = plan.account_id && !plan.card_account_id ? ledger.filter((payment) =>
+      payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency),
+    ) : [];
+    const relatedPayments = accountPayments.filter((payment) =>
+      linkedIds.has(payment.id) || ((canReviewCharge || matchesAmount(payment)) && samePayee(payment)),
+    );
+    const renewalPayments = canReviewDetectedRenewal ? accountPayments.filter((payment) =>
+      payment.date <= today && !payment.splitParent &&
+      !recordedPaymentOwners.has(payment.id) && !belongsToAnotherDetectedSchedule(payment.id, plan.id) &&
+      (linkedPayees.has(payment.payee) || priorRenewals.some((prior) => prior.payment.payee === payment.payee)),
     ) : [];
     for (const { nominalDate, date, override } of schedules.get(plan.id) ?? []) {
       const expectedAmount = occurrenceMatchAmount(plan, nominalDate);
@@ -1368,6 +1410,17 @@ export function buildRecurringWorkspace({
         continue;
       }
       events.push(event);
+      if (renewalPayments.length && event.status === 'expected') {
+        const candidates = renewalPayments.filter((payment) =>
+          payment.amountCents === expectedAmount && !override?.ignored_payment_ids.includes(payment.id) &&
+          Math.abs(dayNumber(payment.date) - dayNumber(date)) <= 7 &&
+          (linkedPayees.has(payment.payee) || priorRenewals.some((prior) => prior.nominalDate < nominalDate &&
+            prior.payment.date < payment.date && prior.payment.payee === payment.payee)));
+        if (candidates.length) {
+          detectedRenewalCandidates.set(event, candidates);
+          for (const { id } of candidates) detectedRenewalClaims.set(id, (detectedRenewalClaims.get(id) ?? 0) + 1);
+        }
+      }
       const historicalPrice = manualSubscription && newestPriceBoundary && nominalDate < newestPriceBoundary;
       const eligible = manualSubscription ? matches.filter((payment) =>
         (!historicalPrice || payment.normalizedName === normalizedName) &&
@@ -1427,6 +1480,20 @@ export function buildRecurringWorkspace({
     }
   }
 
+  for (const [event, [payment, alternative]] of detectedRenewalCandidates) {
+    if (!payment || alternative) continue;
+    const settlesThisDate = event.paymentId === payment.id;
+    if (settlesThisDate || (!event.paymentId && !event.hasPossibleMatch && !claimed.has(payment.id) &&
+        !cancellationClaims.has(payment.id) && detectedRenewalClaims.get(payment.id) === 1)) {
+      const { id, date, amountCents } = payment;
+      event.reviewableDetectedPayment = { id, date, amountCents };
+      if (!settlesThisDate) {
+        event.hasPossibleMatch = true;
+        event.possiblePayments = [event.reviewableDetectedPayment];
+      }
+    }
+  }
+
   for (const [event, candidates] of priceCandidates) {
     const changes = candidates.filter(({ id }) => !claimed.has(id));
     if (!changes.length) continue;
@@ -1476,9 +1543,15 @@ export function buildRecurringWorkspace({
     }
     bill.postedSubscriptionCharges?.sort((a, b) => b.nominalDate.localeCompare(a.nominalDate));
     const latest = bill.payments[0];
+    const priceBoundary = plan.subscription_price_history?.at(-1)?.before;
+    // Saved seed payments and confirmed receipts describe earlier prices.
+    // A payment on the date of an edit has no ordering within that day.
+    const historicalDetectedPrice = latest && isDetectedSubscription(plan) &&
+      (plan.evidence_ids.includes(latest.id) || reviewedPlanByPayment.has(latest.id) ||
+        (priceBoundary && latest.date <= priceBoundary));
     const changeThreshold = bill.plan?.classification === 'subscription'
       ? 1 : Math.max(50, Math.round(bill.estimatedAmountCents * 0.08));
-    if (latest && bill.plan && !isManualSubscription(bill.plan) &&
+    if (latest && !isManualSubscription(plan) && !historicalDetectedPrice &&
         Math.abs(latest.amountCents - bill.estimatedAmountCents) >= changeThreshold) {
       bill.amountChange = { previousCents: bill.estimatedAmountCents, latestCents: latest.amountCents };
     }

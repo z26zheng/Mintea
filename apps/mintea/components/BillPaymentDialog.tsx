@@ -77,6 +77,8 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
   const activeChoice = useRef<Payment | undefined>(undefined);
   const plan = event.bill.plan!;
   const original = event.reviewedPaymentMatch;
+  const detectedPayment = event.reviewableDetectedPayment;
+  const latestDetectedPayment = latest?.reviewableDetectedPayment;
   const remove = Boolean(original);
   const incomplete = partialHistory && !remove;
   const payment: Payment | undefined = original ?? selected;
@@ -90,7 +92,9 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
     latest.amountCents === event.amountCents && latest.bill.currency === event.bill.currency &&
     latest.bill.accountId === event.bill.accountId && latest.override?.updated_at === event.override?.updated_at &&
     (original ? Boolean(latest.reviewedPaymentMatch && sameChoice(latest.reviewedPaymentMatch, original)) :
-      latest.status === event.status && latest.paymentId === event.paymentId && !latest.reviewedPaymentMatch);
+      latest.status === event.status && latest.paymentId === event.paymentId && !latest.reviewedPaymentMatch &&
+      latestDetectedPayment?.id === detectedPayment?.id && latestDetectedPayment?.date === detectedPayment?.date &&
+      latestDetectedPayment?.amountCents === detectedPayment?.amountCents);
 
   const candidates = useQuery({
     queryKey: [...key, 'payment-candidates', plan.id, event.nominalDate, plan.updated_at, event.override?.updated_at ?? null, today],
@@ -117,7 +121,10 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
     };
   }, [authorized]);
 
-  const choices = candidates.data ?? [];
+  const choices = detectedPayment
+    ? (candidates.data ?? []).filter((row) => row.payment_id === detectedPayment.id && row.payment_date === detectedPayment.date &&
+        row.amount_cents === detectedPayment.amountCents)
+    : candidates.data ?? [];
   const unavailable = !remove && (candidates.isError || candidates.isPaused);
   const reading = !remove && (candidates.isPending || candidates.isFetching || candidates.isPlaceholderData);
   const stale = !current || (payment && (!matchesDate(payment, event, today) ||

@@ -41,41 +41,70 @@ const reasonLabels: Record<SubscriptionReviewReason, string> = {
 const subdued = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 
-export function SubscriptionSpendingReview({ history, busy, onOpenPayment }: {
-  history: SubscriptionSpendingHistory; busy: boolean; onOpenPayment: (id: string) => void;
+export function SubscriptionSpendingReview({ history, busy, onOpenPayment, paymentReview }: {
+  history?: SubscriptionSpendingHistory | undefined; busy: boolean; onOpenPayment: (id: string) => void;
+  paymentReview?: BillActions['paymentReview'];
 }) {
   const { colors } = useTheme();
   const [open, setOpen] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>();
   const [expanded, setExpanded] = useState<string>();
-  const index = Math.max(0, history.months.findIndex(({ month }) => month === selectedMonth));
-  const month = history.months[index];
+  const [showReview, setShowReview] = useState(false);
+  const pending = useMemo(() => paymentReview
+    ? [...paymentReview.dates.values()].flat()
+      .flatMap((event) => event.reviewableDetectedPayment && !event.reviewedPaymentMatch
+        ? [{ event, payment: event.reviewableDetectedPayment }] : [])
+      .sort((a, b) => b.payment.date.localeCompare(a.payment.date) || a.event.bill.name.localeCompare(b.event.bill.name))
+    : [], [paymentReview]);
+  if (!history) return null;
+  const { months } = history;
+  const reviewLabel = `${pending.length} ${pending.length === 1 ? 'payment' : 'payments'} to review`;
+  const index = Math.max(0, months.findIndex(({ month }) => month === selectedMonth));
+  const month = months[index];
   function showMonth(next: number) {
-    setSelectedMonth(history.months[next]?.month);
+    setSelectedMonth(months[next]?.month);
     setExpanded(undefined);
   }
 
   return (
     <Card className="overflow-hidden">
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
-        onPress={() => { setOpen(!open); setExpanded(undefined); }}
+        onPress={() => { setOpen(!open); setExpanded(undefined); setShowReview(false); }}
         className={`min-h-14 flex-row items-center gap-3 px-4 py-3 hover:bg-ink-50 dark:hover:bg-ink-800 sm:px-5 ${focus}`}>
         <IconBadge name="receipt-outline" size={38} />
         <View className="min-w-0 flex-1 gap-0.5">
           <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">Posted subscription spending</Text>
-          <Text className={subdued}>Review verified payments by month.</Text>
+          <Text className={subdued}>{pending.length && !open ? reviewLabel : 'Review verified payments by month.'}</Text>
         </View>
         <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textMuted} />
       </Pressable>
       {open ? <View className="gap-3 border-t border-ink-100 p-4 dark:border-ink-800 sm:px-5">
-        <Text className={subdued}>Only posted payments linked to your saved subscriptions are shown. Other payments may be missing.</Text>
+        <Text className={subdued}>Totals use posted payments linked to your saved subscriptions.</Text>
         {history.incomplete ? <Text className={subdued}>Some saved payment evidence is unavailable. The totals may be incomplete.</Text> : null}
         {history.ambiguous ? <Text className={subdued}>Payments with conflicting subscription links were left out.</Text> : null}
+        {pending.length && paymentReview ? <View className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showReview }} aria-expanded={showReview}
+            accessibilityLabel={reviewLabel}
+            onPress={() => setShowReview(!showReview)} className={`min-h-11 justify-center rounded-lg ${focus}`}>
+            <Text className="font-semibold text-mint-800 dark:text-mint-300">{reviewLabel}</Text>
+          </Pressable>
+          {showReview ? <>
+            <Text className={subdued}>Confirm a posted payment to include it in your spending.</Text>
+            {pending.map(({ event, payment }) => {
+              const posted = formatFullDate(payment.date);
+              const due = formatFullDate(event.override?.moved_date ?? event.nominalDate);
+              const amount = formatMoney(payment.amountCents, { currency: event.bill.currency });
+              return <Button key={payment.id} variant="secondary" disabled={busy}
+                label={`Review ${event.bill.name} · ${amount} ${event.bill.currency} · Posted ${posted} · Due ${due}`}
+                onPress={() => paymentReview.open(event)} />;
+            })}
+          </> : null}
+        </View> : null}
         {!month ? <Text className={subdued}>No verified posted subscription payments to show.</Text> : <>
           <Text accessibilityRole="header" aria-level={3} accessibilityLiveRegion="polite"
             className="text-base font-semibold text-ink-900 dark:text-ink-50">{formatMonthLabel(month.month)}</Text>
-          {history.months.length > 1 ? <View className="flex-row flex-wrap gap-2">
-            <Button label="Earlier month" variant="secondary" disabled={index + 1 >= history.months.length} onPress={() => showMonth(index + 1)} />
+          {months.length > 1 ? <View className="flex-row flex-wrap gap-2">
+            <Button label="Earlier month" variant="secondary" disabled={index + 1 >= months.length} onPress={() => showMonth(index + 1)} />
             <Button label="Later month" variant="secondary" disabled={index === 0} onPress={() => showMonth(index - 1)} />
           </View> : null}
           {month.currencies.map(({ currency, amountCents, subscriptions }) => <View key={currency} className="gap-2">
@@ -116,11 +145,12 @@ export function SubscriptionSpendingReview({ history, busy, onOpenPayment }: {
 
 export function SubscriptionReview({
   agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, browseActive, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
-  accounts, queue, onDismissDuplicate, onRestoreDuplicates, savingsScope, savingsReady = false, savingsFocused = false, headingRef, spendingHistory,
+  accounts, queue, onDismissDuplicate, onRestoreDuplicates, savingsScope, savingsReady = false, savingsFocused = false, headingRef, spendingHistory, paymentReview,
   onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, cancellationGuide, ...actions
 }: { agenda: Agenda; today: string; busy: boolean; completeHistory: boolean; initialExpanded?: string;
   browseActive?: boolean;
   spendingHistory?: SubscriptionSpendingHistory | undefined;
+  paymentReview?: BillActions['paymentReview'];
   headingRef?: RefObject<Text | null>;
   cancellationGuide?: ReactNode;
   estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void };
@@ -284,7 +314,8 @@ export function SubscriptionReview({
         </View>
       ) : null}
 
-      {spendingHistory ? <SubscriptionSpendingReview history={spendingHistory} busy={busy} onOpenPayment={actions.onOpenPayment} /> : null}
+      <SubscriptionSpendingReview history={spendingHistory} busy={busy} onOpenPayment={actions.onOpenPayment}
+        paymentReview={paymentReview} />
       {repeats}
     </>
   );

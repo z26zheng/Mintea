@@ -1435,6 +1435,7 @@ export default function Bills() {
                 <SubscriptionReview key={`${reviewScope}:${selectedSubscription?.id ?? ''}:${activeSubscriptionVisit ?? ''}`}
                   agenda={subscriptionAgenda} today={data.today} busy={recurring.isSaving}
                   spendingHistory={recurring.subscriptionHistory}
+                  paymentReview={actions.paymentReview}
                   browseActive={activeSubscriptionVisit !== undefined}
                   headingRef={subscriptionsHeading}
                   cancellationGuide={billGuideAction('cancel')}

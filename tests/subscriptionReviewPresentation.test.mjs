@@ -78,7 +78,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
   return {
     log, focusRequests,
     render({ value = bill(), complete = true, ended = false, overlap = false, annual = true, savings = {}, firstVisit = false, spending,
-      duplicates = [], extra = [], savedAgenda } = {}) {
+      duplicates = [], extra = [], savedAgenda, paymentReview } = {}) {
       position = 0;
       const elements = [];
       function visit(element) {
@@ -93,7 +93,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
       current.possibleDuplicates = duplicates;
       for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed }).rows);
       if (spending) visit(exports.SubscriptionSpendingReview({
-        history: spending, busy: false, onOpenPayment: (id) => log.push(['charge', id]),
+        history: spending, busy: false, onOpenPayment: (id) => log.push(['charge', id]), paymentReview,
       }));
       else visit(exports.SubscriptionReview({
         agenda: current, today: TODAY, busy: false,
@@ -142,6 +142,29 @@ test('posted spending opens by month, labels incomplete evidence and links to th
   page = view.render({ spending });
   page.find('Pressable', 'Open Music payment, February 4, 2026 · $9.00 USD').onPress();
   assert.deepEqual(view.log, [['charge', 'posted-1']]);
+});
+
+test('posted spending offers a separate review for detected renewals before they are confirmed', () => {
+  const view = reviewer();
+  const subscription = bill();
+  const renewal = { bill: subscription, nominalDate: '2026-12-27', date: '2026-12-27',
+    amountCents: 2500, status: 'expected', reviewableDetectedPayment: { id: 'renewal', date: TODAY, amountCents: 2500 } };
+  const spending = { incomplete: false, ambiguous: false, months: [] };
+  const paymentReview = {
+    dates: new Map([[subscription.id, [renewal, { ...renewal, paymentId: 'confirmed', reviewedPaymentMatch: {} }]]]),
+    open: (event) => view.log.push(['review', event.reviewableDetectedPayment.id]),
+  };
+  const collapsed = view.render({ spending, paymentReview });
+  assert.match(collapsed.text, /Posted subscription spending.*1 payment to review/);
+  assert.doesNotMatch(collapsed.text, /Confirm a posted payment/);
+  collapsed.find('Pressable').onPress();
+  let page = view.render({ spending, paymentReview });
+  assert.match(page.text, /1 payment to review.*No verified posted subscription payments/);
+  assert.doesNotMatch(page.text, /\$25\.00/);
+  page.find('Pressable', '1 payment to review')?.onPress();
+  page = view.render({ spending, paymentReview });
+  page.find('Button', 'Review Annual music · $25.00 USD · Posted December 21, 2026 · Due December 27, 2026').onPress();
+  assert.deepEqual(view.log, [['review', 'renewal']]);
 });
 
 test('the public cancellation guide remains in the subscription list when nothing is tracked', () => {
