@@ -39,7 +39,7 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, sho
           <Button label="Add manual account" variant={reviewConnections ? 'ghost' : 'secondary'}
             onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} />
           {alternatives.importCsv ? (
-            <Button label="Import CSV" variant="ghost" onPress={(event) => open('/import', event.currentTarget, () => heading.current)} />
+            <Button label="Import statements" variant="ghost" onPress={(event) => open('/import', event.currentTarget, () => heading.current)} />
           ) : null}
         </View>
       ) : null}

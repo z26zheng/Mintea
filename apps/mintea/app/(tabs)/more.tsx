@@ -12,7 +12,7 @@ const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const groupHeading = 'px-1 text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50';
 const hover = 'hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800/70 dark:active:bg-ink-800';
 const files = [
-  { href: '/import', label: 'Import CSV', icon: 'cloud-upload-outline' },
+  { href: '/import', label: 'Import statements', icon: 'cloud-upload-outline' },
   { href: '/export', label: 'Export data', icon: 'download-outline' },
 ] as const;
 

@@ -23,10 +23,19 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
-    aliases: 'upload csv excel monarch money rocket rocketmoney mint apple card file duplicates switch',
+    aliases: 'upload csv ofx qfx excel monarch money rocket rocketmoney mint apple card file duplicates switch',
     paragraphs: [
-      'Export a transactions CSV from your bank or finance app. Open Import in Transactions or choose Import CSV on the first account screen. You can create a manual account while your file is open.',
+      'In Activity, choose Import. You can also choose Import statements on the first account screen. Use a CSV from your bank or finance app, or an OFX or QFX statement with one bank account or card. You can add a manual account while your file is open.',
       'Choose a destination for each source account. Match the columns and check the dates, currency and direction of one purchase. Mintea sets aside possible duplicates and charges that may still be pending. Review those matches before importing again.',
+    ], command: 'import',
+  },
+  {
+    id: 'simplefin', group: 'Getting started', title: 'Can I use another service if Plaid misses my bank?',
+    aliases: 'simple fin simplefin bridge bank feed alternate bank connector other bank provider',
+    paragraphs: [
+      'Bank coverage varies. CSV, OFX and QFX files are free to import. SimpleFIN Bridge is a separate paid service. Existing subscribers can open SimpleFIN in Import where available.',
+      'Add your own manual bank or card account first. Paste a one-time setup token from SimpleFIN. Never enter your bank password here. Request a preview to see up to 30 days of posted transactions. You can refresh once an hour.',
+      'Review each source and destination. Importing keeps your manual balance unchanged. Leaving Import or switching apps clears the preview. To remove saved access, choose Forget SimpleFIN connection in Import and revoke access in SimpleFIN.',
     ], command: 'import',
   },
   {
@@ -333,9 +342,11 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'providers', group: 'Data and services', title: 'What goes to a bank or property service?',
-    aliases: 'plaid rentcast estimate address valuation credentials disconnect consent bank connection',
+    aliases: 'plaid simplefin ofx qfx rentcast estimate address valuation credentials disconnect consent bank connection',
     paragraphs: [
       'Bank linking is optional. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
+      'If you use SimpleFIN Bridge, Mintea exchanges your setup token for encrypted read-only access stored on its server. Only you can request a preview. Importing to a shared account makes the imported transactions visible to people with access to that account.',
+      'Forget the connection in Import to erase saved access. Leaving the household or deleting your account also removes that access. Revoke the authorization separately in SimpleFIN. Disconnecting leaves imported entries in Activity.',
       'For posted transactions, Mintea keeps the latest date, amount and currency it receives from the bank separately from your edits. This lets you compare an eligible purchase with your saved version before restoring a value.',
       'Use Settings → Banks to review a disconnection and what happens to saved history. For a property, you can enter a value manually. Requesting a RentCast estimate sends the property address to RentCast.',
     ], command: 'bank-settings',

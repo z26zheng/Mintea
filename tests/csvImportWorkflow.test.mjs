@@ -70,6 +70,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const departures = [];
   const modalOpeners = [];
   const hardware = new Set();
+  const appState = new Set();
   const browser = new EventTarget();
   browser.navigation = new EventTarget();
   browser.location = new URL('https://example.test/import');
@@ -126,6 +127,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     'react-native': {
       Pressable: 'Pressable', Text: 'Text', View: 'View', useWindowDimensions: () => dimensions,
       Platform: { OS: os }, Keyboard: { dismiss() {} },
+      AppState: { currentState: 'active', addEventListener: (_, listener) => {
+        appState.add(listener);
+        return { remove: () => appState.delete(listener) };
+      } },
       BackHandler: { addEventListener: (name, listener) => {
         assert.equal(name, 'hardwareBackPress');
         hardware.add(listener);
@@ -180,6 +185,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/CsvImportCategories': { CsvImportCategories: 'CsvImportCategories' },
     '../../components/CsvImportChecklist': { CsvImportChecklist: 'CsvImportChecklist' },
     '../../components/CsvPurchaseOverlaps': { CsvPurchaseOverlaps: 'CsvPurchaseOverlaps' },
+    '../../components/SimplefinConnection': { SimplefinConnection: 'Bridge', SimplefinStatementActions: 'BridgeActions' },
     '../../components/CsvSourceAccountPicker': { CsvSourceAccountPicker: 'CsvSourceAccountPicker' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/useDraftExit': draftExit,
@@ -249,6 +255,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     },
     expireSourcePicker() { recoverSourcePicker(); },
     back() { return [...hardware].reverse().some((listener) => listener()); },
+    background() { for (const listener of appState) listener('background'); },
     browserBack() {
       return browser.navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
         destination: { index: 1, sameDocument: true }, navigationType: 'traverse',
@@ -289,6 +296,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         close: nodes.find(({ type }) => type === 'ModalHeader')?.props,
         confirmation: nodes.find(({ type }) => type === 'LedgerActionDialog')?.props,
         accountPicker: nodes.find(({ type }) => type === 'AccountPicker')?.props,
+        bridge: nodes.find(({ type }) => type === 'Bridge')?.props,
+        bridgeActions: nodes.find(({ type }) => type === 'BridgeActions')?.props,
         sourcePicker: nodes.find(({ type }) => type === 'CsvSourceAccountPicker')?.props,
         columnMapping: nodes.find(({ type }) => type === 'CsvColumnMapping')?.props,
         singleAccount: nodes.find(({ type, props }) => type === 'Pressable' && props.accessibilityRole === 'checkbox' &&
@@ -311,6 +320,60 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     },
   };
 }
+
+test('SimpleFIN previews select only matching member-owned manual accounts and require review before posting', async () => {
+  const family = { ...account, id: 'family', visibility: 'family' };
+  const other = { ...family, id: 'other', owner_user_id: 'partner' };
+  const linked = { ...account, id: 'plaid', is_manual: false };
+  const euro = { ...account, id: 'euro', type: 'credit', currency: 'EUR' };
+  const checking = { name: 'First bank', currency: 'USD', balanceCents: 2500, transactions: [
+    { date: '2026-12-12', amountCents: -149, description: 'Coffee' },
+    { date: '2026-12-21', amountCents: 2199, description: 'Return' },
+  ] };
+  const card = { ...checking, name: 'Second bank', currency: 'EUR' };
+  const snapshot = { accounts: [checking, card], skippedPendingCount: 1, warnings: [] };
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([account, family, other, linked, euro], statement, undefined, os);
+    const initial = view.show();
+    initial.bridge.onBusyChange(true);
+    assert.equal(view.show().button('Choose statement file').disabled, true);
+    initial.bridge.onBusyChange(false);
+    view.show().bridge.onChoose(checking, snapshot);
+    const first = view.show();
+    assert.deepEqual(first.accountPicker.accounts.map(({ id }) => id).sort(), ['family','manual-checking']);
+    assert.equal(first.singleAccount.disabled, true);
+    assert.equal(first.button('Add manual account'), undefined);
+    assert.equal(view.requests.length, 0);
+    first.bridgeActions.onChange(card);
+    assert.deepEqual(view.show().accountPicker.accounts.map(({ id }) => id), ['euro']);
+    view.show().bridgeActions.onChange(checking);
+    view.show().accountPicker.onSelect(family);
+    assert.match(view.show().text, /Family members with account access/);
+    view.show().singleAccount.onPress();
+    view.show().button('Preview import').onPress();
+    const request = view.requests.at(-1);
+    assert.equal(request.approval, undefined);
+    assert.equal(request.input.accountId, 'family');
+    assert.deepEqual(request.input.rows.map(({ amountCents }) => amountCents), [-149,2199]);
+    assert.doesNotMatch(JSON.stringify(request.input), /First bank|Second bank|2500|SimpleFIN/);
+    await view.complete({ plan: { toImport: request.input.rows, duplicates: [], possibleMatches: [],
+      pendingMatches: [], rows: request.input.rows }, imported: 0, changed: false });
+    assert.equal(view.show().button('Import 2 transactions').disabled, false);
+    if (os === 'web') {
+      view.show().button('Import 2 transactions').onPress();
+      assert.deepEqual(view.requests.at(-1).approval.approved, [2,3]);
+    } else {
+      const stale = view.show().button('Import 2 transactions');
+      view.background();
+      const restored = view.show();
+      assert.ok(restored.bridge);
+      assert.equal(restored.preview, undefined);
+      assert.match(restored.error.message, /cleared for privacy/);
+      stale.onPress();
+      assert.equal(view.requests.length, 1);
+    }
+  }
+});
 
 test('OFX and QFX use the reviewed import path and require confirmation for the matching destination', async () => {
   const card = { ...account, id: 'private-card', type: 'credit' };

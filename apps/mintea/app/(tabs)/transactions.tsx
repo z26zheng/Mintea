@@ -2222,7 +2222,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                             : accountActivity ? (filteredAccountId ? 'Add a transaction to this account.' : null)
                             : setup === 'empty' && canImport ? 'Add a cash, checking or card account here or create one while importing a CSV.'
                               : setup ? ACTIVITY_SETUP_HELP[setup]
-                              : entryBlocked ? null : canImport ? 'Import a CSV or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
+                              : entryBlocked ? null : canImport ? 'Import a statement or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
                     </Text>
                   )}
                   {state.scope !== 'activity' || search || staleFilters.length ? (

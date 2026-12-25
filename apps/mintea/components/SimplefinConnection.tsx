@@ -7,15 +7,16 @@ import { formatExactMoney, formatFullDate, profileQuery, type MinteaClient } fro
 import { useAuth } from '../lib/auth';
 import {
   requestSimplefin, SimplefinClientError, simplefinWarningCopy,
-  type SimplefinAction, type SimplefinPreviewAccount, type SimplefinResult, type SimplefinScope,
+  type SimplefinAction, type SimplefinPreviewAccount, type SimplefinResult, type SimplefinScope, type SimplefinSnapshot,
 } from '../lib/simplefin';
 import { PublicResourceLink } from './PublicResources';
 import { Button, ErrorNotice, Field } from './ui';
 
 type SimplefinConnectionProps = {
   disabled: boolean;
-  onChoose: (account: SimplefinPreviewAccount) => void;
+  onChoose: (account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) => void;
   onBusyChange?: (busy: boolean) => void;
+  destinationCurrencies?: readonly string[];
 };
 
 type OpenPanel = { session: object; ownerId: string; controller: AbortController; revision: number };
@@ -24,7 +25,29 @@ const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const balanceHeading = 'text-base font-semibold text-ink-900 dark:text-ink-50';
 const bridge = 'https://bridge.simplefin.org/';
 
-export function SimplefinConnection({ disabled, onChoose, onBusyChange }: SimplefinConnectionProps) {
+export function SimplefinStatementActions({ snapshot, account, currencies, disabled, onChange, onClear }: {
+  snapshot: SimplefinSnapshot; account: SimplefinPreviewAccount; currencies: readonly string[]; disabled: boolean;
+  onChange: (account: SimplefinPreviewAccount) => void; onClear: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const alternatives = snapshot.accounts.filter((candidate) => candidate !== account && candidate.transactions.length &&
+    currencies.includes(candidate.currency));
+  return (
+    <View className="gap-2">
+      <Text className={detail}>Import adds reviewed transactions only. Your account balance stays unchanged.</Text>
+      {snapshot.warnings.length > 0 ? <Text className={detail}>SimpleFIN reported a problem. Some transactions or accounts may be missing.</Text> : null}
+      {alternatives.length ? <Button label={expanded ? 'Hide other accounts' : 'Review another SimpleFIN account'}
+        variant="secondary" disabled={disabled} onPress={() => setExpanded(!expanded)} /> : null}
+      {expanded ? alternatives.map((candidate, index) => (
+        <Button key={index} label={`${candidate.name} · ${candidate.currency} · ${candidate.transactions.length} posted`}
+          variant="secondary" disabled={disabled} onPress={() => onChange(candidate)} />
+      )) : null}
+      <Button label="Clear SimpleFIN preview" variant="ghost" disabled={disabled} onPress={onClear} />
+    </View>
+  );
+}
+
+export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinationCurrencies }: SimplefinConnectionProps) {
   const { client, session, sessionScope, queryViewer, mfaStatus, isSigningOut, retainingSession, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const navigation = useNavigation();
@@ -103,10 +126,11 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange }: Simple
           {householdId && ownerId ? <ConnectionPanel key={panel.revision}
             client={client} scope={{ ownerId, householdId }} signal={panel.controller.signal}
             isCurrent={isPanelCurrent} disabled={disabled} onBusyChange={onBusyChange}
-            onChoose={(account) => {
+            {...(destinationCurrencies ? { destinationCurrencies } : {})}
+            onChoose={(account, snapshot) => {
               if (disabled || !isPanelCurrent()) return;
               close();
-              onChoose(account);
+              onChoose(account, snapshot);
             }} />
             : profile.isError || profile.isPaused
               ? <ErrorNotice message="Could not verify your household." onRetry={disabled ? undefined : () => { void profile.refetch(); }} />
@@ -117,7 +141,7 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange }: Simple
   );
 }
 
-function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyChange, onChoose }: SimplefinConnectionProps & {
+function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyChange, onChoose, destinationCurrencies }: SimplefinConnectionProps & {
   client: MinteaClient;
   scope: SimplefinScope;
   signal: AbortSignal;
@@ -198,6 +222,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
       {result && !result.enabled ? <Text className={detail}>SimpleFIN is currently unavailable in this workspace.</Text> : null}
       {result?.enabled && !connectionId ? <>
         <PublicResourceLink href={bridge} label="Manage an existing SimpleFIN account" />
+        <Text className={detail}>Mintea saves encrypted read-only access until you disconnect. Only you can request a preview. No transfers or automatic imports.</Text>
         <Field label="One-time SimpleFIN setup token" value={token} onChangeText={setToken} secureTextEntry
           autoComplete="off" textContentType="none" autoCapitalize="none" autoCorrect={false}
           maxLength={2048} editable={!stopped} />
@@ -206,9 +231,10 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
       </> : null}
       {connectionId ? <>
         {result.enabled ? <View className="gap-2">
-          <Text className={detail}>Preview up to 30 days of posted transactions. Choose an account to review its transactions before importing.</Text>
+          <Text className={detail}>Preview 30 days of posted transactions, at most once an hour. You can review multiple accounts from the same preview. Leaving Import clears it.</Text>
+          {destinationCurrencies?.length === 0 ? <Text className={detail}>Add a manual bank or card account of your own before previewing.</Text> : null}
           <Button label={snapshot ? 'Refresh preview' : 'Preview transactions'} variant="secondary"
-            disabled={stopped || waiting || confirmForget} loading={busy === 'read'}
+            disabled={stopped || waiting || confirmForget || destinationCurrencies?.length === 0} loading={busy === 'read'}
             onPress={() => void run({ action: 'read', connectionId })} />
           {waiting ? <Text className={detail}>Refresh available {new Date(refreshTime).toLocaleString()}.</Text> : null}
         </View> : null}
@@ -241,8 +267,10 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
             {formatExactMoney(account.availableBalanceCents, account.currency)} available on that date
           </Text> : null}
           <Text className={detail}>{account.transactions.length} posted {account.transactions.length === 1 ? 'transaction' : 'transactions'}</Text>
-          <Button label="Review this account" variant="secondary" disabled={stopped || !account.transactions.length}
-            onPress={() => { if (!working.current && !current.current.disabled && current.current.isCurrent()) onChoose(account); }} />
+          {destinationCurrencies && !destinationCurrencies.includes(account.currency)
+            ? <Text className={detail}>No eligible manual bank or card account in {account.currency}.</Text>
+            : <Button label="Review this account" variant="secondary" disabled={stopped || !account.transactions.length}
+              onPress={() => { if (!working.current && !current.current.disabled && current.current.isCurrent()) onChoose(account, snapshot); }} />}
         </View>)}
         <Button label="Clear preview" variant="ghost" disabled={stopped}
           onPress={() => setResult((previous) => previous && { ...previous, snapshot: null })} />

@@ -1366,6 +1366,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     'selected navigator', screenLayout({ route, children: createElement('p', null, 'private spending') }),
     tabBar({ state: { routes: [route], index: 0 } })), { Screen: empty });
   const { default: TabLayout } = loadRoute('app/(tabs)/_layout.tsx', {
+    'react-native': { Platform: { OS: 'web' } },
     'expo-router': { ...expo, Tabs }, '../../lib/theme': theme,
     '../../lib/accountAccessBoundary': gate, '../../lib/breakpoints': { useBreakpoint: () => ({}) },
     '../../lib/useAdoptDeviceTimezone': { useAdoptDeviceTimezone: empty },

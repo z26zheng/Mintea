@@ -128,7 +128,7 @@ function AddAccounts() {
       <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Add an account</Text>
       <View className="gap-2">
         <Button ref={manual} label="Add manual account" onPress={() => openModal('/account/new', manual.current, () => heading.current)} />
-        <Button ref={csv} variant="secondary" label="Import CSV" onPress={() => openModal('/import', csv.current, () => heading.current)} />
+        <Button ref={csv} variant="secondary" label="Import statements" onPress={() => openModal('/import', csv.current, () => heading.current)} />
       </View>
       <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
         <PlaidConnectOptions primaryLabel="Connect a bank" primaryVariant="secondary" hasManualActions />

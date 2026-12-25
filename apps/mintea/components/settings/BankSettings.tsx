@@ -13,6 +13,7 @@ import {
 import { useAuth } from '../../lib/auth';
 import { bankConnectionLabels } from '../../lib/bankConnectionLabels';
 import { bankConnectionIntent } from '../../lib/bankConnectionNavigation';
+import { useRouteModal } from '../../lib/routeModal';
 import { withQueryDeadline, withRequestDeadline } from '../../lib/requestDeadline';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { PlaidConnectOptions, PlaidConnectionFeedback } from '../PlaidConnectOptions';
@@ -250,6 +251,8 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const { client, session } = useAuth();
   const focused = useIsFocused();
   const connectionsHeading = useRef<Text>(null);
+  const importButton = useRef<View>(null);
+  const openModal = useRouteModal();
   const items = useQuery({ ...plaidItemsQuery(client), refetchOnMount: 'always',
     queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchPlaidItems(client, current), 'Could not load bank connections.'),
     networkMode: 'always', retry: false,
@@ -326,6 +329,14 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           </SettingsDisclosure>
         </Card>
       ) : null}
+      <Card className="gap-2 p-4">
+        <Text className="font-semibold text-ink-900 dark:text-ink-50">Other ways to bring in transactions</Text>
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          Import CSV, OFX or QFX files for free. If you already use SimpleFIN Bridge, open Import to manage your read-only connection.
+        </Text>
+        <Button ref={importButton} label="Import statements or manage SimpleFIN" variant="secondary" disabled={busy}
+          onPress={() => openModal('/import', importButton.current, () => connectionsHeading.current)} />
+      </Card>
       <View ref={topic === 'connections' && !bankTarget && !waitingForBankTarget ? targetRef : undefined} tabIndex={-1}
         className="min-h-11 flex-row flex-wrap items-center justify-between gap-2">
         <SettingsHeading ref={connectionsHeading}>Connections</SettingsHeading>

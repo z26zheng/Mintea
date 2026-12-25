@@ -87,6 +87,7 @@ function bankPanel() {
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: data.userId } } }) },
     '../../lib/bankConnectionLabels': { bankConnectionLabels },
     '../../lib/bankConnectionNavigation': { bankConnectionIntent },
+    '../../lib/routeModal': { useRouteModal: () => () => {} },
     '../../lib/requestDeadline': deadlines,
     '../ui': { Button: 'Button', Card: 'Card', Divider: 'Divider', ErrorNotice: 'ErrorNotice', Skeleton: 'Skeleton' },
     '../AccountRefresh': { useAccountRefresh: () => ({ refreshing: false }), RefreshFeedback: 'RefreshFeedback' },

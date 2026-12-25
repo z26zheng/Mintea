@@ -818,7 +818,7 @@ test('Transactions offers a named import action and keeps Add one click away on 
     const importAction = screen.action('Import transactions');
     const addAction = screen.action('Add transaction');
     const refreshAction = screen.action('Refresh transactions');
-    assert.match(renderedText(screen.list().props.ListEmptyComponent), /Import a CSV or add a transaction by hand\./);
+    assert.match(renderedText(screen.list().props.ListEmptyComponent), /Import a statement or add a transaction by hand\./);
     assert.equal(importAction.props.accessibilityRole, 'button');
     assert.equal(renderedText(importAction), label);
     assert.match(importAction.props.className, /min-h-11 min-w-11/);
