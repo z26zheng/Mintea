@@ -49,6 +49,7 @@ function workspace(journal = initial) {
     'react/jsx-runtime': { jsx: node, jsxs: node },
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
     '@mintea/core': { ...journalDomain, formatFullDate: (value) => value },
+    'expo-router': { Link: 'Link' },
     '../budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
     '../DateInput': { DateInput: 'DateInput' },
     '../DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
@@ -648,7 +649,7 @@ async function creditRoute({ platform = 'ios' } = {}) {
     '@mintea/core': { ...journalDomain, ...journalApi, profileQuery() {} },
     '../components/credit/CreditReportSession': { CreditReportSession: 'CreditReportSession' },
     '../components/credit/CreditReports': { CreditReports: 'CreditReports' },
-    '../components/credit/CreditScores': { CreditScores: 'CreditScores' },
+    '../components/credit/CreditScores': { CreditScores: 'CreditScores', CreditScoreHelp: 'CreditScoreHelp' },
     '../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Loading: 'Loading', ModalHeader: 'ModalHeader', Screen: 'Screen' },
     '../lib/auth': { useAuth: () => {
@@ -967,6 +968,7 @@ test('a permission failure or invalid journal clears private history and disable
     assert.equal(screen.scores(), undefined);
     assert.equal(screen.find('CreditReports').journal, null);
     assert.match(screen.find('ErrorNotice').message, /official report links/);
+    assert.ok(screen.find('CreditScoreHelp'));
     assert.doesNotMatch(screen.find('ErrorNotice').message, /private response|different-reader/);
     screen.close();
   }
@@ -1053,6 +1055,38 @@ test('score history choices next to the chart identify each source and the age o
   const empty = workspace({ ...initial, entries: [] });
   assert.ok(empty.query('Text', 'Track your credit'));
   assert.equal(empty.query('CreditOptions', label), undefined);
+});
+
+test('score guidance and new entries stay independent of the selected score history', async () => {
+  for (const journal of [initial, { ...initial, entries: [] }]) {
+    const screen = workspace(journal);
+    assert.deepEqual(screen.query('Link', 'How to find your score').href, { pathname: '/help', params: { topic: 'credit-score' } });
+    await screen.press('Pressable', 'Add a score');
+    assert.equal(screen.query('CreditOptions', 'Credit bureau').current, null);
+    assert.equal(screen.query('CreditOptions', 'Scoring model').current, null);
+    assert.equal(screen.query('DateInput', 'Score date').value, '');
+    screen.query('Field', 'Credit score').onChangeText('742');
+    await screen.press('Button', 'Save score');
+    assert.ok(screen.query('Text', 'Choose the bureau and model printed with your score.'));
+    screen.query('CreditOptions', 'Credit bureau').change('Equifax');
+    screen.query('CreditOptions', 'Scoring model').change('FICO_SCORE_8');
+    await screen.press('Button', 'Save score');
+    assert.ok(screen.query('Text', 'Enter the date shown with the score. Choose Today only if the score is dated today.'));
+    assert.deepEqual(screen.writes, []);
+    screen.query('DateInput', 'Score date').onChange('2026-12-15');
+    await screen.press('Button', 'Save score');
+    assert.deepEqual(screen.writes, [{ action: 'save', original: null, input: {
+      bureau: 'Equifax', model: 'FICO_SCORE_8', asOf: '2026-12-15', score: 742,
+    } }]);
+  }
+});
+
+test('editing a score retains the recorded source and date', async () => {
+  const screen = workspace();
+  await screen.press('Pressable', 'Edit score 700 on 2026-12-01');
+  assert.equal(screen.query('CreditOptions', 'Credit bureau').current, original.bureau);
+  assert.equal(screen.query('CreditOptions', 'Scoring model').current, original.model);
+  assert.equal(screen.query('DateInput', 'Score date').value, original.asOf);
 });
 
 test('checking an edit re-reads the journal, preserves its draft and requires review of the current score', async () => {

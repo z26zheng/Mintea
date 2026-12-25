@@ -6,7 +6,7 @@ import {
   Text, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { creditReportSite } from '@mintea/core';
+import { creditReportSite, creditScoreGuideSite } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
 import { formKeyboardDismissMode, formSubmitProps } from '../lib/formKeyboard';
@@ -138,6 +138,7 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
             {entry.paragraphs.map((paragraph) => (
               <Text selectable key={paragraph} className={`text-base leading-6 ${muted}`}>{paragraph}</Text>
             ))}
+            {entry.id === 'credit-score' ? <OfficialLink url={creditScoreGuideSite} label="Where to get credit scores · CFPB" /> : null}
             {entry.creditReportLinkLabel ? <OfficialLink url={creditReportSite} label={entry.creditReportLinkLabel} /> : null}
             {entry.billGuide ? (
               <View className="gap-2">

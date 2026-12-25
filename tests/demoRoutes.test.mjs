@@ -27,7 +27,7 @@ import { reviewRemovedAccountsCommand, workspaceCommands } from '../apps/mintea/
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
-import { creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
+import { creditReportSite, creditScoreGuideSite } from '../packages/core/src/domain/creditJournal.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { addBillDays, addBillMonths, recurringTotals } from '../packages/core/src/domain/recurring.ts';
@@ -40,7 +40,7 @@ const Wrapper = ({ children }) => children;
 const theme = { useTheme: () => ({ colors: {}, isDark: false }) };
 const recoveryResources = { PublicResourceLink: ({ href, label }) => createElement('a', { href }, label) };
 const billGuideComponents = {
-  '@mintea/core': { creditReportSite },
+  '@mintea/core': { creditReportSite, creditScoreGuideSite },
   'expo-constants': { __esModule: true, default: {} },
   '../lib/simplefin': { allowsSimplefinActivity },
   './BillProviderDirectory': {
@@ -1401,8 +1401,11 @@ test('score guidance is public and only offers a private journal link to a verif
       '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands },
       './ui': { DecorativeIcon: empty }, './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
       ...billGuideComponents,
+      './credit/CreditParts': { OfficialLink: ({ url, label }) => { links.push(url); return label; } },
     });
     const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+    assert.match(html, /Where to get credit scores · CFPB/);
+    assert.ok(links.includes('https://www.consumerfinance.gov/ask-cfpb/where-can-i-get-my-credit-scores-en-316/'));
     assert.match(html, /Where can I find my credit score.*bank or credit card app.*does not pull your credit file/s);
     assert.equal(links.includes('/credit'), state === 'verified', state);
     assert.ok(!links.includes(creditReportSite));

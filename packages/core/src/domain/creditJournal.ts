@@ -18,6 +18,7 @@ export type CreditJournal = {
   reviewRevisions: Partial<Record<CreditBureau, number>>;
 };
 
+export const creditScoreGuideSite = 'https://www.consumerfinance.gov/ask-cfpb/where-can-i-get-my-credit-scores-en-316/';
 export const creditReportSite = 'https://www.annualcreditreport.com/';
 export const creditResources = {
   Equifax: {
