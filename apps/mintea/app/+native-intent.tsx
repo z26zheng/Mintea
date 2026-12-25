@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { getLinkingURL } from 'expo-linking';
 import type { NativeIntent } from 'expo-router';
 import { Platform } from 'react-native';
@@ -6,6 +7,14 @@ import { isNativeOAuthPath } from '../lib/nativeAuth';
 import { SIGN_IN_EMAIL_CHANGE_PATH, isNativeEmailChangePath } from '../lib/signInEmailChange';
 
 export const redirectSystemPath: NonNullable<NativeIntent['redirectSystemPath']> = ({ path, initial }) => {
+  if (Platform.OS === 'ios') {
+    const plaidRedirect = Constants.expoConfig?.extra?.plaidIosLink;
+    if (typeof plaidRedirect === 'string' && path.split(/[?#]/, 1)[0] === plaidRedirect) {
+      // LinkKit already received the universal link from iOS. A cold launch
+      // has no retained Link session, so it starts at bank connection review.
+      return initial ? '/link/oauth' : null;
+    }
+  }
   // Expo Router can fall back to the root when React Native's Android read
   // times out. Use the Activity's cached URL for routing and auth alike.
   if (initial && Platform.OS === 'android' && /^(?:mintea:\/\/\/?|\/)$/.test(path)) {

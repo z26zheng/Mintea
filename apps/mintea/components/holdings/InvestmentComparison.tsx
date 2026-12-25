@@ -6,6 +6,7 @@ import {
   type AccountRow, type InvestmentBalanceSnapshot, type MinteaClient,
 } from '@mintea/core';
 import { withQueryDeadline } from '../../lib/requestDeadline';
+import { accountChoiceLabel, type AccountQualifiers } from '../../lib/accountDisambiguation';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
 import { Button, DecorativeIcon, Money } from '../ui';
@@ -27,7 +28,8 @@ function usableBalance(value: InvestmentBalanceSnapshot | undefined, currency: s
   return value?.currency === currency && Number.isSafeInteger(value.balanceCents) && value.balanceCents >= 0 ? value : undefined;
 }
 
-export function InvestmentComparison({ accounts, client, currency, today, isCurrentSession, close }: {
+export function InvestmentComparison({ accounts, qualifiers, client, currency, today, isCurrentSession, close }: {
+  qualifiers: AccountQualifiers;
   accounts: AccountRow[]; client: MinteaClient; currency: string; today: string;
   isCurrentSession: () => boolean; close: () => void;
 }) {
@@ -120,12 +122,13 @@ export function InvestmentComparison({ accounts, client, currency, today, isCurr
       <View role="group" accessibilityLabel="Investment accounts" className="gap-1">
         {eligible.map(account => {
           const chosen = selected.includes(account.id);
+          const label = accountChoiceLabel(account, qualifiers);
           const disabled = busy || (!chosen && selected.length === 2);
           return <Pressable key={account.id} accessibilityRole="checkbox" accessibilityState={{ checked: chosen, disabled }} aria-checked={chosen}
-            disabled={disabled} onPress={() => toggle(account.id)}
+            accessibilityLabel={label} disabled={disabled} onPress={() => toggle(account.id)}
             className={`min-h-12 flex-row items-center gap-2 rounded-lg px-2 py-1 ${focus} ${disabled ? 'opacity-60' : ''}`}>
             <DecorativeIcon name={chosen ? 'checkbox' : 'square-outline'} size={19} color={chosen ? '#25805F' : '#68746E'} />
-            <Text className={`min-w-0 flex-1 ${heading}`}>{account.name}</Text>
+            <Text className={`min-w-0 flex-1 ${heading}`}>{label}</Text>
           </Pressable>;
         })}
       </View>
@@ -154,7 +157,7 @@ export function InvestmentComparison({ accounts, client, currency, today, isCurr
           {notice ? <Text accessibilityRole="alert" className={muted}>{notice}</Text> : null}
           {rows.map(({ account, journal, opening, closing, flows, result }) => (
             <View key={account.id} className="gap-1 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
-              <Text accessibilityRole="header" aria-level={4} className={heading}>{account.name}</Text>
+              <Text accessibilityRole="header" aria-level={4} className={heading}>{accountChoiceLabel(account, qualifiers)}</Text>
               {!journal ? <Text className={muted}>Account data couldn’t be verified. Check recorded balances again.</Text>
                 : !validPeriod ? <Text className={muted}>Choose dates to review this account’s recorded balances.</Text>
                 : !opening || !closing ? <Text className={muted}>This account has no usable {currency} balance on {formatFullDate(!opening ? period.start : period.end)}.</Text>

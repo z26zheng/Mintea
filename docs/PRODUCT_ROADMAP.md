@@ -16,6 +16,16 @@ Session**. In the development build, the compact shortcut reads **Profile
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device.
 
+**Where is Weekly review on a phone?** When transactions need review,
+Overview puts the queue count next to Add. Open **Tools** for **Weekly
+review**. With an empty queue, the weekly action stays on the toolbar
+where it fits. Profile and privacy remain directly accessible.
+
+**What happens when I return from my bank?** Check the saved connection
+before starting another attempt. The development build includes a
+[web Sandbox return and optional iOS Universal Link](roadmap/P8-connectivity.md#returning-from-bank-sign-in).
+Provider and store verification remain open.
+
 **What if I left Mintea open somewhere else?** Search for **Sign out
 other devices** from a device you trust. Review the account and confirm.
 The current sign-in stays active. To finish here as well, choose **Sign out

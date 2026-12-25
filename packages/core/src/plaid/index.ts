@@ -14,7 +14,7 @@ import type { PlaidSyncProgress } from '../domain/plaidSync';
 
 export { plaidConnectionRefreshFeedback, syncIssueNotice, type PlaidSyncNotice } from '../domain/plaidSync';
 
-export type LinkTokenResponse = { linkToken: string; expiration: string };
+export type LinkTokenResponse = { linkToken: string; expiration: string; redirectUri?: string };
 
 /**
  * Which Link SDK will open the token.

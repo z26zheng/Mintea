@@ -11,8 +11,9 @@ const label = 'min-w-0 shrink text-center font-semibold web:[overflow-wrap:anywh
 const compactGap = 8;
 
 export const weeklyReviewLabel = 'Weekly review';
+export const compactPhoneOverviewWidth = 280;
 
-export function OverviewActions({ add, addRef, weekly, review, queue, issue, retry, width, fontScale, firstTransaction = false, needsAccount = false, controls, phoneToolbar = false }: {
+export function OverviewActions({ add, addRef, weekly, review, queue, issue, retry, width, fontScale, firstTransaction = false, needsAccount = false, controls, phoneToolbar = false, weeklyInTools = false }: {
   add: () => void;
   addRef?: Ref<View>;
   weekly: (event: GestureResponderEvent) => void;
@@ -26,6 +27,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   needsAccount?: boolean;
   controls?: ReactNode;
   phoneToolbar?: boolean;
+  weeklyInTools?: boolean;
 }) {
   const { colors } = useTheme();
   const count = review?.count ?? 0;
@@ -43,30 +45,32 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
     </View>
   ) : null;
   if (phoneToolbar) {
-    const wrap = readableWidth < (hasReview ? 286 : 274) || ((firstTransaction || needsAccount) && readableWidth < 350);
-    const showIcon = readableWidth >= 405;
-    const tight = !wrap && readableWidth < 320;
-    const touch = 'min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] flex-row items-center justify-center rounded-xl px-0.5 py-1';
-    const text = `${label} text-sm leading-[17px] ${tight ? 'tracking-tight' : ''}`;
-    const quiet = 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-900 dark:active:bg-ink-800';
+    const compact = readableWidth < compactPhoneOverviewWidth;
+    const showIcons = readableWidth >= 380;
+    const shownAdd = compact ? needsAccount ? 'Add account' : 'Add'
+      : firstTransaction && readableWidth < 320 ? 'Add transaction' : addLabel;
+    const touch = 'min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-1';
+    const text = `${label} text-sm leading-[17px]`;
     return (
       <View className="min-w-0 max-w-full gap-1.5">
-        <View accessibilityLabel="Quick actions" className={`max-w-full flex-row flex-wrap items-stretch ${showIcon ? 'gap-2' : 'gap-0.5'}`}>
+        <View accessibilityLabel="Quick actions" className="max-w-full flex-row flex-wrap items-stretch gap-1.5">
           <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={addLabel} onPress={add}
-            className={`${touch} ${wrap ? 'basis-[46%] grow' : `${tight ? 'min-w-[78px]' : 'min-w-[86px]'} max-w-[168px] flex-[1.28]`} gap-1 bg-mint-600 hover:bg-mint-700 active:bg-mint-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
-            {showIcon ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
-            <Text className={`${text} text-white`}>{addLabel}</Text>
+            className={`${touch} max-w-[192px] ${compact ? 'grow' : 'flex-[1.15]'} bg-mint-600 hover:bg-mint-700 active:bg-mint-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
+            {showIcons ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
+            <Text className={`${text} text-white`}>{shownAdd}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={weeklyReviewLabel} onPress={weekly}
-            className={`${touch} ${wrap ? 'basis-[46%] grow' : 'min-w-[50px] max-w-[132px] flex-1'} gap-1 ${quiet} ${focus}`}>
-            {showIcon ? <Ionicons name="calendar-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
-            <Text className={`${text} text-ink-900 dark:text-ink-50`}>{weeklyReviewLabel}</Text>
-          </Pressable>
-          {hasReview ? <Pressable accessibilityRole="button" accessibilityLabel={compactQueueLabel}
+          {hasReview ? <Pressable accessibilityRole="button" accessibilityLabel={queueLabel}
             accessibilityHint="Opens transactions marked for review" onPress={queue}
-            className={`${touch} ${wrap ? 'grow' : tight ? 'w-[54px] shrink-0' : 'min-w-[58px] max-w-[110px] shrink-0'} hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${focus}`}>
-            <Text className={`${text} text-mint-700 dark:text-mint-300`}>{compactQueueLabel}</Text>
-          </Pressable> : null}
+            className={`${touch} max-w-[148px] ${compact ? 'grow' : 'flex-1'} bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900 dark:active:bg-mint-900 ${focus}`}>
+            {compact ? <Ionicons name="file-tray-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
+            <Text className={`${text} text-mint-900 dark:text-mint-100`}>{compact ? visibleCount : compactQueueLabel}</Text>
+          </Pressable> : !weeklyInTools ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={weeklyReviewLabel} onPress={weekly}
+              className={`${touch} max-w-[148px] flex-1 border border-ink-200 bg-white hover:bg-ink-50 active:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
+              {showIcons ? <Ionicons name="calendar-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
+              <Text className={`${text} text-ink-900 dark:text-ink-50`}>{weeklyReviewLabel}</Text>
+            </Pressable>
+          ) : null}
           {controls}
         </View>
         {reviewError}

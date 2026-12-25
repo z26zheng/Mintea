@@ -121,29 +121,69 @@ test('opening web Link stops the deadline and explicit cancel disposes the same 
   assert.deepEqual(calls.filter(([name]) => name === 'complete'), [['complete', 'second', 'new-token']]);
 });
 
-test('a late link token cannot restore canceled setup or replace the new request', async () => {
-  const source = await readFile(new URL('../apps/mintea/lib/usePlaidConnect.ts', import.meta.url), 'utf8');
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+test('only resuming a bank return sends the full received URI to the SDK', async () => {
+  const { launcher, handlers, attempt, calls } = fixture();
+  const receivedRedirectUri = 'https://mintea.example.com/link/oauth?oauth_state_id=fixture';
+  launcher.start(attempt('initial'));
+  await flush();
+  assert.equal(Object.hasOwn(handlers[0], 'receivedRedirectUri'), false);
+  launcher.cancel();
+  await flush();
+  launcher.start({ ...attempt('initial'), receivedRedirectUri });
+  await flush();
+  assert.equal(handlers[1].token, 'initial');
+  assert.equal(handlers[1].receivedRedirectUri, receivedRedirectUri);
+  handlers[1].onLoad();
+  await flush();
+  handlers[1].onSuccess('resumed-public-token');
+  await flush();
+  assert.deepEqual(calls.filter(([name]) => name === 'complete'), [['complete', 'initial', 'resumed-public-token']]);
+});
+
+const connectSource = await readFile(new URL('../apps/mintea/lib/usePlaidConnect.ts', import.meta.url), 'utf8');
+const { outputText: connectCode } = ts.transpileModule(connectSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+
+function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready' }) {
   const updates = [];
-  const pending = [Promise.withResolvers(), Promise.withResolvers()];
-  let calls = 0;
+  const headers = [];
+  let current = true;
+  let session = { user: { id: 'reader' }, access_token: 'first-bearer', session_id: 'original-login' };
+  let readHousehold = async () => ({ data: { household_id: 'household' }, error: null });
+  const client = {
+    auth: { getSession: async () => ({ data: { session }, error: null }) },
+    from: () => ({ select: () => ({ eq: () => ({
+      setHeader: (...args) => { headers.push(args); return { single: () => readHousehold() }; },
+    }) }) }),
+  };
   const modules = {
     react: {
       useCallback: (callback) => callback,
       useRef: (current) => ({ current }),
       useState: (initial) => [initial, (value) => updates.push(value)],
     },
-    'react-native': { Platform: { OS: 'web' } },
+    'react-native': { Platform: { OS: platform } },
     '@tanstack/react-query': {
       useQueryClient: () => ({}),
       useQuery: () => ({ data: { id: 'reader', household_id: 'household' } }),
     },
-    '@mintea/core': { profileQuery: () => ({}), createLinkToken: () => pending[calls++].promise },
-    './auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '@mintea/core': { profileQuery: () => ({}), createLinkToken },
+    './auth': { useAuth: () => ({ client, session, mfaStatus, isCurrentSession: () => current }) },
+    './authSession': { localSessionId: (candidate) => candidate.session_id },
   };
   const exports = {};
-  new Function('require', 'exports', outputText)((id) => modules[id], exports);
-  const hook = exports.usePlaidConnect();
+  new Function('require', 'exports', connectCode)((id) => modules[id], exports);
+  return {
+    hook: exports.usePlaidConnect(), updates, headers,
+    replaceSession(next) { session = next; },
+    retire() { current = false; },
+    holdHousehold(promise) { readHousehold = () => promise; },
+  };
+}
+
+test('a late link token cannot restore canceled setup or replace the new request', async () => {
+  const pending = [Promise.withResolvers(), Promise.withResolvers()];
+  let calls = 0;
+  const { hook, updates } = connectFixture({ createLinkToken: () => pending[calls++].promise });
   const stale = hook.begin();
   hook.failToOpen('Setup expired.');
   const current = hook.begin();
@@ -153,4 +193,104 @@ test('a late link token cannot restore canceled setup or replace the new request
   pending[0].resolve({ linkToken: 'old-link' });
   assert.equal(await stale, null);
   assert.deepEqual(updates, afterCurrent);
+});
+
+const redirectUri = 'https://mintea.example.com/link/oauth';
+const sandboxResponse = () => ({
+  linkToken: 'link-sandbox-fixture', expiration: new Date(Date.now() + 60_000).toISOString(), redirectUri,
+});
+
+test('an explicit web redirect accepts a verified Sandbox response before handing it off', async () => {
+  const response = sandboxResponse();
+  const requests = [];
+  const { hook } = connectFixture({ createLinkToken: async (_client, options, token) => {
+    requests.push({ options, token });
+    return response;
+  } });
+  const prepared = [];
+  const token = await hook.begin({ redirectUri, itemId: 'bank', onPrepared: async (link, isCurrent) => {
+    assert.equal(isCurrent(), true);
+    prepared.push(link);
+  } });
+  assert.equal(token, response.linkToken);
+  assert.deepEqual(requests, [{ options: { redirectUri, itemId: 'bank', platform: 'web' }, token: 'first-bearer' }]);
+  assert.deepEqual(prepared, [response]);
+});
+
+test('an unverified redirect or token never reaches the handoff', async () => {
+  for (const change of [
+    { redirectUri: undefined },
+    { redirectUri: 'https://elsewhere.example.com/link/oauth' },
+    { linkToken: 'link-production-fixture' },
+    { expiration: 'missing-date' },
+    { expiration: '2000-01-01T00:00:00Z' },
+  ]) {
+    const { hook } = connectFixture({ createLinkToken: async () => ({ ...sandboxResponse(), ...change }) });
+    assert.equal(await hook.begin({ redirectUri, onPrepared: async () => assert.fail('must not prepare') }), null);
+  }
+  for (const [platform, options] of [
+    ['web', { redirectUri }],
+    ['web', { onPrepared: async () => {} }],
+    ['web', { redirectUri, onPrepared: async () => {}, phoneNumber: '+15550100000' }],
+    ['android', { redirectUri, onPrepared: async () => {} }],
+  ]) {
+    const { hook } = connectFixture({ platform, createLinkToken: async () => assert.fail('must not request Link') });
+    assert.equal(await hook.begin(options), null);
+  }
+});
+
+test('canceling before or during the handoff keeps a token from reaching the launcher', async () => {
+  const response = Promise.withResolvers();
+  const { hook } = connectFixture({ createLinkToken: () => response.promise });
+  const first = hook.begin({ redirectUri, onPrepared: async () => assert.fail('must not prepare after canceling') });
+  await flush();
+  hook.reset();
+  response.resolve(sandboxResponse());
+  assert.equal(await first, null);
+
+  const preparing = Promise.withResolvers();
+  let isCurrent;
+  const second = hook.begin({ redirectUri, onPrepared: async (_link, check) => {
+    isCurrent = check;
+    await preparing.promise;
+  } });
+  await flush();
+  assert.equal(isCurrent(), true);
+  hook.reset();
+  assert.equal(isCurrent(), false);
+  preparing.resolve();
+  assert.equal(await second, null);
+});
+
+test('a household change while creating the Link token invalidates preparation', async () => {
+  const response = Promise.withResolvers();
+  const { hook, holdHousehold } = connectFixture({ createLinkToken: () => response.promise });
+  const pending = hook.begin({ redirectUri, onPrepared: async () => assert.fail('must not store a stale launch') });
+  await flush();
+  holdHousehold(Promise.resolve({ data: { household_id: 'new-household' }, error: null }));
+  response.resolve(sandboxResponse());
+  assert.equal(await pending, null);
+});
+
+test('resume admits a refreshed bearer from the same login and rejects a replacement or stale household', async () => {
+  const { hook, headers, replaceSession, holdHousehold, retire } = connectFixture({});
+  const expected = { userId: 'reader', householdId: 'household', sessionId: 'original-login' };
+  assert.equal(hook.householdId, expected.householdId);
+  replaceSession({ user: { id: 'reader' }, access_token: 'renewed-bearer', session_id: 'original-login' });
+  assert.equal(await hook.readActiveToken(true, expected), 'renewed-bearer');
+  assert.deepEqual(headers, [['Authorization', 'Bearer renewed-bearer']]);
+  await assert.rejects(hook.readActiveToken(true, { ...expected, householdId: 'old-household' }), /sign-in changed/i);
+  replaceSession({ user: { id: 'reader' }, access_token: 'replacement', session_id: 'replacement-login' });
+  await assert.rejects(hook.readActiveToken(true, expected), /sign-in changed/i);
+
+  replaceSession({ user: { id: 'reader' }, access_token: 'renewed-bearer', session_id: 'original-login' });
+  const household = Promise.withResolvers();
+  holdHousehold(household.promise);
+  const pending = hook.readActiveToken(true, expected);
+  await flush();
+  retire();
+  household.resolve({ data: { household_id: 'household' }, error: null });
+  await assert.rejects(pending, /sign-in changed/i);
+  const unverified = connectFixture({ mfaStatus: 'checking' }).hook;
+  await assert.rejects(unverified.readActiveToken(true, expected), /sign-in changed/i);
 });

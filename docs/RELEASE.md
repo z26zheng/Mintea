@@ -576,6 +576,40 @@ scheduled operations and enabled services separately.
    welcome and alert link destinations with controlled messages before
    enabling delivery. [Vercel routes](../vercel.json) · [Public URLs](STORE_SUBMISSION.md#public-urls)
 
+## Bank connection returns
+
+Register the precise paths in the Plaid Dashboard. Keep Supabase Auth
+callbacks separate. The Edge Function uses the household’s environment
+for new connections and the saved Item’s original environment for reconnects.
+Confirm Sandbox access for the test household and any existing Item first.
+
+| Client | Configuration | Verification |
+|---|---|---|
+| Web Sandbox | On an isolated HTTPS test site set `EXPO_PUBLIC_MINTEA_SITE_URL` to the origin and `EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH=true`. Set Edge `PLAID_SANDBOX_WEB_REDIRECT_URI` to that same origin plus `/link/oauth`. | Return to the original browser tab and confirm only the original Link token is used. Check sign-out, a different household, expiry, blocked storage and a duplicate return. |
+| iOS | Use a separate `/link/ios` on the approved custom origin. Publish and verify the association, sign with Associated Domains and register the exact URI with Plaid. [iOS setup](STORE_BUILDS.md#ios-bank-return) | Check an active LinkKit session, a cold app start and a browser fallback. Only an active session may resume. |
+| Android | Register `com.mintea.app` in Plaid and confirm `PLAID_ANDROID_PACKAGE_NAME` matches the installed build. | Check return to the app and the selected connection after external sign-in. |
+
+Leave the web Sandbox switch off on shared, production and store builds.
+Production and store checks reject it. The web test flow is for a confirmed
+Sandbox household on its configured origin. It requires working browser
+storage and either Web Locks or the IndexedDB fallback. Only an opaque
+claim is shared across tabs.
+The original tab stores the temporary Sandbox Link token with its login,
+household, origin, optional connection ID and expiry. The claim is single
+use and expires after at most 15 minutes. An expired or malformed return
+opens recovery without starting a new connection. A different phone number
+continues to use the in-page flow.
+
+Existing web clients can still use `PLAID_REDIRECT_URI` on the same origin
+at `/link/oauth`. Remove stale settings. Registering a URI alone does not
+add a resume flow to legacy clients. Older deployments that reused this
+setting for iOS need the separate iOS registration. A blank iOS setting
+leaves ordinary Link available. Keep bank return addresses out of logs,
+screenshots and support tickets. Verify the deployed callback responses
+carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+
+[Plaid OAuth](https://plaid.com/docs/link/oauth/) · [Callback selection](../supabase/functions/_shared/plaidLinkCallback.ts) · [Web setup](../apps/mintea/lib/useWebPlaidFlow.ts)
+
 ## Verified email changes
 
 Leave `EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE` unset or false until

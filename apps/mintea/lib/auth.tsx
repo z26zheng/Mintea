@@ -27,6 +27,8 @@ import {
 import { homeShortcutInbox } from './homeShortcuts';
 import { clearWebSignInRecovery, noteWebSignOut } from './webSignInRecovery';
 import { takeInitialWebAuthReturn } from './webAuthStartup';
+import { clearPlaidWebAttempt } from './plaidWebReturn';
+import { takeInitialPlaidWebReturn } from './plaidWebStartup';
 import { sessionAccess, transitionAssurance, transitionCredential, type Assurance, type CredentialState } from './assuranceState';
 import {
   AUTH_INTENT_TTL_MS,
@@ -1099,6 +1101,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
       }
       const replaced = previous.session && previous.scope !== scope && event !== 'PASSWORD_RECOVERY';
+      if (Platform.OS === 'web' && (event === 'PASSWORD_RECOVERY' || (event === 'SIGNED_OUT' && !suspended) || replaced)) {
+        takeInitialPlaidWebReturn();
+        void clearPlaidWebAttempt();
+      }
       if (event === 'SIGNED_OUT' || changedUser || replaced) {
         nativeLinkSession.current += 1;
         if (!changedUser) authTask.suppress();
@@ -1592,6 +1598,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     nativeReturns.cancel();
     androidAuthReturn.current?.cancel();
     clearWebOAuthAttempt();
+    if (Platform.OS === 'web') {
+      takeInitialPlaidWebReturn();
+      void clearPlaidWebAttempt();
+    }
     const isCurrent = () => boundary.snapshot().scope === dataScope;
     let abandoned = false;
     const shared = Platform.OS === 'web' && initial.session

@@ -20,6 +20,7 @@ import {
 } from '@mintea/core';
 
 import { useAuth } from './auth';
+import { localSessionId } from './authSession';
 
 const LINK_PLATFORM: PlaidLinkPlatform =
   Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
@@ -40,12 +41,21 @@ type ConnectionFeedback = {
   afterReconnect?: boolean;
 };
 
+type PlaidLoginScope = { userId: string; householdId: string; sessionId: string };
+type BeginOptions = LinkTokenOptions & {
+  onPrepared?: (
+    link: { linkToken: string; expiration: string; redirectUri: string },
+    isCurrent: () => boolean,
+  ) => Promise<void>;
+};
+
 function usePlaidScope() {
-  const { client, session } = useAuth();
+  const { client, session, isCurrentSession, mfaStatus } = useAuth();
   const profile = useQuery({ ...profileQuery(client), enabled: Boolean(session) });
   const userId = session?.user.id;
   const householdId = profile.data?.id === userId ? profile.data?.household_id : undefined;
-  return { client, userId, householdId, scopeReady: Boolean(userId && householdId) };
+  return { client, userId, householdId, isCurrentSession, mfaStatus, scopeReady: Boolean(userId && householdId),
+    loadingHousehold: !householdId && profile.isFetching };
 }
 
 const feedbackKey = (userId?: string, householdId?: string) =>
@@ -124,29 +134,32 @@ export function usePlaidConnectionFeedback() {
  * available. A failed first import leaves a successfully connected Item intact.
  */
 export function usePlaidConnect() {
-  const { client, userId, householdId, scopeReady } = usePlaidScope();
+  const { client, userId, householdId, isCurrentSession, mfaStatus, scopeReady, loadingHousehold } = usePlaidScope();
   const queryClient = useQueryClient();
   const setupRevision = useRef(0);
   const [status, setStatus] = useState<ConnectStatus>('idle');
   const [failure, setFailure] = useState<{ message: string; reviewConnections?: boolean } | null>(null);
   const [notice, setNotice] = useState<PlaidSyncNotice | null>(null);
 
-  const readActiveToken = useCallback(async (checkHousehold: boolean) => {
+  const readActiveToken = useCallback(async (checkHousehold: boolean, expected?: PlaidLoginScope) => {
+    const changed = () => new Error('Your sign-in changed. Start a new bank connection.');
+    if (!userId || !householdId || !isCurrentSession() ||
+        (expected && (mfaStatus !== 'ready' || expected.userId !== userId || expected.householdId !== householdId))) throw changed();
     const { data, error: sessionError } = await client.auth.getSession();
     const session = data.session;
-    if (!userId || !householdId || sessionError || !session || session.user.id !== userId) {
-      throw new Error('Your sign-in changed. Start a new bank connection.');
-    }
+    if (!isCurrentSession() || sessionError || !session || session.user.id !== userId ||
+        (expected && localSessionId(session) !== expected.sessionId)) throw changed();
     const accessToken = session.access_token;
-    if (checkHousehold) {
+    if (checkHousehold || expected) {
       const { data: profile, error: profileError } = await client.from('profiles').select('household_id')
         .eq('id', userId).setHeader('Authorization', `Bearer ${accessToken}`).single();
+      if (!isCurrentSession()) throw changed();
       if (profileError || profile?.household_id !== householdId) {
         throw new Error('Could not verify your household. Start a new bank connection.');
       }
     }
     return accessToken;
-  }, [client, householdId, userId]);
+  }, [client, householdId, isCurrentSession, mfaStatus, userId]);
 
   const reset = useCallback(() => {
     setupRevision.current++;
@@ -161,7 +174,7 @@ export function usePlaidConnect() {
     setFailure({ message });
   }, []);
 
-  const begin = useCallback(async (options: LinkTokenOptions = {}, authorize?: () => Promise<string>) => {
+  const begin = useCallback(async (options: BeginOptions = {}, authorize?: () => Promise<string>) => {
     const revision = ++setupRevision.current;
     setFailure(null);
     setNotice(null);
@@ -172,21 +185,47 @@ export function usePlaidConnect() {
     }
 
     setStatus('creating-token');
+    const { onPrepared, ...linkOptions } = options;
+    const { redirectUri } = linkOptions;
+    const redirectRequested = redirectUri !== undefined || onPrepared !== undefined;
+    const isCurrent = () => revision === setupRevision.current &&
+      (!redirectRequested || (mfaStatus === 'ready' && isCurrentSession()));
+    const requireCurrent = () => {
+      if (!isCurrent()) throw new Error('This Plaid Link setup is no longer current.');
+    };
     try {
-      const accessToken = authorize ? await authorize() : undefined;
-      if (revision !== setupRevision.current) return null;
-      const { linkToken: token } = await createLinkToken(client, {
-        ...options,
+      requireCurrent();
+      if (redirectRequested &&
+          (LINK_PLATFORM !== 'web' || !redirectUri || !onPrepared || linkOptions.phoneNumber !== undefined)) {
+        throw new Error('This Plaid Link setup cannot use a web redirect.');
+      }
+      const accessToken = authorize ? await authorize() : redirectRequested ? await readActiveToken(true) : undefined;
+      requireCurrent();
+      const link = await createLinkToken(client, {
+        ...linkOptions,
         platform: LINK_PLATFORM,
       }, accessToken);
-      if (revision !== setupRevision.current) return null;
+      requireCurrent();
+      if (redirectUri && onPrepared) {
+        if (link.redirectUri !== redirectUri || typeof link.linkToken !== 'string' ||
+            !/^link-sandbox-[a-zA-Z0-9_-]{1,256}$/.test(link.linkToken) ||
+            typeof link.expiration !== 'string' || !(Date.parse(link.expiration) > Date.now())) {
+          throw new Error('Could not verify the sandbox Link response.');
+        }
+        // Token creation can outlast the household review that started it.
+        if (authorize) await authorize();
+        else await readActiveToken(true);
+        requireCurrent();
+        await onPrepared({ linkToken: link.linkToken, expiration: link.expiration, redirectUri }, isCurrent);
+        requireCurrent();
+      }
       setStatus('awaiting-user');
-      return token;
+      return link.linkToken;
     } catch {
       if (revision === setupRevision.current) failToOpen();
       return null;
     }
-  }, [client, failToOpen, scopeReady]);
+  }, [client, failToOpen, isCurrentSession, mfaStatus, readActiveToken, scopeReady]);
 
   const complete = useCallback(async (
     publicToken: string | null,
@@ -256,5 +295,6 @@ export function usePlaidConnect() {
   const isBusy = status === 'creating-token' || status === 'awaiting-user' ||
     status === 'exchanging' || status === 'syncing';
 
-  return { error: failure?.message ?? null, reviewConnections: failure?.reviewConnections, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken };
+  return { error: failure?.message ?? null, reviewConnections: failure?.reviewConnections, notice, isBusy,
+    begin, complete, reset, failToOpen, readActiveToken, householdId, loadingHousehold };
 }

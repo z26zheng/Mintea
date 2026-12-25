@@ -50,6 +50,22 @@ test('a cached Expo transform cannot silently reuse different public build setti
   ]) assert.notEqual(cacheVersion(different), version);
 });
 
+test('Sandbox bank returns are opt-in for a configured HTTPS site outside production releases', () => {
+  const optIn = { EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH: 'true' };
+  const site = { EXPO_PUBLIC_MINTEA_SITE_URL: 'https://sandbox.example.com' };
+  const configured = { ...hosted, ...site, ...optIn };
+  assert.doesNotThrow(() => cacheVersion(configured));
+  assert.notEqual(cacheVersion(configured), cacheVersion({ ...hosted, ...site }));
+  assert.throws(() => cacheVersion({ ...hosted, ...optIn }), /explicit HTTPS website/);
+  assert.throws(() => cacheVersion({ ...site, ...optIn }), /configured client/);
+  assert.throws(() => cacheVersion({ ...hosted, EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH: '1' }), /true or false/);
+  assert.throws(() => cacheVersion({ ...configured, VERCEL_ENV: 'production' }), /Disable Plaid Sandbox/);
+  const release = { ...production, ...storeContact, ...site, ...optIn };
+  assert.throws(() => checkProductionClientTarget(release), /Disable Plaid Sandbox/);
+  assert.throws(() => cacheVersion({ ...release, MINTEA_STORE_BUILD: '1' }), /Disable Plaid Sandbox/);
+  assert.doesNotThrow(() => checkProductionClientTarget({ ...release, EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH: 'false' }));
+});
+
 test('Android prebuild always delegates embedded bundle validation to Metro after an environment change', async () => {
   const { expo } = require('../apps/mintea/app.json');
   assert.ok(expo.plugins.includes('./plugins/withAndroidBundle.cjs'));
@@ -162,12 +178,47 @@ test('production builds use remote store signing and remote per-platform build c
 
 const { expo } = require('../apps/mintea/app.json');
 function evaluateExpoConfig(env, config = expo) {
-  const source = readFileSync(new URL('../apps/mintea/app.config.js', import.meta.url), 'utf8');
-  const publicClient = require('../scripts/public-client.cjs');
+  const file = new URL('../apps/mintea/app.config.js', import.meta.url);
+  const source = readFileSync(file, 'utf8');
   const module = {};
-  new Function('process', 'module', 'require', source)({ env }, module, () => publicClient);
+  new Function('process', 'module', 'require', source)({ env }, module, createRequire(file));
   return module.exports({ config });
 }
+
+test('the iOS Plaid opt-in generates one Associated Domain and a public callback URI', () => {
+  const teamId = 'AB12CD34EF';
+  const origin = 'https://mintea.example.com';
+  const env = { MINTEA_PLAID_IOS_TEAM_ID: teamId, EXPO_PUBLIC_MINTEA_SITE_URL: `${origin}/` };
+  const { configuredPlaidIosLink, PLAID_IOS_CALLBACK_PATH } = require('../scripts/plaid-ios-link.cjs');
+  assert.equal(PLAID_IOS_CALLBACK_PATH, '/link/ios');
+  assert.equal(configuredPlaidIosLink({ EXPO_PUBLIC_MINTEA_SITE_URL: origin }), null);
+  assert.deepEqual(configuredPlaidIosLink(env), {
+    teamId,
+    origin,
+    associatedDomain: 'applinks:mintea.example.com',
+    redirectUri: `${origin}/link/ios`,
+  });
+
+  const configured = evaluateExpoConfig(env);
+  assert.deepEqual(configured.ios.associatedDomains, ['applinks:mintea.example.com']);
+  assert.equal(configured.ios.bundleIdentifier, expo.ios.bundleIdentifier);
+  assert.equal(configured.extra.plaidIosLink, `${origin}/link/ios`);
+  assert.deepEqual(configured.android, expo.android);
+  assert.equal(configured.scheme, expo.scheme);
+  assert.equal(JSON.stringify(configured).includes(teamId), false);
+  assert.deepEqual(evaluateExpoConfig({ ...env, MINTEA_PLAID_IOS_TEAM_ID: '' }), expo);
+  assert.deepEqual(evaluateExpoConfig({ EXPO_PUBLIC_MINTEA_SITE_URL: origin }), expo);
+
+  for (const value of ['ab12cd34ef', 'AB12CD34E', `${teamId}\n`, ` ${teamId}`]) {
+    assert.throws(() => evaluateExpoConfig({ ...env, MINTEA_PLAID_IOS_TEAM_ID: value }),
+      (error) => /MINTEA_PLAID_IOS_TEAM_ID/.test(error.message) && !error.message.includes(value));
+  }
+  for (const value of [undefined, '', 'https://mintea-seven.vercel.app/', 'http://mintea.example.com',
+    'https://mintea.example.com:443', 'https://mintea.example.com/link/ios', 'https://mintea.example.com?q=hidden']) {
+    assert.throws(() => evaluateExpoConfig({ ...env, EXPO_PUBLIC_MINTEA_SITE_URL: value }),
+      /approved custom HTTPS origin/);
+  }
+});
 
 test('store iOS configuration closes local ATS exceptions and selects production push only if enabled', () => {
   const evaluate = evaluateExpoConfig;
@@ -317,7 +368,8 @@ test('Vercel checks production and builds previews offline even with production 
     const bin = join(cwd, 'bin');
     mkdirSync(scripts);
     mkdirSync(bin);
-    for (const filename of ['build-vercel.sh', 'build-web-demo.sh', 'check-client-export.mjs', 'web-html.mjs', 'public-client.cjs', 'production-supabase.json']) {
+    for (const filename of ['build-vercel.sh', 'build-web-demo.sh', 'check-client-export.mjs', 'web-html.mjs',
+      'plaid-ios-association.mjs', 'plaid-ios-link.cjs', 'public-client.cjs', 'production-supabase.json']) {
       copyFileSync(new URL(`../scripts/${filename}`, import.meta.url), join(scripts, filename));
     }
     writeFileSync(join(scripts, 'verify-production-readiness.mjs'), `
@@ -340,6 +392,8 @@ test('Vercel checks production and builds previews offline even with production 
         assert.equal(process.env.EXPO_PUBLIC_SUPABASE_URL, undefined);
         assert.equal(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY, undefined);
         assert.equal(process.env.MINTEA_STORE_BUILD, undefined);
+        assert.equal(process.env.MINTEA_PLAID_IOS_TEAM_ID, undefined);
+        assert.equal(process.env.EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH, undefined);
         assert.equal(process.env.EAS_BUILD_PROFILE, undefined);
       }
       if (process.env.EXPO_NO_DOTENV !== '1') process.loadEnvFile('apps/mintea/.env.local');
@@ -379,7 +433,8 @@ test('Vercel checks production and builds previews offline even with production 
 
     assert.deepEqual(run(production), [1, '']);
     assert.deepEqual(run({ ...production, VERCEL_ENV: 'unknown' }), [1, '']);
-    const demo = { ...production, FIXTURE_EXPECT_DEMO: '1', MINTEA_STORE_BUILD: '1', EAS_BUILD_PROFILE: 'production' };
+    const demo = { ...production, FIXTURE_EXPECT_DEMO: '1', MINTEA_STORE_BUILD: '1', EAS_BUILD_PROFILE: 'production',
+      MINTEA_PLAID_IOS_TEAM_ID: 'AB12CD34EF', EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH: 'true' };
     for (const vercelEnv of ['preview', 'development']) {
       assert.deepEqual(run({ ...demo, VERCEL_ENV: vercelEnv }), [0, 'build\n']);
     }

@@ -26,6 +26,7 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 HERMES_MAGIC = bytes.fromhex("c61fbc03c103191f")
 MINIMUM_IOS_STORE_SDK = 26
 MINIMUM_XCODE_STORE_VERSION = 2600  # DTXcode encodes Xcode 26.0 as 2600.
+ASSOCIATED_DOMAINS_ENTITLEMENT = "com.apple.developer.associated-domains"
 
 REQUIRED_PERMISSIONS = {
     "android.permission.ACCESS_NETWORK_STATE", "android.permission.CAMERA",
@@ -82,6 +83,30 @@ def check_native_sign_in(config, platform, env):
                 "Keep iOS store provider sign-in off until Apple token revocation is available on account deletion.")
     require(settings.get(key, False) is (expected == "true"),
             "The embedded Expo configuration has an unexpected native sign-in setting.")
+
+
+def expected_ios_plaid_link(team):
+    script = "process.stdout.write(JSON.stringify(require(process.argv[1]).configuredPlaidIosLink(process.env)));"
+    result = run(["node", "-e", script, str(SCRIPTS / "plaid-ios-link.cjs")],
+                 "Supply a valid MINTEA_PLAID_IOS_TEAM_ID and approved EXPO_PUBLIC_MINTEA_SITE_URL for iOS Plaid.")
+    link = json.loads(result.stdout)
+    require(link is None or link["teamId"] == team,
+            "The Plaid iOS Team ID must match the approved Apple signing team.")
+    return link
+
+
+def check_ios_plaid_config(config, link):
+    require(isinstance(config, dict), "Could not read the embedded iOS Expo configuration.")
+    ios = config.get("ios", {})
+    extra = config.get("extra", {})
+    require(isinstance(ios, dict) and isinstance(extra, dict), "Could not read the embedded iOS Expo configuration.")
+    if link is None:
+        require("plaidIosLink" not in extra and "associatedDomains" not in ios,
+                "The embedded Expo configuration unexpectedly enables iOS Plaid links.")
+    else:
+        require(ios.get("associatedDomains") == [link["associatedDomain"]]
+                and extra.get("plaidIosLink") == link["redirectUri"],
+                "The embedded Expo configuration does not match the approved iOS Plaid callback and domain.")
 
 
 def check_store_contact_strings(strings, env):
@@ -211,7 +236,7 @@ def check_ios_info(info, identifier, build_number, widget):
             "The Mintea deep-link scheme is missing on iOS.")
 
 
-def check_ios_entitlements(entitlements, team, identifier, push):
+def check_ios_entitlements(entitlements, team, identifier, push, *, plaid_domain=None):
     app_id = f"{team}.{identifier}"
     require(entitlements.get("application-identifier") == app_id
             and entitlements.get("com.apple.developer.team-identifier") == team,
@@ -223,10 +248,17 @@ def check_ios_entitlements(entitlements, team, identifier, push):
             "Unexpected iOS Keychain access group.")
     allowed = {"application-identifier", "com.apple.developer.team-identifier", "get-task-allow",
                "aps-environment", "beta-reports-active", "keychain-access-groups"}
+    if plaid_domain is None:
+        require(ASSOCIATED_DOMAINS_ENTITLEMENT not in entitlements,
+                "Unexpected Associated Domains entitlement on the iOS bundle.")
+    else:
+        require(entitlements.get(ASSOCIATED_DOMAINS_ENTITLEMENT) == [plaid_domain],
+                "The signed iOS app must claim exactly the approved Plaid Associated Domain.")
+        allowed.add(ASSOCIATED_DOMAINS_ENTITLEMENT)
     require(set(entitlements) <= allowed, "The iOS app has unreviewed entitlements.")
 
 
-def check_profile(profile, team, identifier, push, signing_certificate):
+def check_profile(profile, team, identifier, push, signing_certificate, *, plaid_domain=None):
     profile_entitlements = profile.get("Entitlements", {})
     expires = profile.get("ExpirationDate")
     require(profile.get("TeamIdentifier") == [team] and profile_entitlements.get("application-identifier") == f"{team}.{identifier}",
@@ -242,6 +274,15 @@ def check_profile(profile, team, identifier, push, signing_certificate):
     if push:
         require(profile_entitlements.get("aps-environment") == "production",
                 "The Apple provisioning profile must allow production push.")
+    if plaid_domain is None:
+        require(ASSOCIATED_DOMAINS_ENTITLEMENT not in profile_entitlements,
+                "Unexpected Associated Domains authorization in the Apple provisioning profile.")
+    else:
+        domains = profile_entitlements.get(ASSOCIATED_DOMAINS_ENTITLEMENT)
+        # A profile's wildcard authorizes the domain without broadening the app's signed entitlement.
+        require(isinstance(domains, list) and all(isinstance(domain, str) for domain in domains)
+                and (domains == ["*"] or plaid_domain in domains),
+                "The Apple provisioning profile must authorize the approved Plaid Associated Domain.")
 
 
 def check_ios_executable(executable):
@@ -256,7 +297,7 @@ def check_ios_executable(executable):
                 f"The {executable.name} {arch} executable must use the iOS 26 device SDK or later.")
 
 
-def check_ios_product(product, identifier, build_number, team, widget=False):
+def check_ios_product(product, identifier, build_number, team, widget=False, *, plaid_domain=None):
     info = plistlib.loads((product / "Info.plist").read_bytes())
     check_ios_info(info, identifier, build_number, widget)
     run(["codesign", "--verify", "--deep", "--strict", "-R", "anchor apple generic", str(product)],
@@ -274,22 +315,26 @@ def check_ios_product(product, identifier, build_number, team, widget=False):
     require(re.search(rb"^Authority=(Apple Distribution|iPhone Distribution):", signature.stderr, re.M),
             "The iOS build must use an Apple distribution certificate.")
     push = not widget and os.environ.get("EXPO_PUBLIC_MINTEA_NATIVE_PUSH") == "true"
-    check_ios_entitlements(plistlib.loads(signature.stdout), team, identifier, push)
+    check_ios_entitlements(plistlib.loads(signature.stdout), team, identifier, push, plaid_domain=plaid_domain)
     profile = run(["security", "cms", "-D", "-i", str(product / "embedded.mobileprovision")],
                   "Could not decode the embedded Apple provisioning profile.")
-    check_profile(plistlib.loads(profile.stdout), team, identifier, push, certificate)
+    check_profile(plistlib.loads(profile.stdout), team, identifier, push, certificate, plaid_domain=plaid_domain)
 
 
 def check_ios_app(app, build_number, url, key):
     team = os.environ.get("MINTEA_IOS_TEAM_ID", "")
     require(re.fullmatch(r"[A-Z0-9]{10}", team), "Supply the approved Apple Developer Team ID.")
     require(re.fullmatch(r"[1-9][0-9]*(?:\.[0-9]+){0,2}", build_number), "Supply the expected iOS build number.")
+    plaid_link = expected_ios_plaid_link(team)
     identifier = APP["ios"]["bundleIdentifier"]
-    check_ios_product(app, identifier, build_number, team)
+    plaid_domain = plaid_link["associatedDomain"] if plaid_link else None
+    check_ios_product(app, identifier, build_number, team, plaid_domain=plaid_domain)
     extensions = list((app / "PlugIns").glob("*.appex"))
     require(len(extensions) == 1, "Expected one iOS app extension.")
     check_ios_product(extensions[0], f"{identifier}.widgets", build_number, team, widget=True)
-    check_native_sign_in(json.loads((app / "EXConstants.bundle" / "app.config").read_bytes()), "ios", os.environ)
+    config = json.loads((app / "EXConstants.bundle" / "app.config").read_bytes())
+    check_ios_plaid_config(config, plaid_link)
+    check_native_sign_in(config, "ios", os.environ)
     check_bundle((app / "main.jsbundle").read_bytes(), url, key)
 
 

@@ -3,6 +3,7 @@ import path from 'node:path';
 import expoEnv from '@expo/env';
 import { creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
 import { escapeHtml } from './web-html.mjs';
+import { writeIosAssociation } from './plaid-ios-association.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
 import { publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import {
@@ -17,6 +18,7 @@ const offlinePreview = /^(?:1|true)$/i.test(process.env.EXPO_NO_CLIENT_ENV_VARS 
 const contact = offlinePreview ? null : getPublicSupportContact();
 
 const indexPath = path.resolve(process.cwd(), 'dist/index.html');
+await writeIosAssociation(path.dirname(indexPath), offlinePreview ? {} : process.env);
 const description =
   'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
 const siteUrl = `${publishedMinteaOrigin(offlinePreview ? '' : undefined)}/`;

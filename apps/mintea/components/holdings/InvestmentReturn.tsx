@@ -187,7 +187,8 @@ function ReturnMethods({ currency }: { currency: string }) {
   );
 }
 
-export function InvestmentReturn({ client, viewer, account, today, visible, close }: {
+export function InvestmentReturn({ client, viewer, account, accountLabel, today, visible, close }: {
+  accountLabel: string;
   client: MinteaClient; viewer: string; account: AccountRow; today: string; visible: boolean; close: () => void;
 }) {
   const { colors } = useTheme();
@@ -337,7 +338,7 @@ export function InvestmentReturn({ client, viewer, account, today, visible, clos
           <View className="flex-row items-start justify-between gap-3">
             <View className="min-w-0 flex-1">
               <Text ref={title} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Account return</Text>
-              <Text className={muted}>{account.name} · {account.currency}</Text>
+              <Text className={muted}>{accountLabel} · {account.currency}</Text>
             </View>
             <IconButton name="close" label="Close account return" disabled={busy} onPress={() => closeRef.current()} />
           </View>

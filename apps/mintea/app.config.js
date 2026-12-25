@@ -1,4 +1,5 @@
 const { checkIosStoreSignIn, isStoreBuild, nativeSignInConfig } = require('../../scripts/public-client.cjs');
+const { configuredPlaidIosLink } = require('../../scripts/plaid-ios-link.cjs');
 
 const easProjectId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -11,6 +12,14 @@ module.exports = ({ config }) => {
       throw new Error('Native provider sign-in requires the Mintea callback scheme and system browser plugin.');
     }
     config = { ...config, extra: { ...config.extra, nativeSignIn } };
+  }
+  const plaidIosLink = configuredPlaidIosLink(process.env);
+  if (plaidIosLink) {
+    config = {
+      ...config,
+      ios: { ...config.ios, associatedDomains: [plaidIosLink.associatedDomain] },
+      extra: { ...config.extra, plaidIosLink: plaidIosLink.redirectUri },
+    };
   }
   if (store) {
     const infoPlist = config.ios?.infoPlist;

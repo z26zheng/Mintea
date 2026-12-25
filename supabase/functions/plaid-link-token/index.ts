@@ -8,8 +8,9 @@
  *  - Update mode: `itemId` given, passes that Item's access token so Link
  *    re-authenticates the existing connection instead of creating a duplicate.
  */
-import { handler, json, readJson, HttpError } from '../_shared/http.ts';
+import { handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { plaid, requireEnv } from '../_shared/plaid.ts';
+import { selectLinkCallback } from '../_shared/plaidLinkCallback.ts';
 import {
   householdPlaidEnvironment,
   loadItemForCaller,
@@ -18,7 +19,7 @@ import {
 
 type Body = {
   itemId?: string;
-  redirectUri?: string;
+  redirectUri?: unknown;
   phoneNumber?: string;
   platform?: 'ios' | 'android' | 'web';
 };
@@ -28,8 +29,8 @@ type Body = {
  * every Android Link session and has to match the Dashboard entry exactly, or
  * OAuth institutions refuse to hand the user back.
  */
-const ANDROID_PACKAGE_NAME =
-  Deno.env.get('PLAID_ANDROID_PACKAGE_NAME') ?? 'com.mintea.app';
+const ANDROID_PACKAGE_NAME = Deno.env.get('PLAID_ANDROID_PACKAGE_NAME') ??
+  'com.mintea.app';
 
 type LinkTokenCreateResponse = {
   link_token: string;
@@ -103,29 +104,32 @@ Deno.serve(
       request.transactions = { days_requested: 730 };
     }
 
-    // How an OAuth institution gets the user back differs per platform.
-    //
-    // Android uses the package name and Plaid rejects a request that also
-    // carries a redirect URI. iOS and web use a redirect URI, but not the same
-    // one: iOS needs a universal link the app claims, web needs a page on the
-    // deployment that opened Link. Each must be registered in the Plaid
-    // Dashboard before OAuth banks will work.
-    if (body.platform === 'android') {
-      request.android_package_name = ANDROID_PACKAGE_NAME;
-    } else {
-      const redirectUri =
-        body.redirectUri ??
-        (body.platform === 'ios'
-          ? Deno.env.get('PLAID_IOS_REDIRECT_URI')
-          : undefined) ??
-        Deno.env.get('PLAID_REDIRECT_URI');
+    const callback = selectLinkCallback({
+      platform: body.platform,
+      environment: linkEnvironment,
+      requestedRedirectUri: body.redirectUri,
+      phoneProfile: phoneNumber !== undefined,
+      origin: req.headers.get('Origin'),
+      sandboxWebRedirectUri: Deno.env.get('PLAID_SANDBOX_WEB_REDIRECT_URI'),
+      webRedirectUri: Deno.env.get('PLAID_REDIRECT_URI'),
+      iosRedirectUri: Deno.env.get('PLAID_IOS_REDIRECT_URI'),
+      appUrl: Deno.env.get('MINTEA_APP_URL'),
+      androidPackageName: ANDROID_PACKAGE_NAME,
+    });
 
-      if (redirectUri) request.redirect_uri = redirectUri;
+    if (!callback) {
+      if (body.platform === 'ios' && body.redirectUri === undefined) {
+        throw new HttpError(
+          503,
+          'Plaid Link for iOS is temporarily unavailable',
+        );
+      }
+      throw new HttpError(400, 'Invalid Plaid Link redirect URI');
     }
 
     const response = await plaid<LinkTokenCreateResponse>(
       '/link/token/create',
-      request,
+      { ...request, ...callback.plaid },
       linkEnvironment,
     );
 
@@ -133,9 +137,14 @@ Deno.serve(
       throw new HttpError(502, 'Plaid did not return a link token');
     }
 
-    return json({
+    const reply = json({
       linkToken: response.link_token,
       expiration: response.expiration,
+      ...(callback.acceptedRedirectUri
+        ? { redirectUri: callback.acceptedRedirectUri }
+        : {}),
     });
+    reply.headers.set('Cache-Control', 'private, no-store');
+    return reply;
   }),
 );

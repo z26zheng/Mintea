@@ -21,6 +21,8 @@ const contactEnv = { ...process.env, EXPO_NO_CLIENT_ENV_VARS: '0', EXPO_NO_DOTEN
 delete contactEnv.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME;
 delete contactEnv.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL;
 delete contactEnv.EXPO_PUBLIC_MINTEA_SITE_URL;
+delete contactEnv.MINTEA_PLAID_IOS_TEAM_ID;
+delete contactEnv.EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH;
 
 test('web release splitting is opt-in only for production web and the generated startup state works before React', () => {
   const { expo } = JSON.parse(read('apps/mintea/app.json'));
