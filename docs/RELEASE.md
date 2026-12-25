@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225141500` after all 243
+The current candidate requires contract `20261225141500` after all 244
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -249,12 +249,18 @@ migrations and the exact build revision on the schema and Edge Functions.
    [interrupted move check](../supabase/migrations/20261225141500_check_manual_transaction_move.sql).
    Verify `20261225141500` and apply the
    [move authorization patch](../supabase/migrations/20261225143000_bound_manual_transaction_moves.sql),
-   followed by the [concurrent move review check](../supabase/migrations/20261225143500_guard_manual_move_preparation.sql).
-   Both preserve this contract and clear the deployment revision. Verify
-   all three migration records, a single pending authorization per transaction and
-   rejection of expired or superseded confirmations. A move completed before
-   the patch must still be recoverable. An unconfirmed legacy request requires
-   a new review. Confirm the release probe passes before deploying workers.
+   the [concurrent move review check](../supabase/migrations/20261225143500_guard_manual_move_preparation.sql)
+   and the [versioned move endpoint](../supabase/migrations/20261225144000_version_manual_transaction_moves.sql).
+   These three patches preserve the contract and clear the deployment revision.
+   Verify all four migration records, one pending authorization per transaction
+   and rejection of expired or superseded confirmations.
+
+   The current app submits server-issued requests to `move_manual_transaction_v2`.
+   The original endpoint can replay an exact completed request. Other legacy
+   attempts return an update instruction and SQLSTATE `22023` without consuming
+   a pending review. An older app may show its generic review message. Reload
+   the web client or update the installed app before starting a new move.
+   Confirm the release probe passes before deploying workers.
 
    The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with

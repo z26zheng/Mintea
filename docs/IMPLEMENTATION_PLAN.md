@@ -133,7 +133,7 @@ Its member-bound claims and reads recheck live session assurance.
 Credit review dates are owner-only rows and stale writes require a fresh
 review. [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md)
 
-The release gate requires schema contract `20261225141500` after 243
+The release gate requires schema contract `20261225141500` after 244
 migrations and the matching Edge revision. The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.

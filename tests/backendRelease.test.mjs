@@ -24,12 +24,14 @@ const balanceCoverageRelease = '20261225084000';
 const balanceCoverageLossRelease = '20261225134000';
 const boundedMovePatch = '20261225143000';
 const moveGenerationPatch = '20261225143500';
+const versionedMovePatch = '20261225144000';
 const previewMoveRpc = 'public.preview_manual_transaction_move(uuid,timestamptz)';
 const moveReviewArgs = 'uuid,timestamptz,uuid,timestamptz,uuid,timestamptz';
 const moveArgs = `${moveReviewArgs},uuid`;
 const prepareMoveRpc = `public.prepare_manual_transaction_move(${moveReviewArgs},integer)`;
 const checkMoveRpc = `public.check_manual_transaction_move(${moveArgs})`;
-const writeMoveRpc = `public.move_manual_transaction(${moveArgs})`;
+const legacyMoveRpc = `public.move_manual_transaction(${moveArgs})`;
+const writeMoveRpc = `public.move_manual_transaction_v2(${moveArgs})`;
 const processMoveRpc = `public.process_manual_transaction_move(${moveArgs},text)`;
 const maintenanceVersion = 'updating-' + exchangeRelease;
 const balanceCoverageMigration = 'supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql';
@@ -237,7 +239,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225141500'"));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${boundedMovePatch}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${moveGenerationPatch}'`));
-      for (const signature of [previewMoveRpc, prepareMoveRpc, checkMoveRpc, writeMoveRpc, processMoveRpc]) {
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${versionedMovePatch}'`));
+      for (const signature of [previewMoveRpc, prepareMoveRpc, checkMoveRpc, legacyMoveRpc, writeMoveRpc, processMoveRpc]) {
         assert.ok(args.at(-1).includes(signature));
       }
       assert.match(args.at(-1), /manual_transaction_requests_move_authorization_pair/);
@@ -548,10 +551,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.equal(schema.transaction_move_check_guard, false);
         return;
       }
-      if (step === boundedMovePatch || step === moveGenerationPatch) {
+      if ([boundedMovePatch, moveGenerationPatch, versionedMovePatch].includes(step)) {
         const [schema] = await rows(db, releasedSchemaSql);
         assert.equal(schema.contract, release);
-        assert.equal(schema.transaction_move_check_guard, step === moveGenerationPatch);
+        assert.equal(schema.transaction_move_check_guard, step === versionedMovePatch);
         return;
       }
       if (step < '20261221045000') return;
@@ -1563,7 +1566,7 @@ $$;
     const captureReceipts = 'public.manual_transaction_requests';
     const moveAuthorizationPair = 'manual_transaction_requests_move_authorization_pair';
     for (const drift of [
-      ...[release, boundedMovePatch, moveGenerationPatch].map((step) =>
+      ...[release, boundedMovePatch, moveGenerationPatch, versionedMovePatch].map((step) =>
         `delete from supabase_migrations.schema_migrations where version = '${step}'`),
       'create table public.retired_manual_transaction_moves (request_id uuid)',
       `create function public.settle_manual_transaction_move(${moveArgs},boolean) returns text language sql as $$ select 'retired'::text $$`,
@@ -1592,7 +1595,7 @@ $$;
       `alter function ${previewMoveRpc} volatile`,
       `alter function ${previewMoveRpc} security invoker`,
       `create function public.prepare_manual_transaction_move(${moveReviewArgs}) returns uuid language sql as $$ select null::uuid $$`,
-      ...[previewMoveRpc, prepareMoveRpc, checkMoveRpc, writeMoveRpc].flatMap((rpc) => [
+      ...[previewMoveRpc, prepareMoveRpc, checkMoveRpc, legacyMoveRpc, writeMoveRpc].flatMap((rpc) => [
         `alter function ${rpc} owner to authenticated`,
         `revoke execute on function ${rpc} from authenticated`,
         `grant execute on function ${rpc} to authenticated with grant option`,
@@ -1601,7 +1604,7 @@ $$;
         `grant execute on function ${rpc} to public`,
       ]),
       'create function public.prepare_manual_transaction_move(uuid) returns uuid language sql as $$ select null::uuid $$',
-      ...[prepareMoveRpc, checkMoveRpc, writeMoveRpc, processMoveRpc].flatMap((rpc) => [
+      ...[prepareMoveRpc, checkMoveRpc, legacyMoveRpc, writeMoveRpc, processMoveRpc].flatMap((rpc) => [
         `alter function ${rpc} security invoker`,
         `alter function ${rpc} stable`,
         `alter function ${rpc} strict`,

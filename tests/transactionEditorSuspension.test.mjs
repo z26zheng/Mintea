@@ -98,7 +98,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   if (moveTarget) accountRows.push({ id: 'wallet', name: 'Wallet', owner_user_id: accountOwner, visibility: 'private',
     type: 'depository', is_manual: true, currency: initial.transaction.currency, updated_at: 'destination-revision' });
   const targets = moveTarget ? [{ source_id: 'checking', source_revision: 'source-revision',
-    destination_id: 'wallet', destination_revision: 'destination-revision' }] : [];
+    destination_id: 'wallet', destination_revision: 'destination-revision', review_generation: 0 }] : [];
   let latest = initial;
   let committedMove;
   let delayedMove;
@@ -2576,6 +2576,56 @@ test('an issued move review waits for refreshing accounts or preview before allo
   }
 });
 
+test('a superseded, older or invalid move generation blocks the visible review and its captured confirmation', async () => {
+  for (const generation of [12, 9, undefined, null, NaN, -1, 10.5, 2_147_483_648, '11']) {
+    const screen = transactionScreen({ moveTarget: true });
+    screen.moveTargets[0].review_generation = 10;
+    const confirm = (await reviewMove(screen))('Button', 'Move transaction');
+    assert.equal(confirm.disabled, false);
+
+    screen.moveTargets[0] = { ...screen.moveTargets[0], review_generation: generation };
+    confirm.onPress();
+    assert.deepEqual(screen.moves, [], `captured confirmation at generation ${generation}`);
+    const review = screen.render();
+    assert.equal(review('Button', 'Move transaction').disabled, true, `visible confirmation at generation ${generation}`);
+    assert.ok(review('ErrorNotice', ({ message }) => message.includes('Review the move again')));
+  }
+});
+
+test('a move review superseded before preparation returns requires a fresh choice', async () => {
+  const issued = Promise.withResolvers();
+  const screen = transactionScreen({ moveTarget: true, moveRead: { prepare: () => issued.promise } });
+  const preparation = chooseMove(screen).onPress();
+  screen.moveTargets[0] = { ...screen.moveTargets[0], review_generation: 2 };
+  issued.resolve();
+  await preparation;
+
+  const review = screen.render();
+  assert.equal(review('Button', 'Move transaction'), undefined);
+  assert.ok(review('ErrorNotice', ({ message }) => message.includes('Review the move again')));
+  assert.equal(screen.preparations.length, 1);
+  assert.deepEqual(screen.moves, []);
+});
+
+test('a move choice rejects invalid or exhausted generations but can confirm the last valid authorization', async () => {
+  for (const generation of [undefined, -1, 1.5, 2_147_483_647]) {
+    const screen = transactionScreen({ moveTarget: true });
+    screen.moveTargets[0].review_generation = generation;
+    await chooseMove(screen).onPress();
+    assert.deepEqual(screen.preparations, [], `choice at generation ${generation}`);
+  }
+
+  const screen = transactionScreen({ moveTarget: true });
+  screen.moveTargets[0].review_generation = 2_147_483_646;
+  await reviewMove(screen);
+  screen.moveTargets[0] = { ...screen.moveTargets[0], review_generation: 2_147_483_647 };
+  const confirm = screen.render()('Button', 'Move transaction');
+  assert.equal(confirm.disabled, false);
+  confirm.onPress();
+  await screen.finishAction();
+  assert.deepEqual(screen.moves, [{ ...screen.preparations[0].selection, requestId: 'issued-1' }]);
+});
+
 test('an issued move cannot submit when the refresh finds a different destination or visibility', async () => {
   const changes = [
     ['accounts', (screen) => { screen.accountRows[1].visibility = 'family'; }],
@@ -2691,7 +2741,7 @@ test('a manual move shows the reviewed source and destination and reopens the sa
   assert.deepEqual(screen.moves, [{
     id: 'transaction', revision: 'reviewed-revision', requestId: 'issued-1',
     target: { source_id: 'checking', source_revision: 'source-revision',
-      destination_id: 'wallet', destination_revision: 'destination-revision' },
+      destination_id: 'wallet', destination_revision: 'destination-revision', review_generation: 0 },
   }]);
   const saved = screen.render();
   assert.equal(saved('LedgerActionDialog'), undefined);
@@ -3100,7 +3150,7 @@ test('a confirmed move refreshes Activity in a replacement native cache even whe
   }
 });
 
-test('a gateway or ambiguous retry failure keeps an original revision locked', async () => {
+test('a gateway or ambiguous move retry failure keeps an original revision locked across a newer preview', async () => {
   for (const failure of [
     Object.assign(new Error('RPC not in schema cache'), { code: 'PGRST202' }),
     Object.assign(new Error('Unspecified serialization failure'), { code: '40001' }),
@@ -3111,6 +3161,7 @@ test('a gateway or ambiguous retry failure keeps an original revision locked', a
     screen.accountRows.at(-1).household_id = 'home';
     (await reviewMove(screen))('Button', 'Move transaction').onPress();
     await screen.finishAction();
+    screen.moveTargets[0] = { ...screen.moveTargets[0], review_generation: 2 };
     screen.render()('Button', 'Retry move').onPress();
     await screen.finishAction();
     screen.render()('Button', 'Close move review').onPress();

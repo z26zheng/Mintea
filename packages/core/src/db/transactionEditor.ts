@@ -67,7 +67,7 @@ export async function prepareManualTransactionMove(
   client: MinteaClient, selection: MoveSelection, signal: RequestSignal,
 ): Promise<ReviewedManualTransactionMove> {
   const generation = selection.target.review_generation;
-  if (!Number.isSafeInteger(generation) || generation < 0 || generation > 2_147_483_647) {
+  if (!Number.isSafeInteger(generation) || generation < 0 || generation >= 2_147_483_647) {
     throw Object.assign(new Error('Review the move again.'), { code: '40001' });
   }
   const requestId = reviewedMoveResult(await client.rpc('prepare_manual_transaction_move',
@@ -78,7 +78,7 @@ export async function prepareManualTransactionMove(
 export async function moveManualTransaction(
   client: MinteaClient, move: ReviewedManualTransactionMove, signal: RequestSignal,
 ) {
-  const moved = reviewedMoveResult(await client.rpc('move_manual_transaction', manualTransactionMoveArgs(move)).abortSignal(signal));
+  const moved = reviewedMoveResult(await client.rpc('move_manual_transaction_v2', manualTransactionMoveArgs(move)).abortSignal(signal));
   if (moved !== move.id) throw new Error('Could not confirm the move.');
   return moved;
 }
