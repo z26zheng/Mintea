@@ -89,7 +89,7 @@ Deno.test('real-time refresh uses the write receipt for partial, empty, and comp
     for (const { expected, updated, applied, missing, partial } of cases) {
       const { admin, calls, writes } = fixture({ expected, updated, applied });
       assert.deepEqual(await refreshRealtimeBalancesIfDue(admin, item, now), {
-        accountsUpdated: updated, refreshed: true, skipped: false,
+        accountsUpdated: updated, refreshed: applied, skipped: false,
         missingObservation: missing, partialObservation: partial,
       });
       assert.deepEqual(calls, ['begin_plaid_balance_observation', 'apply_plaid_realtime_balance_observation']);
