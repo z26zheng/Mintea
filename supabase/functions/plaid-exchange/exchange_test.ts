@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { createClient } from 'npm:@supabase/supabase-js@2.120.1';
+import { beginOrResumeExchange, type ExchangeScope } from './exchange.ts';
+import { HttpError } from '../_shared/http.ts';
+import { PlaidApiError, removePlaidAuthorization } from '../_shared/plaid.ts';
+
+const scope: ExchangeScope = {
+  p_owner_id: 'synthetic-owner', p_household_id: 'synthetic-household', p_environment: 'sandbox',
+  p_session_id: 'synthetic-login', p_aal: 'aal2',
+};
+const grant = { item_id: 'synthetic-item', access_token: 'synthetic-grant' };
+const providerError = (status: number, code: string, requestId: string | undefined = 'provider-fixture') =>
+  new PlaidApiError(status, { error_type: 'INVALID_INPUT', error_code: code, request_id: requestId });
+
+function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancelBeforeClaim = false, phase = 'exchange', stageFailures = 0 }: {
+  prepareError?: Error; dispatchError?: Error; cancelAfterClaim?: boolean; cancelBeforeClaim?: boolean;
+  phase?: string; stageFailures?: number;
+} = {}) {
+  const calls: Array<[string, unknown]> = [];
+  const controller = new AbortController();
+  if (cancelBeforeClaim) controller.abort();
+  const admin = createClient('https://synthetic.example.test', 'synthetic-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: (input, options) => {
+      const name = new URL(String(input)).pathname.split('/').at(-1)!;
+      calls.push([name, JSON.parse(String(options?.body))]);
+      switch (name) {
+        case 'begin_plaid_exchange':
+          if (cancelAfterClaim) controller.abort();
+          return Promise.resolve(Response.json({ phase, claim_id: 'synthetic-exchange' }));
+        case 'stage_plaid_exchange':
+          return Promise.resolve(stageFailures-- > 0 ? Response.json({ code: '57014' }, { status: 503 }) : Response.json(true));
+        case 'close_plaid_exchange_without_grant':
+          return Promise.resolve(Response.json(true));
+        default:
+          throw new Error('Unexpected database operation');
+      }
+    } },
+  });
+  return { calls, run: () => beginOrResumeExchange(admin, scope, 'synthetic-public-token', controller.signal,
+    (path, body, environment) => {
+      calls.push(['prepare', { path, body, environment }]);
+      if (prepareError) throw prepareError;
+      return (signal) => {
+        assert.ok(signal && !signal.aborted);
+        calls.push(['dispatch', path]);
+        return dispatchError ? Promise.reject(dispatchError) : Promise.resolve(grant);
+      };
+    }) };
+}
+const names = (calls: Array<[string, unknown]>) => calls.map(([name]) => name);
+const isStatus = (status: number) => (error: unknown) => error instanceof HttpError && error.status === status;
+
+Deno.test('configuration and pre-claim cancellation failures create no receipt and dispatch nothing', async () => {
+  const missing = fixture({ prepareError: new Error('test configuration missing') });
+  await assert.rejects(missing.run(), isStatus(503));
+  assert.deepEqual(names(missing.calls), ['prepare']);
+
+  const canceled = fixture({ cancelBeforeClaim: true });
+  await assert.rejects(canceled.run(), isStatus(409));
+  assert.deepEqual(names(canceled.calls), ['prepare']);
+});
+
+Deno.test('after-claim cancellation before dispatch closes only the issued unstaged attempt', async () => {
+  const worker = fixture({ cancelAfterClaim: true });
+  await assert.rejects(worker.run(), isStatus(409));
+  assert.deepEqual(names(worker.calls), ['prepare', 'begin_plaid_exchange', 'close_plaid_exchange_without_grant']);
+  assert.deepEqual(worker.calls[2][1], {
+    p_owner_id: scope.p_owner_id, p_attempt_id: 'synthetic-exchange', p_reason: 'not_dispatched',
+    p_fingerprint: (worker.calls[1][1] as { p_fingerprint: string }).p_fingerprint,
+  });
+});
+
+Deno.test('only authoritative provider authentication and validation rejections settle no grant', async () => {
+  for (const error of [providerError(401, 'INVALID_API_KEYS'), providerError(400, 'INVALID_FIELD')]) {
+    const worker = fixture({ dispatchError: error });
+    await assert.rejects(worker.run(), isStatus(409));
+    assert.deepEqual(names(worker.calls), ['prepare', 'begin_plaid_exchange', 'dispatch', 'close_plaid_exchange_without_grant']);
+    assert.equal((worker.calls[3][1] as { p_reason: string }).p_reason, 'provider_rejected');
+  }
+  for (const error of [providerError(400, 'INVALID_PUBLIC_TOKEN'), providerError(429, 'INVALID_API_KEYS'),
+    providerError(502, 'INVALID_FIELD'), providerError(400, 'INVALID_FIELD', ''), new SyntaxError('invalid response'),
+    new DOMException('fixture paused', 'TimeoutError')]) {
+    const worker = fixture({ dispatchError: error });
+    await assert.rejects(worker.run(), isStatus(503));
+    assert.deepEqual(names(worker.calls), ['prepare', 'begin_plaid_exchange', 'dispatch']);
+  }
+});
+
+Deno.test('a lost stage response retries just the database write and does not request removal', async () => {
+  const saved = fixture({ stageFailures: 1 });
+  await saved.run();
+  assert.deepEqual(names(saved.calls), ['prepare', 'begin_plaid_exchange', 'dispatch', 'stage_plaid_exchange', 'stage_plaid_exchange']);
+  assert.deepEqual(saved.calls[3][1], saved.calls[4][1]);
+
+  const uncertain = fixture({ stageFailures: 2 });
+  await assert.rejects(uncertain.run(), isStatus(503));
+  assert.deepEqual(names(uncertain.calls), ['prepare', 'begin_plaid_exchange', 'dispatch', 'stage_plaid_exchange', 'stage_plaid_exchange']);
+
+  const existing = fixture({ phase: 'resume' });
+  await existing.run();
+  assert.deepEqual(names(existing.calls), ['prepare', 'begin_plaid_exchange']);
+});
+
+Deno.test('a bank disconnection needs explicit provider confirmation', async () => {
+  const signal = new AbortController().signal;
+  await removePlaidAuthorization('fixture-access', 'sandbox', signal, (path, body, environment, requestSignal) => {
+    assert.equal(path, '/item/remove');
+    assert.deepEqual(body, { access_token: 'fixture-access' });
+    assert.equal(environment, 'sandbox');
+    assert.equal(requestSignal, signal);
+    return Promise.resolve({ removed: true });
+  });
+  for (const reply of [{}, { removed: false }]) {
+    await assert.rejects(removePlaidAuthorization('fixture-access', 'sandbox', signal, () => Promise.resolve(reply)), /did not confirm/);
+  }
+  const alreadyRemoved = new PlaidApiError(400, { error_code: 'ITEM_NOT_FOUND' });
+  await assert.rejects(removePlaidAuthorization('fixture-access', 'sandbox', signal, () => Promise.reject(alreadyRemoved)),
+    (error) => error === alreadyRemoved);
+});
