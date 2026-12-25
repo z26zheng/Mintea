@@ -16,6 +16,7 @@ import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevisio
 // drain clock after the last endpoint has switched, then confirm it again.
 // https://supabase.com/docs/guides/functions/limits
 const drainMs = 420000;
+const maintenanceRelease = 'updating-20261225081000';
 // Before retiring the unfenced exchange protocol on an existing installation,
 // stop new authorizations and every worker that may release the same Item.
 export const bankCutoverFunctions = ['plaid-link-token', 'plaid-exchange', 'plaid-remove', 'delete-account'];
@@ -145,7 +146,7 @@ export function confirmRevision(run, env) {
 // by name so reordering the two statement functions cannot swap their hashes.
 function migrationDigest(filename, name) {
   const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
-  const definitions = [...source.matchAll(/create or replace function public\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
+  const definitions = [...source.matchAll(/create (?:or replace )?function public\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
     .filter(([, candidate]) => candidate === name);
   if (definitions.length !== 1 || !definitions[0][2]) throw new Error('Expected one body for ' + name + ' in ' + filename);
   return createHash('sha256').update(definitions[0][2].replaceAll('\r\n', '\n')).digest('hex');
@@ -154,6 +155,7 @@ const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql'
 const statementMigration = '20261225080000_review_camt_bank_statement_imports.sql';
 const statementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement');
 const csvDigest = migrationDigest(statementMigration, 'import_reviewed_csv_transactions_v3');
+const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
 
 // The release marker can exist even if an applied migration or RPC has drifted.
 export const releasedSchemaSql = `
@@ -563,7 +565,88 @@ export const releasedSchemaSql = `
         and exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid
           and policy.polname = 'statement_receipts_insert' and policy.polcmd = 'a')
     ) as statement_import_guard,
-    (${plaidExchangeGuard}) as plaid_exchange_guard
+    (${plaidExchangeGuard}) as plaid_exchange_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225081500'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid = to_regprocedure('public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean)')
+        and lang.lanname = 'sql' and rpc.prokind = 'f' and rpc.provolatile = 's'
+        and not rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
+        and rpc.prorettype = 'jsonb'::regtype
+        and rpc.proargnames = array['p_reader_id','p_household_id','p_account_id','p_expected_updated_at','p_is_asset']
+        and rpc.proargmodes is null and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+        and rpc.proconfig = array['search_path=""']
+        and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+          and other.proname = rpc.proname and other.oid <> rpc.oid)
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${balanceHistoryExportDigest}'
+    ) and not exists (
+      select 1 from pg_catalog.pg_roles role where role.rolname = 'authenticated' and (role.rolsuper or role.rolbypassrls)
+    ) and not exists (
+      select 1 from (values
+        ('public.profiles', 'profiles_read', 'r', '((id=(SELECTauth.uid()))OR(household_idIN(SELECTcurrent_household_ids())))'),
+        ('public.accounts', 'accounts_read', 'r', '((household_idIN(SELECTcurrent_household_ids()))AND((visibility=''family''::text)OR(owner_user_id=(SELECTauth.uid()))))'),
+        ('public.account_balances', 'account_balances_rw', '*', '(account_idIN(SELECTcurrent_visible_account_ids()))')
+      ) as expected(table_name, policy_name, command, predicate)
+      where not exists (
+        select 1 from pg_catalog.pg_class relation where relation.oid = to_regclass(expected.table_name)
+          and relation.relkind = 'r' and relation.relrowsecurity
+          and not pg_has_role('authenticated', relation.relowner, 'USAGE')
+          and exists (
+            select 1 from pg_catalog.pg_policy policy
+            where policy.polrelid = relation.oid and policy.polname = expected.policy_name and policy.polcmd::text = expected.command
+              and policy.polpermissive and policy.polroles = array['authenticated'::regrole::oid]
+              and regexp_replace(replace(regexp_replace(pg_get_expr(policy.polqual, policy.polrelid),
+                ' AS (uid|current_household_ids|current_visible_account_ids)', '', 'g'), 'public.', ''),
+                '[[:space:]]', '', 'g') = expected.predicate
+          )
+          and exists (
+            select 1 from pg_catalog.pg_policy gate where gate.polrelid = relation.oid and gate.polname = 'financial_mfa_gate'
+              and gate.polcmd = '*' and not gate.polpermissive and 'authenticated'::regrole::oid = any(gate.polroles)
+              and regexp_replace(replace(pg_get_expr(gate.polqual, gate.polrelid),
+                ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
+                in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
+          )
+          and not exists (
+            select 1 from pg_catalog.pg_policy other
+            where other.polrelid = relation.oid and other.polname <> expected.policy_name
+              and other.polpermissive and other.polcmd in ('r', '*')
+              and exists (select 1 from unnest(other.polroles) recipient(role_id)
+                where case when recipient.role_id = 0 then true else pg_has_role('authenticated', recipient.role_id, 'USAGE') end)
+          )
+      )
+    ) and not exists (
+      select 1 from (values
+        ('public.profiles', 'id', 'uuid'::regtype, true, -1),
+        ('public.profiles', 'household_id', 'uuid'::regtype, true, -1),
+        ('public.accounts', 'id', 'uuid'::regtype, true, -1),
+        ('public.accounts', 'household_id', 'uuid'::regtype, true, -1),
+        ('public.accounts', 'updated_at', 'timestamptz'::regtype, true, -1),
+        ('public.accounts', 'is_asset', 'boolean'::regtype, true, -1),
+        ('public.accounts', 'deleted_at', 'timestamptz'::regtype, false, -1),
+        ('public.accounts', 'merged_into_account_id', 'uuid'::regtype, false, -1),
+        ('public.account_balances', 'account_id', 'uuid'::regtype, true, -1),
+        ('public.account_balances', 'household_id', 'uuid'::regtype, true, -1),
+        ('public.account_balances', 'date', 'date'::regtype, true, -1),
+        ('public.account_balances', 'balance_cents', 'bigint'::regtype, true, -1),
+        ('public.account_balances', 'balance_currency', 'bpchar'::regtype, false, 7)
+      ) as expected(table_name, column_name, data_type, required, type_modifier)
+      where not exists (
+        select 1 from pg_catalog.pg_attribute attribute
+        where attribute.attrelid = to_regclass(expected.table_name) and attribute.attname = expected.column_name
+          and not attribute.attisdropped and attribute.atttypid = expected.data_type
+          and attribute.attnotnull = expected.required and attribute.atttypmod = expected.type_modifier
+          and has_column_privilege('authenticated', attribute.attrelid, attribute.attnum, 'SELECT')
+      )
+    ) and exists (
+      select 1 from pg_catalog.pg_trigger stamp
+      where stamp.tgrelid = to_regclass('public.account_balances') and stamp.tgname = 'account_balances_stamp_currency'
+        and stamp.tgfoid = to_regprocedure('public.stamp_balance_currency()') and stamp.tgenabled in ('O', 'A')
+    ) as balance_history_export_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -584,7 +667,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     console.log(initial ? 'Pausing legacy Edge handlers for the one-time account migration.'
       : 'Pausing bank connection and removal handlers before replacing the authorization protocol.');
     deployWorkers(run, deploy, null, names);
-    const paused = () => check(names, 'updating-' + release);
+    const paused = () => check(names, maintenanceRelease);
     await waitForRelease(paused, 9, wait);
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
@@ -631,6 +714,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].plaid_exchange_guard !== true) {
     throw new Error('Could not verify the bank authorization migration, worker access and cleanup controls. Keep maintenance in place.');
+  }
+  if (schema[0].balance_history_export_guard !== true) {
+    throw new Error('Could not verify the balance history export migration and its reader scope. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
