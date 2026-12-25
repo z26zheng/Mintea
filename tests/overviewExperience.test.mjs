@@ -552,6 +552,9 @@ test('phone quick actions give the review queue priority and keep full accessibl
     assert.equal(row.children.length, 3);
     const controls = [...buttons.values()];
     assert.deepEqual([...buttons.keys()], ['Add transaction', '3+ transactions to review']);
+    assert.ok(buttons.get('Add transaction').className.includes('web:!min-w-[5.5rem]'));
+    assert.ok(buttons.get('3+ transactions to review').className.includes('web:!min-w-[3.75rem]'));
+    assert.ok(buttons.get('Add transaction').children[1].props.className.includes('web:!leading-5'));
     assert.ok(controls.every(({ className }) =>
       /min-h-\[44px\] min-w-\[44px\].*android:min-h-\[48px\] android:min-w-\[48px\].*active:bg-/.test(className)));
     assert.ok(controls.every(({ className }) => !/animate-|transition-|scale-|translate-/.test(className)));
@@ -565,6 +568,7 @@ test('phone quick actions give the review queue priority and keep full accessibl
 
   const noQueue = render(288, 1, { review: null });
   assert.match(noQueue, /Add transactionWeekly reviewPrivacy Options/);
+  assert.ok(buttons.get('Weekly review').className.includes('web:!min-w-[4rem]'));
   buttons.get('Weekly review').onPress();
   assert.equal(invoked.at(-1), 'weekly');
   assert.match(render(288, 2, { review: null, weeklyInTools: true, firstTransaction: true }), /AddPrivacy Options/);

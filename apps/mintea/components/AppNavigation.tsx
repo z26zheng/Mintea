@@ -269,7 +269,7 @@ export function AppNavigation({ current }: { current?: string }) {
       </View>
     );
     const icon = isCompact ? (
-      <View className={`h-7 w-11 items-center justify-center rounded-full ${active ? surface : ''}`}>{glyph}</View>
+      <View className={`h-7 w-11 max-w-full items-center justify-center rounded-full ${active ? surface : ''}`}>{glyph}</View>
     ) : glyph;
     return (
       <Link key={dest.route} href={href} asChild>

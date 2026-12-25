@@ -528,7 +528,7 @@ test('compact navigation reserves the same icon space and gives the selected des
   const links = nav.render('accounts').props.children.map(({ props }) => props.children.props);
   for (const link of links) {
     const [icon, label] = link.children;
-    assert.match(icon.props.className, /h-7 w-11/);
+    assert.match(icon.props.className, /h-7 w-11 max-w-full/);
     assert.equal(icon.props.className.includes('bg-mint-100/70'), link['aria-current'] === 'page');
     assert.equal(label.props.maxFontSizeMultiplier, 2);
     assert.equal(label.props.numberOfLines, 2);
