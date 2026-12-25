@@ -13,6 +13,7 @@ with settings as (
     item.owner_user_id, item.household_id, item.setup_pending, item.last_synced_at, settings.as_of,
     case
       when item.status <> 'good' and item.error_code in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED') then 'unsupported'
+      when item.status = 'good' and coalesce(item.realtime_balance_error_code, item.cached_balance_error_code) is not null then 'unsupported'
       when item.status = 'revoked' or item.consent_expires_at <= settings.as_of then 'revoked_or_expired'
       when item.status = 'login_required' or (item.status = 'error' and item.error_code in (
         'ITEM_LOGIN_REQUIRED', 'INVALID_CREDENTIALS', 'INVALID_MFA', 'INSUFFICIENT_CREDENTIALS', 'ITEM_LOCKED'
@@ -23,6 +24,7 @@ with settings as (
       else 'no_recorded_issue'
     end as current_issue,
     case when item.status <> 'good' then coalesce(item.error_code not in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED'), true)
+         when coalesce(item.realtime_balance_error_code, item.cached_balance_error_code) is not null then false
          else coalesce(item.consent_expires_at <= settings.as_of + interval '336 hours', false)
     end as reconnect_suggested
   from public.plaid_items item cross join settings

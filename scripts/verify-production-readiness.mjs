@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { checkProductionClientTarget } from './check-client-export.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
-export const release = '20261225084000';
+export const release = '20261225134000';
 export const origin = 'https://' + project.projectRef + '.supabase.co';
 // Every worker on the original installation needs the one-time drain.
 export const legacyFunctions = [
