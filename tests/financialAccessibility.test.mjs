@@ -145,6 +145,29 @@ test('a decorative activity icon and a fallback initial stay outside the accessi
   }
 });
 
+test('Overview activity glyphs identify categories, verified accounts, and transfer directions without extra accessible text', () => {
+  const { OverviewActivityGlyph } = loadComponent('ActivityGlyph.tsx');
+  for (const [entry, icon, color] of [
+    [{ category: 'Maple groceries' }, 'basket-outline', 'grey'],
+    [{ category: 'Maple housing' }, 'home-outline', 'grey'],
+    [{ category: 'Uncategorized', hasAccount: true }, 'wallet-outline', 'grey'],
+    [{ category: 'Uncategorized' }, 'receipt-outline', 'grey'],
+    [{ category: 'Uncategorized', incoming: true }, 'arrow-down-outline', 'green'],
+    [{ category: 'Transfer in', incoming: true, transfer: 'in' }, 'arrow-down-outline', 'grey'],
+    [{ category: 'Transfer out', transfer: 'out' }, 'arrow-up-outline', 'grey'],
+    [{ category: 'Transfer', transfer: 'pair' }, 'swap-horizontal-outline', 'grey'],
+  ]) {
+    const { props } = OverviewActivityGlyph(entry);
+    assert.equal(props.children.props.name, icon);
+    assert.equal(props.children.props.color, color);
+    assert.equal(props.children.props.accessible, false);
+    assert.equal(props['aria-hidden'], true);
+    assert.equal(props.accessibilityElementsHidden, true);
+    assert.equal(props.importantForAccessibility, 'no-hide-descendants');
+    assert.match(props.className, color === 'green' ? /dark:bg-mint-950/ : /dark:bg-ink-800/);
+  }
+});
+
 test('filter choices have names and checked state independent of the decorative glyphs', () => {
   const common = { visible: true, title: 'Accounts', onChange() {}, onClose() {} };
   const multi = renderToStaticMarkup(createElement(MultiSelectSheet, { ...common, selected: ['one'],
