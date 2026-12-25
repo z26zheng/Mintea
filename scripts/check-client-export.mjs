@@ -85,6 +85,14 @@ function baselineStylesheet(attributes) {
   return !media || media.split(',').some((type) => /^(?:all|screen)$/.test(type.trim()));
 }
 
+function executableScript(attributes) {
+  // With no type attribute, HTML uses text/<language> for nonempty legacy
+  // language values. An explicit type (including the empty string) wins.
+  const language = attributes.get('language');
+  const type = (attributes.get('type') ?? (language ? 'text/' + language : '')).toLowerCase();
+  return !attributes.has('nomodule') && (!type || type === 'module' || publishedAssetTypes.script.mime.test(type));
+}
+
 // A successful Metro export can still have raw Tailwind directives and no
 // layout utilities. Check the CSS the browser loads, including offline demos.
 function webStyleEntries(html) {
@@ -157,7 +165,7 @@ export function checkClientExport(platform, directory, env, { productionWeb = fa
 function webEntries(html) {
   const files = [];
   for (const { tag, closing, attributes } of pageTags(html)) {
-    if (tag !== 'script' || closing) continue;
+    if (tag !== 'script' || closing || !executableScript(attributes)) continue;
     const file = attributes.get('src')?.match(/^\/?(_expo\/static\/js\/web\/[\w.+-]+\.js)$/)?.[1];
     if (file && !file.includes('..')) files.push(file);
   }
@@ -200,10 +208,12 @@ function* pageTags(html, visibleOnly = false) {
     } else if (!closing && tag === 'plaintext') {
       return;
     }
-    // Attribute-hidden containers can still load scripts and styles. Exclude
-    // their contents only when checking contact and deletion instructions.
+    // The generated fallback uses a style block and no inline styles. Refuse
+    // inline-styled containers here. CSS, escapes and custom properties need
+    // browser rendering to verify. Hidden containers can still load assets.
     const invisible = visibleOnly && (attributes.has('hidden') || attributes.has('inert') ||
-      attributes.get('aria-hidden')?.toLowerCase() === 'true');
+      attributes.has('style') || attributes.has('popover') || attributes.get('aria-hidden')?.toLowerCase() === 'true' ||
+      ((tag === 'dialog' || tag === 'details') && !attributes.has('open')));
     if (closing && hidden.length) {
       if (tag === hidden.at(-1)) hidden.pop();
       continue;
@@ -308,8 +318,7 @@ function publishedAppEntries(html, pageUrl, path) {
     let active = false;
     if ((tag === 'script' && attributes.has('src')) || (tag === 'link' && (rel.includes('modulepreload') || preload === 'script'))) {
       kind = 'script';
-      active = tag === 'script' && !attributes.has('nomodule') &&
-        (!type || type === 'module' || publishedAssetTypes.script.mime.test(type));
+      active = tag === 'script' && executableScript(attributes);
       hasScript ||= active;
     } else if (tag === 'link' && (rel.includes('stylesheet') || preload === 'style')) {
       kind = 'style';

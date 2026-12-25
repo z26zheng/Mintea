@@ -131,6 +131,10 @@ test('a preload or non-executing reference cannot stand in for an active script 
   for (const [from, to] of [
     ['<script src=', '<script type="application/json" src='],
     ['<script src=', '<script nomodule src='],
+
+    ['<script src=', '<script language="python" src='],
+
+    ['<script src=', '<script type="text/plain" language="javascript" src='],
     ['rel="stylesheet"', 'rel="preload" as="style"'],
     ['rel="stylesheet"', 'rel="stylesheet" type="text/plain"'],
     ['rel="stylesheet"', 'rel="stylesheet" media="print"'],
@@ -246,6 +250,11 @@ test('inert markup and quoted strings cannot supply canonical metadata, public c
       '<!-- $& -->',
       '<div data-example=\'$&\'></div>',
       '<div hidden>$&</div>',
+      '<div style="display: none">$&</div>',
+      '<div style="visibility: hidden !important">$&</div>',
+      '<div popover>$&</div>',
+      '<dialog>$&</dialog>',
+      '<details>$&</details>',
     ]) {
       await assert.rejects(checkPublishedStorePages(settings, async (url) => {
         const { pathname } = new URL(url);
@@ -266,6 +275,17 @@ test('inert copies before the real metadata and fallback do not interfere with a
     return html(page.replace('<body>', '<body><noscript><style>body { height: auto }</style></noscript>' +
       '<script>const example = \'<noscript><main class="mintea-resource"></main></noscript>\';</script>'));
   });
+});
+
+test('legacy script language is used only when the entry omits type', async () => {
+  for (const attrs of ['language="JAVASCRIPT"', 'language=""', 'type="" language="python"', 'type="module" language="python"']) {
+    await checkPublishedStorePages(settings, async (url) => {
+      const { pathname } = new URL(url);
+      if (!routes.includes(pathname)) return asset(pathname);
+      const page = markup(pathname);
+      return html(pathname === '/help' ? page.replace('<script src=', '<script ' + attrs + ' src=') : page);
+    });
+  }
 });
 
 test('rejects redirects, non-HTML responses, and request failures without echoing private details', async () => {
