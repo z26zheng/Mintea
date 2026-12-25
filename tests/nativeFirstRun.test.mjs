@@ -387,7 +387,7 @@ test('native sample, welcome and sign-in controls have device-sized tap targets 
     for (const label of ['Exit sample', 'Start free', 'Sign in', 'Categorize a purchase']) assertTarget(preview, label);
     assertTarget(preview, 'Mark a bill paid').onPress();
     preview.render();
-    for (const label of ['Back to Sample household', 'Previous month', 'Next month']) assertTarget(preview, label);
+    for (const label of ['Back to Sample household', 'Sign in', 'Start free', 'Previous month', 'Next month']) assertTarget(preview, label);
 
     const signIn = view('app/(auth)/sign-in.tsx', options);
     signIn.render();
@@ -576,13 +576,32 @@ test('native sample detours preserve the guarded sign-in and signup destination 
   }
 });
 
-test('conversion stays visible in sample panels, leaves drafts alone, and sends only auth mode', () => {
+test('native sample detail panels keep sign-in and signup available outside a draft', () => {
+  for (const platform of ['ios', 'android']) for (const from of [undefined, 'sign-in', 'sign-up']) {
+    const demo = view('components/sample/NativeSampleHousehold.tsx', {
+      platform, width: 320, height: 568, fontScale: 2,
+      params: { section: 'report', basket: '1', monthly: '80000', from }, canGoBack: true,
+    });
+    assert.match(demo.render(), /Sign in.*Start free.*June cash flow/);
+    demo.actions.get('Sign in').onPress();
+    demo.actions.get('Start free').onPress();
+    assert.deepEqual(demo.calls, ['sign-in', 'sign-up'].map((mode) => from === mode
+      ? ['back'] : ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode } }]));
+  }
+
   const demo = view('components/sample/NativeSampleHousehold.tsx', {
     params: { section: 'budget', basket: '1', monthly: '80000', from: 'sign-up' }, canGoBack: true,
   });
-  assert.match(demo.render(), /Start free.*June budget/);
+  assert.match(demo.render(), /Sign in.*Start free.*June budget/);
   [...demo.actions].find(([label]) => label.startsWith('Groceries,'))[1].onPress();
   assert.doesNotMatch(demo.render(), /Start free|Sign in/);
+  demo.fields.get('Groceries limit (USD)').onChangeText('888');
+  assert.doesNotMatch(demo.render(), /Start free|Sign in/);
+  demo.actions.get('Cancel').onPress();
+  demo.render();
+  [...demo.actions].find(([label]) => label.startsWith('Groceries,'))[1].onPress();
+  demo.render();
+  assert.equal(demo.fields.get('Groceries limit (USD)').value, '550.00');
   demo.actions.get('Cancel').onPress();
   demo.render();
   demo.actions.get('Start free').onPress();

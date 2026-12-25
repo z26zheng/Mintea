@@ -344,9 +344,9 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
 
   const backLabel = page !== 'overview' ? `Back to ${pages[previous]}` : startedAtAuth === 'sign-up' ? 'Back to account setup'
     : startedAtAuth === 'sign-in' ? 'Back to sign in' : 'Exit sample';
-  const showAccountActions = configured && !authPending;
-  const showMainAction = showAccountActions && !selectedPlan && (signedIn || page !== 'overview' || startedAtAuth !== 'sign-up');
-  const showSignIn = showAccountActions && !signedIn && page === 'overview' && startedAtAuth !== 'sign-in';
+  const showAccountActions = configured && !authPending && !selectedPlan;
+  const showMainAction = showAccountActions && (signedIn || page !== 'overview' || startedAtAuth !== 'sign-up');
+  const showSignIn = showAccountActions && !signedIn && (page !== 'overview' || startedAtAuth !== 'sign-in');
   const feedback = (
     <Text accessibilityLiveRegion="polite" className={notice
       ? 'rounded-xl bg-mint-50 p-3 text-sm font-medium leading-5 text-mint-900 dark:bg-mint-950 dark:text-mint-100'
