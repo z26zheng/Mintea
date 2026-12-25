@@ -816,7 +816,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 <Button label="Edit overview" onPress={prefs.edit} />
               </Card>
             ) : grid ? (summaryGrid ? summaryGridOrder : displayedCards).map((id) => (
-              <View key={id} dataSet={{ overviewCard: id }} className="min-w-0">
+              <View key={id} {...{ dataSet: { overviewCard: id } }} className="min-w-0">
                 {cards[id]}
               </View>
             )) : overviewRows(displayedCards, true).map((row) => {
