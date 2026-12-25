@@ -432,12 +432,16 @@ these checks on the exact candidate.
   same four workers and waits the full 420 seconds after regional
   maintenance is confirmed. Verify that a retry after the fence proceeds
   to schema and worker verification without another drain.
-- Upgrade with an open legacy receipt and an older closure with no recorded
-  provider Item. Check that both are held for operator review and the old
-  close time is retained. Waiting 24 hours must leave the ambiguity intact.
-  A legacy closure with a recorded provider removal or a completed attachment
-  must stay settled. Check that unresolved work blocks account deletion and
-  affected Family transitions.
+- Upgrade with an open legacy receipt and two closed attempts. Use one
+  without a known provider Item and one that conflicted with an existing
+  Item. Both old close times must be retained for review. Check that the
+  conflict cannot release a credential or interrupt the existing account.
+  Waiting 24 hours must leave unresolved work blocking account deletion
+  and affected Family transitions.
+- Check the independent provider removal record before treating a legacy
+  closure as settled. Match the provider Item, owner, household and
+  environment. A recorded Item ID alone cannot establish removal. Keep
+  successful attachments intact.
 - Verify that an operator cannot reserve removal of an attachable grant.
   Delete or expire the original session, replace the membership or remove
   write access. With verified evidence, reserve cleanup once. Check that a
