@@ -21,7 +21,8 @@ narrow phone in the development build, transaction types stack, the full
 date stays beside the calendar control and **Record** and **Save** remain
 reachable. In **More**, Search, Settings and Help use the available width.
 On a wide display, Overview cards follow the height of the card above
-them in each column. [Browser checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
+them in each column. The selected control keeps focus as the cards reflow.
+[Browser checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
 
 **Where is Import on my phone?** Open **Activity → Actions → Import
 transactions** on a narrow phone. The same menu has Refresh and Select.
@@ -207,21 +208,17 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
-The current candidate requires contract `20261225134000` after 240 migrations
-and the exact matching Edge revision. The last populated rehearsal covered
-239 migrations. The new coverage checks also need the full upgrade rehearsal.
-The hosted worker drain, new client, database rollout, authentication
-checks and signed store builds remain pending. Physical checks are deferred. The
-[custom site](https://mintea-ai.app/) serves the current production project.
+The December 25 local upgrade at `aea1251c` reached contract
+`20261225134000` after 240 migrations. The fixture kept seven accounts,
+303 transactions and 2,708 balance observations. All 61 API scenarios
+passed. Separate simulations exercised credit, bills and savings.
+An earlier check at `74314a17` also verified 15 authenticated bank callbacks.
 
-The local PostgreSQL 17 rehearsal at `74314a17` upgraded through 19,
-209, 234, 235, 236, 237 and 238 migrations. The last step retained seven accounts,
-303 transactions and 2,708 balance observations. All 61 local API
-scenarios and 15 authenticated callbacks passed. Simulations exercised
-SimpleFIN, credit, bills, savings and recovery of an interrupted bank
-authorization in the original sign-in. The upgrade to 239 at `fabca5e8`
-retained the same counts and rejected 15 changes to the real-time
-balance contract.
+The [custom site](https://mintea-ai.app/) serves the earlier production
+project. The hosted release check still fails on the database contract,
+worker versions and public page metadata. Verify the worker drain and
+deployment, authentication returns, public pages and signed store builds
+before release. Physical testing is deferred.
 [Verification log](PRODUCT_REVIEW.md#current-release-candidate)
 
 | Area | Implemented locally | Remaining work |

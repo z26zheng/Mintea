@@ -1,7 +1,7 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
 Updated December 25, 2026. The Mintea column includes work tested locally
-through `6d6d6dee`. The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining
+through `aea1251c`. The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining
 validation and external approvals.
 
 ## Method and findings
@@ -60,7 +60,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 |---|---|---|---|
 | Bank aggregation | Implemented — Plaid with owner review for split corrections, removed transfer entries and [restoring an edited date or amount](roadmap/P1-smart-transactions.md#reviewing-bank-values) | Core — Plaid, Finicity and MX | Free |
 | User-selectable data provider | Partial — gated SimpleFIN Bridge preview for users with existing Bridge access and a manual, reviewed import. Automatic aggregation remains Plaid-only. [Connectivity roadmap](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) | Core — recommended default, alternates behind a `…` | Absent |
-| Plain-language connection errors | Shipped. Candidate separates statement options for unsupported banks from balance-only warnings and consent renewal. [Bank checks](roadmap/P8-connectivity.md) | Core | Free |
+| Plain-language connection errors | Shipped. Candidate distinguishes pending bank setup, sign-in recovery, unsupported banks and balance-only warnings. Statement imports stay available. [Bank checks](roadmap/P8-connectivity.md) | Core | Free |
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
 | Guided duplicate-account merge | Implemented — owner review tied to records and settings, optional currency recovery on matching dates, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |

@@ -15,12 +15,25 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The current candidate retains an unsupported balance warning across
-transaction updates and consent repair. It requires contract
-`20261225134000` after 240 migrations. Publication requires that contract
-and the exact matching Edge revision. The populated local upgrade at
-`fabca5e8` covered the first 239 migrations. The hosted cutover and checks
-remain pending.
+The populated PostgreSQL 17 upgrade at `aea1251c` passed through 240
+migrations and reached contract `20261225134000`. It retained seven accounts,
+303 transactions and 2,708 observations. All 61 local API scenarios passed.
+The balance export matched 1,002 observations across the API page boundary.
+The release checks rejected all 53 changes to the balance coverage contract.
+
+At `e4399399`, 43 local bank checks and ten WebKit scenarios covered
+pending setup, sign-in recovery, transaction-only updates, delayed balance
+responses, SimpleFIN review and account switching. A cached balance reply
+issued before the bank denied access could previously clear the new
+warning. The fix keeps the warning until a later eligible response and
+leaves an independent paid refresh intact. Family sees a general warning.
+
+**Hosted release remains blocked.** On December 25 the read-only check
+against `aea1251c` returned HTTP 404 for the release RPC and four Edge
+routes. Eleven routes responded without the required release revision.
+The public domain served HTML on all five checked routes but the four
+public information pages lacked their canonical links and publisher
+contact. [Hosted checks](RELEASE.md#rehearsal-and-verification)
 
 The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery](https://github.com/z26zheng/Mintea/pull/122), [Activity word search](https://github.com/z26zheng/Mintea/pull/121), [Family and phone changes](https://github.com/z26zheng/Mintea/pull/120), [bank returns](https://github.com/z26zheng/Mintea/pull/119) and [reviewed bank statements](https://github.com/z26zheng/Mintea/pull/118). Results below apply to the revisions tested at the time.
 
@@ -73,7 +86,7 @@ request. Check the goal list again before creating a replacement.
 
 ### Daily use on small screens, December 25
 
-Local WebKit at `6d6d6dee` used fictional data after applying
+Local WebKit at `0781a0d5` used fictional data after applying
 240 migrations through contract `20261225134000`. At 320 and 390 pixels
 with 200% text, Profile, Search, Settings and Help stayed readable and
 reachable in More. Add and Edit kept whole words and reachable 44-pixel
@@ -89,7 +102,10 @@ Upcoming bills. The measured gap was 21 pixels for each pair. The checks
 also covered revealing hidden details, restoring the default layout, dark
 mode and a custom layout. The privacy view hid ledger text. The sparse
 layout passed after card measurements were batched into the next animation
-frame to resolve a browser resize observer warning.
+frame to resolve a browser resize observer warning. At 1,260 pixels,
+changing the root font from 16 to 32, 16, 24 and 16 pixels kept keyboard
+focus on the original **View report** button. Earlier reflow had replaced
+the focused button and left focus on the document.
 
 At 390 pixels with default text, Add, Weekly review, privacy and Tools
 shared one row. At 320 pixels with 200% text, Tools described the hidden
