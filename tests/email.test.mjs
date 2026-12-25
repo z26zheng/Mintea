@@ -207,6 +207,21 @@ test('welcome email includes Mintea branding, CTA, HTML, and plaintext', () => {
   assert.match(email.text, /cash flow, and net worth/);
 });
 
+test('welcome and alert links use the configured public site without carrying credentials or private routes', async () => {
+  const { emailOrigin } = await import('../supabase/functions/_shared/emailOrigin.ts');
+  const site = 'https://Accounts.Example.Test/old/dashboard?token=discard#private';
+  const email = welcomeEmail(site);
+  assert.equal(emailOrigin(site), 'https://accounts.example.test');
+  assert.match(email.text, /Open Mintea: https:\/\/accounts.example.test\//);
+  assert.ok(email.html.includes('href="https://accounts.example.test/"'));
+  assert.doesNotMatch(email.html + email.text, /discard|dashboard|private|vercel\.app/);
+  for (const value of [undefined, '', 'https://localhost', 'https://127.0.0.1', 'https://host.local',
+    'https://site.example.test:8000', 'https://wrong@example.test', 'https://a.example.test\n.other.test',
+    'https://user:password@company.test', 'https://-oops.test', 'https://[::1]', 'file:///home', 'http://example.test']) {
+    assert.equal(emailOrigin(value), 'https://mintea-seven.vercel.app');
+  }
+});
+
 test('notification email uses the shared branded template and escapes alert copy', () => {
   const email = notificationEmail({
     title: 'Dining out is over budget',

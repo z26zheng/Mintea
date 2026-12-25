@@ -26,7 +26,7 @@ Deno.serve(
     if (suppression.error) throw new Error('Could not check email eligibility');
     if (suppression.data !== false) return json({ delivered: false, status: 'suppressed' });
 
-    const content = welcomeEmail();
+    const content = welcomeEmail(Deno.env.get('MINTEA_APP_URL'));
     const delivery = await sendEmail({
       to: email,
       subject: 'Welcome to Mintea',
