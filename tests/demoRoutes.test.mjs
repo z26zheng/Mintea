@@ -22,6 +22,7 @@ import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as publicResources from '../apps/mintea/lib/publicResources.ts';
 import * as guideTopics from '../apps/mintea/lib/guideTopics.ts';
+import { allowsSimplefinActivity } from '../apps/mintea/lib/simplefin.ts';
 import { reviewRemovedAccountsCommand, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
@@ -40,6 +41,8 @@ const theme = { useTheme: () => ({ colors: {}, isDark: false }) };
 const recoveryResources = { PublicResourceLink: ({ href, label }) => createElement('a', { href }, label) };
 const billGuideComponents = {
   '@mintea/core': { creditReportSite },
+  'expo-constants': { __esModule: true, default: {} },
+  '../lib/simplefin': { allowsSimplefinActivity },
   './BillProviderDirectory': {
     BillProviderDirectory: ({ kind }) => `Provider directory for ${kind}`,
     PublicBillGuideLink: ({ providerId }) => `Official instructions for ${providerId}`,

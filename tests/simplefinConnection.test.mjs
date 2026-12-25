@@ -42,10 +42,10 @@ test('SimpleFIN passes only the exact action fields and projects private preview
     return ok(request.body.action === 'forget' ? { ...status, connectionId: null } : status);
   } } };
   const abort = signal();
-  await adapter.requestSimplefin(client, scope, { action: 'status' }, abort);
-  await adapter.requestSimplefin(client, scope, { action: 'claim', setupToken: ' synthetic-only ' }, abort);
-  const result = await adapter.requestSimplefin(client, scope, { action: 'read', connectionId }, abort);
-  await adapter.requestSimplefin(client, scope, { action: 'forget', connectionId }, abort);
+  await adapter.requestSimplefin(client, scope, { action: 'status' }, abort, true);
+  await adapter.requestSimplefin(client, scope, { action: 'claim', setupToken: ' synthetic-only ' }, abort, true);
+  const result = await adapter.requestSimplefin(client, scope, { action: 'read', connectionId }, abort, true);
+  await adapter.requestSimplefin(client, scope, { action: 'forget', connectionId }, abort, true);
   assert.deepEqual(calls, [
     { path: 'simplefin-connect', body: { action: 'status', ...scope }, signal: abort },
     { path: 'simplefin-connect', body: { action: 'claim', ...scope, setupToken: 'synthetic-only' }, signal: abort },
@@ -60,7 +60,7 @@ test('SimpleFIN replaces server error text and requires explicit status recovery
   const invoke = async () => ({ data: null, error: {
     message: 'private token', context: { json: async () => ({ error: 'private account number', code: 'quota from an unknown provider' }) },
   } });
-  await assert.rejects(adapter.requestSimplefin({ functions: { invoke } }, scope, { action: 'claim', setupToken: 'fictional' }, signal()),
+  await assert.rejects(adapter.requestSimplefin({ functions: { invoke } }, scope, { action: 'claim', setupToken: 'fictional' }, signal(), true),
     (error) => error.checkStatus && !/private|quota/.test(error.message));
 
   const invalidPayloads = [
@@ -71,13 +71,34 @@ test('SimpleFIN replaces server error text and requires explicit status recovery
   ];
   for (const data of invalidPayloads) {
     const reject = async () => ok(data);
-    await assert.rejects(adapter.requestSimplefin({ functions: { invoke: reject } }, scope, { action: 'read', connectionId }, signal()),
+    await assert.rejects(adapter.requestSimplefin({ functions: { invoke: reject } }, scope, { action: 'read', connectionId }, signal(), true),
       { checkStatus: true });
   }
 });
 
+test('the native build setting requires boolean true and the adapter fences restricted actions', async () => {
+  for (const platform of ['ios', 'android']) {
+    for (const value of [undefined, null, 'true', 1, false]) assert.equal(adapter.allowsSimplefinActivity(platform, value), false);
+    assert.equal(adapter.allowsSimplefinActivity(platform, true), true);
+  }
+  assert.equal(adapter.allowsSimplefinActivity('web', false), true);
+  assert.equal(adapter.allowsSimplefinActivity('web', undefined), true);
+  const attempted = [];
+  const client = { functions: { invoke: async (_name, { body }) => {
+    attempted.push(body.action);
+    return ok(body.action === 'forget' ? { ...status, connectionId: null } : status);
+  } } };
+  for (const request of [{ action: 'claim', setupToken: 'fixture-token' }, { action: 'read', connectionId }]) {
+    await assert.rejects(adapter.requestSimplefin(client, scope, request, signal(), false), /statement file/);
+  }
+  await adapter.requestSimplefin(client, scope, { action: 'status' }, signal(), false);
+  await adapter.requestSimplefin(client, scope, { action: 'forget', connectionId }, signal(), false);
+  assert.deepEqual(attempted, ['status', 'forget']);
+});
+
 function harness(invoke, acceptsChoice = () => true) {
   const ui = { focus: true, profile: { id: ownerId, household_id: householdId }, scope: {},
+    platform: 'ios', nativeSimplefin: true,
     destinations: { state: 'ready', currencies: ['USD', 'EUR'] },
     buttons: new Map(), accessibleButtons: new Map(), notices: [], text: [], busy: [], chosen: [] };
   const effects = new Map();
@@ -121,13 +142,16 @@ function harness(invoke, acceptsChoice = () => true) {
       useRef: (value) => useState(() => ({ current: value }))[0],
     },
     'react-native': {
-      Platform: { OS: 'ios' }, Text: 'Text', View: 'View', AppState: {
+      Platform: { get OS() { return ui.platform; } }, Text: 'Text', View: 'View', AppState: {
         currentState: 'active', addEventListener: (_event, change) => {
           callbacks.appState = change;
           return { remove: () => { if (callbacks.appState === change) delete callbacks.appState; } };
         },
       },
     },
+    'expo-constants': { __esModule: true, default: { get expoConfig() {
+      return ui.nativeSimplefin === undefined ? undefined : { extra: { nativeSimplefin: ui.nativeSimplefin } };
+    } } },
     'expo-router': { useNavigation: () => navigation, useIsFocused: () => ui.focus },
     '@tanstack/react-query': { useQuery: ({ enabled }) => { ui.profileEnabled = enabled; return {
       data: ui.profile, isSuccess: Boolean(ui.profile), isPlaceholderData: false,
@@ -154,6 +178,7 @@ function harness(invoke, acceptsChoice = () => true) {
     ui.accessibleButtons.clear();
     ui.notices = [];
     ui.text = [];
+    ui.links = [];
     ui.field = undefined;
     function visit(node) {
       if (node == null || typeof node === 'boolean') return;
@@ -173,6 +198,7 @@ function harness(invoke, acceptsChoice = () => true) {
         ui.accessibleButtons.set(node.props.accessibilityLabel ?? node.props.label, node.props);
       }
       if (node.type === 'Field') ui.field = node.props;
+      if (node.type === 'Link') ui.links.push(node.props.href);
       if (node.type === 'Notice') {
         ui.text.push(node.props.message);
         ui.notices.push(node.props);
@@ -203,6 +229,143 @@ function harness(invoke, acceptsChoice = () => true) {
   const settle = async () => { await new Promise((resolve) => setImmediate(resolve)); render(); };
   return { ui, press, render, settle, callbacks };
 }
+
+test('default-closed iOS and Android show connection management without setup or preview', async () => {
+  for (const platform of ['ios', 'android']) for (const nativeSimplefin of [undefined, false, 'true']) {
+    const calls = [];
+    const app = harness(async (_name, { body }) => {
+      calls.push(body.action);
+      return ok({ ...status, connectionId: null });
+    });
+    Object.assign(app.ui, { platform, nativeSimplefin });
+    app.render();
+    assert.match(app.ui.text.join(' '), /File imports are free/);
+    app.press('Manage SimpleFIN connection');
+    app.render();
+    await app.settle();
+    assert.deepEqual(calls, ['status']);
+    assert.equal(app.ui.field, undefined);
+    assert.equal(app.ui.buttons.has('Connect SimpleFIN'), false);
+    assert.equal(app.ui.buttons.has('Preview transactions'), false);
+    assert.deepEqual(app.ui.links, []);
+    assert.doesNotMatch(app.ui.text.join(' '), /paid service|setup token|Preview 30 days/i);
+  }
+});
+
+test('boolean true opens the native flow and web stays subject to the service response', async () => {
+  for (const [platform, nativeSimplefin, enabled] of [['ios', true, true], ['android', true, true], ['web', false, true], ['web', 'true', false]]) {
+    const calls = [];
+    const app = harness(async (_name, { body }) => {
+      calls.push(body.action);
+      return ok({ ...status, enabled, connectionId: body.action === 'status' ? null : connectionId });
+    });
+    Object.assign(app.ui, { platform, nativeSimplefin });
+    app.render();
+    app.press('Open SimpleFIN');
+    app.render();
+    await app.settle();
+    if (enabled) {
+      app.ui.field.onChangeText('fixture-token');
+      app.render();
+      app.press('Connect SimpleFIN');
+      await app.settle();
+      assert.equal(app.ui.buttons.has('Preview transactions'), true);
+      assert.deepEqual(calls, ['status', 'claim']);
+    } else {
+      assert.equal(app.ui.field, undefined);
+      assert.deepEqual(calls, ['status']);
+    }
+  }
+});
+
+test('a closed native gate still supports forgetting and checking a lost Forget reply', async () => {
+  const calls = [];
+  let failed = false;
+  const app = harness(async (_name, { body }) => {
+    calls.push(body.action);
+    if (body.action !== 'forget') return ok(status);
+    if (!failed) { failed = true; throw new Error('Lost reply'); }
+    return ok({ ...status, connectionId: null });
+  });
+  app.ui.nativeSimplefin = undefined;
+  app.render();
+  app.press('Manage SimpleFIN connection');
+  app.render();
+  await app.settle();
+  assert.equal(app.ui.buttons.has('Preview transactions'), false);
+  app.press('Forget SimpleFIN connection');
+  app.render();
+  app.press('Forget connection');
+  await app.settle();
+  app.press('Check connection');
+  await app.settle();
+  app.press('Forget SimpleFIN connection');
+  app.render();
+  app.press('Forget connection');
+  await app.settle();
+  assert.deepEqual(calls, ['status', 'forget', 'status', 'forget']);
+  assert.match(app.ui.text.join(' '), /Mintea forgot the connection/);
+  assert.deepEqual(app.ui.links, []);
+});
+
+test('a gate change retires stale setup handlers and aborts a pending preview while keeping status recovery', async () => {
+  const setupCalls = [];
+  const setup = harness(async (_name, { body }) => {
+    setupCalls.push(body.action);
+    return ok({ ...status, connectionId: null });
+  });
+  setup.render();
+  setup.press('Open SimpleFIN');
+  setup.render();
+  await setup.settle();
+  const staleField = setup.ui.field;
+  staleField.onChangeText('fixture-token');
+  setup.render();
+  const staleClaim = setup.ui.buttons.get('Connect SimpleFIN');
+  setup.ui.nativeSimplefin = false;
+  staleField.onChangeText('stale-token');
+  staleClaim.onPress();
+  setup.render();
+  assert.deepEqual(setupCalls, ['status']);
+  assert.equal(setup.ui.field, undefined);
+  setup.ui.nativeSimplefin = true;
+  setup.render();
+  staleField.onChangeText('stale-token');
+  staleClaim.onPress();
+  setup.render();
+  assert.equal(setup.ui.field.value, '');
+  assert.deepEqual(setupCalls, ['status']);
+
+  const readCalls = [];
+  const delayed = Promise.withResolvers();
+  let previewSignal;
+  const read = harness(async (_name, { body, signal }) => {
+    readCalls.push(body.action);
+    if (body.action === 'read') { previewSignal = signal; return delayed.promise; }
+    return ok(status);
+  });
+  read.render();
+  read.press('Open SimpleFIN');
+  read.render();
+  await read.settle();
+  const stalePreview = read.ui.buttons.get('Preview transactions');
+  stalePreview.onPress();
+  assert.equal(previewSignal.aborted, false);
+  read.ui.nativeSimplefin = false;
+  read.render();
+  assert.equal(previewSignal.aborted, true);
+  await read.settle();
+  delayed.resolve(ok({ ...status, snapshot: { accounts: [account], skippedPendingCount: 0, warnings: [] } }));
+  await read.settle();
+  stalePreview.onPress();
+  assert.equal(read.ui.buttons.has('Preview transactions'), false);
+  assert.doesNotMatch(read.ui.text.join(' '), /Fictional checking/);
+  assert.deepEqual(read.ui.chosen, []);
+  read.press('Check connection');
+  await read.settle();
+  assert.deepEqual(readCalls, ['status', 'read', 'status']);
+  assert.equal(read.ui.buttons.has('Forget SimpleFIN connection'), true);
+});
 
 test('a disabled SimpleFIN only checks status after it is opened', async () => {
   const requests = [];
