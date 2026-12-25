@@ -10,6 +10,9 @@ const mainLast = '20260809000600_notification_delivery.sql';
 const contributionHistory = '20261221005200_savings_contribution_history.sql';
 const merchantRescope = '20261221001000_account_scoped_merchants_and_rules.sql';
 const subscriptionPriceHistory = '20261221046300_manual_subscription_price_history.sql';
+const reviewedBillPayments = '20261224070000_review_private_bill_payments.sql';
+const chronologicalActivity = '20261224080000_order_activity_by_recorded_time.sql';
+const splitActivity = '20261224090000_preserve_purchase_time_for_splits.sql';
 const id = (value) => `86200000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 const ids = Object.fromEntries([
   'owner', 'member', 'household', 'item', 'checking', 'privateAccount', 'removedAccount',
@@ -17,6 +20,7 @@ const ids = Object.fromEntries([
   'soleMerchant', 'sharedMerchant', 'soleRule', 'ambiguousRule', 'soleMatch', 'sharedMatch', 'privateMatch',
   'editedPending', 'tag', 'notification', 'alreadySent', 'splitParent', 'splitFirst', 'splitSecond', 'untouchedPending',
   'providerMerchant', 'providerPending1', 'providerPending2', 'providerPending3', 'learnedCategory', 'subscription',
+  'billPlan', 'billPayment', 'billPaymentRequest',
 ].map((key, index) => [key, id(index + 1)]));
 const providerPending = [ids.providerPending1, ids.providerPending2, ids.providerPending3];
 const providerMerchantName = 'Legacy provider market';
@@ -263,7 +267,99 @@ test('a populated main database upgrades through every branch migration', async 
       ) values ($1, $2, $3, $4, 'Legacy subscription', 1500, 'CAD', 'monthly', '2026-03-19', 'subscription')
       returning amount_cents::int, updated_at::text as revision
     `, [ids.subscription, ids.household, ids.owner, ids.checking]);
-    await applyMigrations(db, upgrade.slice(subscriptionPriceIndex));
+    const billPaymentIndex = upgrade.indexOf(reviewedBillPayments);
+    assert.ok(billPaymentIndex > subscriptionPriceIndex);
+    assert.equal(upgrade[billPaymentIndex - 1], '20261224060000_reverse_private_goal_contribution.sql');
+    await applyMigrations(db, upgrade.slice(subscriptionPriceIndex, billPaymentIndex));
+    await db.exec(`
+      update mintea_deploy.backend set revision = repeat('9', 40);
+      insert into notification_preferences (user_id, notification_kind, in_app_enabled, timezone)
+        values ('${ids.owner}', 'bill-due', true, 'America/Toronto');
+      insert into transactions (id, household_id, account_id, date, amount_cents, currency, description)
+        select '${ids.billPayment}', id, '${ids.privateAccount}', (now() at time zone timezone)::date,
+          -2450, 'CAD', 'Synthetic bill' from households where id = '${ids.household}';
+      insert into recurring_bill_plans (id, household_id, user_id, account_id, name, amount_cents, currency, cadence, anchor_date)
+        select '${ids.billPlan}', id, '${ids.owner}', '${ids.privateAccount}', 'Synthetic bill',
+          2450, 'CAD', 'weekly', (now() at time zone timezone)::date - 7 from households where id = '${ids.household}';
+      insert into recurring_bill_occurrences (bill_id, nominal_date, status, moved_date, ignored_payment_ids)
+        select id, anchor_date, 'paid', null, array['${ids.privateMatch}'::uuid] from recurring_bill_plans where id = '${ids.billPlan}'
+        union all select id, anchor_date + 7, 'expected', anchor_date + 8, '{}'::uuid[]
+          from recurring_bill_plans where id = '${ids.billPlan}';
+    `);
+    const storedSchedule = () => rows(db, `
+      select status, nominal_date::text, moved_date::text, ignored_payment_ids, updated_at::text
+      from recurring_bill_occurrences where bill_id = $1 order by nominal_date
+    `, [ids.billPlan]);
+    const storedPayment = () => rows(db, 'select to_jsonb(payment) as ledger from transactions payment where id = $1', [ids.billPayment]);
+    const nextReminder = async () => (await rows(db, `
+      select plan.id as plan_id, mark.nominal_date::text, mark.moved_date::text as due_date,
+        plan.updated_at::text as plan_revision, mark.updated_at::text as occurrence_revision
+      from recurring_bill_plans plan join recurring_bill_occurrences mark on mark.bill_id = plan.id
+      where plan.id = $1 and mark.status = 'expected'
+    `, [ids.billPlan]))[0];
+    const confirmReminder = (candidate) => rows(db,
+      'select plan_id, nominal_date::text, due_date::text from confirm_bill_reminder_candidates($1)', [JSON.stringify([candidate])]);
+    const previousSchedule = await storedSchedule();
+    const previousPayment = await storedPayment();
+    const queuedReminder = await nextReminder();
+    const confirmedReminder = { plan_id: ids.billPlan, nominal_date: queuedReminder.nominal_date, due_date: queuedReminder.due_date };
+    assert.deepEqual(await asRole(db, 'authenticated', ids.owner, () => confirmReminder(queuedReminder)), [confirmedReminder]);
+    assert.deepEqual(await rows(db, 'select public.mintea_release_version() as value'), [{ value: `20261224060000@${'9'.repeat(40)}` }]);
+    const activityIndex = upgrade.indexOf(chronologicalActivity);
+    assert.equal(activityIndex, billPaymentIndex + 1);
+    await applyMigrations(db, upgrade.slice(billPaymentIndex, activityIndex));
+
+    await t.test('the bill match upgrade preserves paid, ignored and moved marks without creating a payment link', async () => {
+      assert.deepEqual(await rows(db, 'select public.mintea_release_version() as value'), [{ value: '20261224070000' }]);
+      assert.deepEqual(await storedSchedule(), previousSchedule);
+      assert.deepEqual(await storedPayment(), previousPayment);
+      const linkedPayments = () => rows(db, 'select bill_id, payment_id from read_reviewed_bill_payment_matches($1)', [ids.household]);
+      assert.deepEqual(await asRole(db, 'authenticated', ids.owner, linkedPayments), []);
+      const reviewed = await asRole(db, 'authenticated', ids.owner, async () => {
+        assert.deepEqual(await confirmReminder(queuedReminder), [confirmedReminder]);
+        return rows(db, `
+          select bill_id, payment_id, plan_revision::text, occurrence_revision::text,
+            payment_revision::text, review_token from list_reviewed_bill_payment_candidates($1,$2,$3,20)
+        `, [ids.household, ids.billPlan, queuedReminder.nominal_date]);
+      });
+      assert.deepEqual(reviewed.map(({ bill_id, payment_id }) => [bill_id, payment_id]), [[ids.billPlan, ids.billPayment]]);
+      const [payment] = reviewed;
+      await asRole(db, 'authenticated', ids.owner, async () => {
+        const receipt = await rows(db, `
+          select bill_id, payment_id from save_reviewed_bill_payment_match($1,$2,$3,$4,$5,$6,$7,$8,false,$9)
+        `, [ids.household, ids.billPlan, queuedReminder.nominal_date, payment.plan_revision,
+          payment.occurrence_revision, payment.payment_id, payment.payment_revision, payment.review_token, ids.billPaymentRequest]);
+        assert.deepEqual(receipt, [{ bill_id: ids.billPlan, payment_id: ids.billPayment }]);
+        assert.deepEqual(await linkedPayments(), receipt);
+        assert.deepEqual(await confirmReminder(queuedReminder), []);
+        assert.deepEqual(await confirmReminder(await nextReminder()), []);
+      });
+      assert.deepEqual(await asRole(db, 'authenticated', ids.member, linkedPayments), []);
+      assert.deepEqual(await storedSchedule(), previousSchedule);
+      assert.deepEqual(await storedPayment(), previousPayment);
+      await db.query('update transactions set is_hidden = true where id = $1', [ids.billPayment]);
+      assert.deepEqual(await asRole(db, 'authenticated', ids.owner, linkedPayments), []);
+      const reminderAfterCorrection = await nextReminder();
+      assert.deepEqual(await asRole(db, 'authenticated', ids.owner, () => confirmReminder(reminderAfterCorrection)), [confirmedReminder]);
+    });
+
+    await t.test('the Activity upgrade clears the previously verified bill payment release revision', async () => {
+      const previousRevision = '9'.repeat(40);
+      await db.query('update mintea_deploy.backend set revision = $1', [previousRevision]);
+      assert.deepEqual(await rows(db, 'select public.mintea_release_version() as value'),
+        [{ value: `20261224070000@${previousRevision}` }]);
+      await applyMigrations(db, [chronologicalActivity]);
+      assert.deepEqual(await rows(db, 'select public.mintea_release_version() as value'), [{ value: '20261224080000' }]);
+    });
+    const splitIndex = upgrade.indexOf(splitActivity);
+    assert.equal(splitIndex, activityIndex + 1);
+    await t.test('split ordering retires the earlier Activity client revision', async () => {
+      await db.query('update mintea_deploy.backend set revision = $1', ['1'.repeat(40)]);
+      await applyMigrations(db, [splitActivity]);
+      assert.deepEqual(await rows(db, 'select public.mintea_release_version() as value'), [{ value: '20261224090000' }]);
+      assert.deepEqual(await storedSchedule(), previousSchedule);
+    });
+    await applyMigrations(db, upgrade.slice(splitIndex + 1));
 
     await t.test('existing manual subscriptions keep their revision and can retain previous prices', async () => {
       const [upgraded] = await rows(db, `
@@ -472,6 +568,7 @@ test('a populated main database upgrades through every branch migration', async 
         select notification_kind, email_enabled, in_app_enabled, quiet_hours_start::text, quiet_hours_end::text, timezone
         from notification_preferences order by notification_kind
       `), [
+        { notification_kind: 'bill-due', email_enabled: false, in_app_enabled: true, quiet_hours_start: null, quiet_hours_end: null, timezone: 'America/Toronto' },
         { notification_kind: 'budget', email_enabled: false, in_app_enabled: true, quiet_hours_start: null, quiet_hours_end: null, timezone: 'America/Toronto' },
         { notification_kind: 'connection-health', email_enabled: false, in_app_enabled: true, quiet_hours_start: '21:00:00', quiet_hours_end: '07:00:00', timezone: 'America/Toronto' },
       ]);

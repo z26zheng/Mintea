@@ -4,7 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import { formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
-import { canRecordBillCancellation } from '../packages/core/src/domain/recurring.ts';
+import { BILL_IGNORED_PAYMENT_LIMIT, canRecordBillCancellation } from '../packages/core/src/domain/recurring.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { billScheduleStatus } from '../apps/mintea/components/billCalendarView.ts';
 
@@ -15,7 +15,7 @@ let optionsOpen = false;
 const modules = {
   'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
   'react-native': { Text: 'Text', View: 'View', Pressable: 'Pressable', Platform: { OS: 'web' }, useWindowDimensions: () => dimensions },
-  '@mintea/core': { formatFullDate, formatShortDate, formatMoney, canRecordBillCancellation, isCardStatementPlan: () => false, canCompareBill: () => false },
+  '@mintea/core': { BILL_IGNORED_PAYMENT_LIMIT, formatFullDate, formatShortDate, formatMoney, canRecordBillCancellation, isCardStatementPlan: () => false, canCompareBill: () => false },
   './overview/MonthlyCards': { LeafContours: 'LeafContours' },
   react: {
     Fragment: 'Fragment',
@@ -296,6 +296,22 @@ test('compact bill occurrences prioritize payments and disclose only secondary s
       compact.get('Move date').onPress();
       compact.get('Skip this payment').onPress({ currentTarget: opener });
       assert.deepEqual(calls.splice(0), [['status', due, 'paid', opener], ['move', due], ['status', due, 'skipped', opener]]);
+      const paymentReview = (event) => ({ dates: new Map([[event.bill.id, [event]]]), open: (entry) => calls.push(['review', entry]) });
+      const choices = render(due, { paymentReview: paymentReview(due) });
+      assert.ok(choices.has('Mark paid'));
+      choices.get('Match posted payment').onPress();
+      assert.deepEqual(calls.splice(0), [['review', due]]);
+      const confirmed = {
+        ...due, status: 'posted', paymentId: 'posted', override: { moved_date: date, ignored_payment_ids: [] },
+        reviewedPaymentMatch: { payment_date: date, payment_id: 'posted', amount_cents: 3725 },
+      };
+      const matched = render(confirmed, { paymentReview: paymentReview(confirmed) });
+      for (const label of ['Not this payment', 'Review move', 'Mark paid', 'Skip this payment', 'Match posted payment']) {
+        assert.equal(matched.has(label), false, label);
+      }
+      matched.get('Remove match').onPress();
+      assert.deepEqual(calls.splice(0), [['review', confirmed]]);
+      assert.equal(render(confirmed, { paymentStatusPending: true, paymentReview: paymentReview(confirmed) }).get('Remove match').disabled, true);
       for (const status of ['expected', 'paid', 'skipped', 'posted']) {
         const moved = { ...due, status, paymentId: status === 'posted' ? 'posted-payment' : undefined,
           override: { moved_date: date, ignored_payment_ids: [] } };
@@ -345,6 +361,12 @@ test('compact bill occurrences prioritize payments and disclose only secondary s
       assert.equal(render(due, { isSaving: true }).get('Mark paid').disabled, true);
       assert.deepEqual(labels(render({ ...due, status: 'skipped' })), ['Undo skip', 'Bill options']);
       assert.deepEqual(labels(render({ ...due, status: 'posted', paymentId: 'matched' })), ['Not this payment', 'Bill options']);
+      const full = { ...due, status: 'posted', paymentId: 'matched',
+        override: { ignored_payment_ids: Array.from({ length: 20 }, (_, index) => String(index)) } };
+      const atLimit = render(full, { onMatch: (...args) => calls.push(['match', ...args]) });
+      assert.deepEqual(labels(atLimit), ['Recheck matches', 'Bill options']);
+      atLimit.get('Recheck matches').onPress();
+      assert.deepEqual(calls.splice(0), [['match', full, false]]);
       assert.deepEqual(labels(render({ ...due, override: { ignored_payment_ids: ['ignored'] } })),
         ['Mark paid', 'Move date', 'Skip this payment', 'Recheck matches', 'Bill options']);
     }

@@ -11,11 +11,12 @@ const planning = new URL('../packages/core/src/domain/planning.ts', import.meta.
 const native = {};
 globalThis.minteaPlanDevice = native;
 const workspaceModules = {
-  '@tanstack/react-query': `export const onlineManager = {};
+  '@tanstack/react-query': `export const onlineManager = { isOnline: () => device.online !== false };
     export const useMutation = ({ mutationFn }) => ({ mutateAsync: mutationFn });
     export const useQuery = (options) => {
       device.captureQuery?.(options);
-      return { data: options.queryKey[0] === 'profile' ? device.profile : undefined };
+      return { data: options.queryKey[0] === 'profile' ? device.profile : undefined,
+        isSuccess: options.queryKey[0] === 'unread-savings-contributions' && device.verifiedReceipts };
     };
     export const useQueryClient = () => device.client;`,
   react: 'export const useCallback = null, useSyncExternalStore = null;',
@@ -28,6 +29,7 @@ const workspaceModules = {
     export const acknowledgeSavingsContribution = null, checkSavingsContribution = null, deleteSyncedSavingsGoal = null,
     fetchProfile = null, fetchSyncedSavingsGoals = null, fetchReviewedSavingsContributions = (...args) => device.history(...args),
     isSavingsSyncUnavailable = null, listUnreadSavingsContributions = null, recordReviewedSavingsContribution = null, saveSyncedSavingsGoal = null,
+    reverseReviewedSavingsContribution = (...args) => device.reverse(...args),
     isValidIsoDate = () => true, queryKeys = { profile: ['profile'] }, syncedSavingsGoalsKey = () => ['synced'];`,
   './auth': 'export const useAuth = () => ({ session: { user: { id: device.profile.id } } });',
   './householdCalendar': 'export const useHouseholdCalendar = () => device.calendar ?? null, useRequireHouseholdCalendar = () => () => {};',
@@ -166,6 +168,47 @@ test('the repeat check reads a verified goal revision and drops old entries with
   await assert.rejects(usePlanningWorkspace().sync.recentContributions('goal', 3, new AbortController().signal),
     /Verify your savings workspace/);
   assert.equal(reads, 1);
+});
+
+test('a contribution correction needs the same owner, current balance, verified receipts and a live connection', async (t) => {
+  native.platform = 'web';
+  native.profile = { id: 'person', household_id: 'home' };
+  native.calendar = { ready: true, profile: { data: native.profile, isSuccess: true } };
+  native.client = new QueryClient();
+  native.verifiedReceipts = true;
+  t.after(() => {
+    native.client.clear();
+    for (const key of ['client', 'calendar', 'verifiedReceipts', 'reverse', 'online']) delete native[key];
+  });
+  const writes = [];
+  native.reverse = async (_client, goal, entry, signal) => {
+    assert.equal(signal.aborted, false);
+    writes.push({ goal, entry });
+    return true;
+  };
+  const request = { kind: 'reverse-contribution', id: 'goal', revision: 3, contributionId: 'addition', cents: 225 };
+  const mutate = () => usePlanningWorkspace({ reviewContributions: true }).sync.mutate(request);
+  const set = (overrides = {}) => native.client.setQueryData(['synced'], [
+    { id: 'goal', revision: 3, savedCents: 525, ...overrides },
+  ]);
+  await assert.rejects(mutate(), { code: '40001' });
+  for (const change of [{ revision: 4 }, { id: 'another' }, { funding: {} }, { savedCents: 200 }]) {
+    set(change);
+    await assert.rejects(mutate(), { code: '40001' });
+  }
+  set();
+  native.verifiedReceipts = false;
+  await assert.rejects(mutate(), { code: '40001' });
+  native.verifiedReceipts = true;
+  native.online = false;
+  await assert.rejects(mutate(), /Connect/);
+  native.online = true;
+  native.calendar.profile.data = { ...native.profile, id: 'other' };
+  await assert.rejects(mutate(), /workspace/);
+  assert.equal(writes.length, 0);
+  native.calendar.profile.data = native.profile;
+  await mutate();
+  assert.deepEqual(writes, [{ goal: { householdId: 'home', id: 'goal', revision: 3 }, entry: { id: 'addition', amount_cents: 225 } }]);
 });
 
 test('deleting an account clears plans even when a legacy copy was being loaded', async () => {

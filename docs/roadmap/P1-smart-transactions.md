@@ -7,6 +7,24 @@ review and correction of existing activity. Activity keeps search, filters and
 list position when an entry opens and access stays valid. The editor saves
 related changes together. [Editing saved activity and Undo](#editing-saved-activity)
 
+### Find a purchase
+
+Activity lists the newest transaction date first. Within one date, a newly
+recorded purchase appears before earlier entries. A purchase dated yesterday
+stays in yesterday’s group. Mintea uses the recorded time, which can differ
+from the time a card was used. Equal timestamps have a stable order.
+When a household member splits a purchase, category results keep the
+original purchase time. Splitting a morning purchase after dinner leaves
+it below that afternoon’s purchases.
+
+Regular lists, filtered results and private saved searches use that order
+before selecting a page. The next page starts after the last date, full
+recorded timestamp and entry ID. Preserve the fractional seconds from the
+server. The [release checks](../RELEASE.md#rehearsal-and-verification)
+cover clients that use the earlier two-part cursor.
+
+### Record a transaction
+
 Opening **Add transaction** from a single eligible account in Activity
 preselects that account. If the filtered account is hidden or no longer
 available, choose an account explicitly before saving. Even a single

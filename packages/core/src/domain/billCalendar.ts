@@ -6,7 +6,8 @@ export function calendarReminders(events: BillEvent[], start: string, endExclusi
     const plan = event.bill.plan;
     return plan?.state === 'tracked' && event.status === 'expected' && !event.paymentId
       && event.date >= start && event.date < endExclusive
-      && (!plan.cancellation_effective_date || event.date < plan.cancellation_effective_date);
+      && (!plan.cancellation_effective_date ||
+        (event.date < plan.cancellation_effective_date && event.nominalDate < plan.cancellation_effective_date));
   });
 }
 

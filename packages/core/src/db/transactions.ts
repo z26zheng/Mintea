@@ -117,9 +117,10 @@ export type TransactionPage = {
   tagIdsByTransaction: Record<string, string[]>;
 };
 
-export type TransactionPageCursor = Pick<TransactionRow, 'date' | 'id'>;
+export type TransactionPageCursor = Pick<TransactionRow, 'date' | 'id'> & { activity_recorded_at: string };
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 type LedgerPageRow = TransactionRow & {
+  activity_recorded_at?: string;
   ledger_merchant?: MerchantRow | null;
   transaction_tags?: { tag_id: string }[];
   tag_search?: unknown;
@@ -137,15 +138,17 @@ export async function fetchTransactionsPage(
   const pageSize = Math.min(options.pageSize ?? PAGE_SIZE, POSTGREST_ROW_CAP);
   const referenceColumns = filters.includeRowReferences ? ['ledger_merchant:merchants(*)', 'transaction_tags(tag_id)'] : [];
   const { after, signal } = options;
+  const before = { p_before_date: after?.date, p_before_created_at: after?.activity_recorded_at, p_before_id: after?.id };
+  const activityColumns = ['*', 'activity_recorded_at', ...referenceColumns].join(',');
 
   if (filters.savedActivitySearch) {
     const { householdId, id, revision } = filters.savedActivitySearch;
-    let request = client.rpc('read_saved_activity_transaction_page', {
-      p_household_id: householdId, p_id: id, p_revision: revision, p_limit: pageSize,
-      p_before_date: after?.date, p_before_id: after?.id,
-    }).select(['*', ...referenceColumns].join(',')).order('date', { ascending: false }).order('id', { ascending: false });
+    let request = client.rpc('read_saved_activity_transaction_page_v2', {
+      p_household_id: householdId, p_id: id, p_revision: revision, p_limit: pageSize, ...before,
+    }).select(activityColumns)
+      .order('date', { ascending: false }).order('activity_recorded_at', { ascending: false }).order('id', { ascending: false });
     if (signal) request = request.abortSignal(signal);
-    return ledgerPage(client, unwrap(await request.overrideTypes<LedgerPageRow[], { merge: false }>()), page, pageSize, signal);
+    return ledgerPage(client, unwrap(await request.overrideTypes<LedgerPageRow[], { merge: false }>()), page, pageSize, signal, 'activity_recorded_at');
   }
 
   const filteringByTag = (filters.tagIds?.length ?? 0) > 0;
@@ -155,11 +158,11 @@ export async function fetchTransactionsPage(
   const splitAware = !filters.includeSplitChildren && (filters.hiddenOnly || filteringByTag || filteringByCategory ||
     Boolean(filters.merchantIds?.length || searchTerm || filters.currency));
   if (splitAware) {
-    const args: Database['public']['Functions']['read_ledger_transaction_page']['Args'] = {
+    const args: Database['public']['Functions']['read_ledger_transaction_page_v3']['Args'] = {
       p_limit: pageSize,
+      p_currency: filters.currency ?? null,
       p_offset: after ? 0 : page * pageSize,
-      p_before_date: after?.date,
-      p_before_id: after?.id,
+      ...before,
       p_search: searchTerm,
       p_account_ids: filters.accountIds,
       p_category_ids: filters.categoryIds,
@@ -175,13 +178,11 @@ export async function fetchTransactionsPage(
       p_visibility: filters.hiddenOnly ? 'hidden' : filters.includeHidden ? 'all' : 'visible',
       p_direction: filters.direction,
     };
-    let query = (filters.currency
-      ? client.rpc('read_ledger_transaction_page_v2', { ...args, p_currency: filters.currency })
-      : client.rpc('read_ledger_transaction_page', args))
-      .select(['*', ...referenceColumns].join(',')).order('date', { ascending: false }).order('id', { ascending: false });
+    let query = client.rpc('read_ledger_transaction_page_v3', args).select(activityColumns)
+      .order('date', { ascending: false }).order('activity_recorded_at', { ascending: false }).order('id', { ascending: false });
     if (signal) query = query.abortSignal(signal);
     const rows = unwrap(await query.overrideTypes<LedgerPageRow[], { merge: false }>());
-    return ledgerPage(client, rows, page, pageSize, signal);
+    return ledgerPage(client, rows, page, pageSize, signal, 'activity_recorded_at');
   }
   const search = transactionSearchExpression(filters.search ?? '');
   const columns = [
@@ -260,13 +261,22 @@ export async function fetchTransactionsPage(
       .not('tag_search', 'is', null);
   }
 
-  if (after) query = query.or(`date.lt.${after.date},and(date.eq.${after.date},id.lt.${after.id})`);
+  if (after) {
+    // Keep PostgreSQL's timestamp precision when seeking within a day.
+    const { date, activity_recorded_at, id } = after;
+    query = query.or([
+      `date.lt.${date}`,
+      `and(date.eq.${date},created_at.lt."${activity_recorded_at}")`,
+      `and(date.eq.${date},created_at.eq."${activity_recorded_at}",id.lt.${id})`,
+    ].join(','));
+  }
   if (signal) query = query.abortSignal(signal);
   const from = after ? 0 : page * pageSize;
 
   const rows = unwrap(
     await query
       .order('date', { ascending: false })
+      .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .range(from, from + pageSize - 1),
   );
@@ -274,10 +284,13 @@ export async function fetchTransactionsPage(
   return ledgerPage(client, rows as unknown as LedgerPageRow[], page, pageSize, signal);
 }
 
-async function ledgerPage(client: MinteaClient, rows: LedgerPageRow[], page: number, pageSize: number, signal?: RequestSignal) {
+async function ledgerPage(
+  client: MinteaClient, rows: LedgerPageRow[], page: number, pageSize: number, signal?: RequestSignal,
+  recordedTimeColumn: 'created_at' | 'activity_recorded_at' = 'created_at',
+) {
   const merchants: MerchantRow[] = [];
   const tagIdsByTransaction = new Map<string, string[]>();
-  const transactions = rows.map(({ ledger_merchant, transaction_tags, tag_search: _tags, merchant_search: _merchant,
+  const transactions = rows.map(({ activity_recorded_at: _recordedAt, ledger_merchant, transaction_tags, tag_search: _tags, merchant_search: _merchant,
     family_attribution: _attribution, review_assignment: _assignment, ...transaction }) => {
     if (ledger_merchant) merchants.push(ledger_merchant);
     if (transaction_tags?.length) tagIdsByTransaction.set(transaction.id, transaction_tags.map(({ tag_id }) => tag_id));
@@ -285,11 +298,17 @@ async function ledgerPage(client: MinteaClient, rows: LedgerPageRow[], page: num
   });
   await completeEmbeddedTransactionTags(client, tagIdsByTransaction, signal);
 
-  const last = transactions.at(-1);
+  let nextCursor: TransactionPageCursor | null = null;
+  const last = rows.at(-1);
+  if (last && transactions.length === pageSize) {
+    const recordedAt = last[recordedTimeColumn];
+    if (!recordedAt) throw new Error('Could not verify the Activity page cursor. Refresh and try again.');
+    nextCursor = { date: last.date, activity_recorded_at: recordedAt, id: last.id };
+  }
   return {
     transactions,
     nextPage: transactions.length < pageSize ? null : page + 1,
-    nextCursor: last && transactions.length === pageSize ? { date: last.date, id: last.id } : null,
+    nextCursor,
     merchants,
     tagIdsByTransaction: Object.fromEntries(tagIdsByTransaction),
   };

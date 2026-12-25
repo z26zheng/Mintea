@@ -11,7 +11,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 const { recordedSavingsForBudget, savingsBudgetAllocation, savingsBudgetMonthOffset, savingsBudgetTotals } = await import(source);
 const {
   acknowledgeSavingsContribution, checkSavingsContribution, fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals,
-  listUnreadSavingsContributions, recordReviewedSavingsContribution,
+  listUnreadSavingsContributions, recordReviewedSavingsContribution, reverseReviewedSavingsContribution,
 } = await import(savingsDb);
 hooks.deregister();
 
@@ -94,15 +94,18 @@ test('Savings looks up a specific contribution request and validates the scalar 
   assert.equal(await check(null), null);
   await assert.rejects(check('unverified'), /verify the contribution status/);
   await assert.rejects(check(null, { code: '42501', message: 'No access' }), { code: '42501' });
+  await assert.rejects(check(null, { code: 'MT410', message: 'Contribution reversed' }), { code: 'MT410' });
 });
 
-test('the reviewed Savings writer never falls back when its RPC is missing', async () => {
-  const client = { rpc(name) {
-    assert.equal(name, 'record_reviewed_savings_contribution');
-    return { single: async () => ({ data: null, error: { code: 'PGRST202', message: 'Function unavailable' } }) };
-  } };
-  await assert.rejects(recordReviewedSavingsContribution(client, { householdId: 'home', id: 'goal', revision: 2 }, 1250, 'original-request'),
-    { code: 'PGRST202' });
+test('the reviewed Savings writer preserves missing RPC and reversed replay errors', async () => {
+  for (const error of [{ code: 'PGRST202', message: 'Function unavailable' }, { code: 'MT410', message: 'Contribution reversed' }]) {
+    const client = { rpc(name) {
+      assert.equal(name, 'record_reviewed_savings_contribution');
+      return { single: async () => ({ data: null, error }) };
+    } };
+    await assert.rejects(recordReviewedSavingsContribution(client, { householdId: 'home', id: 'goal', revision: 2 }, 1250, 'original-request'),
+      { code: error.code });
+  }
 });
 
 test('only eligible dated goal entries on the household calendar through today count', () => {
@@ -250,14 +253,41 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
   const selected = { id: 'goal', revision: 4 };
   const recurring = receipt('one', '2028-02-09T12:00:00.000Z');
   const manual = receipt('two', '2028-02-01T12:00:00.000Z');
-  const signal = new AbortController().signal;
+  const reversed = receipt('three', '2028-02-05T12:00:00.000Z');
+  const reversedAt = '2028-02-06T12:00:00.000Z';
+  const controller = new AbortController();
+  const { signal } = controller;
+  const historyRows = [
+    { ...recurring, reversed_at: null, can_reverse: false },
+    { ...reversed, reversed_at: reversedAt, can_reverse: false },
+    { ...manual, reversed_at: null, can_reverse: true },
+  ];
+  const expected = [
+    { ...recurring, dueOn: '2028-01-31', reversedAt: null, canReverse: false },
+    { ...reversed, dueOn: null, reversedAt, canReverse: false },
+    { ...manual, dueOn: null, reversedAt: null, canReverse: true },
+  ];
 
-  function clientFor({ decisions, error = null, revision = 4 }) {
+  function clientFor({ decisions, error = null, revision = 4, historyError, laterError, rows = historyRows }) {
     let datesRead = false;
+    const reads = [];
     return {
-      rpc(name, { p_after_id }) {
-        assert.equal(name, 'list_savings_contributions');
-        return { abortSignal: () => ({ data: p_after_id ? [] : [recurring, manual], error: null }) };
+      rpc(name, input) {
+        const { p_after_id: cursor } = input;
+        assert.deepEqual(input, { p_household_id: 'my-household', p_goal_id: 'goal', p_after_id: cursor, p_limit: 500 });
+        reads.push([name, cursor]);
+        return { abortSignal(actual) {
+          assert.equal(actual, signal);
+          if (name === 'list_savings_contribution_activity') {
+            assert.equal(cursor, [null, 'one', 'two'][reads.length - 1]);
+            const failure = cursor === null ? historyError : laterError;
+            if (failure) return { data: null, error: failure };
+            return { data: cursor === null ? rows.slice(0, 1) : cursor === 'one' ? rows.slice(1) : [], error: null };
+          }
+          assert.equal(name, 'list_savings_contributions');
+          assert.equal(cursor, [null, 'two'][reads.length - 2]);
+          return { data: cursor === null ? [recurring, manual] : [], error: null };
+        } };
       },
       from(table) {
         const filters = [];
@@ -265,11 +295,15 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
         return {
           select(columns) { assert.equal(columns, activity ? 'contribution_id,due_on' : 'revision'); return this; },
           eq(...filter) { filters.push(filter); return this; },
-          in(column, ids) { assert.deepEqual([column, ids], ['contribution_id', ['one', 'two']]); return this; },
+          in(column, ids) {
+            assert.deepEqual([column, ids], ['contribution_id', historyError ? ['one', 'two'] : ['one', 'three', 'two']]);
+            return this;
+          },
           abortSignal(actual) {
             assert.equal(actual, signal);
             if (activity) {
               assert.deepEqual(filters, [['goal_id', 'goal']]);
+              assert.equal(reads.length, 3);
               datesRead = true;
               return { data: decisions, error };
             }
@@ -284,14 +318,58 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
   }
 
   const decisions = [{ contribution_id: 'one', due_on: '2028-01-31' }];
-  assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ decisions }), scope, selected, signal),
-    [{ ...recurring, dueOn: '2028-01-31' }, { ...manual, dueOn: null }]);
+  assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ decisions }), scope, selected, signal), expected);
   assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ error: { code: 'PGRST205' } }), scope, selected, signal),
-    [{ ...recurring, dueOn: null }, { ...manual, dueOn: null }]);
+    expected.map((row) => ({ ...row, dueOn: null })));
+  for (const historyError of [{ code: 'PGRST202' },
+    { code: '42883', message: 'function public.list_savings_contribution_activity(uuid, uuid, integer, uuid) does not exist' }]) {
+    assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ decisions, historyError }), scope, selected, signal),
+      [expected[0], { ...expected[2], canReverse: false }]);
+  }
+  for (const historyError of [{ code: '42501' }, { code: 'PGRST205' }, { code: '42883', message: 'function other() does not exist' }]) {
+    await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ historyError }), scope, selected, signal),
+      { code: historyError.code });
+  }
+  await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ laterError: { code: 'PGRST202' } }), scope, selected, signal),
+    { code: 'PGRST202' });
+  for (const patch of [{ goal_id: 'foreign-goal' }, { reversed_at: 'bad date' }, { reversed_at: reversedAt }, { can_reverse: 1 }]) {
+    const rows = [historyRows[0], historyRows[1], { ...historyRows[2], ...patch }];
+    await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ rows }), scope, selected, signal), /Incomplete contribution history/);
+  }
   await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ decisions, revision: 5 }), scope, selected, signal),
     /goal changed/);
   await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ decisions: [{ contribution_id: 'unrelated', due_on: '2028-01-31' }] }),
     scope, selected, signal), /verify this goal’s contribution dates/);
+  controller.abort();
+  await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ historyError: { code: 'PGRST202' } }), scope, selected, signal),
+    { code: 'PGRST202' });
+});
+
+test('reverse contribution sends the reviewed amount, revision and ID once with cancellation and preserves RPC errors', async () => {
+  const signal = new AbortController().signal;
+  const scope = { householdId: 'my-household', id: 'goal', revision: 9 };
+  const contribution = { id: 'selected-entry', amount_cents: 1_250 };
+  const calls = [];
+  function reverse(result) {
+    const client = { rpc(name, input) {
+      calls.push([name, input]);
+      return { abortSignal(actual) { assert.equal(actual, signal); return result; } };
+    } };
+    return reverseReviewedSavingsContribution(client, scope, contribution, signal);
+  }
+  assert.equal(await reverse({ data: true, error: null }), true);
+  for (const data of [false, null, 'true', [true]]) {
+    await assert.rejects(reverse({ data, error: null }), /verify the reversal/);
+  }
+  for (const code of ['40001', '42501', 'PGRST202']) {
+    await assert.rejects(reverse({ data: null, error: { code, message: 'Could not reverse contribution' } }), { code });
+  }
+  assert.equal(calls.length, 8);
+  assert.ok(calls.every(([name]) => name === 'reverse_reviewed_savings_contribution'));
+  for (const [, input] of calls) {
+    assert.deepEqual(input, { p_household_id: 'my-household', p_goal_id: 'goal', p_revision: 9,
+      p_contribution_id: 'selected-entry', p_amount_cents: 1_250 });
+  }
 });
 
 test('synced goals reject a funding snapshot from a different goal revision or household view', async () => {

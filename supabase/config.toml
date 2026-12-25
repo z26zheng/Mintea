@@ -99,6 +99,9 @@ verify_jwt = true
 [functions.plaid-remove]
 verify_jwt = true
 
+[functions.simplefin-connect]
+verify_jwt = true
+
 [functions.property-value]
 verify_jwt = true
 

@@ -429,6 +429,16 @@ test('Bills rechecks a revealed tab and ignores work from previous focuses, hous
   const profile = { id: 'reader', household_id: 'home', timezone: 'America/New_York' };
   let today = '2027-01-01';
   const pending = [];
+  const trackingRefreshes = [];
+  // React Query keeps the bound refetch method stable while the observer lives.
+  const tracking = {
+    data: { plans: [], overrides: [], reviewedPaymentMatches: [] },
+    isSuccess: true, isFetching: false, error: null, fetchStatus: 'idle',
+    refetch: async (options) => {
+      trackingRefreshes.push(options);
+      return { data: tracking.data };
+    },
+  };
   const history = {
     isSuccess: true, isFetching: false, isError: false,
     data: { accounts: [REFERENCE.accounts[0]], payments: [], bills: [], truncated: false },
@@ -464,7 +474,8 @@ test('Bills rechecks a revealed tab and ignores work from previous focuses, hous
       useMutation: () => ({}),
       useQuery({ queryKey: [key] }) {
         if (key === 'history') return history;
-        const data = key === 'profile' ? profile : key === 'tracking' ? { plans: [], overrides: [] } : undefined;
+        if (key === 'tracking') return tracking;
+        const data = key === 'profile' ? profile : undefined;
         return { data, isSuccess: true, error: null, fetchStatus: 'idle', refetch: async () => ({ data }) };
       },
     },
@@ -495,6 +506,7 @@ test('Bills rechecks a revealed tab and ignores work from previous focuses, hous
   // The route can regain focus without receiving a navigation focus event.
   assert.deepEqual(render(false).data.accounts, []);
   assert.equal(pending.length, 0);
+  assert.equal(trackingRefreshes.length, 0);
   assert.equal(render().historyStatus, 'checking');
   assert.deepEqual(pending[0].options, { cancelRefetch: false });
   render(false);
@@ -503,7 +515,13 @@ test('Bills rechecks a revealed tab and ignores work from previous focuses, hous
   assert.equal(render().historyStatus, 'checking');
   assert.deepEqual(render().data.accounts, []);
   await finish(1);
+  tracking.isFetching = true;
+  assert.equal(render().historyStatus, 'checking');
+  assert.equal(render().data.reviewedPaymentMatches, undefined);
+  tracking.isFetching = false;
   assert.equal(render().historyStatus, 'ready');
+  assert.deepEqual(render().data.reviewedPaymentMatches, []);
+  assert.deepEqual(trackingRefreshes, [{ cancelRefetch: false }, { cancelRefetch: false }]);
   assert.deepEqual(render().data.accounts, history.data.accounts);
   assert.equal(pending.length, 2);
 

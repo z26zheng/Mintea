@@ -228,7 +228,198 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    ) as transaction_edit_guard
+    ) as transaction_edit_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224060000'
+    ) and not exists (
+      select 1
+      from (values
+        ('public.list_savings_contribution_activity(uuid,uuid,integer,uuid)',
+          array['p_household_id', 'p_after_id', 'p_limit', 'p_goal_id', 'id', 'goal_id', 'amount_cents', 'created_at', 'reversed_at', 'can_reverse'],
+          's', 'record'::regtype,
+          array['i', 'i', 'i', 'i', 't', 't', 't', 't', 't', 't']::"char"[],
+          array['uuid', 'uuid', 'bigint', 'timestamptz', 'timestamptz', 'boolean']::regtype[]),
+        ('public.reverse_reviewed_savings_contribution(uuid,uuid,integer,uuid,bigint)',
+          array['p_household_id', 'p_goal_id', 'p_revision', 'p_contribution_id', 'p_amount_cents'],
+          'v', 'boolean'::regtype, null, null)
+      ) as correction(signature, argument_names, volatility, result_type, argument_modes, output_types)
+      left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(correction.signature)
+      where rpc.oid is null or rpc.prokind <> 'f' or not rpc.prosecdef
+        or rpc.provolatile::text <> correction.volatility or rpc.prorettype <> correction.result_type
+        or rpc.proretset <> (correction.output_types is not null)
+        or rpc.proargnames is distinct from correction.argument_names
+        or rpc.proargmodes is distinct from correction.argument_modes
+        or rpc.proallargtypes[rpc.pronargs + 1:]::regtype[] is distinct from correction.output_types
+        or rpc.pronargdefaults <> 0 or rpc.provariadic <> 0
+        or ('search_path=""' = any(rpc.proconfig)) is distinct from true
+        or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        or has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        or exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    ) as private_goal_correction_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224070000'
+    ) and not exists (
+      select 1
+      from (values
+        ('public.reviewed_bill_payment_matches'),
+        ('public.reviewed_bill_payment_requests')
+      ) as storage(relation)
+      left join pg_catalog.pg_class rel on rel.oid = to_regclass(storage.relation)
+      where rel.oid is null or rel.relkind <> 'r' or not rel.relrowsecurity
+        or not exists (
+          select 1 from pg_catalog.pg_policy gate
+          where gate.polrelid = rel.oid and gate.polname = 'financial_mfa_gate'
+            and not gate.polpermissive and gate.polcmd = '*'
+            and 'authenticated'::regrole::oid = any(gate.polroles)
+            and pg_catalog.pg_get_expr(gate.polqual, gate.polrelid) like '%financial_mfa_authorized()%'
+            and pg_catalog.pg_get_expr(gate.polwithcheck, gate.polrelid) like '%financial_mfa_authorized()%'
+        )
+        or exists (
+          select 1 from (values ('anon'), ('authenticated'), ('service_role')) as api(role)
+          where has_table_privilege(api.role, rel.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+            or has_any_column_privilege(api.role, rel.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+        )
+    ) and not exists (
+      select 1
+      from (values
+        ('public.accounts', 'retire_bill_matches_for_account', 'public.retire_reviewed_bill_payment_matches()'),
+        ('public.accounts', 'retire_bill_matches_for_account_deletion', 'public.retire_reviewed_bill_payment_matches()'),
+        ('public.recurring_bill_occurrences', 'retire_bill_matches_for_occurrence', 'public.retire_reviewed_bill_payment_matches()'),
+        ('public.recurring_bill_plans', 'retire_bill_matches_for_plan', 'public.retire_reviewed_bill_payment_matches()'),
+        ('public.recurring_bill_occurrences', 'guard_reviewed_bill_payment_occurrence', 'public.guard_reviewed_bill_payment_occurrence()')
+      ) as expected(relation, trigger_name, handler)
+      where not exists (
+        select 1 from pg_catalog.pg_trigger trigger
+        join pg_catalog.pg_proc handler on handler.oid = trigger.tgfoid
+        where trigger.tgrelid = to_regclass(expected.relation) and trigger.tgname = expected.trigger_name
+          and trigger.tgfoid = to_regprocedure(expected.handler) and trigger.tgenabled in ('O', 'A')
+          and handler.prosecdef and ('search_path=""' = any(handler.proconfig)) is true
+          and not has_function_privilege('authenticated', handler.oid, 'EXECUTE')
+          and not has_function_privilege('anon', handler.oid, 'EXECUTE')
+          and not has_function_privilege('service_role', handler.oid, 'EXECUTE')
+      )
+    ) and not exists (
+      select 1
+      from (
+        select signature, input_names, volatility, true as security_definer,
+          array['bill_id', 'nominal_date', 'payment_id', 'payment_date', 'amount_cents', 'plan_revision',
+            'occurrence_revision', 'payment_revision', 'review_token', 'payment_description'] as output_names,
+          array['uuid', 'date', 'uuid', 'date', 'bigint', 'timestamptz', 'timestamptz', 'timestamptz', 'text', 'text']::regtype[] as output_types
+        from (values
+          ('public.list_reviewed_bill_payment_candidates(uuid,uuid,date,integer)',
+            array['p_household_id', 'p_bill_id', 'p_nominal_date', 'p_limit'], 's'),
+          ('public.read_reviewed_bill_payment_matches(uuid)', array['p_household_id'], 's'),
+          ('public.save_reviewed_bill_payment_match(uuid,uuid,date,timestamptz,timestamptz,uuid,timestamptz,text,boolean,uuid)',
+            array['p_household_id', 'p_bill_id', 'p_nominal_date', 'p_plan_revision', 'p_occurrence_revision',
+              'p_payment_id', 'p_payment_revision', 'p_review_token', 'p_remove', 'p_request_id'], 'v')
+        ) as match(signature, input_names, volatility)
+        union all select 'public.confirm_bill_reminder_candidates(jsonb)', array['p_candidates'], 's', false,
+          array['plan_id', 'nominal_date', 'due_date'], array['uuid', 'date', 'date']::regtype[]
+      ) as payment
+      left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(payment.signature)
+      where rpc.oid is null or rpc.prokind <> 'f' or rpc.prosecdef <> payment.security_definer
+        or rpc.provolatile::text <> payment.volatility or rpc.prorettype <> 'record'::regtype or not rpc.proretset
+        or rpc.proargnames is distinct from (payment.input_names || payment.output_names)
+        or rpc.proargmodes is distinct from (
+          array_fill('i'::"char", array[cardinality(payment.input_names)]) ||
+          array_fill('t'::"char", array[cardinality(payment.output_names)])
+        )
+        or rpc.proallargtypes[rpc.pronargs + 1:]::regtype[] is distinct from payment.output_types
+        or rpc.pronargdefaults <> 0 or rpc.provariadic <> 0
+        or ('search_path=""' = any(rpc.proconfig)) is distinct from true
+        or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        or has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        or exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    ) as private_bill_payment_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224080000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224090000'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc field
+      where field.oid = to_regprocedure('public.activity_recorded_at(public.transactions)')
+        and field.prokind = 'f' and not field.prosecdef and field.provolatile = 's'
+        and not field.proretset and field.prorettype = 'timestamptz'::regtype
+        and field.proargmodes is null and field.pronargdefaults = 0 and field.provariadic = 0
+        and 'search_path=""' = any(field.proconfig)
+        and has_function_privilege('authenticated', field.oid, 'EXECUTE')
+        and not has_function_privilege('anon', field.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', field.oid, 'EXECUTE')
+        and not exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = field.pronamespace and other.proname = field.proname and other.oid <> field.oid
+        )
+    ) and not exists (
+      select 1
+      from (values
+        ('public.read_ledger_transaction_page_v3(integer,text,integer,date,timestamptz,uuid,text,uuid[],uuid[],uuid[],uuid[],uuid,boolean,date,date,bigint,bigint,boolean,text,text)',
+          array['p_limit', 'p_currency', 'p_offset', 'p_before_date', 'p_before_created_at', 'p_before_id',
+            'p_search', 'p_account_ids', 'p_category_ids', 'p_merchant_ids', 'p_tag_ids', 'p_family_member_id',
+            'p_assigned_review', 'p_start_date', 'p_end_date', 'p_min_cents', 'p_max_cents',
+            'p_needs_review', 'p_visibility', 'p_direction'], 18),
+        ('public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid)',
+          array['p_household_id', 'p_id', 'p_revision', 'p_limit', 'p_before_date', 'p_before_created_at', 'p_before_id'], 3)
+      ) as activity(signature, argument_names, default_count)
+      left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(activity.signature)
+      where rpc.oid is null or rpc.prokind <> 'f' or rpc.prosecdef
+        or rpc.provolatile <> 's' or not rpc.proretset or rpc.prorettype <> 'public.transactions'::regtype
+        or rpc.proargnames is distinct from activity.argument_names or rpc.proargmodes is not null
+        or rpc.pronargdefaults <> activity.default_count or rpc.provariadic <> 0
+        or ('search_path=""' = any(rpc.proconfig)) is distinct from true
+        or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        or has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        or exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    ) as chronological_activity_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224100000'
+    ) and exists (
+      select 1 from pg_catalog.pg_class vault
+      join pg_catalog.pg_namespace ns on ns.oid = vault.relnamespace
+      where ns.nspname = 'mintea_bridge' and vault.relname = 'connections'
+        and vault.relkind = 'r' and vault.relrowsecurity
+        and not exists (
+          select 1 from (values ('anon'), ('authenticated'), ('service_role')) as reader(role_name)
+          where has_schema_privilege(reader.role_name, ns.oid, 'USAGE, CREATE')
+            or has_table_privilege(reader.role_name, vault.oid, 'SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRUNCATE, TRIGGER')
+            or has_any_column_privilege(reader.role_name, vault.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+        )
+        and exists (
+          select 1 from pg_catalog.pg_constraint fk
+          where fk.conrelid = vault.oid and fk.confrelid = 'public.household_members'::regclass
+            and fk.contype = 'f' and fk.confdeltype = 'c' and fk.convalidated
+        )
+        and (select count(*) from pg_catalog.pg_trigger t
+          join pg_catalog.pg_proc cleanup on cleanup.oid = t.tgfoid
+          where t.tgrelid = 'public.profiles'::regclass
+            and t.tgname in ('clear_previous_bridge_household', 'clear_deleted_bridge_profile')
+            and t.tgenabled in ('O','A') and not t.tgisinternal
+            and cleanup.pronamespace = ns.oid and cleanup.proname = 'drop_old_connection'
+            and cleanup.prosecdef and 'search_path=""' = any(cleanup.proconfig)) = 2
+    ) and exists (
+      select 1 from pg_catalog.pg_proc f
+      where f.oid = to_regprocedure('public.simplefin_connection_action(text,uuid,uuid,uuid,text,uuid,text,text)')
+        and f.prokind = 'f' and f.prosecdef and f.provolatile = 'v'
+        and not f.proretset and f.prorettype = 'jsonb'::regtype and 'search_path=""' = any(f.proconfig)
+        and f.proargnames = array['p_action','p_owner','p_household','p_session','p_aal','p_connection','p_envelope','p_calendar']
+        and f.pronargdefaults = 0 and f.provariadic = 0 and f.proargmodes is null
+        and has_function_privilege('service_role', f.oid, 'EXECUTE')
+        and not has_function_privilege('anon', f.oid, 'EXECUTE')
+        and not has_function_privilege('authenticated', f.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = f.pronamespace and other.proname = f.proname and other.oid <> f.oid)
+    ) as private_bridge_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -267,6 +458,18 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].transaction_edit_guard !== true) {
     throw new Error('Could not verify the transaction editing migration and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].private_goal_correction_guard !== true) {
+    throw new Error('Could not verify the private savings correction migration and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].private_bill_payment_guard !== true) {
+    throw new Error('Could not verify the private bill payment migration, storage and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].chronological_activity_guard !== true) {
+    throw new Error('Could not verify the chronological Activity migration and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].private_bridge_guard !== true) {
+    throw new Error('Could not verify the private SimpleFIN storage and RPC. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);

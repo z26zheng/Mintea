@@ -1,0 +1,272 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+import * as adapter from '../apps/mintea/lib/simplefin.ts';
+
+const ownerId = '2bfb71ed-ec70-4825-85df-6de123eb4e03';
+const householdId = '2c3936b6-b2a4-4c0a-a71d-d98049ec089f';
+const connectionId = '251718ea-1544-4811-95f3-e6a045439a03';
+const scope = { ownerId, householdId };
+const status = { enabled: true, connectionId, refreshAfter: null };
+const account = {
+  name: 'Fictional checking', currency: 'USD', balanceCents: 5_000, availableBalanceCents: 4_000,
+  balanceDate: '2026-11-27', transactions: [{ date: '2026-11-27', amountCents: -444, description: 'Bakery' }],
+};
+const signal = () => new AbortController().signal;
+const ok = (data) => ({ data, error: null });
+
+test('SimpleFIN passes only the exact action fields and projects private preview data', async () => {
+  const calls = [];
+  const client = { functions: { invoke: async (path, request) => {
+    calls.push({ path, body: request.body, signal: request.signal });
+    if (request.body.action === 'read') return ok({
+      ...status, snapshot: { accounts: [{ ...account, providerId: 'never forward', routing: 'never forward',
+        transactions: [{ ...account.transactions[0], providerId: 'never forward' }] }],
+      skippedPendingCount: 2, warnings: ['account_incomplete', 'an untrusted error'] },
+    });
+    return ok(request.body.action === 'forget' ? { ...status, connectionId: null } : status);
+  } } };
+  const abort = signal();
+  await adapter.requestSimplefin(client, scope, { action: 'status' }, abort);
+  await adapter.requestSimplefin(client, scope, { action: 'claim', setupToken: ' synthetic-only ' }, abort);
+  const result = await adapter.requestSimplefin(client, scope, { action: 'read', connectionId }, abort);
+  await adapter.requestSimplefin(client, scope, { action: 'forget', connectionId }, abort);
+  assert.deepEqual(calls, [
+    { path: 'simplefin-connect', body: { action: 'status', ...scope }, signal: abort },
+    { path: 'simplefin-connect', body: { action: 'claim', ...scope, setupToken: 'synthetic-only' }, signal: abort },
+    { path: 'simplefin-connect', body: { action: 'read', ...scope, connectionId }, signal: abort },
+    { path: 'simplefin-connect', body: { action: 'forget', ...scope, connectionId }, signal: abort },
+  ]);
+  assert.deepEqual(result, { ...status, snapshot: { accounts: [account], skippedPendingCount: 2,
+    warnings: ['account_incomplete', 'unknown'] } });
+});
+
+test('SimpleFIN replaces server error text and requires explicit status recovery for uncertain results', async () => {
+  const invoke = async () => ({ data: null, error: {
+    message: 'private token', context: { json: async () => ({ error: 'private account number', code: 'quota from an unknown provider' }) },
+  } });
+  await assert.rejects(adapter.requestSimplefin({ functions: { invoke } }, scope, { action: 'claim', setupToken: 'fictional' }, signal()),
+    (error) => error.checkStatus && !/private|quota/.test(error.message));
+
+  const invalidPayloads = [
+    { ...status, refreshAfter: '2026-02-31T11:00:00.000Z' },
+    { ...status, connectionId: 'raw provider data' },
+    { ...status, snapshot: { accounts: [{ ...account, balanceCents: 1.5 }], skippedPendingCount: 0, warnings: [] } },
+  ];
+  for (const data of invalidPayloads) {
+    const reject = async () => ok(data);
+    await assert.rejects(adapter.requestSimplefin({ functions: { invoke: reject } }, scope, { action: 'read', connectionId }, signal()),
+      { checkStatus: true });
+  }
+});
+
+function harness(invoke) {
+  const ui = { focus: true, profile: { id: ownerId, household_id: householdId }, scope: {}, buttons: new Map(), text: [], busy: [], chosen: [] };
+  const effects = new Map();
+  const callbacks = {};
+  let instance;
+  let cursor;
+  let effectsToRun;
+  const useState = (initial) => {
+    const component = instance;
+    const slot = cursor++;
+    if (!(slot in component)) component[slot] = typeof initial === 'function' ? initial() : initial;
+    return [component[slot], (update) => {
+      component[slot] = typeof update === 'function' ? update(component[slot]) : update;
+    }];
+  };
+  const depsEqual = (previous, next) => previous?.length === next?.length && next?.every((item, index) => Object.is(item, previous[index]));
+  const useEffect = (setup, deps) => {
+    const slots = effects.get(instance) ?? [];
+    effects.set(instance, slots);
+    const slot = cursor++;
+    if (!depsEqual(slots[slot]?.deps, deps)) {
+      effectsToRun.push(() => {
+        slots[slot]?.cleanup?.();
+        slots[slot] = { deps, cleanup: setup() };
+      });
+    }
+  };
+  const jsx = (type, props, key) => ({ type, props, key });
+  const navigation = {
+    isFocused: () => ui.focus,
+    addListener: (event, handler) => {
+      callbacks[event] = handler;
+      return () => { if (callbacks[event] === handler) delete callbacks[event]; };
+    },
+  };
+  const client = { functions: { invoke } };
+  const modules = {
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    react: {
+      useCallback: (callback) => useState(() => callback)[0], useEffect, useState,
+      useRef: (value) => useState(() => ({ current: value }))[0],
+    },
+    'react-native': {
+      Platform: { OS: 'ios' }, Text: 'Text', View: 'View', AppState: {
+        currentState: 'active', addEventListener: (_event, change) => {
+          callbacks.appState = change;
+          return { remove: () => { if (callbacks.appState === change) delete callbacks.appState; } };
+        },
+      },
+    },
+    'expo-router': { useNavigation: () => navigation, useIsFocused: () => ui.focus },
+    '@tanstack/react-query': { useQuery: ({ enabled }) => { ui.profileEnabled = enabled; return {
+      data: ui.profile, isSuccess: Boolean(ui.profile), isPlaceholderData: false,
+    }; } },
+    '@mintea/core': { profileQuery: () => ({}), formatExactMoney: (value) => String(value), formatFullDate: (value) => value },
+    '../lib/auth': { useAuth: () => ({
+      client, session: { user: { id: ownerId } }, sessionScope: ui.scope, queryViewer: ownerId,
+      mfaStatus: 'ready', isCurrentSession: () => true,
+    }) },
+    '../lib/simplefin': adapter,
+    './PublicResources': { PublicResourceLink: 'Link' },
+    './ui': { Button: 'Button', ErrorNotice: 'Notice', Field: 'Field' },
+  };
+  const source = readFileSync(new URL('../apps/mintea/components/SimplefinConnection.tsx', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => modules[name], exports);
+  const state = new Map();
+  function render() {
+    effectsToRun = [];
+    const seen = new Set();
+    ui.buttons.clear();
+    ui.text = [];
+    ui.field = undefined;
+    function visit(node) {
+      if (node == null || typeof node === 'boolean') return;
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (typeof node === 'string' || typeof node === 'number') return ui.text.push(String(node));
+      if (typeof node.type === 'function') {
+        const key = node.type.name + ':' + node.key;
+        const component = state.get(key) ?? [];
+        state.set(key, component);
+        seen.add(key);
+        instance = component;
+        cursor = 0;
+        return visit(node.type(node.props));
+      }
+      if (node.type === 'Button') ui.buttons.set(node.props.label, node.props);
+      if (node.type === 'Field') ui.field = node.props;
+      if (node.type === 'Notice') ui.text.push(node.props.message);
+      visit(node.props.children);
+    }
+    visit(jsx(exports.SimplefinConnection, { disabled: false,
+      onChoose: (selected) => ui.chosen.push(selected), onBusyChange: (busy) => ui.busy.push(busy) }));
+    for (const [key, component] of state) {
+      if (seen.has(key)) continue;
+      for (const entry of effects.get(component) ?? []) entry?.cleanup?.();
+      effects.delete(component);
+      state.delete(key);
+    }
+    effectsToRun.forEach((setup) => setup());
+  }
+  function press(label) {
+    const button = ui.buttons.get(label);
+    assert.ok(button, label);
+    assert.equal(Boolean(button.disabled), false, label);
+    button.onPress();
+  }
+  const settle = async () => { await new Promise((resolve) => setImmediate(resolve)); render(); };
+  return { ui, press, render, settle, callbacks };
+}
+
+test('the panel opens with status only and requires intentional preview and forget actions', async () => {
+  const requests = [];
+  const app = harness(async (_name, { body }) => {
+    requests.push(body.action);
+    if (body.action === 'read') return ok({ ...status, snapshot: { accounts: [account], warnings: [], skippedPendingCount: 0 } });
+    return ok(body.action === 'forget' ? { ...status, connectionId: null } : status);
+  });
+  app.render();
+  assert.equal(app.ui.profileEnabled, false);
+  assert.deepEqual(requests, []);
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  assert.deepEqual(requests, ['status']);
+  app.press('Preview transactions');
+  await app.settle();
+  assert.match(app.ui.text.join(' '), /balance as of\s+2026-11-27/);
+  app.press('Forget SimpleFIN connection');
+  app.render();
+  assert.deepEqual(requests, ['status', 'read']);
+  assert.match(app.ui.text.join(' '), /Revoke the token in SimpleFIN/);
+  app.press('Forget connection');
+  await app.settle();
+  assert.deepEqual(requests, ['status', 'read', 'forget']);
+  assert.deepEqual(app.ui.chosen, []);
+});
+
+test('choosing a preview account hands off the normalized rows and clears the private panel', async () => {
+  const app = harness(async (_name, { body }) => ok(body.action === 'read' ? {
+    ...status, snapshot: { accounts: [account], warnings: ['account_incomplete'], skippedPendingCount: 2 },
+  } : status));
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.press('Preview transactions');
+  await app.settle();
+  assert.match(app.ui.text.join(' '), /Some posted transactions may be missing/);
+  assert.match(app.ui.text.join(' '), /Skipped\s+2\s+pending/);
+  app.press('Review this account');
+  app.render();
+  assert.deepEqual(app.ui.chosen, [account]);
+  assert.equal(app.ui.buttons.has('Open SimpleFIN'), true);
+  assert.doesNotMatch(app.ui.text.join(' '), /Fictional checking/);
+});
+
+test('tokens are cleared immediately and a lost claim reply only offers an explicit status check', async () => {
+  const requests = [];
+  let failClaim;
+  const app = harness(async (_name, { body }) => {
+    requests.push(body.action);
+    if (body.action === 'claim') return await new Promise((_, reject) => { failClaim = reject; });
+    return ok({ ...status, connectionId: requests.length === 1 ? null : connectionId });
+  });
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.ui.field.onChangeText('fictional-token');
+  app.render();
+  app.press('Connect SimpleFIN');
+  app.render();
+  assert.equal(app.ui.field.value, '');
+  failClaim(new Error('fictional-token'));
+  await app.settle();
+  assert.deepEqual(requests, ['status', 'claim']);
+  assert.doesNotMatch(app.ui.text.join(' '), /fictional-token/);
+  app.press('Check connection');
+  await app.settle();
+  assert.deepEqual(requests, ['status', 'claim', 'status']);
+});
+
+test('a backgrounded preview aborts and its late reply never reaches a reopened or switched session', async () => {
+  const requests = [];
+  let finishRead;
+  const app = harness(async (_name, { body, signal: abort }) => {
+    requests.push({ action: body.action, abort });
+    if (body.action === 'read') return await new Promise((resolve) => { finishRead = resolve; });
+    return ok(status);
+  });
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.press('Preview transactions');
+  app.render();
+  app.callbacks.appState('background');
+  app.ui.scope = {};
+  app.render();
+  assert.equal(requests[1].abort.aborted, true);
+  finishRead(ok({ ...status, snapshot: { accounts: [account], warnings: [], skippedPendingCount: 0 } }));
+  await app.settle();
+  assert.equal(app.ui.buttons.has('Review this account'), false);
+  assert.deepEqual(app.ui.busy, [true, false, true, false]);
+  assert.deepEqual(app.ui.chosen, []);
+});

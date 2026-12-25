@@ -54,6 +54,21 @@ function verify(patch = {}) {
   });
 }
 
+test('calendar verifies an explicit payment against a fresh match projection without heuristic history', async () => {
+  const plans = [plan('Generic bill', today, { account_id: cash.id })];
+  const match = { bill_id: plans[0].id, nominal_date: today, payment_id: 'payment', payment_date: today, amount_cents: 1200,
+    plan_revision: plans[0].updated_at, occurrence_revision: null, payment_revision: '2026-12-21T11:00:00Z',
+    payment_description: 'Payment', review_token: 'review-proof' };
+  const privateCash = { ...cash, visibility: 'private', currency: 'USD' };
+  const readAccess = async () => ({ ...access, accounts: [privateCash] });
+  const tracking = { plans, overrides: [], reviewedPaymentMatches: [match] };
+  assert.deepEqual((await verify({ readAccess, readTracking: async () => tracking })).events, []);
+
+  let reads = 0;
+  await assert.rejects(verify({ readAccess, readTracking: async () => ++reads < 3 ? tracking
+    : { ...tracking, reviewedPaymentMatches: [] } }), /payment matches.*changed/);
+});
+
 test('calendar export uses a half-open reporting year and rescheduled due dates', async () => {
   const anniversary = addBillMonths(today, 12);
   const plans = [

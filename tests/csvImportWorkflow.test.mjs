@@ -5,6 +5,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as csv from '../packages/core/src/domain/csvImport.ts';
+import { parseOfxStatement } from '../packages/core/src/domain/ofxStatement.ts';
 import { centsToCsvAmount } from '../packages/core/src/domain/csv.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
@@ -169,7 +170,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         };
       },
     },
-    '@mintea/core': { ...csv, ...manualAccounts, centsToCsvAmount, accountsQuery: () => ({ queryKey: ['accounts'] }),
+    '@mintea/core': { ...csv, parseOfxStatement, ...manualAccounts, centsToCsvAmount, accountsQuery: () => ({ queryKey: ['accounts'] }),
       fetchProfile: (...args) => backend.profile(...args),
       fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
       prepareCsvImport: (...args) => backend.import(...args),
@@ -203,7 +204,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       recoverSourcePicker = attempt === null ? null : () => recover(attempt);
     } },
     '../../lib/useReportingDate': { useReportingDate: (zone) => zone === 'UTC' ? '2027-01-01' : '2026-12-31' },
-    '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => nextFile },
+    '../../lib/pickCsvFile': { canPickCsvFiles: true, pickStatementFile: async () => nextFile },
   }, browser, '\nexport { Import };');
   function elements(node) {
     if (Array.isArray(node)) return node.flatMap(elements);
@@ -311,11 +312,83 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   };
 }
 
+test('OFX and QFX use the reviewed import path and require confirmation for the matching destination', async () => {
+  const card = { ...account, id: 'private-card', type: 'credit' };
+  const wrong = { ...card, id: 'other-currency', currency: 'EUR' };
+  const otherCard = { ...card, id: 'second-card' };
+  const text = `<OFX><CREDITCARDMSGSRSV1><CCSTMTTRNRS><CCSTMTRS><CURDEF>USD</CURDEF>
+    <CCACCTFROM><ACCTID>1111222233334444</ACCTID></CCACCTFROM><BANKTRANLIST>
+    <STMTTRN><DTPOSTED>20261223083000[-8:PST]</DTPOSTED><TRNAMT>-12.75</TRNAMT><FITID>fixture-charge</FITID><NAME>Tea shop</NAME></STMTTRN>
+    <STMTTRN><DTPOSTED>20261224</DTPOSTED><TRNAMT>4.50</TRNAMT><FITID>fixture-return</FITID><NAME>Return</NAME></STMTTRN>
+    </BANKTRANLIST></CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>`;
+  for (const [platform, format] of [['web', 'ofx'], ['ios', 'qfx'], ['android', 'qfx']]) {
+    const view = workflow([account, wrong, card, otherCard], statement, { width: 390, fontScale: 1 }, platform);
+    view.choose({ format, name: `1111222233334444.${format}`, text });
+    await view.show().button('Choose statement file').onPress();
+    const first = view.show();
+    assert.equal(first.section('Statement file').detail, `${format.toUpperCase()} · USD credit card`);
+    assert.equal(first.columnMapping, undefined);
+    assert.equal(first.control('positive-outflow'), undefined);
+    assert.doesNotMatch(first.text, /1111222233334444/);
+    first.accountPicker.onSelect(wrong);
+    const mismatch = view.show();
+    assert.match(mismatch.error.message, /Choose a USD credit card/);
+    assert.equal(mismatch.singleAccount.disabled, true);
+    mismatch.accountPicker.onSelect(account);
+    const wrongType = view.show();
+    assert.match(wrongType.error.message, /Choose a USD credit card/);
+    assert.equal(wrongType.singleAccount.disabled, true);
+    wrongType.accountPicker.onSelect(card);
+    view.show().singleAccount.onPress();
+    view.show().accountPicker.onSelect(otherCard);
+    assert.equal(view.show().singleAccount['aria-checked'], false);
+    view.show().accountPicker.onSelect(card);
+    view.show().singleAccount.onPress();
+    const confirmed = view.show();
+    assert.equal(confirmed.button('Preview import').disabled, false);
+    confirmed.button('Preview import').onPress();
+    const input = view.requests.at(-1).input;
+    assert.equal(input.accountId, 'private-card');
+    assert.deepEqual(input.rows.map(({ date, amountCents }) => [date, amountCents]), [['2026-12-23', -1275], ['2026-12-24', 450]]);
+    assert.equal(view.requests.at(-1).approval, undefined);
+    const [duplicate, refund] = input.rows;
+    await view.complete({ plan: { toImport: [refund], duplicates: [duplicate], possibleMatches: [], pendingMatches: [], rows: input.rows },
+      imported: 0, changed: false });
+    view.show().button('Import 1 transaction').onPress();
+    assert.deepEqual(view.requests.at(-1).approval.approved, [refund.line]);
+  }
+});
+
+test('a malformed QFX never opens a preview or exposes the selected filename', async () => {
+  const view = workflow();
+  view.choose({ format: 'qfx', name: '1111222233334444.qfx', text: '<OFX><BANKMSGSRSV1>' });
+  await view.show().button('Choose statement file').onPress();
+  const blocked = view.show();
+  assert.match(blocked.error.message, /incomplete or malformed/);
+  assert.doesNotMatch(blocked.error.message + blocked.text, /1111222233334444/);
+  assert.equal(blocked.button('Preview import'), undefined);
+  assert.deepEqual(view.requests, []);
+});
+
+test('a statement currency outside the whole-cent ledger allowlist cannot reach destination review', async () => {
+  const view = workflow();
+  view.choose({ format: 'ofx', name: 'statement.ofx', text: `<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>JPY</CURDEF>
+    <BANKACCTFROM><ACCTID>fixture-checking</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM><BANKTRANLIST>
+    <STMTTRN><DTPOSTED>20261223</DTPOSTED><TRNAMT>-120</TRNAMT><FITID>fixture-purchase</FITID><NAME>Tea shop</NAME></STMTTRN>
+    </BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>` });
+  await view.show().button('Choose statement file').onPress();
+  const blocked = view.show();
+  assert.match(blocked.error.message, /unsupported currency/);
+  assert.equal(blocked.singleAccount, undefined);
+  assert.equal(blocked.button('Preview import'), undefined);
+  assert.deepEqual(view.requests, []);
+});
+
 test('a failed profile refresh preserves CSV mapping and blocks actions until retry succeeds', async () => {
   const view = workflow();
   const initial = view.show();
   assert.equal(initial.overlaps.today, '2026-12-31');
-  await initial.button('Choose CSV file').onPress();
+  await initial.button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
   view.show().control('positive-inflow').onChange('positive-inflow');
   view.show().control('mdy').onChange('mdy');
@@ -337,7 +410,7 @@ test('a failed profile refresh preserves CSV mapping and blocks actions until re
 test('CSV destination review keeps a duplicate label while preview uses the selected account ID', async () => {
   const twin = { ...account, id: 'manual-other' };
   const view = workflow([account, twin]);
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   const picker = view.show().accountPicker;
   assert.equal(picker.qualifiers.get(twin.id), 'Account 2');
   picker.onSelect(twin);
@@ -354,7 +427,7 @@ test('the statement uses the household year and explains how to correct a reject
     '12/31/26,Current statement,Travel card,-54.05,USD',
     '01/15/27,Future short year,Travel card,-19.80,USD',
   ].join('\n'));
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
   view.show().control('positive-inflow').onChange('positive-inflow');
   const screen = view.show();
@@ -378,7 +451,7 @@ test('a first CSV stays open through account setup and requires an explicit dest
   for (const os of ['web', 'ios', 'android']) {
     const accounts = [];
     const view = workflow(accounts, statement, undefined, os);
-    await view.show().button('Choose CSV file').onPress();
+    await view.show().button('Choose statement file').onPress();
     view.show().control('mdy').onChange('mdy');
     view.show().control('positive-inflow').onChange('positive-inflow');
     const empty = view.show();
@@ -390,7 +463,7 @@ test('a first CSV stays open through account setup and requires an explicit dest
     view.rotateAccess();
     const back = view.show();
     assert.equal(view.focus.at(-1), 'destination');
-    assert.equal(back.section('Statement CSV').detail, 'travel.csv');
+    assert.equal(back.section('Statement file').detail, 'travel.csv');
     assert.equal(back.button('Preview import').disabled, true);
     assert.equal(back.control('mdy').value, 'mdy');
     assert.equal(back.control('positive-inflow').value, 'positive-inflow');
@@ -408,7 +481,7 @@ test('a first CSV stays open through account setup and requires an explicit dest
 test('resuming a statement discards old posting authority even when the original destination still exists', async () => {
   const accounts = [account];
   const view = workflow(accounts, statement + '\r\n03/09/2026;New source;Other account;-11.11;USD');
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   const { checklist } = view.show();
   checklist.onSelect(checklist.groups[0]);
   view.show().accountPicker.onSelect(account);
@@ -423,7 +496,7 @@ test('resuming a statement discards old posting authority even when the original
   accounts.push({ ...account, id: 'second', name: 'Second account' });
   view.rotateAccess();
   const back = view.show();
-  assert.equal(back.section('Statement CSV').detail, 'travel.csv');
+  assert.equal(back.section('Statement file').detail, 'travel.csv');
   assert.equal(back.button('Import 2 transactions'), undefined);
   assert.equal(back.checklist.mappings.get(checklist.groups[0].value).outcome, undefined);
   assert.equal(back.checklist.mappings.get(checklist.groups[0].value).destination.id, account.id);
@@ -432,7 +505,7 @@ test('resuming a statement discards old posting authority even when the original
   assert.equal(view.requests.length, 1);
   accounts.push({ ...account, id: 'third' });
   view.rotateAccess();
-  assert.ok(view.show().button('Choose CSV file'));
+  assert.ok(view.show().button('Choose statement file'));
 });
 
 test('CSV can open manual account setup without replacing its destination or posting', async () => {
@@ -440,7 +513,7 @@ test('CSV can open manual account setup without replacing its destination or pos
     const later = { ...account, id: 'new', name: 'New savings' };
     const accounts = [account];
     const view = workflow(accounts, statement, undefined, os);
-    await view.show().button('Choose CSV file').onPress();
+    await view.show().button('Choose statement file').onPress();
     view.show().button('Choose account').onPress();
     let screen = view.show();
     assert.equal(screen.accountPicker.visible, true);
@@ -468,7 +541,7 @@ test('CSV can open manual account setup without replacing its destination or pos
 
     accounts.push(later);
     screen = view.show();
-    assert.equal(screen.section('Statement CSV').detail, 'travel.csv');
+    assert.equal(screen.section('Statement file').detail, 'travel.csv');
     assert.equal(screen.section('Destination account').detail, 'Travel checking · USD');
     assert.equal(screen.control('mdy').value, 'mdy');
     assert.equal(screen.control('positive-inflow').value, 'positive-inflow');
@@ -488,7 +561,7 @@ test('CSV can open manual account setup without replacing its destination or pos
 
 test('review asks for an ambiguous date and can revisit possible matches after importing the confirmed rows', async () => {
   const view = workflow();
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
   view.show().control('positive-inflow').onChange('positive-inflow');
   let screen = view.show();
@@ -528,7 +601,7 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
       '12/17/2026,Market return,POS REFUND,4.70,credit,Groceries,Checking,,', 'direction-column'],
   ]) {
     const view = workflow([account], [header, purchase, refund].join('\r\n'));
-    await view.show().button('Choose CSV file').onPress();
+    await view.show().button('Choose statement file').onPress();
     view.show().accountPicker.onSelect(account);
     const current = view.show();
     assert.equal(current.control(direction).value, direction);
@@ -569,7 +642,7 @@ async function previewCategoryFile() {
   view.tree.data = [{ id: 'food', household_id: 'home', name: 'Dining', type: 'expense', categories:
     ['Groceries', 'Restaurants'].map((name) => ({ id: name.toLowerCase(), name, group_id: 'food', household_id: 'home',
       system_key: null, updated_at: '2026-12-10T15:33:05.123456Z' })) }];
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
   assert.equal(view.show().categories, undefined);
   view.show().button('Preview import').onPress();
@@ -651,9 +724,9 @@ test('an included possible match cannot silently acquire an earlier category sel
 
 test('a canceled picker keeps a reviewed file but a failed replacement revokes its approval', async () => {
   const view = workflow();
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   assert.equal(view.focus.at(-1), 'file');
-  assert.equal(view.show().section('Statement CSV').headingRef, 'file');
+  assert.equal(view.show().section('Statement file').headingRef, 'file');
   assert.match(view.show().text, /Choose a destination account to preview/);
   view.show().accountPicker.onSelect(account);
   assert.match(view.show().text, /Choose the date order/);
@@ -675,7 +748,7 @@ test('a canceled picker keeps a reviewed file but a failed replacement revokes i
   const failed = view.show();
   assert.equal(view.focus.at(-1), 'response');
   assert.match(failed.error.message, /previous file is still selected/);
-  assert.equal(failed.section('Statement CSV').detail, 'travel.csv');
+  assert.equal(failed.section('Statement file').detail, 'travel.csv');
   assert.equal(failed.button(action), undefined);
   assert.equal(failed.button('Preview import').disabled, false);
   failed.button('Preview import').onPress();
@@ -692,11 +765,11 @@ test('detailed Rocket Money preview separates reused account numbers and explain
     '12/18/2026,12/16/2026,checking,Checking,9981,,Market,,-7.45,REFUND WITHOUT INSTITUTION,Groceries,,',
     '12/19/2026,12/17/2026,checking,Checking,9981,Harbor Bank,Market,,-3.24,REFUND WITH EXTRA COLUMN,Groceries,,,extra',
   ].join('\r\n'));
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   const { checklist } = view.show();
   assert.equal(view.focus.at(-1), 'file');
   assert.equal(checklist.headingRef, 'file');
-  assert.equal(view.show().section('Statement CSV').headingRef, undefined);
+  assert.equal(view.show().section('Statement file').headingRef, undefined);
   assert.deepEqual(checklist.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1], ['Maple Bank', 1]]);
   assert.equal(checklist.unassigned, 2);
   checklist.onSelect(checklist.groups[0]);
@@ -729,7 +802,7 @@ test('the transaction preview and receipt mask repeated card numbers and identif
     '2026-12-16,Market from 1234 5678 9981,Daily Card 123456789981,Example Bank,1234-5678-9981,-19.27',
     '2026-12-17,Refund from 2345\u202f6789 9981,Daily Card 234567899981,Example Bank,2345-6789-9981,4.70',
   ].join('\n'));
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   const { checklist } = view.show();
   checklist.onSelect(checklist.groups[1]);
   view.show().accountPicker.onSelect(account);
@@ -766,7 +839,7 @@ test('a statement needs a separate choice before sending numbers in either descr
   ].join('\n');
   for (const platform of ['web', 'ios', 'android']) {
     const view = workflow([family], file, { width: 320, fontScale: 2 }, platform);
-    await view.show().button('Choose CSV file').onPress();
+    await view.show().button('Choose statement file').onPress();
     view.show().accountPicker.onSelect(family);
     view.show().control('positive-inflow').onChange('positive-inflow');
     const unreviewed = view.show();
@@ -817,7 +890,7 @@ test('a statement needs a separate choice before sending numbers in either descr
 
 test('skipping every flagged row cannot submit an empty request or report a duplicate', async () => {
   const view = workflow([account], 'Date,Description,Account,Amount\n2026-12-16,Card 123456789012,Savings,-2.50');
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
   view.show().control('positive-inflow').onChange('positive-inflow');
   view.show().control('skip-rows').onChange('skip-rows');
@@ -870,7 +943,7 @@ test('a narrow Mint preview stacks signs and focuses review after the account ch
     'Date,Description,Original Description,Amount,Transaction Type,Category,Account Name,Labels,Notes',
     '12/17/2026,Market,POS,7.18,debit,Groceries,Checking,,',
   ].join('\n'), dimensions);
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
   const phone = view.show();
   assert.equal(phone.control('direction-column').columns, 1);
@@ -894,7 +967,7 @@ test('split review identifies allocations without showing their metadata or writ
     '2026-12-16,Market,Checking,-12.00,,',
     '2026-12-16,Market part,Checking,-5.00,parent,private split note',
   ].join('\r\n'));
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
   view.show().control('positive-inflow').onChange('positive-inflow');
   const formatted = view.show();
@@ -911,7 +984,7 @@ test('split review identifies allocations without showing their metadata or writ
 
 test('file and source selection stay clean until the user edits the mapping', async () => {
   const view = workflow([account], 'Date;Description;Account;Amount;Memo\n2026-12-16;Market;Checking;-12.00;a\n2026-12-17;Fuel;Card;-18.00;b');
-  const choosing = view.show().button('Choose CSV file').onPress();
+  const choosing = view.show().button('Choose statement file').onPress();
   view.show();
   assert.equal(view.guarded, true);
   assert.equal(view.browserBack(), false);
@@ -944,7 +1017,7 @@ test('changing the date column preserves sign and decimal choices across every s
     '03/04/2026;Market;Checking;1.234;2026-12-11',
     '05/06/2026;Fuel;Card;-2,345;2026-12-12',
   ].join('\n'));
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   const source = (name) => view.show().checklist.groups.find(({ value }) => value === name);
   view.show().checklist.onSelect(source('Card'));
   view.show().accountPicker.onSelect(credit);
@@ -982,7 +1055,7 @@ test('correcting descriptions invalidates the preview and keeps each source’s 
     '03/04/2026;Market;Checking;1.234;Weekly groceries',
     '05/06/2026;Fuel;Card;-2,345;Road fuel',
   ].join('\n'));
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   const groups = view.show().checklist.groups;
   const checking = groups.find(({ value }) => value === 'Checking');
   const card = groups.find(({ value }) => value === 'Card');
@@ -1020,7 +1093,7 @@ test('an unfinished destination stays protected when the reader visits the next 
   const multi = 'Date,Description,Account,Amount\n2026-12-16,Market,Checking,-12.00\n2026-12-17,Fuel,Card,-18.00';
   for (const os of ['web', 'ios', 'android']) {
     const view = workflow([account], multi, undefined, os);
-    await view.show().button('Choose CSV file').onPress();
+    await view.show().button('Choose statement file').onPress();
     const { groups } = view.show().checklist;
     view.show().checklist.onSelect(groups[0]);
     view.show().accountPicker.onSelect(account);
@@ -1042,14 +1115,14 @@ test('explicit destination, statement format and single-account confirmation are
     (screen) => screen.control('decimal-point').onChange('decimal-point'),
   ]) {
     const view = workflow();
-    await view.show().button('Choose CSV file').onPress();
+    await view.show().button('Choose statement file').onPress();
     edit(view.show());
     view.show().close.onClose();
     assert.equal(view.show().confirmation.title, 'Discard changes?');
     assert.deepEqual(view.departures, []);
   }
   const view = workflow([account], 'Date,Description,Amount\n2026-12-16,Market,-12.00');
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   view.show().singleAccount.onPress();
   assert.equal(view.show().singleAccount['aria-checked'], true);
   assert.equal(view.guarded, true);
@@ -1057,7 +1130,7 @@ test('explicit destination, statement format and single-account confirmation are
 
 async function previewExitFile(os, outcome) {
   const view = workflow([account], statement, undefined, os);
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
   view.show().control('positive-inflow').onChange('positive-inflow');
   view.show().control('mdy').onChange('mdy');
@@ -1123,7 +1196,7 @@ test('an iOS swipe replays the original route removal after the discard dialog d
 test('account pickers own dismissal while import work stays guarded', async () => {
   for (const os of ['web', 'android']) {
     const view = workflow([account], statement, undefined, os);
-    await view.show().button('Choose CSV file').onPress();
+    await view.show().button('Choose statement file').onPress();
     view.show().control('mdy').onChange('mdy');
     view.show().button('Choose account').onPress();
     const picking = view.show();
@@ -1145,7 +1218,7 @@ test('account pickers own dismissal while import work stays guarded', async () =
     '2026-12-13,Bakery,Restaurants,Checking,BAKE,,-18.56,',
     '2026-12-14,Store,Groceries,Card,STORE,,-42.80,'].join('\n');
   const view = workflow([account], multi);
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   const { checklist } = view.show();
   checklist.onSelect(checklist.groups[0]);
   view.show().accountPicker.onSelect(account);
@@ -1170,7 +1243,7 @@ test('choosing another source after posting moves focus from the removed receipt
   for (const os of ['web', 'ios', 'android']) {
     const accounts = [account];
     const view = workflow(accounts, multi, undefined, os);
-    await view.show().button('Choose CSV file').onPress();
+    await view.show().button('Choose statement file').onPress();
     const { checklist } = view.show();
     checklist.onSelect(checklist.groups[0]);
     view.show().accountPicker.onSelect(account);
@@ -1214,7 +1287,7 @@ test('switching sources asks before discarding possible-match or category choice
     view.tree.data = [{ id: 'food', household_id: 'home', name: 'Dining', type: 'expense', categories: [
       { id: 'restaurants', name: 'Restaurants', group_id: 'food', household_id: 'home', system_key: null, updated_at: '2026-12-11' },
     ] }];
-    await view.show().button('Choose CSV file').onPress();
+    await view.show().button('Choose statement file').onPress();
     const { groups } = view.show().checklist;
     const checking = groups.find(({ value }) => value === 'Checking');
     const other = groups.find(({ value }) => value === 'Card');
@@ -1268,7 +1341,7 @@ const sourceWithNumbers = [
 
 async function reviewSourceDescription(os) {
   const view = workflow([account, card], sourceWithNumbers, undefined, os);
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   const { groups } = view.show().checklist;
   const checking = groups.find(({ value }) => value === 'Checking');
   const other = groups.find(({ value }) => value === 'Card');
@@ -1338,7 +1411,7 @@ test('iOS waits for each source-switch modal to dismiss and preserves the review
 
 async function postOtherSource(os, prepareDraft = (view) => view.show().accountPicker.onSelect(account)) {
   const view = workflow([account, card], twoSources, undefined, os);
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   const [draft, posted] = view.show().checklist.groups;
   view.show().checklist.onSelect(draft);
   await prepareDraft(view);
@@ -1403,7 +1476,7 @@ test('a replacement file clears other-source drafts only after discard and drops
   view.show().button('Discard changes').onPress();
   view.show();
   const replacement = view.show();
-  assert.equal(replacement.section('Statement CSV').detail, 'replacement.csv');
+  assert.equal(replacement.section('Statement file').detail, 'replacement.csv');
   assert.equal(replacement.checklist, undefined);
   assert.equal(replacement.button('Done'), undefined);
   assert.equal(view.guarded, false);
@@ -1507,7 +1580,7 @@ test('a timed out verification cannot submit a CSV after another review has star
 test('a stalled CSV preview releases the editor and preserves the original file and format', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const view = workflow();
-  await view.show().button('Choose CSV file').onPress();
+  await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
   view.show().control('positive-inflow').onChange('positive-inflow');
   view.show().control('mdy').onChange('mdy');

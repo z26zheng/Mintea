@@ -37,7 +37,8 @@ records local results separately from hosted rollout and device checks.
   These actions change a reminder without moving money.
 - **Correct a moved date.** When a date moves outside Upcoming, choose
   **Review moved date** to open the occurrence in Calendar. **Review move**
-  remains available for a paid, skipped or matched occurrence. Restoring
+  remains available for a paid, skipped or automatically matched occurrence.
+  Remove a confirmed match before changing the date. Restoring
   the due date preserves an existing paid or skipped mark. A matched
   payment can appear on its actual posting day. The series is unchanged.
 - **Check what's due.** Upcoming totals unpaid charges over 7, 14, or 30 days
@@ -239,6 +240,37 @@ forecasts, reminders, and exports. Changes to its schedule, date marks,
 household time zone, or reader access require a fresh sharing review.
 Review sharing shows the current audience and who will lose access.
 [Family accounts](P6-family-accounts.md)
+
+## Confirm a posted payment
+
+Open a due date under **Upcoming** or **Calendar**, or open **Manage →
+Payment matches** on a tracked bill. Choose **Match posted payment**.
+If Mintea already recognized a charge, choose **Review payment match**.
+Check the account, due date and posted charge before confirming.
+
+- The bill must use your active private account. A manually tracked
+  subscription can qualify. An estimated subscription, a Family account
+  or a card statement uses a different review.
+- Choose a posted debit for the exact amount and currency within seven
+  days before or after the due date. A move changes that window. The
+  original date still identifies the occurrence and its scheduled price.
+  The list shows up to 25 choices. Pending, hidden and transfer entries
+  are excluded.
+- Check the note or original description when charges look alike. For
+  identical choices, open Activity and add a distinguishing note first.
+  Canceling before confirmation leaves both records alone.
+- Confirming uses that charge once. It clears the due reminder and
+  expected outflow without moving money or editing the ledger. The
+  calendar shows the posting date. **Review payment** returns to it.
+- **Remove match** reopens the original occurrence. Automatic matching
+  ignores that debit for this date until you choose **Recheck matches**.
+  After 20 rejections, review the ignored payments before making another
+  match. Removing a confirmed match remains available with partial history.
+- If a reply is lost, **Check payment** reads the current match. **Stop
+  checking** stops the lookup. Closing a review cannot undo a submitted
+  change. Reopen the bill to check the result.
+
+[Database checks](../RELEASE.md#rehearsal-and-verification) · [Reminder rules](P11-notifications.md#follow-a-bill-reminder)
 
 ## Credit card statements
 

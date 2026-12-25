@@ -39,6 +39,7 @@ export * from './domain/notifications';
 export * from './domain/notificationInbox';
 export * from './domain/csv';
 export * from './domain/csvImport';
+export * from './domain/ofxStatement';
 export * from './domain/csvNumbers';
 export * from './domain/reports';
 export * from './domain/businessStatement';

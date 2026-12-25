@@ -31,6 +31,14 @@ different price. With two bills on the same day, only the matching row
 gets focus. Scrolling or choosing another action cancels automatic focus.
 A reminder for an already settled charge cannot offer to pay it again.
 
+A [confirmed payment](P4-recurring-bills.md#confirm-a-posted-payment)
+suppresses that occurrence’s reminder. Check the association again just
+before delivery. If the payment changes or the owner removes the match,
+reconsider the reminder using current eligibility and delivery preferences.
+A moved renewal must have both its original date and its new date before
+the cancellation cutoff. Test two dates on one weekly plan so confirming
+one charge cannot silently settle the next.
+
 ### Budget corrections
 
 The [budget evaluator](../../supabase/migrations/20261221056000_reconcile_budget_split_adjustments.sql)

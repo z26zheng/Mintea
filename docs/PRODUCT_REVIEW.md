@@ -1,6 +1,6 @@
 # Product, bug and design review
 
-December 24, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
+December 25, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
 
 ## Scope and method
 
@@ -17,12 +17,31 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 225 migrations and contract `20261224050000`. All 61 local API scenarios passed. [Local results](#everyday-checks-december-24) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 229 migrations and contract `20261224090000`. All 61 local API scenarios passed. [Local results](#finding-a-purchase-december-25) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Sign-in and first use | Every main tab on a phone and the desktop sidebar lead to Profile. The signed-in email appears above both exits. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
-| Bills | Self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
+| Bills | Private payment confirmation and removal, self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Store and account deletion | Help, Privacy and the public deletion request path are implemented. The private review checks for unresolved credit cleanup and test transfer outcomes before deletion. | Verify public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Finding a purchase, December 25
+
+A newly recorded purchase could appear below older purchases on the same
+day because the entry ID decided their order. Activity now uses transaction
+date, then recorded time and finally ID. A local PostgreSQL and PostgREST
+check placed records a microsecond apart and gave two records identical
+timestamps. The ordinary list, filtered results and a saved search returned
+each expected record exactly once. Splitting an older purchase later in
+the day keeps its allocations at the time of the original purchase,
+including when a different member made the split. Each allocation still
+retains its own creation time. Older clients kept the original reads.
+
+A populated upgrade through `20261224090000` retained seven accounts, 303
+transactions, 2,708 balance observations and the sum of balances. All 61
+local API scenarios passed. The release check rejected 24 changes
+to the two Activity functions and the split time field and 15 changes to bill permissions, policies
+and triggers. Simulated credit, bills and savings checks passed. Hosted
+verification and release remain open.
 
 ### Everyday checks, December 24
 
@@ -100,6 +119,35 @@ both, all 61 API scenarios passed at `20261224050000`. A separate
 PostgreSQL and PostgREST test delayed Undo until a concurrent sharing
 change committed. The server refused to restore the private text.
 [Release procedure](RELEASE.md#rehearsal-and-verification)
+
+A third populated rehearsal reached 226 migrations and `20261224060000`
+with the same totals. Four WebKit checks used a 320 × 568 viewport.
+A $12.75 contribution took a $95 goal balance to $107.75. Cancel and
+Escape preserved it. Undo restored $95 even when the success reply was
+lost. A failure before commit offered **Check goal activity**, which made
+no write. Changing the balance to $150.25 from a second session rejected
+the stale correction and showed the updated amount. Switching users in a
+second tab closed the review without submitting it or revealing the goal
+to the next household.
+
+A fourth rehearsal reached 227 migrations and `20261224070000`. The
+same records and balance sum survived. All 61 API scenarios passed.
+The release check rejected 15 changes to bill permissions, policies
+and triggers in a disposable transaction.
+
+In WebKit, two $42.48 charges with the same merchant and day were
+distinguishable by their notes. Without distinct details Mintea offered
+inspection in Activity. Confirming and removing the selected match left
+the account balance and ledger rows unchanged. Both replies were lost
+in another run. The status checks issued no additional payment writes.
+An edit from another session invalidated a pending choice. Switching
+accounts in a second tab removed the first household’s note and bill.
+
+At 320 × 480, a long note could push a confirmation off screen. The
+action row now stays visible while details scroll. Choosing a different
+payment returned keyboard focus to the earlier choice. Escape closed a
+stalled status check without undoing the match or submitting it twice.
+[Matching rules](roadmap/P4-recurring-bills.md#confirm-a-posted-payment)
 
 Local Edge checks used simulated providers. The credit flow verified one
 fictional report, denied a repeat request and cleared access on withdrawal.

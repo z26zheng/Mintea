@@ -736,6 +736,11 @@ export type SavingsContributionRow = {
   created_at: string;
 };
 
+export type SavingsContributionActivityRow = SavingsContributionRow & {
+  reversed_at: string | null;
+  can_reverse: boolean;
+};
+
 export type InvestmentSaleLotAllocation = {
   lot_id: string;
   quantity_micros: number;
@@ -1021,6 +1026,19 @@ export type CardStatementPayment = {
   occurrence_revision: string | null;
   payment_id: string;
   payment_date: string;
+};
+
+export type ReviewedBillPaymentMatch = {
+  bill_id: string;
+  nominal_date: string;
+  payment_id: string;
+  payment_date: string;
+  amount_cents: number;
+  plan_revision: string;
+  occurrence_revision: string | null;
+  payment_revision: string;
+  review_token: string;
+  payment_description: string;
 };
 
 export type BillOccurrenceRow = {
@@ -1648,6 +1666,20 @@ export type Database = {
           p_planned_cents: number | null; p_plan_id: string | null; p_plan_revision: string | null };
         Returns: string;
       };
+      list_reviewed_bill_payment_candidates: {
+        Args: { p_household_id: string; p_bill_id: string; p_nominal_date: string; p_limit: number };
+        Returns: ReviewedBillPaymentMatch[];
+      };
+      read_reviewed_bill_payment_matches: {
+        Args: { p_household_id: string };
+        Returns: ReviewedBillPaymentMatch[];
+      };
+      save_reviewed_bill_payment_match: {
+        Args: { p_household_id: string; p_bill_id: string; p_nominal_date: string;
+          p_plan_revision: string; p_occurrence_revision: string | null; p_payment_id: string;
+          p_payment_revision: string; p_review_token: string; p_remove: boolean; p_request_id: string };
+        Returns: ReviewedBillPaymentMatch[];
+      };
       read_card_statement_payment_matches: {
         Args: { p_household_id: string };
         Returns: CardStatementPayment[];
@@ -1689,6 +1721,10 @@ export type Database = {
       };
       read_saved_activity_transaction_page: {
         Args: { p_household_id: string; p_id: string; p_revision: string; p_limit: number; p_before_date?: string; p_before_id?: string };
+        Returns: TransactionRow[];
+      };
+      read_saved_activity_transaction_page_v2: {
+        Args: Database['public']['Functions']['read_saved_activity_transaction_page']['Args'] & { p_before_created_at?: string };
         Returns: TransactionRow[];
       };
       apply_reversible_ledger_bulk_action: Database['public']['Functions']['apply_ledger_bulk_action'];
@@ -1832,6 +1868,14 @@ export type Database = {
       list_savings_contributions: {
         Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
         Returns: SavingsContributionRow[];
+      };
+      list_savings_contribution_activity: {
+        Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
+        Returns: SavingsContributionActivityRow[];
+      };
+      reverse_reviewed_savings_contribution: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: number; p_contribution_id: string; p_amount_cents: number };
+        Returns: boolean;
       };
       list_unread_savings_contributions: {
         Args: { p_household_id: string };
@@ -2487,6 +2531,14 @@ export type Database = {
       read_ledger_transaction_page_v2: {
         Args: Database['public']['Functions']['read_ledger_transaction_page']['Args'] & { p_currency: string | null };
         Returns: TransactionRow[];
+      };
+      read_ledger_transaction_page_v3: {
+        Args: Database['public']['Functions']['read_ledger_transaction_page_v2']['Args'] & { p_before_created_at?: string };
+        Returns: TransactionRow[];
+      };
+      activity_recorded_at: {
+        Args: { p_entry: TransactionRow };
+        Returns: string;
       };
       transaction_category_suggestion: {
         Args: { p_transaction_id: string; p_expected_updated_at: string };

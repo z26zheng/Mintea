@@ -113,6 +113,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { formatMoney, parseBudgetAmount },
     '../../lib/formKeyboard': { decimalFormAmount },
+    '../../lib/requestDeadline': {},
     '../../lib/useIosDismissalRecovery': {},
     '../../lib/householdCalendar': {
       useHouseholdCalendar: () => null,
@@ -134,6 +135,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     // rendering and focus have a separate harness in automatedSavingsPresentation.
     './AutomatedSavings': { AutomatedSavings: empty },
     './BudgetDialog': { BudgetDialog: (props) => { dialog = props; return createElement(Fragment, null, props.children, props.footer); } },
+    '../budget/BudgetDialog': { BudgetDialog: (props) => { dialog = props; return createElement(Fragment, null, props.children, props.footer); } },
     './Switch': { Switch: (props) => { fields.set(props.accessibilityLabel, props); return null; } },
     './BudgetMonthNavigation': { budgetMonthLabel: (month) => month },
     './weeklyBudgetReview': { budgetWeekLabel: (start, end) => `${start} – ${end}` },
@@ -872,6 +874,167 @@ test('a stale retry after a failed status check keeps the original contribution 
   await setImmediate();
   assert.deepEqual(writes.map(({ cents, revision }) => [cents, revision]), [[235, 1], [235, 1], [235, 2]]);
   assert.notEqual(writes[2].request, writes[1].request);
+});
+
+test('a reversed private contribution clears the exact pending request from both Save and Check without adding it again', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  for (const result of ['save', 'check', 'late-check']) {
+    const query = new QueryClient();
+    const pending = ['pending-private-contribution', 'owner:household', privateGoal.id];
+    const allWrites = [];
+    const reverse = () => Object.assign(new Error('Already undone'), { code: 'MT410' });
+    const lookup = Promise.withResolvers();
+    const view = privateSavingsView(query);
+    const props = {
+      ...privateSavingsProps,
+      contributionReview: { ...privateSavingsProps.contributionReview, onFind: () => lookup.promise },
+      async onContribution(_goal, cents, request) {
+        allWrites.push([cents, request]);
+        throw result === 'save' ? reverse() : new Error('Reply unavailable');
+      },
+    };
+    view.render(props);
+    view.buttons.get('Add contribution for Emergency savings').onPress();
+    view.render(props);
+    view.fields.get('Amount added to savings').onChange('2.35');
+    view.render(props);
+    view.buttons.get('Save contribution').onPress();
+    await setImmediate();
+    const newer = { request: 'a-newer-request', revision: 3, cents: 115 };
+    if (result === 'late-check') query.setQueryData(pending, newer);
+    if (result !== 'save') lookup.reject(reverse());
+    await setImmediate();
+    const markup = view.render(props);
+    assert.equal(allWrites.length, 1);
+    assert.equal(allWrites[0][0], 235);
+    if (result === 'late-check') {
+      assert.deepEqual(query.getQueryData(pending), newer);
+      assert.doesNotMatch(markup, /already undone/);
+    } else {
+      assert.equal(query.getQueryData(pending), null);
+      assert.match(markup, /\$2\.35 contribution was already undone/);
+      assert.equal(view.buttons.has('Retry same contribution'), false);
+      assert.equal(view.buttons.has('Add contribution for Emergency savings'), true);
+    }
+    view.unmount();
+    query.clear();
+  }
+});
+
+function contributionActivity() {
+  const state = {
+    entry: { id: 'manual', goal_id: 'goal', created_at: '2026-12-18T16:45:00Z', amount_cents: 200,
+      dueOn: null, reversedAt: null, canReverse: true },
+    profile: { id: 'owner', household_id: 'household', timezone: 'UTC' }, mfaStatus: 'ready', user: 'owner',
+  };
+  const view = budgetView('ContributionHistory', {
+    '@mintea/core': { formatFullDate, formatMoney, reportingTimestampFormatter, profileQuery: () => ({ queryKey: ['profile'] }) },
+    '@tanstack/react-query': {
+      useQuery: ({ queryKey, enabled }) => queryKey[0] === 'profile' ? { data: state.profile, isSuccess: true }
+        : { data: enabled ? [state.entry] : undefined, isPending: !enabled, refetch: async () => ({ isSuccess: true }) },
+    },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: state.user } }, mfaStatus: state.mfaStatus }) },
+    './SavingsTransferEvidence': { SavingsTransferEvidence: empty },
+  }, 'ContributionHistory', planningComponents);
+  const writes = [];
+  const props = {
+    id: 'goal', name: 'Vacation', revision: 4, linked: false, active: true, expanded: true,
+    correction: { scope: 'owner:household', savedCents: 975, blocked: false,
+      reverse: async (...args) => { writes.push(args); }, refresh: async () => props.revision },
+  };
+  const render = () => view.render(props).replaceAll('<!-- -->', '');
+  const press = (name) => view.buttons.get(name).onPress();
+  const open = () => { render(); press('Undo $2.00 contribution to Vacation'); return render(); };
+  return { view, state, writes, props, render, press, open };
+}
+
+test('reviewing a contribution previews the corrected balance and cancellation retires an old confirmation', async () => {
+  const { open, view, render, press, writes, props, state } = contributionActivity();
+  assert.match(open(), /Undo the \$2\.00 you recorded on Dec 18, 2026.*Saved now · \$9\.75.*After undo · \$7\.75.*No money moves/);
+  const stale = view.buttons.get('Undo $2.00').onPress;
+  press('Keep contribution');
+  stale();
+  assert.deepEqual(writes, []);
+  open();
+  stale();
+  assert.deepEqual(writes, []);
+  view.getDialog().close();
+  assert.doesNotMatch(render(), /After undo/);
+  open();
+  const confirm = view.buttons.get('Undo $2.00').onPress;
+  confirm();
+  confirm();
+  await setImmediate();
+  assert.deepEqual(writes, [['manual', 200]]);
+  assert.match(render(), /Contribution undone/);
+  props.revision++;
+  state.entry = { ...state.entry, canReverse: false, reversedAt: '2026-12-19T14:00:00Z' };
+  assert.match(render(), /Undone Dec 19, 2026.*Recorded Dec 18, 2026.*\$2\.00 excluded/);
+  assert.equal(view.buttons.has('Undo $2.00 contribution to Vacation'), false);
+});
+
+test('a hidden, linked, unverified, legacy or scheduled goal never offers a correction', () => {
+  for (const prepare of [
+    ({ props }) => { props.visible = false; }, ({ props }) => { props.active = false; },
+    ({ props }) => { props.linked = true; }, ({ props }) => { props.correction.blocked = true; },
+    ({ props }) => { props.correction.savedCents = 199; }, ({ state }) => { state.mfaStatus = 'required'; },
+    ({ state }) => { state.entry.canReverse = false; }, ({ state }) => { state.entry.dueOn = '2026-12-15'; },
+    ({ state }) => { state.profile.household_id = 'new-household'; },
+    ({ state }) => { state.profile.id = state.user = 'new-owner'; },
+  ]) {
+    const fixture = contributionActivity();
+    prepare(fixture);
+    assert.doesNotMatch(fixture.render(), /Undo contribution/);
+  }
+  const { open, view, writes } = contributionActivity();
+  open();
+  const late = view.buttons.get('Undo $2.00').onPress;
+  view.unmount();
+  late();
+  assert.deepEqual(writes, []);
+});
+
+test('a lost or stale contribution Undo requires a fresh read before another review, never an automatic write', async () => {
+  for (const code of ['40001', undefined]) {
+    const { open, props, press, render } = contributionActivity();
+    let writes = 0;
+    let reads = 0;
+    props.correction.reverse = async () => { writes++; throw Object.assign(new Error('hidden detail'), { code }); };
+    props.correction.refresh = async () => { if (++reads === 1) throw new Error('offline'); return props.revision; };
+    open();
+    press('Undo $2.00');
+    await setImmediate();
+    const failure = render();
+    assert.match(failure, code ? /This goal changed/ : /Couldn’t confirm/);
+    assert.doesNotMatch(failure, /Undo contribution|hidden detail/);
+    press('Check goal activity');
+    await setImmediate();
+    assert.doesNotMatch(render(), /Undo contribution/);
+    press('Check goal activity');
+    await setImmediate();
+    assert.match(render(), /Undo contribution/);
+    assert.equal(writes, 1);
+    assert.equal(reads, 2);
+  }
+});
+
+test('when another device has changed the goal a rejected Undo explains the new balance after refresh', async () => {
+  for (const code of ['40001', undefined]) {
+    const { open, render, props, state, press } = contributionActivity();
+    const write = Promise.withResolvers();
+    props.correction.reverse = () => write.promise;
+    open();
+    press('Undo $2.00');
+    props.revision++;
+    props.correction.savedCents = 3801;
+    state.entry.canReverse = false;
+    render();
+    write.reject(Object.assign(new Error('old review'), { code }));
+    await setImmediate();
+    assert.match(render(), /This goal changed.*\$2\.00 contribution is still recorded.*latest balance is \$38\.01/);
+    press('Dismiss update');
+    assert.doesNotMatch(render(), /This goal changed|Undo contribution/);
+  }
 });
 
 test('private contribution activity shows both dates for a recurring addition while requiring MFA', () => {

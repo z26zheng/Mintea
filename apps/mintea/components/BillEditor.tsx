@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import {
   SUBSCRIPTION_REVIEW_DAYS,
@@ -27,15 +27,18 @@ import { Button, ErrorNotice, Field } from './ui';
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 const BUTTON_SURFACE = 'min-h-11 justify-center rounded-lg border border-ink-300 bg-white px-3 dark:border-ink-700 dark:bg-ink-900';
 
-export function BillDialog({ title, onClose, children, visible = true, busy = false, focusKey }: {
+export function BillDialog({ title, onClose, children, visible = true, busy = false, focusKey, focusTarget, footer }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   visible?: boolean;
   busy?: boolean;
   focusKey?: string | undefined;
+  focusTarget?: RefObject<View | null> | undefined;
+  footer?: ReactNode;
 }) {
-  return <BudgetDialog title={title} close={onClose} visible={visible} busy={busy} focusKey={focusKey} headingLevel={2}>{children}</BudgetDialog>;
+  return <BudgetDialog title={title} close={onClose} visible={visible} busy={busy} focusKey={focusKey}
+    focusTarget={focusTarget} footer={footer} headingLevel={2}>{children}</BudgetDialog>;
 }
 
 export type BillCreationCheck =
