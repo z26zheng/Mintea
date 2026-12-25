@@ -1125,7 +1125,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const accountRouteReady = form && savedAccount && online && !transaction.isPaused && !accounts.isPaused && !checkingAccountRoute && !waitingOnAccountMove &&
     !activeDialog && exit === 'leave' && !removeSucceeded && !unconfirmedSave && !bankIssue && !descriptionIssue &&
     editorAccessIsCurrent(accountAccess) ? { ...accountAccess, baseline: form.baseline } : null;
-  accountRoute.current = accountRouteReady;
+  useLayoutEffect(() => {
+    accountRoute.current = accountRouteReady;
+    return () => { accountRoute.current = null; };
+  }, [accountRouteReady]);
   const { remember: rememberAccountReturn } = useEvidenceFocus(
     `${session?.user.id ?? ''}:${baseline?.household_id ?? ''}:${id}:${accountAccess.accessRevision}`,
     Boolean(form && !loadError && editorAccessIsCurrent(accountAccess) && (!online || !checkingAccountRoute)), accountContext, nativeAccountTrigger,
@@ -1142,7 +1145,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }
 
   function openSavedAccount(event: { currentTarget: unknown }) {
-    if (!accountRouteReady || accountRoute.current !== accountRouteReady || !isCurrentSession() || !readOnline() || pendingOperation.current ||
+    // A key press can span unrelated renders. Only the saved snapshot and
+    // reader/access scope need to stay the same while the action is enabled.
+    const route = accountRoute.current;
+    if (!accountRouteReady || !route || route.baseline !== accountRouteReady.baseline ||
+        route.reader !== accountRouteReady.reader || route.accessRevision !== accountRouteReady.accessRevision ||
+        !isCurrentSession() || !readOnline() || pendingOperation.current ||
         reloadingRef.current || uncheckedSave.current || !editorAccessIsCurrent(accountRouteReady) ||
         hasUncheckedAccountMove()) return;
     const editorState = queryClient.getQueryState<Baseline>(editorKey);
