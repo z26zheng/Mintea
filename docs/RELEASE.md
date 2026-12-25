@@ -561,8 +561,11 @@ scheduled operations and enabled services separately.
    transition. Browser authentication attempts use PKCE storage on the
    initiating origin, so preserve callbacks on both origins while previously
    issued links are usable. [Email origin](../supabase/functions/_shared/emailOrigin.ts)
-4. Run `node scripts/check-client-export.mjs store-web apps/mintea/dist` with
-   the exact build environment. The check compares the compiled app and
+4. For store release, run `node scripts/check-client-export.mjs store-target`
+   before building. Supply the approved custom HTTPS origin, publisher and
+   support mailbox along with the production Supabase settings. After the
+   web build, run `node scripts/check-client-export.mjs store-web apps/mintea/dist`
+   with the exact build environment. The check compares the compiled app and
    all four public pages, including Home, with the configured website,
    publisher and email. It also rejects pages referencing stale entry files.
    Before updating public listings, verify `/`, `/help`, `/privacy` and

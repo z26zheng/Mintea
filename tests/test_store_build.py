@@ -64,19 +64,23 @@ class TestStoreBuild(unittest.TestCase):
             with self.subTest(embedded=embedded, env=env), self.assertRaisesRegex(SystemExit, "Apple token revocation"):
                 check(embedded, "ios", env)
 
-    def test_store_bundle_checks_the_exact_publisher_and_support_email(self):
+    def test_store_bundle_checks_the_exact_publisher_support_email_and_site(self):
         check = script["check_store_contact_strings"]
-        env = {"EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": "金融 Co", "EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL": "help@example.test"}
+        domain = "https://app.example.com/"
+        env = {"EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": "金融 Co", "EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL": "help@example.test",
+               "EXPO_PUBLIC_MINTEA_SITE_URL": domain}
         publisher = (b"UTF-16", rb"\xD1\x91\x8D\x87\x20\x00\x43\x00\x6F\x00")
         email = (b"ASCII", b"help@example.test")
-        check({publisher, email}, env)
-        domain = "https://app.example.com/"
-        custom = {**env, "EXPO_PUBLIC_MINTEA_SITE_URL": domain}
-        check({publisher, email, (b"ASCII", domain.encode())}, custom)
+        site = (b"ASCII", domain.encode())
+        check({publisher, email, site}, env)
+        with self.assertRaisesRegex(SystemExit, "configured Mintea website"):
+            check({publisher, email, site}, {**env, "EXPO_PUBLIC_MINTEA_SITE_URL": ""})
+        with self.assertRaisesRegex(SystemExit, "configured Mintea website"):
+            check({publisher, email}, env)
         for other in ("https://mintea-seven.vercel.app", domain + "unexpected", "https://app.example.com.evil.test"):
             with self.subTest(host=other), self.assertRaisesRegex(SystemExit, "configured Mintea website"):
-                check({publisher, email, (b"ASCII", other.encode())}, custom)
-        check({(b"ASCII", b"Mintea Fixture"), email}, {**env, "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": "Mintea Fixture"})
+                check({publisher, email, (b"ASCII", other.encode())}, env)
+        check({(b"ASCII", b"Mintea Fixture"), email, site}, {**env, "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": "Mintea Fixture"})
         for strings in ({publisher}, {email}, {publisher, (b"ASCII", b"old@example.test")}):
             with self.subTest(strings=strings), self.assertRaisesRegex(SystemExit, "publisher name and support email"):
                 check(strings, env)
