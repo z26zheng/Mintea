@@ -11,7 +11,7 @@ import { centsToCsvAmount } from '../packages/core/src/domain/csv.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
-import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
+import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
@@ -74,7 +74,18 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     profile: async () => profile.data,
     accounts: async () => accounts,
     import: () => { throw new Error('Unexpected import RPC'); },
+    simplefinMatches: async (_client, input) => {
+      assert.equal(input.bankStatement.format, 'simplefin');
+      return [];
+    },
   };
+  const matchReads = new Map();
+  let trackSimplefinMatches = false;
+  let matchOptions;
+  function matchResult(queryKey) {
+    return matchReads.get(JSON.stringify(queryKey)) ??
+      (trackSimplefinMatches ? { isPending: true } : { isSuccess: true, data: [] });
+  }
   let queryRefresh = Promise.resolve();
   const requests = [];
   const destinations = [];
@@ -188,8 +199,23 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     'expo-crypto': { randomUUID },
     react: { ...react, useLayoutEffect: react.useEffect },
     '@tanstack/react-query': {
-      useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile : queryKey[0] === 'categoryTree' ? tree : accountRead,
-      useQueryClient: () => ({ invalidateQueries: () => queryRefresh }),
+      useQuery: (options) => {
+        const { queryKey } = options;
+        if (queryKey[0] === 'simplefin-destination-matches') {
+          matchOptions = options.enabled ? options : undefined;
+          return matchResult(queryKey);
+        }
+        return queryKey[0] === 'profile' ? profile : queryKey[0] === 'categoryTree' ? tree : accountRead;
+      },
+      useQueryClient: () => ({
+        invalidateQueries: () => queryRefresh,
+        cancelQueries: () => { for (const { controller } of matchReads.values()) controller?.abort(); },
+        getQueryState: (queryKey) => {
+          const read = queryKey[0] === 'simplefin-destination-matches' ? matchResult(queryKey) : accountRead;
+          return { data: read.data, status: read.isError ? 'error' : read.isSuccess ? 'success' : 'pending',
+            fetchStatus: read.isPaused ? 'paused' : read.isFetching ? 'fetching' : 'idle' };
+        },
+      }),
       useMutation: (options) => {
         handlers = options;
         return {
@@ -202,6 +228,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '@mintea/core': { ...csv, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, accountsQuery: () => ({ queryKey: ['accounts'] }),
       fetchProfile: (...args) => backend.profile(...args),
       fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
+      fetchSimplefinDestinationMatches: (...args) => backend.simplefinMatches(...args),
       prepareCsvImport: (...args) => backend.import(...args),
       profileQuery: () => ({ queryKey: ['profile'] }), categoryTreeQuery: () => ({ queryKey: ['categoryTree'] }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
@@ -226,7 +253,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../lib/accountAccessBoundary': { useStatementSetup: () => setup },
     '../../lib/csvImportChecklist': checklist,
     '../../lib/csvCategoryReview': categoryReview,
-    '../../lib/requestDeadline': { withRequestDeadline },
+    '../../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => modalOpeners.push({ href, opener, fallback }) },
     '../../lib/useDismiss': { useDismiss: () => dismiss },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({
@@ -247,6 +274,19 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   return {
     requests,
     backend,
+    trackSimplefinMatches() { trackSimplefinMatches = true; },
+    async runSimplefinMatchCheck() {
+      assert.ok(matchOptions);
+      const { queryKey, queryFn } = matchOptions;
+      const key = JSON.stringify(queryKey);
+      const controller = new AbortController();
+      matchReads.set(key, { controller, isFetching: true });
+      try {
+        matchReads.set(key, { isSuccess: true, data: await queryFn({ signal: controller.signal }) });
+      } catch {
+        matchReads.set(key, { isError: true });
+      }
+    },
     async runRequest() {
       const current = handlers;
       const variables = requests.at(-1);
@@ -342,6 +382,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         props['aria-checked'] !== undefined);
       const sameDestination = checkboxes.find(({ props }) => elements(props.children).some(({ props }) =>
         props.children === 'I confirm this source and another listed source belong in the same destination account.'));
+      const simplefinMatches = checkboxes.find(({ props }) =>
+        props.accessibilityLabel === 'Continue with this destination despite possible matches');
       return {
         button: (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props,
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
@@ -355,7 +397,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         sourcePicker: nodes.find(({ type }) => type === 'CsvSourceAccountPicker')?.props,
         columnMapping: nodes.find(({ type }) => type === 'CsvColumnMapping')?.props,
         sameDestination: sameDestination?.props,
-        singleAccount: checkboxes.find((node) => node !== sameDestination)?.props,
+        simplefinMatches: simplefinMatches?.props,
+        singleAccount: checkboxes.find((node) => node !== sameDestination && node !== simplefinMatches)?.props,
         checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
         categories: nodes.find(({ type }) => type === 'CsvImportCategories')?.props,
         preview: preview?.props,
@@ -555,6 +598,198 @@ function selectBridgeDestination(view, destination) {
   view.show().singleAccount.onPress();
   return view.show();
 }
+
+const linkedSimplefinMatch = { ...account, id: 'linked-checking', name: 'Linked checking', is_manual: false, plaid_item_id: 'linked' };
+
+test('SimpleFIN checks only selected lines and asks again when the selection changes', async () => {
+  const alternate = { ...account, id: 'alternate', name: 'Another manual account' };
+  const view = workflow([account, linkedSimplefinMatch, alternate], statement, { width: 320, fontScale: 1.4 });
+  view.trackSimplefinMatches();
+  const source = { ...bridgeAccount('Coffee'), transactions: ['Coffee', 'Books', 'Travel', 'Games'].map((description) =>
+    bridgeAccount(description).transactions[0]) };
+  const reads = [];
+  view.backend.simplefinMatches = async (_client, input) => {
+    const lines = input.rows.map(({ line }) => line);
+    reads.push(lines);
+    return [{ accountId: linkedSimplefinMatch.id, lines }];
+  };
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  const { input } = view.requests.at(-1);
+  const [ready, possible, exact, pending] = input.rows;
+  await view.complete({ plan: { toImport: [ready], possibleMatches: [possible], duplicates: [exact],
+    pendingMatches: [pending], rows: input.rows }, imported: 0, changed: false });
+
+  const checking = view.show();
+  assert.match(checking.text, /Checking for matches in your other accounts/);
+  assert.equal(checking.button('Import 1 transaction').disabled, true);
+  await view.runSimplefinMatchCheck();
+  const first = view.show();
+  assert.match(first.text, /Linked checking · 1 match/);
+  assert.equal(first.simplefinMatches['aria-checked'], false);
+  first.button('Import 1 transaction').onPress();
+  assert.equal(view.requests.length, 1);
+  first.simplefinMatches.onPress();
+  const beforeRefresh = view.show();
+  view.accountRead.isFetching = true;
+  assert.equal(view.show().simplefinMatches, undefined);
+  beforeRefresh.button('Import 1 transaction').onPress();
+  assert.equal(view.requests.length, 1);
+  view.accountRead.isFetching = false;
+  const refreshed = view.show();
+  assert.equal(refreshed.simplefinMatches['aria-checked'], false);
+  refreshed.simplefinMatches.onPress();
+  const approved = view.show();
+  assert.equal(approved.button('Import 1 transaction').disabled, false);
+
+  approved.preview.onOverride(possible.line);
+  approved.button('Import 1 transaction').onPress();
+  assert.equal(view.requests.length, 1);
+  view.show();
+  await view.runSimplefinMatchCheck();
+  const second = view.show();
+  assert.match(second.text, /Linked checking · 2 matches/);
+  assert.equal(second.simplefinMatches['aria-checked'], false);
+  assert.equal(second.button('Import 2 transactions').disabled, true);
+  assert.deepEqual(reads, [[ready.line], [ready.line, possible.line]]);
+
+  second.accountPicker.onSelect(alternate);
+  assert.equal(view.show().simplefinMatches, undefined);
+  assert.equal(view.show().preview, undefined);
+});
+
+test('SimpleFIN never displays an unverified matching account', async () => {
+  const relative = { ...linkedSimplefinMatch, id: 'relative', name: 'Partner checking', owner_user_id: 'partner', visibility: 'family' };
+  const view = workflow([account, relative]);
+  view.trackSimplefinMatches();
+  const source = bridgeAccount('Coffee');
+  view.backend.simplefinMatches = async (_client, input) => [{ accountId: relative.id, lines: [input.rows[0].line] }];
+  view.backend.import = (_client, input, approval) => simplefinApprovalResult(input, approval);
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  view.show();
+  await view.runSimplefinMatchCheck();
+  const unverified = view.show();
+  assert.doesNotMatch(unverified.text, /Partner checking|Possible matches/);
+  assert.match(unverified.error.message, /Could not check for matches/);
+  assert.equal(unverified.simplefinMatches, undefined);
+  unverified.button('Import 1 transaction').onPress();
+  assert.equal(view.requests.length, 1);
+});
+
+test('SimpleFIN stops before writing if the confirmed matches change or become unavailable', async () => {
+  for (const changed of [true, false]) {
+    const view = workflow([account, linkedSimplefinMatch]);
+    view.trackSimplefinMatches();
+    const source = bridgeAccount('Coffee');
+    let writes = 0;
+    view.backend.import = (_client, input, approval) => {
+      if (approval) writes++;
+      return simplefinApprovalResult(input, approval);
+    };
+    view.backend.simplefinMatches = async (_client, input) => [{ accountId: linkedSimplefinMatch.id, lines: [input.rows[0].line] }];
+    view.show().bridge.onChoose(source, { accounts: [source] });
+    selectBridgeDestination(view, account).button('Preview import').onPress();
+    await view.runRequest();
+    view.show();
+    await view.runSimplefinMatchCheck();
+    view.show().simplefinMatches.onPress();
+    const confirm = view.show().button('Import 1 transaction');
+    view.backend.simplefinMatches = async () => {
+      if (changed) return [];
+      throw new Error('Could not read bank data');
+    };
+    confirm.onPress();
+    await view.runRequest();
+    assert.equal(writes, 0);
+    const recovery = view.show();
+    assert.match(recovery.error.message, changed ? /matches.*changed.*No import started/ : /Could not check for matches.*No import started/);
+    assert.equal(recovery.button('Check for imported rows'), undefined);
+    assert.ok(recovery.button('Retry preview'));
+    confirm.onPress();
+    assert.equal(view.requests.length, 2);
+  }
+});
+
+test('SimpleFIN imports the selected lines into the chosen destination when the warning stays the same', async () => {
+  const view = workflow([account, linkedSimplefinMatch]);
+  view.trackSimplefinMatches();
+  const source = bridgeAccount('Coffee');
+  const writes = [];
+  view.backend.import = (_client, input, approval) => {
+    if (approval) writes.push({ input, approval });
+    return simplefinApprovalResult(input, approval);
+  };
+  view.backend.simplefinMatches = async (_client, input) => [{ accountId: linkedSimplefinMatch.id, lines: [input.rows[0].line] }];
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  const { input } = view.requests[0];
+  view.show();
+  await view.runSimplefinMatchCheck();
+  view.show().simplefinMatches.onPress();
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].input, input);
+  assert.equal(writes[0].input.accountId, account.id);
+  assert.deepEqual(writes[0].approval.approved, [input.rows[0].line]);
+  assert.ok(view.show().button('Review account in Activity'));
+});
+
+test('SimpleFIN can recover a saved receipt when the cross-account check is unavailable', async () => {
+  const view = workflow([account, linkedSimplefinMatch]);
+  const source = bridgeAccount('Coffee');
+  view.backend.import = (_client, input, approval) => simplefinApprovalResult(input, approval);
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  const saved = view.requests.at(-1).input;
+  view.backend.import = (_client, input, approval) => {
+    if (approval) throw new Error('Reply lost');
+    assert.equal(input, saved);
+    return { plan: { toImport: [], duplicates: input.rows, possibleMatches: [], pendingMatches: [], rows: input.rows },
+      imported: 0, changed: false, statementSaved: true };
+  };
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+  view.backend.simplefinMatches = async () => { throw new Error('Cross-account lookup unavailable'); };
+  view.show().button('Check for imported rows').onPress();
+  await view.runRequest();
+  const checked = view.show();
+  assert.match(checked.text, /Your selected row now has an exact match.*This check added no transactions/);
+  assert.equal(checked.simplefinMatches, undefined);
+  assert.equal(checked.error, undefined);
+  assert.equal(view.requests.at(-1).approval, undefined);
+});
+
+test('route blur aborts a SimpleFIN cross-account check before an import can start', async () => {
+  const view = workflow([account]);
+  const source = bridgeAccount('Coffee');
+  view.backend.import = (_client, input, approval) => {
+    assert.equal(approval, undefined);
+    return simplefinApprovalResult(input, approval);
+  };
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  const started = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  view.backend.simplefinMatches = (_client, _input, signal) => {
+    started.resolve(signal);
+    return held.promise;
+  };
+  view.show().button('Import 1 transaction').onPress();
+  const importing = view.runRequest();
+  const signal = await started.promise;
+  view.blurRoute();
+  await importing;
+  assert.equal(signal.aborted, true);
+  held.resolve([]);
+  assert.equal(view.show().bridgeActions, undefined);
+  assert.match(view.show().error.message, /cleared for privacy/);
+});
 
 test('a second SimpleFIN source needs separate confirmation for a destination used in the same snapshot', async () => {
   const first = bridgeAccount('Coffee');
