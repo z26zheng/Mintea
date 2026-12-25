@@ -13,6 +13,7 @@ import {
 } from '../packages/core/src/domain/connectionHealth.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
+import { bankConnectionsHref, createBankConnectionIntent } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
@@ -1149,6 +1150,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   const switchWrites = [];
   const opened = [];
   const exits = [];
+  const bankConnectionIntent = createBankConnectionIntent();
   const removalEvents = [];
   const nativeFocusEvents = [];
   const entryFrames = new Map();
@@ -1226,6 +1228,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
         canGoBack: () => canGoBack,
         back() { dismissed++; exits.push('back'); },
         replace(href) { dismissed++; exits.push(href); },
+        navigate(href) { opened.push(href); },
       }),
       useNavigation: () => ({ addListener(event, listener) {
         assert.equal(event, 'blur');
@@ -1321,6 +1324,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       useAccountFormReceipt: () => ({ completed: false, finish: () => removalEvents.push('finish') }),
     },
     '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/bankConnectionNavigation': { bankConnectionIntent, bankConnectionsHref },
     '../../lib/csvImportChecklist': { csvImportDestinationIdentity },
     '../../lib/useAccountDisambiguation': accountLabels,
     '../../lib/auth': { useAuth: () => viewer, useClient: () => client },
@@ -1395,6 +1399,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   render();
   return {
     render, writes, confirmations, balanceFocus, switchWrites, opened, exits, roster, profile, viewer, nativeFocusEvents, heading, removalEvents,
+    bankConnectionIntent,
     get removalDone() { return removalDone; },
     get dismissed() { return dismissed; }, get exit() { return exit; },
     paintEntry() {
@@ -1459,11 +1464,22 @@ test('account details send an unsupported connection to import and keep sign-in 
   assert.equal(limited.institution.unsupported, false);
   assert.equal(limited.institution.balanceRefreshUnsupported, true);
   assert.equal(Object.hasOwn(limited.institution, 'errorCode'), false);
-  const limitedView = manualCardEditor('viewer', limited).render();
+  const limitedEditor = manualCardEditor('viewer', limited);
+  const limitedView = limitedEditor.render();
   assert.ok(limitedView(BALANCE_REFRESH_UNAVAILABLE_LABEL));
   assert.ok(limitedView(BALANCE_REFRESH_UNAVAILABLE_DETAIL));
   assert.equal(limitedView('Import statements'), undefined);
   assert.equal(limitedView('Reconnect'), undefined);
+  limitedView('Review bank connection').onPress();
+  assert.deepEqual(limitedEditor.opened, [bankConnectionsHref]);
+  const bank = limitedEditor.bankConnectionIntent.read('viewer');
+  assert.deepEqual([bank.userId, bank.householdId, bank.itemId], ['viewer', 'home', account.plaid_item_id]);
+  assert.equal(limitedEditor.bankConnectionIntent.read('other-owner'), undefined);
+  limitedEditor.bankConnectionIntent.clear();
+  limitedEditor.retireSession();
+  limitedView('Review bank connection').onPress();
+  assert.deepEqual(limitedEditor.opened, [bankConnectionsHref]);
+  assert.equal(limitedEditor.bankConnectionIntent.read('viewer'), undefined);
 
   const [redacted] = attachInstitutions([account], [{ ...connection, error_code: null }]);
   const familyView = manualCardEditor('other-owner', redacted).render();
@@ -1471,6 +1487,7 @@ test('account details send an unsupported connection to import and keep sign-in 
   assert.equal(familyView(BALANCE_REFRESH_UNAVAILABLE_DETAIL), undefined);
   assert.equal(familyView('Import statements'), undefined);
   assert.equal(familyView('Reconnect'), undefined);
+  assert.equal(familyView('Review bank connection'), undefined);
 });
 
 test('account details can close while loading or offline, with or without navigation history', () => {

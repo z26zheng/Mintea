@@ -53,6 +53,48 @@ test('an unsupported bank connection offers statement import', () => {
   assert.equal(temporary.label, 'Error');
 });
 
+test('a balance-only warning keeps consent renewal available when access is expiring or expired', () => {
+  const balanceOnly = item({ status: 'error', error_code: 'BALANCE_REFRESH_UNSUPPORTED' });
+  const soon = new Date(NOW.getTime() + 86_400_000).toISOString();
+  for (const [consent_expires_at, label, severity] of [
+    [soon, 'Expiring soon', 'warning'],
+    [NOW.toISOString(), 'Access expired', 'critical'],
+    ['2026-07-28T12:00:00Z', 'Access expired', 'critical'],
+  ]) {
+    const projection = { ...balanceOnly, consent_expires_at };
+    const health = assessConnection(projection, NOW);
+    assert.equal(health.label, label);
+    assert.equal(health.severity, severity);
+    assert.equal(health.action, 'reconnect');
+    assert.match(health.detail, /Reconnect.*transaction updates/);
+    assert.match(health.detail, /can’t refresh balances.*Check your bank for current balances/);
+    assert.doesNotMatch(health.detail, /Transactions may still update/);
+
+    const family = assessConnection({ ...projection, error_code: null }, NOW, false);
+    assert.deepEqual(assessConnection(projection, NOW, false), family);
+    assert.equal(family.action, null);
+    assert.doesNotMatch(family.detail, /reconnect|consent|balances/iu);
+  }
+
+  const active = assessConnection(balanceOnly, NOW);
+  assert.equal(active.label, 'Balance refresh unavailable');
+  assert.equal(active.action, null);
+  assert.match(active.detail, /Transactions may still update/);
+});
+
+test('expired consent does not override an explicit connection failure', () => {
+  const expiry = { consent_expires_at: NOW.toISOString() };
+  for (const [status, error_code, label, action] of [
+    ['error', 'ITEM_NOT_SUPPORTED', 'Unsupported', 'import-statement'],
+    ['login_required', 'ITEM_LOGIN_REQUIRED', 'Needs sign-in', 'reconnect'],
+    ['revoked', 'USER_PERMISSION_REVOKED', 'Revoked', 'reconnect'],
+  ]) {
+    const health = assessConnection(item({ status, error_code, ...expiry }), NOW);
+    assert.equal(health.label, label);
+    assert.equal(health.action, action);
+  }
+});
+
 test('a Family member gets the warning without owner-only recovery advice or diagnostics', () => {
   for (const problem of [
     { status: 'error' },
