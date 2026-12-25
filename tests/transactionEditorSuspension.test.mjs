@@ -2894,7 +2894,12 @@ test('an unconfirmed move retries the same request and a stale move requires rev
   const interrupted = transactionScreen({ moveTarget: true, moveError: new Error('Network lost') });
   (await reviewMove(interrupted))('Button', 'Move transaction').onPress();
   await interrupted.finishAction();
-  interrupted.render()('Button', 'Retry move').onPress();
+  const recovery = interrupted.render();
+  assert.equal(recovery('Button', 'Check saved transaction').variant, 'primary');
+  assert.equal(recovery('Button', 'Retry move').variant, 'secondary');
+  assert.ok(recovery('Text', ({ accessibilityLiveRegion, children }) =>
+    accessibilityLiveRegion === 'polite' && /couldn’t confirm the move/.test(String(children))));
+  recovery('Button', 'Retry move').onPress();
   await interrupted.finishAction();
   assert.equal(interrupted.moves.length, 2);
   assert.deepEqual(interrupted.moves[0], interrupted.moves[1]);
@@ -3202,6 +3207,8 @@ test('changed reviewed accounts keep the shortcut locked until the server retire
     const account = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
     assert.equal(locked('Button', 'Retry move').disabled, true);
     const checking = locked('Button', 'Check saved transaction').onPress();
+    assert.ok(screen.render()('Text', ({ accessibilityLiveRegion, children }) =>
+      accessibilityLiveRegion === 'polite' && children === 'Checking the saved transaction…'));
     assert.deepEqual(screen.moveChecks, screen.moves);
     assert.equal(account(screen.render()).disabled, true);
     result.resolve('retired');
