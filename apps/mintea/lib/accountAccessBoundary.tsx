@@ -9,7 +9,8 @@ import { useAuth } from './auth';
 import type { SignInStatus } from './authFlow';
 import { linkTabRefresh } from './tabRefresh';
 import {
-  createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup, isAccessRecovery, keepPersonalPlans, readAccountAccess,
+  createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransferAccountSetup,
+  isAccessRecovery, keepPersonalPlans, readAccountAccess,
   type AccountRecordingReceipt, type AccountRecoveryExit,
 } from './accountAccess';
 import { RouteFocusProvider } from './routeModal';
@@ -21,6 +22,7 @@ const NAVIGATION_FRESH_MS = 10_000;
 type Monitor = ReturnType<typeof createAccountAccessMonitor<QueryClient>>;
 type AccessContext = {
   monitor: Monitor; managed: boolean; transferSetup: ReturnType<typeof createTransferAccountSetup>;
+  statementDestination: ReturnType<typeof createStatementDestinationSetup>;
 } & ReturnType<Monitor['getSnapshot']>;
 
 const AccountAccessContext = createContext<AccessContext | null>(null);
@@ -37,6 +39,7 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
     replaceCache: (prior) => keepPersonalPlans(prior, makeQueryClient(), queryViewer),
   }), [client, makeQueryClient, queryViewer]);
   const transferSetup = useMemo(() => createTransferAccountSetup(), [monitor]);
+  const statementDestination = useMemo(() => createStatementDestinationSetup(), [monitor, sessionScope]);
   const state = useSyncExternalStore(monitor.subscribe, monitor.getSnapshot, monitor.getSnapshot);
 
   useEffect(() => () => state.cache.clear(), [state.cache]);
@@ -118,7 +121,8 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
     if (queryViewer && Platform.OS === 'web') return linkTabRefresh(monitor);
   }, [monitor, queryViewer]);
 
-  const access = useMemo(() => ({ ...state, managed, monitor, transferSetup }), [state, managed, monitor, transferSetup]);
+  const access = useMemo(() => ({ ...state, managed, monitor, transferSetup, statementDestination }),
+    [state, managed, monitor, transferSetup, statementDestination]);
   return (
     <AccountAccessContext.Provider value={access}>
       <QueryClientProvider client={state.cache}>
@@ -167,7 +171,8 @@ export function useStatementSetup() {
   const receipt = useContext(AccountFormReceipt);
   const access = useAccountAccess();
   if (!receipt || !access) throw new Error('Statement setup requires a verified account scene.');
-  return { receipt, monitor: access.monitor, revision: access.revision, scope: access.monitor.verifiedScope() };
+  return { receipt, monitor: access.monitor, revision: access.revision, scope: access.monitor.verifiedScope(),
+    statementDestination: access.statementDestination };
 }
 
 export function useTransferAccountSetup() {

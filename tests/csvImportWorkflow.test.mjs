@@ -15,7 +15,7 @@ import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
-import { accountAccessFingerprint, createAccountFormReceipt } from '../apps/mintea/lib/accountAccess.ts';
+import { accountAccessFingerprint, createAccountFormReceipt, createStatementDestinationSetup } from '../apps/mintea/lib/accountAccess.ts';
 
 const account = {
   id: 'manual-checking', name: 'Travel checking', currency: 'USD', type: 'depository', is_manual: true,
@@ -53,7 +53,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const receipt = createAccountFormReceipt();
   const scope = () => accountAccessFingerprint('reader', [{ user_id: 'reader', household_id: 'home', role: 'owner' }],
     accounts.filter((row) => row.household_id === 'home').map((row) => ({ plaid_item_id: null, ...row })));
-  const setup = { receipt, revision: 0, scope: scope(), monitor: {
+  const setup = { receipt, statementDestination: createStatementDestinationSetup(), revision: 0, scope: scope(), monitor: {
     getSnapshot: () => ({ revision: setup.revision, status: 'ready' }),
     verifyAfterReturn: async () => {},
   } };
@@ -62,6 +62,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   let removeGuard;
   let readerId = 'reader';
   let sessionScope = {};
+  let previousRoute = 'activity';
   let workflowKey;
   let pending = false;
   let failed = false;
@@ -91,7 +92,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const opener = {};
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' }, refetch() {} };
   const tree = { isSuccess: true, data: [], refetch() {} };
-  const accountRead = { isSuccess: true, data: accounts, refetch() {} };
+  const accountRead = { isSuccess: true, isFetchedAfterMount: true, data: accounts, refetch() {} };
   const render = (type, props, key) => {
     // React coerces keys to strings. A collision between the preview and
     // category editor can leave previous totals and rows mounted on screen.
@@ -129,7 +130,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     useRef: (current) => react.useState({ current })[0],
   };
   const dismiss = () => depart(['dismiss']);
-  const navigation = { canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]) };
+  const navigation = {
+    canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]), isFocused: () => true,
+    getState: () => ({ index: 1, routes: [{ key: previousRoute }, { key: 'import' }] }),
+  };
   const common = {
     react,
     'react/jsx-runtime': { jsx: render, jsxs: render, Fragment: 'Fragment' },
@@ -201,7 +205,11 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/useDraftExit': draftExit,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
       .map((name) => [name, name])),
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: readerId ? { user: { id: readerId } } : null, sessionScope }) },
+    '../../lib/auth': { useAuth: () => {
+      const currentSession = sessionScope;
+      return { client: {}, session: readerId ? { user: { id: readerId } } : null, sessionScope,
+        isCurrentSession: () => Boolean(readerId && currentSession === sessionScope) };
+    } },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (accounts, viewerId, householdId) =>
       accountDisambiguation.distinguishAccounts(accounts ?? [], new Map(), { viewerId, householdId }) },
@@ -282,6 +290,13 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     reload() { return browser.dispatchEvent(new Event('beforeunload', { cancelable: true })); },
     pauseRefresh(promise) { queryRefresh = promise; },
     choose: (result) => { nextFile = result; },
+    suggestDestination(account, origin = 'account-detail', preceding = origin) {
+      previousRoute = preceding;
+      setup.statementDestination.remember({
+        accountId: account.id, householdId: account.household_id, viewer: readerId, revision: setup.revision,
+        sessionScope, originatingRoute: origin, destinationIdentity: checklist.csvImportDestinationIdentity(account),
+      });
+    },
     replaceReader(next) {
       readerId = next;
       sessionScope = {};
@@ -882,6 +897,68 @@ test('CSV offers only available two-decimal ledgers, including linked accounts',
   assert.deepEqual(workflow([...unusable, bank, account]).show().accountPicker.accounts, [account, bank]);
   assert.ok(workflow(unusable).show().button('Add manual account'));
   assert.equal(workflow([{ ...account, household_id: 'previous' }]).show().button('Add manual account'), undefined);
+});
+
+test('Import shows the originating account only as an explicit choice after a fresh account read', async () => {
+  const linked = { ...account, id: 'linked', name: 'Everyday checking', is_manual: false, plaid_item_id: 'bank' };
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([account, linked], statement, undefined, os);
+    view.suggestDestination(linked);
+    view.accountRead.isFetching = true;
+    view.show();
+    assert.equal(view.show().button('Use Everyday checking'), undefined);
+    view.accountRead.isFetching = false;
+    const before = view.show();
+    assert.equal(before.accountPicker.selectedId, null);
+    assert.ok(before.button('Choose statement file'));
+    assert.ok(before.button('Choose account'));
+    assert.deepEqual(view.requests, []);
+    before.button('Use Everyday checking').onPress();
+    const selected = view.show();
+    assert.equal(selected.accountPicker.selectedId, linked.id);
+    assert.equal(selected.button('Use Everyday checking'), undefined);
+    assert.ok(selected.button('Choose statement file'));
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('an unrelated route, invalidated access or a replacement sign-in retires the suggestion', () => {
+  for (const retire of [
+    (view) => view.suggestDestination(account, 'account-detail', 'activity'),
+    (view) => view.rotateAccess(),
+    (view) => { view.profile.data = { ...view.profile.data, household_id: 'new-home' }; },
+    (view) => view.replaceReader('another-reader'),
+    (view) => { view.replaceReader(null); view.show(); view.replaceReader('reader'); },
+  ]) {
+    const view = workflow();
+    view.suggestDestination(account);
+    retire(view);
+    view.show();
+    const result = view.show();
+    assert.equal(result.button('Use Travel checking'), undefined);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('a hidden, changed or signed-out destination cannot be used by a stale suggestion press', () => {
+  for (const change of [
+    (view) => { view.accountRead.data = [{ ...account, is_hidden: true }]; view.show(); },
+    (view) => { view.accountRead.data = [{ ...account, currency: 'CAD' }]; view.show(); },
+    (view) => view.rotateAccess(),
+    (view) => view.replaceReader(null),
+  ]) {
+    const view = workflow();
+    view.suggestDestination(account);
+    view.show();
+    const button = view.show().button('Use Travel checking');
+    assert.ok(button);
+    change(view);
+    button.onPress();
+    view.show();
+    const after = view.show();
+    assert.equal(after.accountPicker?.selectedId ?? null, null);
+    assert.deepEqual(view.requests, []);
+  }
 });
 
 test('a first CSV stays open through account setup and requires an explicit destination before preview', async () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
 import { Switch } from '../../components/Switch';
-import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useRoute, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -53,6 +53,7 @@ import { useDraftExit } from '../../components/useDraftExit';
 import type { AccountAccessReceipt } from '../../lib/accountAccess';
 import { useAccountAccess, useAccountFormReceipt } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
+import { csvImportDestinationIdentity } from '../../lib/csvImportChecklist';
 import { useConfirmedAccountQualifiers } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
@@ -89,7 +90,8 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const router = useRouter();
   const openModal = useRouteModal();
   const rememberRemovedAccountFocus = useRememberRemovedAccountFocus();
-  const { session, sessionScope } = useAuth();
+  const { session, sessionScope, isCurrentSession } = useAuth();
+  const { key: routeKey } = useRoute();
   const access = useAccountAccess();
   const dismiss = useDismiss('/(tabs)/accounts');
   const queryClient = useQueryClient();
@@ -564,7 +566,20 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
                   Choose the matching existing account and review the transactions before importing.
                 </Text>
                 <Button label="Import statements" variant="secondary" disabled={shortcutsLocked}
-                  onPress={(event) => openModal('/import', event.currentTarget, () => heading.current)} />
+                  onPress={(event) => {
+                    if (!focused || shortcutsLocked || !session || !isCurrentSession()) return;
+                    const verified = access?.monitor.getSnapshot();
+                    if (access?.managed && verified?.status === 'ready' && verified.revision === access.revision &&
+                        profile.isSuccess && !profile.isPaused && !profile.isPlaceholderData && profile.data.id === session.user.id &&
+                        profile.data.household_id === account.household_id) {
+                      access.statementDestination.remember({
+                        accountId: account.id, householdId: account.household_id, viewer: session.user.id,
+                        sessionScope, revision: verified.revision, originatingRoute: routeKey,
+                        destinationIdentity: csvImportDestinationIdentity(account),
+                      });
+                    }
+                    openModal('/import', event.currentTarget, () => heading.current);
+                  }} />
               </View>
             ) : null}
             {broken && account.plaid_item_id && ownsAccount ? (

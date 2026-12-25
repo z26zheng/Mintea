@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { useIsFocused, useRouter } from 'expo-router';
+import { useIsFocused, useNavigation, useRoute, useRouter } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -25,6 +25,7 @@ import { SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel, 
 import type { SimplefinPreviewAccount, SimplefinSnapshot } from '../../lib/simplefin';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useDraftExit } from '../../components/useDraftExit';
+import type { StatementDestinationSuggestion } from '../../lib/accountAccess';
 import { useStatementSetup } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
@@ -120,13 +121,16 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   cleared: boolean; retirePreview: (interrupted: boolean) => void;
 }) {
   const router = useRouter();
+  const navigation = useNavigation();
+  const { key: routeKey } = useRoute();
+  const { isCurrentSession } = useAuth();
   const openModal = useRouteModal();
   const dismiss = useDismiss('/(tabs)/settings');
   const queryClient = useQueryClient();
   const accounts = useQuery({ ...accountsQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
   const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, profileUnavailable ? undefined : householdId);
   const focused = useIsFocused();
-  const { receipt, revision, scope, monitor } = useStatementSetup();
+  const { receipt, revision, scope, monitor, statementDestination } = useStatementSetup();
   // A new account rotates the entire financial cache and remounts this form.
   // Read only the source setup from this route. Rebuild all posting decisions.
   const savedSetup = receipt.statementAfterSetup(readerId, householdId, revision, scope);
@@ -136,6 +140,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [bridge, setBridge] = useState<{ account: SimplefinPreviewAccount; snapshot: SimplefinSnapshot } | null>(null);
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [accountSuggestion, setAccountSuggestion] = useState<StatementDestinationSuggestion>();
+  useEffect(() => {
+    if (!focused || profileUnavailable || !scope || !isCurrentSession()) return;
+    const stack = navigation.getState();
+    if (stack.routes[stack.index]?.key !== routeKey) return;
+    const suggestion = statementDestination.take(stack.routes[stack.index - 1]?.key, readerId, householdId, revision, sessionScope);
+    if (suggestion) setAccountSuggestion(suggestion);
+  }, [focused, profileUnavailable, scope, isCurrentSession, navigation, routeKey, statementDestination, readerId, householdId, revision, sessionScope]);
   const [pickingAccount, setPickingAccount] = useState(false);
   const [pickingSource, setPickingSource] = useState(false);
   const [sourceChange, setSourceChange] = useState<SourceChange | null>(null);
@@ -272,10 +284,22 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const selectedLabel = selected ? accountChoiceLabel(selected, accountQualifiers) : '';
   const currency = selected?.currency;
   const bankAccountLabel = bridge ? 'manual bank account or card' : bankStatement?.accountType === 'credit-card' ? 'credit card' : 'bank account';
-  const bankDestinationError = bankStatement && selected && (currency !== bankStatement.currency ||
-    (bankStatement.format === 'simplefin' ? !acceptsSimplefinStatement(selected, readerId, bankStatement.currency)
-      : selected.type !== (bankStatement.accountType === 'bank' ? 'depository' : 'credit')))
+  const acceptsStatement = (account: AccountRow) => !bankStatement || (account.currency === bankStatement.currency &&
+    (bankStatement.format === 'simplefin' ? acceptsSimplefinStatement(account, readerId, bankStatement.currency)
+      : account.type === (bankStatement.accountType === 'bank' ? 'depository' : 'credit')));
+  const bankDestinationError = bankStatement && selected && !acceptsStatement(selected)
     ? `Choose a ${bankStatement.currency} ${bankAccountLabel} for this statement.` : null;
+  const suggestedAccount = accountSuggestion && focused && !bridge && !selected && !profileUnavailable &&
+    accountSuggestion.revision === revision && accountSuggestion.sessionScope === sessionScope &&
+    accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData
+    ? destinationAccounts.find((account) => account.id === accountSuggestion.accountId &&
+      account.owner_user_id === readerId && csvImportDestinationIdentity(account) === accountSuggestion.destinationIdentity &&
+      acceptsStatement(account)) : undefined;
+  const liveSuggestedAccount = useRef<AccountRow | undefined>(undefined);
+  useLayoutEffect(() => {
+    liveSuggestedAccount.current = suggestedAccount;
+    return () => { liveSuggestedAccount.current = undefined; };
+  }, [suggestedAccount]);
   const header = source?.grid[0];
   const detected = useMemo(() => detectColumns(header ?? []), [header]);
   const sourceAccounts = useMemo(() => source ? csvSourceAccounts(source.grid, columns) : null, [source, columns]);
@@ -579,6 +603,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   function selectDestination(account: AccountRow) {
     if (activeRequest.current) return;
+    setAccountSuggestion(undefined);
     const destination = { id: account.id, name: account.name, currency: account.currency, identity: csvImportDestinationIdentity(account) };
     if (account.id === accountId && (!previousDestination || previousDestination.identity === destination.identity)) return;
     statementRequest.current = null;
@@ -973,6 +998,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   )}
                   {reusableDestination ? <Button label={`Use previous destination: ${accountChoiceLabel(reusableDestination, accountQualifiers)}`} variant="ghost"
                     disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination)} /> : null}
+                  {suggestedAccount ? (
+                    <Button label={`Use ${accountChoiceLabel(suggestedAccount, accountQualifiers)}`} variant="secondary" disabled={busy}
+                      onPress={() => {
+                        const current = monitor.getSnapshot();
+                        if (!busy && navigation.isFocused() && isCurrentSession() && current.status === 'ready' &&
+                            current.revision === revision && liveSuggestedAccount.current === suggestedAccount) selectDestination(suggestedAccount);
+                      }} />
+                  ) : null}
                   {overlapKey ? (
                     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: acknowledgedOverlap === overlapKey, disabled: busy }}
                       aria-checked={acknowledgedOverlap === overlapKey}

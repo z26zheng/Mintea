@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
 
-import { createAccountAccessMonitor, createAccountFormReceipt, createTransferAccountSetup, isAccessRecovery } from '../apps/mintea/lib/accountAccess.ts';
+import { createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransferAccountSetup, isAccessRecovery } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as transactionEditorExit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
@@ -1566,7 +1566,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     '@tanstack/react-query': { QueryClientProvider: pass }, '../components/ui': ui,
     '../components/PublicResources': recoveryResources, './useInlineFocus': {},
     './auth': auth, './tabRefresh': {}, './routeModal': { RouteFocusProvider: pass }, './accountAccess': {
-      createAccountFormReceipt, createTransferAccountSetup, isAccessRecovery,
+      createAccountFormReceipt, createStatementDestinationSetup, createTransferAccountSetup, isAccessRecovery,
       createAccountAccessMonitor: () => ({ getSnapshot: () => status, subscribe: empty }),
     },
   });

@@ -15,8 +15,9 @@ import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as accountCreationRecovery from '../apps/mintea/lib/accountCreationRecovery.ts';
+import { csvImportDestinationIdentity } from '../apps/mintea/lib/csvImportChecklist.ts';
 import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
-import { verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
+import { createStatementDestinationSetup, verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
 
 const entryModule = new URL('../apps/mintea/lib/manualAccountEntry.ts', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -1131,7 +1132,7 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
 
 function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility,
   { focus, accountRead = {}, initialSnapshot = null, removeManual, balanceTransport = (commit) => commit(),
-    balanceDeadline = withRequestDeadline, refreshBarrier, canGoBack = false, readBalance, reportingDate } = {}) {
+    balanceDeadline = withRequestDeadline, refreshBarrier, canGoBack = false, readBalance, reportingDate, importAccess } = {}) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
@@ -1164,7 +1165,9 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   const virtual = (type, props) => ({ type, props });
   const noop = () => {};
   const hosts = new Proxy({}, { get: (_, name) => name });
-  const viewer = { session: { user: { id: 'viewer' } }, queryViewer: 'viewer', sessionScope: {} };
+  let currentSession = true;
+  const viewer = { session: { user: { id: 'viewer' } }, queryViewer: 'viewer', sessionScope: {},
+    isCurrentSession: () => currentSession };
   const client = {};
   const profile = { data: { id: 'viewer', household_id: 'home', timezone: 'UTC' }, isSuccess: true, isFetchedAfterMount: true };
   profile.refetch = async () => profile;
@@ -1215,6 +1218,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'expo-router': {
       useLocalSearchParams: () => ({ id: 'card', focus }),
+      useRoute: () => ({ key: 'account-detail' }),
       useIsFocused: () => focused,
       useRouter: () => ({
         canGoBack: () => canGoBack,
@@ -1309,11 +1313,12 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       return { close: options.dismiss, confirmReset: (reset) => reset() };
     } },
     '../../lib/accountAccessBoundary': {
-      useAccountAccess: () => removeManual ? { managed: true, revision: 4, status: 'ready',
-        monitor: { verifyAfterReturn: () => removalEvents.push('verify') } } : undefined,
+      useAccountAccess: () => importAccess ?? (removeManual ? { managed: true, revision: 4, status: 'ready',
+        monitor: { verifyAfterReturn: () => removalEvents.push('verify') } } : undefined),
       useAccountFormReceipt: () => ({ completed: false, finish: () => removalEvents.push('finish') }),
     },
     '../../lib/accountDisambiguation': accountDisambiguation,
+    '../../lib/csvImportChecklist': { csvImportDestinationIdentity },
     '../../lib/useAccountDisambiguation': accountLabels,
     '../../lib/auth': { useAuth: () => viewer, useClient: () => client },
     '../../lib/routeModal': { useRememberRemovedAccountFocus: () => (receipt) => removalEvents.push(receipt),
@@ -1399,6 +1404,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       return render();
     },
     refreshAccount(patch) { account = { ...account, ...patch }; },
+    retireSession() { currentSession = false; },
     failBalance(error) { balanceFailure = error; },
     finishSwitch(revision, latest) {
       const updated = { ...account, ...switchWrites.at(-1).patch, updated_at: revision };
@@ -1423,10 +1429,20 @@ test('account details send an unsupported connection to import and keep sign-in 
   assert.equal(unsupported.institution.unsupported, true);
   assert.equal(Object.hasOwn(unsupported.institution, 'errorCode'), false);
 
-  const editor = manualCardEditor('viewer', unsupported, 'web');
+  const statementDestination = createStatementDestinationSetup();
+  const editor = manualCardEditor('viewer', unsupported, 'web', [], undefined, { importAccess: {
+    managed: true, revision: 4, statementDestination, monitor: { getSnapshot: () => ({ status: 'ready', revision: 4 }) },
+  } });
   const view = editor.render();
   assert.ok(view('Choose the matching existing account and review the transactions before importing.'));
   assert.equal(view('Reconnect'), undefined);
+  view('Import statements').onPress({ currentTarget: {} });
+  assert.deepEqual(editor.opened, ['/import']);
+  const suggestion = statementDestination.take('account-detail', 'viewer', 'home', 4, editor.viewer.sessionScope);
+  assert.equal(suggestion?.accountId, 'card');
+  assert.equal(suggestion?.originatingRoute, 'account-detail');
+  assert.equal(statementDestination.take('account-detail', 'viewer', 'home', 4, editor.viewer.sessionScope), undefined);
+  editor.retireSession();
   view('Import statements').onPress({ currentTarget: {} });
   assert.deepEqual(editor.opened, ['/import']);
   assert.equal(manualCardEditor('viewer', { ...unsupported, is_hidden: true }).render()('Import statements'), undefined);

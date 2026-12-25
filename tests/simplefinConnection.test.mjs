@@ -204,6 +204,24 @@ function harness(invoke, acceptsChoice = () => true) {
   return { ui, press, render, settle, callbacks };
 }
 
+test('a disabled SimpleFIN only checks status after it is opened', async () => {
+  const requests = [];
+  const app = harness(async (_name, { body }) => {
+    requests.push(body.action);
+    return ok({ enabled: false, connectionId: null, refreshAfter: null });
+  });
+  app.render();
+  assert.deepEqual(requests, []);
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  assert.deepEqual(requests, ['status']);
+  assert.match(app.ui.text.join(' '), /SimpleFIN is currently unavailable/);
+  assert.equal(app.ui.buttons.has('Connect SimpleFIN'), false);
+  assert.equal(app.ui.buttons.has('Preview transactions'), false);
+  assert.deepEqual(app.ui.chosen, []);
+});
+
 test('keeping the connection preserves an hourly preview and only the active review can forget it', async (t) => {
   const requests = [];
   const refreshAfter = new Date(Date.now() + 3_600_000).toISOString();

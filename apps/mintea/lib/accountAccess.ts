@@ -403,6 +403,24 @@ type AccountOutcomeTarget = {
 export type AccountAccessReceipt = AccountOutcomeTarget & { sessionScope: object };
 export type AccountRecordingReceipt = AccountAccessReceipt;
 
+export type StatementDestinationSuggestion = AccountAccessReceipt & { originatingRoute: string; destinationIdentity: string };
+
+/** One in-memory destination hint for the Import route pushed from an account. */
+export function createStatementDestinationSetup() {
+  let pending: StatementDestinationSuggestion | undefined;
+  return {
+    remember(suggestion: StatementDestinationSuggestion) { pending = suggestion; },
+    take(originatingRoute: string | undefined, viewer: string, householdId: string, revision: number, sessionScope: object) {
+      const suggestion = pending;
+      pending = undefined;
+      if (suggestion && suggestion.originatingRoute === originatingRoute && suggestion.viewer === viewer &&
+          suggestion.householdId === householdId && suggestion.revision === revision && suggestion.sessionScope === sessionScope) {
+        return suggestion;
+      }
+    },
+  };
+}
+
 export type AccountOutcome = AccountOutcomeTarget & (
   | { kind: 'recovery' }
   | { kind: 'merge'; moved: number; archived: number; verifiedBalances: number; bank: 'disconnected' | 'pending' | null }

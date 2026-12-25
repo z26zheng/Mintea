@@ -34,7 +34,7 @@ test('help finds common tasks, including privacy questions, using only published
 test('interrupted bank help points to the saved connections and distinguishes importing a statement', () => {
   const topic = guideTopic('help', 'bank-return');
   for (const query of ['bank connection interrupted', 'expired bank sign in', 'different bank', 'lost bank connection',
-    'bank sign in stuck', 'can’t find my bank', 'Plaid timed out', 'check bank connections']) {
+    'bank sign in stuck', 'Plaid timed out', 'check bank connections']) {
     assert.equal(guideResults('help', query)[0]?.id, 'bank-return', query);
   }
   assert.equal(topic.command, 'bank-settings');
@@ -46,6 +46,23 @@ test('interrupted bank help points to the saved connections and distinguishes im
   assert.equal(guideResults('help', 'missing new transactions')[0].id, 'bank');
   assert.equal(guideResults('help', 'SimpleFIN Bridge')[0].id, 'simplefin');
   assert.equal(guideResults('help', 'QFX')[0].id, 'import');
+});
+
+test('an unsupported bank leads to free statement import across Help and Search', () => {
+  for (const query of ["can't find my bank", 'can’t find my bank', 'cannot find my bank', 'unsupported bank',
+    'bank not supported', 'bank unavailable', 'bank not listed', 'my bank isn’t listed']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'unsupported-bank', query);
+    for (const native of [false, true]) {
+      assert.equal(searchWorkspaceCommands(query, native)[0]?.href, '/import', query);
+      assert.equal(searchSettings(query, native)[0]?.path, '/import', query);
+    }
+  }
+  const topic = guideTopic('help', 'unsupported-bank');
+  assert.equal(topic.command, 'import');
+  assert.match(topic.paragraphs.join(' '), /File imports are free.*existing account.*manual account.*separate paid SimpleFIN/);
+  for (const query of ['CSV', 'OFX', 'QFX', 'CAMT.053', 'camt.053.001.10', 'ISO 20022 XML', 'SimpleFIN Bridge']) {
+    assert.ok(searchSettings(query, false).some((result) => result.path === '/import'), query);
+  }
 });
 
 test('Settings and Help distinguish one browser’s tabs from sign-out on other devices', () => {

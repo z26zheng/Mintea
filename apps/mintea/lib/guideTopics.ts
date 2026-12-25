@@ -30,6 +30,17 @@ const help: readonly GuideTopic[] = [
     ], command: 'import',
   },
   {
+    id: 'unsupported-bank', group: 'Getting started', title: 'What if I can’t find my bank?',
+    aliases: 'bank not listed unavailable unsupported missing institution plaid alternative',
+    exactAliases: ['can’t find my bank', 'cannot find my bank', 'bank not supported', 'unsupported bank', 'bank unavailable',
+      'bank not listed', 'bank isn’t listed', 'bank isn’t supported'],
+    paragraphs: [
+      'Download a CSV, OFX, QFX or CAMT.053 statement from your bank and choose Import transactions. File imports are free. Choose the existing account that matches the statement, or add a manual account if it’s missing.',
+      'Review the transactions and possible duplicates before importing. If you already subscribe to the separate paid SimpleFIN Bridge service, you can check whether it’s available in Import.',
+    ], command: 'import',
+  },
+
+  {
     id: 'simplefin', group: 'Getting started', title: 'Can I use another service if Plaid misses my bank?',
     aliases: 'simple fin simplefin bridge bank feed alternate bank connector other bank provider',
     exactAliases: ['simplefin', 'simplefin bridge'],
@@ -75,7 +86,7 @@ const help: readonly GuideTopic[] = [
   {
     id: 'bank-return', group: 'Accounts and activity', title: 'What if bank sign-in was interrupted?',
     aliases: 'plaid timed out stuck stalled failed expired authorization connection lost duplicate connections returning',
-    exactAliases: ['different bank', 'can’t find my bank', 'check bank connections', 'lost bank connection'],
+    exactAliases: ['different bank', 'check bank connections', 'lost bank connection'],
     paragraphs: [
       'Choose Review bank connections or open Settings → Banks → Bank connections. Choose Check bank connections and look for the bank in your list. An earlier attempt can still finish after you check. If the bank appears, check its sync status before trying again.',
       'Use Continue to connect a different bank only for a different institution. Connecting the same bank twice can create duplicate accounts.',
