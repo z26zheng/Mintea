@@ -1364,6 +1364,35 @@ test('a public bill guide exposes provider instructions and a template without a
   }
 });
 
+test('score guidance is public and only offers a private journal link to a verified reader', () => {
+  for (const state of ['signed out', 'loading', 'stale', 'challenge', 'recovering', 'verified']) {
+    const links = [];
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      'expo-router': { useFocusEffect: empty, useLocalSearchParams: () => ({ topic: 'credit-score' }),
+        Link: ({ href, children }) => { links.push(href); return children; } },
+      'react-native': {
+        Platform: { OS: 'web' }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty, Text: pass,
+        Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.5 }),
+      },
+      'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: () => ({
+        session: state === 'signed out' ? null : { user: { id: 'reader' } },
+        mfaStatus: state === 'challenge' ? 'verify' : 'ready', retainingSession: state === 'stale',
+        isLoading: state === 'loading', isRecoveringPassword: state === 'recovering',
+      }) },
+      '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
+      '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true },
+      '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands },
+      './ui': { DecorativeIcon: empty }, './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
+      ...billGuideComponents,
+    });
+    const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+    assert.match(html, /Where can I find my credit score.*bank or credit card app.*does not pull your credit file/s);
+    assert.equal(links.includes('/credit'), state === 'verified', state);
+    assert.ok(!links.includes(creditReportSite));
+  }
+});
+
 test('signed-out credit report Help opens only the public report site on an explicit link', () => {
   for (const [platform, configured] of [['web', false], ['android', true]]) {
     const links = [];
@@ -1380,7 +1409,7 @@ test('signed-out credit report Help opens only the public report site on an expl
     };
     const creditParts = loadRoute('components/credit/CreditParts.tsx', {
       'expo-router': expo, 'react-native': native, 'react-native-svg': {}, '@mintea/core': {},
-      '../../lib/choiceKeyboard': choiceKeyboard, '../../lib/useMotionAllowed': {},
+      '../../lib/choiceKeyboard': choiceKeyboard, '../../lib/useMotionAllowed': {}, '../ui': { Button: unexpected },
     });
     const { Guide } = loadRoute('components/Guide.tsx', {
       'expo-router': expo, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
