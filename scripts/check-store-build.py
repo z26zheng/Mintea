@@ -406,7 +406,7 @@ def check_ios_product(product, identifier, build_number, team, widget=False, *, 
     check_ios_executable(product / executable)
     with TemporaryDirectory(prefix="mintea-cert-") as directory:
         prefix = Path(directory) / "signer"
-        signature = run(["codesign", "--display", "--verbose=4", "--entitlements", "-",
+        signature = run(["codesign", "--display", "--verbose=4", "--xml", "--entitlements", "-",
                          f"--extract-certificates={prefix}", str(product)],
                         "Could not read the signed iOS entitlements and public signing certificate.")
         certificate = prefix.with_name("signer0").read_bytes()
