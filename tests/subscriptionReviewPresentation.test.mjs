@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
-import { formatCompactDate, formatFullDate, formatShortDate } from '../packages/core/src/domain/dates.ts';
-import { formatMoney } from '../packages/core/src/domain/money.ts';
+import { formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, buildRecurringWorkspace, canRecordBillCancellation, previewBillSchedule, subscriptionCalendarMonths, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
 import { subscriptionReviewQueue, subscriptionSavingsOptions } from '../apps/mintea/components/subscriptionSavingsComparison.ts';
 
@@ -56,7 +56,8 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, canRecordBillCancellation, formatCompactDate, formatFullDate, formatMoney, formatShortDate, subscriptionCalendarMonths },
+    '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, canRecordBillCancellation,
+      formatCompactDate, formatExactMoney, formatFullDate, formatMoney, formatMonthLabel, formatShortDate, subscriptionCalendarMonths },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/useInlineFocus': { useInlineFocus: () => ({ target: () => () => {}, request: (key) => focusRequests.push(key) }) },
     './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual', monthly: 'Monthly' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,
@@ -76,7 +77,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
   }, exports);
   return {
     log, focusRequests,
-    render({ value = bill(), complete = true, ended = false, overlap = false, annual = true, savings = {}, firstVisit = false,
+    render({ value = bill(), complete = true, ended = false, overlap = false, annual = true, savings = {}, firstVisit = false, spending,
       duplicates = [], extra = [], savedAgenda } = {}) {
       position = 0;
       const elements = [];
@@ -91,7 +92,10 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
       } : agenda(value, { complete, ended, overlap, annual, reviewed });
       current.possibleDuplicates = duplicates;
       for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed }).rows);
-      visit(exports.SubscriptionReview({
+      if (spending) visit(exports.SubscriptionSpendingReview({
+        history: spending, busy: false, onOpenPayment: (id) => log.push(['charge', id]),
+      }));
+      else visit(exports.SubscriptionReview({
         agenda: current, today: TODAY, busy: false,
         queue: subscriptionReviewQueue(current, complete && savings.savingsFocused && savings.savingsReady ? savings.savingsScope : undefined, dismissed),
         onDismissDuplicate: (key) => dismissed.add(key), onRestoreDuplicates: () => dismissed.clear(),
@@ -114,6 +118,31 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
     },
   };
 }
+
+test('posted spending opens by month, labels incomplete evidence and links to the verified charge', () => {
+  const view = reviewer();
+  const charges = [{ id: 'posted-1', date: '2026-02-04', amountCents: 900 }];
+  const spending = { incomplete: true, ambiguous: true, months: [
+    { month: '2026-03', currencies: [{ currency: 'CAD', amountCents: 1500n, subscriptions: [
+      { id: 'news', name: 'News', ended: false, amountCents: 1500n, payments: [{ id: 'posted-2', date: '2026-03-04', amountCents: 1500 }] },
+    ] }] },
+    { month: '2026-02', currencies: [{ currency: 'USD', amountCents: 900n, subscriptions: [
+      { id: 'music', name: 'Music', ended: true, amountCents: 900n, payments: charges },
+    ] }] },
+  ] };
+  let page = view.render({ spending });
+  assert.doesNotMatch(page.text, /Mar 2026|News/);
+  page.find('Pressable').onPress();
+  page = view.render({ spending });
+  assert.match(page.text, /totals may be incomplete.*conflicting subscription links.*Mar 2026.*CAD.*News/);
+  page.find('Button', 'Earlier month').onPress();
+  page = view.render({ spending });
+  assert.match(page.text, /Feb 2026.*USD.*Music · Ended/);
+  page.find('Pressable', 'Show posted payments for Music').onPress();
+  page = view.render({ spending });
+  page.find('Pressable', 'Open Music payment, February 4, 2026 · $9.00 USD').onPress();
+  assert.deepEqual(view.log, [['charge', 'posted-1']]);
+});
 
 test('the public cancellation guide remains in the subscription list when nothing is tracked', () => {
   const cancellationGuide = { type: 'Button', props: { label: 'Open cancellation guide' } };
