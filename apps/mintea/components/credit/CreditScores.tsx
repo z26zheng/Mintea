@@ -6,6 +6,7 @@ import {
   type CreditModel, type ScoreChange, type ScoreEntry, type ScoreInput, type ScoreRecheck,
 } from '@mintea/core';
 
+import { useRememberRouteModal } from '../../lib/routeModal';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
@@ -102,12 +103,19 @@ function scoreDateLabel(asOf: string, today: string) {
   return `${date} · ${age} ${age === 1 ? 'day' : 'days'} old`;
 }
 
-export function CreditScoreHelp({ onDark = false }: { onDark?: boolean }) {
+const scoreHelp = { pathname: '/help', params: { topic: 'credit-score' } } as const;
+
+export function CreditScoreHelp({ target }: { target: RefObject<View | null> }) {
+  const remember = useRememberRouteModal();
   return (
-    <Link href={{ pathname: '/help', params: { topic: 'credit-score' } }}
-      className={`min-h-[48px] max-w-full rounded-xl px-2 py-3 text-sm font-semibold leading-5 underline ${ring} ${onDark
-        ? 'text-mint-100 focus-visible:ring-white' : 'self-start text-mint-800 dark:text-mint-300'}`}>
-      How to find your score
+    <Link href={scoreHelp} asChild>
+      <Pressable ref={target} accessibilityRole="link" accessibilityLabel="How to find your score"
+        onPress={event => remember(scoreHelp, event.currentTarget, () => target.current)}
+        className={`min-h-[48px] min-w-0 max-w-full justify-center rounded-xl px-2 py-2 hover:bg-ink-100 dark:hover:bg-ink-800 ${ring}`}>
+        <Text className="text-sm font-semibold leading-5 text-mint-800 underline dark:text-mint-300 web:[overflow-wrap:anywhere]">
+          How to find your score
+        </Text>
+      </Pressable>
     </Link>
   );
 }
@@ -165,7 +173,6 @@ function ScoreHero({ history, today, open, disabled }: { history: History | unde
           <DecorativeIcon name="add" color="#0C2E24" size={19} />
           <Text className="min-w-0 shrink text-sm font-semibold text-mint-950">Add a score</Text>
         </Pressable>
-        <CreditScoreHelp onDark />
       </View>
     </View>
   );

@@ -34,7 +34,9 @@ function isCreditForeground() {
     : AppState.currentState === 'active';
 }
 
-function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: CreditNavigation }) {
+function CreditWorkspace({ viewer, navigation, helpTarget }: {
+  viewer: string; navigation: CreditNavigation; helpTarget: React.RefObject<View | null>;
+}) {
   const { client, isCurrentSession } = useAuth();
   const route = useNavigation();
   const device = useDeviceLock();
@@ -264,18 +266,20 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
         onScroll={event => { if (!restoreY.current && active.current) navigation.y = Math.max(0, event.nativeEvent.contentOffset.y); }}
         contentContainerClassName="gap-4 p-4 pb-20 sm:p-6">
         {notice ? <Text accessibilityRole="alert" className="text-sm font-medium text-mint-800 dark:text-mint-300">{notice}</Text> : null}
-        {!twoColumns ? <View className="self-start"><Button label="Report review dates" variant="ghost" onPress={jumpToReports} /></View> : null}
+        {/* Keep the return target mounted even while the private journal reloads. */}
+        <View className="flex-row flex-wrap items-center justify-between gap-x-2">
+          <CreditScoreHelp target={helpTarget} />
+          {!twoColumns ? <Button label="Report review dates" className="!px-2" variant="ghost" onPress={jumpToReports} /> : null}
+        </View>
         {journal && readState === 'stale' ? <ErrorNotice message="Showing your last checked history. Refresh before making changes or exporting."
           onRetry={!busy && !reading ? refresh : undefined} /> : null}
         <View ref={content} collapsable={false} className={twoColumns ? 'flex-row items-start gap-5' : 'gap-4'}>
           <View className={twoColumns ? 'min-w-0 flex-[1.35] gap-4' : 'gap-4'}>
             {journal ? <CreditScores journal={journal} navigation={navigation} busy={busy} commit={run} download={() => run(null)} checkLatest={checkLatest}
                 refreshNeeded={refreshNeeded} />
-              : readState !== 'loading' && !reading ? <>
-                  <ErrorNotice message="Your score history couldn’t load. The score guide and official report links are still available." onRetry={refresh} />
-                  <CreditScoreHelp />
-                </>
-              : <Loading label="Opening your credit history…" />}
+              : readState !== 'loading' && !reading
+                ? <ErrorNotice message="Your score history couldn’t load. The score guide and official report links are still available." onRetry={refresh} />
+                : <Loading label="Opening your credit history…" />}
           </View>
           <View className={twoColumns ? 'min-w-0 flex-1 gap-4' : 'gap-4'}>
             <CreditReports key={journal ? 'private' : 'public'} journal={journal} navigation={navigation} commit={run} checkLatest={checkLatest} busy={busy}
@@ -290,6 +294,7 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
 
 function CreditAccess() {
   const focused = useIsFocused();
+  const helpTarget = useRef<View>(null);
   const { isCurrentSession, queryViewer, retainingSession, session, sessionScope } = useAuth();
   const [scene, setScene] = useState(() => creditScene(sessionScope));
   const device = useDeviceLock();
@@ -311,7 +316,7 @@ function CreditAccess() {
   }
   const locked = device && (device.appState !== 'active' || deviceLockCoversSession(device, session?.user.id ?? null));
   return focused && foreground && !locked && queryViewer && !retainingSession && queryViewer === session?.user.id && isCurrentSession()
-    ? <CreditWorkspace viewer={queryViewer} navigation={scene.navigation} key={scene.generation + ':' + (device?.nativeResumeGeneration ?? 0)} /> : null;
+    ? <CreditWorkspace viewer={queryViewer} navigation={scene.navigation} helpTarget={helpTarget} key={scene.generation + ':' + (device?.nativeResumeGeneration ?? 0)} /> : null;
 }
 
 export default function Credit() {

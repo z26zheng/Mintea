@@ -50,6 +50,7 @@ function workspace(journal = initial) {
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
     '@mintea/core': { ...journalDomain, formatFullDate: (value) => value },
     'expo-router': { Link: 'Link' },
+    '../../lib/routeModal': { useRememberRouteModal: () => assert.fail('Only the Help control should register a route') },
     '../budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
     '../DateInput': { DateInput: 'DateInput' },
     '../DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
@@ -1057,10 +1058,51 @@ test('score history choices next to the chart identify each source and the age o
   assert.equal(empty.query('CreditOptions', label), undefined);
 });
 
-test('score guidance and new entries stay independent of the selected score history', async () => {
+test('score Help returns to the current control when the private workspace remounts', () => {
+  const node = (type, props) => ({ type, props });
+  let destination;
+  const { CreditScoreHelp } = load('../apps/mintea/components/credit/CreditScores.tsx', {
+    react: {}, 'react/jsx-runtime': { jsx: node, jsxs: node },
+    'react-native': { Pressable: 'Pressable', Text: 'Text' }, 'expo-router': { Link: 'Link' },
+    '@mintea/core': journalDomain, '../budget/BudgetDialog': {}, '../DateInput': {}, '../DialogFocusReturn': {},
+    '../ui': {}, './CreditParts': {}, '../../lib/routeModal': {
+      useRememberRouteModal: () => (href, opener, fallback) => { destination = { href, opener, fallback }; },
+    },
+  });
+  const target = { current: { mounted: 'before' } };
+  const link = CreditScoreHelp({ target });
+  assert.equal(link.type, 'Link');
+  assert.equal(link.props.asChild, true);
+  assert.equal(link.props.onPress, undefined);
+  assert.deepEqual(link.props.href, { pathname: '/help', params: { topic: 'credit-score' } });
+  const trigger = link.props.children;
+  assert.equal(trigger.props.ref, target);
+  assert.equal(trigger.props.accessibilityRole, 'link');
+  trigger.props.onPress({ currentTarget: target.current });
+  assert.equal(destination.opener, target.current);
+  assert.equal(destination.href, link.props.href);
+  target.current = null;
+  assert.equal(destination.fallback(), null);
+  target.current = { mounted: 'after' };
+  assert.equal(destination.fallback(), target.current);
+});
+
+test('score Help stays in the workspace while the private journal is reloading after navigation', async () => {
+  const screen = await creditRoute();
+  const trigger = screen.find('CreditScoreHelp').target;
+  screen.reader.focused = false;
+  assert.equal(screen.render(), null);
+  screen.reader.read = () => new Promise(() => {});
+  screen.reader.focused = true;
+  assert.equal(screen.find('CreditScoreHelp').target, trigger);
+  assert.ok(screen.find('Loading'));
+  assert.equal(screen.scores(), undefined);
+  screen.close();
+});
+
+test('new entries stay independent of the selected score history', async () => {
   for (const journal of [initial, { ...initial, entries: [] }]) {
     const screen = workspace(journal);
-    assert.deepEqual(screen.query('Link', 'How to find your score').href, { pathname: '/help', params: { topic: 'credit-score' } });
     await screen.press('Pressable', 'Add a score');
     assert.equal(screen.query('CreditOptions', 'Credit bureau').current, null);
     assert.equal(screen.query('CreditOptions', 'Scoring model').current, null);

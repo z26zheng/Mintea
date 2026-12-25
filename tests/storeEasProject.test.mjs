@@ -85,6 +85,21 @@ test('retains the push-only legacy binding and requires enabled push to use the 
   assert.equal(notifications(config({ ...push, MINTEA_EAS_PROJECT_ID: otherId, EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'false' })), undefined);
 });
 
+test('only store builds with Android push off block the SDK notification permission', () => {
+  const permission = 'android.permission.POST_NOTIFICATIONS';
+  const blocked = expo.android.blockedPermissions;
+  const store = { MINTEA_STORE_BUILD: '1' };
+  for (const env of [store, { EAS_BUILD_PROFILE: 'production', EAS_BUILD_PLATFORM: 'android' }]) {
+    const result = config(env);
+    assert.deepEqual(result.android.blockedPermissions, [...blocked, permission]);
+    assert.deepEqual(config(env, result).android.blockedPermissions, [...blocked, permission]);
+  }
+  const push = { EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true', EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: projectId };
+  assert.deepEqual(config({ ...store, ...push }).android.blockedPermissions, blocked);
+  assert.deepEqual(config({ EAS_BUILD_PROFILE: 'preview' }).android.blockedPermissions, blocked);
+  assert.equal(blocked.includes(permission), false);
+});
+
 test('Android store push requires a readable Firebase file with the Mintea package and matching project', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'mintea-firebase-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
