@@ -64,6 +64,8 @@ const ui = loadComponent('ui.tsx');
 const scene = { SceneModal: container };
 const picker = loadComponent('PickerModal.tsx', {
   './SceneModal': scene, '../lib/modalRouteFocus': {},
+  '../lib/breakpoints': { BREAKPOINTS: { md: 768 } },
+  '../lib/useWebVisualViewport': { useWebVisualViewport: () => undefined },
 });
 const { AmountSheet, ChoiceSheet, MultiSelectSheet } = loadComponent('FilterSheet.tsx', {
   './ui': ui, './SceneModal': scene, './PickerModal': picker, '../lib/choiceKeyboard': { movePickerRadioFocus },
