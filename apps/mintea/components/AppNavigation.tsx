@@ -83,8 +83,8 @@ export function useUnreadCount() {
   return countUnreadNotifications(notifications.isError ? [] : notifications.data ?? []);
 }
 
-export function ProfileShortcut({ placement, current, compact = false }: {
-  placement: 'sidebar' | 'rail' | 'more' | 'overview' | 'header'; current?: string; compact?: boolean;
+export function ProfileShortcut({ placement, current, compact = false, horizontalRail = false }: {
+  placement: 'sidebar' | 'rail' | 'more' | 'overview' | 'header'; current?: string; compact?: boolean; horizontalRail?: boolean;
 }) {
   const { session } = useAuth();
   const { colors } = useTheme();
@@ -117,13 +117,22 @@ export function ProfileShortcut({ placement, current, compact = false }: {
 
   const rail = placement === 'rail';
   const more = placement === 'more';
-  if (rail && compact) {
+  if (rail && (compact || horizontalRail)) {
     return (
-      <View className="shrink-0 border-t border-ink-200/70 px-1.5 py-1 dark:border-ink-800/70">
+      <View className={`shrink-0 border-t border-ink-200/70 dark:border-ink-800/70 ${horizontalRail ? 'px-[6px] py-[6px]' : 'px-1.5 py-1'}`}>
         <Link href={profileIdentityHref} asChild>
           <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
-            className={`min-h-11 flex-row android:min-h-[48px] web:!min-h-[44px] items-center justify-center gap-1 rounded-xl border border-ink-200 bg-ink-50 px-1 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 dark:active:bg-ink-700 ${focus}`}>
-            {compactCopy}
+            className={`min-h-11 android:min-h-[48px] web:!min-h-[44px] justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 dark:active:bg-ink-700 ${focus} ${
+              horizontalRail ? 'gap-[2px] px-[7px] py-[4px]' : 'flex-row items-center gap-1 px-1'}`}>
+            {horizontalRail ? (
+              <>
+                <View className="min-w-0 flex-row items-center gap-[6px]">
+                  <Ionicons name="person-outline" size={18} color={colors.accent} accessible={false} aria-hidden />
+                  <Text className="min-w-0 shrink text-[0.6875rem] leading-[1.2] font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">Profile</Text>
+                </View>
+                <Text className="text-[0.625rem] leading-[1.25] text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">Switch or sign out</Text>
+              </>
+            ) : compactCopy}
           </Pressable>
         </Link>
       </View>
@@ -152,9 +161,11 @@ export function ProfileShortcut({ placement, current, compact = false }: {
   );
 }
 
-// Compare the content with the full space above Profile. Measuring only
+// Compare the content with the space between the pinned controls. Measuring only
 // the scroll view would keep the button around after the links fit again.
-function SidebarPages({ rail, padding, pageOverlap, children }: { rail: boolean; padding: string; pageOverlap: number; children: ReactNode }) {
+function SidebarPages({ rail, padding, pageOverlap, alignRows, children }: {
+  rail: boolean; padding: string; pageOverlap: number; alignRows?: boolean; children: ReactNode;
+}) {
   const { colors } = useTheme();
   const scroll = useRef<ScrollView>(null);
   const listId = useId();
@@ -171,22 +182,26 @@ function SidebarPages({ rail, padding, pageOverlap, children }: { rail: boolean;
   function page(event?: GestureResponderEvent) {
     // Browser keyboard and assistive-technology clicks have no click count.
     const keyboard = web && event?.nativeEvent && 'detail' in event.nativeEvent && event.nativeEvent.detail === 0;
-    const viewport: HTMLElement | undefined = keyboard ? scroll.current?.getScrollableNode() : undefined;
+    const viewport: HTMLElement | undefined = web && (keyboard || alignRows) ? scroll.current?.getScrollableNode() : undefined;
     const visible = viewport?.clientHeight ?? sizes.current.visible;
     const content = viewport?.scrollHeight ?? sizes.current.content;
     const y = viewport?.scrollTop ?? sizes.current.y;
     // Leave a row in common so a partially visible destination is never skipped.
-    const next = atEnd ? 0 : Math.min(content - visible, Math.max(0, y) + Math.max(1, visible - pageOverlap));
+    const end = Math.max(0, content - visible);
+    let next = atEnd ? 0 : Math.min(end, Math.max(0, y) + Math.max(1, visible - pageOverlap));
+    const top = viewport?.getBoundingClientRect().top ?? 0;
+    const links = viewport ? Array.from(viewport.querySelectorAll<HTMLElement>('[data-navigation-destination]')) : [];
+    if (alignRows && !atEnd && next < end) {
+      const nextRow = links.find((element) => element.getBoundingClientRect().top >= top + next - y - 1);
+      if (nextRow) next = Math.min(end, y + nextRow.getBoundingClientRect().top - top);
+    }
     scroll.current?.scrollTo({ y: Math.max(0, next), animated: false });
-    if (!viewport) return;
+    if (!viewport || !keyboard) return;
 
-    const top = viewport.getBoundingClientRect().top;
     const bottom = top + viewport.clientHeight;
     const previousBottom = bottom - (viewport.scrollTop - y);
-    const links = Array.from(viewport.querySelectorAll<HTMLElement>('[data-navigation-destination]'), (element) => ({
-      element, bounds: element.getBoundingClientRect(),
-    }));
-    const visibleLinks = links.filter(({ bounds }) => bounds.top >= top - 1 && bounds.bottom <= bottom + 1);
+    const visibleLinks = links.map((element) => ({ element, bounds: element.getBoundingClientRect() }))
+      .filter(({ bounds }) => bounds.top >= top - 1 && bounds.bottom <= bottom + 1);
     const target = atEnd ? visibleLinks[0]
       : visibleLinks.find(({ bounds }) => bounds.bottom > previousBottom + 1) ?? visibleLinks.at(-1);
     target?.element.focus({ preventScroll: true });
@@ -203,12 +218,12 @@ function SidebarPages({ rail, padding, pageOverlap, children }: { rail: boolean;
       </ScrollView>
       {edge ? (
         <Pressable accessibilityRole="button" accessibilityLabel={atEnd ? 'Back to top of navigation'
-          : rail ? 'Scroll down in navigation' : 'Show more navigation links'}
+          : rail && !alignRows ? 'Scroll down in navigation' : 'Show more navigation links'}
           aria-controls={web ? listId : undefined}
-          onPress={page} className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] web:!min-h-[44px] shrink-0 flex-row items-center justify-center gap-1 rounded-xl hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${rail ? 'mx-1.5' : 'mx-4'} ${focus}`}>
+          onPress={page} className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] web:!min-h-[44px] shrink-0 flex-row items-center justify-center gap-1 rounded-xl hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${alignRows ? 'mx-[6px] gap-[4px]' : rail ? 'mx-1.5' : 'mx-4'} ${focus}`}>
           <Ionicons name={atEnd ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} aria-hidden />
-          <Text maxFontSizeMultiplier={1.6} className="min-w-0 shrink text-center text-xs font-semibold text-mint-800 dark:text-mint-200">
-            {atEnd ? 'Back to top' : rail ? 'Scroll down' : 'More links'}
+          <Text maxFontSizeMultiplier={1.6} className={`min-w-0 shrink text-center font-semibold text-mint-800 dark:text-mint-200 ${alignRows ? 'text-[0.625rem] leading-[1.25]' : 'text-xs'}`}>
+            {atEnd ? 'Back to top' : rail && !alignRows ? 'Scroll down' : 'More links'}
           </Text>
         </Pressable>
       ) : null}
@@ -245,7 +260,9 @@ export function AppNavigation({ current }: { current?: string }) {
   const tabWidth = narrowPhone ? 51 : 57;
   const wrapTabs = readableWidth < tabWidth * phone.length;
   const threeColumns = readableWidth >= tabWidth * 3;
-  const sideWidth = rail ? 100 : 236;
+  // At the enlarged layout boundary, allow room for both the fixed icon and the label.
+  const horizontalRail = web && !isCompact && rail && textScale >= 1.5;
+  const sideWidth = rail ? horizontalRail ? 136 : 100 : 236;
   const navigationWidth = web ? Math.max(sideWidth, Math.ceil((rail ? 74 : 164) * textScale)) : sideWidth;
   // Allow for every destination plus the footer before introducing more
   // spacing. A taller window must not push Settings or Help back out of view.
@@ -256,11 +273,13 @@ export function AppNavigation({ current }: { current?: string }) {
   // space to the navigation links and keep the Profile button pinned.
   const compactRail = web && rail && readableHeight < 820;
   const fixedSidebar = web && !rail && readableHeight >= 480;
+  // Keep the same Search launcher mounted above the tablet links as the text size changes.
+  const fixedHeader = fixedSidebar || (web && rail);
   const rowGap = short ? 'gap-0' : compactHeight ? 'gap-0.5' : 'gap-1';
   const compactTarget = rail ? short : compactHeight;
   const sideTarget = compactTarget ? 'min-h-11 web:!min-h-[44px]' : 'min-h-12 web:!min-h-[48px]';
-  const sideItem = rail
-    ? `${sideTarget} justify-center ${compactRail ? 'gap-0.5 py-0.5' : short ? 'gap-0.5 py-1' : compactHeight ? 'gap-1 py-1' : 'gap-1 py-2'}`
+  const sideItem = rail ? horizontalRail ? `${sideTarget} flex-row gap-[6px] px-[7px] py-[4px]`
+    : `${sideTarget} justify-center ${compactRail ? 'gap-0.5 py-0.5' : short ? 'gap-0.5 py-1' : compactHeight ? 'gap-1 py-1' : 'gap-1 py-2'}`
     : `${sideTarget} flex-row gap-3 px-3.5 web:!gap-[12px] web:!px-[14px] ${compactHeight ? 'py-2' : 'py-3'}`;
   function item(dest: Destination) {
     const href = destinationHref(dest);
@@ -317,7 +336,7 @@ export function AppNavigation({ current }: { current?: string }) {
           <Text numberOfLines={web ? undefined : 2} maxFontSizeMultiplier={web ? undefined : 2}
             style={web ? { color } : { color, fontSize: nativeLabelSize }}
             className={`min-w-0 ${web ? `${webLabelSize} leading-[1.2] [overflow-wrap:normal]` : ''}
-              ${active ? 'font-semibold' : 'font-medium'} ${isCompact || rail ? 'max-w-full text-center' : footerHelp ? 'shrink' : 'flex-1'}`}>
+              ${active ? 'font-semibold' : 'font-medium'} ${isCompact || (rail && !horizontalRail) ? 'max-w-full text-center' : footerHelp ? 'shrink' : 'flex-1'}`}>
             {label}
           </Text>
           {badge && !rail ? (
@@ -346,14 +365,20 @@ export function AppNavigation({ current }: { current?: string }) {
       </Pressable>
     </Link>
   );
-  const search = <WorkspaceSearchButton placement={rail ? 'rail' : 'sidebar'} short={short} />;
+  const search = <WorkspaceSearchButton placement={rail ? 'rail' : 'sidebar'} short={short} horizontalRail={horizontalRail} />;
   const header = short && !rail ? <View className="mb-1 flex-row items-center gap-2">{brand}{search}</View>
     : <>{compactRail ? null : brand}{search}</>;
+  const headerPadding = horizontalRail ? 'px-[6px] pb-[4px] pt-[4px]'
+    : rail ? compactRail ? 'px-1.5 pt-1' : short ? 'px-1.5 pt-2' : 'px-1.5 pt-4'
+      : `px-4 ${short ? 'pt-1' : ''}`;
+  const scrollPadding = horizontalRail ? 'px-[6px] pb-[4px]'
+    : rail ? compactRail ? 'px-1.5 pb-2' : `px-1.5 ${fixedHeader ? '' : short ? 'pt-2' : 'pt-4'} ${short ? 'pb-2' : 'pb-4'}`
+      : short ? `px-4 pb-2 ${fixedSidebar ? '' : 'pt-1'}` : 'px-4 pb-5';
   const appearance = !rail ? (
     <View className={fixedSidebar ? 'min-w-[140px] flex-1' : short ? 'mt-1 px-2' : 'mt-4 px-2'}><AppearancePicker /></View>
   ) : null;
   const profile = <ProfileShortcut placement={rail ? 'rail' : 'sidebar'} current={current}
-    compact={compactRail || (!rail && short && (fixedSidebar || webTextScale > 1))} />;
+    compact={compactRail || (!rail && short && (fixedSidebar || webTextScale > 1))} horizontalRail={horizontalRail} />;
   // More can stay open through a resize or arrive through a deep link.
   const dailyLinks = current === more.route ? [...daily, more] : daily;
 
@@ -361,10 +386,10 @@ export function AppNavigation({ current }: { current?: string }) {
     <View role="navigation" accessibilityLabel="Main"
       className="border-r border-ink-200/70 bg-white dark:border-ink-800/70 dark:bg-ink-900"
       style={{ width: navigationWidth + insets.left, paddingLeft: insets.left, paddingTop: insets.top, paddingBottom: insets.bottom }}>
-      {fixedSidebar ? <View className={`shrink-0 px-4 ${short ? 'pt-1' : ''}`}>{header}</View> : null}
-      <SidebarPages rail={rail} pageOverlap={Math.ceil(56 * webTextScale)} padding={compactRail ? 'px-1.5 pt-1 pb-2' : rail ? (short ? 'px-1.5 py-2' : 'px-1.5 py-4')
-          : short ? `px-4 pb-2 ${fixedSidebar ? '' : 'pt-1'}` : 'px-4 pb-5'}>
-        {fixedSidebar ? null : header}
+      {fixedHeader ? <View className={`shrink-0 ${headerPadding}`}>{header}</View> : null}
+      <SidebarPages rail={rail} alignRows={horizontalRail} pageOverlap={horizontalRail ? Math.max(44, Math.ceil(32 * textScale)) : Math.ceil(56 * webTextScale)}
+        padding={scrollPadding}>
+        {fixedHeader ? null : header}
         <View className={rowGap}>{dailyLinks.map(item)}</View>
         {compactRail ? null : <View className={`mx-3 h-px bg-ink-100 dark:bg-ink-800 ${short ? 'my-1' : compactHeight ? 'my-2' : 'my-5'}`} />}
         <View className={rowGap}>{planning.map(item)}</View>

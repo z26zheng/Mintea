@@ -89,7 +89,7 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
       const region = children.find(({ type }) => type.name === 'SidebarPages');
       return region.type(region.props);
     },
-    profile(placement = 'more', compact = false) { return ProfileShortcut({ placement, compact }); },
+    profile(placement = 'more', compact = false, horizontalRail = false) { return ProfileShortcut({ placement, compact, horizontalRail }); },
     render(route = 'dashboard') {
       const tree = AppNavigation({ current: route });
       disconnect ??= commit?.();
@@ -130,7 +130,7 @@ test('signed-in sidebars place Profile outside the destinations at ordinary lapt
   for (const [width, expectedPlacement] of [[900, 'rail'], [1280, 'sidebar']]) {
     const navigation = keyboardNavigation('web', false, { width, height: 480, session });
     const children = navigation.render().props.children.filter(Boolean);
-    assert.equal(children.length, width === 900 ? 2 : 3);
+    assert.equal(children.length, 3);
     const [scroll] = navigation.pages(children).props.children;
     const footer = children.at(-1);
     assert.equal(scroll.type, 'ScrollView');
@@ -151,10 +151,10 @@ test('tablet and desktop navigation keeps Help and Profile reachable', () => {
     const side = keyboardNavigation('web', false, { width, height, session: { user: { id: 'reader' } } });
     const tree = side.render();
     const children = tree.props.children.filter(Boolean);
-    assert.equal(children.length, rail ? 2 : 3);
+    assert.equal(children.length, 3);
     const [scroll] = side.pages(children).props.children;
     const footer = children.at(-1);
-    const top = rail ? scroll.props.children[0] : children[0].props.children;
+    const top = children[0].props.children;
     const [brand, search] = top.props.children;
     assert.match(brand.props.children.props.className, /min-h-11/);
     assert.equal(search.type, 'Search');
@@ -216,17 +216,19 @@ test('tablet and desktop navigation keeps Help and Profile reachable', () => {
   }
 });
 
-test('very short windows and large text keep Profile visible while the other sidebar controls scroll', () => {
+test('very short windows keep Profile outside scrolling destinations and pin Search on web tablets', () => {
   const session = { user: { id: 'reader' } };
   for (const viewport of [{ width: 1280, height: 360 }, { width: 1280, height: 720, fontScale: 2 }, { width: 900, height: 360 }]) {
     const nav = keyboardNavigation('web', false, { session, ...viewport });
     const children = nav.render().props.children.filter(Boolean);
-    assert.equal(children.length, 2);
-    const [, profile] = children;
+    const rail = viewport.width === 900;
+    assert.equal(children.length, rail ? 3 : 2);
+    const profile = children.at(-1);
     const [scroll] = nav.pages(children).props.children;
     assert.equal(scroll.type, 'ScrollView');
     const content = scroll.props.children.filter(Boolean);
-    assert.equal(content[0].props.children[1].type, 'Search');
+    const header = rail ? children[0].props.children : content[0];
+    assert.equal(header.props.children[1].type, 'Search');
     if (viewport.width === 1280) assert.equal(content.at(-1).props.children.type.name, 'AppearancePicker');
     assert.ok(content.every(({ props }) => props.placement === undefined));
     assert.equal(profile.props.placement, viewport.width === 1280 ? 'sidebar' : 'rail');
@@ -238,7 +240,9 @@ test('a short tablet keeps Search and the four daily destinations ahead of a com
     const nav = keyboardNavigation('web', false, { width, height, session: { user: { id: 'reader' } } });
     const children = nav.render().props.children.filter(Boolean);
     const [scroll] = nav.pages(children).props.children;
-    const [header, daily, gap, planning] = scroll.props.children;
+    const header = children[0].props.children;
+    const [scrollHeader, daily, gap, planning] = scroll.props.children;
+    assert.equal(scrollHeader, null);
     assert.equal(header.props.children[0], null);
     assert.equal(header.props.children[1].type, 'Search');
     assert.equal(gap, null);
@@ -246,7 +250,8 @@ test('a short tablet keeps Search and the four daily destinations ahead of a com
     assert.deepEqual(rows.map((link) => link.props.children.props.accessibilityLabel), ['Home', 'Accounts', 'Activity', 'Budget']);
     assert.equal(children.at(-1).props.compact, true);
     const profile = nav.profile('rail', true).props.children.props.children.props;
-    assert.match(profile.className, /min-h-11 flex-row/);
+    assert.ok(profile.className.split(' ').includes('min-h-11'));
+    assert.ok(profile.className.split(' ').includes('flex-row'));
     assert.ok(profile.className.split(' ').includes('android:min-h-[48px]'));
     assert.match(profile.accessibilityLabel, /Switch account or sign out/);
     assert.deepEqual(profile.children.props.children.map(({ props }) => props.children), ['Profile', '& sign out']);
@@ -304,7 +309,7 @@ test('short sidebar pages reveal lower links and scroll back up without displaci
 });
 
 test('activating the sidebar pager from the keyboard continues at a revealed destination', () => {
-  for (const [width, firstNew] of [[850, 'transactions'], [1180, 'plan']]) {
+  for (const width of [850, 1180]) {
     const nav = keyboardNavigation('web', false, { width, height: width < 1060 ? 410 : 600 });
     const children = nav.render().props.children.filter(Boolean);
     const region = () => nav.pages(children).props;
@@ -314,11 +319,10 @@ test('activating the sidebar pager from the keyboard continues at a revealed des
     const focus = [];
     const positions = [];
     let offset = 0;
-    const headerHeight = width < 1060 ? 104 : 0;
     const destinations = ['dashboard', 'accounts', 'transactions', 'budget', 'bills', 'plan', 'reports', 'credit'];
     const links = destinations.map((route, index) => ({
       getBoundingClientRect() {
-        const top = 20 + headerHeight + index * 44 - offset;
+        const top = 20 + index * 44 - offset;
         return { top, bottom: top + 44 };
       },
       focus(options) { focus.push({ route, options, offset }); },
@@ -339,7 +343,7 @@ test('activating the sidebar pager from the keyboard continues at a revealed des
     list().onLayout(layout(220));
     list().onContentSizeChange(width, 630);
     assert.equal(pager()['aria-controls'], list().nativeID);
-    const dailyLinks = list().children.filter(Boolean)[width < 1060 ? 1 : 0].props.children;
+    const dailyLinks = list().children.filter(Boolean)[0].props.children;
     const home = dailyLinks[0].props.children.props;
     assert.equal(home.dataSet.navigationDestination, 'dashboard');
     assert.equal(home.tabIndex, undefined);
@@ -348,7 +352,7 @@ test('activating the sidebar pager from the keyboard continues at a revealed des
     assert.deepEqual(focus, []);
     offset = 0;
     pager().onPress({ nativeEvent: { detail: 0 } });
-    assert.deepEqual(focus, [{ route: firstNew, options: { preventScroll: true }, offset: 164 }]);
+    assert.deepEqual(focus, [{ route: 'plan', options: { preventScroll: true }, offset: 164 }]);
     assert.deepEqual(positions, [164, 164].map(y => ({ y, animated: false })));
 
     offset = 410;
@@ -625,7 +629,7 @@ test('browser text zoom makes room for whole rail and sidebar labels with lower 
     assert.equal(zoomed.props.style.width, zoomedWidth);
     const children = zoomed.props.children.filter(Boolean);
     const pages = children.find(({ type }) => type.name === 'SidebarPages');
-    assert.equal(pages.props.pageOverlap, 112);
+    assert.equal(pages.props.pageOverlap, width === 900 ? 64 : 112);
     assert.equal(children.at(-1).props.compact, true);
     const [scroll] = nav.pages(children).props.children;
     assert.equal(scroll.type, 'ScrollView');
@@ -638,6 +642,10 @@ test('browser text zoom makes room for whole rail and sidebar labels with lower 
       assert.ok(label.props.className.includes(labelSize));
       assert.equal(label.props.style.fontSize, undefined);
       assert.equal(label.props.numberOfLines, undefined);
+      if (width === 900) {
+        assert.match(link.props.children.props.className, /web:!min-h-\[44px\].*flex-row/);
+        assert.match(label.props.className, /\bflex-1\b/);
+      }
     }
     const alerts = findNavigationNode(scroll, (node) => node.type === 'Link' && node.props.href === '/(tabs)/notifications').props.children.props;
     assert.equal(alerts.accessibilityLabel, 'Alerts, 173 unread notifications');
@@ -645,7 +653,7 @@ test('browser text zoom makes room for whole rail and sidebar labels with lower 
   }
 });
 
-test('a short zoomed rail reserves height for scrolling before offering its pager', () => {
+test('a short zoomed rail reserves space for destinations before offering its pager', () => {
   const nav = keyboardNavigation('web', false, { width: 900, height: 344, session: { user: { id: 'reader' } } });
   measureNavigationRem(nav.render(), 32);
   const children = nav.render().props.children.filter(Boolean);
@@ -653,12 +661,83 @@ test('a short zoomed rail reserves height for scrolling before offering its page
   const scroll = () => page().children[0].props;
   const pager = () => page().children[1];
   const layout = (height) => ({ nativeEvent: { layout: { height } } });
-  page().onLayout(layout(210));
+  page().onLayout(layout(120));
   scroll().onContentSizeChange(148, 700);
   assert.equal(pager(), null);
-  page().onLayout(layout(250));
-  assert.match(pager().props.accessibilityLabel, /Scroll down/);
+  page().onLayout(layout(180));
+  assert.equal(pager().props.accessibilityLabel, 'Show more navigation links');
   assert.ok(pager().props.className.split(' ').includes('web:!min-h-[44px]'));
+});
+
+test('the enlarged tablet rail keeps Search, all destinations, and Profile in reading order', () => {
+  for (const viewport of [{ width: 768, height: 690 }, { width: 900, height: 344 }]) {
+    const nav = keyboardNavigation('web', false, { ...viewport, session: { user: { id: 'reader' } } });
+    measureNavigationRem(nav.render('reports'), 32);
+    const tree = nav.render('reports');
+    const [header, pages, profile] = tree.props.children.filter(Boolean);
+    assert.match(header.props.className, /\bshrink-0\b/);
+    const search = findNavigationNode(header, (node) => node.type === 'Search');
+    assert.equal(search.props.placement, 'rail');
+    assert.equal(search.props.horizontalRail, true);
+    assert.equal(pages.type.name, 'SidebarPages');
+    assert.equal(findNavigationNode(pages, (node) => node.type === 'Search'), undefined);
+    assert.equal(profile.type.name, 'ProfileShortcut');
+    assert.equal(profile.props.horizontalRail, true);
+    const shortcut = nav.profile('rail', profile.props.compact, true).props.children;
+    assert.deepEqual(shortcut.props.href, appDestinations.profileIdentityHref);
+    assert.equal(shortcut.props.children.props.accessibilityLabel, 'Profile. Switch account or sign out.');
+    assert.match(JSON.stringify(shortcut.props.children), /Switch or sign out/);
+
+    const links = pages.props.children.flatMap((group) => Array.isArray(group?.props.children) ? group.props.children : [])
+      .filter((link) => link.type === 'Link').map(({ props }) => props.children.props);
+    assert.deepEqual(links.map((link) => link.accessibilityLabel), [
+      'Home', 'Accounts', 'Activity', 'Budget', 'Bills', 'Plan', 'Reports', 'Credit', 'Portfolio', 'Family', 'Alerts', 'Settings', 'Help',
+    ]);
+    assert.deepEqual(links.filter((link) => link['aria-current']).map((link) => link.accessibilityLabel), ['Reports']);
+    assert.ok(links.every((link) => link.tabIndex === undefined && /flex-row/.test(link.className)));
+  }
+});
+
+test('tablet labels have room for the icon when the enlarged layout first applies', () => {
+  const nav = keyboardNavigation('web', false, { width: 768, height: 690 });
+  measureNavigationRem(nav.render(), 24);
+  const tree = nav.render();
+  assert.equal(tree.props.style.width, 136);
+  const accounts = findNavigationNode(tree, (node) => node.type === 'Link' && node.props.href === '/(tabs)/accounts');
+  assert.match(accounts.props.children.props.className, /flex-row gap-\[6px\] px-\[7px\]/);
+  assert.equal(accounts.props.children.props.children[1].props.children, 'Accounts');
+});
+
+test('the enlarged tablet pager aligns the next page to a row and focuses a newly revealed destination by keyboard', () => {
+  const nav = keyboardNavigation('web', false, { width: 768, height: 390 });
+  measureNavigationRem(nav.render(), 32);
+  const children = nav.render().props.children.filter(Boolean);
+  const region = () => nav.pages(children).props;
+  const scroll = () => region().children[0].props;
+  const pager = () => region().children[1].props;
+  const positions = [];
+  const focus = [];
+  let y = 0;
+  const destinations = ['Home', 'Accounts', 'Activity', 'Budget', 'Bills', 'Plan', 'Reports', 'Credit', 'Portfolio', 'Family', 'Alerts', 'Settings', 'Help'];
+  const viewport = {
+    clientHeight: 166, scrollHeight: 572, get scrollTop() { return y; }, getBoundingClientRect: () => ({ top: 52 }),
+    querySelectorAll: () => destinations.map((label, index) => ({
+      getBoundingClientRect() { return { top: 52 + index * 44 - y, bottom: 52 + (index + 1) * 44 - y }; },
+      focus(options) { focus.push([label, options]); },
+    })),
+  };
+  scroll().ref.current = { getScrollableNode: () => viewport,
+    scrollTo({ y: offset, animated }) { y = offset; positions.push({ y, animated }); },
+  };
+  region().onLayout({ nativeEvent: { layout: { height: 210 } } });
+  scroll().onLayout({ nativeEvent: { layout: { height: 166 } } });
+  scroll().onContentSizeChange(148, 572);
+  pager().onPress({ nativeEvent: { detail: 1 } });
+  assert.deepEqual(focus, []);
+  y = 0;
+  pager().onPress({ nativeEvent: { detail: 0 } });
+  assert.deepEqual(positions, [{ y: 132, animated: false }, { y: 132, animated: false }]);
+  assert.deepEqual(focus, [['Budget', { preventScroll: true }]]);
 });
 
 test('native phone navigation announces More as selected while showing a secondary tab', () => {
@@ -886,7 +965,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
   assert.doesNotMatch(render(), /Skip to content/);
 });
 
-function workspaceSearch(platform, placement = 'sidebar', short = false) {
+function workspaceSearch(platform, placement = 'sidebar', short = false, horizontalRail = false) {
   const dismissal = dismissalHarness(platform);
   let sessionScope = {};
   let blocked = false;
@@ -966,7 +1045,7 @@ function workspaceSearch(platform, placement = 'sidebar', short = false) {
     panel = undefined;
     effects = [];
     return renderToStaticMarkup(createElement(WorkspaceSearchProvider, null,
-      createElement(WorkspaceSearchButton, { placement, short }), createElement(ActivitySearchRecipient)));
+      createElement(WorkspaceSearchButton, { placement, short, horizontalRail }), createElement(ActivitySearchRecipient)));
   };
   const setBlocked = (value, nextRevision = revision) => {
     blocked = value;
@@ -1028,6 +1107,27 @@ test('a small phone keeps Search accessible when it gives the visible label to P
     search.render();
     assert.equal(search.panel().visible, true);
   }
+});
+
+test('the enlarged rail presents a scaled Search label and restores focus to the same launcher', () => {
+  const search = workspaceSearch('web', 'rail', true, true);
+  assert.match(search.setBlocked(false), /Search$/);
+  const control = search.launcher();
+  assert.equal(control.nativeID, 'workspace-search-launcher');
+  assert.equal(control.accessibilityLabel, 'Search Mintea');
+  assert.equal(control['aria-haspopup'], 'dialog');
+  assert.match(control.className, /min-h-\[44px\].*flex-row/);
+  const label = control.children.find((child) => child?.props.children === 'Search');
+  assert.match(label.props.className, /text-\[0\.6875rem\]/);
+  search.setLauncher(search.node('Pinned Search'));
+  search.open();
+  search.render();
+  assert.equal(search.panel().visible, true);
+  search.panel().close();
+  search.render();
+  search.panel().dismissed();
+  search.flush();
+  assert.deepEqual(search.focusChanges, ['Pinned Search']);
 });
 
 test('the phone Overview launcher opens Search, restores focus and routes logout to Settings', () => {
