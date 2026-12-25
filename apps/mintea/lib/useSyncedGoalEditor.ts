@@ -85,6 +85,11 @@ export function useSyncedGoalEditor({
   const { read, store, subscribe } = scopedEditor(sessionScope, scope);
   const visible = useSyncExternalStore(subscribe, read, read);
 
+  function currentAttempt() {
+    const attempt = visible.attempt;
+    return read().attempt === attempt && isCurrentSession() ? attempt : undefined;
+  }
+
   function openWorkspace() {
     if (!scope || !onlineManager.isOnline()) throw new Error('Connect to verify your savings workspace.');
     const monitor = access?.managed ? access.monitor : undefined;
@@ -156,7 +161,7 @@ export function useSyncedGoalEditor({
   }
 
   async function check(): Promise<boolean> {
-    const pending = read()?.attempt;
+    const pending = currentAttempt();
     if (pending?.phase !== 'uncertain' && pending?.phase !== 'retry') return false;
     const { change } = pending;
     const checking = store({ attempt: { change, phase: 'checking' } });
@@ -176,7 +181,9 @@ export function useSyncedGoalEditor({
       if (read() !== checking) return false;
       const result = status(change, goal);
       if (result === 'retry') {
-        store({ attempt: { change, phase: 'retry', message: 'No matching change was found. You can retry the same request.' } });
+        store({ attempt: { change, phase: 'retry', message: goal
+          ? 'The last check showed the previous goal. The earlier request could still finish.'
+          : 'The last check found no goal for this request. Retry the same save or check again later.' } });
         return false;
       }
       finish(result === 'created' ? 'This goal is saved.' : result === 'updated' ? 'The goal has the values you reviewed.'
@@ -188,14 +195,33 @@ export function useSyncedGoalEditor({
     }
   }
 
+  function stopRetrying() {
+    const pending = currentAttempt();
+    if (pending?.phase !== 'retry') return false;
+    try {
+      openWorkspace();
+    } catch {
+      return false;
+    }
+    const { change } = pending;
+    if (change.kind === 'save' && change.goal.revision === undefined) {
+      // A read can finish before the original create commits. Keep its idempotency key and exact values.
+      store({ attempt: { change, phase: 'uncertain', message: 'Your original save is kept. Check goal status before creating another goal.' } });
+    } else {
+      finish('Stopped retrying. The earlier request could still finish.');
+    }
+    return true;
+  }
+
   return {
     pending: visible.attempt,
     notice: visible.notice,
     saving: visible.attempt?.phase === 'writing',
     mutate: (change: SyncedGoalChange) => send(change),
     check,
+    stopRetrying,
     retry: async () => {
-      const pending = read()?.attempt;
+      const pending = currentAttempt();
       if (pending?.phase !== 'retry') return false;
       try {
         await send(pending.change, pending);

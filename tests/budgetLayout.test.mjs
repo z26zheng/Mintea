@@ -328,25 +328,85 @@ test('an unconfirmed synced goal keeps the draft and offers a status check befor
   view.buttons.get('New goal').onPress();
   view.render(props);
   view.fields.get('Goal name').onChangeText('Still editing');
-  const change = { kind: 'save' };
+  const change = { kind: 'save', goal: { ...privateGoal, revision: undefined } };
   props.goalEditor.pending = { change, phase: 'uncertain', message: 'Check goal status before trying again.' };
   view.render(props);
   assert.equal(view.fields.get('Goal name').value, 'Still editing');
   assert.equal(view.fields.get('Goal name').editable, false);
   assert.equal(view.buttons.get('Save synced goal').disabled, true);
   assert.equal(view.buttons.has('Retry same save'), false);
+  assert.equal(view.buttons.has('Check later'), false);
   view.buttons.get('Check goal status').onPress();
   await setImmediate();
   assert.deepEqual(checks, ['read']);
 
   props.goalEditor.pending = { change, phase: 'retry' };
   view.render(props);
+  assert.ok(view.buttons.has('Check later'));
+  assert.equal(view.buttons.has('Stop retrying'), false);
   view.buttons.get('Retry same save').onPress();
   await setImmediate();
   assert.deepEqual(checks, ['read', 'retry']);
   delete props.goalEditor.pending;
   view.render(props);
   assert.equal(view.fields.has('Goal name'), false);
+  view.unmount();
+  client.clear();
+});
+
+test('checking a new synced goal later closes the editor and retains its original request', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const client = new QueryClient();
+  const view = privateSavingsView(client);
+  const change = { kind: 'save', goal: { ...privateGoal, revision: undefined } };
+  const goalEditor = { stopRetrying: () => {
+    goalEditor.pending = { change, phase: 'uncertain' };
+    return true;
+  } };
+  const props = { ...privateSavingsProps, goals: [], goalEditor };
+  view.render(props);
+  view.buttons.get('New goal').onPress();
+  goalEditor.pending = { change, phase: 'retry' };
+  view.render(props);
+  view.buttons.get('Check later').onPress();
+  await setImmediate();
+  view.render(props);
+  assert.equal(view.fields.has('Goal name'), false);
+  assert.equal(view.buttons.get('New goal').disabled, true);
+  assert.ok(view.buttons.has('Check goal status'));
+  assert.equal(view.buttons.has('Retry same save'), false);
+  assert.equal(goalEditor.pending.change, change);
+  view.unmount();
+  client.clear();
+});
+
+test('stopping a checked removal keeps the open goal draft and dismisses removal confirmation', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const client = new QueryClient();
+  const view = privateSavingsView(client, { modules: {
+    '../budget/BudgetLimitDialog': { DraftReviewDialog: (props) => props.children(empty, props.close) },
+  } });
+  const goalEditor = { stopRetrying: () => { delete goalEditor.pending; return true; } };
+  const props = { ...privateSavingsProps, goalEditor };
+  view.render(props);
+  view.buttons.get(`Goal options for ${privateGoal.name}`).onPress();
+  view.render(props);
+  view.buttons.get(`Edit goal for ${privateGoal.name}`).onPress();
+  view.render(props);
+  view.fields.get('Goal name').onChangeText('Keep this draft');
+  view.buttons.get('Remove goal').onPress();
+  const change = { kind: 'remove', id: privateGoal.id, revision: privateGoal.revision };
+  goalEditor.pending = { change, phase: 'retry' };
+  view.render(props);
+  assert.equal(view.fields.get('Goal name').editable, false);
+  assert.equal(view.buttons.get('Remove').disabled, true);
+  view.buttons.get('Stop retrying').onPress();
+  await setImmediate();
+  view.render(props);
+  assert.equal(view.fields.get('Goal name').value, 'Keep this draft');
+  assert.equal(view.fields.get('Goal name').editable, true);
+  assert.equal(view.buttons.has('Remove'), false);
+  assert.equal(view.buttons.has('Retry same removal'), false);
   view.unmount();
   client.clear();
 });

@@ -645,7 +645,7 @@ export function SavingsGoals({
   saving: boolean;
   maxGoals?: number;
   synced?: boolean;
-  goalEditor?: Pick<ReturnType<typeof useSyncedGoalEditor>, 'pending' | 'check' | 'retry'>;
+  goalEditor?: Pick<ReturnType<typeof useSyncedGoalEditor>, 'pending' | 'check' | 'retry' | 'stopRetrying'>;
   contributionScope?: string;
   contributionReview?: SavingsContributionReview;
   storageLabel?: string;
@@ -671,6 +671,8 @@ export function SavingsGoals({
   const latest = draft?.editing ? goals.find((goal) => goal.id === draft.id) : undefined;
   const conflict = Boolean(synced && draft?.editing && latest?.revision !== draft.revision);
   const pendingEdit = goalEditor?.pending;
+  const pendingChange = pendingEdit?.change;
+  const pendingCreate = pendingChange?.kind === 'save' && pendingChange.goal.revision === undefined;
   const editorBusy = saving || pendingEdit?.phase === 'checking';
   const editable = !editorBusy && !pendingEdit;
   const canAdd = maxGoals === undefined || goals.length < maxGoals;
@@ -747,10 +749,15 @@ export function SavingsGoals({
     }
   }
 
-  async function reviewGoalChange(action: 'check' | 'retry') {
+  async function reviewGoalChange(action: 'check' | 'retry' | 'stopRetrying') {
     if (!active || !visible || !goalEditor || editorBusy) return;
     setWriteError(undefined);
-    if (await goalEditor[action]()) setDraft((current) => current === draft ? null : current);
+    if (!await goalEditor[action]()) return;
+    if (action === 'stopRetrying' && !pendingCreate) {
+      setConfirmRemoval(false);
+      return;
+    }
+    setDraft((current) => current === draft ? null : current);
   }
 
   const review = pendingEdit && pendingEdit.phase !== 'writing' ? (
@@ -760,8 +767,12 @@ export function SavingsGoals({
         <Button label="Check goal status" variant="secondary" disabled={editorBusy}
           loading={pendingEdit.phase === 'checking'} onPress={() => { void reviewGoalChange('check'); }} />
         {pendingEdit.phase === 'retry' ? (
-          <Button label={pendingEdit.change.kind === 'remove' ? 'Retry same removal' : 'Retry same save'} disabled={editorBusy}
-            onPress={() => { void reviewGoalChange('retry'); }} />
+          <>
+            <Button label={pendingEdit.change.kind === 'remove' ? 'Retry same removal' : 'Retry same save'} disabled={editorBusy}
+              onPress={() => { void reviewGoalChange('retry'); }} />
+            <Button label={pendingCreate ? 'Check later' : 'Stop retrying'} variant="ghost" disabled={editorBusy}
+              onPress={() => { void reviewGoalChange('stopRetrying'); }} />
+          </>
         ) : null}
       </View>
     </View>

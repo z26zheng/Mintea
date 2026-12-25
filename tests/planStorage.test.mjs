@@ -124,15 +124,54 @@ test('a stalled goal creation requires a fresh read and retries only the origina
   };
   assert.equal(await use().goalEditor.check(), false);
   assert.equal(use().goalEditor.pending.phase, 'retry');
+  const checked = use().goalEditor;
+  assert.equal(checked.stopRetrying(), true);
+  assert.equal(use().goalEditor.pending.phase, 'uncertain');
+  assert.deepEqual(use().goalEditor.pending.change.goal, goalDraft);
+  assert.equal(await checked.retry(), false);
+  await assert.rejects(use().mutate({ kind: 'save', goal: { ...goal, id: 'another-request' } }), /Check goal status/);
   goal.name = 'Different submission';
+  assert.equal(await use().goalEditor.check(), false);
   assert.equal(await use().goalEditor.retry(), true);
   assert.deepEqual(changes.map(({ draft }) => draft), [goalDraft, goalDraft]);
   const scope = { userId: 'goal-owner', householdId: 'goal-household' };
-  assert.deepEqual(reads, [{ scope, identity: { id: goalDraft.id, created: true } }]);
-  assert.deepEqual(verify, [scope, scope, scope, scope]);
+  const originalRead = { scope, identity: { id: goalDraft.id, created: true } };
+  assert.deepEqual(reads, [originalRead, originalRead]);
+  assert.deepEqual(verify, [scope, scope, scope, scope, scope, scope]);
   late.resolve();
   assert.equal(use().goalEditor.pending, undefined);
   assert.equal(use().goalEditor.notice, 'Goal created.');
+});
+
+test('stopping a checked edit or removal releases it without replaying a write', async (t) => {
+  const { use } = syncedEditor(t);
+  const edited = { ...goalDraft, id: 'saved-goal', revision: 3 };
+  const changes = [{ kind: 'save', goal: edited }, { kind: 'remove', id: edited.id, revision: edited.revision }];
+  let writes = 0;
+  native.saveGoal = native.deleteGoal = async () => { writes++; throw new Error('Response lost'); };
+  native.checkGoal = async () => ({ ...edited, name: 'Previous goal' });
+
+  for (const change of changes) {
+    await assert.rejects(use().mutate(change), /Check goal status/);
+    assert.equal(use().goalEditor.stopRetrying(), false);
+    assert.equal(await use().goalEditor.check(), false);
+    const olderReview = use().goalEditor;
+    assert.equal(await olderReview.check(), false);
+    assert.equal(olderReview.stopRetrying(), false);
+    assert.equal(await olderReview.retry(), false);
+    const checked = use().goalEditor;
+    const sessionScope = native.sessionScope;
+    native.sessionScope = {};
+    assert.equal(checked.stopRetrying(), false);
+    assert.equal(use().goalEditor.pending, undefined);
+    native.sessionScope = sessionScope;
+    assert.equal(use().goalEditor.pending.phase, 'retry');
+    assert.equal(checked.stopRetrying(), true);
+    assert.equal(use().goalEditor.pending, undefined);
+    assert.match(use().goalEditor.notice, /earlier request could still finish/);
+    assert.equal(await checked.retry(), false);
+  }
+  assert.equal(writes, changes.length);
 });
 
 test('a lost edit or removal response can be confirmed without replaying its write', async (t) => {
