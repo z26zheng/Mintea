@@ -1,13 +1,14 @@
 import { useId, useState, type ReactNode, type Ref } from 'react';
 import { Platform, Pressable, Text, useWindowDimensions, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { addBillDays, formatFullDate, formatMoney, formatShortDate, formatTransactionDate, recurringTotals } from '@mintea/core';
+import { OverviewActivityGlyph } from '../ActivityGlyph';
 import { Button, Card, IconBadge, Money } from '../ui';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
-const rowAction = `hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus}`;
+const rowAction = `mx-3 rounded-xl px-2 hover:bg-ink-50 active:bg-mint-50 dark:hover:bg-ink-800/70 dark:active:bg-mint-950 web:motion-safe:transition-colors web:motion-safe:duration-100 sm:mx-4 ${focus}`;
 const titleText = 'min-w-0 text-base font-semibold leading-6 text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]';
-const detailText = 'min-w-0 text-[13px] leading-[18px] text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
-const columns = 'flex-row flex-wrap items-start gap-x-4 gap-y-1';
+const detailText = 'min-w-0 text-[13px] leading-[18px] text-ink-600 dark:text-ink-300 web:text-[0.8125rem] web:leading-[1.125rem] web:[overflow-wrap:anywhere]';
+const columns = 'flex-row flex-wrap items-start gap-x-3 gap-y-1';
 
 export function SectionTop({ title, action, onPress, heading, onLayout }: {
   title: string; action: string; onPress?: (event: GestureResponderEvent) => void;
@@ -86,19 +87,28 @@ function PendingText() {
   return <Text className="font-medium text-amber-800 dark:text-amber-300">Pending</Text>;
 }
 
-function ActivityRow({ entry, stacked, nameWidth, today, onRow, summaryLayout }: {
-  entry: RecentRow; stacked: boolean; nameWidth: number; today: string; onRow: OpenActivityRow; summaryLayout: boolean;
+function ActivityRow({ entry, stacked, nameWidth, today, onRow, summaryLayout, showGlyph }: {
+  entry: RecentRow; stacked: boolean; nameWidth: number; today: string; onRow: OpenActivityRow; summaryLayout: boolean; showGlyph: boolean;
 }) {
-  const category = entry.transferPairId && Number.isSafeInteger(entry.amountCents) && entry.amountCents !== 0
-    ? entry.amountCents < 0 ? 'Transfer out' : 'Transfer in' : entry.category;
+  const valid = Number.isSafeInteger(entry.amountCents);
+  const transfer = entry.transferPairId && valid && entry.amountCents !== 0
+    ? entry.amountCents < 0 ? 'out' : 'in' : undefined;
+  const category = transfer ? `Transfer ${transfer}` : entry.category;
   return (
     <Pressable onPress={(event) => onRow(entry.id, event.currentTarget)} accessibilityRole="button"
       accessibilityLabel={rowLabel(entry, category, entry.account)}
-      className={`min-h-14 px-5 sm:px-6 ${summaryLayout ? 'py-2' : 'py-3'} ${stacked ? 'gap-2' : columns} ${rowAction}`}>
-      <View className={`max-w-full gap-0.5 ${stacked ? 'min-w-0' : 'grow basis-0'}`}
+      className={`min-h-[56px] ${summaryLayout ? 'py-2' : 'py-2.5'} ${stacked ? 'gap-2' : columns} ${rowAction}`}>
+      <View className={`max-w-full flex-row items-start gap-2.5 ${stacked ? 'min-w-0' : 'grow basis-0'}`}
         style={stacked ? undefined : { minWidth: nameWidth }}>
-        <Text className={titleText}>{entry.name}</Text>
-        <Text className={detailText}>{[entry.account, category].filter(Boolean).join(' · ')}</Text>
+        {showGlyph ? <OverviewActivityGlyph category={category} transfer={transfer} hasAccount={Boolean(entry.account)}
+          incoming={valid && entry.amountCents > 0} /> : null}
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className={titleText}>{entry.name}</Text>
+          <Text className={detailText}>
+            <Text className="font-medium text-ink-700 dark:text-ink-200">{category}</Text>
+            {entry.account ? ` · ${entry.account}` : ''}
+          </Text>
+        </View>
       </View>
       <ActivityAmount entry={entry} stacked={stacked} transfer={Boolean(entry.transferPairId)}>
         <Text className={`${detailText} ${stacked ? '' : 'text-right'}`}>
@@ -109,19 +119,22 @@ function ActivityRow({ entry, stacked, nameWidth, today, onRow, summaryLayout }:
   );
 }
 
-function ActivityTransfer({ transfer: [from, to], stacked, nameWidth, today, onRow }: {
-  transfer: RecentTransfer; stacked: boolean; nameWidth: number; today: string; onRow: OpenActivityRow;
+function ActivityTransfer({ transfer: [from, to], stacked, nameWidth, today, onRow, showGlyph }: {
+  transfer: RecentTransfer; stacked: boolean; nameWidth: number; today: string; onRow: OpenActivityRow; showGlyph: boolean;
 }) {
   return (
     <View className="pb-1 pt-3">
-      <View className="min-w-0 gap-0.5 px-5 pb-1 sm:px-6">
-        <Text className={titleText}>{from.name}</Text>
-        <Text className={detailText}>Transfer · {formatTransactionDate(from.date, today)}</Text>
+      <View className="min-w-0 flex-row items-start gap-2.5 px-5 pb-1 sm:px-6">
+        {showGlyph ? <OverviewActivityGlyph category="Transfer" transfer="pair" /> : null}
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className={titleText}>{from.name}</Text>
+          <Text className={detailText}>Transfer · {formatTransactionDate(from.date, today)}</Text>
+        </View>
       </View>
       {([['From', from], ['To', to]] as const).map(([direction, entry]) => (
         <Pressable key={entry.id} onPress={(event) => onRow(entry.id, event.currentTarget)} accessibilityRole="button"
           accessibilityLabel={rowLabel(entry, `Transfer ${direction.toLowerCase()}`, entry.account)}
-          className={`min-h-11 px-5 py-2 sm:px-6 ${stacked ? 'gap-1' : columns} ${rowAction}`}>
+          className={`min-h-[44px] py-2 android:min-h-[48px] ${stacked ? 'gap-1' : columns} ${rowAction} ${showGlyph ? 'pl-[50px]' : ''}`}>
           <View className={`max-w-full gap-0.5 ${stacked ? 'min-w-0' : 'grow basis-0'}`}
             style={stacked ? undefined : { minWidth: nameWidth }}>
             <Text className={`${detailText} font-medium`}>{direction} · {entry.account}</Text>
@@ -134,18 +147,22 @@ function ActivityTransfer({ transfer: [from, to], stacked, nameWidth, today, onR
   );
 }
 
-export function Activity({ rows, today, onAll, onRow, children, fallback, heading, compact = false, summaryLayout = false }: {
+export function Activity({ rows, today, onAll, onRow, children, fallback, heading, compact = false, summaryLayout = false,
+  textScale: measuredTextScale = 1 }: {
   rows: RecentRow[]; today: string; onAll?: (event: GestureResponderEvent) => void; onRow: OpenActivityRow;
   heading?: Ref<Text>;
   compact?: boolean;
   summaryLayout?: boolean;
+  textScale?: number;
   children?: ReactNode; fallback?: ReactNode;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const [cardWidth, setCardWidth] = useState(0);
-  const textScale = Math.max(1, fontScale);
-  const stacked = (cardWidth || width) / textScale < 265;
-  const nameWidth = 96 * textScale;
+  const textScale = Math.max(1, fontScale, measuredTextScale);
+  const readableWidth = (cardWidth || width) / textScale;
+  const stacked = readableWidth < 265;
+  const showGlyph = cardWidth / textScale >= 350;
+  const nameWidth = (showGlyph ? 136 : 96) * textScale;
   return (
     <Card className="overflow-hidden pb-2">
       <SectionTop title="Recent activity" action="See all" onPress={onAll} heading={heading}
@@ -154,8 +171,9 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
       {fallback ?? recentActivityItems(rows, (compact || summaryLayout) && onAll ? 3 : 6).map(({ entry, transfer }) => (
         <View key={entry.id}>
           <View aria-hidden className="mx-5 border-t border-ink-100 dark:border-ink-800 sm:mx-6" />
-          {transfer ? <ActivityTransfer transfer={transfer} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} />
-            : <ActivityRow entry={entry} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} summaryLayout={summaryLayout} />}
+          {transfer ? <ActivityTransfer transfer={transfer} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} showGlyph={showGlyph} />
+            : <ActivityRow entry={entry} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow}
+              summaryLayout={summaryLayout} showGlyph={showGlyph} />}
         </View>
       ))}
     </Card>

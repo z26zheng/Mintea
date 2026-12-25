@@ -322,7 +322,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       },
       checkManualTransactionMove: async (_client, request) => {
         moveChecks.push(request);
-        return await moveRead.checkOutcome?.() ?? 'unconfirmed';
+        return await moveRead.checkOutcome?.() ?? (committedMove ? 'moved' : 'unconfirmed');
       },
       moveManualTransaction: async (_client, request) => {
         moves.push(request);
@@ -2751,6 +2751,55 @@ test('changed reviewed accounts keep the shortcut locked until the server retire
     assert.equal(checked('Button', 'Check saved transaction'), undefined);
     assert.equal(account(checked).disabled, false);
     assert.equal(screen.currentRecord().account_id, 'checking');
+  }
+});
+
+test('an unrelated memo revision cannot unlock a move after a failed or inconclusive outcome check', async () => {
+  for (const result of ['offline', 'unconfirmed']) {
+    const workspace = { store: createTransactionMoveRecovery(), reader: {} };
+    let reads = 0;
+    const moveRead = {
+      editorWait: async () => { reads++; },
+      checkOutcome: async () => {
+        if (result === 'offline') throw new Error('Could not check');
+        return result;
+      },
+    };
+    const screen = transactionScreen({ moveWorkspace: workspace, moveTarget: true, moveError: new Error('Lost response'),
+      moveRead, record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
+    screen.accountRows.at(-1).household_id = 'home';
+    reviewMove(screen)('Button', 'Move transaction').onPress();
+    await screen.finishAction();
+    screen.render()('Button', 'Close move review').onPress();
+    await screen.finishEditorRead();
+    const before = reads;
+    const original = workspace.store.read('transaction');
+    assert.equal(original.status, 'unconfirmed');
+    screen.receiveRevision({ notes: 'Changed elsewhere', updated_at: 'memo-revision' });
+    await screen.render()('Button', 'Check saved transaction').onPress();
+    if (result === 'offline') assert.equal(reads, before);
+    assert.equal(workspace.store.read('transaction').status, 'unconfirmed');
+    assert.deepEqual(screen.moveChecks, screen.moves);
+    // A focus refresh or a second editor can read the memo independently.
+    await screen.readEditor();
+    screen.render();
+    const locked = screen.render();
+    const account = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
+    assert.equal(account(locked).disabled, true);
+    assert.equal(locked('TransactionFormHeader').disabled, true);
+    assert.equal(locked('TransactionSplitEditor').disabled, true);
+    assert.equal(locked('Button', 'Retry move').disabled, true);
+    assert.equal(workspace.store.read('transaction').request, original.request);
+    assert.deepEqual(screen.invalidations, []);
+    moveRead.checkOutcome = async () => 'retired';
+    await locked('Button', 'Check saved transaction').onPress();
+    screen.render();
+    const settled = screen.render();
+    assert.equal(workspace.store.read('transaction'), null);
+    assert.equal(account(settled).disabled, false);
+    assert.equal(screen.currentRecord().notes, 'Changed elsewhere');
+    assert.deepEqual(screen.moveChecks, [original.request, original.request]);
+    assert.equal(screen.moves.length, 1);
   }
 });
 
