@@ -139,7 +139,7 @@ strong evidence to cover an adjacent-day charge. One posted purchase
 can explain only one line. A changed preview requires a fresh review.
 Saved receipts still replay.
 
-The release gate requires schema contract `20261225161000` after 243
+The release gate requires schema contract `20261225164000` after 244
 migrations and the matching Edge revision. The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.
@@ -149,6 +149,13 @@ The [coverage protection](../supabase/migrations/20261225134000_retain_plaid_bal
 records the two balance endpoints separately. Each needs a current,
 complete result to clear its warning. Transaction webhooks keep using the
 cached balance endpoint.
+
+The [detected renewal migration](../supabase/migrations/20261225164000_review_detected_subscription_payments.sql)
+checks the owner’s current private account, a single exact debit and the
+saved payee evidence under the same locks as confirmation. The original
+due date selects the historical price. A moved date shifts the posting
+window. Renaming a detected plan keeps its payment receipts. A current
+receipt can be replayed with the same request after confirmation.
 
 At `74314a17`, 61 API scenarios
 passed after the populated upgrade. Manual plan edits preserve dates due
@@ -327,7 +334,7 @@ These are the original proposals. The [capability sequence](CAPABILITY_SEQUENCE.
 ### Recurring & bills — Phase 4
 - Detect recurring merchant streams from transaction history
 - Upcoming bills calendar, expected amount and date
-- Subscription list with cancel-tracking
+- Subscription list with cancellation tracking and reviewed posted renewals
 
 ### Goals — Phase 5
 - Savings goals: target amount, target date, linked accounts

@@ -38,6 +38,11 @@ hosted release validation and hardware verification remain open.
 - Try an unsupported bank as its owner and a Family member. Only the
   owner should get the connection-specific import action. Verify that
   the file picker starts without assuming a destination account.
+- Confirm an eligible detected renewal in Bills and remove the match.
+  Check that spending changes in the posting month and Activity and the
+  account balance stay unchanged. Repeat after a second eligible debit
+  posts during review. Verify that confirmation requires fresh, unique
+  evidence. [Payment matching](roadmap/P4-recurring-bills.md#confirm-a-posted-payment)
 - On the smallest supported device, skip setup and reopen it. At larger
   text sizes, check that the manual, import and bank methods stay readable.
   Try selection and search together in Activity. Open a report image from
@@ -710,8 +715,8 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Backend.** The local populated rehearsal reached all 243 migrations and
-   contract `20261225161000`. Repeat the checks on the release environment.
+1. **Backend.** The local populated rehearsal reached all 244 migrations and
+   contract `20261225164000`. Repeat the checks on the release environment.
    Verify the authorization cutover, row access,
    authentication assurance, private storage and the matching Edge revision.
    Verify email delivery and suppression in staging before enabling hosted

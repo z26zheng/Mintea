@@ -1173,6 +1173,14 @@ $$;
       `alter function ${renewalEvidence} strict`,
       `alter function ${renewalEvidence} reset timezone`,
       'alter function public.retire_reviewed_bill_payment_matches() strict',
+      renewalFunctions.replace('p_nominal_date < (price.value', 'p_nominal_date <= (price.value'),
+      renewalFunctions.replace('other.id <> plan.id and other.classification', 'false and other.classification'),
+      renewalFunctions.replace('plan.id, p_nominal_date, 2) candidate', 'plan.id, p_nominal_date, 1) candidate'),
+      ...[listBillPayments, saveBillPayment].flatMap((rpc) => [
+        `alter function ${rpc} owner to authenticated`,
+        `alter function ${rpc} strict`,
+      ]),
+      `alter function ${saveBillPayment} reset timezone`,
       renewalFunctions.replace('payment.amount_cents = -expected.cents', 'true'),
       renewalFunctions.replace('not payment.has_splits', 'true'),
       renewalFunctions.replace('payment.id = any(saved.evidence_ids)', 'false'),
@@ -1626,6 +1634,7 @@ $$;
         `grant execute on function ${moveSettle} to ${role}`,
       ]),
       ...[moveCheck, moveWrite].flatMap((rpc) => [
+        `alter function ${rpc} owner to authenticated`,
         `revoke execute on function ${rpc} from authenticated`,
         `grant execute on function ${rpc} to authenticated with grant option`,
         `grant execute on function ${rpc} to service_role`,
@@ -1645,6 +1654,7 @@ $$;
           end;
         $drift$`,
       ]),
+      `create role mintea_move_unprivileged nologin; alter function ${moveSettle} owner to mintea_move_unprivileged`,
       `alter function ${moveSettle} set timezone = 'America/New_York'`,
     ]) {
       await db.exec('begin');

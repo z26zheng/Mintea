@@ -155,6 +155,10 @@ function migrationDigest(filename, name) {
 }
 const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql', 'ledger_matches_literal');
 const renewalMigration = '20261225164000_review_detected_subscription_payments.sql';
+const paymentAmountDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_amount');
+const paymentClaimDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_other_claim');
+const paymentCandidatesDigest = migrationDigest('20261224070000_review_private_bill_payments.sql', 'list_reviewed_bill_payment_candidates');
+const paymentSaveDigest = migrationDigest(renewalMigration, 'save_reviewed_bill_payment_match');
 const paymentEvidenceDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_evidence');
 const paymentRetirementDigest = migrationDigest(renewalMigration, 'retire_reviewed_bill_payment_matches');
 const subscriptionPriceDigest = migrationDigest(renewalMigration, 'record_manual_subscription_price');
@@ -390,6 +394,10 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261225164000'
     ) and not exists (
       select 1 from (values
+        ('public.reviewed_bill_payment_amount(public.recurring_bill_plans,date)',
+          'bigint', 'sql', 'i', false, false, false, '${paymentAmountDigest}'),
+        ('public.reviewed_bill_payment_other_claim(public.recurring_bill_plans,public.transactions,date,date)',
+          'boolean', 'sql', 's', false, false, false, '${paymentClaimDigest}'),
         ('public.reviewed_bill_payment_evidence(public.recurring_bill_plans,public.recurring_bill_occurrences,public.accounts,public.transactions,date,uuid,text,boolean)',
           'public.reviewed_bill_payment_proof', 'sql', 's', true, false, true, '${paymentEvidenceDigest}'),
         ('public.retire_reviewed_bill_payment_matches()', 'trigger', 'plpgsql', 'v', false, true, false, '${paymentRetirementDigest}'),
@@ -482,6 +490,23 @@ export const releasedSchemaSql = `
       ) as payment
       left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(payment.signature)
       where rpc.oid is null or rpc.prokind <> 'f' or rpc.prosecdef <> payment.security_definer
+        or (rpc.proname in ('list_reviewed_bill_payment_candidates', 'save_reviewed_bill_payment_match') and (
+          rpc.proisstrict or rpc.prolang <> (select oid from pg_catalog.pg_language where lanname = 'plpgsql')
+          or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex')
+            <> case when rpc.proname = 'list_reviewed_bill_payment_candidates'
+                then '${paymentCandidatesDigest}' else '${paymentSaveDigest}' end
+          or exists (
+            select 1 from (values
+              ('public.reviewed_bill_payment_amount(public.recurring_bill_plans,date)'),
+              ('public.reviewed_bill_payment_evidence(public.recurring_bill_plans,public.recurring_bill_occurrences,public.accounts,public.transactions,date,uuid,text,boolean)'),
+              ('public.reviewed_bill_payment_other_claim(public.recurring_bill_plans,public.transactions,date,date)'),
+              ('public.current_reviewed_bill_payment_evidence(uuid,uuid)'),
+              ('public.list_reviewed_bill_payment_candidates(uuid,uuid,date,integer)')
+            ) dependency(signature)
+            where has_function_privilege(rpc.proowner, to_regprocedure(dependency.signature), 'EXECUTE') is not true
+          )
+          or (rpc.proname = 'save_reviewed_bill_payment_match' and ('TimeZone=UTC' = any(rpc.proconfig)) is not true)
+        ))
         or rpc.provolatile::text <> payment.volatility or rpc.prorettype <> 'record'::regtype or not rpc.proretset
         or rpc.proargnames is distinct from (payment.input_names || payment.output_names)
         or rpc.proargmodes is distinct from (

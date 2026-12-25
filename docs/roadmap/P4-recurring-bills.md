@@ -157,9 +157,10 @@ December spending. A possible payment stays in the forecast until it is
 confirmed or otherwise settled. Removing a reviewed match changes the
 subscription total and leaves the transaction intact.
 
-A price edit preserves previously confirmed charges. A final payment can
-post after cancellation if both its original and any rescheduled due date
-precede the cutoff.
+A price edit preserves previously confirmed charges. Renaming a detected
+subscription keeps its confirmed payment receipts and price history. A
+final payment can post after cancellation if both its original and any
+rescheduled due date precede the cutoff.
 
 Verify that a changed price preserves older charges, a payment removal
 updates the applicable month and an ended subscription shows only eligible
@@ -194,8 +195,9 @@ restore the price review from the Review tab.
 For a manual subscription, adoption starts the new price on the reviewed
 occurrence's original due date, even when the charge posts early or late,
 the occurrence moves, or you review it after the due date. A direct amount
-edit uses the household reporting day, subject to the last recorded price
-boundary. Earlier occurrences keep their prior expected price for matching.
+edit on a manual or detected subscription uses the household reporting day,
+subject to the last recorded price boundary. An occurrence with an original
+due date before that boundary keeps its prior expected price for matching.
 Upcoming estimates, forecasts, and reminders use the saved current price.
 
 A past charge still needs current, unique posted evidence. Matching uses
@@ -203,7 +205,9 @@ the effective date and respects account, currency, payee, skips, ignored
 payments, and competing claims. Removing or correcting a transaction can
 reopen its due date. A replacement at the historical price can match when
 it is eligible and unique. Changing the schedule's identity, such as its
-account, currency, payee, or cadence, clears incompatible price history.
+account, currency, or cadence, clears incompatible price history. For a
+manual subscription, changing the normalized payee can also clear that
+history.
 
 The reviewed write rechecks the payment, date, household, and schedule
 revision. An older or changed review cannot write that price boundary.
@@ -315,16 +319,21 @@ Payment matches** on a tracked bill. Choose **Match posted payment**.
 If Mintea already recognized a charge, choose **Review payment match**.
 Check the account, due date and posted charge before confirming.
 
-- The bill must use your active private account. A manually tracked
-  subscription can qualify. For one saved from an estimate, review
-  a later payment when a single matching charge has no competing claim.
-  Unsaved estimates, Family accounts and card statements use other reviews.
+- The bill must use an active private account you own. Manual bills and
+  subscriptions can qualify. Unsaved estimates, Family accounts and card
+  statements use other reviews.
 - Choose a posted debit for the exact amount and currency within seven
   days before or after the due date. A move changes that window. The
   original date still identifies the occurrence and its scheduled price.
-  The list shows up to 25 choices. Pending, hidden and transfer entries
-  are excluded.
-- Check the note or original description when charges look alike. For
+  Future-dated, pending, hidden and transfer entries are excluded.
+- For a subscription saved from an estimate, confirm a later unsplit debit
+  whose payee matches saved evidence or an earlier verified renewal. The
+  saved source payments already belong to the subscription. Confirmation
+  requires exactly one eligible debit with no competing claim. If another
+  debit qualifies during review, the confirmation fails and the date stays
+  open. Reopen the review once there is one eligible debit.
+- For manual bills and subscriptions, the list shows up to 25 choices.
+  Check the note or original description when charges look alike. For
   identical choices, open Activity and add a distinguishing note first.
   Canceling before confirmation leaves both records alone.
 - Confirming uses that charge once. It clears the due reminder and
