@@ -20,10 +20,9 @@ import {
 } from "@mintea/core";
 
 import { accountChoiceLabel, accountTypeLabels, type AccountQualifiers } from "../lib/accountDisambiguation";
-import { useBreakpoint } from "../lib/breakpoints";
 import { enterPickerResults, movePickerRadioFocus } from "../lib/choiceKeyboard";
 import { useTheme } from "../lib/theme";
-import { PickerBackdrop, PickerModal, usePickerReturnFocus } from "./PickerModal";
+import { PickerBackdrop, PickerModal, usePickerLayout, usePickerReturnFocus } from "./PickerModal";
 import { DecorativeIcon, IconBadge, Money } from "./ui";
 
 function lastFour(mask: AccountRow["mask"]) {
@@ -55,7 +54,7 @@ export function AccountPicker({
   returnFocusRef?: RefObject<unknown>;
   subtitle?: string;
 }) {
-  const { isWide, width, fontScale } = useBreakpoint();
+  const { bounds, width, fontScale, short, centered, surface, frameClassName, panelClassName } = usePickerLayout(visible);
   const { colors } = useTheme();
   const [search, setSearch] = useState("");
   const [panelWidth, setPanelWidth] = useState(0);
@@ -81,43 +80,37 @@ export function AccountPicker({
   };
   // Web releases pointer events before the animated modal releases its focus trap.
   // Dismiss immediately so the editor can keep focus when the user clicks it.
-  const animationType = !visible && (web || dismissWithoutAnimation) ? "none" : isWide ? "fade" : "slide";
+  const animationType = !visible && (web || dismissWithoutAnimation) ? "none" : centered ? "fade" : "slide";
 
   return (
     <PickerModal
-      surface={isWide ? "bg-ink-950/55" : "bg-ink-50 dark:bg-ink-950"}
+      surface={surface}
       aria-label="Choose an account"
       visible={visible}
-      transparent={isWide}
+      transparent
       animationType={animationType}
       onRequestClose={close}
       onDismiss={() => { restoreFocus(); onDismiss?.(); }}
     >
-      <View
-        className={`flex-1 ${
-          isWide
-            ? `items-center justify-center p-6 ${Platform.OS === "web" ? "bg-ink-950/55" : ""}`
-            : "bg-ink-50 dark:bg-ink-950"
-        }`}
-      >
-        {isWide ? <PickerBackdrop onPress={close} /> : null}
+      <View className={frameClassName} style={bounds}>
+        {centered ? <PickerBackdrop onPress={close} /> : null}
 
         <View
           accessibilityViewIsModal
           {...(web ? { onKeyDownCapture: enterPickerResults } : {})}
           onLayout={({ nativeEvent }) => setPanelWidth(nativeEvent.layout.width)}
-          className={`w-full overflow-hidden bg-ink-50 dark:bg-ink-950 ${
-            isWide
-              ? "max-h-[720px] max-w-xl rounded-3xl border border-ink-200 shadow-2xl dark:border-ink-800"
-              : "flex-1"
-          }`}
+          className={panelClassName}
         >
-          <View className="min-h-16 flex-row items-center gap-3 border-b border-ink-200 bg-white px-4 py-2.5 dark:border-ink-800 dark:bg-ink-900">
+          <View className={`shrink-0 flex-row items-center gap-3 border-b border-ink-200 bg-white px-4 dark:border-ink-800 dark:bg-ink-900 ${
+            short ? "py-1.5" : "min-h-16 py-2.5"
+          }`}>
             <Pressable
               onPress={close}
               accessibilityRole="button"
               accessibilityLabel="Close account picker"
-              className="h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700"
+              className={`shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-ink-50 hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 ${
+                short ? "h-[48px] w-[48px]" : "h-12 w-12"
+              }`}
             >
               <DecorativeIcon name="close" size={20} color={colors.textMuted} />
             </Pressable>
@@ -135,8 +128,10 @@ export function AccountPicker({
             </View>
           </View>
 
-          <View className="p-4 pb-3">
-            <View className="min-h-12 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white px-3 focus-within:border-mint-500 focus-within:ring-2 focus-within:ring-mint-500/20 dark:border-ink-700 dark:bg-ink-900">
+          <View className={short ? "shrink-0 px-4 py-2" : "shrink-0 p-4 pb-3"}>
+            <View className={`flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white px-3 focus-within:border-mint-500 focus-within:ring-2 focus-within:ring-mint-500/20 dark:border-ink-700 dark:bg-ink-900 ${
+              short ? "min-h-[48px]" : "min-h-12"
+            }`}>
               <DecorativeIcon name="search" size={18} color={colors.textMuted} />
               <TextInput
                 ref={searchInput}
@@ -146,9 +141,11 @@ export function AccountPicker({
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
-                autoFocus={isWide && web}
+                autoFocus={centered && web}
                 accessibilityLabel="Search accounts"
-                className="min-h-11 min-w-0 flex-1 py-2 text-base text-ink-900 outline-none dark:text-ink-50"
+                className={`min-w-0 flex-1 text-base text-ink-900 outline-none dark:text-ink-50 ${
+                  short ? "min-h-[44px] py-1" : "min-h-11 py-2"
+                }`}
               />
               {search ? (
                 <Pressable
@@ -158,7 +155,9 @@ export function AccountPicker({
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Clear account search"
-                  className="h-12 w-12 shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+                  className={`shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+                    short ? "h-[48px] w-[48px]" : "h-12 w-12"
+                  }`}
                 >
                   <DecorativeIcon
                     name="close-circle"
@@ -171,6 +170,7 @@ export function AccountPicker({
           </View>
 
           <FlatList
+            className="min-h-0 grow shrink"
             data={filtered}
             keyExtractor={(account) => account.id}
             keyboardShouldPersistTaps="handled"
