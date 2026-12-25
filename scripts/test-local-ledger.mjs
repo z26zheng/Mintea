@@ -23,12 +23,24 @@ const fixtureSql = `
       while (select paused from public.qa_capture_visibility_gate) loop
         perform pg_sleep(0.025);
       end loop;
+      if tg_table_name = 'manual_transaction_requests' then
+        -- Let the reviewed move start while the authorization is valid,
+        -- then expire it immediately before we release the capture lock.
+        new.pending_move_expires_at := clock_timestamp();
+      end if;
     end if;
     return new;
   end;
   $$;
   create trigger qa_pause_capture_visibility_change after update of visibility on public.accounts
     for each row when (old.visibility is distinct from new.visibility)
+    execute function public.qa_pause_capture_visibility_change();
+
+  create trigger qa_expire_held_move before update of pending_move_expires_at on public.manual_transaction_requests
+    for each row when (old.pending_move_review is not null and new.pending_move_review = old.pending_move_review)
+    execute function public.qa_pause_capture_visibility_change();
+  create trigger qa_pause_move after update of account_id on public.transactions
+    for each row when (old.account_id is distinct from new.account_id)
     execute function public.qa_pause_capture_visibility_change();
 
   create function public.qa_capture_visibility_lock_state() returns jsonb language sql as $$
@@ -703,6 +715,89 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     return writing;
   }
   const rowsNamed = (description) => owner.from('transactions').select('id,account_id,amount_cents').eq('description', description).then(resultData);
+  // Keep these purchases separate from the bulk-edit and transfer fixtures.
+  const { fetchManualTransactionMoveTargets, prepareManualTransactionMove, moveManualTransaction,
+    checkManualTransactionMove } = await source('transactionEditor');
+  const pocket = await account(owner, householdId, 'Private pocket', 'private');
+  const wallet = await account(owner, householdId, 'Private wallet', 'private');
+  async function preparePurchase(name) {
+    const { transaction_id: id } = await expense(owner, pocket, name);
+    const entry = await fetchTransaction(owner, id, signal);
+    const choices = await fetchManualTransactionMoveTargets(owner, entry, signal);
+    const target = choices.find((choice) => choice.destination_id === wallet.id);
+    assert.ok(target);
+    return { id, revision: entry.updated_at, target };
+  }
+  const selection = await preparePurchase('Fictional move with a lost reply');
+  const oldReview = await prepareManualTransactionMove(owner, selection, signal);
+  const secondSession = client(readers.owner);
+  const freshReview = await prepareManualTransactionMove(secondSession, selection, signal);
+  assert.notEqual(oldReview.requestId, freshReview.requestId);
+  for (const retired of [oldReview, { ...freshReview, requestId: randomUUID() }]) {
+    assert.equal(await checkManualTransactionMove(owner, retired, signal), 'retired');
+    await assert.rejects(moveManualTransaction(owner, retired, signal), stale);
+  }
+  assert.equal(await checkManualTransactionMove(owner, freshReview, signal), 'unconfirmed');
+  assert.equal((await fetchTransaction(owner, selection.id, signal)).account_id, pocket.id);
+  const lostMove = loseReply('move_manual_transaction');
+  await setVisibilityGate(true);
+  const moving = moveManualTransaction(client(readers.owner, lostMove.adapt), freshReview, signal)
+    .then(() => ({ ok: true }), (error) => ({ error }));
+  let checking;
+  try {
+    await waitForVisibilityLock('held', 'The reviewed move did not hold the transaction row');
+    checking = checkManualTransactionMove(secondSession, freshReview, signal)
+      .then((value) => ({ value }), (error) => ({ error }));
+    await waitForVisibilityLock('blocked', 'The outcome check did not wait for the in-flight move');
+  } finally {
+    if (!signal.aborted) await setVisibilityGate(false);
+  }
+  assert.ok((await moving).error);
+  assert.equal(lostMove.committed, true);
+  assert.deepEqual(await checking, { value: 'moved' });
+  const moved = await fetchTransaction(owner, selection.id, signal);
+  assert.equal(moved.account_id, wallet.id);
+  assert.equal(await moveManualTransaction(owner, freshReview, signal), selection.id);
+  assert.deepEqual(await fetchTransaction(owner, selection.id, signal), moved);
+  assert.equal(await checkManualTransactionMove(member, freshReview, signal), 'retired');
+  assert.deepEqual(resultData(await member.from('transactions').select('id').eq('id', selection.id)), []);
+  console.log('Passed superseded move rejection, concurrent receipt check, lost reply, exact replay and private reader isolation.');
+
+  const expiringSelection = await preparePurchase('Fictional purchase held until review expires');
+  const expiring = await prepareManualTransactionMove(owner, expiringSelection, signal);
+  await setVisibilityGate(true);
+  const expiringReceipt = service.from('manual_transaction_requests')
+    .update({ pending_move_expires_at: new Date(Date.now() + 600_000).toISOString() })
+    .eq('transaction_id', expiring.id).select('transaction_id').then((result) => result);
+  let queuedMove;
+  try {
+    await waitForVisibilityLock('held', 'The fixture did not hold the move authorization');
+    queuedMove = moveManualTransaction(secondSession, expiring, signal)
+      .then(() => ({ ok: true }), (error) => ({ error }));
+    await waitForVisibilityLock('blocked', 'The move did not wait for its authorization');
+  } finally {
+    if (!signal.aborted) await setVisibilityGate(false);
+  }
+  assert.deepEqual(resultData(await expiringReceipt), [{ transaction_id: expiring.id }]);
+  assert.equal((await queuedMove).error?.code, stale.code);
+  assert.equal(await checkManualTransactionMove(owner, expiring, signal), 'retired');
+  assert.equal((await fetchTransaction(owner, expiring.id, signal)).account_id, pocket.id);
+  const afterExpiry = await prepareManualTransactionMove(owner, expiringSelection, signal);
+  assert.notEqual(afterExpiry.requestId, expiring.requestId);
+  await assert.rejects(moveManualTransaction(secondSession, expiring, signal), stale);
+  assert.equal(await checkManualTransactionMove(owner, afterExpiry, signal), 'unconfirmed');
+  console.log('Passed expiration while waiting for the capture lock and rejection after a new review.');
+
+  const heldSelection = await preparePurchase('Fictional private move during a sharing change');
+  const held = await prepareManualTransactionMove(owner, heldSelection, signal);
+  const moveRace = await writeWhileChangingSharing(wallet.id, 'family',
+    () => moveManualTransaction(secondSession, held, signal));
+  assert.equal(moveRace.error?.code, stale.code);
+  assert.equal(await checkManualTransactionMove(owner, held, signal), 'retired');
+  assert.equal((await fetchTransaction(owner, held.id, signal)).account_id, pocket.id);
+  assert.deepEqual(resultData(await member.from('transactions').select('id').eq('id', held.id)), []);
+  console.log('Passed rejection of a private purchase move after waiting for a concurrent Family sharing change.');
+
   const { prepareCsvImport } = await source('import');
   const bankDestination = await account(owner, householdId, 'Private statement fixture account', 'private');
   const statementDescription = 'Fictional purchase reviewed for a private account';
