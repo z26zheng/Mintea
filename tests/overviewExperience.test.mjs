@@ -552,7 +552,7 @@ test('phone quick actions give the review queue priority and keep full accessibl
     assert.equal(row.children.length, 3);
     const controls = [...buttons.values()];
     assert.deepEqual([...buttons.keys()], ['Add transaction', '3+ transactions to review']);
-    assert.ok(buttons.get('Add transaction').className.includes('web:!min-w-[5.5rem]'));
+    assert.ok(buttons.get('Add transaction').className.includes(width >= 380 ? 'web:!min-w-[7rem]' : 'web:!min-w-[5.5rem]'));
     assert.ok(buttons.get('3+ transactions to review').className.includes('web:!min-w-[3.75rem]'));
     assert.ok(buttons.get('Add transaction').children[1].props.className.includes('web:!leading-5'));
     assert.ok(controls.every(({ className }) =>
@@ -2623,6 +2623,11 @@ test('tapping the compact plot opens it while dragging, cancelling, and multitou
 });
 
 test('partial balance coverage reserves the title height before a point is inspected', () => {
+  const zoomed = renderBalanceChart('web', { webTextScale: 2 });
+  zoomed().layout({ nativeEvent: { layout: { width: 308 } } });
+  assert.ok(zoomed().title.props.className.includes('web:min-h-[3.75rem]'));
+  zoomed().chart.onKeyDown({ key: 'End', preventDefault() {} });
+  assert.ok(zoomed().title.props.className.includes('web:min-h-[3.75rem]'));
   for (const [platform, fontScale] of [['web', 1], ['android', 1], ['ios', 2]]) {
     const render = renderBalanceChart(platform, {}, fontScale);
     render().layout({ nativeEvent: { layout: { width: 320 } } });

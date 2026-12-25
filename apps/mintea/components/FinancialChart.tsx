@@ -70,6 +70,7 @@ export function FinancialChart({
   forecast = false,
   height = 200,
   featured = false,
+  webTextScale = 1,
   overviewPreview = false,
   onExplorePreview,
   takeTransition,
@@ -89,6 +90,7 @@ export function FinancialChart({
   forecast?: boolean;
   height?: number;
   featured?: boolean;
+  webTextScale?: number;
   overviewPreview?: boolean;
   onExplorePreview?: () => void;
   takeTransition?: () => boolean;
@@ -288,7 +290,8 @@ export function FinancialChart({
   const spanDays = (Date.parse((series.at(-1)?.date ?? '') + 'T00:00:00Z') -
     Date.parse((series[0]?.date ?? '') + 'T00:00:00Z')) / 86_400_000;
   const sparseDates = balanceLine && spanDays > series.length - 1;
-  const axisWidth = featured ? width / Math.max(1, fontScale) : width;
+  const labelScale = Math.max(1, fontScale, webTextScale);
+  const axisWidth = featured ? width / labelScale : width;
   const tickCount = Math.min(series.length, sparseDates ? 2 : axisWidth >= 560 ? 5 : axisWidth >= 320 ? 3 : 2);
   const tickIndices = tickCount < 2 ? [] : [...new Set(Array.from({ length: tickCount }, (_, i) => {
     if (balanceLine && plot) return nearestPlotMarker(PADDING.left + i * plot.innerWidth / (tickCount - 1), plot.points) ?? 0;
@@ -391,7 +394,7 @@ export function FinancialChart({
   const partialCoverage = useMemo(() => series.some(({ coverage }) =>
     coverage && coverage.coveredAccounts < coverage.eligibleAccounts), [series]);
   const titleLines = !featured || includeZero || !canInspect || !series[0]?.coverage ? 1
-    : partialCoverage ? (axisWidth < 195 ? 4 : axisWidth < 280 ? 3 : axisWidth < 480 ? 2 : 1)
+    : partialCoverage ? (axisWidth < 148 ? 4 : axisWidth < 212 ? 3 : axisWidth < 360 ? 2 : 1)
     : axisWidth < 260 ? 2 : 1;
   const titleSpace = titleLines === 4 ? 'web:min-h-20' : titleLines === 3 ? 'web:min-h-[3.75rem]'
     : titleLines === 2 ? 'web:min-h-10' : '';
@@ -625,7 +628,7 @@ export function FinancialChart({
         {story}
       </Text>
       {overviewPreview ? comparison : featured ? (
-        <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, 44 * fontScale) }}>
+        <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, 44 * labelScale) }}>
           {!active ? (
             <View onLayout={(event) => setComparisonHeight(Math.max(24, event.nativeEvent.layout.height))}>{comparison}</View>
           ) : activeStatus ? (

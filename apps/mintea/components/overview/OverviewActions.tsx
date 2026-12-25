@@ -57,7 +57,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
       <View className="min-w-0 max-w-full gap-1.5">
         <View accessibilityLabel="Quick actions" className="max-w-full flex-row flex-wrap items-stretch gap-1.5">
           <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={addLabel} onPress={add}
-            className={`${touch} max-w-[192px] ${compact ? 'grow' : 'flex-[1.15] web:!min-w-[5.5rem]'} bg-mint-600 hover:bg-mint-700 active:bg-mint-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
+            className={`${touch} max-w-[192px] web:!max-w-[12rem] ${compact ? 'grow' : showIcons ? 'flex-[1.15] web:!min-w-[7rem]' : 'flex-[1.15] web:!min-w-[5.5rem]'} bg-mint-600 hover:bg-mint-700 active:bg-mint-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
             {showIcons ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
             <Text className={`${text} text-white`}>{shownAdd}</Text>
           </Pressable>
@@ -68,7 +68,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
             <Text className={`${text} text-mint-900 dark:text-mint-100`}>{compact ? visibleCount : compactQueueLabel}</Text>
           </Pressable> : !weeklyInTools ? (
             <Pressable accessibilityRole="button" accessibilityLabel={weeklyReviewLabel} onPress={weekly}
-              className={`${touch} max-w-[148px] flex-1 web:!min-w-[4rem] border border-ink-200 bg-white hover:bg-ink-50 active:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
+              className={`${touch} max-w-[148px] web:!max-w-[10rem] flex-1 ${showIcons ? 'web:!min-w-[5.5rem]' : 'web:!min-w-[4rem]'} border border-ink-200 bg-white hover:bg-ink-50 active:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
               {showIcons ? <Ionicons name="calendar-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
               <Text className={`${text} text-ink-900 dark:text-ink-50`}>{weeklyReviewLabel}</Text>
             </Pressable>
