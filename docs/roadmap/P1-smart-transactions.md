@@ -164,7 +164,9 @@ A changed account or transaction requires a fresh review.
 If the reply is lost, choose **Check saved transaction**. Closing and
 reopening the editor or adding another account leaves the request open.
 Mintea refreshes both accounts before it offers **Retry move** for the
-original request. If a rename or another change invalidates that request,
+original request. A failed check or an unrelated edit, such as a new memo,
+keeps the move open. Check again when the connection returns.
+If a rename or another change invalidates that request,
 the server retires it before allowing a fresh review. A delayed copy of
 the old request can no longer move the purchase.
 
