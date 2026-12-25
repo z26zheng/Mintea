@@ -56,6 +56,41 @@ test('Undo restores the same private manual entry, its visibility and tags exact
   assert.equal((await remove(db, entry, accountRevision, request))[0].status, 'restored');
 }));
 
+test('undoing a removal leaves a move prepared before that removal retired', () => scenario(async (db) => {
+  const entry = await capture(db);
+  const destination = randomUUID();
+  await rows(db, `insert into accounts (id, household_id, owner_user_id, name, type, is_manual, visibility, currency)
+    values ($1, $2, $3, 'Wallet', 'depository', true, 'private', 'CAD')`, [destination, home, owner]);
+  const moveArgs = (reviewed) => asUser(db, owner, async () => {
+    const [target] = await rows(db, `select source_id, source_revision::text, destination_id, destination_revision::text
+      from preview_manual_transaction_move($1, $2)`, [reviewed.id, reviewed.revision]);
+    return [reviewed.id, reviewed.revision, target.source_id, target.source_revision, target.destination_id, target.destination_revision];
+  });
+  const prepareMove = (args) => asUser(db, owner, async () =>
+    (await rows(db, 'select prepare_manual_transaction_move($1,$2,$3,$4,$5,$6) as id', args))[0].id);
+  const move = (args, requestId) => asUser(db, owner, async () =>
+    (await rows(db, 'select move_manual_transaction($1,$2,$3,$4,$5,$6,$7) as id', [...args, requestId]))[0].id);
+  const original = await moveArgs(entry);
+  const interrupted = await prepareMove(original);
+  assert.ok(interrupted);
+
+  const removal = randomUUID();
+  await remove(db, entry, await preview(db, entry), removal);
+  await undo(db, entry, removal);
+  const restored = await revision(db, entry.id);
+  assert.notEqual(restored.revision, entry.revision);
+  assert.equal(await move(original, interrupted), null);
+  assert.equal((await entryState(db, restored)).account_id, card);
+
+  const revised = await moveArgs(restored);
+  assert.equal(await move(revised, interrupted), null);
+  const requestId = await prepareMove(revised);
+  assert.ok(requestId);
+  assert.notEqual(requestId, interrupted);
+  assert.equal(await move(revised, requestId), entry.id);
+  assert.equal((await entryState(db, restored)).account_id, destination);
+}));
+
 test('Undo excludes Family, provider, split, transferred and receipt-bearing entries and legacy tombstones', () => scenario(async (db) => {
   const shared = await capture(db, cash);
   const transfer = await capture(db, card, cash);

@@ -825,7 +825,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     throw new Error('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');
   }
   if (schema[0].transaction_move_check_guard !== true) {
-    throw new Error('Could not verify the transaction move recovery migration and RPC. Keep the current workers in place.');
+    throw new Error('Could not verify the transaction move recovery migrations and RPCs. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
