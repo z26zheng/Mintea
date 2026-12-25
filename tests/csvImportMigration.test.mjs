@@ -783,6 +783,39 @@ async function applyBankStatement(db, data, {
     approved, possible, overrides, pending, previousRequestId])).rows[0];
 }
 
+test('adjacent-day statements flag punctuation variants without merging unrelated payees or references', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,original_description,currency)
+    values ($1,$2,'2026-12-21',-1250,'Acme Market',null,'CAD'),
+      ($1,$2,'2026-12-21',-1725,'My grocery label','NORTHSIDE-GROCERY #204','CAD'),
+      ($1,$2,'2026-12-21',-3800,'!?!',null,'CAD'),
+      ($1,$2,'2026-12-21',-4250,'#1234',null,'CAD'),
+      ($1,$2,'2026-12-21',-4900,'---',null,'CAD'),
+      ($1,$2,'2026-12-21',3400,'Depot Market',null,'CAD'),
+      ($1,$2,'2026-12-21',-5200,'Baker Shop',null,'USD'),
+      ($1,$2,'2026-12-22',-1900,'Far Shop',null,'CAD'),
+      ($1,$3,'2026-12-21',-5300,'Other Account Market',null,'CAD')`, [household, statementDestination, account]);
+  const data = [
+    statementRow(2, -1250, 'ACME-MARKET'),
+    statementRow(3, -1250, 'Acme Pharmacy'),
+    { ...statementRow(4, -1725, 'Imported grocery label'), original_description: 'Northside Grocery #204' },
+    { ...statementRow(5, -1725, 'Imported grocery label'), original_description: 'Northside Grocery #205' },
+    statementRow(6, -3800, '?!!'),
+    statementRow(7, -4250, '1234'),
+    statementRow(8, -4900, '---'),
+    statementRow(9, -3400, 'Depot-Market'),
+    statementRow(10, -5200, 'Baker-Shop'),
+    statementRow(11, -1900, 'Far-Shop'),
+    statementRow(12, -5300, 'Other-Account Market'),
+  ];
+  await asOwner(db);
+  const preview = await applyBankStatement(db, data);
+  assert.deepEqual(preview.possible_match_lines, [2, 4, 8]);
+  assert.deepEqual(preview.new_lines, [3, 5, 6, 7, 9, 10, 11, 12]);
+  assert.deepEqual(preview.exact_match_lines, []);
+  assert.equal(preview.inserted_count, 0);
+}));
+
 test('manual statements review adjacent-day duplicates and same-day lookalikes, with exact Mintea request recovery', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
   await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,original_description,currency)

@@ -124,8 +124,8 @@ begin
   possible_lines := preview.possible_match_lines;
   if manual_account then
     -- Statement posting dates and the household's reporting dates may
-    -- differ by a day. Only a signed amount and matching description can
-    -- make that adjacent-date row a possible match.
+    -- differ by a day. Require the same signed amount and description words
+    -- before offering an adjacent-date row for review.
     select array(
       select row.line from jsonb_to_recordset(p_rows) as row(line integer, date date, description text, original_description text, amount_cents bigint)
       where row.line = any(preview.new_lines) and row.date between date '1000-01-01' and date '9999-12-31'
@@ -135,10 +135,24 @@ begin
             and tx.currency = destination.currency and tx.amount_cents = row.amount_cents
             and tx.date between row.date - 1 and row.date + 1 and tx.date <> row.date
             and not tx.is_pending and tx.deleted_at is null and tx.parent_id is null
-            and (lower(regexp_replace(btrim(tx.description), '\s+', ' ', 'g')) =
-              lower(regexp_replace(btrim(row.description), '\s+', ' ', 'g'))
-              or lower(regexp_replace(btrim(coalesce(nullif(btrim(tx.original_description), ''), tx.description)), '\s+', ' ', 'g')) =
-              lower(regexp_replace(btrim(coalesce(nullif(btrim(row.original_description), ''), row.description)), '\s+', ' ', 'g')))
+            and exists (
+              select 1
+              from (values
+                (tx.description, row.description),
+                (coalesce(nullif(btrim(tx.original_description), ''), tx.description),
+                  coalesce(nullif(btrim(row.original_description), ''), row.description))
+              ) labels(stored, incoming)
+              cross join lateral (select
+                lower(regexp_replace(btrim(labels.stored), '\s+', ' ', 'g')) as stored,
+                lower(regexp_replace(btrim(labels.incoming), '\s+', ' ', 'g')) as incoming
+              ) folded
+              cross join lateral (select
+                btrim(regexp_replace(folded.stored, '[[:space:][:punct:]]+', ' ', 'g')) as stored,
+                btrim(regexp_replace(folded.incoming, '[[:space:][:punct:]]+', ' ', 'g')) as incoming
+              ) words
+              where folded.stored = folded.incoming
+                or (words.incoming ~ '[[:alpha:]]' and words.stored = words.incoming)
+            )
         )
       order by row.line
     ) into nearby_lines;
