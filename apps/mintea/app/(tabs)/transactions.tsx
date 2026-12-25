@@ -337,11 +337,15 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     activityWidth / textScale >= 560;
   const phoneToolbar = isCompact && layout.phoneToolbar && !accountActivity;
   const compactEntryActions = isCompact && !accountActivity && activityWidth / textScale < 376;
+  const narrowText = compactEntryActions && activityWidth / textScale < 192;
+  const compactHeading = narrowText
+    ? 'min-w-0 max-w-full grow text-2xl leading-7 font-semibold tracking-[-1px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
+    : `${compactPageTitle} grow`;
   const compactTarget = compactEntryActions ? 'web:!min-h-[44px] web:!min-w-[44px]' : '';
   const stackSearchControls = layout.stackSearchControls && !phoneToolbar;
   const showEntryLabels = layout.showControlLabels && !shortLandscape;
   const showToolbarLabels = layout.showControlLabels || layout.showCompactControlLabels;
-  const showFilterLabel = compactEntryActions || showToolbarLabels || !stackSearchControls;
+  const showFilterLabel = !narrowText && (compactEntryActions || showToolbarLabels || !stackSearchControls);
   const toolbarControlWidth = stackSearchControls ? 'flex-1 px-1.5' : phoneToolbar ? 'shrink-0 px-1.5' : 'px-2.5';
   const queryClient = useQueryClient();
   const desktopFilters = Platform.OS === 'web' && isWide;
@@ -1756,7 +1760,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
         style={{ maxHeight: '78%', flexGrow: 0 }} alwaysBounceVertical={false}>
         <View className={isCompact && !accountActivity ? `${compactPageRow} px-4 ${shortLandscape ? 'py-2' : 'pt-4 pb-2'} ${compactEntryActions ? 'web:!px-[16px] web:!gap-[6px]' : ''}` : `flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
           {!accountActivity ? (
-            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={isCompact ? `${compactPageTitle} grow` : `min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
+            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={isCompact ? compactHeading : `min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
               Transactions
             </Text>
           ) : null}

@@ -888,7 +888,7 @@ test('Transactions offers a named import path and keeps Add one click away on de
       props.children.some((node) => node?.props?.children === 'Transactions'));
     // The UI proxy returns the export name for the shared phone styles.
     assert.match(header.props.className, width < 768 ? /compactPageRow px-4/ : /flex-wrap/);
-    if (width < 768) assert.match(header.props.children[0].props.className, /compactPageTitle/);
+    if (width < 768) assert.match(header.props.children[0].props.className, fontScale === 2 ? /text-2xl/ : /compactPageTitle/);
     const [, profile, actions] = header.props.children;
     assert.equal(profile.type, 'ProfileShortcut');
     assert.deepEqual(profile.props, { placement: 'header', current: 'transactions' });
@@ -3170,6 +3170,10 @@ test('phone Activity keeps touch targets, saved search return and selection avai
       ['Refresh transactions', 'Import transactions', 'Select transactions']);
     const savedSearches = screen.action('Saved searches');
     const tools = [...header.props.children.filter(Boolean), ...actions.props.children, screen.action('Transaction filters'), savedSearches];
+    const title = screen.find(({ props }) => props['aria-level'] === 1 && props.children === 'Transactions');
+    assert.match(title.props.className, /text-2xl/);
+    assert.equal(renderedText(screen.action('Transaction filters')), '');
+    assert.equal(screen.action('Search transactions').props.placeholder, 'Search');
     for (const { props } of tools) {
       assert.match(props.className, /min-h-11 min-w-11.*ios:min-h-\[44px\] ios:min-w-\[44px\]/);
       assert.match(props.className, /android:min-h-\[48px\] android:min-w-\[48px\]/);

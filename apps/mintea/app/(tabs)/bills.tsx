@@ -172,7 +172,9 @@ export default function Bills() {
   const consumedOverview = useRef<string | null>(null);
   const { colors } = useTheme();
   const { width } = useBreakpoint();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale: deviceScale } = useWindowDimensions();
+  const [webTextScale, setWebTextScale] = useState(1);
+  const fontScale = Math.max(1, deviceScale, webTextScale);
   const [contentWidth, setContentWidth] = useState(0);
   const layoutWidth = contentWidth || width;
   const stackHeader = layoutWidth < 400 * fontScale;
@@ -1311,6 +1313,8 @@ export default function Bills() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+      {Platform.OS === 'web' ? <View testID="bills-text-scale" pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+        onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} /> : null}
       <ScrollView
         ref={scroll}
         onTouchStart={Platform.OS === 'web' ? undefined : () => {
@@ -1325,7 +1329,7 @@ export default function Bills() {
           <RefreshControl refreshing={recurring.isRefreshing} onRefresh={refreshBills} tintColor={colors.accent} />
         }
       >
-        <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-5 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
+        <View ref={scrollContent} testID="bills-workspace" collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-5 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
           onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
           <View className={stackHeader ? 'gap-2' : 'flex-row flex-wrap items-center justify-between gap-3'}>
             <View className={stackHeader ? 'flex-row flex-wrap items-center justify-between gap-3' : 'min-w-0 max-w-full shrink flex-row flex-wrap items-center gap-3'}>
@@ -1337,7 +1341,7 @@ export default function Bills() {
             </View>
             <View className={`max-w-full flex-row flex-wrap gap-2 ${compactActions ? 'items-stretch' : 'items-center'}`}>
               {recurring.hasScope ? <Button ref={requestsTrigger} label={billFollowUp.hasFollowUp ? 'Review bill requests' : 'Bill requests'}
-                className={compactActions ? 'flex-1 !px-2' : undefined}
+                className={compactActions ? billFollowUp.hasFollowUp ? 'flex-[1.35] !px-2' : 'flex-1 !px-2' : undefined}
                 variant="secondary" disabled={!requestsReady} onPress={() => {
                   if (requestsReady && isCurrentSession()) openDialog({ kind: 'assisted-history', initialFollowUp: billFollowUp.hasFollowUp });
                 }} /> : null}

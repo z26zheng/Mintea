@@ -922,8 +922,10 @@ test('request history waits for a verified scope and remains reachable when sche
 });
 
 test('the narrow Bills header places refresh with the title and preserves the labeled actions', () => {
-  for (const [width, fontScale, compact] of [[320, 1, true], [320, 2, false], [560, 2, false]]) {
+  for (const [width, fontScale, markerWidth, compact] of [[320, 1, 16, true], [320, 2, 16, false], [560, 2, 16, false], [320, 1, 32, false]]) {
     const ui = workspace({ platform: 'web', width, fontScale, historyStatus: 'ready' });
+    ui.render().all('View').find(({ testID }) => testID === 'bills-text-scale')
+      .onLayout({ nativeEvent: { layout: { width: markerWidth } } });
     const upcoming = ui.render();
     const keyboardOrder = [
       upcoming.position('Pressable', 'Refresh bills'), upcoming.position('ProfileShortcut'),
@@ -968,7 +970,7 @@ test('the compact Bills follow-up cue and ordinary history share one trigger and
   const action = before.find('Button', 'Review bill requests');
   const target = ui.control();
   action.ref.current = target;
-  assert.equal(action.className, 'flex-1 !px-2');
+  assert.equal(action.className, 'flex-[1.35] !px-2');
   assert.equal(before.find('Button', 'Bill requests'), undefined);
   assert.equal(before.parent('Button', 'Review bill requests'), before.parent('FamilyBillSchedules'));
   action.onPress();
@@ -1370,7 +1372,8 @@ test('Upcoming and Subscriptions agree on duplicate counts for the verified read
 test('Upcoming offers one calendar action in both the compact and side-by-side empty states', () => {
   for (const [width, contentWidth] of [[320, 320], [1440, 1120]]) {
     const ui = workspace({ platform: 'web', width, historyStatus: 'ready' });
-    ui.render().all('View').find(({ onLayout }) => onLayout).onLayout({ nativeEvent: { layout: { width: contentWidth } } });
+    ui.render().all('View').find(({ testID }) => testID === 'bills-workspace')
+      .onLayout({ nativeEvent: { layout: { width: contentWidth } } });
     const page = ui.render();
     const inlineCalendar = contentWidth >= 1040;
     assert.equal(Boolean(page.find('BillCalendar')), inlineCalendar);
@@ -1451,7 +1454,8 @@ test('paid and skipped confirmations open the exact updated occurrence and retur
     const wide = status === 'paid';
     const ui = workspace({ historyStatus: 'ready', bills: [bill], events: [other, due], width: wide ? 1440 : 393 });
     if (wide) {
-      ui.render().all('View').find(({ onLayout }) => onLayout).onLayout({ nativeEvent: { layout: { width: 1120 } } });
+      ui.render().all('View').find(({ testID }) => testID === 'bills-workspace')
+        .onLayout({ nativeEvent: { layout: { width: 1120 } } });
       ui.render().find('BillCalendar').onSelect(today);
     }
     const pending = Promise.withResolvers();
