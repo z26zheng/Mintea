@@ -66,8 +66,12 @@ function reviewedMoveResult(result: { data: string | null; error: { message: str
 export async function prepareManualTransactionMove(
   client: MinteaClient, selection: MoveSelection, signal: RequestSignal,
 ): Promise<ReviewedManualTransactionMove> {
+  const generation = selection.target.review_generation;
+  if (!Number.isSafeInteger(generation) || generation < 0 || generation > 2_147_483_647) {
+    throw Object.assign(new Error('Review the move again.'), { code: '40001' });
+  }
   const requestId = reviewedMoveResult(await client.rpc('prepare_manual_transaction_move',
-    moveSelectionArgs(selection)).abortSignal(signal));
+    { ...moveSelectionArgs(selection), p_review_generation: generation }).abortSignal(signal));
   return { ...selection, requestId };
 }
 

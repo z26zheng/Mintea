@@ -139,7 +139,7 @@ strong evidence to cover an adjacent-day charge. One posted purchase
 can explain only one line. A changed preview requires a fresh review.
 Saved receipts still replay.
 
-The release gate requires schema contract `20261225161000` after 244
+The release gate requires schema contract `20261225161000` after 245
 migrations and the matching Edge revision. The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.
