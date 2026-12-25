@@ -272,25 +272,23 @@ test('closing a private bill request confirms that no provider outcome was recor
 
 test('web and native copy or save only the generated request and private evidence checklist', async () => {
   for (const platform of ['web', 'ios', 'android']) {
-    const fixture = harness('BillPrivateRequest', { platform });
-    const render = () => fixture.render('BillPrivateRequest', { kind: 'cancel' });
-    assert.match(render().text, /Cancellation request template/);
-    render().get('Pressable', 'button').onPress();
-    render().get('Button', 'Copy request').onPress();
-    await flush();
-    assert.deepEqual(fixture.calls.copies, [concierge.assistedBillRequest('cancel')]);
-    render().get('Button', 'Save request file').onPress();
-    await flush();
-    assert.deepEqual(fixture.calls.saves, [['cancellation-request.txt', concierge.assistedBillRequestFile('cancel'), 'text/plain']]);
-    assert.match(render().text, platform === 'web' ? /Download started/ : /device’s share sheet/);
+    for (const [kind, label, filename] of [
+      ['cancel', 'Cancellation request template', 'mintea-cancellation-request.txt'],
+      ['negotiate', 'Lower-price request template', 'mintea-lower-price-request.txt'],
+    ]) {
+      const fixture = harness('BillPrivateRequest', { platform });
+      const render = () => fixture.render('BillPrivateRequest', { kind });
+      assert.ok(render().text.includes(label));
+      render().get('Pressable', 'button').onPress();
+      render().get('Button', 'Copy request').onPress();
+      await flush();
+      assert.deepEqual(fixture.calls.copies, [concierge.assistedBillRequest(kind)]);
+      render().get('Button', 'Save request file').onPress();
+      await flush();
+      assert.deepEqual(fixture.calls.saves, [[filename, concierge.assistedBillRequestFile(kind), 'text/plain']]);
+      assert.match(render().text, platform === 'web' ? /Download started/ : /device’s share sheet/);
+    }
   }
-  const negotiation = harness('BillPrivateRequest');
-  const render = () => negotiation.render('BillPrivateRequest', { kind: 'negotiate' });
-  assert.match(render().text, /Lower-price request template/);
-  render().get('Pressable', 'button').onPress();
-  render().get('Button', 'Copy request').onPress();
-  await flush();
-  assert.deepEqual(negotiation.calls.copies, [concierge.assistedBillRequest('negotiate')]);
 });
 
 test('offer review includes total cost and material terms without accepting or saving a schedule', async () => {

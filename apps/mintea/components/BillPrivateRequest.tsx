@@ -31,7 +31,7 @@ export function BillPrivateRequest({ kind, fullWidth = false }: { kind: Assisted
         await copyBillRequest(assistedBillRequest(kind));
         if (active.current) setFeedback('Request copied.');
       } else {
-        const filename = kind === 'cancel' ? 'cancellation-request.txt' : 'lower-price-request.txt';
+        const filename = kind === 'cancel' ? 'mintea-cancellation-request.txt' : 'mintea-lower-price-request.txt';
         const started = await saveTextFile(filename, assistedBillRequestFile(kind), 'text/plain', () => active.current);
         if (active.current && started) setFeedback(Platform.OS === 'web' ? 'Download started.' : 'Choose a private destination in your device’s share sheet.');
       }
