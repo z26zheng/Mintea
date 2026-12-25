@@ -69,7 +69,9 @@ See the [small-screen verification results](PRODUCT_REVIEW.md#daily-use-on-small
   **View accounts** below the preview. Tap to expand and leave vertical
   scrolling and pinch zoom alone. A keyboard user can expand the same
   chart, inspect posted and carried values, then collapse it.
-- Compare net income and spending on a common scale. Keep exact amounts
+- Compare net income and spending on a common scale when both have
+  activity. When only one side has movement, show the two amounts and
+  entry count without a redundant full-width bar. Keep exact amounts
   in text and let **View report** wrap before splitting a month name.
   Preserve the same period and reporting currency when opening the report.
 - On a populated Overview, show recent activity beside net worth when
@@ -100,6 +102,8 @@ See the [small-screen verification results](PRODUCT_REVIEW.md#daily-use-on-small
   bank connections** before suggesting another way to add the account.
 - Keep the account picker open through a reading pause. Returning from
   first-day setup should land on Overview when its original action disappears.
+- Keep the latest seven-day report action with its date range. Leave
+  prior-week figures and their retry action together.
 - Label **Add transaction** and **Weekly review** on phones. Keep visibility,
   layout and refresh controls together. Reflow the actions when text grows.
   Show setup first for a new household. Keep the balance action above the

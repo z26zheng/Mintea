@@ -36,6 +36,19 @@ The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank 
 
 ### Daily use on small screens, December 25
 
+At `ce943aac`, an Overview with posted activity and no review queue
+fit Add, Weekly review, privacy and Tools in one row at 390 pixels. At
+320 pixels and 200% text, Tools opened Weekly review and Escape restored
+focus. A queued purchase took the direct slot. In a desktop and phone
+month with spending only, net cash flow was −$38.49 from two entries.
+
+A WebKit session opened a prior CAD report, then followed **Open latest
+7 days in Reports** from the USD weekly review. The request used the
+latest seven dates and USD. The drilldown showed the single $11.25
+purchase, excluding both prior purchases. The other five WebKit scenarios
+covered Activity, Bills, tablet navigation, balances and private export.
+Both workspace type checks and 513 focused tests passed.
+
 At `bcf4b632`, four WebKit scenarios covered Activity, Bills, tablet
 navigation and balances. At 320 pixels and 200% text, **Transactions**
 fit on one line and the full Search hint was readable. Keyboard checks

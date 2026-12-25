@@ -57,7 +57,10 @@ after confirming, use **Check join status** to verify membership.
 **Where is Weekly review on a phone?** When transactions need review,
 Overview puts the queue count next to Add. Open **Tools** for **Weekly
 review**. With an empty queue, the weekly action stays on the toolbar
-where it fits. Profile and privacy remain directly accessible.
+where it fits, including a 390-pixel phone with a recorded transaction
+and standard text. Profile and privacy remain directly accessible. Use
+**Open latest 7 days in Reports** beside the current week to see the
+same dates and currency.
 
 **What happens when I return from my bank?** If the result is unclear,
 choose **Review bank connections → Check bank connections**. Check the
