@@ -41,6 +41,11 @@ function loadRouteModule(path, modules, browser, extra = '') {
   return exports;
 }
 
+const { simplefinAccountLabel } = loadRouteModule('components/SimplefinConnection.tsx', {
+  'react/jsx-runtime': {}, react: {}, 'react-native': {}, '@tanstack/react-query': {}, 'expo-router': {}, '@mintea/core': {},
+  '../lib/auth': {}, '../lib/simplefin': {}, './PublicResources': {}, './ui': {},
+});
+
 function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web') {
   const slots = [];
   const receipt = createAccountFormReceipt();
@@ -187,7 +192,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/CsvImportCategories': { CsvImportCategories: 'CsvImportCategories' },
     '../../components/CsvImportChecklist': { CsvImportChecklist: 'CsvImportChecklist' },
     '../../components/CsvPurchaseOverlaps': { CsvPurchaseOverlaps: 'CsvPurchaseOverlaps' },
-    '../../components/SimplefinConnection': { SimplefinConnection: 'Bridge', SimplefinStatementActions: 'BridgeActions' },
+    '../../components/SimplefinConnection': { SimplefinConnection: 'Bridge', SimplefinStatementActions: 'BridgeActions', simplefinAccountLabel },
     '../../components/CsvSourceAccountPicker': { CsvSourceAccountPicker: 'CsvSourceAccountPicker' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../components/useDraftExit': draftExit,
@@ -392,6 +397,35 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
       assert.equal(view.requests.length, 1);
     }
   }
+});
+
+test('switching indistinguishable SimpleFIN accounts preserves the selected position and exact import rows', async () => {
+  const first = { name: 'Checking', currency: 'USD', balanceCents: 2500, transactions: [
+    { date: '2026-12-12', amountCents: -149, description: 'Coffee' },
+  ] };
+  const second = { ...first, transactions: [
+    { date: '2026-12-12', amountCents: -305, description: 'Books' },
+  ] };
+  const snapshot = { accounts: [first, second], skippedPendingCount: 0, warnings: [] };
+  const view = workflow();
+  view.show().bridge.onChoose(first, snapshot);
+  const preview = view.show();
+  assert.match(preview.section('SimpleFIN preview').detail, /Checking · USD · 1 posted transaction · Account 1$/);
+  preview.bridgeActions.onChange(second);
+  const switched = view.show();
+  assert.equal(switched.bridgeActions.account, second);
+  assert.match(switched.section('SimpleFIN preview').detail, /Checking · USD · 1 posted transaction · Account 2$/);
+  switched.accountPicker.onSelect(account);
+  view.show().singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  const { input } = view.requests[0];
+  assert.deepEqual(input.rows.map(({ amountCents, description }) => [amountCents, description]), [[-305, 'Books']]);
+  await view.complete({ plan: { toImport: input.rows, duplicates: [], possibleMatches: [],
+    pendingMatches: [], rows: input.rows }, imported: 0, changed: false });
+  assert.match(view.show().section('Review the import').detail, /Account 2 → Travel checking/);
+  view.show().button('Import 1 transaction').onPress();
+  assert.equal(view.requests[1].input, input);
+  assert.deepEqual(view.requests[1].approval.approved, [2]);
 });
 
 test('OFX and QFX use the reviewed import path and require confirmation for the matching destination', async () => {

@@ -76,7 +76,8 @@ test('SimpleFIN replaces server error text and requires explicit status recovery
 });
 
 function harness(invoke, acceptsChoice = () => true) {
-  const ui = { focus: true, profile: { id: ownerId, household_id: householdId }, scope: {}, buttons: new Map(), text: [], busy: [], chosen: [] };
+  const ui = { focus: true, profile: { id: ownerId, household_id: householdId }, scope: {},
+    buttons: new Map(), accessibleButtons: new Map(), text: [], busy: [], chosen: [] };
   const effects = new Map();
   const callbacks = {};
   let instance;
@@ -147,6 +148,7 @@ function harness(invoke, acceptsChoice = () => true) {
     effectsToRun = [];
     const seen = new Set();
     ui.buttons.clear();
+    ui.accessibleButtons.clear();
     ui.text = [];
     ui.field = undefined;
     function visit(node) {
@@ -162,16 +164,21 @@ function harness(invoke, acceptsChoice = () => true) {
         cursor = 0;
         return visit(node.type(node.props));
       }
-      if (node.type === 'Button') ui.buttons.set(node.props.label, node.props);
+      if (node.type === 'Button') {
+        ui.buttons.set(node.props.label, node.props);
+        ui.accessibleButtons.set(node.props.accessibilityLabel ?? node.props.label, node.props);
+      }
       if (node.type === 'Field') ui.field = node.props;
       if (node.type === 'Notice') ui.text.push(node.props.message);
       visit(node.props.children);
     }
-    visit(jsx(exports.SimplefinConnection, { disabled: false, onChoose: (selected) => {
-      if (!acceptsChoice()) return false;
-      ui.chosen.push(selected);
-      return true;
-    }, onBusyChange: (busy) => ui.busy.push(busy) }));
+    visit(ui.statement ? jsx(exports.SimplefinStatementActions, ui.statement) :
+      jsx(exports.SimplefinConnection, { disabled: false, onChoose: (selected, snapshot) => {
+        if (!acceptsChoice()) return false;
+        ui.chosen.push(selected);
+        ui.chosenSnapshot = snapshot;
+        return true;
+      }, onBusyChange: (busy) => ui.busy.push(busy) }));
     for (const [key, component] of state) {
       if (seen.has(key)) continue;
       for (const entry of effects.get(component) ?? []) entry?.cleanup?.();
@@ -181,7 +188,7 @@ function harness(invoke, acceptsChoice = () => true) {
     effectsToRun.forEach((setup) => setup());
   }
   function press(label) {
-    const button = ui.buttons.get(label);
+    const button = ui.buttons.get(label) ?? ui.accessibleButtons.get(label);
     assert.ok(button, label);
     assert.equal(Boolean(button.disabled), false, label);
     button.onPress();
@@ -190,13 +197,15 @@ function harness(invoke, acceptsChoice = () => true) {
   return { ui, press, render, settle, callbacks };
 }
 
-test('the panel opens with status only and requires intentional preview and forget actions', async () => {
+test('keeping the connection preserves an hourly preview and only the active review can forget it', async (t) => {
   const requests = [];
+  const refreshAfter = new Date(Date.now() + 3_600_000).toISOString();
   const app = harness(async (_name, { body }) => {
     requests.push(body.action);
-    if (body.action === 'read') return ok({ ...status, snapshot: { accounts: [account], warnings: [], skippedPendingCount: 0 } });
+    if (body.action === 'read') return ok({ ...status, refreshAfter, snapshot: { accounts: [account], warnings: [], skippedPendingCount: 0 } });
     return ok(body.action === 'forget' ? { ...status, connectionId: null } : status);
   });
+  t.after(() => { app.callbacks.blur?.(); app.render(); });
   app.render();
   assert.equal(app.ui.profileEnabled, false);
   assert.deepEqual(requests, []);
@@ -207,14 +216,124 @@ test('the panel opens with status only and requires intentional preview and forg
   app.press('Preview transactions');
   await app.settle();
   assert.match(app.ui.text.join(' '), /balance as of\s+2026-11-27/);
+  const choose = app.ui.buttons.get('Review this account').onPress;
   app.press('Forget SimpleFIN connection');
   app.render();
   assert.deepEqual(requests, ['status', 'read']);
   assert.match(app.ui.text.join(' '), /Revoke the token in SimpleFIN/);
+  assert.match(app.ui.text.join(' '), /Fictional checking/);
+  assert.equal(app.ui.buttons.get('Review this account').disabled, true);
+  choose();
+  const staleForget = app.ui.buttons.get('Forget connection').onPress;
+  app.press('Keep connection');
+  staleForget();
+  app.render();
+  assert.equal(app.ui.buttons.get('Review this account').disabled, false);
+  assert.equal(app.ui.buttons.has('Preview transactions'), false);
+  assert.match(app.ui.text.join(' '), /Refresh available/);
+  app.press('Forget SimpleFIN connection');
+  app.render();
+  staleForget();
+  assert.deepEqual(requests, ['status', 'read']);
   app.press('Forget connection');
   await app.settle();
   assert.deepEqual(requests, ['status', 'read', 'forget']);
+  assert.doesNotMatch(app.ui.text.join(' '), /Fictional checking/);
   assert.deepEqual(app.ui.chosen, []);
+});
+
+test('a failed forget retires the preview and requires a status check before continuing', async () => {
+  const calls = [];
+  const replacement = 'ca225329-d826-4b4d-a364-b126b60cfcc6';
+  const app = harness(async (_name, { body }) => {
+    calls.push(body);
+    if (body.action === 'read') return ok({
+      ...status, snapshot: { accounts: [account], warnings: [], skippedPendingCount: 0 },
+    });
+    if (body.action === 'forget') return ok({ error: 'provider details', code: 'access_denied' });
+    return ok(calls.length === 1 ? status : { ...status, connectionId: replacement });
+  });
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.press('Preview transactions');
+  await app.settle();
+  const oldRead = app.ui.buttons.get('Refresh preview').onPress;
+  const choose = app.ui.buttons.get('Review this account').onPress;
+  app.press('Forget SimpleFIN connection');
+  app.render();
+  app.press('Forget connection');
+  await app.settle();
+  choose();
+  oldRead();
+  assert.deepEqual(calls.map(({ action }) => action), ['status', 'read', 'forget']);
+  assert.doesNotMatch(app.ui.text.join(' '), /Fictional checking|provider details/);
+  assert.match(app.ui.text.join(' '), /Check the connection before continuing/);
+  assert.equal(app.ui.buttons.has('Connect SimpleFIN'), false);
+  assert.deepEqual(app.ui.chosen, []);
+  app.press('Check connection');
+  await app.settle();
+  oldRead();
+  app.press('Preview transactions');
+  assert.deepEqual(calls.map(({ action, connectionId }) => [action, connectionId]), [
+    ['status', undefined], ['read', connectionId], ['forget', connectionId], ['status', undefined], ['read', replacement],
+  ]);
+  await app.settle();
+});
+
+test('an old forget confirmation cannot run after the household changes', async () => {
+  const actions = [];
+  const app = harness(async (_name, { body }) => {
+    actions.push(body.action);
+    return ok(status);
+  });
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.press('Forget SimpleFIN connection');
+  app.render();
+  const confirm = app.ui.buttons.get('Forget connection').onPress;
+  app.ui.profile = { ...app.ui.profile, household_id: '7d2bc41f-eebd-413a-858a-82244002baea' };
+  app.render();
+  confirm();
+  await app.settle();
+  assert.deepEqual(actions, ['status']);
+  assert.equal(app.ui.buttons.has('Open SimpleFIN'), true);
+});
+
+test('same-name SimpleFIN choices have stable positions before and during review', async () => {
+  const excluded = { ...account, currency: 'EUR' };
+  const other = { ...account, providerId: 'private account reference',
+    transactions: [{ ...account.transactions[0], description: 'Books' }] };
+  const app = harness(async (_name, { body }) => ok(body.action === 'read' ? {
+    ...status, snapshot: { accounts: [account, excluded, other], warnings: [], skippedPendingCount: 0 },
+  } : status));
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.press('Preview transactions');
+  await app.settle();
+  const label = 'Fictional checking · USD · 1 posted transaction';
+  assert.match(app.ui.text.join(' '), /Fictional checking · USD · 1 posted transaction · Account 1/);
+  assert.match(app.ui.text.join(' '), /Fictional checking · USD · 1 posted transaction · Account 3/);
+  assert.doesNotMatch(app.ui.text.join(' '), /private account reference/);
+  app.press(`Review ${label} · Account 1`);
+  const [selected] = app.ui.chosen;
+  assert.deepEqual(selected, account);
+  const switched = [];
+  app.ui.statement = { snapshot: app.ui.chosenSnapshot, account: selected, currencies: ['USD'],
+    onChange: (entry) => switched.push(entry) };
+  app.render();
+  app.press('Review another SimpleFIN account');
+  app.render();
+  assert.equal(app.ui.buttons.has(`${label} · Account 2`), false);
+  app.press(`${label} · Account 3`);
+  assert.equal(switched[0], app.ui.chosenSnapshot.accounts[2]);
+  assert.equal(switched[0].transactions[0].description, 'Books');
+  assert.equal(Object.hasOwn(switched[0], 'providerId'), false);
 });
 
 test('choosing a preview account hands off the normalized rows and clears the private panel', async () => {
