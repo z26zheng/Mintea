@@ -356,9 +356,14 @@ through `20261225080000`. It retained seven accounts, 303 transactions,
 2,708 balance observations and the sum of balances. All 61 local API
 scenarios passed, along with simulated credit, bills, savings, SimpleFIN
 and bank callback checks. All 101 altered configurations were rejected.
-For the 235-migration candidate, rehearse the populated cutover below and
-verify the exact release commit, hosted redirects, approved provider access
-and signed devices separately.
+At `1fa200ca`, the local rehearsal advanced the same populated fixture
+through migrations 19, 209, 234 and 235. The last upgrade preserved those
+counts. It held the open legacy receipt for reconciliation. All 61 local
+API scenarios and 15 authenticated callbacks passed. The release checks
+also rejected 48 changes to the Plaid authorization contract. The exercise
+used a simulated provider. Repeat the cutover checks below on the exact
+release commit and verify the hosted worker drain, redirects, approved
+provider access and signed devices separately.
 [Candidate verification record](PRODUCT_REVIEW.md#current-release-candidate)
 
 Web builds check the stylesheets linked from the exported HTML. If the

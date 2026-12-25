@@ -17,15 +17,15 @@ development environment. Hosted release checks remain separate.
 
 The current candidate adds the Plaid authorization fence at contract
 `20261225081000` after 235 migrations. Publication requires that contract
-and the exact matching Edge revision. The populated upgrade and hosted
-checks for this candidate remain pending.
+and the exact matching Edge revision. A populated local upgrade passed
+at `1fa200ca`. The hosted cutover and checks remain pending.
 
 The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery](https://github.com/z26zheng/Mintea/pull/122), [Activity word search](https://github.com/z26zheng/Mintea/pull/121), [Family and phone changes](https://github.com/z26zheng/Mintea/pull/120), [bank returns](https://github.com/z26zheng/Mintea/pull/119) and [reviewed bank statements](https://github.com/z26zheng/Mintea/pull/118). Results below apply to the revisions tested at the time.
 
 | Area | Evidence or implementation | Pending |
 |---|---|---|
-| Schema and Edge | At `76e12f62`, the populated PostgreSQL 17 rehearsal advanced through 19, 209 and 234 migrations, ending at contract `20261225080000`. The last upgrade retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed. The release checks rejected 101 altered database configurations, including ten changes to the Activity word matcher. Ten authenticated bank callback checks used a simulated provider. | Rehearse the populated upgrade through the authorization fence. Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
-| Saved bank authorization | The candidate implements a four-worker drain on upgraded installations before the authorization fence. The migration holds open legacy receipts for reconciliation. The app supports scoped status, preview and confirmation before a separate refresh imports accounts and activity. | Verify the drain on retry, held receipts, lost confirmation replies and late attachment after removal. Verify the cold web return from [PR #126](https://github.com/z26zheng/Mintea/pull/126) with the same candidate, then exercise hosted Sandbox and signed-device flows. [Authorization checks](RELEASE.md#saved-bank-authorization-checks) |
+| Schema and Edge | At `76e12f62`, the populated PostgreSQL 17 rehearsal advanced through 19, 209 and 234 migrations, ending at contract `20261225080000`. The last upgrade retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed. The release checks rejected 101 altered database configurations, including ten changes to the Activity word matcher. Ten authenticated bank callback checks used a simulated provider. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Saved bank authorization | The candidate implements a four-worker drain on upgraded installations before the authorization fence. The migration holds open legacy receipts for reconciliation. The app supports scoped status, preview and confirmation before a separate refresh imports accounts and activity. | Verify the hosted drain on retry, regional responses, operator reconciliation, Sandbox and signed-device flows. [Authorization checks](RELEASE.md#saved-bank-authorization-checks) |
 | Connectivity | Local SimpleFIN checks covered owner scope, encrypted access, concurrent previews, sanitized output, pending omissions, zero ledger writes and forgetting saved access. The readiness checks rejected 12 altered cases each for SimpleFIN and credit review dates, plus 20 for statement imports. | Verify SimpleFIN setup and preview with approved test access. Exercise CSV, OFX, QFX and CAMT.053 on web and signed devices, including wrong destinations and a dropped import reply. [Connectivity checks](roadmap/P8-connectivity.md#review-a-bank-statement) |
 | Sign-in and first use | Every main tab on a phone and the desktop sidebar lead to Profile. The signed-in email appears above both exits. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Private payment confirmation and removal, self-service guidance and private request tracking are implemented. Subscription history groups verified posted payments by month and currency. | Reconcile history against changed prices, cancellations and ambiguous payment links. Advisory concierge intake remains disabled. [Bills roadmap](roadmap/P4-recurring-bills.md#posted-subscription-spending) |
@@ -58,6 +58,31 @@ a household change, a new reporting day, refresh and offline reads.
 
 The web runs do not establish native text scaling, screen reader output
 or signed-device behavior. Repeat the same paths after store signing.
+
+### Finishing an interrupted bank authorization, December 25
+
+At `1fa200ca`, the populated PostgreSQL 17 rehearsal advanced through
+19, 209, 234 and 235 migrations. The last step preserved seven accounts,
+303 transactions and 2,708 observations. All 61 local API scenarios,
+15 authenticated callback checks and 83 Deno tests passed. The release
+checks rejected 48 changes to the bank authorization contract. A
+non-UTC database timestamp first caused a failed review. The corrected
+worker accepted the original timestamp and displayed the household time.
+
+A legacy grant stayed on hold. Only the original login could finish a
+recent grant. Rechecking after a lost reply found a single saved
+connection without another provider exchange. Four WebKit cases covered
+the interrupted return, a saved authorization and alternate ways to
+import. Cancel left the ledger untouched. Returning to the page required
+a fresh check. **Refresh banks** was a separate action.
+
+Both workspace type checks, all 3,873 Node tests, 33 Python tests and
+21 Expo Doctor checks passed at the same revision. The web, iOS and
+Android exports passed the client checks. After the private bill and
+store page changes were integrated, both type checks and 296 focused
+tests passed. The provider and worker rollout were simulated. Hosted recovery,
+regional worker availability and reconciliation still need verification.
+[Release procedure](RELEASE.md#saved-bank-authorization-checks)
 
 ### Interrupted bank sign-in and alternate imports, December 25
 

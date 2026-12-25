@@ -178,16 +178,17 @@ after changes to sign-in, navigation or saved drafts.
 ## What works in the development branch
 
 The current candidate requires contract `20261225081000` after 235 migrations
-and the exact matching Edge revision. The populated authorization cutover,
-new client, database rollout, hosted authentication checks and signed store
-builds remain pending. Physical checks are deferred. The
+and the exact matching Edge revision. The populated local upgrade passed.
+The hosted worker drain, new client, database rollout, authentication
+checks and signed store builds remain pending. Physical checks are deferred. The
 [custom site](https://mintea-ai.app/) serves the current production project.
 
-The earlier local PostgreSQL 17 rehearsal at `76e12f62` upgraded through 19,
-209 and 234 migrations to contract `20261225080000`. It retained seven
-accounts, 303 transactions, 2,708 balance observations and the sum of
-balances. All 61 local API scenarios passed. Separate simulations exercised
-SimpleFIN, credit, bills, savings and bank callbacks.
+The local PostgreSQL 17 rehearsal at `1fa200ca` upgraded through 19,
+209, 234 and 235 migrations. The last step retained seven accounts,
+303 transactions and 2,708 balance observations. All 61 local API
+scenarios and 15 authenticated callbacks passed. Simulations exercised
+SimpleFIN, credit, bills, savings and recovery of an interrupted bank
+authorization in the original sign-in.
 [Verification log](PRODUCT_REVIEW.md#current-release-candidate)
 
 | Area | Implemented locally | Remaining work |
